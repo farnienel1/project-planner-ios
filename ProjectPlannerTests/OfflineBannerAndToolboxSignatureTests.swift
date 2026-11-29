@@ -40,12 +40,11 @@ final class OfflineBannerAndToolboxSignatureTests: XCTestCase {
 
     // MARK: 2. Toolbox talk signature offline
 
-    func testSigningOfflineIsOnlineOnlyUntilTheRulebookListsIt() {
-        // RULEBOOK §2: `health_safety.sign_toolbox_talk` is not in OFFLINE_ACTIONS today, so it is online only.
+    func testSigningOfflineIsAllowedByTheRulebook() {
+        // RULEBOOK 1.96.0 §2: `health_safety.sign_toolbox_talk` is `allowedOffline` (owner 26 Nov).
         XCTAssertEqual(UnlistedOfflineAction.signToolboxTalk.rawValue, "health_safety.sign_toolbox_talk")
-        XCTAssertEqual(OfflinePolicy.availability(UnlistedOfflineAction.signToolboxTalk), .onlineOnly)
-        XCTAssertFalse(OfflinePolicy.isEnabled(.signToolboxTalk, isOnline: false))
-        XCTAssertTrue(OfflinePolicy.isEnabled(.signToolboxTalk, isOnline: true))
+        XCTAssertEqual(OfflinePolicy.availability(UnlistedOfflineAction.signToolboxTalk), .allowedOffline)
+        XCTAssertTrue(OfflinePolicy.isEnabled(.signToolboxTalk, isOnline: false))
     }
 
     func testSignSheetRefusesOfflineBeforeAnythingShowsSigned() throws {
