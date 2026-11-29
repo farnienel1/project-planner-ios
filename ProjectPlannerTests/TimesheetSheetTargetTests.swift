@@ -50,25 +50,19 @@ final class TimesheetSheetTargetTests: XCTestCase {
         XCTAssertNil(TimesheetSheetTarget.userIdWrite(stored: nil, exists: true, userId: "u1"))
     }
 
-    // MARK: ✕ undo note (owner 26 Nov)
+    // MARK: ✕ rebook note (RULEBOOK 1.96.0 `viewerCanRebook`)
 
-    func testUndoNoteOnlyForViewersWhoCannotRebook() {
-        XCTAssertTrue(TimesheetReviewDeleteUndo.showsNote(viewerIsAdmin: false, viewerMayDeleteBooking: false))
-        XCTAssertFalse(TimesheetReviewDeleteUndo.showsNote(viewerIsAdmin: true, viewerMayDeleteBooking: false))
-        XCTAssertFalse(TimesheetReviewDeleteUndo.showsNote(viewerIsAdmin: false, viewerMayDeleteBooking: true))
-        XCTAssertFalse(TimesheetReviewDeleteUndo.note.isEmpty)
-        XCTAssertEqual(
-            TimesheetReviewDeleteUndo.fallbackNote,
-            "If you don't manage this job, only an admin or the job's manager can bring this booking back."
-        )
-    }
-
-    func testDeleteConfirmAddsTheNoteOnlyWhenAsked() throws {
-        let warning = try XCTUnwrap(CanonicalBusinessEngine.timesheetReviewDeleteBookingWarning(summary: "Mon 23 Nov · J-1042", overtimeLine: false))
+    func testDeleteConfirmShowsTheRulebookRebookNoteOnlyWhenTheViewerCannotRebook() throws {
         let plan = try XCTUnwrap(CanonicalBusinessEngine.timesheetReviewBookingDelete(bookingId: "B9", collection: "bookings", deletedBy: "TEST-LM"))
-        let withNote = TimesheetReviewRemoval(warning: warning, action: .delete(plan), showsRebookNote: true)
-        XCTAssertTrue(withNote.messageText.contains(TimesheetReviewDeleteUndo.note))
-        let without = TimesheetReviewRemoval(warning: warning, action: .delete(plan))
-        XCTAssertFalse(without.messageText.contains(TimesheetReviewDeleteUndo.note))
+        let cannot = try XCTUnwrap(CanonicalBusinessEngine.timesheetReviewDeleteBookingWarning(
+            summary: "Mon 23 Nov · J-1042", overtimeLine: false, viewerCanRebook: false
+        ))
+        let note = try XCTUnwrap(cannot.rebookNote)
+        XCTAssertTrue(TimesheetReviewRemoval(warning: cannot, action: .delete(plan)).messageText.contains(note))
+        let can = try XCTUnwrap(CanonicalBusinessEngine.timesheetReviewDeleteBookingWarning(
+            summary: "Mon 23 Nov · J-1042", overtimeLine: false, viewerCanRebook: true
+        ))
+        XCTAssertNil(can.rebookNote)
+        XCTAssertFalse(TimesheetReviewRemoval(warning: can, action: .delete(plan)).messageText.contains(note))
     }
 }

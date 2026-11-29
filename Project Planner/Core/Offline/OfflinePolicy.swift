@@ -83,10 +83,9 @@ nonisolated enum UnlistedOfflineAction: String, Sendable, CaseIterable {
     case saveDeadlines = "deadlines.save"
     /// The VO tracker's reorder (RULEBOOK §22): not in `OFFLINE_ACTIONS`, so online only.
     case renumberVariations = "variations.renumber"
-    /// Signing a toolbox talk or RAMS (RULEBOOK §1 `healthSafetySignatureWriteFields`): not in `OFFLINE_ACTIONS` today,
-    /// so online only — the sign sheet says "Connect to the internet…" and nothing is shown signed. The offline path
-    /// (Firestore's own write queue + `PendingToolboxSignatureStore`) is ready and turns on when web lists this id as
-    /// `allowedOffline`.
+    /// Signing a toolbox talk or RAMS (RULEBOOK §1 `healthSafetySignatureWriteFields`): `allowedOffline` in
+    /// `OFFLINE_ACTIONS` from rulebook 1.96.0 (§2), so it is queued offline (Firestore's own write queue +
+    /// `PendingToolboxSignatureStore`) and shows "Signed — will sync when online".
     case signToolboxTalk = "health_safety.sign_toolbox_talk"
 }
 

@@ -84,6 +84,17 @@ final class VariationLogicTests: XCTestCase {
         XCTAssertFalse(store.voNumberIsDuplicate("VO-003", excludingId: nil))
     }
 
+    /// RULEBOOK 1.96.0 §22: a number a variation had before a renumber (`numberHistory`) is never handed out again.
+    func testFormerNumbersAreNeitherNextNorFree() {
+        let store = VariationStore(parentId: "project-a", parentType: .project)
+        keep(store)
+        var renumbered = LogicFixtures.variation(id: "1", voNumber: "VO-001", sequence: 1)
+        renumbered.numberHistory = [VariationNumberHistoryEntry(from: "VO-005", to: "VO-001", at: Date(timeIntervalSince1970: 0), byUid: "u")]
+        store.variations = [renumbered]
+        XCTAssertEqual(store.nextVoNumber(), "VO-006")
+        XCTAssertTrue(store.voNumberIsDuplicate("VO-005", excludingId: nil))
+    }
+
     func testStatusOrderAndLabourCounts() {
         XCTAssertEqual(VariationStatus.allCases, [.open, .submitted, .closed])
         XCTAssertEqual(VariationStatus.open.title, "Open")

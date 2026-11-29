@@ -125,7 +125,7 @@ final class VariationStore: ObservableObject {
     /// did not answer, so a duplicate is never saved on a guess.
     func voNumberIsDuplicate(_ voNumber: String, excludingId: String?) -> Bool {
         CanonicalBusinessEngine.variationNumberTaken(
-            existing: variations.map { (id: $0.id, voNumber: $0.voNumber, isDeleted: $0.isDeleted) },
+            existing: variations.map { (id: $0.id, voNumber: $0.voNumber, isDeleted: $0.isDeleted, formerNumbers: $0.numberHistory.map(\.from)) },
             voNumber: voNumber,
             exceptId: excludingId
         ) ?? true

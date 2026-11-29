@@ -233,6 +233,19 @@ final class PersonTimesheetLookupTests: XCTestCase {
         XCTAssertEqual(out, Array(0..<20).map { $0 * 2 })
     }
 
+    /// Guardrail 1: My Timesheets opens a sheet filed under another id the person goes by under that id, never a blank
+    /// `timesheet_{own}_…`; a document of nobody in `personIds` is not listed.
+    func testOwnSheetOpensUnderTheIdItIsFiledUnder() throws {
+        let start = "2026-11-01"
+        let own = try XCTUnwrap(CanonicalBusinessEngine.timesheetDocumentId(userId: "U1", startDayKey: start))
+        let former = try XCTUnwrap(CanonicalBusinessEngine.timesheetDocumentId(userId: "INVITE-1", startDayKey: start))
+        let stranger = try XCTUnwrap(CanonicalBusinessEngine.timesheetDocumentId(userId: "OTHER", startDayKey: start))
+        let ids = ["U1", "INVITE-1"]
+        XCTAssertEqual(PersonTimesheetLookup.ownSheetUserId(documentId: own, ownId: "U1", personIds: ids, startDayKey: start), "U1")
+        XCTAssertEqual(PersonTimesheetLookup.ownSheetUserId(documentId: former, ownId: "U1", personIds: ids, startDayKey: start), "INVITE-1")
+        XCTAssertNil(PersonTimesheetLookup.ownSheetUserId(documentId: stranger, ownId: "U1", personIds: ids, startDayKey: start))
+    }
+
     func testOnlyTheStandardDocumentOpensTheReviewScreen() throws {
         let start = "2026-11-01"
         let standard = try XCTUnwrap(CanonicalBusinessEngine.timesheetDocumentId(userId: "U1", startDayKey: start))

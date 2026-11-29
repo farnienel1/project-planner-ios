@@ -179,7 +179,9 @@ extension CanonicalBusinessEngine {
         entryFingerprints: [String: Any],
         exportedAtStored: Bool,
         currency: String,
-        viewerIsReviewer: Bool
+        viewerIsReviewer: Bool,
+        /// RULEBOOK 1.97.0: pay inputs loaded (the signing gate) — pay changes are listed only then.
+        payLoaded: Bool = false
     ) -> RulebookTimesheetChangeDetails {
         var input: [String: Any] = [
             "sheet": sheet,
@@ -194,6 +196,7 @@ extension CanonicalBusinessEngine {
         ]
         input["liveBookings"] = liveBookings.map { $0 as Any } ?? NSNull()
         input["personIds"] = personIds.map { $0 as Any } ?? NSNull()
+        if payLoaded { input["payLoaded"] = true }
         return RulebookTimesheetChangeDetails(json: callJSON("signedTimesheetChangeDetails", arguments: [input])) ?? .empty
     }
 
@@ -244,7 +247,9 @@ extension SignedTimesheetChanges {
         inputs: Inputs,
         lines: [TimesheetPayrollLineItem]? = nil,
         currency: String,
-        viewerIsReviewer: Bool
+        viewerIsReviewer: Bool,
+        /// RULEBOOK 1.97.0: true only once the screen's pay inputs have loaded (the signing gate).
+        payLoaded: Bool = false
     ) -> RulebookTimesheetChangeDetails {
         guard isSigned(draft) else { return .empty }
         let keys = SignedTimesheetChangeInputs.documentKeys(bookings: inputs.bookings, managerBookings: inputs.managerBookings)
@@ -292,7 +297,8 @@ extension SignedTimesheetChanges {
             entryFingerprints: TimesheetLateExtrasSupport.fingerprints(draft),
             exportedAtStored: TimesheetLateExtrasSupport.exportedStored(draft),
             currency: currency,
-            viewerIsReviewer: viewerIsReviewer
+            viewerIsReviewer: viewerIsReviewer,
+            payLoaded: payLoaded && lines != nil
         )
     }
 }

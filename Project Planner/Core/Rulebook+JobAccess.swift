@@ -610,6 +610,27 @@ nonisolated enum JobAccessContext {
         return "You can only change bookings on jobs you manage."
     }
 
+    /// RULEBOOK 1.96.0 §8 `viewerCanRebook` for the timesheet review ✕ confirm: `canWriteBooking` for this booking
+    /// (admins; a manager on a job they manage, or their own non-job booking). Nil before the profile loads or when
+    /// the script did not answer, so the rulebook shows no note on a guess.
+    static func viewerCanRebook(
+        collection: String,
+        projectId: String? = nil,
+        userId: String? = nil,
+        locationType: String? = nil,
+        locationId: String? = nil
+    ) -> Bool? {
+        guard let viewer = readViewer else { return nil }
+        var booking: [String: Any] = ["collection": collection]
+        if let projectId { booking["projectId"] = projectId }
+        if let userId { booking["userId"] = userId }
+        if let locationType { booking["locationType"] = locationType }
+        if let locationId { booking["locationId"] = locationId }
+        let jobKey = (collection == "managerSiteBookings" ? locationId : projectId)?.lowercased() ?? ""
+        let job = jobKey.isEmpty ? nil : jobFieldsById[jobKey]
+        return CanonicalBusinessEngine.canWriteBookingAnswer(viewer, booking: booking, job: job, managers: managers)
+    }
+
     /// RULEBOOK 1.33.0 §2 `bookingRemoveAction(viewer, booking, job, managers)`: the one remove control a booking
     /// screen shows — `delete` (with its tombstone) for exactly the people `canDeleteBooking` allows, `none` for
     /// everyone else; there is no cancel. `delete` before the profile loads (the security rules still decide).

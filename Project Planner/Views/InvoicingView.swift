@@ -1136,11 +1136,14 @@ enum TimesheetDraftStore {
         writerIsSubject: Bool,
         liveLines: [TimesheetPayrollLineItem],
         firebaseBackend: FirebaseBackend,
-        organizationId: String
+        organizationId: String,
+        /// The id the sheet is filed under when it is not the subject's own (`TimesheetSheetTarget`).
+        sheetUserId: String? = nil
     ) async -> (documentId: String?, message: String?, revisionOpen: Bool) {
         let chain: [TimesheetVersionInfo]
+        let chainUserId = TimesheetSheetTarget.userId(sheetUserId: sheetUserId, personId: subject.id)
         do {
-            chain = try await firebaseBackend.loadTimesheetVersionChain(organizationId: organizationId, userId: subject.id, weekStart: weekStart)
+            chain = try await firebaseBackend.loadTimesheetVersionChain(organizationId: organizationId, userId: chainUserId, weekStart: weekStart)
         } catch {
             return (nil, "Couldn't create the revision: \(error.localizedDescription)", false)
         }
@@ -2292,6 +2295,19 @@ private struct MyTimesheetsHubView: View {
 
     @State private var pastWeeks: [WeekRange] = []
     @State private var isLoadingPastWeeks = false
+    /// Guardrail 1: a pay run whose sheet is filed under another id the person goes by (a former invite id, a second
+    /// users document on their email) — period identity → that id. The period screen opens and saves that document.
+    @State private var aliasSheetIds: [String: String] = [:]
+
+    /// The other id `week`'s sheet is filed under, else nil (the period screen then uses the person's own id).
+    private func sheetUserIdIfAlias(for week: WeekRange) -> String? {
+        aliasSheetIds[periodIdentity(week)]
+    }
+
+    /// The id the person's sheet for `week` is filed under: their own id unless the cloud listed it under another id.
+    private func sheetUserId(for week: WeekRange, user: AppUser) -> String {
+        aliasSheetIds[periodIdentity(week)] ?? user.id
+    }
 
     private var organizationId: String? {
         firebaseBackend.currentOrganization?.firestoreDocumentId
@@ -2307,7 +2323,7 @@ private struct MyTimesheetsHubView: View {
         weeks.append(contentsOf: TimesheetPayrollPolicy.previousPayPeriods(count: 24, settings: settings))
         let countersigned = TimesheetApprovalPolicy.requiresLineManagerCounterSign(for: user)
         return weeks.filter { week in
-            let draft = TimesheetDraftStore.load(userId: user.id, weekStart: week.start)
+            let draft = TimesheetDraftStore.load(userId: sheetUserId(for: week, user: user), weekStart: week.start)
             // RULEBOOK 1.47.0 §8: a sheet reopened by a booking change is pending too (the person signs again), and
             // its bucket follows the change (`timesheetListBucket(fields, hasLineManager, change)`).
             let change = SignedTimesheetChangeContext.shared.change(draft: draft, user: user, period: week)
@@ -2380,14 +2396,16 @@ private struct MyTimesheetsHubView: View {
         if let orgId = organizationId {
             // `w-timesheet-lookups`: also the person's sheets stored without `userId` whose document id names them
             // (`timesheet_{uid}_…`, `timesheetDocumentSubjectId`) — the period screen opens those by that same id.
-            // Sheets filed under another id the person goes by (a former invite id, a second users document) are NOT
-            // listed here yet: the period screen reads and saves `timesheet_{uid}_…` only, so such a period would open
-            // as a blank new sheet and a signature would make a second copy (follow-up; web reads and saves the alias).
-            // Review of #259 (N1) and final review: the document-id query only when the rules allow it — never for an
-            // operative, and while privatePay is on for admins only (`PersonTimesheetLookup.lookupPlan`).
+            // Guardrail 1 (web My Timesheets): sheets filed under another id the person goes by (`personIdSet` via
+            // `RulebookPeople.ownerIds`: a former invite id, a second users document on their email) are listed too and
+            // the period screen opens and saves that document (`aliasSheetIds`, `PersonTimesheetLookup.ownSheetUserId`).
+            // Review of #259 (N1) and final review: the other ids and the document-id query only when the rules allow
+            // it — never for an operative, and while privatePay is on for admins only (`PersonTimesheetLookup.lookupPlan`).
             let viewer = userStore.displayUser
+            let personIds: [String] = viewer.map { RulebookPeople.ownerIds(for: $0, users: userStore.organizationUsers) } ?? []
+            let lookupIds: [String] = [userId] + personIds.filter { $0 != userId }
             let plan = PersonTimesheetLookup.lookupPlan(
-                ids: [userId],
+                ids: lookupIds,
                 viewerIsOperative: viewer?.rosterListKind == .operatives,
                 viewerIsAdmin: viewer?.isRosterAdmin == true,
                 privatePay: PersonTimesheetLookup.privatePayForLookups(organizationId: orgId)
@@ -2398,28 +2416,40 @@ private struct MyTimesheetsHubView: View {
                 limit: 200,
                 includeDocumentPrefix: plan.includeDocumentPrefix
             )
+            // A pay run with a sheet under the person's own id keeps that one; only otherwise is another id's used.
+            var aliases: [String: String] = [:]
+            var ownPeriods = Set<String>()
             for row in rows {
                 guard let weekStart = firestoreDate(row["weekStart"]),
                       let storedStart = TimesheetDraftStore.organizationDay(weekStart) else { continue }
-                // Review of #259 (S7): a sheet stored without `userId` is listed only when its document is the one the
-                // period screen opens (`timesheet_{uid}_{start}` or its revision); any other id format would open
-                // blank and could make a second copy.
+                // Review of #259 (S7): a row is listed only when its document is the one the period screen opens
+                // (`timesheet_{id}_{start}` or its revision, for one of the person's ids); any other id format would
+                // open blank and could make a second copy.
+                let startKey = CanonicalBusinessEngine.dayKeyInOrganizationZone(storedStart) ?? ""
                 let stored = (row["userId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                if stored != userId {
-                    let startKey = CanonicalBusinessEngine.dayKeyInOrganizationZone(storedStart) ?? ""
-                    guard PersonTimesheetLookup.opensStoredDocument(
-                        documentId: row["__documentId"] as? String,
-                        ownId: userId,
-                        startDayKey: startKey
-                    ) else { continue }
-                }
-                TimesheetDraftStore.rememberBounds(from: row, userId: userId, weekStart: storedStart)
-                let storedEnd = TimesheetDraftStore.storedPeriodEnd(userId: userId, weekStart: storedStart)
+                let documentId: String? = stored == userId ? nil : row["__documentId"] as? String
+                guard let sheetId = PersonTimesheetLookup.ownSheetUserId(
+                    documentId: documentId,
+                    ownId: userId,
+                    personIds: plan.ids,
+                    startDayKey: startKey
+                ) else { continue }
+                TimesheetDraftStore.rememberBounds(from: row, userId: sheetId, weekStart: storedStart)
+                let storedEnd = TimesheetDraftStore.storedPeriodEnd(userId: sheetId, weekStart: storedStart)
                 let week = TimesheetPayrollPolicy.periodMatchingStoredStart(storedStart, storedEnd: storedEnd, settings: settings)
                 guard let draft = TimesheetDraftStore.decodeFirestoreMap(row) else { continue }
-                TimesheetDraftStore.save(draft, userId: userId, weekStart: storedStart, weekEnd: week.end)
+                TimesheetDraftStore.save(draft, userId: sheetId, weekStart: storedStart, weekEnd: week.end)
+                let identity = periodIdentity(week)
+                if sheetId == userId {
+                    ownPeriods.insert(identity)
+                    aliases[identity] = nil
+                } else if !ownPeriods.contains(identity) {
+                    aliases[identity] = sheetId
+                }
                 keep(week)
             }
+            let foundAliases = aliases
+            await MainActor.run { aliasSheetIds = foundAliases }
 
             for week in TimesheetPayrollPolicy.selectablePayPeriods(settings: settings) {
                 keep(week)
@@ -2429,7 +2459,7 @@ private struct MyTimesheetsHubView: View {
             let recentToRefresh = byPeriod.values.sorted(by: { $0.start > $1.start }).prefix(24)
             for week in recentToRefresh {
                 _ = await TimesheetDraftStore.refreshFromCloud(
-                    userId: userId,
+                    userId: aliases[periodIdentity(week)] ?? userId,
                     weekStart: week.start,
                     firebaseBackend: firebaseBackend,
                     organizationId: orgId
@@ -2462,7 +2492,7 @@ private struct MyTimesheetsHubView: View {
                         triangleMessage: revisionDue(for: currentWeek).message,
                         revisionLabel: revisionLabel(for: currentWeek)
                     ) {
-                        MyTimesheetView(settings: settings, week: currentWeek)
+                        MyTimesheetView(settings: settings, week: currentWeek, sheetUserId: sheetUserIdIfAlias(for: currentWeek))
                             .environmentObject(firebaseBackend)
                             .environmentObject(userStore)
                             .environmentObject(bookingStore)
@@ -2496,7 +2526,7 @@ private struct MyTimesheetsHubView: View {
                                     triangleMessage: due.due ? (due.message ?? CanonicalBusinessEngine.timesheetRevisionDueMessage) : nil,
                                     revisionLabel: revisionLabel(for: week)
                                 ) {
-                                    MyTimesheetView(settings: settings, week: week)
+                                    MyTimesheetView(settings: settings, week: week, sheetUserId: sheetUserIdIfAlias(for: week))
                                         .environmentObject(firebaseBackend)
                                         .environmentObject(userStore)
                                         .environmentObject(bookingStore)
@@ -2536,7 +2566,7 @@ private struct MyTimesheetsHubView: View {
                                     triangleMessage: revisionDue(for: week).message,
                                     revisionLabel: revisionLabel(for: week)
                                 ) {
-                                    MyTimesheetView(settings: settings, week: week)
+                                    MyTimesheetView(settings: settings, week: week, sheetUserId: sheetUserIdIfAlias(for: week))
                                         .environmentObject(firebaseBackend)
                                         .environmentObject(userStore)
                                         .environmentObject(bookingStore)
@@ -2573,7 +2603,7 @@ private struct MyTimesheetsHubView: View {
 
     private func pastSubtitle(for week: WeekRange) -> String {
         guard let user = userStore.displayUser else { return "Previous period" }
-        let draft = TimesheetDraftStore.load(userId: user.id, weekStart: week.start)
+        let draft = TimesheetDraftStore.load(userId: sheetUserId(for: week, user: user), weekStart: week.start)
         // RULEBOOK 1.55.0 §8: an exported sheet whose bookings changed since has an update to sign.
         if revisionDue(for: week).due { return CanonicalBusinessEngine.timesheetRevisionDueStatus }
         if TimesheetApprovalPolicy.isExported(draft) { return "Exported" }
@@ -2670,7 +2700,7 @@ private struct MyTimesheetsHubView: View {
         let _ = bookingStore.revision
         let _ = managerScheduleStore.revision
         guard let user = userStore.displayUser else { return nil }
-        let draft = TimesheetDraftStore.load(userId: user.id, weekStart: week.start)
+        let draft = TimesheetDraftStore.load(userId: sheetUserId(for: week, user: user), weekStart: week.start)
         return SignedTimesheetChangeContext.shared.change(draft: draft, user: user, period: week)
     }
 
@@ -2683,14 +2713,14 @@ private struct MyTimesheetsHubView: View {
         let _ = bookingStore.revision
         let _ = managerScheduleStore.revision
         guard let user = userStore.displayUser else { return .notDue }
-        let draft = TimesheetDraftStore.load(userId: user.id, weekStart: week.start)
+        let draft = TimesheetDraftStore.load(userId: sheetUserId(for: week, user: user), weekStart: week.start)
         return SignedTimesheetChangeContext.shared.revisionDue(draft: draft, user: user, period: week)
     }
 
     /// "REV 1" when the sheet stored for `week` is a revision (`timesheetRevisionLabel`), else "".
     private func revisionLabel(for week: WeekRange) -> String {
         guard let user = userStore.displayUser else { return "" }
-        return TimesheetDraftStore.revisionLabel(for: TimesheetDraftStore.load(userId: user.id, weekStart: week.start))
+        return TimesheetDraftStore.revisionLabel(for: TimesheetDraftStore.load(userId: sheetUserId(for: week, user: user), weekStart: week.start))
     }
 }
 
@@ -2832,7 +2862,8 @@ private struct MyTimesheetView: View {
                 writerIsSubject: true,
                 liveLines: lines,
                 firebaseBackend: firebaseBackend,
-                organizationId: orgId
+                organizationId: orgId,
+                sheetUserId: currentUserId
             )
             await MainActor.run {
                 isCreatingRevision = false
@@ -2865,13 +2896,19 @@ private struct MyTimesheetView: View {
         case priceWork, expense
     }
 
-    init(settings: OrganizationInvoicingSettings, week: WeekRange? = nil) {
+    /// Guardrail 1: the id this pay run's sheet is filed under when it is another id the person goes by (a former
+    /// invite id, a second users document); nil = their own id (`TimesheetSheetTarget.userId`).
+    private let sheetUserIdSeed: String?
+
+    init(settings: OrganizationInvoicingSettings, week: WeekRange? = nil, sheetUserId: String? = nil) {
         self.settings = settings
+        self.sheetUserIdSeed = sheetUserId
         _week = State(initialValue: week ?? TimesheetPayrollPolicy.payPeriodContaining(settings: settings))
     }
 
+    /// The id the sheet's document is filed under (reads, the live listener and saves) — never the person's identity.
     private var currentUserId: String {
-        userStore.displayUser?.id ?? "unknown"
+        TimesheetSheetTarget.userId(sheetUserId: sheetUserIdSeed, personId: userStore.displayUser?.id ?? "unknown")
     }
 
     private var shiftCount: Int {
@@ -2948,7 +2985,11 @@ private struct MyTimesheetView: View {
     /// signed (only once the whole pay run's bookings have loaded — never from a partial load).
     private var bookingChange: RulebookSignedTimesheetChange? {
         guard let currentUser = userStore.displayUser, SignedTimesheetChanges.isSigned(draft) else { return nil }
-        return SignedTimesheetChanges.change(draft: draft, user: currentUser, period: week, inputs: changeInputs, lines: payrollLines)
+        // RULEBOOK 1.97.0: pay is compared only once the pay inputs have loaded (the signing gate).
+        return SignedTimesheetChanges.change(
+            draft: draft, user: currentUser, period: week, inputs: changeInputs, lines: payrollLines,
+            payLoaded: payInputsBlockMessage == nil
+        )
     }
 
     /// The inputs of the 1.47.0 booking comparison (and the 1.77.0 change details, which run the same comparison).
@@ -2973,7 +3014,8 @@ private struct MyTimesheetView: View {
         guard let currentUser = userStore.displayUser else { return .empty }
         return SignedTimesheetChanges.changeDetails(
             draft: draft, user: currentUser, period: week, inputs: changeInputs, lines: payrollLines,
-            currency: OrganizationRulebookContext.currencyCode, viewerIsReviewer: false
+            currency: OrganizationRulebookContext.currencyCode, viewerIsReviewer: false,
+            payLoaded: payInputsBlockMessage == nil
         )
     }
 
@@ -3002,7 +3044,7 @@ private struct MyTimesheetView: View {
     /// sheet is not exported or the script did not answer.
     private var personRevisionCheck: RulebookTimesheetRevisionCheck? {
         guard TimesheetApprovalPolicy.isExported(draft), let currentUser = userStore.displayUser else { return nil }
-        let chain = TimesheetDraftStore.latestVersionChain(for: draft, userId: currentUser.id, weekStart: week.start)
+        let chain = TimesheetDraftStore.latestVersionChain(for: draft, userId: currentUserId, weekStart: week.start)
         let reviewerInput: [String: Any] = [
             "writerUserId": Auth.auth().currentUser?.uid ?? currentUser.id,
             "subjectUserId": currentUser.id,
@@ -4028,7 +4070,8 @@ private struct MyTimesheetView: View {
                 ? CanonicalBusinessEngine.timesheetSignedEntriesChangedPersonMessage
                 : bookingChange?.lateExtrasOnly == true
                 ? CanonicalBusinessEngine.timesheetLateExtraWaitingLabel
-                : CanonicalBusinessEngine.signedTimesheetChangedMessage
+                // RULEBOOK 1.97.0: the rulebook's own text (the pay text when only pay changed).
+                : bookingChange?.message ?? CanonicalBusinessEngine.signedTimesheetChangedMessage
             await MainActor.run { invoiceErrorMessage = message }
             return
         }
@@ -6616,7 +6659,8 @@ private struct OperativeTimesheetReviewView: View {
     private var reviewerChangeDetails: RulebookTimesheetChangeDetails {
         SignedTimesheetChanges.changeDetails(
             draft: draft, user: operative, period: week, inputs: reviewerChangeInputs, lines: payrollSummary.lineItems,
-            currency: OrganizationRulebookContext.currencyCode, viewerIsReviewer: true
+            currency: OrganizationRulebookContext.currencyCode, viewerIsReviewer: true,
+            payLoaded: payInputsBlockMessage == nil
         )
     }
 
@@ -6886,8 +6930,10 @@ private struct OperativeTimesheetReviewView: View {
     /// have loaded).
     private var bookingChange: RulebookSignedTimesheetChange? {
         guard SignedTimesheetChanges.isSigned(draft) else { return nil }
+        // RULEBOOK 1.97.0: pay is compared only once the pay inputs have loaded (the signing gate).
         return SignedTimesheetChanges.change(
-            draft: draft, user: operative, period: week, inputs: reviewerChangeInputs, lines: payrollSummary.lineItems
+            draft: draft, user: operative, period: week, inputs: reviewerChangeInputs, lines: payrollSummary.lineItems,
+            payLoaded: payInputsBlockMessage == nil
         )
     }
 
@@ -7964,9 +8010,12 @@ private struct OperativeTimesheetReviewView: View {
                         break
                     }
                 }
+                // RULEBOOK 1.96.0: whether the viewer may book it again (`canWriteBooking`), for the rebook note.
+                let canRebook = reviewViewerCanRebook(row, collection: collection)
                 guard let warning = CanonicalBusinessEngine.timesheetReviewDeleteBookingWarning(
                           summary: summary,
-                          overtimeLine: row.isOvertimeLine
+                          overtimeLine: row.isOvertimeLine,
+                          viewerCanRebook: canRebook
                       ),
                       let plan = CanonicalBusinessEngine.timesheetReviewBookingDelete(
                           bookingId: booking["id"] as? String ?? "",
@@ -7976,15 +8025,6 @@ private struct OperativeTimesheetReviewView: View {
                     reviewBookingNotice = TimesheetWeeklyReportOverrideBuilder.rulebookCheckFailedMessage
                     return
                 }
-                // Owner 26 Nov: who may bring the booking back (`canDeleteBooking` from the stores, admins any).
-                let mayDelete: Bool = {
-                    guard let uuid = TimesheetPayrollLineBookingLookup.bookingId(from: row.bookingId ?? row.id) else { return false }
-                    if collection == "managerSiteBookings" {
-                        return managerScheduleStore.managerSiteBookings.first(where: { $0.id == uuid })
-                            .map { managerScheduleStore.canDeleteBooking($0) } ?? false
-                    }
-                    return bookingStore.bookings.first(where: { $0.id == uuid }).map { bookingStore.canDeleteBooking($0) } ?? false
-                }()
                 pendingReviewRemoval = TimesheetReviewRemoval(
                     warning: warning,
                     action: .delete(plan),
@@ -7996,16 +8036,33 @@ private struct OperativeTimesheetReviewView: View {
                         booking: booking,
                         write: nil,
                         editedBy: uid
-                    ),
-                    showsRebookNote: TimesheetReviewDeleteUndo.showsNote(
-                        viewerIsAdmin: userStore.displayUser?.isRosterAdmin == true,
-                        viewerMayDeleteBooking: mayDelete
                     )
                 )
             } catch {
                 reviewBookingNotice = TimesheetReviewBookingWriteError.from(error).message
             }
         }
+    }
+
+    /// RULEBOOK 1.96.0 `viewerCanRebook`: `canWriteBooking` for the line's booking as the stores hold it. Nil when the
+    /// booking is not loaded or the rulebook did not answer (no note is shown on a guess).
+    private func reviewViewerCanRebook(_ row: TimesheetPayrollLineItem, collection: String) -> Bool? {
+        guard let uuid = TimesheetPayrollLineBookingLookup.bookingId(from: row.bookingId ?? row.id) else { return nil }
+        if collection == "managerSiteBookings" {
+            guard let booking = managerScheduleStore.managerSiteBookings.first(where: { $0.id == uuid }) else { return nil }
+            let jobLocation = booking.locationType == .project || booking.locationType == .smallWork
+            let locationId: String? = jobLocation
+                ? (booking.locationKey ?? booking.locationId.map { WorkDocumentKeys.storedId(for: $0) })
+                : nil
+            return JobAccessContext.viewerCanRebook(
+                collection: collection,
+                userId: booking.userId,
+                locationType: booking.locationType.rawValue,
+                locationId: locationId
+            )
+        }
+        guard let booking = bookingStore.bookings.first(where: { $0.id == uuid }) else { return nil }
+        return JobAccessContext.viewerCanRebook(collection: "bookings", projectId: booking.storedProjectId)
     }
 
     /// Review of #276 (RULEBOOK 1.74.0): the reviewer's record needs the stored sheet's document id. A copy read before

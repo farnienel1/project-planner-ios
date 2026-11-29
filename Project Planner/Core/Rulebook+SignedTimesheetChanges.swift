@@ -22,13 +22,17 @@ nonisolated struct TimesheetSignedBookingRow: Codable, Hashable, Sendable {
     var personId: String
     /// `signedTimesheetBookingPlace` of the booking when signed ('' when unknown).
     var place: String
+    /// RULEBOOK 1.97.0 §8: what the booking paid when signed, in pennies (the lines' `amount`); nil on rows written
+    /// before 1.97.0 (or by an older build) — those never reopen for pay. Kept on every read and save.
+    var amountPence: Int? = nil
 
-    init(bookingId: String, collection: String, fingerprint: String, personId: String, place: String) {
+    init(bookingId: String, collection: String, fingerprint: String, personId: String, place: String, amountPence: Int? = nil) {
         self.bookingId = bookingId
         self.collection = collection
         self.fingerprint = fingerprint
         self.personId = personId
         self.place = place
+        self.amountPence = amountPence
     }
 
     /// A stored row (Firestore map or script answer). Nil without a booking id.
@@ -41,18 +45,27 @@ nonisolated struct TimesheetSignedBookingRow: Codable, Hashable, Sendable {
         }
         let bookingId = text("bookingId")
         guard !bookingId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        let pence: Int? = (row["amountPence"] as? NSNumber).flatMap { number in
+            let value = number.doubleValue
+            return value.isFinite ? Int(value.rounded()) : nil
+        }
         self.init(
             bookingId: bookingId,
             collection: text("collection"),
             fingerprint: text("fingerprint"),
             personId: text("personId"),
-            place: text("place")
+            place: text("place"),
+            amountPence: pence
         )
     }
 
-    /// The stored shape: every field a string (web writes exactly these five).
+    /// The stored shape: the five text fields web writes, plus `amountPence` (a number, 1.97.0) when known.
     var storedMap: [String: Any] {
-        ["bookingId": bookingId, "collection": collection, "fingerprint": fingerprint, "personId": personId, "place": place]
+        var map: [String: Any] = [
+            "bookingId": bookingId, "collection": collection, "fingerprint": fingerprint, "personId": personId, "place": place,
+        ]
+        if let amountPence { map["amountPence"] = amountPence }
+        return map
     }
 }
 
@@ -86,6 +99,9 @@ nonisolated struct RulebookSignedTimesheetChange: Equatable, Hashable, Sendable 
     /// RULEBOOK 1.76.0 (owner answer 23 Nov, b): signed price work or expenses changed after sign-off (Make changes); the
     /// line manager signs it off again — nobody else signs, and it is not a late extra.
     let signedEntriesChanged: Bool
+    /// RULEBOOK 1.97.0 §8: bookings whose pay changed since the person signed (compared only when the screen passed
+    /// `payLoaded`). When it is the only change, `message` / `reviewerMessage` are the pay texts.
+    let payChangedBookingIds: [String]
 
     init?(json: Any?) {
         guard let row = json as? [String: Any], let changed = row["changed"] as? Bool else { return nil }
@@ -104,6 +120,7 @@ nonisolated struct RulebookSignedTimesheetChange: Equatable, Hashable, Sendable 
         self.snapshotGapBookingIds = row["snapshotGapBookingIds"] as? [String] ?? []
         self.snapshotGapOnly = row["snapshotGapOnly"] as? Bool ?? false
         self.signedEntriesChanged = row["signedEntriesChanged"] as? Bool ?? false
+        self.payChangedBookingIds = row["payChangedBookingIds"] as? [String] ?? []
     }
 
     /// The whole answer as script JSON (every field the rulebook returns), for rules that take a change back
@@ -125,6 +142,7 @@ nonisolated struct RulebookSignedTimesheetChange: Equatable, Hashable, Sendable 
             "snapshotGapBookingIds": snapshotGapBookingIds,
             "snapshotGapOnly": snapshotGapOnly,
             "signedEntriesChanged": signedEntriesChanged,
+            "payChangedBookingIds": payChangedBookingIds,
         ]
     }
 
@@ -244,7 +262,10 @@ extension CanonicalBusinessEngine {
         personIds: [String]?,
         liveLoaded: Bool,
         selfSigned: Bool,
-        lateExtras: RulebookLateExtrasSummary? = nil
+        lateExtras: RulebookLateExtrasSummary? = nil,
+        /// RULEBOOK 1.97.0: the screen's pay inputs (pay profile, rate history, working hours) have loaded, so the
+        /// lines' `amount` is real and pay is compared. Lists and counts pass false (pay not compared).
+        payLoaded: Bool = false
     ) -> RulebookSignedTimesheetChange? {
         var input: [String: Any] = [
             "sheet": sheet,
@@ -252,6 +273,7 @@ extension CanonicalBusinessEngine {
             "liveLoaded": liveLoaded,
             "selfSigned": selfSigned,
         ]
+        if payLoaded { input["payLoaded"] = true }
         input["liveBookings"] = liveBookings.map { $0 as Any } ?? NSNull()
         input["tombstonedBookingIds"] = tombstonedBookingIds.map { $0 as Any } ?? NSNull()
         input["personIds"] = personIds.map { $0 as Any } ?? NSNull()
@@ -397,6 +419,8 @@ enum SignedTimesheetChangeInputs {
             ]
             row["bookingId"] = storedBookingId(line.bookingId, keys: keys) ?? NSNull()
             row["bookingFingerprint"] = line.bookingFingerprint ?? NSNull()
+            // RULEBOOK 1.97.0: the line's money, for the record's `amountPence` and the pay comparison.
+            if line.amount.isFinite { row["amount"] = line.amount }
             return row
         }
     }
@@ -528,7 +552,9 @@ enum SignedTimesheetChanges {
         user: AppUser,
         period: WeekRange,
         inputs: Inputs,
-        lines: [TimesheetPayrollLineItem]? = nil
+        lines: [TimesheetPayrollLineItem]? = nil,
+        /// RULEBOOK 1.97.0: true only on a timesheet screen whose pay inputs have loaded (the signing gate).
+        payLoaded: Bool = false
     ) -> RulebookSignedTimesheetChange? {
         guard isSigned(draft) else { return nil }
         let keys = SignedTimesheetChangeInputs.documentKeys(bookings: inputs.bookings, managerBookings: inputs.managerBookings)
@@ -547,7 +573,8 @@ enum SignedTimesheetChanges {
             liveLoaded: inputs.liveLoaded,
             selfSigned: !TimesheetApprovalPolicy.requiresLineManagerCounterSign(for: user),
             // RULEBOOK 1.54.0 §8: late extras waiting for the line manager (`timesheetLateExtrasSummary`).
-            lateExtras: TimesheetLateExtrasSupport.summary(draft)
+            lateExtras: TimesheetLateExtrasSupport.summary(draft),
+            payLoaded: payLoaded && lines != nil
         )
     }
 
