@@ -621,6 +621,8 @@ var ProjectPlannerCanonical = (() => {
     SIGNED_TIMESHEET_CHANGED_STATUS: () => SIGNED_TIMESHEET_CHANGED_STATUS,
     SIGNED_TIMESHEET_EXPORTED_CHANGED_MESSAGE: () => SIGNED_TIMESHEET_EXPORTED_CHANGED_MESSAGE,
     SIGNED_TIMESHEET_EXPORT_SKIPPED_MESSAGE: () => SIGNED_TIMESHEET_EXPORT_SKIPPED_MESSAGE,
+    SIGNED_TIMESHEET_PAY_CHANGED_MESSAGE: () => SIGNED_TIMESHEET_PAY_CHANGED_MESSAGE,
+    SIGNED_TIMESHEET_PAY_CHANGED_REVIEWER_MESSAGE: () => SIGNED_TIMESHEET_PAY_CHANGED_REVIEWER_MESSAGE,
     SITE_AUDIT_FIELD_LABELS: () => SITE_AUDIT_FIELD_LABELS,
     SITE_AUDIT_FIELD_LIMITS: () => SITE_AUDIT_FIELD_LIMITS,
     SITE_AUDIT_REPORT_COLORS: () => SITE_AUDIT_REPORT_COLORS,
@@ -14285,7 +14287,8 @@ var ProjectPlannerCanonical = (() => {
     message: null,
     reviewerMessage: null,
     snapshotGapBookingIds: [],
-    snapshotGapOnly: false
+    snapshotGapOnly: false,
+    payChangedBookingIds: []
   };
   function timesheetChangesWithLateExtras(bookingChange, late) {
     const waiting = late?.waitingForLineManager === true;
@@ -16934,6 +16937,8 @@ var ProjectPlannerCanonical = (() => {
   var SIGNED_TIMESHEET_CHANGED_REVIEWER_MESSAGE = "Bookings have changed since this timesheet was signed. It is back with the person to review and sign again; you can counter-sign once they have.";
   var SIGNED_TIMESHEET_CHANGED_COUNTERSIGN_MESSAGE = "Bookings changed after you counter-signed and the person has signed the new figures. Counter-sign again to approve them.";
   var SIGNED_TIMESHEET_EXPORTED_CHANGED_MESSAGE = "Bookings have changed since this timesheet was exported. The exported timesheet stays as it was \u2014 correct anything on the next timesheet.";
+  var SIGNED_TIMESHEET_PAY_CHANGED_MESSAGE = "Your pay for one or more days changed after you signed (a rate or working-hours change). Please review and sign again.";
+  var SIGNED_TIMESHEET_PAY_CHANGED_REVIEWER_MESSAGE = "Pay for one or more days changed after this timesheet was signed (a rate or working-hours change). It is back with the person to review and sign again; you can counter-sign once they have.";
   var SIGNED_TIMESHEET_EXPORT_SKIPPED_MESSAGE = "Not exported \u2014 bookings changed since it was signed; it is back with the person to sign again.";
   var RECORD_SIGNATURE_TOLERANCE_MS = 5 * 60 * 1e3;
   var RECORD_SIGNED_AT_MATCH_MS = 1e3;
@@ -17031,7 +17036,8 @@ var ProjectPlannerCanonical = (() => {
       if (!booking) continue;
       const key8 = keyOf(booking.collection, booking.bookingId);
       if (!side.has(key8)) {
-        side.set(key8, { bookingId: booking.bookingId, fingerprint: text20(r.fingerprint), personId: text20(r.personId), place: text20(r.place), writtenMs: null });
+        const amountPence = typeof r.amountPence === "number" && Number.isFinite(r.amountPence) ? Math.round(r.amountPence) : null;
+        side.set(key8, { bookingId: booking.bookingId, fingerprint: text20(r.fingerprint), personId: text20(r.personId), place: text20(r.place), writtenMs: null, amountPence });
       }
     }
     return side;
@@ -17222,6 +17228,21 @@ var ProjectPlannerCanonical = (() => {
       }
     };
   }
+  function linePence(line) {
+    return typeof line.amount === "number" && Number.isFinite(line.amount) ? Math.round(line.amount * 100) : null;
+  }
+  function liveAmounts(lines) {
+    const out = /* @__PURE__ */ new Map();
+    for (const line of lines) {
+      if (!line || line.isLeave === true || line.isPayeDay === true) continue;
+      const key8 = signedTimesheetLineBookingKey(line);
+      if (!key8) continue;
+      const pence = linePence(line);
+      const held = out.get(key8);
+      out.set(key8, held === void 0 ? pence : held == null || pence == null ? null : held + pence);
+    }
+    return out;
+  }
   function signedTimesheetBookingRecord(liveLines, liveBookings) {
     const docs = /* @__PURE__ */ new Map();
     for (const doc of liveBookings ?? []) if (doc && text20(doc.bookingId)) docs.set(keyOf(text20(doc.collection) || "bookings", text20(doc.bookingId)), doc);
@@ -17232,13 +17253,25 @@ var ProjectPlannerCanonical = (() => {
       if (!booking) continue;
       const key8 = keyOf(booking.collection, booking.bookingId);
       const fingerprint = text20(line.bookingFingerprint);
+      const pence = linePence(line);
       const held = out.get(key8);
       if (held) {
         if (!held.fingerprint && fingerprint) held.fingerprint = fingerprint;
+        if (held.amountPence != null) {
+          if (pence == null) delete held.amountPence;
+          else held.amountPence += pence;
+        }
         continue;
       }
       const doc = docs.get(key8);
-      out.set(key8, { bookingId: booking.bookingId, collection: booking.collection, fingerprint, personId: text20(doc?.personId), place: signedTimesheetBookingPlace(doc) });
+      out.set(key8, {
+        bookingId: booking.bookingId,
+        collection: booking.collection,
+        fingerprint,
+        personId: text20(doc?.personId),
+        place: signedTimesheetBookingPlace(doc),
+        ...pence != null ? { amountPence: pence } : {}
+      });
     }
     return Array.from(out.entries()).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([, row3]) => row3);
   }
@@ -17255,7 +17288,8 @@ var ProjectPlannerCanonical = (() => {
       message: null,
       reviewerMessage: null,
       snapshotGapBookingIds: [],
-      snapshotGapOnly: false
+      snapshotGapOnly: false,
+      payChangedBookingIds: []
     };
     const sheet = input.sheet;
     if (!sheet) return none;
@@ -17329,11 +17363,29 @@ var ProjectPlannerCanonical = (() => {
         gap.push(row3.bookingId);
       }
     }
-    const personChanged = operativeSignedMs != null || override ? !isEmptyDiff(personDiff) : false;
+    const payChanged = [];
+    const managerSignedMs = realMs(sheet.managerSignedAt) ?? realMs(sheet.approvedAt);
+    const counterSigned = managerSignedMs != null && operativeSignedMs != null && managerSignedMs >= operativeSignedMs;
+    if (input.payLoaded === true && record24 && !exported && input.selfSigned !== true && !counterSigned) {
+      const amounts = liveAmounts(input.liveLines ?? []);
+      const already = new Set([...personDiff?.changed ?? [], ...personDiff?.removed ?? []].map((id2) => normalizeDocumentId(id2)));
+      for (const [key8, row3] of record24) {
+        if (row3.amountPence == null || !live.has(key8) || reviewerEdits?.has(key8)) continue;
+        const now = amounts.get(key8);
+        if (now == null || Math.abs(now - row3.amountPence) < 1 || already.has(normalizeDocumentId(row3.bookingId))) continue;
+        payChanged.push(row3.bookingId);
+      }
+    }
+    const personChanged = operativeSignedMs != null || override ? !isEmptyDiff(personDiff) || payChanged.length > 0 : false;
     const snapshotChanged = !isEmptyDiff(snapshotDiff);
     const gapChanged = gap.length > 0;
     if (!personChanged && !snapshotChanged && !gapChanged) return base;
-    const gapFields = { snapshotGapBookingIds: gap, snapshotGapOnly: gapChanged && !personChanged && !snapshotChanged };
+    const gapFields = {
+      snapshotGapBookingIds: gap,
+      snapshotGapOnly: gapChanged && !personChanged && !snapshotChanged,
+      payChangedBookingIds: payChanged
+    };
+    const payOnly = payChanged.length > 0 && isEmptyDiff(personDiff);
     if (!personChanged && !snapshotChanged) {
       const ids2 = { basis: record24 ? "fingerprint" : "bookingIds", changedBookingIds: [], addedBookingIds: [], removedBookingIds: [] };
       if (exported) return { ...base, ...ids2, ...gapFields, changed: true, reviewerMessage: SIGNED_TIMESHEET_EXPORTED_CHANGED_MESSAGE };
@@ -17349,7 +17401,7 @@ var ProjectPlannerCanonical = (() => {
         reviewerMessage: waitingFor2 === "person" ? SIGNED_TIMESHEET_CHANGED_REVIEWER_MESSAGE : SIGNED_TIMESHEET_CHANGED_COUNTERSIGN_MESSAGE
       };
     }
-    const used = personChanged ? personDiff : snapshotDiff;
+    const used = payOnly ? { changed: [], added: [], removed: [], basis: "fingerprint" } : personChanged ? personDiff : snapshotDiff;
     const ids = {
       ...gapFields,
       basis: used.basis,
@@ -17367,8 +17419,8 @@ var ProjectPlannerCanonical = (() => {
       changed: true,
       reopened: true,
       waitingFor,
-      message: waitingFor === "person" ? SIGNED_TIMESHEET_CHANGED_MESSAGE : null,
-      reviewerMessage: waitingFor === "person" ? SIGNED_TIMESHEET_CHANGED_REVIEWER_MESSAGE : SIGNED_TIMESHEET_CHANGED_COUNTERSIGN_MESSAGE
+      message: waitingFor === "person" ? payOnly ? SIGNED_TIMESHEET_PAY_CHANGED_MESSAGE : SIGNED_TIMESHEET_CHANGED_MESSAGE : null,
+      reviewerMessage: waitingFor === "person" ? payOnly ? SIGNED_TIMESHEET_PAY_CHANGED_REVIEWER_MESSAGE : SIGNED_TIMESHEET_CHANGED_REVIEWER_MESSAGE : SIGNED_TIMESHEET_CHANGED_COUNTERSIGN_MESSAGE
     };
   }
   function signedTimesheetActions(change) {
@@ -18150,8 +18202,8 @@ var ProjectPlannerCanonical = (() => {
   // lib/canonical/rulebookStamp.ts
   function rulebookStamp() {
     return {
-      version: true ? "1.96.0" : "",
-      sha256: true ? "ad45f7368d2ad19db10ede2ed380eb56988298dee3501d7ddfc9b7a2998c357f" : ""
+      version: true ? "1.97.0" : "",
+      sha256: true ? "24aa6f08713305e65d244ec10f099ccf4a525bb2fb91a12611ef981993642101" : ""
     };
   }
   function rulebookVersionLabel(version) {
@@ -29605,7 +29657,8 @@ var ProjectPlannerCanonical = (() => {
       selfSigned: input.selfSigned,
       liveBookings: input.liveBookings,
       tombstonedBookingIds: input.tombstonedBookingIds,
-      personIds: input.personIds
+      personIds: input.personIds,
+      payLoaded: input.payLoaded
     });
     const record24 = /* @__PURE__ */ new Map();
     for (const raw of Array.isArray(sheet?.operativeSignedBookings) ? sheet?.operativeSignedBookings : []) {

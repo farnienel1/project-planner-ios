@@ -359,6 +359,7 @@ final class Rulebook1470Tests: XCTestCase {
         XCTAssertEqual(row.personId.lowercased(), personId.lowercased())
         XCTAssertEqual(row.place, "job|\(jobUUID.uuidString.lowercased())")
         XCTAssertEqual(row.fingerprint, fingerprint(signed))
+        XCTAssertEqual(row.amountPence, 25_000, "RULEBOOK 1.97.0: the line's £250 is passed as `amount`")
         XCTAssertEqual(draft.operativeSignedBookingsSignedAt, signedAt)
         XCTAssertNil(draft.operativeSignedBookingsAt, "server time, written with the save")
         XCTAssertEqual(draft.operativeSignedBookingsAtPending, true)
@@ -369,7 +370,9 @@ final class Rulebook1470Tests: XCTestCase {
         let map = TimesheetDraftStore.asFirestoreMap(draft)
         let rows = try XCTUnwrap(map["operativeSignedBookings"] as? [[String: Any]])
         XCTAssertEqual(rows.count, 1)
-        XCTAssertEqual(Set(rows[0].keys), ["bookingId", "collection", "fingerprint", "personId", "place"])
+        // RULEBOOK 1.97.0: the line's amount is signed too (`amountPence`) and survives the save and the read.
+        XCTAssertEqual(Set(rows[0].keys), ["bookingId", "collection", "fingerprint", "personId", "place", "amountPence"])
+        XCTAssertEqual(rows[0]["amountPence"] as? Int, 25_000)
         XCTAssertTrue(map["operativeSignedBookingsSignedAt"] is Timestamp)
         XCTAssertTrue(map["operativeSignedBookingsAt"] is Timestamp)
         let back = try XCTUnwrap(TimesheetDraftStore.decodeFirestoreMap(map))

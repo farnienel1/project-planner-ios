@@ -2985,7 +2985,11 @@ private struct MyTimesheetView: View {
     /// signed (only once the whole pay run's bookings have loaded — never from a partial load).
     private var bookingChange: RulebookSignedTimesheetChange? {
         guard let currentUser = userStore.displayUser, SignedTimesheetChanges.isSigned(draft) else { return nil }
-        return SignedTimesheetChanges.change(draft: draft, user: currentUser, period: week, inputs: changeInputs, lines: payrollLines)
+        // RULEBOOK 1.97.0: pay is compared only once the pay inputs have loaded (the signing gate).
+        return SignedTimesheetChanges.change(
+            draft: draft, user: currentUser, period: week, inputs: changeInputs, lines: payrollLines,
+            payLoaded: payInputsBlockMessage == nil
+        )
     }
 
     /// The inputs of the 1.47.0 booking comparison (and the 1.77.0 change details, which run the same comparison).
@@ -3010,7 +3014,8 @@ private struct MyTimesheetView: View {
         guard let currentUser = userStore.displayUser else { return .empty }
         return SignedTimesheetChanges.changeDetails(
             draft: draft, user: currentUser, period: week, inputs: changeInputs, lines: payrollLines,
-            currency: OrganizationRulebookContext.currencyCode, viewerIsReviewer: false
+            currency: OrganizationRulebookContext.currencyCode, viewerIsReviewer: false,
+            payLoaded: payInputsBlockMessage == nil
         )
     }
 
@@ -4065,7 +4070,8 @@ private struct MyTimesheetView: View {
                 ? CanonicalBusinessEngine.timesheetSignedEntriesChangedPersonMessage
                 : bookingChange?.lateExtrasOnly == true
                 ? CanonicalBusinessEngine.timesheetLateExtraWaitingLabel
-                : CanonicalBusinessEngine.signedTimesheetChangedMessage
+                // RULEBOOK 1.97.0: the rulebook's own text (the pay text when only pay changed).
+                : bookingChange?.message ?? CanonicalBusinessEngine.signedTimesheetChangedMessage
             await MainActor.run { invoiceErrorMessage = message }
             return
         }
@@ -6653,7 +6659,8 @@ private struct OperativeTimesheetReviewView: View {
     private var reviewerChangeDetails: RulebookTimesheetChangeDetails {
         SignedTimesheetChanges.changeDetails(
             draft: draft, user: operative, period: week, inputs: reviewerChangeInputs, lines: payrollSummary.lineItems,
-            currency: OrganizationRulebookContext.currencyCode, viewerIsReviewer: true
+            currency: OrganizationRulebookContext.currencyCode, viewerIsReviewer: true,
+            payLoaded: payInputsBlockMessage == nil
         )
     }
 
@@ -6923,8 +6930,10 @@ private struct OperativeTimesheetReviewView: View {
     /// have loaded).
     private var bookingChange: RulebookSignedTimesheetChange? {
         guard SignedTimesheetChanges.isSigned(draft) else { return nil }
+        // RULEBOOK 1.97.0: pay is compared only once the pay inputs have loaded (the signing gate).
         return SignedTimesheetChanges.change(
-            draft: draft, user: operative, period: week, inputs: reviewerChangeInputs, lines: payrollSummary.lineItems
+            draft: draft, user: operative, period: week, inputs: reviewerChangeInputs, lines: payrollSummary.lineItems,
+            payLoaded: payInputsBlockMessage == nil
         )
     }
 
