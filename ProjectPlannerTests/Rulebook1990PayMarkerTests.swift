@@ -67,20 +67,22 @@ final class Rulebook1990PayMarkerTests: XCTestCase {
 
     func testReviewerChangeShowsForThePerson() throws {
         let signed: [String: Any] = ["seconds": Int(signedSeconds), "nanoseconds": 0]
-        var booking: [String: Any] = [
+        // Signed 07:00–19:00; the line manager shortened it to 07:00–16:00.
+        let signedBooking: [String: Any] = [
             "date": ["seconds": 1_763_337_600, "nanoseconds": 0],
             "operativeId": "op1",
             "projectId": "J1",
             "timeSlot": "CUSTOM_HOURS",
             "workStartTime": "07:00",
-            "workEndTime": "16:00",
+            "workEndTime": "19:00",
             "status": "Confirmed",
         ]
-        let after = CanonicalBusinessEngine.timesheetReviewBookingDocument(collection: "bookings", id: "b1", data: booking)
-        booking["workEndTime"] = "19:00"
+        var edited = signedBooking
+        edited["workEndTime"] = "16:00"
+        let after = CanonicalBusinessEngine.timesheetReviewBookingDocument(collection: "bookings", id: "b1", data: edited)
         let record = try XCTUnwrap(CanonicalBusinessEngine.timesheetReviewerBookingEditRecord(
             sheet: ["operativeSignedAt": signed], collection: "bookings", bookingId: "b1", after: after, deleted: false,
-            editedBy: "lm", before: CanonicalBusinessEngine.timesheetReviewerEditBefore(data: booking, deleted: false)
+            editedBy: "lm", before: CanonicalBusinessEngine.timesheetReviewerEditBefore(data: signedBooking, deleted: false)
         ))
         let details = CanonicalBusinessEngine.timesheetReviewerChangesForPerson(
             sheet: ["operativeSignedAt": signed, "reviewerBookingEdits": [record.key: record.value]],

@@ -33,9 +33,9 @@ extension CanonicalBusinessEngine {
     }
 
     /// `TIMESHEET_REVIEWER_BOOKING_EDITS_FIELD` (`reviewerBookingEdits`).
-    nonisolated static var timesheetReviewerBookingEditsField: String {
+    /// Read once (the field name never changes while the app runs).
+    nonisolated static let timesheetReviewerBookingEditsField: String =
         reviewerEditText("TIMESHEET_REVIEWER_BOOKING_EDITS_FIELD", fallback: "reviewerBookingEdits")
-    }
 
     /// `TIMESHEET_REVIEW_BOOKING_UPDATED_MESSAGE` — after a reviewer's ⚙ / ✕ (the sheet stays with the reviewer).
     nonisolated static var timesheetReviewBookingUpdatedMessage: String {
@@ -367,9 +367,9 @@ enum TimesheetReviewerBookingEdits {
 /// RULEBOOK 1.99.0 §8: the sheet's `payChangeMarker` map (written by the server only), read only.
 enum TimesheetPayChangeMarkerSupport {
     /// `TIMESHEET_PAY_CHANGE_MARKER_FIELD` (`payChangeMarker`).
-    static var field: String {
+    /// Read once (the field name never changes while the app runs).
+    static let field: String =
         CanonicalBusinessEngine.constant("TIMESHEET_PAY_CHANGE_MARKER_FIELD", as: String.self) ?? "payChangeMarker"
-    }
 
     /// The stored map as JSON text, every Firestore instant as epoch ms. Nil when the sheet has none.
     static func jsonText(fromStoredSheet sheet: [String: Any]) -> String? {
@@ -439,6 +439,8 @@ enum TimesheetReviewerEditRecorder {
         draft.revisionDraft = read.revisionDraft
         draft.originalStoredUserId = draft.originalStoredUserId ?? read.originalStoredUserId
         draft.reviewerBookingEditsJSON = read.reviewerBookingEditsJSON
+        // RULEBOOK 1.99.0: the server's pay-change marker belongs to the version read too (read only).
+        draft.payChangeMarkerJSON = read.payChangeMarkerJSON
     }
 
     /// After the write: `TIMESHEET_REVIEW_BOOKING_UPDATED_MESSAGE`, or — when nothing was recorded and the person has
