@@ -473,7 +473,7 @@ final class Rulebook1550Tests: XCTestCase {
             let person = (result?["people"] as? [[String: Any]])?.first
             return (person?["check"] as? [String: Any])?["label"] as? String
         }
-        XCTAssertEqual(label(1), "Timesheet: Signed · REV 1 · Invoice £250.00 ✓")
-        XCTAssertEqual(label(0), "Timesheet: Signed · Invoice £250.00 ✓")
+        XCTAssertEqual(label(1), "Timesheet: Signed · REV 1 · Timesheet £250.00 ✓")
+        XCTAssertEqual(label(0), "Timesheet: Signed · Timesheet £250.00 ✓")
     }
 }

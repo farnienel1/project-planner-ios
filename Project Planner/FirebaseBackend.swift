@@ -8766,6 +8766,8 @@ class FirebaseBackend: ObservableObject {
         booking.projectKey = storedProjectId
         // Firestore ids are case-sensitive: keep any id that `uuidString` would not spell the same way.
         booking.documentId = row.id == booking.id.uuidString ? nil : row.id
+        // RULEBOOK 1.98.0 §8: the re-created booking's marker (`restoredFrom`).
+        booking.restoredFrom = row.restoredFrom
         return booking
     }
 
@@ -8801,6 +8803,8 @@ class FirebaseBackend: ObservableObject {
             booking.documentId = row.id == booking.id.uuidString ? nil : row.id
             booking.locationKey = locationKey?.isEmpty == false ? locationKey : nil
             booking.otMultiplierOverride = overtimeRates[row.id]
+            // RULEBOOK 1.98.0 §8: the re-created booking's marker (`restoredFrom`).
+            booking.restoredFrom = row.restoredFrom
             return booking
         }
     }

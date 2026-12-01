@@ -271,7 +271,11 @@ final class Rulebook1540Tests: XCTestCase {
         var edited = draft
         edited.lateExtras?[0].amount = 30
         edited.lateExtras?[0].reviewFingerprint = nil
-        XCTAssertEqual(TimesheetLateExtrasSupport.draftWithCurrentLateRows(edited).weeklyReportOverride?.expenses.map(\.id), ["e1"])
+        // 1.98.0 (owner 1 Dec, item 7): an edit after approval keeps the last approved row until the line manager decides.
+        XCTAssertEqual(TimesheetLateExtrasSupport.draftWithCurrentLateRows(edited).weeklyReportOverride?.expenses.map(\.id), ["e1", "LATE-1"])
+        var deleted = draft
+        deleted.lateExtras = []
+        XCTAssertEqual(TimesheetLateExtrasSupport.draftWithCurrentLateRows(deleted).weeklyReportOverride?.expenses.map(\.id), ["e1"])
     }
 
     // MARK: 3. The new notice (§13)

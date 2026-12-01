@@ -86,7 +86,7 @@ final class Rulebook1530Tests: XCTestCase {
         let report = try XCTUnwrap(CanonicalBusinessEngine.weeklyReportPayRows(input))
         let person = try XCTUnwrap(report.people.first)
         XCTAssertEqual(person.personTotal, 632.35, accuracy: 0.001)
-        XCTAssertEqual(person.check?.label, "Timesheet: Signed · Invoice £632.35 ✓")
+        XCTAssertEqual(person.check?.label, "Timesheet: Signed · Timesheet £632.35 ✓")
     }
 
     /// A2: a declined labour line counts no hours (`timesheetTotals.hours`).

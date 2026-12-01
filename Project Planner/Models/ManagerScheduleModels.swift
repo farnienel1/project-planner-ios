@@ -36,6 +36,9 @@ struct ManagerSiteBooking: Identifiable, Codable, Hashable {
     var documentId: String? = nil
     /// `locationId` exactly as stored (a lower-case or non-UUID job id), nil when made in this app.
     var locationKey: String? = nil
+    /// RULEBOOK 1.98.0 §8 `BOOKING_RESTORED_FROM_FIELD`: the booking a reviewer's Cancel changes re-created this one
+    /// from (`restoredFrom`, as `parseBookingDocument` reads it); nil on every other booking. Read only.
+    var restoredFrom: String? = nil
 
     /// The document id under `organizations/{orgId}/managerSiteBookings`.
     var documentKey: String { documentId ?? id.uuidString }
