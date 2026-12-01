@@ -3502,7 +3502,9 @@ private struct MyTimesheetView: View {
                 // stands (`timesheetLateExtraLabel`); edited or deleted while `timesheetOwnerCanAddLateExtras` allows.
                 if let late = draft.lateExtras, !late.isEmpty {
                     sectionCard(title: "Added after sign-off") {
-                        ForEach(late) { item in
+                        // Two stored late extras may share an id (the rulebook ignores the second); a ForEach keyed by
+                        // that id would hold duplicate identities, so rows are keyed by position.
+                        ForEach(Array(late.enumerated()), id: \.offset) { _, item in
                             lateExtraOwnerRow(item)
                         }
                     }
@@ -7378,7 +7380,7 @@ private struct OperativeTimesheetReviewView: View {
             VStack(alignment: .leading, spacing: 10) {
                 Text(canManagerReview ? "Expenses — review required" : "Expenses")
                     .font(.headline)
-                ForEach(Array(draft.expenseEntries.enumerated()), id: \.element.id) { index, entry in
+                ForEach(draft.expenseEntries, id: \.id) { entry in
                     // RULEBOOK 1.45.0 §8: the evidence count in the subtitle and a link to each file.
                     managerExtraRow(
                         title: entry.title,
@@ -7392,8 +7394,8 @@ private struct OperativeTimesheetReviewView: View {
                         // RULEBOOK 1.76.0 (owner answer 23 Nov, b): while making changes, ✕ / ⚙ (no ✓) on signed expenses.
                         canReview: canManagerReview || signedEntryChangesOpen,
                         canApprove: canManagerReview,
-                        onApprove: { updateExpenseDecision(at: index, decision: .approved) },
-                        onDecline: { updateExpenseDecision(at: index, decision: .declined) },
+                        onApprove: { updateExpenseDecision(id: entry.id, decision: .approved) },
+                        onDecline: { updateExpenseDecision(id: entry.id, decision: .declined) },
                         onEdit: { editingExpenseId = entry.id }
                     )
                     .id("\(entry.id)-\(entry.managerDecision.rawValue)-\(entry.managerRevisedAmount ?? -1)")
@@ -7412,7 +7414,7 @@ private struct OperativeTimesheetReviewView: View {
             VStack(alignment: .leading, spacing: 10) {
                 Text(canManagerReview ? "Price work — review required" : "Price work")
                     .font(.headline)
-                ForEach(Array(draft.priceWorkEntries.enumerated()), id: \.element.id) { index, row in
+                ForEach(draft.priceWorkEntries, id: \.id) { row in
                     managerExtraRow(
                         title: row.title,
                         subtitle: Self.extraSubtitle(
@@ -7424,8 +7426,8 @@ private struct OperativeTimesheetReviewView: View {
                         revisedAmount: row.managerRevisedAmount,
                         canReview: canManagerReview || signedEntryChangesOpen,
                         canApprove: canManagerReview,
-                        onApprove: { updatePriceWorkDecision(at: index, decision: .approved) },
-                        onDecline: { updatePriceWorkDecision(at: index, decision: .declined) },
+                        onApprove: { updatePriceWorkDecision(id: row.id, decision: .approved) },
+                        onDecline: { updatePriceWorkDecision(id: row.id, decision: .declined) },
                         onEdit: { editingPriceWorkId = row.id }
                     )
                     .id("\(row.id)-\(row.managerDecision.rawValue)-\(row.managerRevisedAmount ?? -1)")
@@ -7468,7 +7470,8 @@ private struct OperativeTimesheetReviewView: View {
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                ForEach(late) { item in
+                // Keyed by position: two stored late extras may share an id (see the person's list).
+                ForEach(Array(late.enumerated()), id: \.offset) { _, item in
                     lateExtraReviewRow(item)
                     ClaimEvidenceLinks(evidence: item.evidence, legacyReceiptName: item.receiptName)
                 }
@@ -7796,16 +7799,20 @@ private struct OperativeTimesheetReviewView: View {
         }
     }
 
-    private func updateExpenseDecision(at index: Int, decision: TimesheetManagerDecision) {
+    /// Crash fix (owner report 29 Nov): the entry is found by id when ✓ / ✕ is tapped. A position captured when the
+    /// row was drawn could be past the end (or another entry) once a listener snapshot replaced the sheet.
+    private func updateExpenseDecision(id: UUID, decision: TimesheetManagerDecision) {
         var entries = draft.expenseEntries
+        guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
         entries[index].managerDecision = decision
         entries[index].managerRevisedAmount = nil
         draft.expenseEntries = entries
         saveDraft()
     }
 
-    private func updatePriceWorkDecision(at index: Int, decision: TimesheetManagerDecision) {
+    private func updatePriceWorkDecision(id: UUID, decision: TimesheetManagerDecision) {
         var entries = draft.priceWorkEntries
+        guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
         entries[index].managerDecision = decision
         entries[index].managerRevisedAmount = nil
         draft.priceWorkEntries = entries

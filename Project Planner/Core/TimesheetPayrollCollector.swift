@@ -87,7 +87,151 @@ struct TimesheetPayrollSummary {
 }
 
 enum TimesheetPayrollCollector {
+    /// Performance (owner report 29 Nov, TestFlight: "Timesheets very laggy"): the timesheet screens read their lines
+    /// from computed properties that SwiftUI evaluates many times per render, and every collect runs the packed
+    /// script (JavaScriptCore) for every booking. The same inputs always give the same summary, so the last few
+    /// summaries are kept and returned for identical inputs (compared field by field, never by a hash alone). A
+    /// summary whose script calls did not all answer is never kept.
     static func collect(
+        for user: AppUser,
+        in range: ClosedRange<Date>,
+        bookings: [Booking],
+        managerBookings: [ManagerSiteBooking],
+        operatives: [Operative],
+        projects: [Project],
+        smallWorks: [Project],
+        history: OperativeDayRateHistoryCollection,
+        policy: OrgPayrollTimePolicy,
+        organization: Organization? = nil,
+        scheduleOptions: MyScheduleOptions = MyScheduleOptions(),
+        relatedUsers: [AppUser] = []
+    ) -> TimesheetPayrollSummary {
+        let key = CollectMemoKey(
+            user: user,
+            rangeStart: range.lowerBound,
+            rangeEnd: range.upperBound,
+            bookings: bookings,
+            managerBookings: managerBookings,
+            operatives: operatives.map(CollectMemoKey.OperativeFields.init),
+            projects: projects,
+            smallWorks: smallWorks,
+            historyByUserId: history.byUserId,
+            historyByOperativeId: history.byOperativeId,
+            policy: policy,
+            organization: organization,
+            scheduleOptions: scheduleOptions,
+            relatedUsers: relatedUsers,
+            timeZone: OrganizationRulebookContext.timeZoneIdentifier,
+            policyDocument: OrganizationRulebookContext.payrollPolicyDocument.flatMap { CanonicalBusinessEngine.rulebookMemoKey($0) },
+            // The rate resolver reads the live roster (`RulebookRosterSnapshot.roster`, `payRateOnDay` person ids).
+            rosterUsers: RulebookRosterSnapshot.users
+        )
+        if let index = collectMemo.firstIndex(where: { $0.key == key }) {
+            let hit = collectMemo.remove(at: index)
+            collectMemo.append(hit)
+            return hit.summary
+        }
+        let summary = collectUncached(
+            for: user,
+            in: range,
+            bookings: bookings,
+            managerBookings: managerBookings,
+            operatives: operatives,
+            projects: projects,
+            smallWorks: smallWorks,
+            history: history,
+            policy: policy,
+            organization: organization,
+            scheduleOptions: scheduleOptions,
+            relatedUsers: relatedUsers
+        )
+        if !summary.calculationFailed {
+            collectMemo.append((key, summary))
+            if collectMemo.count > collectMemoLimit { collectMemo.removeFirst(collectMemo.count - collectMemoLimit) }
+        }
+        return summary
+    }
+
+    /// The last summaries, most recently used last.
+    private static var collectMemo: [(key: CollectMemoKey, summary: TimesheetPayrollSummary)] = []
+    private static let collectMemoLimit = 12
+
+    /// Forgets every kept summary (tests, organisation switch).
+    static func resetCollectMemo() { collectMemo.removeAll() }
+
+    /// Every input `collectUncached` reads, compared exactly. Arrays held unchanged by a store compare in O(1)
+    /// (same storage); a changed booking, rate row, operative or setting is a different key.
+    struct CollectMemoKey: Equatable {
+        /// An operatives row's stored fields (the collector never reads qualifications, which are not Equatable).
+        struct OperativeFields: Equatable {
+            let id: UUID
+            let firstName: String
+            let lastName: String
+            let email: String
+            let phone: String?
+            let startDate: Date
+            let skills: Set<String>
+            let qualificationExpiryDates: [String: Date]
+            let qualificationCertificateURLs: [String: String]
+            let isActive: Bool
+            let hourlyRate: Double?
+            let dayRate: Double?
+            let currencySymbol: String?
+            let notes: String?
+            let tradeTypePreset: String?
+            let tradeTypeCustom: String?
+            let createdAt: Date
+            let updatedAt: Date
+            let firestoreDocumentId: String?
+            let payBasis: String?
+            let linkedUserId: String?
+
+            init(_ row: Operative) {
+                id = row.id
+                firstName = row.firstName
+                lastName = row.lastName
+                email = row.email
+                phone = row.phone
+                startDate = row.startDate
+                skills = row.skills
+                qualificationExpiryDates = row.qualificationExpiryDates
+                qualificationCertificateURLs = row.qualificationCertificateURLs
+                isActive = row.isActive
+                hourlyRate = row.hourlyRate
+                dayRate = row.dayRate
+                currencySymbol = row.currencySymbol
+                notes = row.notes
+                tradeTypePreset = row.tradeTypePreset
+                tradeTypeCustom = row.tradeTypeCustom
+                createdAt = row.createdAt
+                updatedAt = row.updatedAt
+                firestoreDocumentId = row.firestoreDocumentId
+                payBasis = row.payBasis
+                linkedUserId = row.linkedUserId
+            }
+        }
+
+        let user: AppUser
+        let rangeStart: Date
+        let rangeEnd: Date
+        let bookings: [Booking]
+        let managerBookings: [ManagerSiteBooking]
+        let operatives: [OperativeFields]
+        let projects: [Project]
+        let smallWorks: [Project]
+        let historyByUserId: [String: [OperativeDayRateHistoryEntry]]
+        let historyByOperativeId: [String: [OperativeDayRateHistoryEntry]]
+        let policy: OrgPayrollTimePolicy
+        let organization: Organization?
+        let scheduleOptions: MyScheduleOptions
+        let relatedUsers: [AppUser]
+        let timeZone: String
+        let policyDocument: String?
+        let rosterUsers: [AppUser]
+    }
+
+    /// The collection itself (every call of `collect` with new inputs).
+    static func collectUncached(
         for user: AppUser,
         in range: ClosedRange<Date>,
         bookings: [Booking],

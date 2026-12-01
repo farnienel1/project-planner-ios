@@ -3081,6 +3081,53 @@ nonisolated enum CanonicalBusinessEngine {
     /// array, string, number, `Bool`, or `NSNull` for `null`. Nil when the script did not run or threw.
     /// The shared parity fixture (`CanonicalParityFixture.json`) and the typed wrappers below use it.
     static func callJSON(_ function: String, arguments: [Any]) -> Any? {
+        // Performance (owner report 29 Nov, "Timesheets very laggy"): the timesheet screens ask these pure rules many
+        // times per render with the same large inputs (every booking, line and sheet). Their answer depends only on
+        // the arguments (no clock), so it is kept by the exact argument text and the script is not run again.
+        guard memoizedFunctions.contains(function) else { return callJSONUncached(function, arguments: arguments) }
+        guard JSONSerialization.isValidJSONObject(arguments),
+              let keyData = try? JSONSerialization.data(withJSONObject: arguments, options: [.sortedKeys]),
+              let keyText = String(data: keyData, encoding: .utf8) else {
+            return callJSONUncached(function, arguments: arguments)
+        }
+        return pureAnswerMemo.value(for: function + "|" + keyText) {
+            callJSONUncached(function, arguments: arguments).map { RulebookPureAnswer(value: $0) }
+        }?.value
+    }
+
+    /// The rules whose answers `callJSON` keeps: pure functions of their arguments (none reads the clock), asked
+    /// repeatedly by the timesheet screens.
+    static let memoizedFunctions: Set<String> = [
+        "signedTimesheetBookingChanges",
+        "signedTimesheetChangeDetails",
+        "timesheetChangesWithLateExtras",
+        "timesheetLineDisplayOrder",
+        "timesheetLineIsEmptyStandardPart",
+        "overlappingBookingIds",
+        "bookingIdsForAccount",
+        "timesheetLeaveLines",
+        "timesheetLateExtrasSummary",
+        "timesheetInvoiceRows",
+        "timesheetRevisionDue",
+        "timesheetNextStep",
+        "timesheetCorrectionOption",
+        "timesheetListBucket",
+        "signedTimesheetActions",
+        "timesheetSnapshotNeedsRebuild",
+        "timesheetMakeChangesAction",
+        "timesheetSheetChangedByReviewer",
+        "parseTimesheetStatusFields",
+    ]
+
+    /// A script answer (plain JSON objects, never mutated) carried through the memo.
+    struct RulebookPureAnswer: @unchecked Sendable {
+        let value: Any
+    }
+
+    private static let pureAnswerMemo = RulebookAnswerMemo<String, RulebookPureAnswer>(limit: 256)
+
+    /// `callJSON` without the memo (every call runs the script).
+    static func callJSONUncached(_ function: String, arguments: [Any]) -> Any? {
         guard let nameJSON = jsonFragment(function),
               JSONSerialization.isValidJSONObject(arguments),
               let argsData = try? JSONSerialization.data(withJSONObject: arguments),
