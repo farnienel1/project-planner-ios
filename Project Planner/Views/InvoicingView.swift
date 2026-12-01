@@ -1971,6 +1971,8 @@ enum TimesheetDraftStore {
         output.extraEntryReviewsJSON = TimesheetLateExtrasSupport.reviewsJSONText(fromStoredSheet: map)
         // RULEBOOK 1.74.0 §8: the reviewer's booking edits (read only; never part of `asFirestoreMap`, so no save writes it).
         output.reviewerBookingEditsJSON = TimesheetReviewerBookingEdits.jsonText(fromStoredSheet: map)
+        // RULEBOOK 1.99.0 §8: the server's pay-change marker (read only; never part of `asFirestoreMap`).
+        output.payChangeMarkerJSON = TimesheetPayChangeMarkerSupport.jsonText(fromStoredSheet: map)
         // RULEBOOK 1.54.0 (review of #337): the stored `exportedAt` as the security rules test it.
         output.exportedAtStored = CanonicalBusinessEngine.timesheetExportedFieldSet(map["exportedAt"])
         // RULEBOOK 1.55.0 §8: the version this copy was read from (its document id and REV number), and — on a
@@ -3019,6 +3021,14 @@ private struct MyTimesheetView: View {
         )
     }
 
+    /// RULEBOOK 1.100.0 §8: what the line manager changed on the person's bookings from this sheet's review
+    /// (`timesheetReviewerChangesForPerson`). The person's own screen only.
+    private var reviewerChangesForPerson: RulebookTimesheetChangeDetails {
+        SignedTimesheetChanges.reviewerChanges(
+            draft: draft, period: week, inputs: changeInputs, roster: userStore.unfoldedOrganizationUsers
+        )
+    }
+
     /// Point 2 / 5: whose turn (`timesheetNextStep`).
     private func clarityNextStep(details: RulebookTimesheetChangeDetails) -> RulebookTimesheetNextStep? {
         guard let currentUser = userStore.displayUser else { return nil }
@@ -3265,6 +3275,12 @@ private struct MyTimesheetView: View {
                     if !earlierVersions.isEmpty {
                         TimesheetNoticesCard(notices: [], footer: AnyView(TimesheetEarlierVersionsList(versions: earlierVersions)))
                     }
+                }
+
+                // RULEBOOK 1.100.0 §8: "Changed by your line manager" — the same card as "Changed since you signed".
+                let reviewerChanges = reviewerChangesForPerson
+                if !reviewerChanges.rows.isEmpty {
+                    TimesheetChangesCard(details: reviewerChanges, identifier: "timesheets.changedByLineManager")
                 }
 
                 if managerHasSigned, TimesheetDraftAdjustments.managerAdjustmentCount(draft: draft, lines: payrollLines) > 0 {
@@ -3618,6 +3634,7 @@ private struct MyTimesheetView: View {
                             requiresLineManagerCounterSign: userStore.displayUser.map {
                                 TimesheetApprovalPolicy.requiresLineManagerCounterSign(for: $0)
                             } ?? false,
+                            reviewerChanges: reviewerChangesForPerson,
                             onApprove: { signatureImageData in
                                 markTimesheetSigned(signatureImageData: signatureImageData)
                             }
@@ -9191,6 +9208,8 @@ private struct SignTimesheetView: View {
     let signerName: String
     /// When true, confirm sends the timesheet to line managers for counter-sign.
     let requiresLineManagerCounterSign: Bool
+    /// RULEBOOK 1.100.0 §8: what the line manager changed on the person's bookings (`timesheetReviewerChangesForPerson`).
+    var reviewerChanges: RulebookTimesheetChangeDetails = .empty
     let onApprove: (Data) -> Void
     @State private var signatureImageData: Data?
     /// RULEBOOK 1.74.0 §13: the Sign button calls `onApprove` once (a double tap is one signature, one notice).
@@ -9230,6 +9249,10 @@ private struct SignTimesheetView: View {
                 .padding(14)
                 .background(Color(.systemBackground))
                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+
+                if !reviewerChanges.rows.isEmpty {
+                    TimesheetChangesCard(details: reviewerChanges, identifier: "timesheets.sign.changedByLineManager")
+                }
 
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Your signature")
