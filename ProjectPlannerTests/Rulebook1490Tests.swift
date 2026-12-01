@@ -66,6 +66,51 @@ final class Rulebook1490Tests: XCTestCase {
         return OperativeDayRateHistoryEntry(id: UUID(), userId: userId, operativeId: nil, dayRate: rate, effectiveAt: day, createdAt: day)
     }
 
+    /// Performance (owner report 29 Nov): the collector and the bridge keep answers for identical inputs. A kept answer
+    /// equals a fresh one, and a changed booking is never served the old answer.
+    func testKeptTimesheetAnswersEqualFreshOnes() throws {
+        let user = LogicFixtures.selfEmployedUser(id: "TEST-user-memo", email: "test-memo@example.com", dayRate: 240)
+        let operative = LogicFixtures.operative(id: UUID(), email: user.email, dayRate: 240)
+        let start = try XCTUnwrap(OrganizationRulebookContext.date(fromDayKey: "2026-11-02"))
+        let end = try XCTUnwrap(OrganizationRulebookContext.date(fromDayKey: "2026-11-15"))
+        func run(_ bookings: [Booking], cached: Bool) -> TimesheetPayrollSummary {
+            cached
+                ? TimesheetPayrollCollector.collect(for: user, in: start...end, bookings: bookings, managerBookings: [],
+                                                    operatives: [operative], projects: [], smallWorks: [], history: .empty, policy: ownerPolicy)
+                : TimesheetPayrollCollector.collectUncached(for: user, in: start...end, bookings: bookings, managerBookings: [],
+                                                            operatives: [operative], projects: [], smallWorks: [], history: .empty, policy: ownerPolicy)
+        }
+        let first = [booking("2026-11-03", "07:00", "16:00", operativeId: operative.id)]
+        _ = run(first, cached: true)
+        XCTAssertEqual(run(first, cached: true).lineItems, run(first, cached: false).lineItems)
+        var changed = first
+        changed[0].workEndTime = "19:00"
+        XCTAssertEqual(run(changed, cached: true).lineItems, run(changed, cached: false).lineItems)
+        XCTAssertNotEqual(run(changed, cached: true).lineItems, run(first, cached: true).lineItems)
+
+        let args: [Any] = [["operativeSignedAt": 1_000, "managerSignedAt": NSNull()], true]
+        XCTAssertEqual(
+            CanonicalBusinessEngine.callJSON("timesheetListBucket", arguments: args) as? String,
+            CanonicalBusinessEngine.callJSONUncached("timesheetListBucket", arguments: args) as? String
+        )
+    }
+
+    func testRuleAnswerMemoKeysOnADigestAndForgetsTheLeastRecentlyUsed() {
+        let key = CanonicalBusinessEngine.memoDigestKey("timesheetListBucket", argumentsJSON: String(repeating: "x", count: 100_000))
+        XCTAssertEqual(key.count, "timesheetListBucket|".count + 64)
+
+        let memo = RulebookLRUMemo<Int>(limit: 2)
+        var runs = 0
+        func get(_ k: String) -> Int? { memo.value(for: k) { runs += 1; return runs } }
+        _ = get("a"); _ = get("b"); _ = get("a")   // a used last
+        _ = get("c")                               // forgets b, keeps a
+        XCTAssertEqual(memo.count, 2)
+        XCTAssertEqual(get("a"), 1)
+        XCTAssertEqual(runs, 3)
+        _ = get("b")
+        XCTAssertEqual(runs, 4)
+    }
+
     /// The owner's reference fortnight (2–15 Nov): Mon–Fri at £250/day, the rate changed to £240 from Sat 14 Nov, and a
     /// full Saturday and Sunday window. Driven through the real `TimesheetPayrollCollector`, the invoice rows
     /// (`TimesheetInvoiceRows` → `timesheetInvoiceRows` + `invoiceLines`), the timesheet total (`timesheetTotals`) and the

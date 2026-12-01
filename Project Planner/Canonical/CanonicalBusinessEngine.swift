@@ -6,6 +6,7 @@
 //  do not edit canonical-business.js by hand.
 //
 
+import CryptoKit
 import Foundation
 import JavaScriptCore
 
@@ -3081,10 +3082,72 @@ nonisolated enum CanonicalBusinessEngine {
     /// array, string, number, `Bool`, or `NSNull` for `null`. Nil when the script did not run or threw.
     /// The shared parity fixture (`CanonicalParityFixture.json`) and the typed wrappers below use it.
     static func callJSON(_ function: String, arguments: [Any]) -> Any? {
-        guard let nameJSON = jsonFragment(function),
-              JSONSerialization.isValidJSONObject(arguments),
+        // Performance (owner report 29 Nov, "Timesheets very laggy"): the timesheet screens ask these pure rules many
+        // times per render with the same large inputs (every booking, line and sheet). Their answer depends only on
+        // the arguments (no clock), so it is kept by a digest of the argument text and the script is not run again.
+        // The arguments are serialised once (sorted keys) and that same text is what the script receives; object key
+        // order from iOS was never fixed (dictionaries), so no rule depends on it.
+        guard memoizedFunctions.contains(function) else { return callJSONUncached(function, arguments: arguments) }
+        guard JSONSerialization.isValidJSONObject(arguments),
+              let argsData = try? JSONSerialization.data(withJSONObject: arguments, options: [.sortedKeys]),
+              let argsJSON = String(data: argsData, encoding: .utf8) else {
+            return callJSONUncached(function, arguments: arguments)
+        }
+        return pureAnswerMemo.value(for: memoDigestKey(function, argumentsJSON: argsJSON)) {
+            evaluateJSONCall(function, argumentsJSON: argsJSON).map { RulebookPureAnswer(value: $0) }
+        }?.value
+    }
+
+    /// The memo key: the rule's name and the SHA-256 of its argument text (a few dozen bytes, whatever the inputs).
+    static func memoDigestKey(_ function: String, argumentsJSON: String) -> String {
+        let digest = SHA256.hash(data: Data(argumentsJSON.utf8))
+        return function + "|" + digest.map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// The rules whose answers `callJSON` keeps: pure functions of their arguments (none reads the clock), asked
+    /// repeatedly by the timesheet screens.
+    static let memoizedFunctions: Set<String> = [
+        "signedTimesheetBookingChanges",
+        "signedTimesheetChangeDetails",
+        "timesheetChangesWithLateExtras",
+        "timesheetLineDisplayOrder",
+        "timesheetLineIsEmptyStandardPart",
+        "overlappingBookingIds",
+        "bookingIdsForAccount",
+        "timesheetLeaveLines",
+        "timesheetLateExtrasSummary",
+        "timesheetInvoiceRows",
+        "timesheetRevisionDue",
+        "timesheetNextStep",
+        "timesheetCorrectionOption",
+        "timesheetListBucket",
+        "signedTimesheetActions",
+        "timesheetSnapshotNeedsRebuild",
+        "timesheetMakeChangesAction",
+        "timesheetSheetChangedByReviewer",
+        "parseTimesheetStatusFields",
+    ]
+
+    /// A script answer (plain JSON objects, never mutated) carried through the memo.
+    struct RulebookPureAnswer: @unchecked Sendable {
+        let value: Any
+    }
+
+    private static let pureAnswerMemo = RulebookLRUMemo<RulebookPureAnswer>(limit: 64)
+
+    /// `callJSON` without the memo (every call runs the script).
+    static func callJSONUncached(_ function: String, arguments: [Any]) -> Any? {
+        guard JSONSerialization.isValidJSONObject(arguments),
               let argsData = try? JSONSerialization.data(withJSONObject: arguments),
-              let argsJSON = String(data: argsData, encoding: .utf8),
+              let argsJSON = String(data: argsData, encoding: .utf8) else {
+            return nil
+        }
+        return evaluateJSONCall(function, argumentsJSON: argsJSON)
+    }
+
+    /// Runs `ProjectPlannerCanonical[name]` on arguments already serialised as a JSON array.
+    private static func evaluateJSONCall(_ function: String, argumentsJSON argsJSON: String) -> Any? {
+        guard let nameJSON = jsonFragment(function),
               let value = evaluate(
                 "(function(){var f=ProjectPlannerCanonical[\(nameJSON)];if(typeof f!=='function')return undefined;var r=f.apply(null,\(argsJSON));return JSON.stringify(r===undefined?null:r);})()"
               ),
@@ -3469,4 +3532,54 @@ nonisolated enum CanonicalBusinessEngine {
         formatter.formatOptions = [.withInternetDateTime]
         return formatter
     }()
+}
+
+
+/// A small memo that forgets the least recently used answer when full (never everything at once).
+nonisolated final class RulebookLRUMemo<Value>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var store: [String: Value] = [:]
+    /// Keys, least recently used first.
+    private var order: [String] = []
+    let limit: Int
+
+    init(limit: Int) {
+        self.limit = max(1, limit)
+    }
+
+    var count: Int {
+        lock.lock(); defer { lock.unlock() }
+        return store.count
+    }
+
+    /// The kept answer for `key`, else `compute()` (run outside the lock) kept and returned. Nil is never kept.
+    func value(for key: String, compute: () -> Value?) -> Value? {
+        lock.lock()
+        if let hit = store[key] {
+            touch(key)
+            lock.unlock()
+            return hit
+        }
+        lock.unlock()
+        guard let value = compute() else { return nil }
+        lock.lock()
+        if store[key] == nil {
+            order.append(key)
+        } else {
+            touch(key)
+        }
+        store[key] = value
+        while order.count > limit {
+            store.removeValue(forKey: order.removeFirst())
+        }
+        lock.unlock()
+        return value
+    }
+
+    private func touch(_ key: String) {
+        if let index = order.firstIndex(of: key) {
+            order.remove(at: index)
+            order.append(key)
+        }
+    }
 }

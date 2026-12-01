@@ -3502,8 +3502,10 @@ private struct MyTimesheetView: View {
                 // stands (`timesheetLateExtraLabel`); edited or deleted while `timesheetOwnerCanAddLateExtras` allows.
                 if let late = draft.lateExtras, !late.isEmpty {
                     sectionCard(title: "Added after sign-off") {
-                        ForEach(late) { item in
-                            lateExtraOwnerRow(item)
+                        // Two stored late extras may share an id (the rulebook ignores the second); a ForEach keyed by
+                        // that id would hold duplicate identities, so rows are keyed by position.
+                        ForEach(Array(late.enumerated()), id: \.offset) { offset, item in
+                            lateExtraOwnerRow(item, actionable: TimesheetLateExtrasSupport.isFirstWithId(late, offset: offset))
                         }
                     }
                 }
@@ -4138,7 +4140,9 @@ private struct MyTimesheetView: View {
     /// One late extra on the person's own sheet: what it is, its label (`timesheetLateExtraLabel`) and, while allowed,
     /// Edit / Delete. A late extra pays only once approved, so no amount is shown as paid until then.
     @ViewBuilder
-    private func lateExtraOwnerRow(_ item: TimesheetLateExtra) -> some View {
+    /// `actionable` false: a later row sharing an earlier row's id (the rulebook ignores it). Edit and Delete act by id,
+    /// so they would change the first row; the row offers neither.
+    private func lateExtraOwnerRow(_ item: TimesheetLateExtra, actionable: Bool) -> some View {
         HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.title)
@@ -4161,7 +4165,7 @@ private struct MyTimesheetView: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("timesheets.lateExtra.label")
                 }
-                if lateExtrasPermission.allowed {
+                if lateExtrasPermission.allowed && actionable {
                     HStack(spacing: 16) {
                         Button(CanonicalBusinessEngine.timesheetEntryEditLabel) { editingLateExtra = item }
                             .font(.caption.weight(.semibold))
@@ -7378,7 +7382,7 @@ private struct OperativeTimesheetReviewView: View {
             VStack(alignment: .leading, spacing: 10) {
                 Text(canManagerReview ? "Expenses — review required" : "Expenses")
                     .font(.headline)
-                ForEach(Array(draft.expenseEntries.enumerated()), id: \.element.id) { index, entry in
+                ForEach(draft.expenseEntries, id: \.id) { entry in
                     // RULEBOOK 1.45.0 §8: the evidence count in the subtitle and a link to each file.
                     managerExtraRow(
                         title: entry.title,
@@ -7392,8 +7396,8 @@ private struct OperativeTimesheetReviewView: View {
                         // RULEBOOK 1.76.0 (owner answer 23 Nov, b): while making changes, ✕ / ⚙ (no ✓) on signed expenses.
                         canReview: canManagerReview || signedEntryChangesOpen,
                         canApprove: canManagerReview,
-                        onApprove: { updateExpenseDecision(at: index, decision: .approved) },
-                        onDecline: { updateExpenseDecision(at: index, decision: .declined) },
+                        onApprove: { updateExpenseDecision(id: entry.id, decision: .approved) },
+                        onDecline: { updateExpenseDecision(id: entry.id, decision: .declined) },
                         onEdit: { editingExpenseId = entry.id }
                     )
                     .id("\(entry.id)-\(entry.managerDecision.rawValue)-\(entry.managerRevisedAmount ?? -1)")
@@ -7412,7 +7416,7 @@ private struct OperativeTimesheetReviewView: View {
             VStack(alignment: .leading, spacing: 10) {
                 Text(canManagerReview ? "Price work — review required" : "Price work")
                     .font(.headline)
-                ForEach(Array(draft.priceWorkEntries.enumerated()), id: \.element.id) { index, row in
+                ForEach(draft.priceWorkEntries, id: \.id) { row in
                     managerExtraRow(
                         title: row.title,
                         subtitle: Self.extraSubtitle(
@@ -7424,8 +7428,8 @@ private struct OperativeTimesheetReviewView: View {
                         revisedAmount: row.managerRevisedAmount,
                         canReview: canManagerReview || signedEntryChangesOpen,
                         canApprove: canManagerReview,
-                        onApprove: { updatePriceWorkDecision(at: index, decision: .approved) },
-                        onDecline: { updatePriceWorkDecision(at: index, decision: .declined) },
+                        onApprove: { updatePriceWorkDecision(id: row.id, decision: .approved) },
+                        onDecline: { updatePriceWorkDecision(id: row.id, decision: .declined) },
                         onEdit: { editingPriceWorkId = row.id }
                     )
                     .id("\(row.id)-\(row.managerDecision.rawValue)-\(row.managerRevisedAmount ?? -1)")
@@ -7468,8 +7472,9 @@ private struct OperativeTimesheetReviewView: View {
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                ForEach(late) { item in
-                    lateExtraReviewRow(item)
+                // Keyed by position: two stored late extras may share an id (see the person's list).
+                ForEach(Array(late.enumerated()), id: \.offset) { offset, item in
+                    lateExtraReviewRow(item, actionable: TimesheetLateExtrasSupport.isFirstWithId(late, offset: offset))
                     ClaimEvidenceLinks(evidence: item.evidence, legacyReceiptName: item.receiptName)
                 }
             }
@@ -7482,8 +7487,9 @@ private struct OperativeTimesheetReviewView: View {
 
     /// One late extra with ✓ ✕ ⚙ (nothing pre-selected while it is pending) or, when it cannot be reviewed, its label.
     @ViewBuilder
-    private func lateExtraReviewRow(_ item: TimesheetLateExtra) -> some View {
-        let reviewable = canReviewLateExtra(item)
+    private func lateExtraReviewRow(_ item: TimesheetLateExtra, actionable: Bool) -> some View {
+        // A later row sharing an earlier row's id is never decided (✓ ✕ ⚙ act by id, so they would decide the first).
+        let reviewable = actionable && canReviewLateExtra(item)
         let subtitle = item.isPriceWork
             ? "Price work · Agreed with: \(item.agreedManagerName) · \(item.date.formatted(date: .abbreviated, time: .omitted)) · \(CanonicalBusinessEngine.priceWorkJobNumberText(item.jobNumber))"
             : "Expense · \(item.date.formatted(date: .abbreviated, time: .omitted)) · \(item.jobNumber.isEmpty ? "—" : item.jobNumber)"
@@ -7796,16 +7802,20 @@ private struct OperativeTimesheetReviewView: View {
         }
     }
 
-    private func updateExpenseDecision(at index: Int, decision: TimesheetManagerDecision) {
+    /// Crash fix (owner report 29 Nov): the entry is found by id when ✓ / ✕ is tapped. A position captured when the
+    /// row was drawn could be past the end (or another entry) once a listener snapshot replaced the sheet.
+    private func updateExpenseDecision(id: UUID, decision: TimesheetManagerDecision) {
         var entries = draft.expenseEntries
+        guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
         entries[index].managerDecision = decision
         entries[index].managerRevisedAmount = nil
         draft.expenseEntries = entries
         saveDraft()
     }
 
-    private func updatePriceWorkDecision(at index: Int, decision: TimesheetManagerDecision) {
+    private func updatePriceWorkDecision(id: UUID, decision: TimesheetManagerDecision) {
         var entries = draft.priceWorkEntries
+        guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
         entries[index].managerDecision = decision
         entries[index].managerRevisedAmount = nil
         draft.priceWorkEntries = entries
