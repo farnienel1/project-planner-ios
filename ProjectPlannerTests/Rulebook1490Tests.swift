@@ -95,6 +95,22 @@ final class Rulebook1490Tests: XCTestCase {
         )
     }
 
+    func testRuleAnswerMemoKeysOnADigestAndForgetsTheLeastRecentlyUsed() {
+        let key = CanonicalBusinessEngine.memoDigestKey("timesheetListBucket", argumentsJSON: String(repeating: "x", count: 100_000))
+        XCTAssertEqual(key.count, "timesheetListBucket|".count + 64)
+
+        let memo = RulebookLRUMemo<Int>(limit: 2)
+        var runs = 0
+        func get(_ k: String) -> Int? { memo.value(for: k) { runs += 1; return runs } }
+        _ = get("a"); _ = get("b"); _ = get("a")   // a used last
+        _ = get("c")                               // forgets b, keeps a
+        XCTAssertEqual(memo.count, 2)
+        XCTAssertEqual(get("a"), 1)
+        XCTAssertEqual(runs, 3)
+        _ = get("b")
+        XCTAssertEqual(runs, 4)
+    }
+
     /// The owner's reference fortnight (2–15 Nov): Mon–Fri at £250/day, the rate changed to £240 from Sat 14 Nov, and a
     /// full Saturday and Sunday window. Driven through the real `TimesheetPayrollCollector`, the invoice rows
     /// (`TimesheetInvoiceRows` → `timesheetInvoiceRows` + `invoiceLines`), the timesheet total (`timesheetTotals`) and the

@@ -3504,8 +3504,8 @@ private struct MyTimesheetView: View {
                     sectionCard(title: "Added after sign-off") {
                         // Two stored late extras may share an id (the rulebook ignores the second); a ForEach keyed by
                         // that id would hold duplicate identities, so rows are keyed by position.
-                        ForEach(Array(late.enumerated()), id: \.offset) { _, item in
-                            lateExtraOwnerRow(item)
+                        ForEach(Array(late.enumerated()), id: \.offset) { offset, item in
+                            lateExtraOwnerRow(item, actionable: TimesheetLateExtrasSupport.isFirstWithId(late, offset: offset))
                         }
                     }
                 }
@@ -4140,7 +4140,9 @@ private struct MyTimesheetView: View {
     /// One late extra on the person's own sheet: what it is, its label (`timesheetLateExtraLabel`) and, while allowed,
     /// Edit / Delete. A late extra pays only once approved, so no amount is shown as paid until then.
     @ViewBuilder
-    private func lateExtraOwnerRow(_ item: TimesheetLateExtra) -> some View {
+    /// `actionable` false: a later row sharing an earlier row's id (the rulebook ignores it). Edit and Delete act by id,
+    /// so they would change the first row; the row offers neither.
+    private func lateExtraOwnerRow(_ item: TimesheetLateExtra, actionable: Bool) -> some View {
         HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.title)
@@ -4163,7 +4165,7 @@ private struct MyTimesheetView: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("timesheets.lateExtra.label")
                 }
-                if lateExtrasPermission.allowed {
+                if lateExtrasPermission.allowed && actionable {
                     HStack(spacing: 16) {
                         Button(CanonicalBusinessEngine.timesheetEntryEditLabel) { editingLateExtra = item }
                             .font(.caption.weight(.semibold))
@@ -7471,8 +7473,8 @@ private struct OperativeTimesheetReviewView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 // Keyed by position: two stored late extras may share an id (see the person's list).
-                ForEach(Array(late.enumerated()), id: \.offset) { _, item in
-                    lateExtraReviewRow(item)
+                ForEach(Array(late.enumerated()), id: \.offset) { offset, item in
+                    lateExtraReviewRow(item, actionable: TimesheetLateExtrasSupport.isFirstWithId(late, offset: offset))
                     ClaimEvidenceLinks(evidence: item.evidence, legacyReceiptName: item.receiptName)
                 }
             }
@@ -7485,8 +7487,9 @@ private struct OperativeTimesheetReviewView: View {
 
     /// One late extra with ✓ ✕ ⚙ (nothing pre-selected while it is pending) or, when it cannot be reviewed, its label.
     @ViewBuilder
-    private func lateExtraReviewRow(_ item: TimesheetLateExtra) -> some View {
-        let reviewable = canReviewLateExtra(item)
+    private func lateExtraReviewRow(_ item: TimesheetLateExtra, actionable: Bool) -> some View {
+        // A later row sharing an earlier row's id is never decided (✓ ✕ ⚙ act by id, so they would decide the first).
+        let reviewable = actionable && canReviewLateExtra(item)
         let subtitle = item.isPriceWork
             ? "Price work · Agreed with: \(item.agreedManagerName) · \(item.date.formatted(date: .abbreviated, time: .omitted)) · \(CanonicalBusinessEngine.priceWorkJobNumberText(item.jobNumber))"
             : "Expense · \(item.date.formatted(date: .abbreviated, time: .omitted)) · \(item.jobNumber.isEmpty ? "—" : item.jobNumber)"

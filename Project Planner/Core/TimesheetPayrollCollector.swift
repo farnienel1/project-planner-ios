@@ -124,7 +124,9 @@ enum TimesheetPayrollCollector {
             timeZone: OrganizationRulebookContext.timeZoneIdentifier,
             policyDocument: OrganizationRulebookContext.payrollPolicyDocument.flatMap { CanonicalBusinessEngine.rulebookMemoKey($0) },
             // The rate resolver reads the live roster (`RulebookRosterSnapshot.roster`, `payRateOnDay` person ids).
-            rosterUsers: RulebookRosterSnapshot.users
+            rosterUsers: RulebookRosterSnapshot.users,
+            // `invalidateAnswers` (organisation or creator changed) moves this too.
+            rosterAnswersRevision: RulebookRosterSnapshot.answersRevision
         )
         if let index = collectMemo.firstIndex(where: { $0.key == key }) {
             let hit = collectMemo.remove(at: index)
@@ -156,7 +158,7 @@ enum TimesheetPayrollCollector {
     private static var collectMemo: [(key: CollectMemoKey, summary: TimesheetPayrollSummary)] = []
     private static let collectMemoLimit = 12
 
-    /// Forgets every kept summary (tests, organisation switch).
+    /// Forgets every kept summary (tests). An organisation switch needs no reset: its inputs are in the key.
     static func resetCollectMemo() { collectMemo.removeAll() }
 
     /// Every input `collectUncached` reads, compared exactly. Arrays held unchanged by a store compare in O(1)
@@ -228,6 +230,7 @@ enum TimesheetPayrollCollector {
         let timeZone: String
         let policyDocument: String?
         let rosterUsers: [AppUser]
+        let rosterAnswersRevision: Int
     }
 
     /// The collection itself (every call of `collect` with new inputs).

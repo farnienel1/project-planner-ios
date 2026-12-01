@@ -330,6 +330,14 @@ extension CanonicalBusinessEngine {
 /// `draftReviewEntries`, `timesheetSheetFields`, `draftWithCurrentLateRows`). A mapping only — every decision is the
 /// script's.
 enum TimesheetLateExtrasSupport {
+    /// Whether the row at `offset` is the first with its id (rulebook 1.54.0: of two rows with one id the first wins;
+    /// actions act by id, so only that row offers them).
+    static func isFirstWithId(_ rows: [TimesheetLateExtra], offset: Int) -> Bool {
+        guard rows.indices.contains(offset) else { return false }
+        let id = rows[offset].id
+        return rows.firstIndex(where: { $0.id == id }) == offset
+    }
+
     /// The stored shape of one late extra (web `lateExtraToFirestore`): its own fields and `kind`, never a decision.
     static func storedRow(_ late: TimesheetLateExtra) -> [String: Any] {
         var row: [String: Any] = [
