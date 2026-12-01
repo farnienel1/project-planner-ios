@@ -192,6 +192,12 @@ extension CanonicalBusinessEngine {
         return callJSON("timesheetLateExtraLabel", arguments: [decision]) as? String
     }
 
+    /// RULEBOOK 1.98.0 `timesheetLateExtraSignedAmount(sheet, id)`: the amount the signed copy still pays for a late
+    /// extra edited after approval (its `lateExtra` money row); nil when it has none or the script did not answer.
+    nonisolated static func timesheetLateExtraSignedAmount(sheet: [String: Any], id: String) -> Double? {
+        (callJSON("timesheetLateExtraSignedAmount", arguments: [sheet, id]) as? NSNumber)?.doubleValue
+    }
+
     /// RULEBOOK 1.54.0 `timesheetLateExtraReviewable(decision, { exported })`: never an ignored late extra, never once
     /// exported. False when the script did not answer (nothing is offered).
     nonisolated static func timesheetLateExtraReviewable(state: String?, exported: Bool) -> Bool {

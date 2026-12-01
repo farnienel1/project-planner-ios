@@ -382,6 +382,11 @@ enum SignedTimesheetChangeInputs {
             "invoiceGeneratedAt": ms(draft.invoiceGeneratedAt),
         ]
         sheet["operativeSignedBookings"] = draft.operativeSignedBookings.map { rows in rows.map(\.storedMap) as Any } ?? NSNull()
+        // RULEBOOK 1.98.0 §8: the line manager's line reviews (only their ids are read — a reviewed booking is never
+        // compared for a pay change).
+        var reviews: [String: Any] = [:]
+        for key in draft.payrollLineReviews.keys { reviews[key] = [String: Any]() }
+        sheet["payrollLineReviews"] = reviews
         // RULEBOOK 1.74.0 §8: the reviewer's own booking edits from this sheet's review (as stored, instants as ms).
         sheet["reviewerBookingEdits"] = TimesheetReviewerBookingEdits.stored(draft)
         // RULEBOOK 1.90.0: a draft revision records the reviewer's edits too (`timesheetReviewerBookingEditRecord`).
@@ -398,6 +403,10 @@ enum SignedTimesheetChangeInputs {
                 row["isPayeDay"] = line.isPayeDay ?? false
                 row["isLeave"] = line.isLeave ?? false
                 row["reviewPartOf"] = line.reviewPartOf ?? NSNull()
+                // RULEBOOK 1.98.0 §8: the signed amount (compared with the live pay on a counter-signed sheet) and
+                // the review applied at signing (a reviewed booking is never compared).
+                if line.amount.isFinite { row["amount"] = line.amount }
+                row["appliedReviewKey"] = line.appliedReviewKey ?? NSNull()
                 return row
             }
             sheet["weeklyReportOverride"] = ["approvedAt": ms(override.approvedAt), "lines": lines] as [String: Any]
@@ -456,6 +465,8 @@ enum SignedTimesheetChangeInputs {
             row["workStartTime"] = booking.workStartTime ?? NSNull()
             row["workEndTime"] = booking.workEndTime ?? NSNull()
             row["otMultiplierOverride"] = booking.otMultiplierOverride ?? NSNull()
+            // RULEBOOK 1.98.0 §8: a booking re-created by Cancel changes names the one it stands for.
+            if let restoredFrom = booking.restoredFrom { row["restoredFrom"] = restoredFrom }
             rows.append(row)
         }
         for booking in managerBookings where keep(booking.date, booking.documentKey) {
@@ -473,6 +484,8 @@ enum SignedTimesheetChangeInputs {
             row["workStartTime"] = booking.workStartTime ?? NSNull()
             row["workEndTime"] = booking.workEndTime ?? NSNull()
             row["otMultiplierOverride"] = booking.otMultiplierOverride ?? NSNull()
+            // RULEBOOK 1.98.0 §8: a booking re-created by Cancel changes names the one it stands for.
+            if let restoredFrom = booking.restoredFrom { row["restoredFrom"] = restoredFrom }
             rows.append(row)
         }
         return rows

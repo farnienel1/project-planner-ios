@@ -912,6 +912,8 @@ nonisolated enum CanonicalBusinessEngine {
         var bookingGroupId: String?
         var createdAtMs: Double?
         var updatedAtMs: Double?
+        /// RULEBOOK 1.98.0 `restoredFrom` (only on a booking a reviewer's Cancel changes re-created).
+        var restoredFrom: String? = nil
     }
 
     /// One manager site booking as `parseManagerSiteBookingDocument` reads it. Dates are milliseconds.
@@ -929,6 +931,8 @@ nonisolated enum CanonicalBusinessEngine {
         var bookingGroupId: String?
         var createdAtMs: Double?
         var updatedAtMs: Double?
+        /// RULEBOOK 1.98.0 `restoredFrom` (only on a booking a reviewer's Cancel changes re-created).
+        var restoredFrom: String? = nil
     }
 
     /// Reads many booking documents in one script call. `documents` are `["id": docId, "data": json]` with

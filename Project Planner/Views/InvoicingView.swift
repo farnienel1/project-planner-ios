@@ -4155,7 +4155,7 @@ private struct MyTimesheetView: View {
                 }
                 ClaimEvidenceLinks(evidence: item.evidence, legacyReceiptName: item.receiptName)
                 if let label = CanonicalBusinessEngine.timesheetLateExtraLabel(state: item.lateState ?? "pending", reason: item.lateReason) {
-                    Text(label)
+                    Text(lateExtraLabelText(label, item: item))
                         .font(.caption2.weight(.bold))
                         .foregroundStyle(item.lateState == "approved" ? Color.green : PPColor.warningAmber)
                         .fixedSize(horizontal: false, vertical: true)
@@ -4179,6 +4179,17 @@ private struct MyTimesheetView: View {
                 .fontWeight(.semibold)
                 .foregroundStyle(item.lateState == "approved" ? Color.primary : Color.secondary)
         }
+    }
+
+    /// RULEBOOK 1.98.0 §8: a late extra edited after approval (`stale-review`) shows, beside its label, the amount the
+    /// signed copy still pays (`timesheetLateExtraSignedAmount`), never £0.
+    private func lateExtraLabelText(_ label: String, item: TimesheetLateExtra) -> String {
+        guard item.lateState == "pending", item.lateReason == "stale-review",
+              let signed = CanonicalBusinessEngine.timesheetLateExtraSignedAmount(
+                  sheet: TimesheetLateExtrasSupport.rulebookSheet(draft),
+                  id: item.id
+              ) else { return label }
+        return "\(label) · \(OrgMoney.format(signed))"
     }
 
     /// Opens the add sheet for a late extra once the person confirmed.
@@ -6776,11 +6787,14 @@ private struct OperativeTimesheetReviewView: View {
                 // RULEBOOK 1.90.0 §8 (item 9): the draft's booking and decision changes are undone FIRST
                 // (`timesheetReviewerUndoPlan`), then the draft is deleted while it is still a draft.
                 let undo = try await firebaseBackend.cancelTimesheetReviewerChanges(organizationId: orgId, documentId: documentId)
-                guard undo.refused.isEmpty else {
+                // RULEBOOK 1.98.0 §8 `timesheetRevisionCancelOutcome`: anything not undone keeps the draft, with the
+                // rulebook's "kept" text and the reasons.
+                let outcome = CanonicalBusinessEngine.timesheetRevisionCancelOutcome(refusedCount: undo.refused.count)
+                guard outcome.deleteDraft else {
                     await refreshDraftFromCloud()
                     await MainActor.run {
                         isSendingDraftRevision = false
-                        saveErrorMessage = undo.message
+                        saveErrorMessage = [outcome.message, undo.message].filter { !$0.isEmpty }.joined(separator: "\n")
                     }
                     return
                 }
@@ -6789,7 +6803,7 @@ private struct OperativeTimesheetReviewView: View {
                 await MainActor.run {
                     isSendingDraftRevision = false
                     saveErrorMessage = nil
-                    reviewBookingNotice = cancelled ? CanonicalBusinessEngine.timesheetRevisionDraftCancelledMessage : nil
+                    reviewBookingNotice = cancelled ? outcome.message : nil
                 }
             } catch {
                 await MainActor.run {
@@ -7103,6 +7117,10 @@ private struct OperativeTimesheetReviewView: View {
                 // expenses afresh from the decided entries; no other save does.
                 onCounterSignSave: { saveDraft(refreshSignedMoney: true) },
                 counterSignAllowed: counterSignAllowedNow,
+                payChangedBeforeSign: {
+                    guard let change = bookingChange else { return false }
+                    return change.waitingFor == "lineManager" && !change.payChangedBookingIds.isEmpty
+                },
                 firebaseBackend: firebaseBackend,
                 isOnline: smartCache.isOnline,
                 reviewBookingNotice: $reviewBookingNotice
@@ -8449,6 +8467,9 @@ private struct OperativeTimesheetReviewSheetsModifier: ViewModifier {
     let onCounterSignSave: () -> Task<String?, Never>?
     /// RULEBOOK 1.47.0 §8: whether the counter-signature may be saved now (the review screen's check; it shows why not).
     let counterSignAllowed: () -> Bool
+    /// RULEBOOK 1.98.0 §8: the sheet waits for the line manager because pay changed after sign-off
+    /// (`payChangedBookingIds`, `waitingFor: 'lineManager'`), read before the counter-signature replaces it.
+    var payChangedBeforeSign: () -> Bool = { false }
     /// RULEBOOK 1.72.0 §8: ⚙ writes the booking (online only).
     let firebaseBackend: FirebaseBackend
     let isOnline: Bool
@@ -8681,6 +8702,8 @@ private struct OperativeTimesheetReviewSheetsModifier: ViewModifier {
                 // RULEBOOK 1.76.0 (owner answer 23 Nov, b): signed price work or expenses changed in Make changes also
                 // count as "changed and signed off" (read before the new counter-signature replaces the old one).
                 let signedEntriesChanged = TimesheetLateExtrasSupport.summary(draft)?.signedEntriesChanged == true
+                // RULEBOOK 1.98.0 §13: "pay changed and signed off" (read before the new counter-signature).
+                let payChanged = payChangedBeforeSign()
                 guard TimesheetDraftStore.applySignOff(
                     to: &draft,
                     role: "manager",
@@ -8709,7 +8732,8 @@ private struct OperativeTimesheetReviewSheetsModifier: ViewModifier {
                         weekStart: week.start,
                         weekTitle: week.title,
                         signature: counterSignature,
-                        changedByReviewer: changedByReviewer
+                        changedByReviewer: changedByReviewer,
+                        payChanged: payChanged && !changedByReviewer
                     )
                 }
                 showingManagerSignSheet = false

@@ -133,10 +133,16 @@ extension CanonicalBusinessEngine {
         callJSON("timesheetSheetChangedByReviewer", arguments: [sheet]) as? Bool ?? false
     }
 
-    /// RULEBOOK 1.74.0 §13 `timesheetSignedNoticeText({ signedByName, changedByReviewer })`: the title and message of the
-    /// `timesheet_signed_by_manager` row. Nil when the script did not answer.
-    nonisolated static func timesheetSignedNoticeText(signedByName: String, changedByReviewer: Bool) -> (title: String, message: String)? {
-        let input: [String: Any] = ["signedByName": signedByName, "changedByReviewer": changedByReviewer]
+    /// RULEBOOK 1.74.0 / 1.98.0 §13 `timesheetSignedNoticeText({ signedByName, changedByReviewer, payChanged })`: the
+    /// title and message of the `timesheet_signed_by_manager` row ("Your pay changed and … signed your timesheet off
+    /// again" when `payChanged`). Nil when the script did not answer.
+    nonisolated static func timesheetSignedNoticeText(
+        signedByName: String,
+        changedByReviewer: Bool,
+        payChanged: Bool = false
+    ) -> (title: String, message: String)? {
+        var input: [String: Any] = ["signedByName": signedByName, "changedByReviewer": changedByReviewer]
+        if payChanged { input["payChanged"] = true }
         guard let row = callJSON("timesheetSignedNoticeText", arguments: [input]) as? [String: Any],
               let title = row["title"] as? String, let message = row["message"] as? String else { return nil }
         return (title, message)
