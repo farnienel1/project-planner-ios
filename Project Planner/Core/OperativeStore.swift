@@ -28,6 +28,9 @@ class OperativeStore: ObservableObject {
     private var cataloguePayOverlayGeneration = 0
     /// True while the overlay's own result is being published (it must not schedule another read).
     private var publishingCataloguePayOverlay = false
+    /// Web #347 item 4: what the last finished catalogue pay overlay read, for the generation it ran on. A report that
+    /// prices a catalogue operative waits until the overlay for the current rows has finished (`cataloguePayStatus`).
+    private var lastCataloguePayOverlay: (generation: Int, planned: Set<String>, failed: Set<String>)?
     
     @Published var managers: [Manager] = [] {
         // RULEBOOK 1.10.0: `canSeeJob` / `jobManagerUserIds` match a job's managers-list ids by this list's emails.
@@ -112,13 +115,45 @@ class OperativeStore: ObservableObject {
         let rows = operatives
         let roster = RulebookRosterSnapshot.users
         Task { @MainActor [weak self] in
-            let overlaid = await firebaseBackend.overlayCatalogueOperativePayIfPrivate(rows, roster: roster)
-            guard let self, generation == self.cataloguePayOverlayGeneration,
-                  Self.payDiffers(rows, overlaid) else { return }
-            self.publishingCataloguePayOverlay = true
-            self.operatives = overlaid
-            self.publishingCataloguePayOverlay = false
+            let result = await firebaseBackend.overlayCatalogueOperativePayWithStatus(rows, roster: roster)
+            guard let self, generation == self.cataloguePayOverlayGeneration else { return }
+            if Self.payDiffers(rows, result.rows) {
+                self.publishingCataloguePayOverlay = true
+                self.operatives = result.rows
+                self.publishingCataloguePayOverlay = false
+            }
+            if result.complete {
+                self.lastCataloguePayOverlay = (generation, result.planned, result.failed)
+            }
         }
+    }
+
+    /// Web #347 item 4 (`payProfilesStatusForCatalogueOperative`): whether the catalogue `operatives` row `operativeId`
+    /// holds its pay. While `privatePay` is off the row holds it (ready). While it is on: loading until the overlay for
+    /// the current rows and roster has finished; failed when that row's own pay-profile read failed; otherwise ready
+    /// (also for a row the viewer's plan does not read — its pay is hidden from them by `reportPayForViewer`).
+    func cataloguePayStatus(for operativeId: String) -> PayOverlayLoad {
+        guard SecuritySwitchContext.privatePay else { return .ready }
+        return Self.cataloguePayStatus(
+            operativeId: operativeId,
+            done: lastCataloguePayOverlay,
+            currentGeneration: cataloguePayOverlayGeneration
+        )
+    }
+
+    /// The decision of `cataloguePayStatus` with `privatePay` on (pure, for tests).
+    static func cataloguePayStatus(
+        operativeId: String,
+        done: (generation: Int, planned: Set<String>, failed: Set<String>)?,
+        currentGeneration: Int
+    ) -> PayOverlayLoad {
+        guard let done, done.generation == currentGeneration else { return .loading }
+        return done.failed.contains(operativeId.lowercased()) ? .failed : .ready
+    }
+
+    /// Reads the catalogue operatives' pay profiles again (the weekly report's Retry).
+    func retryCataloguePayOverlay() {
+        scheduleCataloguePayOverlay()
     }
 
     /// `Operative ==` compares ids only, so the pay fields are compared here.
@@ -730,23 +765,31 @@ class OperativeStore: ObservableObject {
         NotificationCenter.default.post(name: .qualificationExpiryScheduleRefresh, object: nil)
     }
 
-    func updateOperative(_ operative: Operative) async {
-        if let index = operatives.firstIndex(where: { $0.id == operative.id }) {
-            let previous = operatives[index]
-            // RULEBOOK 1.101.0 §11: an edit that moves the row's email onto someone who already has a row is refused;
-            // an edit that keeps its email (reactivate, rename, pay) never is.
-            if let refusal = duplicateRowRefusal(for: operative, previous: previous) {
-                errorMessage = refusal
-                return
-            }
-            operatives[index] = operative
-            // Save ONLY this operative, and only the fields that changed from the copy it was edited from (RULEBOOK §1).
-            _ = await saveSingleOperativeWithRetry(operative, previous: previous, mode: .update, description: "updating operative \(operative.name)")
-            if let smartCache {
-                smartCache.cacheOperatives(operatives)
-            }
-            NotificationCenter.default.post(name: .qualificationExpiryScheduleRefresh, object: nil)
+    /// Returns whether the change was saved. A failed save puts the row back as it was and sets `errorMessage`
+    /// (owner 25 Nov: a change is never left on screen when it was not stored).
+    @discardableResult
+    func updateOperative(_ operative: Operative) async -> Bool {
+        guard let index = operatives.firstIndex(where: { $0.id == operative.id }) else { return false }
+        let previous = operatives[index]
+        // RULEBOOK 1.101.0 §11: an edit that moves the row's email onto someone who already has a row is refused;
+        // an edit that keeps its email (reactivate, rename, pay) never is.
+        if let refusal = duplicateRowRefusal(for: operative, previous: previous) {
+            errorMessage = refusal
+            return false
         }
+        operatives[index] = operative
+        // Save ONLY this operative, and only the fields that changed from the copy it was edited from (RULEBOOK §1).
+        let result = await saveSingleOperativeWithRetry(operative, previous: previous, mode: .update, description: "updating operative \(operative.name)")
+        if case .failure(let error) = result, !(error is RecordDeletedElsewhereError) {
+            if let now = operatives.firstIndex(where: { $0.id == operative.id }) { operatives[now] = previous }
+            errorMessage = "\(operative.name) was not saved. \(error.localizedDescription)"
+        }
+        if let smartCache {
+            smartCache.cacheOperatives(operatives)
+        }
+        NotificationCenter.default.post(name: .qualificationExpiryScheduleRefresh, object: nil)
+        if case .failure = result { return false }
+        return true
     }
     
     func deleteOperative(_ operative: Operative, bookingStore: BookingStore?) async {
@@ -809,21 +852,35 @@ class OperativeStore: ObservableObject {
     
     // MARK: - Manager Operations
     
-    func addManager(_ manager: Manager) async {
+    /// Returns whether the manager was saved; a failed save takes the row off the list again and sets `errorMessage`.
+    @discardableResult
+    func addManager(_ manager: Manager) async -> Bool {
         managers.append(manager)
         // A new row: created whole. Nothing else on the roster is written.
-        _ = await saveSingleManagerWithRetry(manager, previous: nil, mode: .create, description: "adding manager \(manager.fullName)")
+        let result = await saveSingleManagerWithRetry(manager, previous: nil, mode: .create, description: "adding manager \(manager.fullName)")
+        if case .failure(let error) = result {
+            managers.removeAll { $0.id == manager.id }
+            errorMessage = "\(manager.fullName) was not added. \(error.localizedDescription)"
+        }
         smartCache?.cacheManagers(managers)
+        if case .failure = result { return false }
+        return true
     }
     
-    func updateManager(_ manager: Manager) async {
-        if let index = managers.firstIndex(where: { $0.id == manager.id }) {
-            let previous = managers[index]
-            managers[index] = manager
-            // Only the fields that changed on this row (RULEBOOK §1).
-            _ = await saveSingleManagerWithRetry(manager, previous: previous, mode: .update, description: "updating manager \(manager.fullName)")
-            smartCache?.cacheManagers(managers)
+    @discardableResult
+    func updateManager(_ manager: Manager) async -> Bool {
+        guard let index = managers.firstIndex(where: { $0.id == manager.id }) else { return false }
+        let previous = managers[index]
+        managers[index] = manager
+        // Only the fields that changed on this row (RULEBOOK §1).
+        let result = await saveSingleManagerWithRetry(manager, previous: previous, mode: .update, description: "updating manager \(manager.fullName)")
+        if case .failure(let error) = result, !(error is RecordDeletedElsewhereError) {
+            if let now = managers.firstIndex(where: { $0.id == manager.id }) { managers[now] = previous }
+            errorMessage = "\(manager.fullName) was not saved. \(error.localizedDescription)"
         }
+        smartCache?.cacheManagers(managers)
+        if case .failure = result { return false }
+        return true
     }
     
     func deleteManager(_ manager: Manager) async {

@@ -125,9 +125,9 @@ nonisolated struct RulebookTimesheetCorrectionOption: Equatable, Sendable {
 }
 
 extension CanonicalBusinessEngine {
-    /// `TIMESHEET_GENERATE_INVOICE_PROMPT` ("Next: generate your invoice").
+    /// `TIMESHEET_GENERATE_INVOICE_PROMPT` ("Next: generate your timesheet").
     nonisolated static var timesheetGenerateInvoicePrompt: String {
-        constant("TIMESHEET_GENERATE_INVOICE_PROMPT", as: String.self) ?? "Next: generate your invoice"
+        constant("TIMESHEET_GENERATE_INVOICE_PROMPT", as: String.self) ?? "Next: generate your timesheet"
     }
 
     /// RULEBOOK 1.77.0 `timesheetNextStep(input)`. `sheet` is the status payload (signatures, `exportedAt`,
@@ -179,7 +179,9 @@ extension CanonicalBusinessEngine {
         entryFingerprints: [String: Any],
         exportedAtStored: Bool,
         currency: String,
-        viewerIsReviewer: Bool
+        viewerIsReviewer: Bool,
+        /// RULEBOOK 1.97.0: pay inputs loaded (the signing gate) — pay changes are listed only then.
+        payLoaded: Bool = false
     ) -> RulebookTimesheetChangeDetails {
         var input: [String: Any] = [
             "sheet": sheet,
@@ -194,6 +196,7 @@ extension CanonicalBusinessEngine {
         ]
         input["liveBookings"] = liveBookings.map { $0 as Any } ?? NSNull()
         input["personIds"] = personIds.map { $0 as Any } ?? NSNull()
+        if payLoaded { input["payLoaded"] = true }
         return RulebookTimesheetChangeDetails(json: callJSON("signedTimesheetChangeDetails", arguments: [input])) ?? .empty
     }
 
@@ -234,27 +237,10 @@ extension CanonicalBusinessEngine {
 }
 
 extension SignedTimesheetChanges {
-    /// RULEBOOK 1.77.0 §8 (point 3): `signedTimesheetChangeDetails` for one draft — the inputs `change(...)` passes, the
-    /// signed copy's lines with their stored day, job and words (what "before" shows on an older sheet), the price work /
-    /// expense fields (`TimesheetLateExtrasSupport.rulebookSheet`) and the jobs to name.
-    static func changeDetails(
-        draft: TimesheetDraft,
-        user: AppUser,
-        period: WeekRange,
-        inputs: Inputs,
-        lines: [TimesheetPayrollLineItem]? = nil,
-        currency: String,
-        viewerIsReviewer: Bool
-    ) -> RulebookTimesheetChangeDetails {
-        guard isSigned(draft) else { return .empty }
-        let keys = SignedTimesheetChangeInputs.documentKeys(bookings: inputs.bookings, managerBookings: inputs.managerBookings)
-        let live = lines ?? liveLines(user: user, period: period, inputs: inputs)
-        let documents = SignedTimesheetChangeInputs.bookingDocuments(
-            bookings: inputs.bookings,
-            managerBookings: inputs.managerBookings,
-            range: period.start...period.end,
-            alsoIds: SignedTimesheetChangeInputs.signedIds(draft, keys: keys)
-        )
+    /// The stored sheet the 1.77.0 / 1.100.0 cards read: the status, signed-booking and reviewer-edit fields
+    /// (`SignedTimesheetChangeInputs.sheet`), the price work / expense fields, and the signed copy's lines with their
+    /// stored day, job and words. A mapping only.
+    static func detailsSheet(_ draft: TimesheetDraft, keys: [UUID: String]) -> [String: Any] {
         var sheet = TimesheetLateExtrasSupport.rulebookSheet(draft)
         let signed = SignedTimesheetChangeInputs.sheet(draft, keys: keys)
         for (key, value) in signed where key != "weeklyReportOverride" { sheet[key] = value }
@@ -277,6 +263,33 @@ extension SignedTimesheetChanges {
             }
             sheet["weeklyReportOverride"] = stored
         }
+        return sheet
+    }
+
+    /// RULEBOOK 1.77.0 §8 (point 3): `signedTimesheetChangeDetails` for one draft — the inputs `change(...)` passes, the
+    /// signed copy's lines with their stored day, job and words (what "before" shows on an older sheet), the price work /
+    /// expense fields (`TimesheetLateExtrasSupport.rulebookSheet`) and the jobs to name.
+    static func changeDetails(
+        draft: TimesheetDraft,
+        user: AppUser,
+        period: WeekRange,
+        inputs: Inputs,
+        lines: [TimesheetPayrollLineItem]? = nil,
+        currency: String,
+        viewerIsReviewer: Bool,
+        /// RULEBOOK 1.97.0: true only once the screen's pay inputs have loaded (the signing gate).
+        payLoaded: Bool = false
+    ) -> RulebookTimesheetChangeDetails {
+        guard isSigned(draft) else { return .empty }
+        let keys = SignedTimesheetChangeInputs.documentKeys(bookings: inputs.bookings, managerBookings: inputs.managerBookings)
+        let live = lines ?? liveLines(user: user, period: period, inputs: inputs)
+        let documents = SignedTimesheetChangeInputs.bookingDocuments(
+            bookings: inputs.bookings,
+            managerBookings: inputs.managerBookings,
+            range: period.start...period.end,
+            alsoIds: SignedTimesheetChangeInputs.signedIds(draft, keys: keys)
+        )
+        let sheet = detailsSheet(draft, keys: keys)
         let jobs: [[String: Any]] = (inputs.projects + inputs.smallWorks).map { job in
             ["id": WorkDocumentKeys.storedId(for: job.id), "jobNumber": job.jobNumber, "name": job.siteName]
         }
@@ -292,8 +305,65 @@ extension SignedTimesheetChanges {
             entryFingerprints: TimesheetLateExtrasSupport.fingerprints(draft),
             exportedAtStored: TimesheetLateExtrasSupport.exportedStored(draft),
             currency: currency,
-            viewerIsReviewer: viewerIsReviewer
+            viewerIsReviewer: viewerIsReviewer,
+            payLoaded: payLoaded && lines != nil
         )
+    }
+}
+
+extension SignedTimesheetChanges {
+    /// RULEBOOK 1.100.0 §8 (owner bug 1 Dec): `timesheetReviewerChangesForPerson` for the person's own draft — what the
+    /// line manager changed on their bookings from this timesheet's review (current signature only). The person's screens
+    /// only (My Timesheet, the sign screen); never the reviewer's. Display only.
+    static func reviewerChanges(
+        draft: TimesheetDraft,
+        period: WeekRange,
+        inputs: Inputs,
+        /// Every users document of the organisation (`UserStore.unfoldedOrganizationUsers`) names the reviewer; defaults
+        /// to `inputs.users`.
+        roster: [AppUser]? = nil
+    ) -> RulebookTimesheetChangeDetails {
+        guard draft.operativeSignedAt != nil, draft.reviewerBookingEditsJSON != nil else { return .empty }
+        let keys = SignedTimesheetChangeInputs.documentKeys(bookings: inputs.bookings, managerBookings: inputs.managerBookings)
+        let documents = SignedTimesheetChangeInputs.bookingDocuments(
+            bookings: inputs.bookings,
+            managerBookings: inputs.managerBookings,
+            range: period.start...period.end,
+            alsoIds: SignedTimesheetChangeInputs.signedIds(draft, keys: keys)
+        )
+        let jobs: [[String: Any]] = (inputs.projects + inputs.smallWorks).map { job in
+            ["id": WorkDocumentKeys.storedId(for: job.id), "jobNumber": job.jobNumber, "name": job.siteName]
+        }
+        let rosterRows: [[String: Any]] = (roster ?? inputs.users).map { ["id": $0.id, "firstName": $0.firstName, "surname": $0.surname] }
+        return CanonicalBusinessEngine.timesheetReviewerChangesForPerson(
+            sheet: detailsSheet(draft, keys: keys),
+            liveBookings: documents,
+            jobs: jobs,
+            roster: rosterRows,
+            timeZone: OrganizationRulebookContext.timeZone.identifier
+        )
+    }
+}
+
+extension CanonicalBusinessEngine {
+    /// RULEBOOK 1.100.0 `timesheetReviewerChangesForPerson({ sheet, liveBookings, jobs, roster, timeZone })`: the
+    /// "Changed by your line manager" card, in the `signedTimesheetChangeDetails` shape. Empty when the script did not
+    /// answer.
+    nonisolated static func timesheetReviewerChangesForPerson(
+        sheet: [String: Any],
+        liveBookings: [[String: Any]],
+        jobs: [[String: Any]],
+        roster: [[String: Any]],
+        timeZone: String
+    ) -> RulebookTimesheetChangeDetails {
+        let input: [String: Any] = [
+            "sheet": sheet,
+            "liveBookings": liveBookings,
+            "jobs": jobs,
+            "roster": roster,
+            "timeZone": timeZone,
+        ]
+        return RulebookTimesheetChangeDetails(json: callJSON("timesheetReviewerChangesForPerson", arguments: [input])) ?? .empty
     }
 }
 

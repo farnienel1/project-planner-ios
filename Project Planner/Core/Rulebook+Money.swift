@@ -350,25 +350,42 @@ extension CanonicalBusinessEngine {
         callJSON("formatVariationNumber", arguments: [sequence, prefix, padding]) as? String
     }
 
-    /// RULEBOOK 1.22.0 `nextVariationNumber(existingNumbers, prefix, padding)`: highest trailing number + 1. Deleted
-    /// and closed numbers are passed too, so they are never reused. Nil when the script did not answer.
-    nonisolated static func nextVariationNumber(existingNumbers: [String], prefix: String, padding: Int) -> String? {
-        let arguments: [Any] = [existingNumbers, prefix, padding]
+    /// RULEBOOK 1.22.0 / 1.96.0 `nextVariationNumber(existing, prefix, padding)`: highest trailing number + 1 over
+    /// every number ever issued (`variationIssuedNumbers`): each variation's current number and its former numbers
+    /// (`numberHistory`), deleted and closed ones too, so no number is reused. Nil when the script did not answer.
+    nonisolated static func nextVariationNumber(
+        existing: [(voNumber: String, formerNumbers: [String])],
+        prefix: String,
+        padding: Int
+    ) -> String? {
+        let rows: [[String: Any]] = existing.map { variationIssuedNumberRow(voNumber: $0.voNumber, formerNumbers: $0.formerNumbers) }
+        let arguments: [Any] = [rows, prefix, padding]
         guard let key = rulebookMemoKey(arguments) else { return nil }
         return variationNumberMemo.value(for: key) {
             callJSON("nextVariationNumber", arguments: arguments) as? String
         }
     }
 
-    /// RULEBOOK 1.22.0 `variationNumberTaken(existing, voNumber, exceptId)`: a deleted variation still holds its
-    /// number; ids and numbers compare without case. Nil when the script did not answer.
+    /// RULEBOOK 1.22.0 / 1.96.0 `variationNumberTaken(existing, voNumber, exceptId)`: a deleted variation still holds
+    /// its number, and a number a variation had before a renumber (`numberHistory`) stays taken; ids and numbers
+    /// compare without case. Nil when the script did not answer.
     nonisolated static func variationNumberTaken(
-        existing: [(id: String, voNumber: String, isDeleted: Bool)],
+        existing: [(id: String, voNumber: String, isDeleted: Bool, formerNumbers: [String])],
         voNumber: String,
         exceptId: String?
     ) -> Bool? {
-        let rows: [[String: Any]] = existing.map { ["id": $0.id, "voNumber": $0.voNumber, "isDeleted": $0.isDeleted] }
+        let rows: [[String: Any]] = existing.map { row in
+            var out = variationIssuedNumberRow(voNumber: row.voNumber, formerNumbers: row.formerNumbers)
+            out["id"] = row.id
+            out["isDeleted"] = row.isDeleted
+            return out
+        }
         return (callJSON("variationNumberTaken", arguments: [rows, voNumber, exceptId.map { $0 as Any } ?? NSNull()]) as? NSNumber)?.boolValue
+    }
+
+    /// RULEBOOK 1.96.0 `VariationIssuedNumberRow`: `{ voNumber, numberHistory: [{ from }] }`.
+    nonisolated static func variationIssuedNumberRow(voNumber: String, formerNumbers: [String]) -> [String: Any] {
+        ["voNumber": voNumber, "numberHistory": formerNumbers.map { ["from": $0] }]
     }
 }
 

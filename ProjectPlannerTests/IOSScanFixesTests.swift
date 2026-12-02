@@ -163,7 +163,8 @@ final class IOSScanFixesTests: XCTestCase {
     // MARK: 4. Materials, material emails and deadlines are online only (RULEBOOK §2 `OFFLINE_ACTIONS`)
 
     func testUnlistedActionsAreOnlineOnly() {
-        for action in UnlistedOfflineAction.allCases {
+        // RULEBOOK 1.96.0 §2: toolbox talk signing is allowed offline; every other unlisted action stays online only.
+        for action in UnlistedOfflineAction.allCases where action != .signToolboxTalk {
             XCTAssertEqual(OfflinePolicy.availability(action), .onlineOnly, action.rawValue)
             XCTAssertFalse(OfflinePolicy.isEnabled(action, isOnline: false), action.rawValue)
             XCTAssertTrue(OfflinePolicy.isEnabled(action, isOnline: true), action.rawValue)

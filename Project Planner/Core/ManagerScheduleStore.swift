@@ -657,6 +657,7 @@ class ManagerScheduleStore: ObservableObject {
                     && lhs.locationType == rhs.locationType && lhs.locationId == rhs.locationId
                     && lhs.workStartTime == rhs.workStartTime && lhs.workEndTime == rhs.workEndTime
                     && lhs.userId == rhs.userId
+                    && lhs.isBreakRemoved == rhs.isBreakRemoved && lhs.otMultiplierOverride == rhs.otMultiplierOverride
             }
             if same { return }
         }

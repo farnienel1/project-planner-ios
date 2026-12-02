@@ -133,17 +133,17 @@ final class Rulebook1220Tests: XCTestCase {
     // MARK: Variation numbers (§22)
 
     func testVariationNumbersUseTrailingDigitsAndNeverReuseDeleted() {
-        XCTAssertEqual(CanonicalBusinessEngine.nextVariationNumber(existingNumbers: ["V2-001", "V2-003", "V2-002"], prefix: "V2-", padding: 3), "V2-004")
+        XCTAssertEqual(CanonicalBusinessEngine.nextVariationNumber(existing: ["V2-001", "V2-003", "V2-002"].map { (voNumber: $0, formerNumbers: [String]()) }, prefix: "V2-", padding: 3), "V2-004")
         XCTAssertEqual(CanonicalBusinessEngine.variationNumberValue("V2-003"), 3)
         let deleted = LogicFixtures.variation(id: "4", voNumber: "VO-004", sequence: 4, isDeleted: true)
         let live = LogicFixtures.variation(id: "1", voNumber: "VO-001", sequence: 1)
         XCTAssertEqual(VariationNumbering.nextFree(existing: [live, deleted]), "VO-005", "deleted VO-004 is not reused")
         XCTAssertEqual(
-            CanonicalBusinessEngine.variationNumberTaken(existing: [(id: "A", voNumber: "VO-004", isDeleted: true)], voNumber: " vo-004 ", exceptId: nil),
+            CanonicalBusinessEngine.variationNumberTaken(existing: [(id: "A", voNumber: "VO-004", isDeleted: true, formerNumbers: [])], voNumber: " vo-004 ", exceptId: nil),
             true
         )
         XCTAssertEqual(
-            CanonicalBusinessEngine.variationNumberTaken(existing: [(id: "ABC", voNumber: "VO-004", isDeleted: false)], voNumber: "VO-004", exceptId: "abc"),
+            CanonicalBusinessEngine.variationNumberTaken(existing: [(id: "ABC", voNumber: "VO-004", isDeleted: false, formerNumbers: [])], voNumber: "VO-004", exceptId: "abc"),
             false
         )
     }

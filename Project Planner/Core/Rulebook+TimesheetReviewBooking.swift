@@ -46,6 +46,9 @@ nonisolated struct RulebookTimesheetReviewDeleteWarning: Hashable, Sendable {
     var message: String
     var overtimeNote: String?
     var undoNote: String
+    /// RULEBOOK 1.96.0 `rebookNote` (`TIMESHEET_REVIEW_DELETE_NOT_JOB_MANAGER_NOTE`): only when the viewer may not book
+    /// it again (`viewerCanRebook` false).
+    var rebookNote: String? = nil
     var confirmLabel: String
     var cancelLabel: String
 }
@@ -191,10 +194,16 @@ extension CanonicalBusinessEngine {
         return RulebookTimesheetReviewBookingDelete(collection: collection, bookingId: bookingId, tombstone: tombstone)
     }
 
-    /// RULEBOOK 1.72.0 `timesheetReviewDeleteBookingWarning({ summary, overtimeLine })`. Nil when the script did not
+    /// RULEBOOK 1.72.0 / 1.96.0 `timesheetReviewDeleteBookingWarning({ summary, overtimeLine, viewerCanRebook })`.
+    /// `viewerCanRebook` is `canWriteBooking` for the booking (nil = not known, no note). Nil when the script did not
     /// answer (the delete is then not offered).
-    nonisolated static func timesheetReviewDeleteBookingWarning(summary: String, overtimeLine: Bool) -> RulebookTimesheetReviewDeleteWarning? {
-        let input: [String: Any] = ["summary": summary, "overtimeLine": overtimeLine]
+    nonisolated static func timesheetReviewDeleteBookingWarning(
+        summary: String,
+        overtimeLine: Bool,
+        viewerCanRebook: Bool? = nil
+    ) -> RulebookTimesheetReviewDeleteWarning? {
+        var input: [String: Any] = ["summary": summary, "overtimeLine": overtimeLine]
+        if let viewerCanRebook { input["viewerCanRebook"] = viewerCanRebook }
         guard let row = callJSON("timesheetReviewDeleteBookingWarning", arguments: [input]) as? [String: Any] else { return nil }
         return reviewWarning(row)
     }
@@ -241,6 +250,7 @@ extension CanonicalBusinessEngine {
             message: message,
             overtimeNote: row["overtimeNote"] as? String,
             undoNote: row["undoNote"] as? String ?? "",
+            rebookNote: row["rebookNote"] as? String,
             confirmLabel: confirm,
             cancelLabel: cancel
         )

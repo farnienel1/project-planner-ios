@@ -37,6 +37,9 @@ struct Booking: Identifiable, Codable, Hashable {
     var updatedAt: Date
     /// The Firestore document id when `id.uuidString` would not spell it the same way (ids are case-sensitive).
     var documentId: String? = nil
+    /// RULEBOOK 1.98.0 §8 `BOOKING_RESTORED_FROM_FIELD`: the booking a reviewer's Cancel changes re-created this one
+    /// from (`restoredFrom`, as `parseBookingDocument` reads it); nil on every other booking. Read only.
+    var restoredFrom: String? = nil
 
     /// The document id under `organizations/{orgId}/bookings`.
     var documentKey: String { documentId ?? id.uuidString }

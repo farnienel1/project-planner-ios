@@ -76,7 +76,7 @@ final class Rulebook1470Tests: XCTestCase {
     }
 
     /// The collector's standard line of `booking` (only the fields the rule reads matter here).
-    private func line(_ booking: Booking, isPayeDay: Bool = false, slot: String? = nil) -> TimesheetPayrollLineItem {
+    private func line(_ booking: Booking, isPayeDay: Bool = false, slot: String? = nil, amount: Double = 250) -> TimesheetPayrollLineItem {
         TimesheetPayrollLineItem(
             id: "op-\(booking.id.uuidString)-normal",
             date: day,
@@ -87,7 +87,7 @@ final class Rulebook1470Tests: XCTestCase {
             payrollBasis: .dayRate,
             dayRate: 250,
             hourlyRate: nil,
-            amount: 250,
+            amount: amount,
             isPayeDay: isPayeDay,
             isOvertimeLine: false,
             bookingId: "op-\(booking.id.uuidString)",
@@ -122,7 +122,8 @@ final class Rulebook1470Tests: XCTestCase {
         documents: [Booking],
         personIds: [String]? = nil,
         liveLoaded: Bool = true,
-        selfSigned: Bool = false
+        selfSigned: Bool = false,
+        payLoaded: Bool = false
     ) -> RulebookSignedTimesheetChange? {
         let keys = SignedTimesheetChangeInputs.documentKeys(bookings: documents, managerBookings: [])
         return CanonicalBusinessEngine.signedTimesheetBookingChanges(
@@ -131,8 +132,37 @@ final class Rulebook1470Tests: XCTestCase {
             liveBookings: SignedTimesheetChangeInputs.bookingDocuments(bookings: documents, managerBookings: []),
             personIds: personIds ?? [personId],
             liveLoaded: liveLoaded,
-            selfSigned: selfSigned
+            selfSigned: selfSigned,
+            payLoaded: payLoaded
         )
+    }
+
+    /// RULEBOOK 1.98.0 §8: on a counter-signed, unexported sheet a booking whose pay changed (signed £250, now £300)
+    /// sends the sheet back to the line manager — only once pay has loaded. Needs the signed copy's line `amount`.
+    func testAPayChangeAfterSignOffGoesBackToTheLineManager() throws {
+        let signed = booking()
+        var draft = signedDraft([signed])
+        draft.managerSignedAt = signedAt.addingTimeInterval(60)
+        draft.managerSignedByName = "TEST-Manager"
+        draft.weeklyReportOverride = TimesheetWeeklyReportOverride(
+            approvedAt: signedAt.addingTimeInterval(60),
+            approvedByUserId: "TEST-manager",
+            approvedByName: "TEST-Manager",
+            selfSigned: false,
+            lines: [TimesheetWeeklyReportLabourLine(
+                id: "op-\(bookingUUID.uuidString)-normal", date: day, jobNumber: "TEST-1", projectName: "TEST-Kitchen refit",
+                locationKind: "project", details: "07:00–16:00", paidHours: 8.5, days: 1, amount: 250, isOvertime: false,
+                decision: .approved, bookingId: bookingUUID.uuidString, bookingFingerprint: fingerprint(signed),
+                isPayeDay: false, isLeave: false
+            )],
+            priceWork: [],
+            expenses: []
+        )
+        let raised = [line(signed, amount: 300)]
+        let result = try XCTUnwrap(change(draft, lines: raised, documents: [signed], payLoaded: true))
+        XCTAssertEqual(result.waitingFor, "lineManager")
+        XCTAssertFalse(result.payChangedBookingIds.isEmpty)
+        XCTAssertNotEqual(change(draft, lines: raised, documents: [signed])?.reopened, true, "pay not compared before it loads")
     }
 
     // MARK: Texts
@@ -359,6 +389,7 @@ final class Rulebook1470Tests: XCTestCase {
         XCTAssertEqual(row.personId.lowercased(), personId.lowercased())
         XCTAssertEqual(row.place, "job|\(jobUUID.uuidString.lowercased())")
         XCTAssertEqual(row.fingerprint, fingerprint(signed))
+        XCTAssertEqual(row.amountPence, 25_000, "RULEBOOK 1.97.0: the line's £250 is passed as `amount`")
         XCTAssertEqual(draft.operativeSignedBookingsSignedAt, signedAt)
         XCTAssertNil(draft.operativeSignedBookingsAt, "server time, written with the save")
         XCTAssertEqual(draft.operativeSignedBookingsAtPending, true)
@@ -369,7 +400,9 @@ final class Rulebook1470Tests: XCTestCase {
         let map = TimesheetDraftStore.asFirestoreMap(draft)
         let rows = try XCTUnwrap(map["operativeSignedBookings"] as? [[String: Any]])
         XCTAssertEqual(rows.count, 1)
-        XCTAssertEqual(Set(rows[0].keys), ["bookingId", "collection", "fingerprint", "personId", "place"])
+        // RULEBOOK 1.97.0: the line's amount is signed too (`amountPence`) and survives the save and the read.
+        XCTAssertEqual(Set(rows[0].keys), ["bookingId", "collection", "fingerprint", "personId", "place", "amountPence"])
+        XCTAssertEqual(rows[0]["amountPence"] as? Int, 25_000)
         XCTAssertTrue(map["operativeSignedBookingsSignedAt"] is Timestamp)
         XCTAssertTrue(map["operativeSignedBookingsAt"] is Timestamp)
         let back = try XCTUnwrap(TimesheetDraftStore.decodeFirestoreMap(map))

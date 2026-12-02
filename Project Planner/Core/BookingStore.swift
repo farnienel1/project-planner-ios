@@ -1487,6 +1487,7 @@ class BookingStore: ObservableObject {
                 && lhs.timeSlot == rhs.timeSlot && lhs.workStartTime == rhs.workStartTime
                 && lhs.workEndTime == rhs.workEndTime && lhs.projectId == rhs.projectId
                 && lhs.operativeId == rhs.operativeId && lhs.date == rhs.date
+                && lhs.isBreakRemoved == rhs.isBreakRemoved && lhs.otMultiplierOverride == rhs.otMultiplierOverride
         }
     }
 

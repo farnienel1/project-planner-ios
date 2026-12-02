@@ -236,6 +236,19 @@ enum PersonTimesheetLookup {
         return base == standard
     }
 
+    /// Guardrail 1 (web My Timesheets, `listPersonTimesheetStates` over `timesheetMemberIds`): the id the person's own
+    /// period screen opens a listed row under — `ownId` when the row is the standard `timesheet_{ownId}_{start}` (or
+    /// its revision), else the other id of theirs (`personIds`: a former invite id, a second users document on their
+    /// email) whose standard document it is. Nil when the row is no document the period screen would open (any other
+    /// id format), so no blank second copy is ever made. Ids compare exactly (a document id is case-sensitive).
+    static func ownSheetUserId(documentId: String?, ownId: String, personIds: [String], startDayKey: String) -> String? {
+        if opensStoredDocument(documentId: documentId, ownId: ownId, startDayKey: startDayKey) { return ownId }
+        for id in uniqueIds(personIds) where id != ownId {
+            if opensStoredDocument(documentId: documentId, ownId: id, startDayKey: startDayKey) { return id }
+        }
+        return nil
+    }
+
     /// Who an exported sheet is listed under (web `exportedSheetOwnerResolver`).
     struct ExportedOwner {
         let user: AppUser

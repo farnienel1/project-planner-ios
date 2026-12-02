@@ -178,6 +178,11 @@ struct TimesheetDraft: Codable {
     /// exactly as the reviewer left it does not send the sheet back. Never written from a draft save (reviewer-only field,
     /// written only in the booking write's batch, `FirebaseBackend.applyTimesheetReviewBookingUpdate`).
     var reviewerBookingEditsJSON: String? = nil
+    /// RULEBOOK 1.99.0 §8: the server's pay-change marker (`payChangeMarker` as stored, instants as epoch ms) as plain
+    /// JSON text, read only — passed in the sheet to `signedTimesheetBookingChanges` / `userTimesheetQueue` /
+    /// `signedTimesheetChangesWithPayMarker`. Never written: no app writes the field (the rules refuse it), and every
+    /// save is a partial update of the changed fields, so the stored marker is kept.
+    var payChangeMarkerJSON: String? = nil
     /// RULEBOOK 1.54.0 (review of #337): the stored `exportedAt` is set as the security rules test it
     /// (`timesheetExportedFieldSet`). Read only, never written.
     var exportedAtStored: Bool? = nil

@@ -1501,14 +1501,16 @@ class NotificationService: ObservableObject {
         weekStart: Date,
         weekTitle: String,
         signature: TimesheetSignatureNotices.Signature,
-        changedByReviewer: Bool = false
+        changedByReviewer: Bool = false,
+        payChanged: Bool = false
     ) async {
         await notifyTimesheetSignedByManager(
             targetUserId: operative.id,
             signedByName: signedByName,
             weekStart: weekStart,
             signature: signature,
-            changedByReviewer: changedByReviewer
+            changedByReviewer: changedByReviewer,
+            payChanged: payChanged
         )
         let operativeName = operative.fullName.isEmpty ? operative.email : operative.fullName
         await notifyLineManagerPeerAction(
@@ -1530,7 +1532,9 @@ class NotificationService: ObservableObject {
         signedByName: String,
         weekStart: Date,
         signature: TimesheetSignatureNotices.Signature,
-        changedByReviewer: Bool = false
+        changedByReviewer: Bool = false,
+        /// RULEBOOK 1.98.0: the sheet came back to the line manager because pay changed after sign-off.
+        payChanged: Bool = false
     ) async {
         // `timesheetSignedRecipients`: the subject's account, unless they are the signer (the signed-in user).
         guard let targetId = CanonicalBusinessEngine.timesheetSignedRecipients(
@@ -1543,7 +1547,11 @@ class NotificationService: ObservableObject {
         guard let dedupeId = TimesheetSignatureNotices.signedNoticeId(
             subjectId: targetId, weekStart: weekStart, signature: signature
         ) else { return }
-        let text = CanonicalBusinessEngine.timesheetSignedNoticeText(signedByName: signedByName, changedByReviewer: changedByReviewer)
+        let text = CanonicalBusinessEngine.timesheetSignedNoticeText(
+            signedByName: signedByName,
+            changedByReviewer: changedByReviewer,
+            payChanged: payChanged
+        )
         let notification = AppNotification(
             id: dedupeId,
             organizationId: firebaseBackend?.currentOrganization?.firestoreDocumentId ?? "",

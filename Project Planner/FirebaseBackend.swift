@@ -3169,17 +3169,8 @@ class FirebaseBackend: ObservableObject {
         metadata.contentType = try StorageUploadPolicy.checkedUploadContentType(
             storagePath: path, data: prepared.data, declaredContentType: prepared.contentType
         )
-        let _ = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<StorageMetadata, Error>) in
-            storageRef.putData(prepared.data, metadata: metadata) { metadata, error in
-                if let error = error {
-                    continuation.resume(throwing: error)
-                } else if let metadata = metadata {
-                    continuation.resume(returning: metadata)
-                } else {
-                    continuation.resume(throwing: NSError(domain: "StorageReference", code: -1, userInfo: [NSLocalizedDescriptionKey: "Unknown error"]))
-                }
-            }
-        }
+        // 25 Nov: stall-watched (cancelled only after a minute with nothing sent, no overall limit).
+        try await putStallWatched(storageRef: storageRef, data: prepared.data, metadata: metadata)
 
         // RULEBOOK 1.16.1 (§1 partial writes, health & safety file links): a `gs://` address is never stored as
         // `fileURL` — no app can open it, so the row would lose its View link. Retry the download address, then
@@ -3376,7 +3367,8 @@ class FirebaseBackend: ObservableObject {
     }
 
     static let siteAuditUploadStallSeconds: TimeInterval = 60
-    static let siteAuditUploadTotalSeconds: TimeInterval = 180
+    /// 25 Nov (owner): no overall limit — only a stall cancels an upload.
+    static let siteAuditUploadTotalSeconds: TimeInterval = .infinity
 
     /// Profile photo for a user (managed from Manage Users). Overwrites prior object at this path.
     func uploadUserProfilePhoto(_ image: UIImage, userId: String, organizationId: String) async throws -> String {
@@ -3400,17 +3392,8 @@ class FirebaseBackend: ObservableObject {
         metadata.contentType = try StorageUploadPolicy.checkedUploadContentType(
             storagePath: path, data: imageData, declaredContentType: prepared.contentType
         )
-        let _ = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<StorageMetadata, Error>) in
-            storageRef.putData(imageData, metadata: metadata) { metadata, error in
-                if let error = error {
-                    continuation.resume(throwing: error)
-                } else if let metadata = metadata {
-                    continuation.resume(returning: metadata)
-                } else {
-                    continuation.resume(throwing: NSError(domain: "StorageReference", code: -1, userInfo: [NSLocalizedDescriptionKey: "Unknown error"]))
-                }
-            }
-        }
+        // 25 Nov: stall-watched (cancelled only after a minute with nothing sent, no overall limit).
+        try await putStallWatched(storageRef: storageRef, data: imageData, metadata: metadata)
         let downloadURL = try await storageRef.downloadURL()
         return downloadURL.absoluteString
     }
@@ -3452,17 +3435,8 @@ class FirebaseBackend: ObservableObject {
         metadata.contentType = try StorageUploadPolicy.checkedUploadContentType(
             storagePath: path, data: imageData, declaredContentType: prepared.contentType
         )
-        let _ = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<StorageMetadata, Error>) in
-            storageRef.putData(imageData, metadata: metadata) { metadata, error in
-                if let error = error {
-                    continuation.resume(throwing: error)
-                } else if let metadata = metadata {
-                    continuation.resume(returning: metadata)
-                } else {
-                    continuation.resume(throwing: NSError(domain: "StorageReference", code: -1, userInfo: [NSLocalizedDescriptionKey: "Unknown error"]))
-                }
-            }
-        }
+        // 25 Nov: stall-watched (cancelled only after a minute with nothing sent, no overall limit).
+        try await putStallWatched(storageRef: storageRef, data: imageData, metadata: metadata)
         let downloadURL = try await storageRef.downloadURL()
         return downloadURL.absoluteString
     }
@@ -5795,12 +5769,17 @@ class FirebaseBackend: ObservableObject {
             if let message = CanonicalBusinessEngine.payePaydayValidationError(payePayday) {
                 throw NSError(domain: "FirebaseBackend", code: 400, userInfo: [NSLocalizedDescriptionKey: message])
             }
-            let stored = FirebaseBackend.firestoreJSON(snap.data() ?? [:]) as? [String: Any] ?? [:]
-            paydayFields = CanonicalBusinessEngine.payePaydayWriteFields(
-                stored,
-                day: payePayday,
-                todayKey: OrganizationRulebookContext.dayKey(Date())
-            ) ?? [:]
+            // 26 Nov (owner: the payday did not save): only the stored `invoicing` map goes to the rule — the whole
+            // organisation document could hold a value that is not JSON, and the rule then gave no answer, so nothing
+            // was written. The rule reads only `invoicing` (`payePaydayHistory`, `payePayrunPeriod`).
+            let storedInvoicing = (snap.data()?["invoicing"]).flatMap { FirebaseBackend.firestoreJSON($0) as? [String: Any] } ?? [:]
+            let today = OrganizationRulebookContext.dayKey(Date())
+            if let fields = CanonicalBusinessEngine.payePaydayWriteFields(["invoicing": storedInvoicing], day: payePayday, todayKey: today) {
+                paydayFields = fields
+            } else if CanonicalBusinessEngine.payePayday(["invoicing": storedInvoicing]) != payePayday {
+                // Nil also means "already this payday"; anything else is a rule that did not answer.
+                throw NSError(domain: "FirebaseBackend", code: 500, userInfo: [NSLocalizedDescriptionKey: "The PAYE payday could not be worked out. Nothing was saved — try again."])
+            }
         }
         for (key, value) in paydayFields {
             // A brand-new `invoicing` map is written whole: its PAYE keys go inside it, not as dotted paths beside it.
@@ -8787,6 +8766,8 @@ class FirebaseBackend: ObservableObject {
         booking.projectKey = storedProjectId
         // Firestore ids are case-sensitive: keep any id that `uuidString` would not spell the same way.
         booking.documentId = row.id == booking.id.uuidString ? nil : row.id
+        // RULEBOOK 1.98.0 §8: the re-created booking's marker (`restoredFrom`).
+        booking.restoredFrom = row.restoredFrom
         return booking
     }
 
@@ -8822,6 +8803,8 @@ class FirebaseBackend: ObservableObject {
             booking.documentId = row.id == booking.id.uuidString ? nil : row.id
             booking.locationKey = locationKey?.isEmpty == false ? locationKey : nil
             booking.otMultiplierOverride = overtimeRates[row.id]
+            // RULEBOOK 1.98.0 §8: the re-created booking's marker (`restoredFrom`).
+            booking.restoredFrom = row.restoredFrom
             return booking
         }
     }
@@ -11981,7 +11964,11 @@ extension FirebaseBackend {
                 data[key] = Timestamp(date: value)
             }
         }
-        putIfChanged("userId", periodFields.userId)
+        // RULEBOOK §16 (`timesheetSubjectFiled`): a stored `userId` is never rewritten (the rules refuse the whole save);
+        // it is added only to a new sheet or one stored without it (`TimesheetSheetTarget.userIdWrite`).
+        if let userIdWrite = TimesheetSheetTarget.userIdWrite(stored: stored, exists: exists, userId: periodFields.userId) {
+            data["userId"] = userIdWrite
+        }
         putIfChanged("weekStartKey", periodFields.weekStartKey)
         putIfChanged("weekEndKey", periodFields.weekEndKey)
         putInstantIfChanged("weekStart", startInstant)
@@ -12790,6 +12777,39 @@ extension FirebaseBackend {
         }
     }
 
+    /// The same signature write as `saveHealthSafetySignature`, handed to Firestore's own write queue WITHOUT waiting
+    /// for the server (offline, an awaited write never returns). Returns once the write is queued on this device;
+    /// `completion` runs on the main actor when the server confirms (nil) or refuses it. No server read first (the
+    /// organisation is the open one, passed in). Used only when signing is allowed offline (`OfflinePolicy`
+    /// `.signToolboxTalk`). The health & safety document already exists for an issued talk, so the update applies.
+    func queueHealthSafetySignature(
+        _ signature: HSToolboxSignature,
+        project: Project,
+        organizationId: String,
+        completion: @escaping @MainActor (Error?) -> Void
+    ) throws {
+        let orgId = normalizedOrganizationId(organizationId)
+        guard !orgId.isEmpty else {
+            throw NSError(domain: "FirebaseBackend", code: 400, userInfo: [NSLocalizedDescriptionKey: "Organization ID is missing."])
+        }
+        guard let write = CanonicalBusinessEngine.healthSafetySignatureWriteFields(
+            issueId: signature.issueId,
+            userId: signature.userId,
+            signatureId: signature.id,
+            status: signature.status.rawValue,
+            readConfirmed: signature.readConfirmed,
+            signatureImageBase64: signature.signatureImageBase64,
+            signedAt: signature.signedAt,
+            reminderSentAt: signature.reminderSentAt
+        ) else {
+            throw CanonicalWriteUnavailableError(function: "healthSafetySignatureWriteFields")
+        }
+        let update = Self.healthSafetySignatureUpdate(write, userId: currentUser?.uid)
+        hsStateDocumentRef(organizationId: orgId, project: project).updateData(update) { error in
+            Task { @MainActor in completion(error) }
+        }
+    }
+
     /// The `updateData` map for a signature write: the entry at its field path, the array row unioned, metadata.
     /// Instants the script passed through as epoch ms are written as Timestamps.
     nonisolated static func healthSafetySignatureUpdate(_ write: CanonicalHealthSafetySignatureWrite, userId: String?) -> [AnyHashable: Any] {
@@ -12902,10 +12922,15 @@ extension FirebaseBackend {
     }
 
     private func deadlineMap(_ item: DLDeadline) -> [String: Any] {
-        [
+        let locationFields = CanonicalBusinessEngine.deadlineLocationWriteFields(item.floors)
+            ?? (location: item.floors.first ?? "", locations: item.floors)
+        return [
             "id": WorkDocumentKeys.storedId(for: item.id),
             "title": item.title,
-            "location": item.location ?? "",
+            // RULEBOOK 1.92.0: `deadlineLocationWriteFields` — the list and its first floor, so older builds still read
+            // `location`. The list is always written, so a re-save never drops another device's floors.
+            "location": locationFields.location,
+            "locations": locationFields.locations,
             "trade": item.trade ?? "",
             "detail": item.detail ?? "",
             "start": item.start.map(Timestamp.init(date:)) as Any,
@@ -12948,6 +12973,7 @@ extension FirebaseBackend {
             id: WorkDocumentKeys.inAppId(for: row.id),
             title: row.optionalText("title") ?? "Untitled deadline",
             location: row.optionalText("location"),
+            locations: row.strings("locations"),
             trade: row.optionalText("trade"),
             detail: row.optionalText("detail"),
             start: row.date("startMs"),
@@ -13307,13 +13333,16 @@ extension FirebaseBackend {
             let orgId = try await ensureReadableOrganization(resolved)
             let snap = try await deadlineAssignmentsDocumentRef(organizationId: orgId).getDocument()
             guard let data = snap.data() else { return [] }
+            // Every id the person goes by (`personIdSet`), so a ghost's deadlines follow them after app access
+            // (RULEBOOK 1.92.0).
+            let personIds = RulebookRosterSnapshot.personIds(forUserId: trimmed)
             // `deadlineAssignedProjectIds`: the nested map and older literal `projects.{KEY}` fields, ids compared
             // without case. Keys are upper case (`deadlineProjectKey`); a UUID key is the job's in-app id.
             if let jobIds, !jobIds.isEmpty {
-                let stored = CanonicalBusinessEngine.deadlineAssignedProjectIds(data, personIds: [trimmed], jobIds: jobIds) ?? []
+                let stored = CanonicalBusinessEngine.deadlineAssignedProjectIds(data, personIds: personIds, jobIds: jobIds) ?? []
                 return Set(stored.map { WorkDocumentKeys.inAppId(for: $0) })
             }
-            let keys = CanonicalBusinessEngine.deadlineAssignedProjectIds(data, personIds: [trimmed]) ?? []
+            let keys = CanonicalBusinessEngine.deadlineAssignedProjectIds(data, personIds: personIds) ?? []
             return Set(keys.map { UUID(uuidString: $0) ?? WorkDocumentKeys.inAppId(for: $0) })
         } catch {
             print("🔥🔥🔥 DEBUG: [loadDeadlineAssignedProjectIds] \(error.localizedDescription)")

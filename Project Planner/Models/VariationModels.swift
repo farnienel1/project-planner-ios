@@ -290,10 +290,14 @@ nonisolated enum VariationNumbering {
     }
 
     /// RULEBOOK 1.22.0 §22 `CanonicalBusinessEngine.nextVariationNumber`: highest trailing number + 1 over every
-    /// variation, deleted and closed ones included, so a number is never reused ("V2-003" → "V2-004"). Nil when the
+    /// variation, deleted and closed ones included, and every former number (`numberHistory`, 1.96.0), so a number is never reused ("V2-003" → "V2-004"). Nil when the
     /// script did not answer — nothing is numbered from a Swift guess.
     static func nextFree(existing: [Variation], prefix: String = defaultPrefix, padding: Int = defaultPadding) -> String? {
-        CanonicalBusinessEngine.nextVariationNumber(existingNumbers: existing.map(\.voNumber), prefix: prefix, padding: padding)
+        CanonicalBusinessEngine.nextVariationNumber(
+            existing: existing.map { (voNumber: $0.voNumber, formerNumbers: $0.numberHistory.map(\.from)) },
+            prefix: prefix,
+            padding: padding
+        )
     }
 
     static func parentName(jobNumber: String, siteName: String) -> String {

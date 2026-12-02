@@ -147,4 +147,20 @@ extension CanonicalBusinessEngine {
         callJSON("timesheetRevisionCancelConfirmMessage", arguments: [RulebookJSON.orNull(revisionLabel), changeCount, removedCount]) as? String
             ?? "Cancel this revision? The revision is deleted and nothing is sent."
     }
+
+    /// RULEBOOK 1.98.0 `timesheetRevisionCancelOutcome({ refusedCount })`: whether Cancel revision deletes the draft, and
+    /// the text to show — the draft is kept (`TIMESHEET_REVISION_CANCEL_KEPT_MESSAGE`) when any change could not be
+    /// undone. When the script does not answer the draft is kept (never deleted on a guess).
+    nonisolated static func timesheetRevisionCancelOutcome(refusedCount: Int) -> (deleteDraft: Bool, message: String) {
+        let input: [String: Any] = ["refusedCount": refusedCount]
+        if let row = callJSON("timesheetRevisionCancelOutcome", arguments: [input]) as? [String: Any],
+           let delete = row["deleteDraft"] as? Bool,
+           let message = row["message"] as? String {
+            return (delete, message)
+        }
+        return (false, draftText(
+            "TIMESHEET_REVISION_CANCEL_KEPT_MESSAGE",
+            fallback: "Not every change could be undone, so the revision was kept. Sort out the bookings below, then cancel it again or send it."
+        ))
+    }
 }

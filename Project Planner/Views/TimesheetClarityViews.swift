@@ -63,7 +63,7 @@ struct TimesheetNextStepCard: View {
                 Button(action: generateInvoice) {
                     HStack {
                         Spacer()
-                        if generateInvoiceBusy { ProgressView().tint(.white) } else { Text("Generate Invoice").fontWeight(.semibold) }
+                        if generateInvoiceBusy { ProgressView().tint(.white) } else { Text("Generate Timesheet").fontWeight(.semibold) }
                         Spacer()
                     }
                     .padding(.vertical, 12)
@@ -105,6 +105,8 @@ struct TimesheetNextStepCard: View {
 /// Point 3: one tidy card, one compact row per change; three rows, then "Show all (N)".
 struct TimesheetChangesCard: View {
     let details: RulebookTimesheetChangeDetails
+    /// RULEBOOK 1.100.0: the same card draws "Changed by your line manager" (`timesheetReviewerChangesForPerson`).
+    var identifier: String = "timesheets.changesSinceSigned"
     @State private var expanded = false
 
     private func chipColor(_ tone: String) -> Color {
@@ -187,7 +189,7 @@ struct TimesheetChangesCard: View {
             }
         }
         .timesheetCardChrome(cornerRadius: 14)
-        .accessibilityIdentifier("timesheets.changesSinceSigned")
+        .accessibilityIdentifier(identifier)
     }
 }
 

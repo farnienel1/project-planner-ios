@@ -195,6 +195,7 @@ struct ProjectDetailView: View {
         .navigationTitle(detailRootTitle)
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(true)
+        .background(SwipeBackEnabler())
         .ppNavyNavigationBar()
         .toolbar {
             ToolbarItem(placement: .navigationBarLeading) {
@@ -231,7 +232,10 @@ struct ProjectDetailView: View {
                 // 1.39.0: the seed booking state was never set (dead code removed); editing goes through
                 // `scheduleOperativeGroupId` or the booking edit sheet.
                 editingBooking: nil,
-                editingGroupId: scheduleOperativeGroupId
+                editingGroupId: scheduleOperativeGroupId,
+                onBooked: { days in
+                    if let week = OrganizationWeekSupport.returnWeekStart(forBookedDays: days) { selectedWeek = week }
+                }
             )
                 .environmentObject(bookingStore)
                 .environmentObject(operativeStore)
@@ -271,7 +275,9 @@ struct ProjectDetailView: View {
             )
         }
         .sheet(isPresented: $showingScheduleSubcontractor) {
-            ScheduleSubcontractorView(project: project)
+            ScheduleSubcontractorView(project: project, onBooked: { days in
+                if let week = OrganizationWeekSupport.returnWeekStart(forBookedDays: days) { selectedWeek = week }
+            })
                 .environmentObject(subcontractorStore)
                 .preference(key: HideBottomMenuKey.self, value: true)
         }
@@ -685,6 +691,7 @@ struct ProjectDetailView: View {
         case .healthSafety:
             ProjectHealthSafetyView(project: project)
                 .environmentObject(userStore)
+                .environmentObject(smartCache)
         case .deadlines:
             ProjectDeadlinesView(project: project)
         case .activeUsers:
@@ -4692,6 +4699,7 @@ private struct AddProjectTaskView: View {
                     .font(.system(size: 11))
                     .foregroundStyle(NewTaskScreenPalette.muted)
                 DatePicker("", selection: $dueDate, displayedComponents: .date)
+                    .closesCalendarOnDayPick(dueDate)
                     .accessibilityIdentifier("addProjectTask.datePicker")
                     .labelsHidden()
                     .tint(NewTaskScreenPalette.blue)
@@ -4865,7 +4873,8 @@ private struct AddProjectTaskView: View {
         .padding(.top, 12)
         .padding(.bottom, 8)
         .background(
-            Color.white
+            // Owner 25 Nov: the page colour in light and dark mode (it was fixed white, a white band in dark mode).
+            ProjectWorksRevampColors.canvas
                 .shadow(color: .black.opacity(0.06), radius: 10, y: -2)
         )
     }
@@ -5325,6 +5334,7 @@ private struct EditProjectTaskView: View {
                 
                 Section {
                     DatePicker(TaskRulebook.copy("form", "dueDateLabel", fallback: "Due date"), selection: $dueDate, displayedComponents: .date)
+                        .closesCalendarOnDayPick(dueDate)
                         .accessibilityIdentifier("editProjectTask.schedule")
                 } header: {
                     Text(TaskRulebook.copy("form", "dueDateLabel", fallback: "Due date"))

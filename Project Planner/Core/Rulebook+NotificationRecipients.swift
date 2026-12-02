@@ -261,6 +261,8 @@ enum RulebookPeople {
 enum RulebookRosterSnapshot {
     private(set) static var users: [AppUser] = []
     private(set) static var revision = 0
+    /// Bumped by every `update` and `invalidateAnswers` (memo keys that read the roster answers).
+    private(set) static var answersRevision = 0
     private static var cachedRoster: [[String: Any]]?
     private static var selfSignedCache: [AppUser: Bool] = [:]
     private static var lineManagerIdsCache: [AppUser: [String]] = [:]
@@ -269,6 +271,7 @@ enum RulebookRosterSnapshot {
         guard users != self.users else { return }
         self.users = users
         revision &+= 1
+        answersRevision &+= 1
         cachedRoster = nil
         selfSignedCache = [:]
         lineManagerIdsCache = [:]
@@ -279,6 +282,7 @@ enum RulebookRosterSnapshot {
     /// RULEBOOK 1.28.0: the open organisation or its creator changed (`isOrganizationSuperAdmin`): drop memoised
     /// answers so the Super Admin's self-manage toggles are read again.
     static func invalidateAnswers() {
+        answersRevision &+= 1
         cachedRoster = nil
         selfSignedCache = [:]
         lineManagerIdsCache = [:]

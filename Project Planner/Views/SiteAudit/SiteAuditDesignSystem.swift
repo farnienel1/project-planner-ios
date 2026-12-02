@@ -201,6 +201,9 @@ struct SiteAuditToolbarPill: View {
                 .frame(minWidth: 44, minHeight: 44)
                 .contentShape(Rectangle())
         }
+        // Owner 25 Nov (build 18): the toolbar measured the pill narrower than its word, so "Cancel" ran off its
+        // glass bubble. The whole pill now reports its full size, so the bar makes room for the word.
+        .fixedSize()
         .accessibilityIdentifier("siteAuditToolbarPill.\(AccessibilityID.token(title))")
         .buttonStyle(.plain)
         .disabled(disabled)
@@ -211,6 +214,9 @@ struct SiteAuditToolbarPill: View {
         if onNavy {
             Text(title)
                 .font(.subheadline.weight(.semibold))
+                // Never squeezed to "…" in a narrow navy toolbar (owner 25 Nov: the button read as three dots).
+                .lineLimit(1)
+                .fixedSize()
                 .foregroundStyle(Color.white.opacity(disabled ? 0.45 : 1))
                 .padding(.horizontal, 14)
                 .padding(.vertical, 7)
@@ -226,6 +232,8 @@ struct SiteAuditToolbarPill: View {
         } else {
             Text(title)
                 .font(.system(size: 12, weight: .medium))
+                .lineLimit(1)
+                .fixedSize()
                 .foregroundStyle(disabled ? SiteAuditColors.textDisabled : (filled ? .white : SiteAuditColors.text))
                 .padding(.horizontal, filled ? 14 : 12)
                 .padding(.vertical, 6)
