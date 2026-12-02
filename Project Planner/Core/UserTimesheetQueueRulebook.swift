@@ -137,6 +137,9 @@ enum UserTimesheetQueueRulebook {
             data["priceWorkEntries"] = draft.priceWorkEntries.map { _ in [String: Any]() }
             data["lateExtras"] = (draft.lateExtras ?? []).map { _ in [String: Any]() }
             data["weeklyReportOverride"] = draft.weeklyReportOverride == nil ? NSNull() : ([String: Any]() as Any)
+            // RULEBOOK 1.99.0 §8: the server's pay-change marker as stored — the rule folds it in
+            // (`signedTimesheetChangesWithPayMarker`) whatever `bookingsChange` says, so a marked old run is not missed.
+            data[TimesheetPayChangeMarkerSupport.field] = TimesheetPayChangeMarkerSupport.stored(draft)
             var row: [String: Any] = [
                 "userId": sheet.userId,
                 "startDayKey": startKey,

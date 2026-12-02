@@ -102,6 +102,8 @@ nonisolated struct RulebookSignedTimesheetChange: Equatable, Hashable, Sendable 
     /// RULEBOOK 1.97.0 §8: bookings whose pay changed since the person signed (compared only when the screen passed
     /// `payLoaded`). When it is the only change, `message` / `reviewerMessage` are the pay texts.
     let payChangedBookingIds: [String]
+    /// RULEBOOK 1.99.0 §8: the server's current pay-change marker reopened the sheet (`signedTimesheetChangesWithPayMarker`).
+    let payChangeMarked: Bool
 
     init?(json: Any?) {
         guard let row = json as? [String: Any], let changed = row["changed"] as? Bool else { return nil }
@@ -121,6 +123,7 @@ nonisolated struct RulebookSignedTimesheetChange: Equatable, Hashable, Sendable 
         self.snapshotGapOnly = row["snapshotGapOnly"] as? Bool ?? false
         self.signedEntriesChanged = row["signedEntriesChanged"] as? Bool ?? false
         self.payChangedBookingIds = row["payChangedBookingIds"] as? [String] ?? []
+        self.payChangeMarked = row["payChangeMarked"] as? Bool ?? false
     }
 
     /// The whole answer as script JSON (every field the rulebook returns), for rules that take a change back
@@ -143,6 +146,7 @@ nonisolated struct RulebookSignedTimesheetChange: Equatable, Hashable, Sendable 
             "snapshotGapOnly": snapshotGapOnly,
             "signedEntriesChanged": signedEntriesChanged,
             "payChangedBookingIds": payChangedBookingIds,
+            "payChangeMarked": payChangeMarked,
         ]
     }
 
@@ -298,6 +302,23 @@ extension CanonicalBusinessEngine {
         return RulebookSignedTimesheetChange(json: raw) ?? change
     }
 
+    /// RULEBOOK 1.99.0 §8 `signedTimesheetChangesWithPayMarker(change, sheet, { selfSigned })`: a list answer built
+    /// without bookings (`timesheetChangesWithLateExtras(nil, …)`) with the sheet's current server pay-change marker
+    /// folded in. `sheet` is `SignedTimesheetChangeInputs.sheet` (carries `payChangeMarker`). When the script did not
+    /// answer the change is kept as given.
+    nonisolated static func signedTimesheetChangesWithPayMarker(
+        _ change: RulebookSignedTimesheetChange?,
+        sheet: [String: Any],
+        selfSigned: Bool
+    ) -> RulebookSignedTimesheetChange? {
+        let argument: Any = change.map { $0.scriptJSON as Any } ?? NSNull()
+        guard let raw = callJSON("signedTimesheetChangesWithPayMarker", arguments: [argument, sheet, ["selfSigned": selfSigned]]) else {
+            return change
+        }
+        if raw is NSNull { return nil }
+        return RulebookSignedTimesheetChange(json: raw) ?? change
+    }
+
     /// RULEBOOK 1.47.0 §8 `signedTimesheetBookingRecord(liveLines, liveBookings)`: what the person signs, stored as
     /// `operativeSignedBookings`. Nil when the script did not answer (then nothing is signed).
     nonisolated static func signedTimesheetBookingRecord(
@@ -382,11 +403,13 @@ enum SignedTimesheetChangeInputs {
             "invoiceGeneratedAt": ms(draft.invoiceGeneratedAt),
         ]
         sheet["operativeSignedBookings"] = draft.operativeSignedBookings.map { rows in rows.map(\.storedMap) as Any } ?? NSNull()
-        // RULEBOOK 1.98.0 §8: the line manager's line reviews (only their ids are read — a reviewed booking is never
-        // compared for a pay change).
+        // RULEBOOK 1.99.0 §8 (review of #483, `timesheetPayCompareSkippedBookingKeys`): the line manager's line reviews
+        // with their `decision` — only an `edited` / `declined` review keeps a booking out of the pay compare.
         var reviews: [String: Any] = [:]
-        for key in draft.payrollLineReviews.keys { reviews[key] = [String: Any]() }
+        for (key, review) in draft.payrollLineReviews { reviews[key] = ["decision": review.decision.rawValue] }
         sheet["payrollLineReviews"] = reviews
+        // RULEBOOK 1.99.0 §8: the server's pay-change marker as stored (folded in by the rule; never written).
+        sheet[TimesheetPayChangeMarkerSupport.field] = TimesheetPayChangeMarkerSupport.stored(draft)
         // RULEBOOK 1.74.0 §8: the reviewer's own booking edits from this sheet's review (as stored, instants as ms).
         sheet["reviewerBookingEdits"] = TimesheetReviewerBookingEdits.stored(draft)
         // RULEBOOK 1.90.0: a draft revision records the reviewer's edits too (`timesheetReviewerBookingEditRecord`).
@@ -554,6 +577,18 @@ enum SignedTimesheetChanges {
         ).lineItems
     }
 
+    /// RULEBOOK 1.54.0 / 1.99.0 (web `periodBookingChanges` with no bookings loaded): the waiting late extras
+    /// (`timesheetChangesWithLateExtras(nil, …)`) with the server's pay-change marker folded in
+    /// (`signedTimesheetChangesWithPayMarker`) — a list's answer when the run's bookings are not loaded.
+    static func listChangeWithoutBookings(draft: TimesheetDraft, user: AppUser) -> RulebookSignedTimesheetChange? {
+        let late = CanonicalBusinessEngine.timesheetChangesWithLateExtras(bookingChange: nil, late: TimesheetLateExtrasSupport.summary(draft))
+        return CanonicalBusinessEngine.signedTimesheetChangesWithPayMarker(
+            late,
+            sheet: SignedTimesheetChangeInputs.sheet(draft, keys: [:]),
+            selfSigned: !TimesheetApprovalPolicy.requiresLineManagerCounterSign(for: user)
+        )
+    }
+
     /// Whether anything was signed (a sheet nobody signed is never changed).
     static func isSigned(_ draft: TimesheetDraft) -> Bool {
         draft.operativeSignedAt != nil || draft.weeklyReportOverride != nil
@@ -673,6 +708,9 @@ final class SignedTimesheetChangeContext {
             money.joined(separator: ","), late.joined(separator: ","), draft.extraEntryReviewsJSON ?? "-",
             // RULEBOOK 1.74.0: the reviewer's booking edits decide the answer too.
             draft.reviewerBookingEditsJSON ?? "-",
+            // RULEBOOK 1.99.0: the server's pay marker and the line reviews' decisions decide the answer too.
+            draft.payChangeMarkerJSON ?? "-",
+            draft.payrollLineReviews.map { "\($0.key):\($0.value.decision.rawValue)" }.sorted().joined(separator: ","),
             draft.exportedAtStored == true ? "x" : "-",
             // RULEBOOK 1.55.0: the version read (an original and its revision are different sheets).
             draft.versionDocumentId ?? "-",
@@ -752,7 +790,7 @@ final class SignedTimesheetChangeContext {
         guard loaded, orgId != nil, operativeStore.finishedLoadOrganizationId == orgId, !operativeStore.isLoading else {
             // RULEBOOK 1.54.0 (web `periodBookingChanges`): late extras need no bookings — waiting ones still put the
             // sheet with the line manager.
-            return CanonicalBusinessEngine.timesheetChangesWithLateExtras(bookingChange: nil, late: TimesheetLateExtrasSupport.summary(draft))
+            return SignedTimesheetChanges.listChangeWithoutBookings(draft: draft, user: user)
         }
         let key = [
             user.id,
@@ -812,7 +850,7 @@ final class SignedTimesheetChangeContext {
     ) -> RulebookSignedTimesheetChange? {
         guard let windowStart = hubPeriods(settings: settings).map(\.start).min(), period.start >= windowStart else {
             guard SignedTimesheetChanges.isSigned(draft) else { return nil }
-            return CanonicalBusinessEngine.timesheetChangesWithLateExtras(bookingChange: nil, late: TimesheetLateExtrasSupport.summary(draft))
+            return SignedTimesheetChanges.listChangeWithoutBookings(draft: draft, user: user)
         }
         return change(draft: draft, user: user, period: period)
     }

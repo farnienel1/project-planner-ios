@@ -3126,6 +3126,8 @@ nonisolated enum CanonicalBusinessEngine {
         "timesheetMakeChangesAction",
         "timesheetSheetChangedByReviewer",
         "parseTimesheetStatusFields",
+        "signedTimesheetChangesWithPayMarker",
+        "timesheetReviewerChangesForPerson",
     ]
 
     /// A script answer (plain JSON objects, never mutated) carried through the memo.
