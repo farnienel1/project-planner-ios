@@ -202,12 +202,11 @@ struct ManageUsersView: View {
                             }
                         } else if isOperative {
                             // Count bookings for this operative (by operativeId matching user email or name)
-                            let operativeBookings = bookingStore.bookings.filter { booking in
-                                if let operative = operativeStore.operativeRow(for: user) {
-                                    return booking.operativeId == operative.id
-                                }
-                                return false
-                            }
+                            // RULEBOOK 1.101.0 §11: bookings under every id the person goes by — their Operatives
+                            // row and their login account (`bookingIdsForAccount`), as the delete plan reads them.
+                            let personIds = labourBookingIds(for: user, operatives: operativeStore.allOperatives)
+                                .union(operativeStore.operativeRow(for: user).map { [$0.id] } ?? [])
+                            let operativeBookings = bookingStore.bookings.filter { personIds.contains($0.operativeId) }
                             let bookingCount = operativeBookings.count
                             
                             if bookingCount > 0 {

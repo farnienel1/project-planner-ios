@@ -238,4 +238,46 @@ final class Rulebook1101Tests: XCTestCase {
         // Nobody on the list owns it: the booking's own id, as before.
         XCTAssertEqual(ScheduleEditPrefill.personId(for: filed, in: [bare]), filed.operativeId)
     }
+
+    // MARK: Leave on a booking filed under the other id (review follow-up, as web #487)
+
+    func testLeaveUnderTheRowIsFoundForABookingFiledUnderTheAccount() throws {
+        var row = Operative(firstName: "TEST-Jo", lastName: "Nel", email: "jo@example.test", startDate: Date())
+        row.firestoreDocumentId = rowId
+        let user = account("uid-jo", email: "jo@example.test")
+        let accountKey = Booking.internalOperativeId(for: "uid-jo")
+
+        let person = BookingLeaveConflictInputs.person(operativeId: accountKey, operatives: [row], users: [user])
+        XCTAssertEqual(person.id, "uid-jo")
+        XCTAssertTrue(person.operativeIds.contains { $0.caseInsensitiveCompare(rowId) == .orderedSame },
+                      "every id the person goes by, not only the booking's stored id: \(person.operativeIds)")
+
+        let day = try XCTUnwrap(CanonicalBusinessEngine.date(fromDayKey: "2026-11-02"))
+        let leave = HolidayBooking(
+            organizationId: org, userId: nil, operativeIdRaw: rowId,
+            startDate: day, endDate: day, startDayKey: "2026-11-02", endDayKey: "2026-11-02",
+            status: .approved, timeSlot: .fullDay
+        )
+        let booking = BookingPersonFiling.applying(
+            "uid-jo",
+            to: Booking(operativeId: row.id, projectId: UUID(), date: day, timeSlot: .fullDay, bookedBy: "lm")
+        )
+        let rows = BookingLeaveConflictItems.items(
+            for: booking, personName: "TEST-Jo Nel", holidays: [leave],
+            operatives: [row], users: [user], policy: .default
+        )
+        XCTAssertFalse(rows.isEmpty, "leave stored under the Operatives row is listed for a booking under the account")
+
+        // And the reverse: a booking under the row finds leave stored under the account.
+        let accountLeave = HolidayBooking(
+            organizationId: org, userId: "uid-jo",
+            startDate: day, endDate: day, startDayKey: "2026-11-02", endDayKey: "2026-11-02",
+            status: .approved, timeSlot: .fullDay
+        )
+        let rowBooking = Booking(operativeId: row.id, projectId: UUID(), date: day, timeSlot: .fullDay, bookedBy: "lm")
+        XCTAssertFalse(BookingLeaveConflictItems.items(
+            for: rowBooking, personName: "TEST-Jo Nel", holidays: [accountLeave],
+            operatives: [row], users: [user], policy: .default
+        ).isEmpty)
+    }
 }
