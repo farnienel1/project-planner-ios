@@ -5788,6 +5788,25 @@ struct OperativeTimesheetsView: View {
             guard d.operativeSignedAt != nil else { continue }
             // RULEBOOK 1.47.0 §8 `signedTimesheetActions(change).mayExport`, re-checked on the fresh copy before
             // `exportedAt` is stamped: a reopened sheet is never exported on its stale snapshot.
+            // RULEBOOK 1.102.0 §8 (web `prepareExport` → `periodBookingChanges({ payLoaded })`): Export compares pay
+            // itself. The pay inputs have loaded by here — the rate history (`payInputsState`, checked above), the
+            // organisation working hours and this person's pay overlay (`PrivatePayOverlayReadiness`, just checked) — so
+            // the collector's priced lines are passed with `payLoaded: true`, and a pay change after sign-off with no
+            // server marker yet blocks the export.
+            let pricedLines = TimesheetPayrollCollector.collect(
+                for: op,
+                week: week,
+                bookings: bookingStore.bookings,
+                managerBookings: managerScheduleStore.managerSiteBookings,
+                operatives: operativeStore.allOperatives,
+                projects: projectStore.projects,
+                smallWorks: projectStore.smallWorks,
+                history: dayRateHistoryCollection,
+                policy: policy,
+                organization: firebaseBackend.currentOrganization,
+                scheduleOptions: scheduleOptions,
+                relatedUsers: userStore.organizationUsers
+            ).lineItems
             let change = SignedTimesheetChanges.change(
                 draft: d,
                 user: op,
@@ -5801,7 +5820,9 @@ struct OperativeTimesheetsView: View {
                     organization: firebaseBackend.currentOrganization,
                     users: userStore.organizationUsers,
                     liveLoaded: gateReady()
-                )
+                ),
+                lines: pricedLines,
+                payLoaded: payInputsState == .loaded
             )
             // No answer (the script did not run) is not a clean sheet: stop rather than export unchecked.
             guard let change else {

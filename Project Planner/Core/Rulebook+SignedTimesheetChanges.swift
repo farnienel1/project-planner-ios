@@ -104,6 +104,9 @@ nonisolated struct RulebookSignedTimesheetChange: Equatable, Hashable, Sendable 
     let payChangedBookingIds: [String]
     /// RULEBOOK 1.99.0 §8: the server's current pay-change marker reopened the sheet (`signedTimesheetChangesWithPayMarker`).
     let payChangeMarked: Bool
+    /// RULEBOOK 1.102.0 §8 (item 5): a current pay-change marker whose change was undone — with `payLoaded`, every marker
+    /// day pays what was signed again. Wording only: the marker still stands until the next signature.
+    let payChangeMarkerChangedBack: Bool
 
     init?(json: Any?) {
         guard let row = json as? [String: Any], let changed = row["changed"] as? Bool else { return nil }
@@ -124,6 +127,7 @@ nonisolated struct RulebookSignedTimesheetChange: Equatable, Hashable, Sendable 
         self.signedEntriesChanged = row["signedEntriesChanged"] as? Bool ?? false
         self.payChangedBookingIds = row["payChangedBookingIds"] as? [String] ?? []
         self.payChangeMarked = row["payChangeMarked"] as? Bool ?? false
+        self.payChangeMarkerChangedBack = row["payChangeMarkerChangedBack"] as? Bool ?? false
     }
 
     /// The whole answer as script JSON (every field the rulebook returns), for rules that take a change back
@@ -147,6 +151,7 @@ nonisolated struct RulebookSignedTimesheetChange: Equatable, Hashable, Sendable 
             "signedEntriesChanged": signedEntriesChanged,
             "payChangedBookingIds": payChangedBookingIds,
             "payChangeMarked": payChangeMarked,
+            "payChangeMarkerChangedBack": payChangeMarkerChangedBack,
         ]
     }
 

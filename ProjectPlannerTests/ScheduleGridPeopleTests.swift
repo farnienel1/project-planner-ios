@@ -35,6 +35,7 @@ final class ScheduleGridPeopleTests: XCTestCase {
             role: role,
             firstName: first,
             surname: last,
+            passwordSet: true,
             permissions: permissions
         )
     }

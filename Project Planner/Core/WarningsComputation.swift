@@ -1350,6 +1350,24 @@ enum WarningsComputation {
         var claimedEmails = Set<String>()
         for user in input.users {
             let email = user.emailLowercased
+            // RULEBOOK 1.102.0 §11 (review of #486, N2; web `leavePeopleFrom`): only people who can be booked
+            // (`isBookablePerson`) — a leave-cover row's "Book the AM / PM" opens Book labour, which lists only them.
+            // Their email is still claimed, so an Operatives row on it is not listed as a second person. Fails open.
+            let bookable = CanonicalBusinessEngine.isBookablePerson(row: CanonicalBusinessEngine.bookablePersonRow(
+                email: user.emailLowercased,
+                firstName: "",
+                surname: "",
+                name: user.displayName,
+                displayName: user.displayName,
+                passwordSet: user.passwordSet,
+                status: user.status,
+                ghost: user.isGhost,
+                isActive: user.isActive
+            )) ?? true
+            if !bookable {
+                if !email.isEmpty { claimedEmails.insert(email) }
+                continue
+            }
             let operativeIds = email.isEmpty ? [] : (operativeIdsByEmail[email] ?? [])
             people.append(CanonicalLeavePerson(
                 personKey: user.id,

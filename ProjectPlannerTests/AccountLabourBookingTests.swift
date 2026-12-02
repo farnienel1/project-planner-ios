@@ -19,6 +19,7 @@ final class AccountLabourBookingTests: XCTestCase {
             role: role,
             firstName: "TEST-\(id)",
             surname: "Person",
+            passwordSet: true,
             permissions: permissions
         )
     }
