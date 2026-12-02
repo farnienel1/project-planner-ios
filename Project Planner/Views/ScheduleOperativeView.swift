@@ -260,12 +260,6 @@ struct ScheduleOperativeView: View {
             .onChange(of: selectedOperatives) { _, _ in
                 reconcileMainConflictExpansion()
             }
-            // RULEBOOK 1.102.0 §11: the group edit prefill waits until the people and the group's bookings have loaded,
-            // so an empty bookable list never puts everyone among the kept bookings.
-            .onChange(of: userStore.isLoading) { _, _ in applyEditingGroupPrefillIfReady() }
-            .onChange(of: operativeStore.isLoading) { _, _ in applyEditingGroupPrefillIfReady() }
-            .onChange(of: userStore.organizationUsers.count) { _, _ in applyEditingGroupPrefillIfReady() }
-            .onChange(of: bookingStore.bookings.count) { _, _ in applyEditingGroupPrefillIfReady() }
             .onChange(of: operativeSlotOverrides.count) { _, _ in
                 handleHoursOrDatesChanged()
             }
@@ -431,6 +425,12 @@ struct ScheduleOperativeView: View {
             applyPrefillFromEditingBooking(b)
         }
         applyEditingGroupPrefillIfReady()
+    }
+
+    /// Changes whenever the people or bookings the group edit prefill waits for load (one `onChange`, kept small for the
+    /// type checker).
+    private var groupPrefillLoadKey: String {
+        "\(userStore.isLoading)|\(operativeStore.isLoading)|\(userStore.organizationUsers.count)|\(bookingStore.bookings.count)"
     }
 
     private func applyEditingGroupPrefillIfReady() {
@@ -1285,6 +1285,10 @@ struct ScheduleOperativeView: View {
             }
             keptPendingGroupSection
         }
+        // RULEBOOK 1.102.0 §11: the group edit prefill waits until the people and the group's bookings have loaded, so
+        // an empty bookable list never puts everyone among the kept bookings. (Here, not on the screen's long modifier
+        // chain, which is at the type checker's limit.)
+        .onChange(of: groupPrefillLoadKey) { _, _ in applyEditingGroupPrefillIfReady() }
     }
 
     /// RULEBOOK 1.102.0 §11: the edited group's bookings whose person is not bookable (sign-up pending, inactive, deleted), shown read-only.
