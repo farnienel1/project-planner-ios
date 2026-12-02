@@ -1,0 +1,204 @@
+//
+//  Rulebook1104FollowupsTests.swift
+//  Follow-ups after iOS 1.103.0 (owner: "fix the issues"):
+//  1. A person / list-row delete keeps the RULEBOOK 1.59.0 §11 former-person record (`formerPersonRecordNeeded`,
+//     `formerPersonRecordFields`, `userDeleteWrites` `formerPerson` / `formerRows`), as web `userStore.deleteUser`.
+//  2. "Create revision" matches the writer under every id (web `userIdsSharingEmail`) and reads the sheet filed under
+//     the person's older id.
+//  4. A Book labour row's account is also found through `formerUserIds` (web `bookLabourUserForRowAsStored`).
+//  5. A pending person's booking in an edited group is shown and kept as it is (RULEBOOK 1.102.0 §11).
+//  (3, the report argument, is in `Rulebook1103Tests`.) Every rule answer comes from the packed script.
+//
+
+import XCTest
+@testable import Project_Planner
+
+@MainActor
+final class Rulebook1104FollowupsTests: XCTestCase {
+    private let org = "org-1104"
+
+    private func account(_ id: String, email: String, passwordSet: Bool = true) -> AppUser {
+        AppUser(
+            id: id,
+            email: email,
+            organizationId: org,
+            role: .operative,
+            firstName: "TEST-\(id)",
+            surname: "Person",
+            isActive: true,
+            passwordSet: passwordSet,
+            permissions: UserPermissions(operativeMode: true)
+        )
+    }
+
+    private func source(_ path: String) throws -> String {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        return try String(contentsOf: root.appendingPathComponent(path), encoding: .utf8)
+    }
+
+    // MARK: 1. Former people
+
+    func testRecordNeededReadsUnknownCountsAsMaybe() {
+        XCTAssertTrue(CanonicalBusinessEngine.formerPersonRecordNeeded(counts: ["bookings": 0, "leaveRecords": nil]))
+        XCTAssertTrue(CanonicalBusinessEngine.formerPersonRecordNeeded(counts: ["bookings": 2]))
+        XCTAssertFalse(CanonicalBusinessEngine.formerPersonRecordNeeded(counts: ["bookings": 0, "leaveRecords": 0, "timesheets": 0]))
+    }
+
+    func testUserRecordHoldsOnlyWhatTheDocumentCarries() throws {
+        let stored: [String: Any] = [
+            "firstName": "Jane", "surname": "Smith", "email": "Jane@X.test",
+            "formerUserIds": ["old-1"], "sameEmailUserIds": [], "displayName": NSNull(), "passwordSet": true,
+        ]
+        let record = try XCTUnwrap(CanonicalBusinessEngine.formerPersonRecordFields(
+            person: CanonicalBusinessEngine.formerPersonUserSource(id: "u-1", data: stored),
+            deletedBy: "admin-1"
+        ))
+        let fields = try XCTUnwrap(record["fields"] as? [String: Any])
+        XCTAssertEqual(fields["displayName"] as? String, "Jane Smith")
+        XCTAssertEqual(fields["email"] as? String, "jane@x.test")
+        XCTAssertEqual(fields["personIds"] as? [String], ["u-1", "old-1"])
+        XCTAssertEqual(fields["deletedBy"] as? String, "admin-1")
+        XCTAssertEqual(record["serverTimestampFields"] as? [String], ["deletedAt"])
+    }
+
+    func testRowRecordUsesTheRowsAccountLinks() throws {
+        let row: [String: Any] = ["firstName": "Jo", "lastName": "Nel", "email": "jo@x.test", "linkedUserId": "uid-jo"]
+        let record = try XCTUnwrap(CanonicalBusinessEngine.formerPersonRecordFields(
+            person: CanonicalBusinessEngine.formerPersonRowSource(id: "op-9", data: row),
+            deletedBy: "admin-1"
+        ))
+        let fields = try XCTUnwrap(record["fields"] as? [String: Any])
+        XCTAssertEqual(fields["displayName"] as? String, "Jo Nel")
+        XCTAssertEqual(fields["personIds"] as? [String], ["op-9", "uid-jo"])
+    }
+
+    func testDeletePlanWritesEachRecordWithItsDocumentsDelete() throws {
+        let user = account("u-1", email: "jane@x.test")
+        let person = try XCTUnwrap(CanonicalBusinessEngine.formerPersonRecordFields(
+            person: CanonicalBusinessEngine.formerPersonUserSource(id: "u-1", data: ["firstName": "Jane", "surname": "Smith", "email": "jane@x.test"]),
+            deletedBy: "admin-1"
+        ))
+        let row = try XCTUnwrap(CanonicalBusinessEngine.formerPersonRecordFields(
+            person: CanonicalBusinessEngine.formerPersonRowSource(id: "op-1", data: ["firstName": "Jane", "lastName": "Smith", "email": "jane@x.test"]),
+            deletedBy: "admin-1"
+        ))
+        let input = UserStore.userDeleteInput(
+            organizationId: org, user: user, actorUserId: "admin-1", roster: [],
+            bookings: [], managerSiteBookings: [],
+            operativeRows: [["id": "op-1", "email": "jane@x.test", "userId": ""]],
+            managerRows: [], invitations: [], actorManagesOperatives: false, members: nil,
+            formerPerson: person, formerRows: ["operatives/op-1": row]
+        )
+        let steps = try XCTUnwrap(CanonicalBusinessEngine.callJSON("userDeleteWrites", arguments: [input]) as? [[String: Any]])
+        func writes(_ step: [String: Any]) -> [[String: Any]] { step["writes"] as? [[String: Any]] ?? [] }
+        let account = try XCTUnwrap(steps.first)
+        let accountRecord = writes(account).first { ($0["path"] as? String) == "organizations/\(org)/deletedPeople/u-1" }
+        XCTAssertEqual(accountRecord?["op"] as? String, "set")
+        XCTAssertEqual(accountRecord?["optional"] as? Bool, true, "optional: refused by older rules, the delete still goes ahead")
+        XCTAssertTrue(writes(account).contains { ($0["path"] as? String) == "users/u-1" }, "in the batch that deletes users/{id}")
+        let rowStep = try XCTUnwrap(steps.first { writes($0).contains { ($0["path"] as? String) == "organizations/\(org)/deletedPeople/op-1" } })
+        XCTAssertTrue(writes(rowStep).contains { ($0["path"] as? String) == "organizations/\(org)/operatives/op-1" && ($0["op"] as? String) == "delete" })
+    }
+
+    func testNoRecordInputGivesTheOldPlan() throws {
+        let input = UserStore.userDeleteInput(
+            organizationId: org, user: account("u-2", email: "b@x.test"), actorUserId: "admin-1", roster: [],
+            bookings: [], managerSiteBookings: [], operativeRows: [], managerRows: [], invitations: [],
+            actorManagesOperatives: false, members: nil
+        )
+        XCTAssertTrue(input["formerPerson"] is NSNull)
+        let steps = try XCTUnwrap(CanonicalBusinessEngine.callJSON("userDeleteWrites", arguments: [input]) as? [[String: Any]])
+        let paths = steps.flatMap { ($0["writes"] as? [[String: Any]] ?? []).compactMap { $0["path"] as? String } }
+        XCTAssertFalse(paths.contains { $0.contains("/deletedPeople/") })
+    }
+
+    func testRosterRowsBelongByEmailIdOrLinkNeverSomeoneElsesEmail() {
+        let ids = ["u-1", "OLD-1"]
+        XCTAssertTrue(PersonRosterRows.belongs(id: "x", data: ["email": "JANE@x.test"], personIds: ids, email: "jane@x.test"))
+        XCTAssertTrue(PersonRosterRows.belongs(id: "old-1", data: ["email": ""], personIds: ids, email: "jane@x.test"))
+        XCTAssertTrue(PersonRosterRows.belongs(id: "row", data: ["linkedUserId": "U-1"], personIds: ids, email: "jane@x.test"))
+        XCTAssertFalse(PersonRosterRows.belongs(id: "row", data: ["linkedUserId": "u-1", "email": "other@x.test"], personIds: ids, email: "jane@x.test"))
+        XCTAssertEqual(PersonRosterRows.emailQueryValues(["Jane@X.test", "jane@x.test"]), ["Jane@X.test", "jane@x.test"])
+        XCTAssertEqual(PersonRosterRows.link(["userId": " uid-1 "]), "uid-1")
+    }
+
+    func testDeletePathsCallTheRulebook() throws {
+        let store = try source("Project Planner/Core/UserStore.swift")
+        XCTAssertTrue(store.contains("formerPersonNeeded("))
+        XCTAssertTrue(store.contains("formerPerson: formerPerson"))
+        XCTAssertTrue(store.contains("managerRows: actorManagesOperatives ? [] :"), "an Operatives manager's plan leaves managers rows out")
+        XCTAssertTrue(store.contains("managerRowsFound.map(\\.id)"), "bookings are looked up under managers row ids too")
+        let backend = try source("Project Planner/FirebaseBackend.swift")
+        XCTAssertTrue(backend.contains("deleteRosterRowKeepingFormerPerson(collection: \"operatives\""))
+        XCTAssertTrue(backend.contains("deleteRosterRowKeepingFormerPerson(collection: \"managers\""))
+        XCTAssertFalse(CanonicalBusinessEngine.formerPersonRecordSkippedMessage.isEmpty)
+    }
+
+    // MARK: 2. Create revision
+
+    func testRevisionWriterAliasIdsIncludeEveryAccountOnTheEmail() {
+        var writer = account("w-1", email: "Lm@x.test")
+        writer.sameEmailUserIds = ["w-old"]
+        let second = account("w-2", email: "lm@x.test")
+        let other = account("o-1", email: "other@x.test")
+        XCTAssertEqual(
+            Set(TimesheetDraftStore.revisionWriterAliasIds(writer, users: [writer, second, other])),
+            ["w-old", "w-1", "w-2"]
+        )
+    }
+
+    func testReviewerCreateRevisionReadsTheSheetFiledUnderTheOlderId() throws {
+        let view = try source("Project Planner/Views/InvoicingView.swift")
+        let start = try XCTUnwrap(view.range(of: "private func createRevisionForPerson()"))
+        let body = String(view[start.lowerBound...].prefix(2000))
+        XCTAssertTrue(body.contains("sheetUserId: sheetUserId"))
+    }
+
+    // MARK: 4. Book labour row account
+
+    func testRowAccountIsFoundThroughFormerIds() {
+        var live = account("live", email: "jo@x.test")
+        live.formerUserIds = ["INVITE-OLD"]
+        var other = account("other", email: "b@x.test")
+        other.sameEmailUserIds = ["alias-1"]
+        XCTAssertEqual(BookablePeople.accountForRow([live, other], ids: ["invite-old"])?.id, "live")
+        XCTAssertEqual(BookablePeople.accountForRow([live, other], ids: ["ALIAS-1"])?.id, "other")
+        XCTAssertEqual(BookablePeople.accountForRow([live, other], ids: ["Live"])?.id, "live")
+        XCTAssertNil(BookablePeople.accountForRow([live, other], ids: ["nobody"]))
+    }
+
+    // MARK: 5. A pending person in a group edit
+
+    func testPendingPersonsGroupBookingIsKeptAsIs() {
+        let bookableId = UUID()
+        let pendingId = UUID()
+        let person = ScheduleBookablePerson(
+            operativeId: bookableId, userId: "live", name: "TEST-Live", email: "live@x.test",
+            roleLabel: "Operative", tradeLabel: "", hasPastBookingOnProject: true
+        )
+        let project = UUID()
+        let mine = Booking(operativeId: bookableId, projectId: project, date: Date(), timeSlot: .fullDay, bookedBy: "lm")
+        let pending = Booking(operativeId: pendingId, projectId: project, date: Date(), timeSlot: .fullDay, bookedBy: "lm")
+        let split = ScheduleEditPrefill.splitGroup([mine, pending], people: [person])
+        XCTAssertEqual(split.editable.map(\.id), [mine.id])
+        XCTAssertEqual(split.kept.map(\.id), [pending.id], "shown and kept, never dropped or re-booked")
+        // Kept bookings keep the group together; otherwise as before.
+        XCTAssertEqual(ScheduleEditPrefill.savedGroupId(editingGroupId: "g-1", keptCount: 1, bookedPeopleCount: 1), "g-1")
+        XCTAssertNil(ScheduleEditPrefill.savedGroupId(editingGroupId: "g-1", keptCount: 0, bookedPeopleCount: 1))
+        XCTAssertEqual(ScheduleEditPrefill.savedGroupId(editingGroupId: nil, keptCount: 0, bookedPeopleCount: 2) { "new" }, "new")
+    }
+
+    func testPendingPersonIsNotMadeAddable() {
+        let pending = account("pending", email: "p@x.test", passwordSet: false)
+        let live = account("live", email: "l@x.test")
+        let people = ScheduleBookablePersonBuilder.build(operatives: [], users: [pending, live], projectId: UUID(), bookings: [])
+        XCTAssertFalse(people.contains { $0.userId == "pending" }, "the group edit does not put the pending person on the list")
+    }
+
+    func testGroupEditUsesTheSplit() throws {
+        let view = try source("Project Planner/Views/ScheduleOperativeView.swift")
+        XCTAssertTrue(view.contains("ScheduleEditPrefill.splitGroup("))
+        XCTAssertTrue(view.contains("ScheduleEditPrefill.savedGroupId("))
+        XCTAssertTrue(view.contains("keptPendingGroupSection"))
+    }
+}

@@ -1125,6 +1125,24 @@ enum TimesheetDraftStore {
         return await refreshFromCloud(userId: userId, weekStart: weekStart, firebaseBackend: firebaseBackend, organizationId: orgId) ?? draft
     }
 
+    /// The writer's alias ids for `canCreateTimesheetRevision` / `timesheetWriterIsReviewer` (`writerAliasIds`), as web
+    /// `userIdsSharingEmail`: every users document of the organisation on the writer's email, with the stored
+    /// `sameEmailUserIds` (a roster not loaded yet still gives those). So the writer is matched under every id they go by.
+    static func revisionWriterAliasIds(_ writer: AppUser, users: [AppUser] = RulebookRosterSnapshot.users) -> [String] {
+        var out: [String] = []
+        func add(_ id: String) {
+            let trimmed = id.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, !out.contains(trimmed) else { return }
+            out.append(trimmed)
+        }
+        writer.sameEmailUserIds.forEach(add)
+        let email = writer.email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if !email.isEmpty {
+            users.filter { $0.email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == email }.map(\.id).forEach(add)
+        }
+        return out
+    }
+
     /// RULEBOOK 1.55.0 §8: creates the next revision of the pay run whose latest version this device read
     /// (`firebaseBackend.createTimesheetRevision`), after `canCreateTimesheetRevision` allows it for this writer (the
     /// person when `writerIsSubject`, else a reviewer). The chain is read fresh first. Returns the new revision's id, or a
@@ -1153,7 +1171,7 @@ enum TimesheetDraftStore {
             "subjectUserId": subject.id,
             "writerIsAdmin": writer.isRosterAdmin,
             "writerFormerIds": writer.formerUserIds,
-            "writerAliasIds": writer.sameEmailUserIds,
+            "writerAliasIds": revisionWriterAliasIds(writer),
             "subjectLineManagerIds": RulebookRosterSnapshot.lineManagerIds(subject) ?? [],
             "roster": RulebookRosterSnapshot.roster,
         ]
@@ -3060,7 +3078,7 @@ private struct MyTimesheetView: View {
             "subjectUserId": currentUser.id,
             "writerIsAdmin": currentUser.isRosterAdmin,
             "writerFormerIds": currentUser.formerUserIds,
-            "writerAliasIds": currentUser.sameEmailUserIds,
+            "writerAliasIds": TimesheetDraftStore.revisionWriterAliasIds(currentUser),
             "subjectLineManagerIds": RulebookRosterSnapshot.lineManagerIds(currentUser) ?? [],
             "roster": RulebookRosterSnapshot.roster,
         ]
@@ -7644,7 +7662,7 @@ private struct OperativeTimesheetReviewView: View {
             "subjectUserId": operative.id,
             "writerIsAdmin": viewer.isRosterAdmin,
             "writerFormerIds": viewer.formerUserIds,
-            "writerAliasIds": viewer.sameEmailUserIds,
+            "writerAliasIds": TimesheetDraftStore.revisionWriterAliasIds(viewer),
             "subjectLineManagerIds": RulebookRosterSnapshot.lineManagerIds(operative) ?? [],
             "roster": RulebookRosterSnapshot.roster,
         ]
@@ -7674,7 +7692,11 @@ private struct OperativeTimesheetReviewView: View {
                 writerIsSubject: false,
                 liveLines: lines,
                 firebaseBackend: firebaseBackend,
-                organizationId: orgId
+                organizationId: orgId,
+                // The id the sheet is filed under (an older id of the person, `TimesheetSheetTarget`), the same id the
+                // review screen loads and `reviewerRevisionCheck` reads its chain from — without it a sheet filed under
+                // an older id was looked up under the person's current id and never found.
+                sheetUserId: sheetUserId
             )
             // RULEBOOK 1.90.0 (owner 24 Nov, point 4): the revision is a draft — the person is told only when the
             // reviewer sends it (`sendDraftRevision`), never at create.

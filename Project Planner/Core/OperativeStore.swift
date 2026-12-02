@@ -46,6 +46,9 @@ class OperativeStore: ObservableObject {
     /// The organisation whose operatives load last finished (read or failed). Warnings wait for it.
     private(set) var finishedLoadOrganizationId: String?
     @Published var errorMessage: String?
+    /// RULEBOOK 1.59.0 §11 `FORMER_PERSON_RECORD_SKIPPED_MESSAGE`: set when a delete went ahead but the row's former-person
+    /// record could not be kept (the deleter is told; an admin can link the id later in Data health).
+    @Published var deleteNotice: String?
     @Published var isOffline: Bool = false
     /// The organisation whose `operatives` listener has had a server snapshot (never a cache one) since it was opened.
     /// Until then this phone's list may be a partial cache copy, so "no row on this email" proves nothing and no row
@@ -825,7 +828,7 @@ class OperativeStore: ObservableObject {
         if let firebaseBackend = firebaseBackend,
            firebaseBackend.isAuthenticated,
            let organizationId = firebaseBackend.currentOrganization?.firestoreDocumentId {
-            _ = await DataPersistenceManager.shared.saveWithRetry(
+            let result = await DataPersistenceManager.shared.saveWithRetry(
                 operation: {
                     try await firebaseBackend.deleteOperative(documentId: operative.documentId, organizationId: organizationId)
                 },
@@ -837,6 +840,9 @@ class OperativeStore: ObservableObject {
                     print("🔥🔥🔥 DEBUG: ❌ Failed to delete operative \(operativeName) from Firebase: \(error.localizedDescription)")
                 }
             )
+            if case .success(true) = result {
+                deleteNotice = CanonicalBusinessEngine.formerPersonRecordSkippedMessage
+            }
         }
         
         // The delete above is the only write; the rest of the roster is not re-saved.
@@ -894,7 +900,7 @@ class OperativeStore: ObservableObject {
         if let firebaseBackend = firebaseBackend,
            firebaseBackend.isAuthenticated,
            let organizationId = firebaseBackend.currentOrganization?.firestoreDocumentId {
-            _ = await DataPersistenceManager.shared.saveWithRetry(
+            let result = await DataPersistenceManager.shared.saveWithRetry(
                 operation: {
                     try await firebaseBackend.deleteManager(manager, organizationId: organizationId)
                 },
@@ -906,6 +912,9 @@ class OperativeStore: ObservableObject {
                     print("🔥🔥🔥 DEBUG: ❌ Failed to delete manager \(managerName) from Firebase: \(error.localizedDescription)")
                 }
             )
+            if case .success(true) = result {
+                deleteNotice = CanonicalBusinessEngine.formerPersonRecordSkippedMessage
+            }
         }
         
         smartCache?.cacheManagers(managers)

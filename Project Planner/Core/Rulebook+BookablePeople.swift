@@ -89,6 +89,21 @@ enum BookablePeople {
         return pending.subtracting(accepted)
     }
 
+    /// The `users` account a rulebook row names (web `bookLabourUserForRowAsStored`): for each id in order (the row's
+    /// `userId`, then its `personKey`), the account with that id, else the account that lists it as a same-email id,
+    /// else the account that lists it as a former id (`formerUserIds`, an invite id they accepted). Ids compare without
+    /// case. Nil when none does.
+    static func accountForRow(_ users: [AppUser], ids: [String]) -> AppUser? {
+        for raw in ids {
+            let id = idKey(raw)
+            guard !id.isEmpty else { continue }
+            if let direct = users.first(where: { idKey($0.id) == id }) { return direct }
+            if let aliased = users.first(where: { user in user.sameEmailUserIds.contains { idKey($0) == id } }) { return aliased }
+            if let former = users.first(where: { user in user.formerUserIds.contains { idKey($0) == id } }) { return former }
+        }
+        return nil
+    }
+
     /// Web `preferBookableAccount` (review of #486, N3): when the account found is a kept pending invite placeholder —
     /// never a deactivated account — the person's live signed-up account on the same email, or the one listing it in
     /// `formerUserIds`, speaks for them. Otherwise the same account (the caller skips it when it is not bookable).
