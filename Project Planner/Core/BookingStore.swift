@@ -446,9 +446,13 @@ class BookingStore: ObservableObject {
     /// read — the organisation the save writes to, the Operatives list and the roster this phone holds. Nil without an
     /// organisation (the booking then keeps the id the screen chose).
     private func personFilingContext(_ capturedOrganizationId: String? = nil) -> [String: Any]? {
-        BookingPersonIdContext.live(
-            organizationId: capturedOrganizationId ?? firebaseBackend?.resolvedOrganizationIdForOfflineWrites()
-        )
+        personFilingContextProvider(capturedOrganizationId ?? firebaseBackend?.resolvedOrganizationIdForOfflineWrites())
+    }
+
+    /// Builds the 1.101.0 filing context for an organisation id: the live Operatives list and roster by default. Tests
+    /// pass rows of their own (as `OperativeStore.addOperative` takes a `persist`), never changing what is decided.
+    var personFilingContextProvider: @MainActor (String?) -> [String: Any]? = { organizationId in
+        BookingPersonIdContext.live(organizationId: organizationId)
     }
 
     /// RULEBOOK 1.10.0 §2, §16: `canWriteBooking` / `canDeleteBooking` — admins every booking, managers only on jobs

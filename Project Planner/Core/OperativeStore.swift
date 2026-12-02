@@ -767,13 +767,16 @@ class OperativeStore: ObservableObject {
 
     /// Returns whether the change was saved. A failed save puts the row back as it was and sets `errorMessage`
     /// (owner 25 Nov: a change is never left on screen when it was not stored).
+    /// `checkDuplicate` (RULEBOOK 1.101.0 §11): the duplicate-row check applies to a person's own edit only; the
+    /// profile sync paths (`UserStore`, copying a user's name, phone, email, trade or rate onto their row) pass false,
+    /// so a background sync is never refused by it.
     @discardableResult
-    func updateOperative(_ operative: Operative) async -> Bool {
+    func updateOperative(_ operative: Operative, checkDuplicate: Bool = true) async -> Bool {
         guard let index = operatives.firstIndex(where: { $0.id == operative.id }) else { return false }
         let previous = operatives[index]
         // RULEBOOK 1.101.0 §11: an edit that moves the row's email onto someone who already has a row is refused;
         // an edit that keeps its email (reactivate, rename, pay) never is.
-        if let refusal = duplicateRowRefusal(for: operative, previous: previous) {
+        if checkDuplicate, let refusal = duplicateRowRefusal(for: operative, previous: previous) {
             errorMessage = refusal
             return false
         }

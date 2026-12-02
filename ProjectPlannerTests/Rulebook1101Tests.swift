@@ -154,4 +154,88 @@ final class Rulebook1101Tests: XCTestCase {
         )
         XCTAssertTrue(ids.contains(underAccount.operativeId), "a booking filed under the account is still this row's person")
     }
+
+    // MARK: Wiring (review of #331)
+
+    private func withAdminViewer(_ body: () async throws -> Void) async rethrows {
+        JobAccessContext.updateViewer(JobAccessViewer(
+            role: CanonicalBusinessEngine.CanonicalStaffAccountRole(isSuperAdmin: false, isAdmin: true, isManager: false, isOperativeMode: false),
+            projectsToggle: true,
+            smallWorksToggle: true,
+            uid: "TEST-admin",
+            ids: ["TEST-admin"],
+            email: "TEST-admin@x.t"
+        ))
+        defer { JobAccessContext.updateViewer(nil) }
+        try await body()
+    }
+
+    func testAddBookingFilesTheBookingUnderTheLoginAccount() async throws {
+        let ctx = try context(rows: [row(rowId, email: "jo@example.test")], users: [account("uid-jo", email: "jo@example.test")])
+        try await withAdminViewer {
+            let store = BookingStore()
+            store.personFilingContextProvider = { _ in ctx }
+            let day = try XCTUnwrap(CanonicalBusinessEngine.date(fromDayKey: "2026-11-02"))
+            let booking = LogicFixtures.booking(on: day, operativeId: UUID(uuidString: rowId)!)
+            _ = await store.addBooking(booking)
+            let kept = try XCTUnwrap(store.bookings.first { $0.id == booking.id })
+            XCTAssertEqual(kept.writableOperativeId, "uid-jo")
+
+            let batch = LogicFixtures.booking(on: day, operativeId: UUID(uuidString: rowId)!)
+            _ = await store.addBookingsReportingProblem([batch])
+            XCTAssertEqual(store.bookings.first { $0.id == batch.id }?.writableOperativeId, "uid-jo")
+        }
+    }
+
+    func testUpdateBookingKeepsTheStoredPersonId() async throws {
+        let ctx = try context(rows: [row(rowId, email: "jo@example.test")], users: [account("uid-jo", email: "jo@example.test")])
+        try await withAdminViewer {
+            let store = BookingStore()
+            store.personFilingContextProvider = { _ in ctx }
+            let day = try XCTUnwrap(CanonicalBusinessEngine.date(fromDayKey: "2026-11-02"))
+            var stored = LogicFixtures.booking(on: day, operativeId: UUID(uuidString: rowId)!)
+            stored.operativeKey = rowId
+            store.bookings = [stored]
+            var edited = BookingPersonFiling.applying("uid-jo", to: stored)
+            edited.notes = "TEST-note"
+            _ = await store.updateBooking(edited)
+            let after = try XCTUnwrap(store.bookings.first { $0.id == stored.id })
+            XCTAssertEqual(after.writableOperativeId, rowId, "the same person: the stored id is never rewritten")
+            XCTAssertEqual(after.notes, "TEST-note")
+        }
+    }
+
+    func testTheDuplicateRowCheckFailsOpenWithoutAnOrganization() {
+        let store = OperativeStore()
+        var existing = Operative(firstName: "TEST-Jo", lastName: "Nel", email: "jo@example.test", startDate: Date())
+        existing.firestoreDocumentId = rowId
+        store.operatives = [existing]
+        let draft = Operative(firstName: "TEST-Jo", lastName: "Again", email: "jo@example.test", startDate: Date())
+        XCTAssertNil(store.duplicateRowRefusal(for: draft, previous: nil), "no organisation: logged, and the save goes ahead")
+    }
+
+    func testEditingAGroupFiledUnderTheAccountSelectsTheListPerson() {
+        let rowUUID = UUID(uuidString: rowId)!
+        let accountKey = Booking.internalOperativeId(for: "uid-jo")
+        let person = ScheduleBookablePerson(
+            operativeId: rowUUID, userId: "uid-jo", name: "TEST-Jo Nel", email: "jo@example.test",
+            roleLabel: "Operative", tradeLabel: "", hasPastBookingOnProject: true, bookingIds: [rowUUID, accountKey]
+        )
+        let filed = BookingPersonFiling.applying(
+            "uid-jo",
+            to: Booking(operativeId: rowUUID, projectId: UUID(), date: Date(), timeSlot: .fullDay, bookedBy: "lm")
+        )
+        XCTAssertEqual(ScheduleEditPrefill.personId(for: filed, in: [person]), rowUUID, "the list person R is selected")
+        // The booking it replaces is still the stored booking (its own id and person id).
+        XCTAssertEqual(filed.writableOperativeId, "uid-jo")
+
+        // Without the account on the list row, `labourBookingIds(sameAs:)` finds the owner.
+        let bare = ScheduleBookablePerson(
+            operativeId: rowUUID, userId: nil, name: "TEST-Jo Nel", email: "jo@example.test",
+            roleLabel: "Operative", tradeLabel: "", hasPastBookingOnProject: true
+        )
+        XCTAssertEqual(ScheduleEditPrefill.personId(for: filed, in: [bare]) { _ in [rowUUID, accountKey] }, rowUUID)
+        // Nobody on the list owns it: the booking's own id, as before.
+        XCTAssertEqual(ScheduleEditPrefill.personId(for: filed, in: [bare]), filed.operativeId)
+    }
 }

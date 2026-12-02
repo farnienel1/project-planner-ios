@@ -28,6 +28,25 @@ struct ScheduleBookablePerson: Identifiable, Hashable {
     }
 }
 
+/// RULEBOOK 1.101.0 §11: a booking opened for editing from Scheduling selects the person on the people list who owns
+/// it. New bookings are filed under the person's login account (`bookingPersonIdForWrite`) while the list is keyed by
+/// their Operatives row, so the booking's own person id is often not a list id. The booking keeps its own id as the
+/// replace target; only the selection and the per-person maps use the list id.
+enum ScheduleEditPrefill {
+    static func personId(
+        for booking: Booking,
+        in people: [ScheduleBookablePerson],
+        sameAs: ((UUID) -> Set<UUID>)? = nil
+    ) -> UUID {
+        if let exact = people.first(where: { $0.operativeId == booking.operativeId }) { return exact.operativeId }
+        if let owner = people.first(where: { $0.owns(booking) }) { return owner.operativeId }
+        if let sameAs, let owner = people.first(where: { sameAs($0.operativeId).contains(booking.operativeId) }) {
+            return owner.operativeId
+        }
+        return booking.operativeId
+    }
+}
+
 enum ScheduleBookablePersonBuilder {
     /// Operative catalogue plus operative user documents that have no matching operative.
     /// `listedCurrentLabourPeople` already drops an anonymised deleted profile. `passwordSet` is not required.
