@@ -170,6 +170,18 @@ nonisolated struct RulebookSignedTimesheetChange: Equatable, Hashable, Sendable 
             // back with the person (`waitingFor`), "Awaiting line manager approval…" when only late extras or signed
             // price work / expenses wait (`bookingsChanged` false).
             "bookingsChanged": bookingsChanged,
+            // RULEBOOK 1.103.0 §7 (owner decision 2 Dec, (d); web `reportChangeFields`): the booking-change ids and the
+            // pay signals, so `signedTimesheetChangeForReports` / `timesheetPayChangeKeepsSignedFigures` can tell a pay
+            // change alone waiting for the line manager (signed figures stand, "Awaiting line manager approval") from a
+            // booking change (live figures). Copies only; the script decides.
+            "changedBookingIds": changedBookingIds,
+            "addedBookingIds": addedBookingIds,
+            "removedBookingIds": removedBookingIds,
+            "snapshotGapBookingIds": snapshotGapBookingIds,
+            "payChangedBookingIds": payChangedBookingIds,
+            "payChangeMarked": payChangeMarked,
+            // Wording only (1.102.0); no report rule reads it today, carried so the argument holds every pay signal.
+            "payChangeMarkerChangedBack": payChangeMarkerChangedBack,
         ]
     }
 

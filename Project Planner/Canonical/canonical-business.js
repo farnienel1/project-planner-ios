@@ -2248,6 +2248,7 @@ var ProjectPlannerCanonical = (() => {
     timesheetOwnerTouchedEntries: () => timesheetOwnerTouchedEntries,
     timesheetOwnerWriteFields: () => timesheetOwnerWriteFields,
     timesheetParticipant: () => timesheetParticipant,
+    timesheetPayChangeKeepsSignedFigures: () => timesheetPayChangeKeepsSignedFigures,
     timesheetPayChangeMarker: () => timesheetPayChangeMarker,
     timesheetPayChangeMarkerFields: () => timesheetPayChangeMarkerFields,
     timesheetPayChangedNoticeId: () => timesheetPayChangedNoticeId,
@@ -17131,8 +17132,18 @@ var ProjectPlannerCanonical = (() => {
   }
   var SNAPSHOT_GAP_REPORTS = "signed";
   var SNAPSHOT_GAP_FROM_MS = null;
+  function timesheetChangeIsPayOnly(change) {
+    if (!change) return false;
+    if ((change.payChangedBookingIds?.length ?? 0) === 0 && change.payChangeMarked !== true) return false;
+    return [change.changedBookingIds, change.addedBookingIds, change.removedBookingIds, change.snapshotGapBookingIds].every((ids) => (ids?.length ?? 0) === 0);
+  }
+  function timesheetPayChangeKeepsSignedFigures(change) {
+    if (!change || change.exported === true || change.reopened !== true || change.waitingFor !== "lineManager") return false;
+    return timesheetChangeIsPayOnly(change);
+  }
   function signedTimesheetChangeForReports(change) {
     if (!change) return null;
+    if (timesheetPayChangeKeepsSignedFigures(change)) return { ...change, bookingsChanged: false };
     if (change.snapshotGapOnly !== true || SNAPSHOT_GAP_REPORTS !== "signed") return change;
     if (change.lateExtrasWaiting === true) {
       return { ...change, snapshotGapOnly: false, bookingsChanged: false, changed: true, reopened: true, waitingFor: "lineManager" };
@@ -18513,8 +18524,8 @@ var ProjectPlannerCanonical = (() => {
   // lib/canonical/rulebookStamp.ts
   function rulebookStamp() {
     return {
-      version: true ? "1.102.0" : "",
-      sha256: true ? "978376126a8c4659c0d4fc5919ea1e177ea9d0f9252f1fc9d618ade39480ea52" : ""
+      version: true ? "1.103.0" : "",
+      sha256: true ? "7a69e1d3a34fcd5af2c94bb14f4d0cab7a98e1e737e33b95303851b7d6d962d3" : ""
     };
   }
   function rulebookVersionLabel(version) {
@@ -30239,11 +30250,6 @@ var ProjectPlannerCanonical = (() => {
       showAllLabel: rows3.length > TIMESHEET_CHANGE_DETAILS_COLLAPSED_ROWS ? `Show all (${rows3.length})` : null
     };
   }
-  function timesheetChangeIsPayOnly(change) {
-    if (!change) return false;
-    if ((change.payChangedBookingIds?.length ?? 0) === 0 && change.payChangeMarked !== true) return false;
-    return [change.changedBookingIds, change.addedBookingIds, change.removedBookingIds, change.snapshotGapBookingIds].every((ids) => (ids?.length ?? 0) === 0);
-  }
   var TIMESHEET_NEXT_STEP_INVOICE_TEXT = "Signed off \u2014 next: generate your timesheet";
   var TIMESHEET_NEXT_STEP_PAY_CHANGED_REASON = "pay changed (pay rate or working hours)";
   var TIMESHEET_NEXT_STEP_EXPORTED_TEXT = "Exported \u2014 no further changes (corrections go into a revision)";
@@ -30376,6 +30382,7 @@ var ProjectPlannerCanonical = (() => {
   var TIMESHEET_SNAPSHOT_AWAITING_APPROVAL_LABEL = "Awaiting line manager approval";
   function timesheetReportKeepsSignedFigures(change) {
     if (!change || change.exported === true || change.reopened !== true) return false;
+    if (timesheetPayChangeKeepsSignedFigures(change)) return true;
     if (change.snapshotGapOnly === true) {
       const forReports = signedTimesheetChangeForReports(change);
       return forReports == null || forReports.bookingsChanged === false;
