@@ -217,7 +217,7 @@ enum ScheduleWeekGrid {
         policy: OrgPayrollTimePolicy,
         calendar: Calendar = OrganizationRulebookContext.calendar
     ) -> Double {
-        let operativeSet = Set(operativeIds)
+        let operativeSet = labourBookingIdSet(operativeIds: operativeIds, userIds: userIds)
         let userSet = Set(userIds)
         var total = 0.0
         for booking in operativeBookings where operativeSet.contains(booking.operativeId) && counts(booking, on: day, calendar: calendar) {
@@ -239,7 +239,7 @@ enum ScheduleWeekGrid {
         managerBookings: [ManagerSiteBooking],
         calendar: Calendar = OrganizationRulebookContext.calendar
     ) -> [[String: Any]] {
-        let operativeSet = Set(operativeIds)
+        let operativeSet = labourBookingIdSet(operativeIds: operativeIds, userIds: userIds)
         let userSet = Set(userIds)
         var rows: [[String: Any]] = []
         for booking in operativeBookings where operativeSet.contains(booking.operativeId) && counts(booking, on: day, calendar: calendar) {
@@ -281,6 +281,18 @@ enum ScheduleWeekGrid {
         return nil
     }
 
+    /// RULEBOOK 1.101.0 §11: every in-app id a row's labour bookings may carry — its Operatives row ids and its users
+    /// ids. New labour bookings are filed under the person's login account (`bookingPersonIdForWrite`) while the grid
+    /// row still names their Operatives row, so a booking under either id is theirs (`bookingIdsForPerson`).
+    static func labourBookingIdSet(operativeIds: [UUID], userIds: [String]) -> Set<UUID> {
+        var ids = Set(operativeIds)
+        for userId in userIds {
+            let trimmed = userId.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { ids.insert(Booking.internalOperativeId(for: trimmed)) }
+        }
+        return ids
+    }
+
     /// The text of the orange row (and of the old refusal): the person already has a booking at that time.
     static let overlapRowDetail = "This booking overlaps another in time on that day."
 
@@ -307,7 +319,7 @@ enum ScheduleWeekGrid {
             workStartTime: workStart,
             workEndTime: workEnd
         )
-        let operativeSet = Set(operativeIds)
+        let operativeSet = labourBookingIdSet(operativeIds: operativeIds, userIds: userIds)
         let userSet = Set(userIds)
         // RULEBOOK 1.53.0 §5: the day before, the day and the day after (overnight bookings either way).
         let keys = BookingClashWindow.dayKeys(around: day)

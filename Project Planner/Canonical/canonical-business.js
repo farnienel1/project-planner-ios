@@ -387,6 +387,7 @@ var ProjectPlannerCanonical = (() => {
     OPERATIVE_OWN_LEAVE_ORGANIZATION_IDS_FIELD: () => OPERATIVE_OWN_LEAVE_ORGANIZATION_IDS_FIELD,
     OPERATIVE_OWN_LEAVE_SWITCH_FIELD: () => OPERATIVE_OWN_LEAVE_SWITCH_FIELD,
     OPERATIVE_PERMISSION_TOGGLES: () => OPERATIVE_PERMISSION_TOGGLES,
+    OPERATIVE_ROW_DUPLICATE_MESSAGE: () => OPERATIVE_ROW_DUPLICATE_MESSAGE,
     ORGANIZATION_DELETE_BODY: () => ORGANIZATION_DELETE_BODY,
     ORGANIZATION_DELETE_CONFIRMATION: () => ORGANIZATION_DELETE_CONFIRMATION,
     ORGANIZATION_DELETE_SUPER_ADMIN_ONLY_MESSAGE: () => ORGANIZATION_DELETE_SUPER_ADMIN_ONLY_MESSAGE,
@@ -1001,6 +1002,8 @@ var ProjectPlannerCanonical = (() => {
     bookingOccupiesDay: () => bookingOccupiesDay,
     bookingPaidDays: () => bookingPaidDays,
     bookingPaySlices: () => bookingPaySlices,
+    bookingPersonIdForEdit: () => bookingPersonIdForEdit,
+    bookingPersonIdForWrite: () => bookingPersonIdForWrite,
     bookingPersonIdHint: () => bookingPersonIdHint,
     bookingPersonKey: () => bookingPersonKey,
     bookingQueryPlan: () => bookingQueryPlan,
@@ -1177,6 +1180,7 @@ var ProjectPlannerCanonical = (() => {
     documentWriteFields: () => documentWriteFields,
     dueDayKey: () => dueDayKey,
     dueTimesheetSubmissionNotices: () => dueTimesheetSubmissionNotices,
+    duplicateOperativeRows: () => duplicateOperativeRows,
     editOfMissingDocumentIsRefused: () => editOfMissingDocumentIsRefused,
     effectivePayrollTimePolicy: () => effectivePayrollTimePolicy,
     effectivePermission: () => effectivePermission,
@@ -1592,7 +1596,9 @@ var ProjectPlannerCanonical = (() => {
     operativeJobIds: () => operativeJobIds,
     operativeOwnLeaveEnabled: () => operativeOwnLeaveEnabled,
     operativeProfileWriteFields: () => operativeProfileWriteFields,
+    operativeRowAccount: () => operativeRowAccount,
     operativeRowBookingRelink: () => operativeRowBookingRelink,
+    operativeRowDuplicateOf: () => operativeRowDuplicateOf,
     operativeRowWriteFields: () => operativeRowWriteFields,
     operativeRowsForPerson: () => operativeRowsForPerson,
     operativesManagerMayDeleteBooking: () => operativesManagerMayDeleteBooking,
@@ -2749,8 +2755,8 @@ var ProjectPlannerCanonical = (() => {
     if (typeof value === "number") {
       return Number.isFinite(value) && value >= 0 && value <= 24 * 60 ? Math.round(value) : null;
     }
-    const text69 = String(value ?? "").trim();
-    const match = /^(\d{1,2}):(\d{2})$/.exec(text69);
+    const text70 = String(value ?? "").trim();
+    const match = /^(\d{1,2}):(\d{2})$/.exec(text70);
     if (!match) return null;
     const hours2 = Number(match[1]);
     const minutes = Number(match[2]);
@@ -5984,15 +5990,15 @@ var ProjectPlannerCanonical = (() => {
   }
   var COVERAGE_CLOCK_RE = /^\d{1,2}:\d{2}$/;
   function clockMinutesOf(value) {
-    const text69 = coverageClock(value);
-    if (!text69) return null;
-    const [h4, m] = text69.split(":").map(Number);
+    const text70 = coverageClock(value);
+    if (!text70) return null;
+    const [h4, m] = text70.split(":").map(Number);
     return h4 * 60 + m;
   }
   function coverageClock(value) {
-    const text69 = typeof value === "string" ? value.trim() : "";
-    if (!COVERAGE_CLOCK_RE.test(text69)) return null;
-    const [h4, m] = text69.split(":").map(Number);
+    const text70 = typeof value === "string" ? value.trim() : "";
+    if (!COVERAGE_CLOCK_RE.test(text70)) return null;
+    const [h4, m] = text70.split(":").map(Number);
     return h4 >= 0 && h4 < 24 && m >= 0 && m < 60 ? `${String(h4).padStart(2, "0")}:${String(m).padStart(2, "0")}` : null;
   }
   function parseWeekendCoverage(value, includeWeekends) {
@@ -6332,8 +6338,8 @@ var ProjectPlannerCanonical = (() => {
     const total = plainHoursText(Math.max(0, clock6 * n - brk));
     return roundHundredths(brk) > 0 ? `${multiplied} \u2212 ${plainHoursText(brk)} break = ${total}` : `${multiplied} = ${total}`;
   }
-  function parseMultipliedHoursText(text69) {
-    const match = /(\d+(?:\.\d+)?)h × (\d+(?:\.\d+)?)(?: − (\d+(?:\.\d+)?)h break)? = \d+(?:\.\d+)?h/.exec(String(text69 ?? ""));
+  function parseMultipliedHoursText(text70) {
+    const match = /(\d+(?:\.\d+)?)h × (\d+(?:\.\d+)?)(?: − (\d+(?:\.\d+)?)h break)? = \d+(?:\.\d+)?h/.exec(String(text70 ?? ""));
     if (!match) return null;
     const clockHours = Number(match[1]);
     const multiplier = Number(match[2]);
@@ -6379,9 +6385,9 @@ var ProjectPlannerCanonical = (() => {
     return { standard, overtime, standardText: standard.join(" + "), overtimeText: overtime.join(" + ") };
   }
   function timesheetLineClockText(details) {
-    const text69 = String(details ?? "").trim();
-    const cut = text69.indexOf(" \xB7 OT ");
-    return cut >= 0 ? text69.slice(0, cut).trim() : text69;
+    const text70 = String(details ?? "").trim();
+    const cut = text70.indexOf(" \xB7 OT ");
+    return cut >= 0 ? text70.slice(0, cut).trim() : text70;
   }
   function result(segments, outsideMultiplier) {
     let total = 0;
@@ -7619,8 +7625,8 @@ var ProjectPlannerCanonical = (() => {
   }
   function formatHours(hours2) {
     const rounded = Math.round(hours2 * 4) / 4;
-    const text69 = Number.isInteger(rounded) ? String(rounded) : String(rounded).replace(/0+$/, "");
-    return `${text69} hour${rounded === 1 ? "" : "s"}`;
+    const text70 = Number.isInteger(rounded) ? String(rounded) : String(rounded).replace(/0+$/, "");
+    return `${text70} hour${rounded === 1 ? "" : "s"}`;
   }
   function joinRanges(intervals) {
     const labels = intervals.map(rangeLabel);
@@ -12359,8 +12365,8 @@ var ProjectPlannerCanonical = (() => {
     return typeof value === "string" ? value.trim().toLowerCase() : "";
   }
   function dayKeyText(value) {
-    const text69 = typeof value === "string" ? value.trim() : "";
-    return DAY_KEY2.test(text69) ? text69 : null;
+    const text70 = typeof value === "string" ? value.trim() : "";
+    return DAY_KEY2.test(text70) ? text70 : null;
   }
   function compareText(a, b) {
     if (a === b) return 0;
@@ -12488,8 +12494,8 @@ var ProjectPlannerCanonical = (() => {
   function personDayItems(input) {
     const managerIdByKey = /* @__PURE__ */ new Map();
     for (const id2 of input?.managerIds || []) {
-      const text69 = idText2(id2);
-      if (text69) managerIdByKey.set(text69.toLowerCase(), text69);
+      const text70 = idText2(id2);
+      if (text70) managerIdByKey.set(text70.toLowerCase(), text70);
     }
     const people = input?.people || { accounts: [], operatives: [] };
     const managerIdByEmail = /* @__PURE__ */ new Map();
@@ -12590,9 +12596,9 @@ var ProjectPlannerCanonical = (() => {
     return [idText2(bookingAId), idText2(bookingBId)].sort(compareText).join("|");
   }
   function comparableKey(key8) {
-    const text69 = normalizeDocumentId(key8);
-    const parts3 = text69.split("|");
-    return parts3.length === 2 && parts3[0] && parts3[1] ? [...parts3].sort(compareText).join("|") : text69;
+    const text70 = normalizeDocumentId(key8);
+    const parts3 = text70.split("|");
+    return parts3.length === 2 && parts3[0] && parts3[1] ? [...parts3].sort(compareText).join("|") : text70;
   }
   function isClashAccepted(bookingAId, bookingBId, accepted) {
     const a = idKey7(bookingAId);
@@ -14560,9 +14566,9 @@ var ProjectPlannerCanonical = (() => {
     return "apply";
   }
   function offlineDeleteRefusalDecision(code) {
-    const text69 = errorCodeText(code);
-    if (text69 === "not-found" || text69 === "5") return "alreadyGone";
-    if (text69 === "permission-denied" || text69 === "7") return "refusePermission";
+    const text70 = errorCodeText(code);
+    if (text70 === "not-found" || text70 === "5") return "alreadyGone";
+    if (text70 === "permission-denied" || text70 === "7") return "refusePermission";
     return "retry";
   }
   function bookingDeleteSignedTimesheetWarning(dayKey, sheets) {
@@ -16687,8 +16693,8 @@ var ProjectPlannerCanonical = (() => {
     return Math.round(value * 1e4) / 1e4;
   }
   function basisOf(value) {
-    const text69 = String(value ?? "").trim().toLowerCase();
-    return text69 === "hourly" || text69 === "hour" ? "hourly" : "day";
+    const text70 = String(value ?? "").trim().toLowerCase();
+    return text70 === "hourly" || text70 === "hour" ? "hourly" : "day";
   }
   var PAYROLL_LINE_EDIT_TIMES_MESSAGE = "Enter a start and a finish time that are different.";
   function clockMinutes(value) {
@@ -18461,8 +18467,8 @@ var ProjectPlannerCanonical = (() => {
   // lib/canonical/rulebookStamp.ts
   function rulebookStamp() {
     return {
-      version: true ? "1.100.0" : "",
-      sha256: true ? "3c869a194514af95811843f40d71bd25f937a7e6431c436c6564f3e7ca81ea8c" : ""
+      version: true ? "1.101.0" : "",
+      sha256: true ? "e5435658768fef950a152ef866e7e02b0653e18971474ddfd21d0430a02fa1f0" : ""
     };
   }
   function rulebookVersionLabel(version) {
@@ -23468,10 +23474,10 @@ var ProjectPlannerCanonical = (() => {
   var WEEKEND_TIME_SLOTS = ["CUSTOM"];
   function isoWeekdayOf(day, timeZone) {
     if (typeof day === "number") return day;
-    const text69 = String(day || "").trim().toLowerCase();
-    if (text69 === "saturday") return 6;
-    if (text69 === "sunday") return 7;
-    if (/^\d{4}-\d{2}-\d{2}$/.test(text69)) return isoWeekdayOfDayKey(text69, zoneOrLondon(timeZone));
+    const text70 = String(day || "").trim().toLowerCase();
+    if (text70 === "saturday") return 6;
+    if (text70 === "sunday") return 7;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(text70)) return isoWeekdayOfDayKey(text70, zoneOrLondon(timeZone));
     return 0;
   }
   function isWeekendDayKey(dayKey, timeZone) {
@@ -23863,8 +23869,8 @@ var ProjectPlannerCanonical = (() => {
         return "Full day";
     }
   }
-  function spoken(text69) {
-    return text69.replace(/–/g, " to ").replace(/ − /g, " less ").replace(/×(\d+(?:\.\d+)?)/g, "$1 times").replace(/(\d+(?:\.\d+)?)h\b/g, (_, n) => `${n} ${n === "1" ? "hour" : "hours"}`);
+  function spoken(text70) {
+    return text70.replace(/–/g, " to ").replace(/ − /g, " less ").replace(/×(\d+(?:\.\d+)?)/g, "$1 times").replace(/(\d+(?:\.\d+)?)h\b/g, (_, n) => `${n} ${n === "1" ? "hour" : "hours"}`);
   }
   function row2(kind, label, details, hours2) {
     const value = h2(hours2);
@@ -24031,8 +24037,8 @@ var ProjectPlannerCanonical = (() => {
     return round5(brk) > 0 ? `${h3(clock6)} OT \xD7 ${round5(n)} \u2212 ${h3(brk)} break = ${total}` : `${h3(clock6)} OT \xD7 ${round5(n)} = ${total}`;
   }
   function overtimeIncludedText(input) {
-    const text69 = overtimeTotalText(input);
-    return text69 ? `incl. ${text69}` : "";
+    const text70 = overtimeTotalText(input);
+    return text70 ? `incl. ${text70}` : "";
   }
   function bookedWithOvertimeText(input) {
     const booked = `${h3(Math.max(0, Number(input?.bookedHours) || 0))} booked`;
@@ -26522,13 +26528,13 @@ var ProjectPlannerCanonical = (() => {
     if (startsWith(bytes, [208, 207, 17, 224, 161, 177, 26, 225])) return "application/x-ole-storage";
     if (startsWith(bytes, [66, 77])) return "image/bmp";
     if (startsWith(bytes, [73, 73, 42, 0]) || startsWith(bytes, [77, 77, 0, 42])) return "image/tiff";
-    const text69 = ascii(bytes, 0, bytes.length);
-    const lead = text69.replace(/^(\uFEFF|\xEF\xBB\xBF)/, "").trimStart().toLowerCase();
+    const text70 = ascii(bytes, 0, bytes.length);
+    const lead = text70.replace(/^(\uFEFF|\xEF\xBB\xBF)/, "").trimStart().toLowerCase();
     if (lead.startsWith("<")) {
       return lead.includes("<svg") ? "image/svg+xml" : "text/html";
     }
-    const pdfAt = text69.indexOf("%PDF-");
-    if (pdfAt >= 0 && !text69.slice(0, pdfAt).includes("<")) return "application/pdf";
+    const pdfAt = text70.indexOf("%PDF-");
+    if (pdfAt >= 0 && !text70.slice(0, pdfAt).includes("<")) return "application/pdf";
     if (!bytes.includes(0)) {
       if (lead.includes("<svg")) return "image/svg+xml";
       if (lead.includes("<html") || lead.includes("<script")) return "text/html";
@@ -28312,9 +28318,9 @@ var ProjectPlannerCanonical = (() => {
   var SQUARE = { width: 1280, height: 1280 };
   var PANORAMA = { width: 4e3, height: 600 };
   var AT = Date.UTC(2026, 10, 17, 9, 30);
-  var repeat = (text69, length) => {
+  var repeat = (text70, length) => {
     let out = "";
-    while (out.length < length) out += text69;
+    while (out.length < length) out += text70;
     return out.slice(0, length);
   };
   var SITE_AUDIT_REPORT_FIXTURE_INPUTS = [
@@ -28545,7 +28551,7 @@ var ProjectPlannerCanonical = (() => {
   var EXTRA_LATIN = { \u0142: "l", \u0141: "L", \u0111: "d", \u0110: "D", \u0127: "h", \u0126: "H", \u0131: "i", \u00F8: "\xF8", \u00D8: "\xD8" };
   function siteAuditReportText(value) {
     const table = widthTable(false);
-    const drawable = (text69) => text69.length > 0 && Array.from(text69).every((c) => table.has(c.codePointAt(0) ?? 0));
+    const drawable = (text70) => text70.length > 0 && Array.from(text70).every((c) => table.has(c.codePointAt(0) ?? 0));
     const source = String(value ?? "").normalize("NFC").replace(/\r\n?/g, "\n").replace(/\t/g, " ");
     let out = "";
     for (const cluster of siteAuditGraphemes(source)) {
@@ -28588,23 +28594,23 @@ var ProjectPlannerCanonical = (() => {
     return out;
   }
   function siteAuditReportFitLine(value, size, maxWidth, bold = false) {
-    const text69 = siteAuditReportText(value).replace(/\n/g, " ");
-    if (siteAuditReportTextWidth(text69, size, bold) <= maxWidth + 0.01) return text69;
-    const chars = Array.from(text69);
+    const text70 = siteAuditReportText(value).replace(/\n/g, " ");
+    if (siteAuditReportTextWidth(text70, size, bold) <= maxWidth + 0.01) return text70;
+    const chars = Array.from(text70);
     while (chars.length > 0 && siteAuditReportTextWidth(chars.join("") + "\u2026", size, bold) > maxWidth + 0.01) chars.pop();
     return chars.join("").trimEnd() + "\u2026";
   }
-  function siteAuditReportTextWidth(text69, size, bold = false) {
+  function siteAuditReportTextWidth(text70, size, bold = false) {
     const table = widthTable(bold);
     let units = 0;
-    for (const ch of Array.from(text69)) units += table.get(ch.codePointAt(0) ?? 0) ?? 556;
+    for (const ch of Array.from(text70)) units += table.get(ch.codePointAt(0) ?? 0) ?? 556;
     return units * size / 1e3;
   }
   function wrapSiteAuditReportText(value, size, maxWidth, bold = false) {
-    const text69 = siteAuditReportText(value);
+    const text70 = siteAuditReportText(value);
     const fits = (line) => siteAuditReportTextWidth(line, size, bold) <= maxWidth + 0.01;
     const lines = [];
-    for (const paragraph of text69.split("\n")) {
+    for (const paragraph of text70.split("\n")) {
       const words = paragraph.split(" ");
       let line = "";
       for (const word of words) {
@@ -28709,9 +28715,9 @@ var ProjectPlannerCanonical = (() => {
     });
     return top + lines.length * lineHeight;
   }
-  function flowLine(b, text69, x, size, lineHeight, bold, color) {
+  function flowLine(b, text70, x, size, lineHeight, bold, color) {
     if (b.y + lineHeight > BODY_BOTTOM) b.newPage();
-    textOps(b.ops, [text69], x, b.y, size, lineHeight, bold, color);
+    textOps(b.ops, [text70], x, b.y, size, lineHeight, bold, color);
     b.y += lineHeight;
   }
   var SITE_AUDIT_REPORT_LOGO_BOX = Object.freeze({
@@ -28760,10 +28766,10 @@ var ProjectPlannerCanonical = (() => {
     const headerTextW = W - MARGIN - 150;
     const subtitle = `${jobNumber} \xB7 ${str(input.siteAddress) || str(audit.projectName)}`;
     const leftLines = [{ text: "SITE AUDIT REPORT", size: 9, lh: 14, bold: true, color: C.whiteSoft, gap: 0 }];
-    wrapSiteAuditReportText(type, 22, headerTextW, true).forEach((text69, i) => leftLines.push({ text: text69, size: 22, lh: 26, bold: true, color: C.white, gap: i === 0 ? 2 : 0 }));
-    wrapSiteAuditReportText(subtitle, 12, headerTextW).forEach((text69, i) => leftLines.push({ text: text69, size: 12, lh: 15, bold: false, color: C.whiteSoft, gap: i === 0 ? 4 : 0 }));
+    wrapSiteAuditReportText(type, 22, headerTextW, true).forEach((text70, i) => leftLines.push({ text: text70, size: 22, lh: 26, bold: true, color: C.white, gap: i === 0 ? 2 : 0 }));
+    wrapSiteAuditReportText(subtitle, 12, headerTextW).forEach((text70, i) => leftLines.push({ text: text70, size: 12, lh: 15, bold: false, color: C.whiteSoft, gap: i === 0 ? 4 : 0 }));
     if (str(audit.customTitle)) {
-      wrapSiteAuditReportText(str(audit.customTitle), 10.5, headerTextW).forEach((text69) => leftLines.push({ text: text69, size: 10.5, lh: 13, bold: false, color: C.whiteSoft, gap: 0 }));
+      wrapSiteAuditReportText(str(audit.customTitle), 10.5, headerTextW).forEach((text70) => leftLines.push({ text: text70, size: 10.5, lh: 13, bold: false, color: C.whiteSoft, gap: 0 }));
     }
     const orgLines = wrapSiteAuditReportText(orgName, 10, 110, true);
     const leftHeight = 24 + leftLines.reduce((sum, line) => sum + line.gap + line.lh, 0) + 20;
@@ -30626,10 +30632,10 @@ var ProjectPlannerCanonical = (() => {
     if (!isPlainMap(perms)) return false;
     return truthy(get(perms, kind, get(m, kind, false)));
   }
-  function utf8Bytes2(text69) {
+  function utf8Bytes2(text70) {
     let bytes = 0;
-    for (let i = 0; i < text69.length; i += 1) {
-      const code = text69.charCodeAt(i);
+    for (let i = 0; i < text70.length; i += 1) {
+      const code = text70.charCodeAt(i);
       if (code < 128) bytes += 1;
       else if (code < 2048) bytes += 2;
       else if (code >= 55296 && code <= 56319) {
@@ -35099,15 +35105,15 @@ var ProjectPlannerCanonical = (() => {
   };
   function clientErrorMessageKey(message) {
     if (typeof message !== "string") return CLIENT_ERROR_OTHER_MESSAGE_KEY;
-    const text69 = message.trim();
-    for (const [key8, known] of Object.entries(CLIENT_ERROR_KNOWN_MESSAGES)) if (known === text69) return key8;
+    const text70 = message.trim();
+    for (const [key8, known] of Object.entries(CLIENT_ERROR_KNOWN_MESSAGES)) if (known === text70) return key8;
     return CLIENT_ERROR_OTHER_MESSAGE_KEY;
   }
-  function redactClientErrorTokens(text69) {
-    return text69.replace(/[A-Za-z0-9]{16,}/g, "*");
+  function redactClientErrorTokens(text70) {
+    return text70.replace(/[A-Za-z0-9]{16,}/g, "*");
   }
-  function cap(text69, max) {
-    return text69.length <= max ? text69 : text69.slice(0, max);
+  function cap(text70, max) {
+    return text70.length <= max ? text70 : text70.slice(0, max);
   }
   function clientErrorKind(name, code) {
     const t = typeof name === "string" ? name.trim() : "";
@@ -35231,18 +35237,18 @@ var ProjectPlannerCanonical = (() => {
   }
   function parseClientErrorDocument(id2, data) {
     const d = data || {};
-    const text69 = (key8) => typeof d[key8] === "string" ? d[key8] : "";
+    const text70 = (key8) => typeof d[key8] === "string" ? d[key8] : "";
     return {
       id: id2,
-      platform: text69("platform"),
-      source: text69("source"),
-      kind: text69("kind"),
-      where: text69("where"),
-      route: text69("route"),
-      build: text69("build"),
-      messageKey: text69("messageKey") || CLIENT_ERROR_OTHER_MESSAGE_KEY,
-      messageHash: text69("messageHash"),
-      organizationId: text69("organizationId"),
+      platform: text70("platform"),
+      source: text70("source"),
+      kind: text70("kind"),
+      where: text70("where"),
+      route: text70("route"),
+      build: text70("build"),
+      messageKey: text70("messageKey") || CLIENT_ERROR_OTHER_MESSAGE_KEY,
+      messageHash: text70("messageHash"),
+      organizationId: text70("organizationId"),
       createdAtMs: instantMs6(d.createdAt)
     };
   }
@@ -36042,12 +36048,126 @@ var ProjectPlannerCanonical = (() => {
     return `Reopened at ${Math.max(0, Math.min(100, Math.round(Number(percent2) || 0)))}%`;
   }
 
-  // lib/canonical/operativeRowRelink.ts
+  // lib/canonical/bookingPersonId.ts
   function text68(value) {
     return typeof value === "string" ? value.trim() : "";
   }
+  function emailOf(data) {
+    return text68(data.email).toLowerCase();
+  }
+  function usableAccount(row3, organizationId) {
+    return documentOrganizationId(row3.data.organizationId) === organizationId && !isGhostUser(row3.data) && !isAnonymisedDeletedProfile(row3.data);
+  }
+  function accountByEmail(email, input) {
+    if (!email) return "";
+    const matches = input.users.filter((row3) => emailOf(row3.data) === email && usableAccount(row3, input.organizationId));
+    if (matches.length === 1) return matches[0].id;
+    const signedUp = matches.filter((row3) => row3.data.passwordSet === true);
+    return signedUp.length === 1 ? signedUp[0].id : "";
+  }
+  function claimFor(email, input) {
+    if (!email) return "";
+    if (input.emailClaims) return text68(input.emailClaims.get(email));
+    return input.matchUsersByEmail ? accountByEmail(email, input) : "";
+  }
+  function operativeRowAccount(row3, input, options = {}) {
+    const rowEmail = emailOf(row3.data);
+    const linked = text68(row3.data.linkedUserId) || text68(row3.data.userId) || text68(row3.data.uid);
+    const claimed = claimFor(rowEmail, input);
+    if (linked && claimed && normalizeDocumentId(linked) !== normalizeDocumentId(claimed)) return { ok: false, reason: "conflict" };
+    const target = linked || claimed;
+    if (!target) return { ok: false, reason: "no-account" };
+    const account = input.users.find((entry) => normalizeDocumentId(entry.id) === normalizeDocumentId(target));
+    if (!account) return { ok: false, reason: "no-account" };
+    if (documentOrganizationId(account.data.organizationId) !== input.organizationId) return { ok: false, reason: "other-organization" };
+    if (isGhostUser(account.data)) return { ok: false, reason: "ghost" };
+    if (isAnonymisedDeletedProfile(account.data)) return { ok: false, reason: "deleted" };
+    if (options.requireEmailJoin) {
+      const joined = accountByEmail(rowEmail, input);
+      if (!joined || normalizeDocumentId(joined) !== normalizeDocumentId(account.id)) return { ok: false, reason: "conflict" };
+    }
+    return { ok: true, userId: account.id };
+  }
+  function ownAccount(id2, input) {
+    const key8 = normalizeDocumentId(id2);
+    const own = input.users.find((row3) => normalizeDocumentId(row3.id) === key8);
+    return own && documentOrganizationId(own.data.organizationId) === input.organizationId ? own : void 0;
+  }
+  function bookingPersonIdForWrite(input) {
+    const candidate = text68(input.candidateId);
+    if (!candidate || ownAccount(candidate, input)) return candidate;
+    const key8 = normalizeDocumentId(candidate);
+    const row3 = input.operatives.find((entry) => normalizeDocumentId(entry.id) === key8);
+    if (!row3) return candidate;
+    const account = operativeRowAccount(row3, { ...input, matchUsersByEmail: input.matchUsersByEmail ?? true }, { requireEmailJoin: true });
+    return account.ok ? account.userId : candidate;
+  }
+  function bookingPersonIdForEdit(input) {
+    const stored = text68(input.storedId);
+    const requested = text68(input.requestedId);
+    if (!requested || normalizeDocumentId(requested) === normalizeDocumentId(stored)) return stored;
+    const next = bookingPersonIdForWrite({ ...input, candidateId: requested });
+    if (stored && normalizeDocumentId(next) === normalizeDocumentId(bookingPersonIdForWrite({ ...input, candidateId: stored }))) return stored;
+    return next;
+  }
+  var OPERATIVE_ROW_DUPLICATE_MESSAGE = "This person is already on the Operatives list. Open their existing record instead of adding them again.";
+  function operativeRowDuplicateOf(input) {
+    const email = text68(input.draft.email).toLowerCase();
+    if (!email) return null;
+    const draftKey = normalizeDocumentId(text68(input.draft.id));
+    const stored = draftKey ? input.operatives.find((row3) => normalizeDocumentId(row3.id) === draftKey) : void 0;
+    if (stored && emailOf(stored.data) === email) return null;
+    if (stored && input.storedEmail != null && text68(input.storedEmail).toLowerCase() === email) return null;
+    const others = input.operatives.filter((row3) => normalizeDocumentId(row3.id) !== draftKey && row3.data.isActive !== false);
+    const sameEmail = others.find((row3) => emailOf(row3.data) === email);
+    if (sameEmail) return { existingRowId: sameEmail.id, reason: "row", accountId: null };
+    const accountId = claimFor(email, { ...input, matchUsersByEmail: input.matchUsersByEmail ?? true });
+    const account = accountId ? ownAccount(accountId, input) : void 0;
+    if (!account || !usableAccount(account, input.organizationId)) return null;
+    for (const row3 of others) {
+      const owner = operativeRowAccount(row3, { ...input, matchUsersByEmail: input.matchUsersByEmail ?? true });
+      if (owner.ok && normalizeDocumentId(owner.userId) === normalizeDocumentId(account.id)) return { existingRowId: row3.id, reason: "account", accountId: account.id };
+    }
+    return null;
+  }
+  function duplicateOperativeRows(input) {
+    const active = input.operatives.filter((row3) => row3.data.isActive !== false);
+    const catalogue = active.map((row3) => ({
+      id: row3.id,
+      email: text68(row3.data.email) || null,
+      linkedUserId: text68(row3.data.linkedUserId) || null,
+      userId: text68(row3.data.userId) || null,
+      uid: text68(row3.data.uid) || null
+    }));
+    const roster = input.users.filter((row3) => documentOrganizationId(row3.data.organizationId) === input.organizationId).map((row3) => ({ ...row3.data, id: row3.id }));
+    const { keys } = taskPersonKeys({ managers: [], operatives: catalogue, roster });
+    const groups = /* @__PURE__ */ new Map();
+    for (const row3 of active) {
+      const personKey2 = keys[normalizeDocumentId(row3.id)] || `id:${normalizeDocumentId(row3.id)}`;
+      groups.set(personKey2, [...groups.get(personKey2) || [], row3]);
+    }
+    const nameOf2 = (data) => [text68(data.firstName), text68(data.surname) || text68(data.lastName)].filter(Boolean).join(" ") || text68(data.name) || text68(data.email);
+    const out = [];
+    for (const [personKey2, rows3] of groups) {
+      if (rows3.length < 2) continue;
+      const userId = personKey2.startsWith("account:") ? input.users.find((row3) => normalizeDocumentId(row3.id) === personKey2.slice(8))?.id ?? personKey2.slice(8) : null;
+      const account = userId ? input.users.find((row3) => row3.id === userId) : void 0;
+      out.push({
+        personKey: personKey2,
+        userId,
+        name: account && nameOf2(account.data) || nameOf2(rows3[0].data) || rows3[0].id,
+        rowIds: rows3.map((row3) => row3.id).sort()
+      });
+    }
+    return out.sort((a, b) => a.name.localeCompare(b.name) || a.personKey.localeCompare(b.personKey));
+  }
+
+  // lib/canonical/operativeRowRelink.ts
+  function text69(value) {
+    return typeof value === "string" ? value.trim() : "";
+  }
   function operativeRowBookingRelink(input) {
-    const fromId = text68(input.booking.operativeId);
+    const fromId = text69(input.booking.operativeId);
     if (!fromId) return { move: false, reason: "no-person" };
     const key8 = normalizeDocumentId(fromId);
     const usersById = new Map(input.users.map((row4) => [normalizeDocumentId(row4.id), row4]));
@@ -36055,17 +36175,9 @@ var ProjectPlannerCanonical = (() => {
     if (own && documentOrganizationId(own.data.organizationId) === input.organizationId) return { move: false, reason: "already-account" };
     const row3 = input.operatives.find((entry) => normalizeDocumentId(entry.id) === key8);
     if (!row3) return { move: false, reason: "not-a-row" };
-    const linked = text68(row3.data.linkedUserId) || text68(row3.data.userId) || text68(row3.data.uid);
-    const email = text68(row3.data.email).toLowerCase();
-    const claimed = email ? text68(input.emailClaims?.get(email)) : "";
-    if (linked && claimed && normalizeDocumentId(linked) !== normalizeDocumentId(claimed)) return { move: false, reason: "conflict" };
-    const target = linked || claimed;
-    if (!target) return { move: false, reason: "no-account" };
-    const account = usersById.get(normalizeDocumentId(target));
-    if (!account) return { move: false, reason: "no-account" };
-    if (documentOrganizationId(account.data.organizationId) !== input.organizationId) return { move: false, reason: "other-organization" };
-    if (isGhostUser(account.data)) return { move: false, reason: "ghost" };
-    if (isAnonymisedDeletedProfile(account.data)) return { move: false, reason: "deleted" };
+    const resolved = operativeRowAccount(row3, { ...input, matchUsersByEmail: false }, { requireEmailJoin: true });
+    if (!resolved.ok) return { move: false, reason: resolved.reason };
+    const account = { id: resolved.userId };
     if (normalizeDocumentId(account.id) === key8) return { move: false, reason: "already-account" };
     return { move: true, fromId, toUserId: account.id };
   }

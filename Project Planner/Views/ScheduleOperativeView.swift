@@ -590,17 +590,25 @@ struct ScheduleOperativeView: View {
         guard booking.projectId == project.id else { return }
         let cal = OrganizationRulebookContext.calendar
         let day = cal.startOfDay(for: booking.date)
-        selectedOperatives = [booking.operativeId]
+        // RULEBOOK 1.101.0 §11: the list person who owns the booking (it may be filed under their login account).
+        let personId = editPrefillPersonId(for: booking)
+        selectedOperatives = [personId]
         selectedDates = [day]
         let choice = OperativeDayBookingChoice(from: booking)
-        let k = operativeOverrideKey(booking.operativeId, day)
+        let k = operativeOverrideKey(personId, day)
         operativeSlotOverrides[k] = choice
-        operativeDefaultChoice[booking.operativeId] = choice
+        operativeDefaultChoice[personId] = choice
         replaceBookingOnConfirmByOverrideKey[k] = booking.id
         // The booking keeps its stored hours; only a later change of selection kind resets the shared hours (1.18.0).
         customHoursKind = CustomHoursKindTracker(
             seed: CanonicalBusinessEngine.customHoursPrefill(on: [day], fallbackPolicy: payrollPolicy(for: day))
         )
+    }
+
+    private func editPrefillPersonId(for booking: Booking) -> UUID {
+        ScheduleEditPrefill.personId(for: booking, in: bookablePeople) { operativeId in
+            labourBookingIds(sameAs: operativeId, operatives: operativeStore.allOperatives, users: userStore.organizationUsers)
+        }
     }
 
     private func applyPrefillFromEditingGroup(_ groupId: String) {
@@ -611,14 +619,18 @@ struct ScheduleOperativeView: View {
                 ($0.status == .confirmed || $0.status == .tentative)
         }
         guard !inGroup.isEmpty else { return }
-        selectedOperatives = Set(inGroup.map(\.operativeId))
+        // RULEBOOK 1.101.0 §11: each booking selects the list person who owns it (bookings may be filed under the
+        // login account); each keeps its own id as the booking the save replaces.
+        let personIds = Dictionary(inGroup.map { ($0.id, editPrefillPersonId(for: $0)) }, uniquingKeysWith: { first, _ in first })
+        selectedOperatives = Set(personIds.values)
         selectedDates = Set(inGroup.map { cal.startOfDay(for: $0.date) })
         for b in inGroup {
+            let personId = personIds[b.id] ?? b.operativeId
             let day = cal.startOfDay(for: b.date)
             let choice = OperativeDayBookingChoice(from: b)
-            let k = operativeOverrideKey(b.operativeId, day)
+            let k = operativeOverrideKey(personId, day)
             operativeSlotOverrides[k] = choice
-            operativeDefaultChoice[b.operativeId] = choice
+            operativeDefaultChoice[personId] = choice
             replaceBookingOnConfirmByOverrideKey[k] = b.id
         }
         customHoursKind = CustomHoursKindTracker(

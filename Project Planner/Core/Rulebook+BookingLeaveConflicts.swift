@@ -78,14 +78,23 @@ enum BookingLeaveConflictInputs {
     }
 
     /// The person behind an in-app operative id: its stored id, the linked account and that account's email.
+    /// RULEBOOK 1.101.0 §11: a booking filed under the person's login account (`bookingPersonIdForWrite`) still finds
+    /// leave stored under their Operatives row, and the reverse — every id the person goes by is passed
+    /// (`bookingIdsForPerson`), never only the booking's one stored id.
     static func person(operativeId: UUID, operatives: [Operative], users: [AppUser]) -> Person {
         let stored = Booking.operativeMatchKey(for: operativeId)
+        let samePerson = CanonicalBusinessEngine.bookingIdsForPerson(stored, bookingPersonInput(operatives: operatives, users: users)) ?? []
         let operative = operatives.first { $0.id == operativeId }
+            ?? operatives.first { row in samePerson.contains { $0.caseInsensitiveCompare(row.documentId) == .orderedSame } }
         let email = (operative?.email ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let user = users.first { !email.isEmpty && $0.email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == email }
             ?? users.first { $0.id == stored }
         var operativeIds: [String] = []
         if let documentId = operative?.documentId, documentId != stored { operativeIds.append(documentId) }
+        for id in samePerson where id.caseInsensitiveCompare(stored) != .orderedSame
+            && !operativeIds.contains(where: { $0.caseInsensitiveCompare(id) == .orderedSame }) {
+            operativeIds.append(id)
+        }
         return Person(
             id: stored,
             userId: operative?.linkedUserId ?? user?.id,

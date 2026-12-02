@@ -3033,7 +3033,7 @@ class UserStore: ObservableObject {
                     op.email = savedEmail
                     op.phone = mobileOut
                     op.updatedAt = Date()
-                    await opStore.updateOperative(op)
+                    await opStore.updateOperative(op, checkDuplicate: false)
                 }
                 let managerIndexes: [Int] = oldEmailNorm.isEmpty ? [] : opStore.managers.indices.filter {
                     opStore.managers[$0].email.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) == oldEmailNorm
@@ -3143,7 +3143,7 @@ class UserStore: ObservableObject {
                 op.lastName = surname
                 op.phone = mobileNumber
                 op.updatedAt = Date()
-                await opStore.updateOperative(op)
+                await opStore.updateOperative(op, checkDuplicate: false)
             }
         }
         var updated = Self.withSavedName(previous, firstName: firstName, surname: surname, organizationName: nameEditIsOrganizations(previous))
@@ -4006,7 +4006,7 @@ class UserStore: ObservableObject {
             op.tradeTypePreset = user.tradeTypePreset
             op.tradeTypeCustom = user.tradeTypeCustom
             op.updatedAt = Date()
-            await operativeStore.updateOperative(op)
+            await operativeStore.updateOperative(op, checkDuplicate: false)
             return
         }
         if user.permissions.manager || user.role == .manager,
@@ -4108,7 +4108,7 @@ class UserStore: ObservableObject {
         op.dayRate = targetDay
         op.hourlyRate = targetHourly
         op.updatedAt = Date()
-        await operativeStore.updateOperative(op)
+        await operativeStore.updateOperative(op, checkDuplicate: false)
     }
              
              // MARK: - User Active Status
@@ -4338,7 +4338,7 @@ class UserStore: ObservableObject {
             }
             if changed {
                 op.updatedAt = Date()
-                await operativeStore.updateOperative(op)
+                await operativeStore.updateOperative(op, checkDuplicate: false)
                 print("🔥🔥🔥 DEBUG: ✅ Synced operative roster for linked user \(em)")
                 await Task.yield()
             }
