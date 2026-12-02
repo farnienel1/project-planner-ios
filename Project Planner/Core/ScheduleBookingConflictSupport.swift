@@ -49,7 +49,10 @@ enum ScheduleEditPrefill {
 
 enum ScheduleBookablePersonBuilder {
     /// Operative catalogue plus operative user documents that have no matching operative.
-    /// `listedCurrentLabourPeople` already drops an anonymised deleted profile. `passwordSet` is not required.
+    /// `listedCurrentLabourPeople` already drops an anonymised deleted profile. RULEBOOK 1.102.0 §11 (owner decision
+    /// 2 Dec, (a)): only `isBookablePerson` users are offered — never a pending invite — and an Operatives row on a
+    /// pending invite's email is left out unless a signed-up users document shares that email (web
+    /// `buildSchedulablePeople`). Existing bookings of a pending person are not touched.
     /// `labourBookingKind` decides who is an operative. A user id that is not a UUID (a Firebase Auth uid)
     /// gets `Booking.internalOperativeId(for:)`, and saves write that uid back (web #189).
     /// This does not write `operativeProfiles`.
@@ -58,8 +61,11 @@ enum ScheduleBookablePersonBuilder {
         operatives sourceOperatives: [Operative],
         users sourceUsers: [AppUser]
     ) -> [Operative] {
-        let operatives = CanonicalBusinessEngine.listedCurrentLabourPeople(sourceOperatives) ?? sourceOperatives
-        let users = CanonicalBusinessEngine.listedCurrentLabourPeople(sourceUsers) ?? sourceUsers
+        let pendingEmails = BookablePeople.pendingOnlyEmails(sourceUsers)
+        let operatives = (CanonicalBusinessEngine.listedCurrentLabourPeople(sourceOperatives) ?? sourceOperatives)
+            .filter { !pendingEmails.contains(emailKey($0.email)) }
+        let users = (CanonicalBusinessEngine.listedCurrentLabourPeople(sourceUsers) ?? sourceUsers)
+            .filter { BookablePeople.isBookable($0) }
         var rows = operatives
         var seenEmails = Set(operatives.map { emailKey($0.email) }.filter { !$0.isEmpty })
         var seenIds = Set(operatives.map(\.id))
@@ -83,7 +89,9 @@ enum ScheduleBookablePersonBuilder {
         bookings: [Booking]
     ) -> [ScheduleBookablePerson] {
         let operatives = operativesForScheduling(operatives: sourceOperatives, users: sourceUsers)
-        let users = CanonicalBusinessEngine.listedCurrentLabourPeople(sourceUsers) ?? sourceUsers
+        // RULEBOOK 1.102.0 §11: a pending invite never speaks for a catalogue row or a manager (web: `accepted`).
+        let users = (CanonicalBusinessEngine.listedCurrentLabourPeople(sourceUsers) ?? sourceUsers)
+            .filter { !BookablePeople.signUpPending($0) }
         var rows: [ScheduleBookablePerson] = []
         // RULEBOOK 1.34.0 §11 `personDedupeKey`: one row per email, else per id — every person with no email (a ghost)
         // keeps their own row (before 1.34.0 they all shared the key "" and only the first was bookable).
@@ -127,7 +135,7 @@ enum ScheduleBookablePersonBuilder {
             append(operative: op, user: user, role: role)
         }
 
-        for user in users where user.passwordSet && labourKind(user) == "manager" {
+        for user in users where BookablePeople.isBookable(user) && labourKind(user) == "manager" {
             let email = user.email.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
             guard !seenKeys.contains(GhostRulebook.dedupeKey(id: user.id, email: user.email)) else { continue }
             // A manager with no catalogue row is booked under their user id, like an operative.

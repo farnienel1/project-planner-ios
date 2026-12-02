@@ -17,6 +17,8 @@ final class BookingAuditTests: XCTestCase {
     private func rehiredUser() -> AppUser {
         var user = LogicFixtures.selfEmployedUser(id: authUid, email: email, dayRate: 200)
         user.formerUserIds = [placeholderId]
+        // RULEBOOK 1.102.0 §11: a signed-up account (a pending invite is never offered on a booking picker).
+        user.passwordSet = true
         return user
     }
 

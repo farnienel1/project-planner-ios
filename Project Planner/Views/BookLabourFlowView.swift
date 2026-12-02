@@ -2475,14 +2475,22 @@ struct BookLabourFlowView: View {
         ScheduleBookablePersonBuilder.labourKind(user) == "operative"
     }
 
+    /// The account a rulebook row names. RULEBOOK 1.102.0 §11 (owner decision 2 Dec, (a)): a kept pending invite
+    /// placeholder gives way to the person's live signed-up account (web `preferBookableAccount`), and an account that is
+    /// still not `isBookablePerson` (pending, inactive, deleted) is never offered — nil.
     private func user(forUnbookedRowUserId userId: String?, personKey: String) -> AppUser? {
+        let users = userStore.organizationUsers
         let ids = [userId, personKey].compactMap { $0 }.filter { !$0.isEmpty }
+        var found: AppUser?
         for id in ids {
-            if let user = userStore.organizationUsers.first(where: { $0.id == id || $0.sameEmailUserIds.contains(id) }) {
-                return user
+            if let user = users.first(where: { $0.id == id || $0.sameEmailUserIds.contains(id) }) {
+                found = user
+                break
             }
         }
-        return nil
+        guard let account = BookablePeople.preferBookableAccount(users, found),
+              BookablePeople.isBookable(account) else { return nil }
+        return account
     }
 
     private func isFocused(

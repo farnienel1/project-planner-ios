@@ -67,6 +67,9 @@ struct ScheduleWeekPerson: Equatable, Identifiable {
     var savesAsOperativeBooking: Bool
     var saveOperativeId: UUID?
     var saveUserId: String?
+    /// RULEBOOK 1.102.0 §11 (owner decision 2 Dec, (a)): false when the row's account is not `isBookablePerson`
+    /// (pending, inactive, deleted). Such a row keeps its bookings on the grid but gets no Quick Add (`saveTarget`).
+    var bookable: Bool = true
 }
 
 enum ScheduleQuickAddSave: Equatable {
@@ -178,6 +181,8 @@ enum ScheduleWeekGrid {
     static func saveTarget(for person: ScheduleWeekPerson, jobType: JobType) -> ScheduleQuickAddSave? {
         // Nobody to book: an unresolved id is never booked again from the grid.
         if person.role == .subcontractor || person.role == .unknown { return nil }
+        // RULEBOOK 1.102.0 §11: nobody pending (or inactive) is booked from the grid.
+        if !person.bookable { return nil }
         if person.savesAsOperativeBooking, let operativeId = person.saveOperativeId {
             return .operativeBookings(operativeId: operativeId)
         }
@@ -357,6 +362,12 @@ enum ScheduleWeekGrid {
     ) -> ScheduleWeekPerson {
         let accounts = accounts(for: bucket, operatives: operatives, users: users)
         let leading = leadingAccount(accounts)
+        // RULEBOOK 1.102.0 §11 (web `preferBookableAccount`, review of #486 N3): a kept pending invite placeholder gives
+        // way to the person's live signed-up account on the same email (or the one listing it in `formerUserIds`); an
+        // account still not `isBookablePerson` leaves the row without Quick Add. A row with no account is a catalogue
+        // row (an Operatives row on a pending email already names that account here, so it is not bookable).
+        let bookableAccount = BookablePeople.preferBookableAccount(users, leading?.user)
+        let bookable = bookableAccount.map { BookablePeople.isBookable($0) } ?? true
         // A catalogue row with no account is an operative; an id that names nobody is unknown, never "Op".
         let role: ScheduleWeekAccountRole = leading?.role ?? (bucket.unresolved ? .unknown : .operative)
         let isOperative = role == .operative
@@ -368,7 +379,7 @@ enum ScheduleWeekGrid {
             if let preferred = StaffEmailIdentity.preferredOperative(matches) { _ in 0 }?.id { return preferred }
             // An operative-level account with a login but no Operatives-list row is booked under its users id, as web
             // Book labour does (#262), only when `bookingIdsForAccount` counts it — never as a manager site booking.
-            return leading.flatMap { AccountLabourBooking.bookingOperativeId(for: $0.user, operatives: operatives) }
+            return (bookableAccount ?? leading?.user).flatMap { AccountLabourBooking.bookingOperativeId(for: $0, operatives: operatives) }
         }()
         return ScheduleWeekPerson(
             id: leading?.user.id
@@ -385,7 +396,8 @@ enum ScheduleWeekGrid {
             saveOperativeId: saveOperativeId,
             // An operative with no id to book under has no manager-site save either (`saveTarget` then has only a
             // catalogue id, or nothing), so a script that did not answer never files them as a manager site booking.
-            saveUserId: isOperative && saveOperativeId == nil ? nil : leading?.user.id
+            saveUserId: isOperative && saveOperativeId == nil ? nil : (bookable ? bookableAccount?.id : leading?.user.id),
+            bookable: bookable
         )
     }
 

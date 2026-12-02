@@ -12,6 +12,7 @@ final class ScheduleWeekGridTests: XCTestCase {
             role: .admin,
             firstName: "Test",
             surname: "Admin",
+            passwordSet: true,
             permissions: UserPermissions(adminAccess: true)
         )
         let roster = Operative(
@@ -61,6 +62,7 @@ final class ScheduleWeekGridTests: XCTestCase {
             role: .operative,
             firstName: "Pat",
             surname: "Operative",
+            passwordSet: true,
             permissions: UserPermissions(operativeMode: true)
         )
         let roster = Operative(
@@ -96,6 +98,7 @@ final class ScheduleWeekGridTests: XCTestCase {
             role: .manager,
             firstName: "Mia",
             surname: "Manager",
+            passwordSet: true,
             permissions: UserPermissions(manager: true)
         )
         let rows = ScheduleWeekGrid.staffRows(
@@ -135,6 +138,7 @@ final class ScheduleWeekGridTests: XCTestCase {
             role: .admin,
             firstName: "Test",
             surname: "Admin",
+            passwordSet: true,
             permissions: UserPermissions(adminAccess: true)
         )
         let other = AppUser(
@@ -144,6 +148,7 @@ final class ScheduleWeekGridTests: XCTestCase {
             role: .operative,
             firstName: "Other",
             surname: "Person",
+            passwordSet: true,
             permissions: UserPermissions(operativeMode: true)
         )
         let rows = ScheduleWeekGrid.staffRows(

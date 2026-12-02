@@ -76,7 +76,7 @@ final class Rulebook1410Tests: XCTestCase {
     func testFormerSameEmailCatalogueAndGhostIdsAllResolve() {
         var person = AppUser(
             id: "TEST-farnie", email: "farnie@example.test", organizationId: "TEST-org", role: .operative,
-            firstName: "Farnie", surname: "Nel", permissions: UserPermissions(operativeMode: true)
+            firstName: "Farnie", surname: "Nel", passwordSet: true, permissions: UserPermissions(operativeMode: true)
         )
         person.formerUserIds = ["TEST-old"]
         var ghost = AppUser(

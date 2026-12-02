@@ -517,7 +517,9 @@ final class AnonymisedDeletedLabourTests: XCTestCase {
         XCTAssertNil(FirebaseBackend.inviteUserRateFields(dayRate: nil))
     }
 
-    func testPendingOperativeWithoutProfileIsSchedulableAndDeletedUserIsNot() throws {
+    /// RULEBOOK 1.102.0 §11 (owner decision 2 Dec, (a)): a pending invite is never offered for a new booking (before
+    /// 1.102.0 it was); an anonymised deleted profile never was.
+    func testPendingOperativeAndDeletedUserAreNotSchedulable() throws {
         XCTAssertEqual(CanonicalBusinessEngine.inviteWritesOperativeProfile(), false)
         let pendingId = UUID(uuidString: "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE")!
         let pending = AppUser(
@@ -545,17 +547,13 @@ final class AnonymisedDeletedLabourTests: XCTestCase {
             projectId: projectId,
             bookings: []
         )
-        XCTAssertEqual(people.map(\.operativeId), [pendingId])
-        XCTAssertEqual(people.map(\.userId), [pending.id])
-        XCTAssertEqual(people.map(\.name), ["New Operative"])
-        XCTAssertFalse(people.contains { $0.name == "Deleted user" || $0.userId == deletedUser().id || $0.email.isEmpty })
+        XCTAssertTrue(people.isEmpty, "neither the pending invite nor the deleted profile is offered")
 
         let catalogue = ScheduleBookablePersonBuilder.operativesForScheduling(
             operatives: [tombstoneOperative],
             users: [pending, deletedUser()]
         )
-        XCTAssertEqual(catalogue.map(\.id), [pendingId])
-        XCTAssertEqual(catalogue.map(\.email), ["new.op@site.test"])
+        XCTAssertTrue(catalogue.isEmpty)
         let listed = try XCTUnwrap(CanonicalBusinessEngine.listedCurrentLabourPeople([pending, deletedUser()]))
         XCTAssertEqual(listed.map(\.id), [pending.id])
     }
