@@ -67,7 +67,8 @@ extension FirebaseBackend {
     @discardableResult
     func deleteRosterRowKeepingFormerPerson(collection: String, documentId: String, organizationId: String) async throws -> Bool {
         let rowRef = db.collection("organizations").document(organizationId).collection(collection).document(documentId)
-        let rowData = (try? await rowRef.getDocument(source: .server))?.data() ?? [:]
+        // A failed read stops the delete (web `getDoc`): a record is never built from nothing.
+        let rowData = try await rowRef.getDocument(source: .server).data() ?? [:]
         let bookingCollection = collection == "managers" ? "managerSiteBookings" : "bookings"
         let bookingField = collection == "managers" ? "userId" : "operativeId"
         let bookingsLeft = await formerAnyUnder(organizationId: organizationId, collection: bookingCollection, field: bookingField, values: [documentId])
@@ -86,7 +87,9 @@ extension FirebaseBackend {
             : nil
         guard let record, var fields = record["fields"] as? [String: Any] else {
             try await rowRef.delete()
-            return false
+            // A record that was due but could not be built (no deleter, an unusable id, the script not answering) is
+            // not kept — the deleter is told, never silently left with "Unknown person".
+            return keep
         }
         for field in record["serverTimestampFields"] as? [String] ?? ["deletedAt"] { fields[field] = FieldValue.serverTimestamp() }
         let batch = db.batch()
@@ -101,6 +104,8 @@ extension FirebaseBackend {
             return false
         } catch {
             guard Self.isPermissionDenied(error) else { throw error }
+            // The same plan as the person delete: drop the optional record, still delete the row
+            // (`UserStore.userDeleteRetryWithoutOptional`).
             print("🔥🔥🔥 DEBUG: ⚠️ former-person record skipped: \(error.localizedDescription)")
             try await rowRef.delete()
             return true

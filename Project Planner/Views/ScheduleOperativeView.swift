@@ -260,6 +260,12 @@ struct ScheduleOperativeView: View {
             .onChange(of: selectedOperatives) { _, _ in
                 reconcileMainConflictExpansion()
             }
+            // RULEBOOK 1.102.0 §11: the group edit prefill waits until the people and the group's bookings have loaded,
+            // so an empty bookable list never puts everyone among the kept bookings.
+            .onChange(of: userStore.isLoading) { _, _ in applyEditingGroupPrefillIfReady() }
+            .onChange(of: operativeStore.isLoading) { _, _ in applyEditingGroupPrefillIfReady() }
+            .onChange(of: userStore.organizationUsers.count) { _, _ in applyEditingGroupPrefillIfReady() }
+            .onChange(of: bookingStore.bookings.count) { _, _ in applyEditingGroupPrefillIfReady() }
             .onChange(of: operativeSlotOverrides.count) { _, _ in
                 handleHoursOrDatesChanged()
             }
@@ -424,10 +430,17 @@ struct ScheduleOperativeView: View {
             didApplyEditingBookingPrefill = true
             applyPrefillFromEditingBooking(b)
         }
-        if let gid = editingGroupId, !didApplyEditingGroupPrefill {
-            didApplyEditingGroupPrefill = true
-            applyPrefillFromEditingGroup(gid)
-        }
+        applyEditingGroupPrefillIfReady()
+    }
+
+    private func applyEditingGroupPrefillIfReady() {
+        guard let gid = editingGroupId, !didApplyEditingGroupPrefill,
+              ScheduleEditPrefill.groupPrefillReady(
+                  usersLoading: userStore.isLoading,
+                  operativesLoading: operativeStore.isLoading,
+                  rosterCount: userStore.organizationUsers.count
+              ) else { return }
+        if applyPrefillFromEditingGroup(gid) { didApplyEditingGroupPrefill = true }
     }
     
     // MARK: - Project Header Card
@@ -613,14 +626,16 @@ struct ScheduleOperativeView: View {
         }
     }
 
-    private func applyPrefillFromEditingGroup(_ groupId: String) {
+    /// True once the group's bookings were found and applied.
+    @discardableResult
+    private func applyPrefillFromEditingGroup(_ groupId: String) -> Bool {
         let cal = OrganizationRulebookContext.calendar
         let inGroup = bookingStore.bookings.filter {
             $0.projectId == project.id &&
                 $0.bookingGroupId == groupId &&
                 ($0.status == .confirmed || $0.status == .tentative)
         }
-        guard !inGroup.isEmpty else { return }
+        guard !inGroup.isEmpty else { return false }
         // RULEBOOK 1.102.0 §11: a booking whose person is not bookable (sign-up pending) is shown and kept as it is —
         // never selected, so the save neither drops nor re-books it, and the person is not made addable.
         let split = ScheduleEditPrefill.splitGroup(inGroup, people: bookablePeople) { operativeId in
@@ -645,6 +660,7 @@ struct ScheduleOperativeView: View {
         customHoursKind = CustomHoursKindTracker(
             seed: CanonicalBusinessEngine.customHoursPrefill(on: selectedDates.sorted(), fallbackPolicy: primarySelectedDatePolicy)
         )
+        return true
     }
 
     // MARK: - Schedule booking (project_planner_scheduling_with_overtime.html)
@@ -1271,7 +1287,7 @@ struct ScheduleOperativeView: View {
         }
     }
 
-    /// RULEBOOK 1.102.0 §11: the edited group's bookings whose person's sign-up is pending, shown read-only.
+    /// RULEBOOK 1.102.0 §11: the edited group's bookings whose person is not bookable (sign-up pending, inactive, deleted), shown read-only.
     @ViewBuilder
     private var keptPendingGroupSection: some View {
         if !keptPendingGroupBookings.isEmpty {
@@ -1282,7 +1298,7 @@ struct ScheduleOperativeView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(keptPendingName(for: booking))
                                 .font(.subheadline.weight(.semibold))
-                            Text("\(bookingDayText(booking.date)) · Sign-up pending — this booking is kept as it is.")
+                            Text("\(bookingDayText(booking.date)) · \(ScheduleEditPrefill.keptBookingNote(booking, users: userStore.organizationUsers, operatives: operativeStore.allOperatives))")
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -1307,7 +1323,7 @@ struct ScheduleOperativeView: View {
         if let operative = operativeStore.allOperatives.first(where: { $0.id == booking.operativeId }), !operative.name.isEmpty {
             return operative.name
         }
-        return "A person whose sign-up is pending"
+        return "A person who cannot be booked"
     }
 
     private func scheduleBookingPersonRow(_ person: ScheduleBookablePerson) -> some View {

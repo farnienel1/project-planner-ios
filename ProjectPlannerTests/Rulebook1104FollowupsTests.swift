@@ -134,6 +134,51 @@ final class Rulebook1104FollowupsTests: XCTestCase {
         XCTAssertFalse(CanonicalBusinessEngine.formerPersonRecordSkippedMessage.isEmpty)
     }
 
+    func testDeleteReadsUnderOwnIdAndFormerIdsOnly() {
+        let stored: [String: Any] = ["formerUserIds": ["invite-old", "", "invite-old"], "sameEmailUserIds": ["sibling-doc"]]
+        XCTAssertEqual(UserStore.deleteReadPersonIds(userId: "u-1", stored: stored), ["u-1", "invite-old"],
+                       "same-email sibling documents are other documents, never read as this person's")
+        XCTAssertEqual(UserStore.deleteReadPersonIds(userId: "u-1", stored: [:]), ["u-1"])
+    }
+
+    func testRefusedRecordIsDroppedAndTheDeleteStillGoesAhead() throws {
+        let person = try XCTUnwrap(CanonicalBusinessEngine.formerPersonRecordFields(
+            person: CanonicalBusinessEngine.formerPersonUserSource(id: "u-1", data: ["firstName": "Jane", "email": "jane@x.test"]),
+            deletedBy: "admin-1"
+        ))
+        let input = UserStore.userDeleteInput(
+            organizationId: org, user: account("u-1", email: "jane@x.test"), actorUserId: "admin-1", roster: [],
+            bookings: [], managerSiteBookings: [], operativeRows: [], managerRows: [], invitations: [],
+            actorManagesOperatives: false, members: nil, formerPerson: person
+        )
+        let steps = try XCTUnwrap(CanonicalBusinessEngine.callJSON("userDeleteWrites", arguments: [input]) as? [[String: Any]])
+        let accountWrites = try XCTUnwrap(steps.first?["writes"] as? [[String: Any]])
+        let retry = try XCTUnwrap(UserStore.userDeleteRetryWithoutOptional(accountWrites))
+        XCTAssertTrue(retry.formerRecordDropped, "the deleter is told")
+        let paths = retry.rest.compactMap { $0["path"] as? String }
+        XCTAssertTrue(paths.contains("users/u-1"), "the person is still deleted")
+        XCTAssertFalse(paths.contains { $0.contains("/deletedPeople/") })
+        XCTAssertFalse(retry.rest.contains { ($0["optional"] as? Bool) == true })
+        // An optional delete only (the name entry): retried, but no record was dropped.
+        let deletesOnly = accountWrites.filter { ($0["op"] as? String) != "set" }
+        XCTAssertEqual(UserStore.userDeleteRetryWithoutOptional(deletesOnly)?.formerRecordDropped, false)
+        // Nothing optional: the refusal stands.
+        XCTAssertNil(UserStore.userDeleteRetryWithoutOptional([["op": "delete", "path": "users/u-1"]]))
+    }
+
+    func testRecordDueButNotBuiltIsReported() throws {
+        let store = try source("Project Planner/Core/UserStore.swift")
+        XCTAssertTrue(store.contains("if personRecordDue && formerPerson == nil { formerRecordSkipped = true }"))
+        XCTAssertTrue(store.contains("let storedUser = try await db.collection(\"users\")"), "a failed users read stops the delete")
+        XCTAssertFalse(store.contains("rowsFor(\"operatives\", memory:"), "server rows only, no in-memory fill-in")
+        let backend = try source("Project Planner/Core/FirebaseBackend+FormerPeople.swift")
+        XCTAssertTrue(backend.contains("return keep"), "a due record that could not be built is reported")
+        // No deleter: the rulebook builds no record, so the path above is the one taken.
+        XCTAssertNil(CanonicalBusinessEngine.formerPersonRecordFields(
+            person: CanonicalBusinessEngine.formerPersonRowSource(id: "op-1", data: [:]), deletedBy: ""
+        ))
+    }
+
     // MARK: 2. Create revision
 
     func testRevisionWriterAliasIdsIncludeEveryAccountOnTheEmail() {
@@ -186,6 +231,39 @@ final class Rulebook1104FollowupsTests: XCTestCase {
         XCTAssertEqual(ScheduleEditPrefill.savedGroupId(editingGroupId: "g-1", keptCount: 1, bookedPeopleCount: 1), "g-1")
         XCTAssertNil(ScheduleEditPrefill.savedGroupId(editingGroupId: "g-1", keptCount: 0, bookedPeopleCount: 1))
         XCTAssertEqual(ScheduleEditPrefill.savedGroupId(editingGroupId: nil, keptCount: 0, bookedPeopleCount: 2) { "new" }, "new")
+    }
+
+    func testKeptBookingLabelSaysPendingOnlyForPendingPeople() {
+        let pending = account("kept-pending", email: "p@x.test", passwordSet: false)
+        var inactive = account("kept-inactive", email: "i@x.test")
+        inactive.isActive = false
+        let project = UUID()
+        func booking(_ raw: String) -> Booking {
+            Booking(operativeId: Booking.internalOperativeId(for: raw), projectId: project, date: Date(), timeSlot: .fullDay, bookedBy: "lm")
+        }
+        let users = [pending, inactive]
+        XCTAssertEqual(ScheduleEditPrefill.keptBookingNote(booking("kept-pending"), users: users, operatives: []), ScheduleEditPrefill.keptPendingNote)
+        XCTAssertEqual(ScheduleEditPrefill.keptBookingNote(booking("kept-inactive"), users: users, operatives: []), ScheduleEditPrefill.keptNotBookableNote)
+        XCTAssertEqual(ScheduleEditPrefill.keptBookingNote(booking("nobody-known"), users: users, operatives: []), ScheduleEditPrefill.keptNotBookableNote)
+        // An Operatives row on a pending invite's email reads pending too.
+        let row = Operative(firstName: "TEST-Row", lastName: "P", email: "P@x.test", startDate: Date(timeIntervalSince1970: 0))
+        let rowBooking = Booking(operativeId: row.id, projectId: project, date: Date(), timeSlot: .fullDay, bookedBy: "lm")
+        XCTAssertEqual(ScheduleEditPrefill.keptBookingNote(rowBooking, users: users, operatives: [row]), ScheduleEditPrefill.keptPendingNote)
+    }
+
+    func testGroupPrefillWaitsForThePeopleToLoad() throws {
+        XCTAssertFalse(ScheduleEditPrefill.groupPrefillReady(usersLoading: true, operativesLoading: false, rosterCount: 3))
+        XCTAssertFalse(ScheduleEditPrefill.groupPrefillReady(usersLoading: false, operativesLoading: true, rosterCount: 3))
+        XCTAssertFalse(ScheduleEditPrefill.groupPrefillReady(usersLoading: false, operativesLoading: false, rosterCount: 0),
+                       "an empty roster would put every booking among the kept ones")
+        XCTAssertTrue(ScheduleEditPrefill.groupPrefillReady(usersLoading: false, operativesLoading: false, rosterCount: 3))
+        // With nobody on the bookable list yet, everyone would be "kept" — which is why the view waits.
+        let project = UUID()
+        let b = Booking(operativeId: UUID(), projectId: project, date: Date(), timeSlot: .fullDay, bookedBy: "lm")
+        XCTAssertEqual(ScheduleEditPrefill.splitGroup([b], people: []).kept.count, 1)
+        let view = try source("Project Planner/Views/ScheduleOperativeView.swift")
+        XCTAssertTrue(view.contains("ScheduleEditPrefill.groupPrefillReady("))
+        XCTAssertTrue(view.contains("if applyPrefillFromEditingGroup(gid) { didApplyEditingGroupPrefill = true }"))
     }
 
     func testPendingPersonIsNotMadeAddable() {
