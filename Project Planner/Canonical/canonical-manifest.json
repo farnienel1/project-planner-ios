@@ -1,7 +1,7 @@
 {
-  "rulebookVersion": "1.102.0",
-  "rulebookSha256": "978376126a8c4659c0d4fc5919ea1e177ea9d0f9252f1fc9d618ade39480ea52",
-  "bundleSha256": "187b83b9459a100864d5b23a887778355ba32dc9fd6f26cff8e43a73ad881a46",
+  "rulebookVersion": "1.103.0",
+  "rulebookSha256": "7a69e1d3a34fcd5af2c94bb14f4d0cab7a98e1e737e33b95303851b7d6d962d3",
+  "bundleSha256": "795d38958c332807e37a09f8d5b28df3e0c7818f5417a89b182d29fc8ed87698",
   "crossPlatformContractSha256": "713114761ecf204c48aba9480e004c0e725c00286dc2c9818f2574d36c98cf92",
   "dataParityFixtureSha256": "c2db4a64c22f36ddda48453c0d26da28fc802df9c8c93c0d876e8097a9eb176f",
   "exports": [
@@ -2232,6 +2232,7 @@
     "timesheetOwnerTouchedEntries",
     "timesheetOwnerWriteFields",
     "timesheetParticipant",
+    "timesheetPayChangeKeepsSignedFigures",
     "timesheetPayChangeMarker",
     "timesheetPayChangeMarkerFields",
     "timesheetPayChangedNoticeId",
