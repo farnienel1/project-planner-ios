@@ -15,12 +15,6 @@ import FirebaseAuth
 @preconcurrency import FirebaseFirestore
 
 extension FirebaseBackend {
-    /// A Firestore permission refusal (`permission-denied`, code 7).
-    nonisolated static func isPermissionDenied(_ error: Error) -> Bool {
-        let ns = error as NSError
-        return ns.domain == "FIRFirestoreErrorDomain" && ns.code == 7
-    }
-
     /// 1 when any document of `collection` has `field` in `values` (every spelling, 30 per query), 0 when none, nil when a
     /// read was refused or failed (`formerPersonRecordNeeded` reads nil as "may have records").
     private func formerAnyUnder(organizationId: String, collection: String, field: String, values: [String]) async -> Int? {
