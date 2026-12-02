@@ -58,6 +58,8 @@ struct ScheduleOperativeView: View {
     @State private var didApplyEditingGroupPrefill = false
     /// `operativeOverrideKey` → booking id to delete before creating the replacement on confirm.
     @State private var replaceBookingOnConfirmByOverrideKey: [String: UUID] = [:]
+    /// RULEBOOK 1.102.0 §11: bookings of the edited group whose person's sign-up is pending — shown, kept as they are.
+    @State private var keptPendingGroupBookings: [Booking] = []
     @State private var acknowledgedConflictIds: Set<String> = []
     @State private var struckConflictIds: Set<String> = []
     /// RULEBOOK 1.41.0 §5: conflict rows where Replace was chosen (also in `acknowledgedConflictIds`).
@@ -422,10 +424,23 @@ struct ScheduleOperativeView: View {
             didApplyEditingBookingPrefill = true
             applyPrefillFromEditingBooking(b)
         }
-        if let gid = editingGroupId, !didApplyEditingGroupPrefill {
-            didApplyEditingGroupPrefill = true
-            applyPrefillFromEditingGroup(gid)
-        }
+        applyEditingGroupPrefillIfReady()
+    }
+
+    /// Changes whenever the people or bookings the group edit prefill waits for load (one `onChange`, kept small for the
+    /// type checker).
+    private var groupPrefillLoadKey: String {
+        "\(userStore.isLoading)|\(operativeStore.isLoading)|\(userStore.organizationUsers.count)|\(bookingStore.bookings.count)"
+    }
+
+    private func applyEditingGroupPrefillIfReady() {
+        guard let gid = editingGroupId, !didApplyEditingGroupPrefill,
+              ScheduleEditPrefill.groupPrefillReady(
+                  usersLoading: userStore.isLoading,
+                  operativesLoading: operativeStore.isLoading,
+                  rosterCount: userStore.organizationUsers.count
+              ) else { return }
+        if applyPrefillFromEditingGroup(gid) { didApplyEditingGroupPrefill = true }
     }
     
     // MARK: - Project Header Card
@@ -611,20 +626,29 @@ struct ScheduleOperativeView: View {
         }
     }
 
-    private func applyPrefillFromEditingGroup(_ groupId: String) {
+    /// True once the group's bookings were found and applied.
+    @discardableResult
+    private func applyPrefillFromEditingGroup(_ groupId: String) -> Bool {
         let cal = OrganizationRulebookContext.calendar
         let inGroup = bookingStore.bookings.filter {
             $0.projectId == project.id &&
                 $0.bookingGroupId == groupId &&
                 ($0.status == .confirmed || $0.status == .tentative)
         }
-        guard !inGroup.isEmpty else { return }
+        guard !inGroup.isEmpty else { return false }
+        // RULEBOOK 1.102.0 §11: a booking whose person is not bookable (sign-up pending) is shown and kept as it is —
+        // never selected, so the save neither drops nor re-books it, and the person is not made addable.
+        let split = ScheduleEditPrefill.splitGroup(inGroup, people: bookablePeople) { operativeId in
+            labourBookingIds(sameAs: operativeId, operatives: operativeStore.allOperatives, users: userStore.organizationUsers)
+        }
+        keptPendingGroupBookings = split.kept
+        let editable = split.editable
         // RULEBOOK 1.101.0 §11: each booking selects the list person who owns it (bookings may be filed under the
         // login account); each keeps its own id as the booking the save replaces.
-        let personIds = Dictionary(inGroup.map { ($0.id, editPrefillPersonId(for: $0)) }, uniquingKeysWith: { first, _ in first })
+        let personIds = Dictionary(editable.map { ($0.id, editPrefillPersonId(for: $0)) }, uniquingKeysWith: { first, _ in first })
         selectedOperatives = Set(personIds.values)
-        selectedDates = Set(inGroup.map { cal.startOfDay(for: $0.date) })
-        for b in inGroup {
+        selectedDates = Set((editable.isEmpty ? inGroup : editable).map { cal.startOfDay(for: $0.date) })
+        for b in editable {
             let personId = personIds[b.id] ?? b.operativeId
             let day = cal.startOfDay(for: b.date)
             let choice = OperativeDayBookingChoice(from: b)
@@ -636,6 +660,7 @@ struct ScheduleOperativeView: View {
         customHoursKind = CustomHoursKindTracker(
             seed: CanonicalBusinessEngine.customHoursPrefill(on: selectedDates.sorted(), fallbackPolicy: primarySelectedDatePolicy)
         )
+        return true
     }
 
     // MARK: - Schedule booking (project_planner_scheduling_with_overtime.html)
@@ -1258,7 +1283,51 @@ struct ScheduleOperativeView: View {
                         .strokeBorder(PPBookingColor.cardBorder, lineWidth: 0.5)
                 )
             }
+            keptPendingGroupSection
         }
+        // RULEBOOK 1.102.0 §11: the group edit prefill waits until the people and the group's bookings have loaded, so
+        // an empty bookable list never puts everyone among the kept bookings. (Here, not on the screen's long modifier
+        // chain, which is at the type checker's limit.)
+        .onChange(of: groupPrefillLoadKey) { _, _ in applyEditingGroupPrefillIfReady() }
+    }
+
+    /// RULEBOOK 1.102.0 §11: the edited group's bookings whose person is not bookable (sign-up pending, inactive, deleted), shown read-only.
+    @ViewBuilder
+    private var keptPendingGroupSection: some View {
+        if !keptPendingGroupBookings.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(keptPendingGroupBookings, id: \.id) { booking in
+                    HStack(alignment: .top, spacing: 12) {
+                        PPIconTile(symbol: "person.crop.circle.badge.clock", family: .people, size: 36)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(keptPendingName(for: booking))
+                                .font(.subheadline.weight(.semibold))
+                            Text("\(bookingDayText(booking.date)) · \(ScheduleEditPrefill.keptBookingNote(booking, users: userStore.organizationUsers, operatives: operativeStore.allOperatives))")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("scheduleOperative.keptPendingBooking")
+                }
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(PPColor.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        }
+    }
+
+    private func keptPendingName(for booking: Booking) -> String {
+        if let user = BookablePeople.accountForRow(userStore.organizationUsers, ids: [booking.storedOperativeId]) {
+            let name = user.fullName.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !name.isEmpty { return name }
+            if !user.email.isEmpty { return user.email }
+        }
+        if let operative = operativeStore.allOperatives.first(where: { $0.id == booking.operativeId }), !operative.name.isEmpty {
+            return operative.name
+        }
+        return "A person who cannot be booked"
     }
 
     private func scheduleBookingPersonRow(_ person: ScheduleBookablePerson) -> some View {
@@ -1859,7 +1928,12 @@ struct ScheduleOperativeView: View {
             /// 1.33.1 review item 4: each booking's own outcome (saved, queued as Pending sync, refused). A booking is
             /// counted, and its notice sent, only once its outcome says it was kept.
             var saveResults: [BookingSaveResult] = []
-            let groupId: String? = operatives.count > 1 ? UUID().uuidString : nil
+            // RULEBOOK 1.102.0 §11: kept (pending) bookings of an edited group stay in that group.
+            let groupId: String? = ScheduleEditPrefill.savedGroupId(
+                editingGroupId: editingGroupId,
+                keptCount: keptPendingGroupBookings.count,
+                bookedPeopleCount: operatives.count
+            )
             // 1.33.1: the organisation open when Save was pressed. Every write and notice of this save goes there, and
             // nothing more is written if another organisation is opened meanwhile.
             let savingOrganizationId = firebaseBackend.resolvedOrganizationIdForOfflineWrites()

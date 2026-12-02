@@ -3815,7 +3815,10 @@ class FirebaseBackend: ObservableObject {
     }
 
     /// `documentId` is the stored operative document id (`Operative.documentId`, stored case), never the in-memory UUID.
-    func deleteOperative(documentId: String, organizationId: String) async throws {
+    /// Returns true when the row needed a former-person record that the security rules refused (RULEBOOK 1.59.0 §11):
+    /// the caller tells the deleter `formerPersonRecordSkippedMessage`.
+    @discardableResult
+    func deleteOperative(documentId: String, organizationId: String) async throws -> Bool {
         print("🔥🔥🔥 DEBUG: deleteOperative called for operative: \(documentId), organization: \(organizationId)")
         
         // RULEBOOK 1.7.0 §2 (`bookingsToRemoveOnOperativeDelete`): only this person's bookings from today on are
@@ -3845,9 +3848,11 @@ class FirebaseBackend: ObservableObject {
             }
         }
         
-        // Delete the operative
-        try await db.collection("organizations").document(organizationId).collection("operatives").document(documentId).delete()
+        // RULEBOOK 1.59.0 §11 (web `operativeStore.deleteOperative`): a row with past bookings, leave or pay history keeps
+        // a former-person record, written in the batch that deletes the row, so old bookings read "Former: <name>".
+        let skipped = try await deleteRosterRowKeepingFormerPerson(collection: "operatives", documentId: documentId, organizationId: organizationId)
         print("🔥🔥🔥 DEBUG: Operative deleted from Firebase")
+        return skipped
     }
     
     func loadOperatives(organizationId: String) async throws -> [Operative] {
@@ -4246,12 +4251,17 @@ class FirebaseBackend: ObservableObject {
         }
     }
     
-    func deleteManager(_ manager: Manager, organizationId: String) async throws {
+    /// RULEBOOK 1.59.0 §11: a managers row with manager site bookings, leave or pay history keeps a former-person record
+    /// (admins only; the rules refuse anyone else's, and the row is then deleted on its own). Returns true when the record
+    /// was needed but could not be kept.
+    @discardableResult
+    func deleteManager(_ manager: Manager, organizationId: String) async throws -> Bool {
         print("🔥🔥🔥 DEBUG: deleteManager called for manager: \(manager.fullName), organization: \(organizationId)")
         let documentId = manager.firestoreDocumentId.trimmingCharacters(in: .whitespacesAndNewlines)
         let storageId = documentId.isEmpty ? manager.id.uuidString : documentId
-        try await db.collection("organizations").document(organizationId).collection("managers").document(storageId).delete()
+        let skipped = try await deleteRosterRowKeepingFormerPerson(collection: "managers", documentId: storageId, organizationId: organizationId)
         print("🔥🔥🔥 DEBUG: Manager deleted successfully from Firebase")
+        return skipped
     }
     
     /// Template document fields. Always writes name, hasEndDate, createdAt, and updatedAt.

@@ -2481,13 +2481,8 @@ struct BookLabourFlowView: View {
     private func user(forUnbookedRowUserId userId: String?, personKey: String) -> AppUser? {
         let users = userStore.organizationUsers
         let ids = [userId, personKey].compactMap { $0 }.filter { !$0.isEmpty }
-        var found: AppUser?
-        for id in ids {
-            if let user = users.first(where: { $0.id == id || $0.sameEmailUserIds.contains(id) }) {
-                found = user
-                break
-            }
-        }
+        // Web `bookLabourUserForRow`: the id, a same-email id or a former id (`formerUserIds`), without case.
+        let found = BookablePeople.accountForRow(users, ids: ids)
         guard let account = BookablePeople.preferBookableAccount(users, found),
               BookablePeople.isBookable(account) else { return nil }
         return account
