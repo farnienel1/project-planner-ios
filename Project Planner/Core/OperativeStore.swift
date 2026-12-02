@@ -586,6 +586,53 @@ class OperativeStore: ObservableObject {
     }
 
     // MARK: - Operative Operations
+
+    /// RULEBOOK 1.101.0 §11 `operativeRowDuplicateOf` / `OPERATIVE_ROW_DUPLICATE_MESSAGE`: why this create (or email
+    /// change) would give a person a second Operatives row, naming the existing record; nil to save. Fails open: with no
+    /// organisation, or when the script does not answer, it logs and the save goes ahead.
+    func duplicateRowRefusal(for operative: Operative, previous: Operative?) -> String? {
+        let email = operative.email.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !email.isEmpty else { return nil }
+        if let previous,
+           previous.email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == email.lowercased() {
+            return nil
+        }
+        let draftKey = operative.documentId.lowercased()
+        // The rows as stored: never the draft itself (an edit is checked against its stored copy, `previous`).
+        var rows = operatives.filter { $0.documentId.lowercased() != draftKey }
+        if let previous { rows.append(previous) }
+        guard let context = BookingPersonIdContext.context(
+            organizationId: firebaseBackend?.currentOrganization?.firestoreDocumentId,
+            operativeRows: rows.map(\.catalogueOperativeRow),
+            users: RulebookRosterSnapshot.users
+        ) else {
+            NSLog("OPERATIVE_ROW_DUPLICATE_CHECK_SKIPPED reason=no-organization")
+            return nil
+        }
+        switch CanonicalBusinessEngine.operativeRowDuplicateOf(
+            context: context,
+            draftId: operative.documentId,
+            email: email,
+            storedEmail: previous?.email
+        ) {
+        case .none:
+            return nil
+        case .unavailable:
+            NSLog("OPERATIVE_ROW_DUPLICATE_CHECK_SKIPPED reason=rulebook-unavailable")
+            return nil
+        case .duplicate(let duplicate):
+            guard let message = CanonicalBusinessEngine.operativeRowDuplicateMessage else {
+                NSLog("OPERATIVE_ROW_DUPLICATE_CHECK_SKIPPED reason=message-unavailable")
+                return nil
+            }
+            let key = duplicate.existingRowId.lowercased()
+            guard let existing = rows.first(where: { $0.documentId.lowercased() == key }) else { return message }
+            let name = existing.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            let existingEmail = existing.email.trimmingCharacters(in: .whitespacesAndNewlines)
+            let label = [name, existingEmail.isEmpty ? "" : "(\(existingEmail))"].filter { !$0.isEmpty }.joined(separator: " ")
+            return label.isEmpty ? message : "\(message) Existing record: \(label)."
+        }
+    }
     
     /// Why `addOperative` added nothing, shown to the person (`errorMessage` carries the same text).
     static func addOperativeFailedMessage(_ error: Error) -> String {
@@ -613,6 +660,12 @@ class OperativeStore: ObservableObject {
             let message = OfflinePolicy.onlineOnlyMessage
             errorMessage = message.isEmpty ? "Connect to the internet to change this" : message
             print("🔥🔥🔥 DEBUG: addOperative refused offline — nothing added")
+            return false
+        }
+
+        // RULEBOOK 1.101.0 §11 (owner decision 2 Dec): nobody gets a second Operatives row (`operativeRowDuplicateOf`).
+        if let refusal = duplicateRowRefusal(for: operative, previous: nil) {
+            errorMessage = refusal
             return false
         }
 
@@ -680,6 +733,12 @@ class OperativeStore: ObservableObject {
     func updateOperative(_ operative: Operative) async {
         if let index = operatives.firstIndex(where: { $0.id == operative.id }) {
             let previous = operatives[index]
+            // RULEBOOK 1.101.0 §11: an edit that moves the row's email onto someone who already has a row is refused;
+            // an edit that keeps its email (reactivate, rename, pay) never is.
+            if let refusal = duplicateRowRefusal(for: operative, previous: previous) {
+                errorMessage = refusal
+                return
+            }
             operatives[index] = operative
             // Save ONLY this operative, and only the fields that changed from the copy it was edited from (RULEBOOK §1).
             _ = await saveSingleOperativeWithRetry(operative, previous: previous, mode: .update, description: "updating operative \(operative.name)")

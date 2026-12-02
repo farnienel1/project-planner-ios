@@ -442,6 +442,15 @@ class BookingStore: ObservableObject {
     
     // MARK: - Booking Operations
     
+    /// RULEBOOK 1.101.0 §11 (owner decision 2 Dec): the context `bookingPersonIdForWrite` / `bookingPersonIdForEdit`
+    /// read — the organisation the save writes to, the Operatives list and the roster this phone holds. Nil without an
+    /// organisation (the booking then keeps the id the screen chose).
+    private func personFilingContext(_ capturedOrganizationId: String? = nil) -> [String: Any]? {
+        BookingPersonIdContext.live(
+            organizationId: capturedOrganizationId ?? firebaseBackend?.resolvedOrganizationIdForOfflineWrites()
+        )
+    }
+
     /// RULEBOOK 1.10.0 §2, §16: `canWriteBooking` / `canDeleteBooking` — admins every booking, managers only on jobs
     /// they manage, operatives never. Refused before anything is written or queued (the security rules refuse it too).
     private func writeRefusal(_ rows: [Booking], isDelete: Bool = false) -> String? {
@@ -460,6 +469,8 @@ class BookingStore: ObservableObject {
         // RULEBOOK §1: stored at organisation-zone midnight of its day (`BookingDay`), whatever picker made it.
         var booking = booking
         booking.date = BookingDay.organizationMidnight(for: booking.date)
+        // RULEBOOK 1.101.0 §11: filed under the person's login account when the chosen id is their Operatives row.
+        booking = BookingPersonFiling.forCreate(booking, context: personFilingContext())
         if let refusal = writeRefusal([booking]) ?? BookingPersonResolution.refusal([booking]) {
             errorMessage = refusal
             return .refused(refusal)
@@ -492,6 +503,8 @@ class BookingStore: ObservableObject {
     func addBookingReplacing(_ booking: Booking, replacing targets: [BookingReplaceTarget]) async -> String? {
         var booking = booking
         booking.date = BookingDay.organizationMidnight(for: booking.date)
+        // RULEBOOK 1.101.0 §11: resolved here, so a queued Replace already carries the account id.
+        booking = BookingPersonFiling.forCreate(booking, context: personFilingContext())
         if let refusal = writeRefusal([booking]) ?? BookingPersonResolution.refusal([booking]) {
             errorMessage = refusal
             return refusal
@@ -564,10 +577,12 @@ class BookingStore: ObservableObject {
             return Dictionary(newBookings.map { ($0.id, BookingSaveResult.refused(refusal)) }, uniquingKeysWith: { first, _ in first })
         }
         // RULEBOOK §1: organisation-zone midnight of each booking's day (`BookingDay`).
+        // RULEBOOK 1.101.0 §11: each filed under the person's login account (`bookingPersonIdForWrite`), once, here.
+        let filingContext = personFilingContext(capturedOrganizationId)
         let newBookings = newBookings.map { booking -> Booking in
             var booking = booking
             booking.date = BookingDay.organizationMidnight(for: booking.date)
-            return booking
+            return BookingPersonFiling.forCreate(booking, context: filingContext)
         }
         if let refusal = writeRefusal(newBookings) ?? BookingPersonResolution.refusal(newBookings) {
             errorMessage = refusal
@@ -602,6 +617,15 @@ class BookingStore: ObservableObject {
         var booking = booking
         booking.date = BookingDay.organizationMidnight(for: booking.date)
         if let index = bookings.firstIndex(where: { $0.id == booking.id }) {
+            // RULEBOOK 1.101.0 §11 `bookingPersonIdForEdit`: an edit that carries a person keeps the stored id unless
+            // the person changed — an existing booking's person id is never rewritten to the same person's other id.
+            if BookingWritePatch.changedLabourFields(from: bookings[index], to: booking).contains("operativeId") {
+                booking = BookingPersonFiling.forEdit(
+                    booking,
+                    previous: bookings[index],
+                    context: personFilingContext(capturedOrganizationId)
+                )
+            }
             // Both the job it was on and the job it moves to must be the viewer's.
             let changed = BookingWritePatch.changedLabourFields(from: bookings[index], to: booking)
             // An edit that moves the booking to a person this phone cannot name is refused (`BookingPersonResolution`).

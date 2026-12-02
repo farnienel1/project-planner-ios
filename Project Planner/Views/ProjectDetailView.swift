@@ -1740,7 +1740,8 @@ struct ProjectDetailView: View {
     ) -> (labour: [Booking], manager: [ManagerSiteBooking]) {
         let dayKey = OrganizationRulebookContext.dayKey(request.day)
         let keys: Set<String> = [dayKey, OrganizationRulebookContext.dayKey(request.day.addingTimeInterval(-12 * 3600))]
-        let operativeIds = Set(request.person.operativeIds)
+        // RULEBOOK 1.101.0 §11: labour bookings under the row ids or the person's login account.
+        let operativeIds = ScheduleWeekGrid.labourBookingIdSet(operativeIds: request.person.operativeIds, userIds: request.person.userIds)
         let userIds = Set(request.person.userIds.map { $0.lowercased() })
         let labour = bookingStore.bookings.filter {
             operativeIds.contains($0.operativeId) && keys.contains(OrganizationRulebookContext.dayKey($0.date))
