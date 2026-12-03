@@ -180,8 +180,7 @@ nonisolated struct RulebookSignedTimesheetChange: Equatable, Hashable, Sendable 
             "snapshotGapBookingIds": snapshotGapBookingIds,
             "payChangedBookingIds": payChangedBookingIds,
             "payChangeMarked": payChangeMarked,
-            // Wording only (1.102.0); no report rule reads it today, carried so the argument holds every pay signal.
-            "payChangeMarkerChangedBack": payChangeMarkerChangedBack,
+            // `payChangeMarkerChangedBack` is not passed: web `reportChangeFields` does not carry it (exact parity).
         ]
     }
 

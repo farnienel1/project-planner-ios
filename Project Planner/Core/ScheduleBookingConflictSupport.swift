@@ -45,6 +45,59 @@ enum ScheduleEditPrefill {
         }
         return booking.operativeId
     }
+
+    /// RULEBOOK 1.102.0 §11 (owner decision 2 Dec, (a): pending people cannot be booked; existing bookings stay shown).
+    /// Splits an edited group's bookings into those the bookable list can edit and those it cannot — a person whose
+    /// sign-up is pending (`personSignUpPending`) is not on the list (`ScheduleBookablePersonBuilder`). Those bookings are
+    /// shown and kept exactly as they are: never dropped, never re-booked, and the person is not made addable.
+    static func splitGroup(
+        _ bookings: [Booking],
+        people: [ScheduleBookablePerson],
+        sameAs: ((UUID) -> Set<UUID>)? = nil
+    ) -> (editable: [Booking], kept: [Booking]) {
+        var editable: [Booking] = []
+        var kept: [Booking] = []
+        for booking in bookings {
+            let personId = personId(for: booking, in: people, sameAs: sameAs)
+            if people.contains(where: { $0.operativeId == personId }) {
+                editable.append(booking)
+            } else {
+                kept.append(booking)
+            }
+        }
+        return (editable, kept)
+    }
+
+    /// The group edit prefill runs only once the people have loaded (users and the Operatives list not loading, the
+    /// roster not empty — the editor is on it), so an empty bookable list never puts every booking among the kept ones.
+    static func groupPrefillReady(usersLoading: Bool, operativesLoading: Bool, rosterCount: Int) -> Bool {
+        !usersLoading && !operativesLoading && rosterCount > 0
+    }
+
+    static let keptPendingNote = "Sign-up pending — this booking is kept as it is."
+    static let keptNotBookableNote = "Not bookable — this booking is kept as it is."
+
+    /// Why a kept booking's person is left out: "Sign-up pending" only when their account (or the Operatives row on a
+    /// pending invite's email) has not finished sign-up (`personSignUpPending`); anyone else left out (inactive,
+    /// deactivated, deleted) reads a neutral "Not bookable".
+    @MainActor
+    static func keptBookingNote(_ booking: Booking, users: [AppUser], operatives: [Operative]) -> String {
+        if let account = BookablePeople.accountForRow(users, ids: [booking.storedOperativeId]) {
+            return BookablePeople.signUpPending(account) ? keptPendingNote : keptNotBookableNote
+        }
+        if let row = operatives.first(where: { $0.id == booking.operativeId }),
+           BookablePeople.pendingOnlyEmails(users).contains(BookablePeople.emailKey(row.email)) {
+            return keptPendingNote
+        }
+        return keptNotBookableNote
+    }
+
+    /// The group id an edit saves: a fresh one for several people, none for one — but when bookings of the group are
+    /// kept as they are (`splitGroup`), the edited group's own id, so the kept bookings stay in the group with the rest.
+    static func savedGroupId(editingGroupId: String?, keptCount: Int, bookedPeopleCount: Int, newId: () -> String = { UUID().uuidString }) -> String? {
+        if keptCount > 0, let editingGroupId, !editingGroupId.isEmpty { return editingGroupId }
+        return bookedPeopleCount > 1 ? newId() : nil
+    }
 }
 
 enum ScheduleBookablePersonBuilder {

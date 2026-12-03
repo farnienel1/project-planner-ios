@@ -152,6 +152,15 @@ struct ManageUsersView: View {
                 .environmentObject(notificationService)
                 .environmentObject(smartCache)
             }
+            // RULEBOOK 1.59.0 §11: the delete went ahead but the person's past bookings could not keep their name.
+            .alert(
+                "Deleted",
+                isPresented: Binding(get: { userStore.deleteNotice != nil }, set: { if !$0 { userStore.deleteNotice = nil } })
+            ) {
+                Button("OK") { userStore.deleteNotice = nil }
+            } message: {
+                Text(userStore.deleteNotice ?? "")
+            }
             .alert(
                 "Could not delete",
                 isPresented: Binding(get: { deleteErrorMessage != nil }, set: { if !$0 { deleteErrorMessage = nil } })

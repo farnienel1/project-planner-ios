@@ -122,6 +122,10 @@ class UserStore: ObservableObject {
     @Published var errorMessage: String?
     /// RULEBOOK 1.13.0 §14 `selfEmailChangeSentMessage`: shown after a person asked to change their own sign-in email.
     @Published var selfEmailChangeNotice: String?
+    /// RULEBOOK 1.59.0 §11 `FORMER_PERSON_RECORD_SKIPPED_MESSAGE`: the person was deleted but their past bookings could
+    /// not keep their name (the former-person record was refused, or an Operatives manager deleted an invite
+    /// placeholder or a list row — only admins write those records). Shown to the deleter once.
+    @Published var deleteNotice: String?
     
     private(set) var firebaseBackend: FirebaseBackend?
     /// Company activity notices written after Manage Users changes (RULEBOOK 1.31.0 `job_manager_removed`,
@@ -2334,9 +2338,15 @@ class UserStore: ObservableObject {
         invitations: [[String: Any]],
         actorManagesOperatives: Bool,
         members: [String: String]?,
+        formerPerson: [String: Any]? = nil,
+        formerRows: [String: Any] = [:],
         now: Date = Date()
     ) -> [String: Any] {
         [
+            // RULEBOOK 1.59.0 §11: the person's own former-person record (written with the users document's delete)
+            // and one per deleted Operatives / Managers row (`{collection}/{id}` → record), each optional.
+            "formerPerson": formerPerson ?? NSNull(),
+            "formerRows": formerRows,
             "orgId": organizationId,
             "user": userDeletePerson(user),
             "actorUserId": actorUserId,
@@ -2352,6 +2362,29 @@ class UserStore: ObservableObject {
             "nowIso": CanonicalBusinessEngine.isoString(from: now),
             "tz": OrganizationRulebookContext.timeZoneIdentifier,
         ]
+    }
+
+    /// The ids a delete reads the person's rows and bookings under, as web `deleteUser` (`[userId, ...formerUserIds]`
+    /// of the stored users document): never same-email sibling documents, which are other people's documents.
+    static func deleteReadPersonIds(userId: String, stored: [String: Any]) -> [String] {
+        var out = [userId]
+        for value in (stored["formerUserIds"] as? [Any]) ?? [] {
+            guard let id = value as? String, !id.isEmpty, !out.contains(id) else { continue }
+            out.append(id)
+        }
+        return out
+    }
+
+    /// RULEBOOK 1.59.0 / 1.82.0 / 1.88.0: after the security rules refuse a `userDeleteWrites` batch, the same batch
+    /// without its `optional` writes (the former-person record, the `memberNames` entry, the `memberLineManagers` record)
+    /// — the delete still goes ahead. `formerRecordDropped` when an optional `set` (a former-person record) was left out,
+    /// so the deleter is told. Nil when the batch has no optional write (the refusal stands).
+    static func userDeleteRetryWithoutOptional(_ writes: [[String: Any]]) -> (rest: [[String: Any]], formerRecordDropped: Bool)? {
+        let isOptional: ([String: Any]) -> Bool = { ($0["optional"] as? Bool) == true }
+        guard writes.contains(where: isOptional) else { return nil }
+        let rest = writes.filter { !isOptional($0) }
+        let dropped = writes.contains { isOptional($0) && ($0["op"] as? String) == "set" }
+        return (rest, dropped)
     }
 
     /// `UserDeletePerson { id, email, role, formerUserIds, sameEmailUserIds }`.
@@ -2755,36 +2788,63 @@ class UserStore: ObservableObject {
                 // rewrites them.
                 do {
                     let db = Firestore.firestore()
-                    let ids = RulebookPeople.ownerIds(for: user, users: organizationUsers)
+                    let orgRef = db.collection("organizations").document(organizationId)
                     let emailNormalized = user.email.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
                     let emailRaw = user.email.trimmingCharacters(in: .whitespacesAndNewlines)
-                    // Labour and manager site bookings under any of the person's ids, read from the server as web
-                    // `deleteUser` does: their ids and their Operatives-list rows on the same email, in stored, upper
-                    // and lower case. The in-memory store may not hold them (an operatives manager under enforced reads
-                    // loads only their jobs' bookings), which would leave future bookings orphaned.
-                    let catalogueIds = (operativeStore?.operatives ?? [])
-                        .filter { !emailNormalized.isEmpty && $0.email.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) == emailNormalized }
-                        .map(\.documentId)
-                    var lookup: [String] = []
-                    for id in ids + catalogueIds {
-                        for variant in [id, id.uppercased(), id.lowercased()] where !variant.isEmpty && !lookup.contains(variant) {
-                            lookup.append(variant)
+                    // RULEBOOK 1.59.0 §11 (web `userStore.deleteUser`): the stored users document is the source of the
+                    // person's former-person record (only what it carries — review of #370 M1). A failed read stops the
+                    // delete (web `getDoc` throws); a record is never built from nothing.
+                    let storedUser = try await db.collection("users").document(userId).getDocument(source: .server).data() ?? [:]
+                    // Web `deleteUser`: the person's ids for the row and booking reads are their own id and the stored
+                    // `formerUserIds` (not same-email sibling documents). `userDeleteWrites` still gets the full person.
+                    let ids = Self.deleteReadPersonIds(userId: userId, stored: storedUser)
+                    // Web `deleteUser` (Data health 2 Dec, review of #490): the person's Operatives / Managers rows,
+                    // read from the server by every spelling of their email, by their own ids and by account link,
+                    // then kept when they are theirs (`PersonRosterRows.belongs`). Server rows only; a failed row read
+                    // stops the delete rather than guessing which rows are theirs.
+                    let emailValues = PersonRosterRows.emailQueryValues([emailRaw, (storedUser["email"] as? String) ?? ""])
+                    let linkIds = Array(PersonRosterRows.idSpellings(ids).prefix(30))
+                    func rowsFor(_ collectionName: String) async throws -> [(id: String, data: [String: Any])] {
+                        let base = orgRef.collection(collectionName)
+                        var found: [(id: String, data: [String: Any])] = []
+                        func add(_ id: String, _ data: [String: Any]) {
+                            guard !id.isEmpty, !found.contains(where: { $0.id == id }),
+                                  PersonRosterRows.belongs(id: id, data: data, personIds: ids, email: emailNormalized) else { return }
+                            found.append((id, data))
                         }
+                        var queries: [Query] = []
+                        if !emailValues.isEmpty { queries.append(base.whereField("email", in: Array(emailValues.prefix(30)))) }
+                        if !linkIds.isEmpty {
+                            for field in ["linkedUserId", "userId", "uid"] { queries.append(base.whereField(field, in: linkIds)) }
+                        }
+                        for query in queries {
+                            let snap = try await query.getDocuments(source: .server)
+                            for doc in snap.documents { add(doc.documentID, doc.data()) }
+                        }
+                        for id in ids where !id.isEmpty && !id.contains("/") {
+                            let own = try await base.document(id).getDocument(source: .server)
+                            if own.exists { add(id, own.data() ?? [:]) }
+                        }
+                        return found
                     }
+                    let operativeRowsFound = try await rowsFor("operatives")
+                    let managerRowsFound = try await rowsFor("managers")
+                    // Labour and manager site bookings under any of the person's ids and their Operatives and Managers
+                    // rows (review of #490: a manager site booking may be filed under a managers row id), in stored,
+                    // upper and lower case, read from the server as web `deleteUser` does. The in-memory store may not
+                    // hold them (an operatives manager under enforced reads loads only their jobs' bookings), which would
+                    // leave future bookings orphaned.
+                    let lookup = PersonRosterRows.idSpellings(ids + operativeRowsFound.map(\.id) + managerRowsFound.map(\.id))
                     var labourRows: [[String: Any]] = []
+                    var managerRows: [[String: Any]] = []
                     for chunk in stride(from: 0, to: lookup.count, by: 30).map({ Array(lookup[$0..<min($0 + 30, lookup.count)]) }) where !chunk.isEmpty {
-                        let snap = try await db.collection("organizations").document(organizationId)
-                            .collection("bookings").whereField("operativeId", in: chunk).getDocuments(source: .server)
-                        for doc in snap.documents {
+                        let labour = try await orgRef.collection("bookings").whereField("operativeId", in: chunk).getDocuments(source: .server)
+                        for doc in labour.documents {
                             let date = (doc.data()["date"] as? Timestamp)?.dateValue() ?? .distantPast
                             labourRows.append(["id": doc.documentID, "operativeId": doc.data()["operativeId"] as? String ?? "", "dateMs": date.timeIntervalSince1970 * 1000])
                         }
-                    }
-                    var managerRows: [[String: Any]] = []
-                    for chunk in stride(from: 0, to: ids.count, by: 30).map({ Array(ids[$0..<min($0 + 30, ids.count)]) }) where !chunk.isEmpty {
-                        let snap = try await db.collection("organizations").document(organizationId)
-                            .collection("managerSiteBookings").whereField("userId", in: chunk).getDocuments(source: .server)
-                        for doc in snap.documents {
+                        let site = try await orgRef.collection("managerSiteBookings").whereField("userId", in: chunk).getDocuments(source: .server)
+                        for doc in site.documents {
                             let date = (doc.data()["date"] as? Timestamp)?.dateValue() ?? .distantPast
                             managerRows.append(["id": doc.documentID, "userId": doc.data()["userId"] as? String ?? "", "dateMs": date.timeIntervalSince1970 * 1000])
                         }
@@ -2811,6 +2871,48 @@ class UserStore: ObservableObject {
                     let membersMap = firebaseBackend.organizationMembersSnapshot.flatMap {
                         organizationIdsMatch($0.organizationId, organizationId) ? $0.members : nil
                     }
+                    // RULEBOOK 1.59.0 §11 (`formerPersonRecordNeeded`, `formerPersonRecordFields`): keep a former-person
+                    // record when the person has bookings, leave, pay history or timesheets, so their old bookings read
+                    // "Former: Jane Smith". Review of #370 (S1): only an admin writes the record of an invite placeholder
+                    // (not signed up) or of an Operatives / Managers row; an Operatives manager's delete leaves those out
+                    // and they are told.
+                    let actorManagesOperatives = actorManagesOperativesOnly
+                    let adminDelete = !actorManagesOperatives
+                    let placeholder = (storedUser["passwordSet"] as? Bool) != true
+                    let allPersonIds = PersonRosterRows.idSpellings(ids + operativeRowsFound.map(\.id) + managerRowsFound.map(\.id))
+                    let keepFormer = await firebaseBackend.formerPersonNeeded(
+                        organizationId: organizationId,
+                        ids: allPersonIds,
+                        bookings: labourRows.count,
+                        managerSiteBookings: managerRows.count,
+                        emails: [(storedUser["email"] as? String) ?? ""] + operativeRowsFound.map { ($0.data["email"] as? String) ?? "" }
+                    )
+                    var formerRecordSkipped = keepFormer && !adminDelete && (placeholder || !(operativeRowsFound.isEmpty && managerRowsFound.isEmpty))
+                    let personRecordDue = keepFormer && (adminDelete || !placeholder)
+                    let formerPerson: [String: Any]? = personRecordDue
+                        ? CanonicalBusinessEngine.formerPersonRecordFields(
+                            person: CanonicalBusinessEngine.formerPersonUserSource(id: userId, data: storedUser),
+                            deletedBy: actorUid
+                        )
+                        : nil
+                    // A record that was due but could not be built (an unusable id, no deleter, the script not
+                    // answering) is not kept either — the deleter is told.
+                    if personRecordDue && formerPerson == nil { formerRecordSkipped = true }
+                    var formerRows: [String: Any] = [:]
+                    if keepFormer && adminDelete {
+                        for (collectionName, rows) in [("operatives", operativeRowsFound), ("managers", managerRowsFound)] {
+                            for row in rows {
+                                if let record = CanonicalBusinessEngine.formerPersonRecordFields(
+                                    person: CanonicalBusinessEngine.formerPersonRowSource(id: row.id, data: row.data),
+                                    deletedBy: actorUid
+                                ) {
+                                    formerRows["\(collectionName)/\(row.id)"] = record
+                                } else {
+                                    formerRecordSkipped = true
+                                }
+                            }
+                        }
+                    }
                     let input = Self.userDeleteInput(
                         organizationId: organizationId,
                         user: user,
@@ -2818,11 +2920,15 @@ class UserStore: ObservableObject {
                         roster: RulebookPeople.roster(organizationUsers),
                         bookings: labourRows,
                         managerSiteBookings: managerRows,
-                        operativeRows: (operativeStore?.operatives ?? []).map { ["id": $0.documentId, "email": $0.email] as [String: Any] },
-                        managerRows: (operativeStore?.managers ?? []).map { ["id": $0.firestoreDocumentId, "email": $0.email] as [String: Any] },
+                        operativeRows: operativeRowsFound.map { ["id": $0.id, "email": ($0.data["email"] as? String) ?? "", "userId": PersonRosterRows.link($0.data)] as [String: Any] },
+                        // Review of #490 (finding 3): only admins delete managers rows (firestore.rules), so an operatives
+                        // manager's plan leaves them out — otherwise the whole row step is refused after users/{id} is gone.
+                        managerRows: actorManagesOperatives ? [] : managerRowsFound.map { ["id": $0.id, "email": ($0.data["email"] as? String) ?? "", "userId": PersonRosterRows.link($0.data)] as [String: Any] },
                         invitations: invitationRows,
-                        actorManagesOperatives: actorManagesOperativesOnly,
-                        members: membersMap
+                        actorManagesOperatives: actorManagesOperatives,
+                        members: membersMap,
+                        formerPerson: formerPerson,
+                        formerRows: formerRows
                     )
                     guard let steps = CanonicalBusinessEngine.callJSON("userDeleteWrites", arguments: [input]) as? [[String: Any]],
                           !steps.isEmpty else {
@@ -2862,11 +2968,12 @@ class UserStore: ObservableObject {
                             do {
                                 try await makeBatch(writes).commit()
                             } catch {
-                                let ns = error as NSError
-                                let rest = writes.filter { ($0["optional"] as? Bool) != true }
-                                guard rest.count < writes.count, ns.domain == "FIRFirestoreErrorDomain", ns.code == 7 else { throw error }
+                                guard FirebaseBackend.isPermissionDenied(error),
+                                      let retry = Self.userDeleteRetryWithoutOptional(writes) else { throw error }
                                 print("🔥🔥🔥 DEBUG: ⚠️ optional delete write skipped: \(error.localizedDescription)")
-                                if !rest.isEmpty { try await makeBatch(rest).commit() }
+                                // RULEBOOK 1.59.0: a skipped `set` is the former-person record — tell the deleter.
+                                if retry.formerRecordDropped { formerRecordSkipped = true }
+                                if !retry.rest.isEmpty { try await makeBatch(retry.rest).commit() }
                             }
                             print("🔥🔥🔥 DEBUG: ✅ userDeleteWrites step \(index) (\(step["step"] as? String ?? "?")) done")
                         } catch {
@@ -2876,6 +2983,9 @@ class UserStore: ObservableObject {
                             print("🔥🔥🔥 DEBUG: ⚠️ userDeleteWrites step \(step["step"] as? String ?? "?") refused: \(error.localizedDescription)")
                             break
                         }
+                    }
+                    if formerRecordSkipped {
+                        deleteNotice = CanonicalBusinessEngine.formerPersonRecordSkippedMessage
                     }
                 } catch {
                     print("🔥🔥🔥 DEBUG: ❌ Failed to delete user \(userName) from Firebase: \(error.localizedDescription)")

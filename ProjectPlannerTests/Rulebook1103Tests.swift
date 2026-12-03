@@ -50,7 +50,13 @@ final class Rulebook1103Tests: XCTestCase {
         XCTAssertEqual(argument["snapshotGapBookingIds"] as? [String], [])
         XCTAssertEqual(argument["payChangedBookingIds"] as? [String], ["b02"])
         XCTAssertEqual(argument["payChangeMarked"] as? Bool, true)
-        XCTAssertEqual(argument["payChangeMarkerChangedBack"] as? Bool, false)
+        // Exact parity with web `reportChangeFields`, which does not carry it.
+        XCTAssertNil(argument["payChangeMarkerChangedBack"])
+        XCTAssertEqual(Set(argument.keys), [
+            "reopened", "changed", "exported", "waitingFor", "snapshotGapOnly", "lateExtrasWaiting", "bookingsChanged",
+            "changedBookingIds", "addedBookingIds", "removedBookingIds", "snapshotGapBookingIds", "payChangedBookingIds",
+            "payChangeMarked",
+        ])
         XCTAssertEqual(argument["waitingFor"] as? String, "lineManager")
         XCTAssertEqual(argument["bookingsChanged"] as? Bool, true)
         XCTAssertTrue(JSONSerialization.isValidJSONObject(argument))

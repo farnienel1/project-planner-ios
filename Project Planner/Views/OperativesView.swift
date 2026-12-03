@@ -502,6 +502,15 @@ struct OperativesView: View {
                 }
                 .listStyle(PlainListStyle())
                 .scrollContentBackground(.hidden)
+                // RULEBOOK 1.59.0 §11: the delete went ahead but the former-person record could not be kept.
+                .alert("Deleted", isPresented: Binding(
+                    get: { operativeStore.deleteNotice != nil },
+                    set: { if !$0 { operativeStore.deleteNotice = nil } }
+                )) {
+                    Button("OK") { operativeStore.deleteNotice = nil }
+                } message: {
+                    Text(operativeStore.deleteNotice ?? "")
+                }
                 .alert("Delete Operative", isPresented: Binding(
                     get: { operativeToDelete != nil },
                     set: { if !$0 { operativeToDelete = nil } }
