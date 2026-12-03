@@ -482,150 +482,257 @@ struct BookLabourFlowView: View {
                 )
                 .padding()
             } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
-                        HStack(alignment: .center, spacing: 10) {
-                            Image(systemName: "person.fill.questionmark")
-                                .font(.system(size: 16, weight: .medium))
-                                .foregroundStyle(ProjectWorksRevampColors.requiredPillFg)
-                            Text("\(bookFlowDayLine) · \(unbookedCount) unbooked")
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(ProjectWorksRevampColors.requiredPillFg)
-                            Spacer(minLength: 0)
-                            Button {
-                                isMultiSelectMode.toggle()
-                                if !isMultiSelectMode {
-                                    selectedPersonIds.removeAll()
-                                }
-                            } label: {
-                                HStack(spacing: 4) {
-                                    Image(systemName: isMultiSelectMode ? "checkmark.circle.fill" : "checkmark.circle")
-                                        .font(.system(size: 13, weight: .semibold))
-                                    Text(isMultiSelectMode ? "Multi-select on" : "Multi-select")
-                                        .font(.system(size: 11, weight: .semibold))
-                                }
-                                .foregroundStyle(isMultiSelectMode ? Color.white : ProjectWorksRevampColors.requiredPillFg)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .background(isMultiSelectMode ? ProjectWorksRevampColors.blueFill : ProjectWorksRevampColors.chipSurface)
-                                .clipShape(Capsule())
-                            }
-                            .accessibilityIdentifier("bookLabourFlow.button")
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(isMultiSelectMode ? "Turn off multi-select" : "Multi-select")
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 10)
-                        .background(ProjectWorksRevampColors.requiredPillBg)
-                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-
-                        bookLabourSectionLabel(isMultiSelectMode ? "Select people" : "Select a person")
-
-                        VStack(spacing: 0) {
-                            ForEach(Array(candidates.enumerated()), id: \.element.id) { idx, person in
-                                Button {
-                                    if isMultiSelectMode {
-                                        if selectedPersonIds.contains(person.id) {
-                                            selectedPersonIds.remove(person.id)
-                                        } else {
-                                            selectedPersonIds.insert(person.id)
-                                        }
-                                    } else {
-                                        beginBooking(people: [person])
-                                    }
-                                } label: {
-                                    HStack(spacing: 12) {
-                                        if isMultiSelectMode {
-                                            Image(systemName: selectedPersonIds.contains(person.id) ? "checkmark.circle.fill" : "circle")
-                                                .font(.system(size: 20, weight: .medium))
-                                                .foregroundStyle(selectedPersonIds.contains(person.id) ? ProjectWorksRevampColors.blue : ProjectWorksRevampColors.placeholderInk)
-                                        }
-                                        bookLabourAvatar(initials: PlannerUIInitials.from(person.displayName), isOperative: person.user.permissions.operativeMode)
-                                        VStack(alignment: .leading, spacing: 3) {
-                                            Text(person.displayName)
-                                                .font(.system(size: 13, weight: .medium))
-                                                .foregroundStyle(ProjectWorksRevampColors.ink)
-                                            BookLabourRoleChipRow(person: person)
-                                            if let cover = person.leaveCover {
-                                                Text("\(cover.leaveLabel ?? "") annual leave · book the \(cover.workingLabel)"
-                                                     + (cover.gapStart.flatMap { s in cover.gapEnd.map { " \(s)–\($0)" } } ?? ""))
-                                                    .font(.system(size: 11, weight: .regular))
-                                                    .foregroundStyle(.orange)
-                                            }
-                                        }
-                                        Spacer(minLength: 0)
-                                        if !isMultiSelectMode {
-                                            Image(systemName: "chevron.right")
-                                                .font(.system(size: 14, weight: .medium))
-                                                .foregroundStyle(ProjectWorksRevampColors.placeholderInk)
-                                        }
-                                    }
-                                    .padding(.vertical, 12)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .contentShape(Rectangle())
-                                }
-                                .accessibilityIdentifier("bookLabourFlow.row.\(person.id)")
-                                .accessibilityAddTraits(isMultiSelectMode && selectedPersonIds.contains(person.id) ? .isSelected : [])
-                                .buttonStyle(.plain)
-                                if idx < candidates.count - 1 {
-                                    Divider().overlay(ProjectWorksRevampColors.border)
-                                }
-                            }
-                        }
-                        .padding(.horizontal, 14)
-                        .background(PPColor.card)
-                        .clipShape(RoundedRectangle(cornerRadius: PPMetrics.cardRadius, style: .continuous))
-
-                        Text(isMultiSelectMode
-                             ? "Tick everyone to book, then Continue."
-                             : "Tap anywhere on a row to choose where to book them.")
-                            .font(.system(size: 10, weight: .regular))
-                            .foregroundStyle(ProjectWorksRevampColors.muted)
-                            .padding(.horizontal, 4)
-                    }
-                    .padding(18)
+                bookLabourPage(stats: personBandStats) {
+                    personListCard
+                    Text(isMultiSelectMode
+                         ? "Tick everyone to book, then Continue."
+                         : "Tap anywhere on a row to choose where to book them.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 4)
                 }
-                .scrollIndicators(.hidden)
                 .safeAreaInset(edge: .bottom) {
                     if isMultiSelectMode {
-                        let selectedPeople = candidates.filter { selectedPersonIds.contains($0.id) }
-                        let blocks = multiPersonBlocks(for: selectedPeople)
-                        VStack(spacing: 8) {
-                        if let blocks, !blocks.isEmpty {
-                            MultiPersonBookingBlocksView(blocks: blocks) { personKey in
-                                selectedPersonIds.remove(personKey)
-                            }
-                        } else if blocks == nil {
-                            Text("Couldn't check who is already booked — try again.")
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(.red)
-                        }
-                        Button {
-                            guard let blocks, blocks.isEmpty else { return }
-                            beginBooking(people: selectedPeople)
-                        } label: {
-                            Text(selectedPersonIds.isEmpty
-                                 ? "Continue"
-                                 : "Continue · \(selectedPersonIds.count)")
-                                .font(.system(size: 15, weight: .semibold))
-                                .foregroundStyle(.white)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 14)
-                                .background(selectedPersonIds.isEmpty ? ProjectWorksRevampColors.placeholderInk : ProjectWorksRevampColors.blueFill)
-                                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        }
-                        .accessibilityIdentifier("bookLabourFlow.continue")
-                        .buttonStyle(.plain)
-                        .disabled(selectedPersonIds.isEmpty || blocks?.isEmpty != true)
-                        }
-                        .padding(.horizontal, 18)
-                        .padding(.top, 8)
-                        .padding(.bottom, 10)
-                        .background(PPColor.page)
+                        personContinueBar
                     }
                 }
             }
         }
+    }
+
+    // MARK: Step 1 look (UI only, web #489 "Book labour: restyle the page")
+    //
+    // Display only: the counts come from `candidates`, the list this screen already builds; every tap runs the same
+    // code as before (toggle a tick, `beginBooking`, the multi-select toggle), and Continue keeps its conditions.
+
+    /// "N unbooked" and, when anyone is listed for leave cover, "N half-day unbooked" (web band `StatRow`).
+    private var personBandStats: [PPStatItem] {
+        let coverCount = candidates.filter { $0.leaveCover != nil }.count
+        var items = [
+            PPStatItem(id: "unbooked", value: "\(unbookedCount)", label: "unbooked", tint: PPFamily.alert.top),
+        ]
+        if coverCount > 0 {
+            items.append(PPStatItem(id: "halfDay", value: "\(coverCount)", label: "half-day unbooked", tint: PPColor.warningAmber))
+        }
+        return items
+    }
+
+    private var candidateIds: [String] { candidates.map(\.id) }
+
+    private var personListCard: some View {
+        bookLabourCard {
+            personListHeader
+            VStack(spacing: 0) {
+                ForEach(Array(candidates.enumerated()), id: \.element.id) { idx, person in
+                    personRow(person)
+                    if idx < candidates.count - 1 {
+                        Divider().overlay(ProjectWorksRevampColors.border)
+                    }
+                }
+            }
+        }
+    }
+
+    private var personListHeader: some View {
+        HStack(alignment: .top, spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(isMultiSelectMode ? "Select people" : "Select a person")
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+                Text("\(bookFlowDayLine) · \(unbookedCount) unbooked")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 8)
+            if isMultiSelectMode {
+                selectAllButton
+            }
+            multiSelectToggleButton
+        }
+    }
+
+    /// "Select all" ticks exactly the listed people; with everyone ticked it reads "Clear" and clears the ticks.
+    private var selectAllButton: some View {
+        let allTicked = BookLabourSelection.allSelected(candidateIds: candidateIds, selected: selectedPersonIds)
+        return Button {
+            selectedPersonIds = BookLabourSelection.afterSelectAll(candidateIds: candidateIds, selected: selectedPersonIds)
+        } label: {
+            Text(allTicked ? "Clear" : "Select all")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(PPColor.brand)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(PPColor.brand.opacity(0.12), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("bookLabourFlow.selectAll")
+    }
+
+    private var multiSelectToggleButton: some View {
+        Button {
+            isMultiSelectMode.toggle()
+            if !isMultiSelectMode {
+                selectedPersonIds.removeAll()
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: isMultiSelectMode ? "checkmark.circle.fill" : "checkmark.circle")
+                    .font(.footnote.weight(.semibold))
+                Text(isMultiSelectMode ? "Multi-select on" : "Multi-select")
+                    .font(.footnote.weight(.semibold))
+            }
+            .foregroundStyle(isMultiSelectMode ? Color.white : PPColor.brand)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(isMultiSelectMode ? AnyShapeStyle(PPBookingColor.primaryGradient) : AnyShapeStyle(PPColor.brand.opacity(0.12)), in: Capsule())
+        }
+        .accessibilityIdentifier("bookLabourFlow.button")
+        .buttonStyle(.plain)
+        .accessibilityLabel(isMultiSelectMode ? "Turn off multi-select" : "Multi-select")
+    }
+
+    private func personRow(_ person: BookLabourCandidate) -> some View {
+        let isTicked = selectedPersonIds.contains(person.id)
+        return Button {
+            if isMultiSelectMode {
+                if selectedPersonIds.contains(person.id) {
+                    selectedPersonIds.remove(person.id)
+                } else {
+                    selectedPersonIds.insert(person.id)
+                }
+            } else {
+                beginBooking(people: [person])
+            }
+        } label: {
+            personRowLabel(person, isTicked: isTicked)
+        }
+        .accessibilityIdentifier("bookLabourFlow.row.\(person.id)")
+        .accessibilityAddTraits(isMultiSelectMode && isTicked ? .isSelected : [])
+        .buttonStyle(.plain)
+    }
+
+    private func personRowLabel(_ person: BookLabourCandidate, isTicked: Bool) -> some View {
+        HStack(spacing: 12) {
+            if isMultiSelectMode {
+                Image(systemName: isTicked ? "checkmark.circle.fill" : "circle")
+                    .font(.title3)
+                    .foregroundStyle(isTicked ? PPColor.brand : Color.secondary)
+            }
+            bookLabourAvatar(initials: PlannerUIInitials.from(person.displayName), isOperative: person.user.permissions.operativeMode)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(person.displayName)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                BookLabourRoleChipRow(person: person)
+                if let cover = person.leaveCover {
+                    Text("\(cover.leaveLabel ?? "") annual leave · book the \(cover.workingLabel)"
+                         + (cover.gapStart.flatMap { s in cover.gapEnd.map { " \(s)–\($0)" } } ?? ""))
+                        .font(.caption)
+                        .foregroundStyle(PPChipTone.amber.ink)
+                }
+            }
+            Spacer(minLength: 4)
+            PPChip(text: person.leaveCover != nil ? "Half-day unbooked" : "Unbooked",
+                   tone: person.leaveCover != nil ? .amber : .red)
+            if !isMultiSelectMode {
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+    }
+
+    /// Pinned to the foot of the list while multi-select is on: who is selected, any multi-person block, and Continue
+    /// (disabled exactly as before: nobody ticked, the check did not answer, or someone is already booked that day).
+    private var personContinueBar: some View {
+        let selectedPeople = candidates.filter { selectedPersonIds.contains($0.id) }
+        let blocks = multiPersonBlocks(for: selectedPeople)
+        return PPBottomActionBar(
+            title: selectedPersonIds.isEmpty ? "Continue" : "Continue · \(selectedPersonIds.count)",
+            isEnabled: !(selectedPersonIds.isEmpty || blocks?.isEmpty != true),
+            accessibilityIdentifier: "bookLabourFlow.continue",
+            action: {
+                guard let blocks, blocks.isEmpty else { return }
+                beginBooking(people: selectedPeople)
+            }
+        ) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(selectedPersonIds.isEmpty ? "No one selected" : "\(selectedPersonIds.count) selected")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if let blocks, !blocks.isEmpty {
+                    MultiPersonBookingBlocksView(blocks: blocks) { personKey in
+                        selectedPersonIds.remove(personKey)
+                    }
+                } else if blocks == nil {
+                    Text("Couldn't check who is already booked — try again.")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.red)
+                }
+            }
+        }
+    }
+
+    // MARK: Page frame (UI only)
+
+    /// Navy band (the day, and figures when given) over the light content sheet, as the other booking screens.
+    private func bookLabourPage<Content: View>(
+        stats: [PPStatItem] = [],
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                bookLabourBand(stats: stats)
+                VStack(alignment: .leading, spacing: 16) {
+                    content()
+                }
+                .padding(.top, 14)
+                .padding(.bottom, 18)
+                .ppContentSheet()
+            }
+        }
+        .scrollIndicators(.hidden)
+    }
+
+    private func bookLabourBand(stats: [PPStatItem]) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            PPNavyPageTitle(title: bookFlowDayLine)
+            if !stats.isEmpty {
+                PPStatRow(items: stats)
+            }
+        }
+        .padding(.horizontal, PPMetrics.screenGutter)
+        .padding(.top, 8)
+        .padding(.bottom, PPMetrics.headerBottomPadding)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .ppNavyHeader()
+    }
+
+    /// A white card with a hairline border; an optional small title sits inside it.
+    private func bookLabourCard<Content: View>(
+        title: String? = nil,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let title {
+                Text(title)
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+            }
+            content()
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(PPColor.card, in: RoundedRectangle(cornerRadius: PPMetrics.cardRadius, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: PPMetrics.cardRadius, style: .continuous)
+                .stroke(PPBookingColor.cardBorder, lineWidth: 0.5)
+        )
     }
 
     private func beginBooking(people: [BookLabourCandidate]) {
@@ -702,41 +809,36 @@ struct BookLabourFlowView: View {
         let people = activeParty(fallback: person)
         let otherAllowed = viewerMayBookOtherLocations(for: people)
         let otherEnabled = otherAllowed && !scheduleOptions.enabledScheduleLocationPicks().isEmpty
-        return ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                bookLabourPersonSummaryCard(people: people)
-                bookLabourSectionLabel("Book to")
-                bookLabourBookToSelector(
-                    otherEnabled: otherEnabled,
-                    selected: nil,
-                    onOther: {
-                        guard otherEnabled else { return }
-                        phase = .pickOtherLocation(person)
-                    },
-                    onProjects: {
-                        projectListSearchText = ""
-                        phase = .pickProject(person, smallWorks: false)
-                    },
-                    onSmallWorks: {
-                        projectListSearchText = ""
-                        phase = .pickProject(person, smallWorks: true)
-                    }
-                )
-                if otherAllowed && scheduleOptions.enabledScheduleLocationPicks().isEmpty {
-                    Text("Enable at least one location under App & account → General → My schedule to use Other.")
-                        .font(.system(size: 11))
-                        .foregroundStyle(ProjectWorksRevampColors.muted)
-                        .padding(.horizontal, 4)
-                } else if !otherAllowed {
-                    Text("Other is only available when every selected person can be booked to office / WFH locations.")
-                        .font(.system(size: 11))
-                        .foregroundStyle(ProjectWorksRevampColors.muted)
-                        .padding(.horizontal, 4)
+        return bookLabourPage {
+            bookLabourPersonSummaryCard(people: people)
+            bookLabourBookToSelector(
+                otherEnabled: otherEnabled,
+                selected: nil,
+                onOther: {
+                    guard otherEnabled else { return }
+                    phase = .pickOtherLocation(person)
+                },
+                onProjects: {
+                    projectListSearchText = ""
+                    phase = .pickProject(person, smallWorks: false)
+                },
+                onSmallWorks: {
+                    projectListSearchText = ""
+                    phase = .pickProject(person, smallWorks: true)
                 }
+            )
+            if otherAllowed && scheduleOptions.enabledScheduleLocationPicks().isEmpty {
+                Text("Enable at least one location under App & account → General → My schedule to use Other.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(ProjectWorksRevampColors.muted)
+                    .padding(.horizontal, 4)
+            } else if !otherAllowed {
+                Text("Other is only available when every selected person can be booked to office / WFH locations.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(ProjectWorksRevampColors.muted)
+                    .padding(.horizontal, 4)
             }
-            .padding(18)
         }
-        .scrollIndicators(.hidden)
     }
 
     // MARK: - Other locations
@@ -754,67 +856,66 @@ struct BookLabourFlowView: View {
                     description: Text("Configure My schedule under General in app settings.")
                 )
             } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
-                        bookLabourPersonSummaryCard(people: activeParty(fallback: person))
-                        bookLabourSectionLabel("Book to")
-                        bookLabourBookToSelector(
-                            otherEnabled: true,
-                            selected: .other,
-                            onOther: {},
-                            onProjects: {
-                                projectListSearchText = ""
-                                phase = .pickProject(person, smallWorks: false)
-                            },
-                            onSmallWorks: {
-                                projectListSearchText = ""
-                                phase = .pickProject(person, smallWorks: true)
-                            }
-                        )
-                        bookLabourSectionLabel("Select location")
-                        VStack(spacing: 0) {
-                            ForEach(Array(picks.enumerated()), id: \.offset) { idx, pick in
-                                Button {
-                                    if partyLeaveCoverGap != nil {
-                                        phase = .pickCustomManager(
-                                            person,
-                                            locationType: pick.managerLocationType,
-                                            locationId: nil,
-                                            customLocationName: pick.customLocationName,
-                                            returnRoute: .other
-                                        )
-                                        return
-                                    }
-                                    phase = .pickSlotManager(
+                bookLabourPage {
+                    bookLabourPersonSummaryCard(people: activeParty(fallback: person))
+                    bookLabourBookToSelector(
+                        otherEnabled: true,
+                        selected: .other,
+                        onOther: {},
+                        onProjects: {
+                            projectListSearchText = ""
+                            phase = .pickProject(person, smallWorks: false)
+                        },
+                        onSmallWorks: {
+                            projectListSearchText = ""
+                            phase = .pickProject(person, smallWorks: true)
+                        }
+                    )
+                    bookLabourSectionLabel("Select location")
+                    VStack(spacing: 0) {
+                        ForEach(Array(picks.enumerated()), id: \.offset) { idx, pick in
+                            Button {
+                                if partyLeaveCoverGap != nil {
+                                    phase = .pickCustomManager(
                                         person,
                                         locationType: pick.managerLocationType,
                                         locationId: nil,
                                         customLocationName: pick.customLocationName,
                                         returnRoute: .other
                                     )
-                                } label: {
-                                    let meta = scheduleLocationPickVisuals(pick)
-                                    bookLabourLocationRow(
-                                        icon: meta.symbol,
-                                        title: pick.title,
-                                        iconBackground: meta.background,
-                                        iconForeground: meta.foreground
-                                    )
+                                    return
                                 }
-                                .accessibilityIdentifier("bookLabourFlow.row.\(idx).pickOtherLocation")
-                                .buttonStyle(.plain)
-                                if idx < picks.count - 1 {
-                                    Divider().overlay(ProjectWorksRevampColors.border)
-                                }
+                                phase = .pickSlotManager(
+                                    person,
+                                    locationType: pick.managerLocationType,
+                                    locationId: nil,
+                                    customLocationName: pick.customLocationName,
+                                    returnRoute: .other
+                                )
+                            } label: {
+                                let meta = scheduleLocationPickVisuals(pick)
+                                bookLabourLocationRow(
+                                    icon: meta.symbol,
+                                    title: pick.title,
+                                    iconBackground: meta.background,
+                                    iconForeground: meta.foreground
+                                )
+                            }
+                            .accessibilityIdentifier("bookLabourFlow.row.\(idx).pickOtherLocation")
+                            .buttonStyle(.plain)
+                            if idx < picks.count - 1 {
+                                Divider().overlay(ProjectWorksRevampColors.border)
                             }
                         }
-                        .padding(.horizontal, 14)
-                        .background(PPColor.card)
-                        .clipShape(RoundedRectangle(cornerRadius: PPMetrics.cardRadius, style: .continuous))
                     }
-                    .padding(18)
+                    .padding(.horizontal, 14)
+                    .background(PPColor.card)
+                    .clipShape(RoundedRectangle(cornerRadius: PPMetrics.cardRadius, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: PPMetrics.cardRadius, style: .continuous)
+                            .stroke(PPBookingColor.cardBorder, lineWidth: 0.5)
+                    )
                 }
-                .scrollIndicators(.hidden)
             }
         }
     }
@@ -843,92 +944,91 @@ struct BookLabourFlowView: View {
                     description: Text("Create or activate work to book here.")
                 )
             } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
-                        bookLabourPersonSummaryCard(people: activeParty(fallback: person))
-                        bookLabourSectionLabel("Book to")
-                        bookLabourBookToSelector(
-                            otherEnabled: otherEnabled,
-                            selected: smallWorks ? .smallWorks : .projects,
-                            onOther: {
-                                guard otherEnabled else { return }
-                                phase = .pickOtherLocation(person)
-                            },
-                            onProjects: {
-                                if smallWorks {
-                                    projectListSearchText = ""
-                                    phase = .pickProject(person, smallWorks: false)
-                                }
-                            },
-                            onSmallWorks: {
-                                if !smallWorks {
-                                    projectListSearchText = ""
-                                    phase = .pickProject(person, smallWorks: true)
-                                }
+                bookLabourPage {
+                    bookLabourPersonSummaryCard(people: activeParty(fallback: person))
+                    bookLabourBookToSelector(
+                        otherEnabled: otherEnabled,
+                        selected: smallWorks ? .smallWorks : .projects,
+                        onOther: {
+                            guard otherEnabled else { return }
+                            phase = .pickOtherLocation(person)
+                        },
+                        onProjects: {
+                            if smallWorks {
+                                projectListSearchText = ""
+                                phase = .pickProject(person, smallWorks: false)
                             }
-                        )
-                        WorksListSearchRow(text: $projectListSearchText, placeholder: smallWorks ? "Search small works…" : "Search projects…") {
-                            EmptyView()
-                        }
-                        bookLabourSectionLabel("\(smallWorks ? "Active small works" : "Active projects") · \(list.count)")
-                        VStack(spacing: 0) {
-                            if list.isEmpty {
-                                Text("No matches")
-                                    .font(.system(size: 13, weight: .medium))
-                                    .foregroundStyle(ProjectWorksRevampColors.muted)
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 20)
-                            } else {
-                                ForEach(Array(list.enumerated()), id: \.element.id) { idx, project in
-                                    Button {
-                                        let party = activeParty(fallback: person)
-                                        if party.contains(where: { $0.usesOperativeProjectBookings && $0.bookingOperative == nil }) {
-                                            errorBanner = party.count == 1
-                                                ? "No operative profile is linked to this user."
-                                                : "No operative profile is linked to one of the selected users."
-                                            return
-                                        }
-                                        // Single operative keeps the daily-overview clock UI.
-                                        // Multiple people use the same Full Day / AM / PM / Custom buttons for everyone.
-                                        if party.count == 1, person.usesOperativeProjectBookings {
-                                            phase = partyLeaveCoverGap != nil
-                                                ? .pickCustomOperative(person, project: project)
-                                                : .pickSlotOperative(person, project: project)
-                                        } else if partyLeaveCoverGap != nil {
-                                            phase = .pickCustomManager(
-                                                person,
-                                                locationType: smallWorks ? .smallWork : .project,
-                                                locationId: project.id,
-                                                customLocationName: nil,
-                                                returnRoute: .projectList(smallWorks: smallWorks)
-                                            )
-                                        } else {
-                                            phase = .pickSlotManager(
-                                                person,
-                                                locationType: smallWorks ? .smallWork : .project,
-                                                locationId: project.id,
-                                                customLocationName: nil,
-                                                returnRoute: .projectList(smallWorks: smallWorks)
-                                            )
-                                        }
-                                    } label: {
-                                        bookLabourProjectRow(project: project, smallWorks: smallWorks)
-                                    }
-                                    .accessibilityIdentifier("bookLabourFlow.row.\(project.id).noOperativeProfileIsLinkedTo")
-                                    .buttonStyle(.plain)
-                                    if idx < list.count - 1 {
-                                        Divider().overlay(ProjectWorksRevampColors.border)
-                                    }
-                                }
+                        },
+                        onSmallWorks: {
+                            if !smallWorks {
+                                projectListSearchText = ""
+                                phase = .pickProject(person, smallWorks: true)
                             }
                         }
-                        .padding(.horizontal, 14)
-                        .background(PPColor.card)
-                        .clipShape(RoundedRectangle(cornerRadius: PPMetrics.cardRadius, style: .continuous))
+                    )
+                    WorksListSearchRow(text: $projectListSearchText, placeholder: smallWorks ? "Search small works…" : "Search projects…") {
+                        EmptyView()
                     }
-                    .padding(18)
+                    bookLabourSectionLabel("\(smallWorks ? "Active small works" : "Active projects") · \(list.count)")
+                    VStack(spacing: 0) {
+                        if list.isEmpty {
+                            Text("No matches")
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(ProjectWorksRevampColors.muted)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 20)
+                        } else {
+                            ForEach(Array(list.enumerated()), id: \.element.id) { idx, project in
+                                Button {
+                                    let party = activeParty(fallback: person)
+                                    if party.contains(where: { $0.usesOperativeProjectBookings && $0.bookingOperative == nil }) {
+                                        errorBanner = party.count == 1
+                                            ? "No operative profile is linked to this user."
+                                            : "No operative profile is linked to one of the selected users."
+                                        return
+                                    }
+                                    // Single operative keeps the daily-overview clock UI.
+                                    // Multiple people use the same Full Day / AM / PM / Custom buttons for everyone.
+                                    if party.count == 1, person.usesOperativeProjectBookings {
+                                        phase = partyLeaveCoverGap != nil
+                                            ? .pickCustomOperative(person, project: project)
+                                            : .pickSlotOperative(person, project: project)
+                                    } else if partyLeaveCoverGap != nil {
+                                        phase = .pickCustomManager(
+                                            person,
+                                            locationType: smallWorks ? .smallWork : .project,
+                                            locationId: project.id,
+                                            customLocationName: nil,
+                                            returnRoute: .projectList(smallWorks: smallWorks)
+                                        )
+                                    } else {
+                                        phase = .pickSlotManager(
+                                            person,
+                                            locationType: smallWorks ? .smallWork : .project,
+                                            locationId: project.id,
+                                            customLocationName: nil,
+                                            returnRoute: .projectList(smallWorks: smallWorks)
+                                        )
+                                    }
+                                } label: {
+                                    bookLabourProjectRow(project: project, smallWorks: smallWorks)
+                                }
+                                .accessibilityIdentifier("bookLabourFlow.row.\(project.id).noOperativeProfileIsLinkedTo")
+                                .buttonStyle(.plain)
+                                if idx < list.count - 1 {
+                                    Divider().overlay(ProjectWorksRevampColors.border)
+                                }
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .background(PPColor.card)
+                    .clipShape(RoundedRectangle(cornerRadius: PPMetrics.cardRadius, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: PPMetrics.cardRadius, style: .continuous)
+                            .stroke(PPBookingColor.cardBorder, lineWidth: 0.5)
+                    )
                 }
-                .scrollIndicators(.hidden)
             }
         }
     }
@@ -956,17 +1056,16 @@ struct BookLabourFlowView: View {
             return "Site"
         }()
 
-        return ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                bookLabourPersonSummaryCard(people: activeParty(fallback: person))
-                Text(locationLabel)
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(ProjectWorksRevampColors.ink)
-                Text(bookFlowDayLine)
-                    .font(.system(size: 11))
-                    .foregroundStyle(ProjectWorksRevampColors.muted)
-                WeekendBookingNoteView(day: day, policy: dayPayrollPolicy)
-                bookLabourSectionLabel("Select slot")
+        return bookLabourPage {
+            bookLabourPersonSummaryCard(people: activeParty(fallback: person))
+            Text(locationLabel)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(ProjectWorksRevampColors.ink)
+            Text(bookFlowDayLine)
+                .font(.system(size: 11))
+                .foregroundStyle(ProjectWorksRevampColors.muted)
+            WeekendBookingNoteView(day: day, policy: dayPayrollPolicy)
+            bookLabourCard(title: "Select slot") {
                 HStack(spacing: 10) {
                     ForEach([ManagerTimeSlot.fullDay, .morning, .afternoon].filter(managerSlotOffered), id: \.self) { slot in
                         Button {
@@ -1020,9 +1119,7 @@ struct BookLabourFlowView: View {
                 .buttonStyle(.plain)
                 .disabled(isSaving)
             }
-            .padding(18)
         }
-        .scrollIndicators(.hidden)
     }
 
     private func partyHeaderName(fallback: BookLabourCandidate) -> String {
@@ -1147,53 +1244,52 @@ struct BookLabourFlowView: View {
                 isBreakRemoved: draft.breakRemoved,
                 fallbackPolicy: dayPayrollPolicy
             )
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    bookLabourPersonSummaryCard(people: activeParty(fallback: person))
-                    HStack(spacing: 8) {
-                        Text(project.jobNumber)
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(ProjectWorksRevampColors.blue)
-                        Text(project.siteName)
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(ProjectWorksRevampColors.ink)
-                    }
-                    Text(bookFlowDayLine)
-                        .font(.system(size: 11))
-                        .foregroundStyle(ProjectWorksRevampColors.muted)
-                    WeekendBookingNoteView(day: day, policy: dayPayrollPolicy)
+            bookLabourPage {
+                bookLabourPersonSummaryCard(people: activeParty(fallback: person))
+                HStack(spacing: 8) {
+                    Text(project.jobNumber)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(ProjectWorksRevampColors.blue)
+                    Text(project.siteName)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(ProjectWorksRevampColors.ink)
+                }
+                Text(bookFlowDayLine)
+                    .font(.system(size: 11))
+                    .foregroundStyle(ProjectWorksRevampColors.muted)
+                WeekendBookingNoteView(day: day, policy: dayPayrollPolicy)
 
-                    if offeredSlots.contains(.fullDay) || offeredSlots.contains(.am) || offeredSlots.contains(.pm) {
-                        bookLabourSectionLabel("Quick options")
-                        HStack(spacing: 10) {
-                            if offeredSlots.contains(.fullDay) {
-                                Button {
-                                    applyQuickTimeSlot(.fullDay, projectId: project.id, currentBreakRemoved: draft.breakRemoved)
-                                } label: {
-                                    quickDraftButtonLabel("FULL DAY")
-                                }
-                                    .accessibilityIdentifier("bookLabourFlow.fullDAY")
+                if offeredSlots.contains(.fullDay) || offeredSlots.contains(.am) || offeredSlots.contains(.pm) {
+                    bookLabourSectionLabel("Quick options")
+                    HStack(spacing: 10) {
+                        if offeredSlots.contains(.fullDay) {
+                            Button {
+                                applyQuickTimeSlot(.fullDay, projectId: project.id, currentBreakRemoved: draft.breakRemoved)
+                            } label: {
+                                quickDraftButtonLabel("FULL DAY")
                             }
-                            if offeredSlots.contains(.am) {
-                                Button {
-                                    applyQuickTimeSlot(.morning, projectId: project.id, currentBreakRemoved: draft.breakRemoved)
-                                } label: {
-                                    quickDraftButtonLabel("AM")
-                                }
-                                    .accessibilityIdentifier("bookLabourFlow.am")
+                                .accessibilityIdentifier("bookLabourFlow.fullDAY")
+                        }
+                        if offeredSlots.contains(.am) {
+                            Button {
+                                applyQuickTimeSlot(.morning, projectId: project.id, currentBreakRemoved: draft.breakRemoved)
+                            } label: {
+                                quickDraftButtonLabel("AM")
                             }
-                            if offeredSlots.contains(.pm) {
-                                Button {
-                                    applyQuickTimeSlot(.afternoon, projectId: project.id, currentBreakRemoved: draft.breakRemoved)
-                                } label: {
-                                    quickDraftButtonLabel("PM")
-                                }
-                                    .accessibilityIdentifier("bookLabourFlow.pm")
+                                .accessibilityIdentifier("bookLabourFlow.am")
+                        }
+                        if offeredSlots.contains(.pm) {
+                            Button {
+                                applyQuickTimeSlot(.afternoon, projectId: project.id, currentBreakRemoved: draft.breakRemoved)
+                            } label: {
+                                quickDraftButtonLabel("PM")
                             }
+                                .accessibilityIdentifier("bookLabourFlow.pm")
                         }
                     }
+                }
 
-                    bookLabourSectionLabel("Custom hours")
+                bookLabourCard(title: "Custom hours") {
                     HStack(spacing: 8) {
                         draftTimePicker(
                             title: "Start",
@@ -1290,29 +1386,27 @@ struct BookLabourFlowView: View {
                     }
                     .accessibilityIdentifier("bookLabourFlow.saveBooking")
                     .disabled(isSaving || draft.endMinutes <= draft.startMinutes)
-
-                    Button {
-                        phase = .pickCustomOperative(person, project: project)
-                    } label: {
-                        Text("Advanced editor")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(ProjectWorksRevampColors.blue)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 10)
-                            .background(ProjectWorksRevampColors.surface)
-                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .stroke(ProjectWorksRevampColors.blue.opacity(0.35), lineWidth: 0.5)
-                            )
-                    }
-                    .accessibilityIdentifier("bookLabourFlow.advancedEditor")
-                    .buttonStyle(.plain)
-                    .disabled(isSaving)
                 }
-                .padding(18)
+
+                Button {
+                    phase = .pickCustomOperative(person, project: project)
+                } label: {
+                    Text("Advanced editor")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(ProjectWorksRevampColors.blue)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                        .background(ProjectWorksRevampColors.surface)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .stroke(ProjectWorksRevampColors.blue.opacity(0.35), lineWidth: 0.5)
+                        )
+                }
+                .accessibilityIdentifier("bookLabourFlow.advancedEditor")
+                .buttonStyle(.plain)
+                .disabled(isSaving)
             }
-            .scrollIndicators(.hidden)
         } else {
             Text("No operative profile for this user.")
                 .foregroundStyle(ProjectWorksRevampColors.muted)
@@ -1605,6 +1699,10 @@ struct BookLabourFlowView: View {
         .padding(.horizontal, 2)
         .background(PPColor.card)
         .clipShape(RoundedRectangle(cornerRadius: PPMetrics.cardRadius, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: PPMetrics.cardRadius, style: .continuous)
+                .stroke(PPBookingColor.cardBorder, lineWidth: 0.5)
+        )
     }
 
     private func bookLabourBookToSelector(
@@ -1614,10 +1712,12 @@ struct BookLabourFlowView: View {
         onProjects: @escaping () -> Void,
         onSmallWorks: @escaping () -> Void
     ) -> some View {
-        HStack(spacing: 8) {
-            bookLabourBookToCell(column: .other, selected: selected, enabled: otherEnabled, action: onOther)
-            bookLabourBookToCell(column: .projects, selected: selected, enabled: true, action: onProjects)
-            bookLabourBookToCell(column: .smallWorks, selected: selected, enabled: true, action: onSmallWorks)
+        bookLabourCard(title: "Book to") {
+            HStack(spacing: 8) {
+                bookLabourBookToCell(column: .other, selected: selected, enabled: otherEnabled, action: onOther)
+                bookLabourBookToCell(column: .projects, selected: selected, enabled: true, action: onProjects)
+                bookLabourBookToCell(column: .smallWorks, selected: selected, enabled: true, action: onSmallWorks)
+            }
         }
     }
 
@@ -2776,4 +2876,16 @@ final class MultiPersonBlockCache {
 enum BookLabourCopy {
     static let noAccessTitle = "You can't see unbooked labour for the whole company"
     static let noAccessMessage = "Unbooked labour is listed for people who can see every booking. Ask an admin to book this day."
+}
+
+/// "Select all" / "Clear" on Book labour's multi-select (UI only, web #489 `onSelectAll`): ticks exactly the listed
+/// people; with every listed person already ticked it clears the ticks.
+enum BookLabourSelection {
+    static func allSelected(candidateIds: [String], selected: Set<String>) -> Bool {
+        candidateIds.allSatisfy { selected.contains($0) }
+    }
+
+    static func afterSelectAll(candidateIds: [String], selected: Set<String>) -> Set<String> {
+        allSelected(candidateIds: candidateIds, selected: selected) ? [] : Set(candidateIds)
+    }
 }
