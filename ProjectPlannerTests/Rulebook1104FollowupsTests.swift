@@ -283,7 +283,11 @@ final class Rulebook1104FollowupsTests: XCTestCase {
         let view = try source("Project Planner/Views/ScheduleOperativeView.swift")
         XCTAssertTrue(view.contains("ScheduleEditPrefill.groupPrefillReady("))
         XCTAssertTrue(view.contains("operativesLoaded: operativeStore.operativesLoadedForOpenOrganization"))
-        XCTAssertFalse(view.contains("operativesLoading: operativeStore.isLoading"),
+        // Readiness never uses "not loading": that is also true before the Operatives list has started loading.
+        // (The waiting note may read `operativeStore.isLoading` to show its spinner; readiness may not.)
+        let readyCall = try XCTUnwrap(view.range(of: "ScheduleEditPrefill.groupPrefillReady("))
+        let readyArgs = view[readyCall.upperBound...].prefix { $0 != ")" }
+        XCTAssertFalse(readyArgs.contains("isLoading") && readyArgs.contains("operative"),
                        "not loading is also true before the Operatives list has started loading")
         XCTAssertTrue(view.contains("if applyPrefillFromEditingGroup(gid) { didApplyEditingGroupPrefill = true }"))
         // While it waits, the screen says so (never a silent empty form).
