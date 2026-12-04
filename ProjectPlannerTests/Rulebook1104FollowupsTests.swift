@@ -192,6 +192,25 @@ final class Rulebook1104FollowupsTests: XCTestCase {
         )
     }
 
+    /// The writer's alias ids are the shared same-person rule (`personIdSet` via `RulebookPeople.ownerIds`), never the
+    /// screen's own email lookup.
+    func testRevisionWriterAliasIdsUseThePersonIdSetRule() throws {
+        var writer = account("w-1", email: "lm@x.test")
+        writer.formerUserIds = ["w-invite"]
+        let second = account("w-2", email: "LM@x.test")
+        let users = [writer, second]
+        XCTAssertEqual(
+            Set(TimesheetDraftStore.revisionWriterAliasIds(writer, users: users)),
+            Set(RulebookPeople.ownerIds(for: writer, users: users))
+        )
+        XCTAssertTrue(TimesheetDraftStore.revisionWriterAliasIds(writer, users: users).contains("w-invite"))
+        let view = try source("Project Planner/Views/InvoicingView.swift")
+        let start = try XCTUnwrap(view.range(of: "static func revisionWriterAliasIds("))
+        let body = String(view[start.lowerBound...].prefix(600))
+        XCTAssertTrue(body.contains("RulebookPeople.ownerIds(for: writer, roster: roster)"))
+        XCTAssertFalse(body.contains("users.filter"), "no own same-email lookup")
+    }
+
     func testReviewerCreateRevisionReadsTheSheetFiledUnderTheOlderId() throws {
         let view = try source("Project Planner/Views/InvoicingView.swift")
         let start = try XCTUnwrap(view.range(of: "private func createRevisionForPerson()"))
@@ -252,18 +271,103 @@ final class Rulebook1104FollowupsTests: XCTestCase {
     }
 
     func testGroupPrefillWaitsForThePeopleToLoad() throws {
-        XCTAssertFalse(ScheduleEditPrefill.groupPrefillReady(usersLoading: true, operativesLoading: false, rosterCount: 3))
-        XCTAssertFalse(ScheduleEditPrefill.groupPrefillReady(usersLoading: false, operativesLoading: true, rosterCount: 3))
-        XCTAssertFalse(ScheduleEditPrefill.groupPrefillReady(usersLoading: false, operativesLoading: false, rosterCount: 0),
+        XCTAssertFalse(ScheduleEditPrefill.groupPrefillReady(usersLoading: true, operativesLoaded: true, rosterCount: 3))
+        XCTAssertFalse(ScheduleEditPrefill.groupPrefillReady(usersLoading: false, operativesLoaded: false, rosterCount: 3))
+        XCTAssertFalse(ScheduleEditPrefill.groupPrefillReady(usersLoading: false, operativesLoaded: true, rosterCount: 0),
                        "an empty roster would put every booking among the kept ones")
-        XCTAssertTrue(ScheduleEditPrefill.groupPrefillReady(usersLoading: false, operativesLoading: false, rosterCount: 3))
+        XCTAssertTrue(ScheduleEditPrefill.groupPrefillReady(usersLoading: false, operativesLoaded: true, rosterCount: 3))
         // With nobody on the bookable list yet, everyone would be "kept" — which is why the view waits.
         let project = UUID()
         let b = Booking(operativeId: UUID(), projectId: project, date: Date(), timeSlot: .fullDay, bookedBy: "lm")
         XCTAssertEqual(ScheduleEditPrefill.splitGroup([b], people: []).kept.count, 1)
         let view = try source("Project Planner/Views/ScheduleOperativeView.swift")
         XCTAssertTrue(view.contains("ScheduleEditPrefill.groupPrefillReady("))
+        XCTAssertTrue(view.contains("operativesLoaded: operativeStore.operativesLoadedForOpenOrganization"))
+        // Readiness never uses "not loading": that is also true before the Operatives list has started loading.
+        // (The waiting note may read `operativeStore.isLoading` to show its spinner; readiness may not.)
+        let readyCall = try XCTUnwrap(view.range(of: "ScheduleEditPrefill.groupPrefillReady("))
+        let readyArgs = view[readyCall.upperBound...].prefix { $0 != ")" }
+        XCTAssertFalse(readyArgs.contains("operativeStore.isLoading"),
+                       "not loading is also true before the Operatives list has started loading")
         XCTAssertTrue(view.contains("if applyPrefillFromEditingGroup(gid) { didApplyEditingGroupPrefill = true }"))
+        // While it waits, the screen says so (never a silent empty form).
+        XCTAssertTrue(view.contains("if editingGroupId != nil && !didApplyEditingGroupPrefill {"))
+        XCTAssertTrue(view.contains("ScheduleEditPrefill.groupPrefillWaitState("))
+        XCTAssertTrue(view.contains("isOnline: smartCache.isOnline"), "the observed online state, not a static flag")
+        XCTAssertTrue(view.contains(".accessibilityIdentifier(\"scheduleOperative.groupPrefillWaiting\")"))
+        XCTAssertEqual(ScheduleEditPrefill.waitingForPeopleNote, "Loading people…")
+    }
+
+    /// A one-off load that returned a list (the server's, or the non-empty cache fallback of
+    /// `getDocumentsPreferringServer`, so an offline group edit works) marks the Operatives list loaded; a load that failed
+    /// with an error never does, so the group edit never prefills from an empty list.
+    func testOnlyAReturnedOperativesListCountsAsLoaded() throws {
+        let store = OperativeStore()
+        store.markOperativesLoaded(organizationId: "TEST-ORG")
+        XCTAssertEqual(store.operativesLoadedOrganizationId, "TEST-ORG")
+        store.discardInMemoryForOrganizationSwitch()
+        XCTAssertNil(store.operativesLoadedOrganizationId)
+
+        let text = try source("Project Planner/Core/OperativeStore.swift")
+        XCTAssertEqual(text.components(separatedBy: "operativesLoadedOrganizationId = ").count - 1, 2,
+                       "set only in markOperativesLoaded and cleared on a company switch")
+        // In loadData the mark sits right after the returned list is stored (anchored on that line, not on the first
+        // `markOperativesLoaded` call, which is in `markOperativesServerSnapshot`).
+        let loaded = try XCTUnwrap(text.range(of: "from Firebase (filtered from \\(firebaseOperatives.count) docs)\")\n                        isOffline = false\n"))
+        let after = String(text[loaded.upperBound...].prefix(500))
+        XCTAssertTrue(after.contains("markOperativesLoaded(organizationId: organizationId)"))
+        // The catch (a failed load) and the defer (which also runs on failure) never mark it loaded.
+        let catchStart = try XCTUnwrap(text.range(of: "self.errorMessage = error.localizedDescription\n                self.isLoading = false\n                print(\"🔥🔥🔥 DEBUG: Error loading operatives"))
+        XCTAssertFalse(String(text[catchStart.upperBound...].prefix(1500)).contains("markOperativesLoaded"))
+        let deferStart = try XCTUnwrap(text.range(of: "finishedLoadOrganizationId = loadingOrganizationId"))
+        XCTAssertFalse(String(text[deferStart.upperBound...].prefix(200)).contains("operativesLoaded"))
+    }
+
+    func testGroupPrefillWaitStateSaysWhy() {
+        typealias P = ScheduleEditPrefill
+        func state(usersLoading: Bool = false, usersFailed: Bool = false, operativesLoading: Bool = false,
+                   operativesFailed: Bool = false, operativesLoaded: Bool = true, rosterCount: Int = 3,
+                   bookingsLoading: Bool = false, isOnline: Bool = true) -> P.GroupPrefillWaitState {
+            P.groupPrefillWaitState(usersLoading: usersLoading, usersFailed: usersFailed, operativesLoading: operativesLoading,
+                                    operativesFailed: operativesFailed, operativesLoaded: operativesLoaded,
+                                    rosterCount: rosterCount, bookingsLoading: bookingsLoading, isOnline: isOnline)
+        }
+        // People ready but no prefill: the group is not on the schedule (no spinner)...
+        XCTAssertEqual(state(), .groupMissing)
+        XCTAssertEqual(P.groupPrefillWaitNote(.groupMissing), "This booking is no longer on the schedule.")
+        // ...unless the schedule itself is still loading.
+        XCTAssertEqual(state(bookingsLoading: true), .loading)
+        // Loading people: the spinner, even with a stale error from an earlier load.
+        XCTAssertEqual(state(operativesLoading: true, operativesFailed: true, operativesLoaded: false), .loading)
+        XCTAssertEqual(state(usersLoading: true, usersFailed: true), .loading)
+        XCTAssertEqual(state(operativesLoaded: false), .loading, "not started yet")
+        // Can't load: offline, a failed people load, or the roster still empty once the Operatives list answered.
+        XCTAssertEqual(state(operativesLoaded: false, isOnline: false), .cannotLoad)
+        XCTAssertEqual(state(operativesFailed: true, operativesLoaded: false), .cannotLoad)
+        XCTAssertEqual(state(usersFailed: true, rosterCount: 0), .cannotLoad)
+        XCTAssertEqual(state(rosterCount: 0), .cannotLoad)
+        XCTAssertEqual(P.groupPrefillWaitNote(.loading), "Loading people…")
+        XCTAssertEqual(P.groupPrefillWaitNote(.cannotLoad), P.waitingForPeopleStalledNote)
+    }
+
+    /// The Operatives list counts as loaded only once it has answered for the open organisation — never merely because
+    /// it is not loading (it starts not loading), and never after a company switch until it answers again.
+    func testOperativesLoadedMeansAnsweredForThisOrganisation() {
+        XCTAssertFalse(OperativeStore.operativesLoaded(isLoading: false, loadedOrganizationId: nil, openOrganizationId: "TEST-ORG"),
+                       "not started yet: not loaded")
+        XCTAssertFalse(OperativeStore.operativesLoaded(isLoading: true, loadedOrganizationId: "TEST-ORG", openOrganizationId: "TEST-ORG"))
+        XCTAssertFalse(OperativeStore.operativesLoaded(isLoading: false, loadedOrganizationId: "TEST-OTHER", openOrganizationId: "TEST-ORG"))
+        XCTAssertFalse(OperativeStore.operativesLoaded(isLoading: false, loadedOrganizationId: "TEST-ORG", openOrganizationId: nil))
+        XCTAssertTrue(OperativeStore.operativesLoaded(isLoading: false, loadedOrganizationId: "TEST-ORG", openOrganizationId: "test-org"))
+
+        let store = OperativeStore()
+        XCTAssertFalse(store.isLoading)
+        XCTAssertNil(store.operativesLoadedOrganizationId, "a new store has not loaded")
+        XCTAssertFalse(store.operativesLoadedForOpenOrganization)
+        store.markOperativesServerSnapshot(organizationId: "TEST-ORG")
+        XCTAssertEqual(store.operativesLoadedOrganizationId, "TEST-ORG", "a server answer counts as loaded")
+        store.discardInMemoryForOrganizationSwitch()
+        XCTAssertNil(store.operativesLoadedOrganizationId, "a company switch needs a new answer")
     }
 
     func testPendingPersonIsNotMadeAddable() {

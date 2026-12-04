@@ -30,4 +30,22 @@ final class BookLabourSelectionTests: XCTestCase {
         XCTAssertTrue(source.contains("beginBooking(people: [person])"))
         XCTAssertTrue(source.contains("accessibilityIdentifier(\"bookLabourFlow.continue\")") || source.contains("accessibilityIdentifier: \"bookLabourFlow.continue\""))
     }
+
+    /// UI only: the loading, "Everyone is booked" and no-access states sit in the same navy band and content sheet as
+    /// the list, with the same words and the Close button's id unchanged.
+    func testEmptyAndGateStatesUseTheBookLabourFrame() throws {
+        let url = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Project Planner/Views/BookLabourFlowView.swift")
+        let source = try String(contentsOf: url, encoding: .utf8)
+        XCTAssertTrue(source.contains("private func bookLabourStatePage<Content: View>"))
+        XCTAssertTrue(source.contains("bookLabourStatePage(content)"), "the gate screens (loading, no access)")
+        XCTAssertGreaterThanOrEqual(source.components(separatedBy: "bookLabourStatePage {").count - 1, 3,
+                                    "viewer pending, no access, everyone booked")
+        XCTAssertTrue(source.contains("\"Everyone is booked\""))
+        XCTAssertTrue(source.contains("description: Text(\"No unbooked team members for this day.\")"))
+        XCTAssertTrue(source.contains("BookLabourCopy.noAccessTitle"))
+        XCTAssertTrue(source.contains("JobSchedulingAccessCopy.noAccessTitle"))
+        XCTAssertTrue(source.contains(".accessibilityIdentifier(\"bookLabour.noAccess.close\")"))
+    }
 }
