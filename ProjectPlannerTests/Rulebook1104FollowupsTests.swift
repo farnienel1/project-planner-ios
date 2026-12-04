@@ -207,7 +207,7 @@ final class Rulebook1104FollowupsTests: XCTestCase {
         let view = try source("Project Planner/Views/InvoicingView.swift")
         let start = try XCTUnwrap(view.range(of: "static func revisionWriterAliasIds("))
         let body = String(view[start.lowerBound...].prefix(600))
-        XCTAssertTrue(body.contains("RulebookPeople.ownerIds(for: writer, users: users)"))
+        XCTAssertTrue(body.contains("RulebookPeople.ownerIds(for: writer, roster: roster)"))
         XCTAssertFalse(body.contains("users.filter"), "no own same-email lookup")
     }
 
@@ -286,23 +286,36 @@ final class Rulebook1104FollowupsTests: XCTestCase {
         XCTAssertFalse(view.contains("operativesLoading: operativeStore.isLoading"),
                        "not loading is also true before the Operatives list has started loading")
         XCTAssertTrue(view.contains("if applyPrefillFromEditingGroup(gid) { didApplyEditingGroupPrefill = true }"))
+        // While it waits, the screen says so (never a silent empty form).
+        XCTAssertTrue(view.contains("if editingGroupId != nil && !didApplyEditingGroupPrefill {"))
+        XCTAssertTrue(view.contains("ScheduleEditPrefill.waitingForPeopleStalledNote : ScheduleEditPrefill.waitingForPeopleNote"))
+        XCTAssertTrue(view.contains(".accessibilityIdentifier(\"scheduleOperative.groupPrefillWaiting\")"))
+        XCTAssertEqual(ScheduleEditPrefill.waitingForPeopleNote, "Loading people…")
     }
 
-    /// A failed, timed-out or cache-only one-off load never marks the Operatives list loaded: only the successful server
-    /// read (or the live listener's server answer) does, so the group edit never prefills from an empty list.
-    func testFailedOperativesLoadDoesNotCountAsLoaded() throws {
+    /// A one-off load that returned a list (the server's, or the non-empty cache fallback of
+    /// `getDocumentsPreferringServer`, so an offline group edit works) marks the Operatives list loaded; a load that failed
+    /// with an error never does, so the group edit never prefills from an empty list.
+    func testOnlyAReturnedOperativesListCountsAsLoaded() throws {
         let store = OperativeStore()
         store.markOperativesLoaded(organizationId: "TEST-ORG")
         XCTAssertEqual(store.operativesLoadedOrganizationId, "TEST-ORG")
+        store.discardInMemoryForOrganizationSwitch()
+        XCTAssertNil(store.operativesLoadedOrganizationId)
+
         let text = try source("Project Planner/Core/OperativeStore.swift")
         XCTAssertEqual(text.components(separatedBy: "operativesLoadedOrganizationId = ").count - 1, 2,
                        "set only in markOperativesLoaded and cleared on a company switch")
-        let success = try XCTUnwrap(text.range(of: "markOperativesLoaded(organizationId: organizationId)\n"))
-        let before = String(text[..<success.lowerBound].suffix(700))
-        XCTAssertTrue(before.contains("isOffline = false"), "marked only after the successful Firebase read")
+        // In loadData the mark sits right after the returned list is stored (anchored on that line, not on the first
+        // `markOperativesLoaded` call, which is in `markOperativesServerSnapshot`).
+        let loaded = try XCTUnwrap(text.range(of: "from Firebase (filtered from \\(firebaseOperatives.count) docs)\")\n                        isOffline = false\n"))
+        let after = String(text[loaded.upperBound...].prefix(500))
+        XCTAssertTrue(after.contains("markOperativesLoaded(organizationId: organizationId)"))
+        // The catch (a failed load) and the defer (which also runs on failure) never mark it loaded.
+        let catchStart = try XCTUnwrap(text.range(of: "self.errorMessage = error.localizedDescription\n                self.isLoading = false\n                print(\"🔥🔥🔥 DEBUG: Error loading operatives"))
+        XCTAssertFalse(String(text[catchStart.upperBound...].prefix(1500)).contains("markOperativesLoaded"))
         let deferStart = try XCTUnwrap(text.range(of: "finishedLoadOrganizationId = loadingOrganizationId"))
-        XCTAssertFalse(String(text[deferStart.upperBound...].prefix(200)).contains("operativesLoaded"),
-                       "the load's defer (which also runs on failure) does not mark it loaded")
+        XCTAssertFalse(String(text[deferStart.upperBound...].prefix(200)).contains("operativesLoaded"))
     }
 
     /// The Operatives list counts as loaded only once it has answered for the open organisation — never merely because

@@ -45,9 +45,10 @@ class OperativeStore: ObservableObject {
     @Published var isLoading: Bool = false
     /// The organisation whose operatives load last finished (read or failed). Warnings wait for it.
     private(set) var finishedLoadOrganizationId: String?
-    /// The organisation whose `operatives` list has had its first successful answer since it was opened — the one-off
-    /// load read it from the server, or the live listener answered from the server. A failed, timed-out or cache-only
-    /// load does not count. Published so a screen that waits for
+    /// The organisation whose `operatives` list has been returned at least once since it was opened — the one-off load
+    /// returned a list (from the server, or `getDocumentsPreferringServer`'s fallback to a non-empty cache when the server
+    /// timed out, was offline or refused, so an offline group edit still works, §2), or the live listener answered from
+    /// the server. A load that failed with an error (including a server failure with an empty cache) does not count. Published so a screen that waits for
     /// the list (Scheduling group edit prefill) runs again when it arrives; `isLoading` alone starts as false, so it
     /// cannot tell "not started yet" from "loaded". Reset on a company switch.
     @Published private(set) var operativesLoadedOrganizationId: String?
@@ -379,8 +380,8 @@ class OperativeStore: ObservableObject {
         markOperativesLoaded(organizationId: organizationId)
     }
 
-    /// The `operatives` list answered successfully from the server for `organizationId` (the one-off load read it, or
-    /// the live listener's server snapshot). A failed, timed-out or cache-only load never calls this.
+    /// The `operatives` list was returned for `organizationId` (the one-off load returned a list — server or non-empty
+    /// cache fallback — or the live listener's server snapshot). A load that failed with an error never calls this.
     func markOperativesLoaded(organizationId: String) {
         if operativesLoadedOrganizationId != organizationId { operativesLoadedOrganizationId = organizationId }
     }
@@ -574,8 +575,9 @@ class OperativeStore: ObservableObject {
                         
                         print("🔥🔥🔥 DEBUG: ✅ Loaded \(self.operatives.count) operatives, \(self.managers.count) managers from Firebase (filtered from \(firebaseOperatives.count) docs)")
                         isOffline = false
-                        // Only a successful server read counts as loaded (never a failed or timed-out load, nor a
-                        // cache-only fallback): screens that wait for the list never act on an empty or partial one.
+                        // A returned list counts as loaded (the server's, or the non-empty cache fallback of
+                        // `getDocumentsPreferringServer`, so an offline group edit still works). A load that throws —
+                        // a failed read, or a server failure with an empty cache — never reaches this line.
                         markOperativesLoaded(organizationId: organizationId)
                     } else {
                         // Organization still nil after recovery attempt - use cached data

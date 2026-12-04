@@ -780,7 +780,7 @@ enum TimesheetApprovalPolicy {
         // Every id the writer goes by, from the shared same-person rule (`personIdSet` over the live roster:
         // `RulebookPeople.ownerIds`), never only the stored `sameEmailUserIds` — a second users document on the same
         // email that the stored list does not name is still the writer.
-        let writerPersonIds = writer.map { RulebookPeople.ownerIds(for: $0, users: RulebookRosterSnapshot.users) } ?? []
+        let writerPersonIds = writer.map { RulebookPeople.ownerIds(for: $0, roster: RulebookRosterSnapshot.roster) } ?? []
         let writerIds = Set(([writerId] + writerPersonIds)
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
             .filter { !$0.isEmpty })
@@ -1133,9 +1133,11 @@ enum TimesheetDraftStore {
     /// id the writer goes by, from the shared same-person rule (`personIdSet` over the live roster:
     /// `RulebookPeople.ownerIds` — own id, `formerUserIds`, `sameEmailUserIds`, every users document of the organisation
     /// on their email), never a screen's own email lookup. Falls back to the stored ids when the script did not answer.
-    static func revisionWriterAliasIds(_ writer: AppUser, users: [AppUser] = RulebookRosterSnapshot.users) -> [String] {
+    static func revisionWriterAliasIds(_ writer: AppUser, users: [AppUser]? = nil) -> [String] {
+        // The live roster is built once per revision (`RulebookRosterSnapshot.roster`); a passed list is built here.
+        let roster = users.map { RulebookPeople.roster($0) } ?? RulebookRosterSnapshot.roster
         var out: [String] = []
-        for id in RulebookPeople.ownerIds(for: writer, users: users) {
+        for id in RulebookPeople.ownerIds(for: writer, roster: roster) {
             let trimmed = id.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty, !out.contains(trimmed) else { continue }
             out.append(trimmed)

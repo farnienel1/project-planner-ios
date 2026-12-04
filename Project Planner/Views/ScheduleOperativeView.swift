@@ -1283,12 +1283,39 @@ struct ScheduleOperativeView: View {
                         .strokeBorder(PPBookingColor.cardBorder, lineWidth: 0.5)
                 )
             }
+            groupPrefillWaitingSection
             keptPendingGroupSection
         }
         // RULEBOOK 1.102.0 §11: the group edit prefill waits until the people and the group's bookings have loaded, so
         // an empty bookable list never puts everyone among the kept bookings. (Here, not on the screen's long modifier
         // chain, which is at the type checker's limit.)
         .onChange(of: groupPrefillLoadKey) { _, _ in applyEditingGroupPrefillIfReady() }
+    }
+
+    /// While a group edit's prefill waits for the people list (`groupPrefillReady`), say so — never a silent empty form.
+    /// Offline, or after the Operatives load failed, the note says the booking can't be edited until the list loads.
+    @ViewBuilder
+    private var groupPrefillWaitingSection: some View {
+        if editingGroupId != nil && !didApplyEditingGroupPrefill {
+            let stalled = operativeStore.errorMessage != nil || !SmartCacheService.lastKnownOnline
+            HStack(alignment: .center, spacing: 12) {
+                if stalled {
+                    PPIconTile(symbol: "wifi.exclamationmark", family: .people, size: 36)
+                } else {
+                    ProgressView()
+                        .frame(width: 36, height: 36)
+                }
+                Text(stalled ? ScheduleEditPrefill.waitingForPeopleStalledNote : ScheduleEditPrefill.waitingForPeopleNote)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(PPColor.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("scheduleOperative.groupPrefillWaiting")
+        }
     }
 
     /// RULEBOOK 1.102.0 §11: the edited group's bookings whose person is not bookable (sign-up pending, inactive, deleted), shown read-only.

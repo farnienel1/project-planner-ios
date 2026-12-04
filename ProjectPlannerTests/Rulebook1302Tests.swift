@@ -149,7 +149,7 @@ final class Rulebook1302Tests: XCTestCase {
         let text = try String(contentsOf: url, encoding: .utf8)
         XCTAssertFalse(text.contains("writerAliasIds: writer?.sameEmailUserIds"))
         XCTAssertFalse(text.contains("$0.formerUserIds + $0.sameEmailUserIds } ?? []"))
-        XCTAssertTrue(text.contains("RulebookPeople.ownerIds(for: $0, users: RulebookRosterSnapshot.users)"))
+        XCTAssertTrue(text.contains("RulebookPeople.ownerIds(for: $0, roster: RulebookRosterSnapshot.roster)"))
     }
 
     // MARK: Self-signed vs not (owner path)

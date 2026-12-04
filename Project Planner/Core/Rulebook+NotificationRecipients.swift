@@ -238,7 +238,13 @@ enum RulebookPeople {
     /// Every id the person goes by (`personIdSet`): their inbox owner ids. Falls back to the stored ids when the
     /// script did not answer.
     static func ownerIds(for user: AppUser, users: [AppUser]) -> [String] {
-        if let ids = CanonicalBusinessEngine.personIdSet(person: person(user), roster: roster(users)), !ids.isEmpty {
+        ownerIds(for: user, roster: roster(users))
+    }
+
+    /// `ownerIds(for:users:)` over a roster already built (e.g. `RulebookRosterSnapshot.roster`, cached per revision),
+    /// so a screen that asks on every redraw does not rebuild the roster each time.
+    static func ownerIds(for user: AppUser, roster: [[String: Any]]) -> [String] {
+        if let ids = CanonicalBusinessEngine.personIdSet(person: person(user), roster: roster), !ids.isEmpty {
             return ids
         }
         return [user.id] + user.formerUserIds + user.sameEmailUserIds

@@ -76,6 +76,11 @@ enum ScheduleEditPrefill {
         !usersLoading && operativesLoaded && rosterCount > 0
     }
 
+    /// Shown on a group edit while its prefill waits for the people list (UI only).
+    static let waitingForPeopleNote = "Loading people…"
+    /// Offline, or the Operatives list failed to load: the group can't be edited until the people list loads.
+    static let waitingForPeopleStalledNote = "This booking can't be edited until the people list loads. Check your connection and try again."
+
     static let keptPendingNote = "Sign-up pending — this booking is kept as it is."
     static let keptNotBookableNote = "Not bookable — this booking is kept as it is."
 
