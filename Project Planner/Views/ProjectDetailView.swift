@@ -318,7 +318,14 @@ struct ProjectDetailView: View {
                         booked: [.init(
                             person: BookingLeaveConflictItems.person(
                                 operativeIds: request.person.operativeIds,
-                                userIds: request.person.userIds
+                                userIds: request.person.userIds,
+                                // RULEBOOK 1.104.0: leave stored under the person's email is matched too.
+                                email: BookingLeaveConflictItems.email(
+                                    operativeIds: request.person.operativeIds,
+                                    userIds: request.person.userIds,
+                                    operatives: operativeStore.allOperatives,
+                                    users: userStore.organizationUsers
+                                )
                             ),
                             name: request.person.name
                         )],

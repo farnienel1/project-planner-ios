@@ -1942,6 +1942,7 @@ var ProjectPlannerCanonical = (() => {
     permissionsWriteMap: () => permissionsWriteMap,
     personDayItems: () => personDayItems,
     personDedupeKey: () => personDedupeKey,
+    personEmailSet: () => personEmailSet,
     personIdSet: () => personIdSet,
     personQualifications: () => personQualifications,
     personSignUpPending: () => personSignUpPending,
@@ -3796,6 +3797,12 @@ var ProjectPlannerCanonical = (() => {
     return members.find((member) => idKey(member.id) === key8) ?? members.find((member) => ownIds(member).some((alias) => idKey(alias) === key8));
   }
   function personIdSet(person, roster) {
+    return personIdentity(person, roster).ids;
+  }
+  function personEmailSet(person, roster) {
+    return personIdentity(person, roster).emails;
+  }
+  function personIdentity(person, roster) {
     const out = [];
     const seen = /* @__PURE__ */ new Set();
     const add = (id2) => {
@@ -3806,7 +3813,7 @@ var ProjectPlannerCanonical = (() => {
       return true;
     };
     for (const id2 of ownIds(person)) add(id2);
-    if (out.length === 0) return [];
+    if (out.length === 0) return { ids: [], emails: [] };
     const emails = /* @__PURE__ */ new Set();
     const personEmail = idKey(person?.email);
     if (personEmail) emails.add(personEmail);
@@ -3826,7 +3833,7 @@ var ProjectPlannerCanonical = (() => {
         }
       }
     }
-    return out;
+    return { ids: out, emails: [...emails] };
   }
 
   // lib/canonical/leaveRequests.ts
@@ -18524,8 +18531,8 @@ var ProjectPlannerCanonical = (() => {
   // lib/canonical/rulebookStamp.ts
   function rulebookStamp() {
     return {
-      version: true ? "1.103.0" : "",
-      sha256: true ? "7a69e1d3a34fcd5af2c94bb14f4d0cab7a98e1e737e33b95303851b7d6d962d3" : ""
+      version: true ? "1.104.0" : "",
+      sha256: true ? "80f56a72b8540d143278ef62f3a87a21c6ea6aa565a781b6079ecc793654490c" : ""
     };
   }
   function rulebookVersionLabel(version) {
@@ -24638,6 +24645,9 @@ var ProjectPlannerCanonical = (() => {
       const keys = new Set(
         [
           ...personIdSet(given, input.roster),
+          // 1.104.0: older iOS builds stored leave with the account's email as `userId` (§10,
+          // `leaveRecordsForAccount`): the person's email and the email of every roster row that is them match too.
+          ...personEmailSet(given, input.roster),
           idText(given.userId),
           ...(given.operativeIds || []).map(idText)
         ].map(idKey).filter(Boolean)
