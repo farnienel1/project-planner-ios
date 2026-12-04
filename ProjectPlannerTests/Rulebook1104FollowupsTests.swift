@@ -252,18 +252,41 @@ final class Rulebook1104FollowupsTests: XCTestCase {
     }
 
     func testGroupPrefillWaitsForThePeopleToLoad() throws {
-        XCTAssertFalse(ScheduleEditPrefill.groupPrefillReady(usersLoading: true, operativesLoading: false, rosterCount: 3))
-        XCTAssertFalse(ScheduleEditPrefill.groupPrefillReady(usersLoading: false, operativesLoading: true, rosterCount: 3))
-        XCTAssertFalse(ScheduleEditPrefill.groupPrefillReady(usersLoading: false, operativesLoading: false, rosterCount: 0),
+        XCTAssertFalse(ScheduleEditPrefill.groupPrefillReady(usersLoading: true, operativesLoaded: true, rosterCount: 3))
+        XCTAssertFalse(ScheduleEditPrefill.groupPrefillReady(usersLoading: false, operativesLoaded: false, rosterCount: 3))
+        XCTAssertFalse(ScheduleEditPrefill.groupPrefillReady(usersLoading: false, operativesLoaded: true, rosterCount: 0),
                        "an empty roster would put every booking among the kept ones")
-        XCTAssertTrue(ScheduleEditPrefill.groupPrefillReady(usersLoading: false, operativesLoading: false, rosterCount: 3))
+        XCTAssertTrue(ScheduleEditPrefill.groupPrefillReady(usersLoading: false, operativesLoaded: true, rosterCount: 3))
         // With nobody on the bookable list yet, everyone would be "kept" — which is why the view waits.
         let project = UUID()
         let b = Booking(operativeId: UUID(), projectId: project, date: Date(), timeSlot: .fullDay, bookedBy: "lm")
         XCTAssertEqual(ScheduleEditPrefill.splitGroup([b], people: []).kept.count, 1)
         let view = try source("Project Planner/Views/ScheduleOperativeView.swift")
         XCTAssertTrue(view.contains("ScheduleEditPrefill.groupPrefillReady("))
+        XCTAssertTrue(view.contains("operativesLoaded: operativeStore.operativesLoadedForOpenOrganization"))
+        XCTAssertFalse(view.contains("operativesLoading: operativeStore.isLoading"),
+                       "not loading is also true before the Operatives list has started loading")
         XCTAssertTrue(view.contains("if applyPrefillFromEditingGroup(gid) { didApplyEditingGroupPrefill = true }"))
+    }
+
+    /// The Operatives list counts as loaded only once it has answered for the open organisation — never merely because
+    /// it is not loading (it starts not loading), and never after a company switch until it answers again.
+    func testOperativesLoadedMeansAnsweredForThisOrganisation() {
+        XCTAssertFalse(OperativeStore.operativesLoaded(isLoading: false, loadedOrganizationId: nil, openOrganizationId: "TEST-ORG"),
+                       "not started yet: not loaded")
+        XCTAssertFalse(OperativeStore.operativesLoaded(isLoading: true, loadedOrganizationId: "TEST-ORG", openOrganizationId: "TEST-ORG"))
+        XCTAssertFalse(OperativeStore.operativesLoaded(isLoading: false, loadedOrganizationId: "TEST-OTHER", openOrganizationId: "TEST-ORG"))
+        XCTAssertFalse(OperativeStore.operativesLoaded(isLoading: false, loadedOrganizationId: "TEST-ORG", openOrganizationId: nil))
+        XCTAssertTrue(OperativeStore.operativesLoaded(isLoading: false, loadedOrganizationId: "TEST-ORG", openOrganizationId: "test-org"))
+
+        let store = OperativeStore()
+        XCTAssertFalse(store.isLoading)
+        XCTAssertNil(store.operativesLoadedOrganizationId, "a new store has not loaded")
+        XCTAssertFalse(store.operativesLoadedForOpenOrganization)
+        store.markOperativesServerSnapshot(organizationId: "TEST-ORG")
+        XCTAssertEqual(store.operativesLoadedOrganizationId, "TEST-ORG", "a server answer counts as loaded")
+        store.discardInMemoryForOrganizationSwitch()
+        XCTAssertNil(store.operativesLoadedOrganizationId, "a company switch needs a new answer")
     }
 
     func testPendingPersonIsNotMadeAddable() {

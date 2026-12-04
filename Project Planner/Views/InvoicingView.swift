@@ -777,7 +777,11 @@ enum TimesheetApprovalPolicy {
     /// the script did not answer) a write by anyone other than the subject counts as the reviewer's, as
     /// web's `saveTimesheetDraft` does, since only a reviewer may write someone else's sheet.
     static func writerIsReviewer(writerId: String, writer: AppUser?, subjectUserId: String, subject: AppUser?) -> Bool {
-        let writerIds = Set(([writerId] + (writer.map { [$0.id] + $0.formerUserIds + $0.sameEmailUserIds } ?? []))
+        // Every id the writer goes by, from the shared same-person rule (`personIdSet` over the live roster:
+        // `RulebookPeople.ownerIds`), never only the stored `sameEmailUserIds` — a second users document on the same
+        // email that the stored list does not name is still the writer.
+        let writerPersonIds = writer.map { RulebookPeople.ownerIds(for: $0, users: RulebookRosterSnapshot.users) } ?? []
+        let writerIds = Set(([writerId] + writerPersonIds)
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
             .filter { !$0.isEmpty })
         let fallback = !writerId.isEmpty
@@ -787,7 +791,7 @@ enum TimesheetApprovalPolicy {
             subjectUserId: subjectUserId,
             writerIsAdmin: writer?.isRosterAdmin ?? false,
             writerFormerIds: writer?.formerUserIds ?? [],
-            writerAliasIds: writer?.sameEmailUserIds ?? [],
+            writerAliasIds: writerPersonIds,
             subjectLineManagerIds: subject?.lineManagerUserIds ?? [],
             roster: RulebookRosterSnapshot.roster
         )

@@ -68,10 +68,12 @@ enum ScheduleEditPrefill {
         return (editable, kept)
     }
 
-    /// The group edit prefill runs only once the people have loaded (users and the Operatives list not loading, the
-    /// roster not empty — the editor is on it), so an empty bookable list never puts every booking among the kept ones.
-    static func groupPrefillReady(usersLoading: Bool, operativesLoading: Bool, rosterCount: Int) -> Bool {
-        !usersLoading && !operativesLoading && rosterCount > 0
+    /// The group edit prefill runs only once the people have loaded (users not loading, the Operatives list loaded at
+    /// least once for this organisation — `OperativeStore.operativesLoadedForOpenOrganization`, never only "not loading",
+    /// which is also true before the load starts — and the roster not empty: the editor is on it), so an empty or not yet
+    /// loaded bookable list never puts every booking among the kept ones ("Not bookable — this booking is kept as it is.").
+    static func groupPrefillReady(usersLoading: Bool, operativesLoaded: Bool, rosterCount: Int) -> Bool {
+        !usersLoading && operativesLoaded && rosterCount > 0
     }
 
     static let keptPendingNote = "Sign-up pending — this booking is kept as it is."

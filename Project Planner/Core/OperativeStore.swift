@@ -45,6 +45,11 @@ class OperativeStore: ObservableObject {
     @Published var isLoading: Bool = false
     /// The organisation whose operatives load last finished (read or failed). Warnings wait for it.
     private(set) var finishedLoadOrganizationId: String?
+    /// The organisation whose `operatives` list has had its first answer since it was opened — the one-off load
+    /// finished (read or failed) or the live listener answered from the server. Published so a screen that waits for
+    /// the list (Scheduling group edit prefill) runs again when it arrives; `isLoading` alone starts as false, so it
+    /// cannot tell "not started yet" from "loaded". Reset on a company switch.
+    @Published private(set) var operativesLoadedOrganizationId: String?
     @Published var errorMessage: String?
     /// RULEBOOK 1.59.0 §11 `FORMER_PERSON_RECORD_SKIPPED_MESSAGE`: set when a delete went ahead but the row's former-person
     /// record could not be kept (the deleter is told; an admin can link the id later in Data health).
@@ -370,6 +375,21 @@ class OperativeStore: ObservableObject {
     /// `operativesServerSnapshotOrganizationId`).
     func markOperativesServerSnapshot(organizationId: String) {
         operativesServerSnapshotOrganizationId = organizationId
+        if operativesLoadedOrganizationId != organizationId { operativesLoadedOrganizationId = organizationId }
+    }
+
+    /// True once the open organisation's `operatives` list has loaded at least once (and is not reloading).
+    var operativesLoadedForOpenOrganization: Bool {
+        Self.operativesLoaded(
+            isLoading: isLoading,
+            loadedOrganizationId: operativesLoadedOrganizationId,
+            openOrganizationId: firebaseBackend?.currentOrganization?.firestoreDocumentId
+        )
+    }
+
+    /// Pure form of `operativesLoadedForOpenOrganization` (tested): loaded for this organisation, not loading.
+    static func operativesLoaded(isLoading: Bool, loadedOrganizationId: String?, openOrganizationId: String?) -> Bool {
+        !isLoading && organizationIdsMatch(loadedOrganizationId, openOrganizationId)
     }
 
     /// RULEBOOK 1.89.0 §34 (review of #299): the open organisation's operatives and managers have finished loading, so a
@@ -390,6 +410,7 @@ class OperativeStore: ObservableObject {
 
     func discardInMemoryForOrganizationSwitch() {
         operativesServerSnapshotOrganizationId = nil
+        operativesLoadedOrganizationId = nil
         loadGeneration += 1
         pendingReloadAfterCurrentLoad = false
         isLoading = false
@@ -434,6 +455,9 @@ class OperativeStore: ObservableObject {
                 if loadGeneration == generation {
                     isLoading = false
                     finishedLoadOrganizationId = loadingOrganizationId
+                    if let loadingOrganizationId, operativesLoadedOrganizationId != loadingOrganizationId {
+                        operativesLoadedOrganizationId = loadingOrganizationId
+                    }
                     if pendingReloadAfterCurrentLoad {
                         pendingReloadAfterCurrentLoad = false
                         if firebaseBackend?.hasBootstrappedOrgDataLoad == true,

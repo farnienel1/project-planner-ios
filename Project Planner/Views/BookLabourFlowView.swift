@@ -261,21 +261,31 @@ struct BookLabourFlowView: View {
     private func gateScreen<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
         if embedsNavigationStack {
             NavigationStack {
-                content()
+                gateScreenPage(content)
                     .navigationTitle("Book labour")
                     .navigationBarTitleDisplayMode(.inline)
+                    .ppNavyNavigationBar()
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
                             Button("Close") { dismiss() }
                                 .accessibilityIdentifier("bookLabour.noAccess.close")
+                                .font(.body.weight(.semibold))
+                                .foregroundStyle(.white)
                         }
                     }
             }
         } else {
-            content()
+            gateScreenPage(content)
                 .navigationTitle("Book labour")
                 .navigationBarTitleDisplayMode(.inline)
+                .ppNavyNavigationBar()
         }
+    }
+
+    /// The gate's content in the Book labour frame (navy band with the day over the content sheet; UI only).
+    private func gateScreenPage<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        bookLabourStatePage(content)
+            .background(PPColor.page.ignoresSafeArea())
     }
 
     private var isAtRootPhase: Bool {
@@ -454,33 +464,36 @@ struct BookLabourFlowView: View {
             if JobAccessContext.viewerPending {
                 // Review of #242: the signed-in person's profile has not loaded, so their team is not known yet — a
                 // loading state, never "Everyone is booked" or "no access".
-                if SmartCacheService.lastKnownOnline {
-                    ProgressView(JobAccessContext.viewerPendingMessage(isOnline: true))
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .padding()
-                } else {
-                    ContentUnavailableView(
-                        JobAccessContext.viewerPendingMessage(isOnline: false),
-                        systemImage: "wifi.slash"
-                    )
-                    .padding()
+                bookLabourStatePage {
+                    if SmartCacheService.lastKnownOnline {
+                        ProgressView(JobAccessContext.viewerPendingMessage(isOnline: true))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 40)
+                    } else {
+                        ContentUnavailableView(
+                            JobAccessContext.viewerPendingMessage(isOnline: false),
+                            systemImage: "wifi.slash"
+                        )
+                    }
                 }
             } else if candidates.isEmpty && !viewerScopeListsUnbookedLabour {
                 // RULEBOOK 1.31.0 §5 (web #262 `bookLabourListPhase` `noAccess`): a viewer whose warning scope cannot
                 // list unbooked labour is told so — never "Everyone is booked".
-                ContentUnavailableView(
-                    BookLabourCopy.noAccessTitle,
-                    systemImage: "eye.slash",
-                    description: Text(BookLabourCopy.noAccessMessage)
-                )
-                .padding()
+                bookLabourStatePage {
+                    ContentUnavailableView(
+                        BookLabourCopy.noAccessTitle,
+                        systemImage: "eye.slash",
+                        description: Text(BookLabourCopy.noAccessMessage)
+                    )
+                }
             } else if candidates.isEmpty {
-                ContentUnavailableView(
-                    "Everyone is booked",
-                    systemImage: "checkmark.circle",
-                    description: Text("No unbooked team members for this day.")
-                )
-                .padding()
+                bookLabourStatePage {
+                    ContentUnavailableView(
+                        "Everyone is booked",
+                        systemImage: "checkmark.circle",
+                        description: Text("No unbooked team members for this day.")
+                    )
+                }
             } else {
                 bookLabourPage(stats: personBandStats) {
                     personListCard
@@ -697,6 +710,17 @@ struct BookLabourFlowView: View {
             }
         }
         .scrollIndicators(.hidden)
+    }
+
+    /// A loading / empty / no-access state in the same frame as the list: the navy band with the day over the content
+    /// sheet, the state centred in a white card (UI only).
+    private func bookLabourStatePage<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        bookLabourPage {
+            bookLabourCard {
+                content()
+                    .frame(maxWidth: .infinity, minHeight: 220)
+            }
+        }
     }
 
     private func bookLabourBand(stats: [PPStatItem]) -> some View {

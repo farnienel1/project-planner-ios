@@ -430,14 +430,14 @@ struct ScheduleOperativeView: View {
     /// Changes whenever the people or bookings the group edit prefill waits for load (one `onChange`, kept small for the
     /// type checker).
     private var groupPrefillLoadKey: String {
-        "\(userStore.isLoading)|\(operativeStore.isLoading)|\(userStore.organizationUsers.count)|\(bookingStore.bookings.count)"
+        "\(userStore.isLoading)|\(operativeStore.operativesLoadedForOpenOrganization)|\(userStore.organizationUsers.count)|\(bookingStore.bookings.count)"
     }
 
     private func applyEditingGroupPrefillIfReady() {
         guard let gid = editingGroupId, !didApplyEditingGroupPrefill,
               ScheduleEditPrefill.groupPrefillReady(
                   usersLoading: userStore.isLoading,
-                  operativesLoading: operativeStore.isLoading,
+                  operativesLoaded: operativeStore.operativesLoadedForOpenOrganization,
                   rosterCount: userStore.organizationUsers.count
               ) else { return }
         if applyPrefillFromEditingGroup(gid) { didApplyEditingGroupPrefill = true }
