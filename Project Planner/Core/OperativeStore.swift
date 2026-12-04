@@ -45,8 +45,9 @@ class OperativeStore: ObservableObject {
     @Published var isLoading: Bool = false
     /// The organisation whose operatives load last finished (read or failed). Warnings wait for it.
     private(set) var finishedLoadOrganizationId: String?
-    /// The organisation whose `operatives` list has had its first answer since it was opened — the one-off load
-    /// finished (read or failed) or the live listener answered from the server. Published so a screen that waits for
+    /// The organisation whose `operatives` list has had its first successful answer since it was opened — the one-off
+    /// load read it from the server, or the live listener answered from the server. A failed, timed-out or cache-only
+    /// load does not count. Published so a screen that waits for
     /// the list (Scheduling group edit prefill) runs again when it arrives; `isLoading` alone starts as false, so it
     /// cannot tell "not started yet" from "loaded". Reset on a company switch.
     @Published private(set) var operativesLoadedOrganizationId: String?
@@ -375,6 +376,12 @@ class OperativeStore: ObservableObject {
     /// `operativesServerSnapshotOrganizationId`).
     func markOperativesServerSnapshot(organizationId: String) {
         operativesServerSnapshotOrganizationId = organizationId
+        markOperativesLoaded(organizationId: organizationId)
+    }
+
+    /// The `operatives` list answered successfully from the server for `organizationId` (the one-off load read it, or
+    /// the live listener's server snapshot). A failed, timed-out or cache-only load never calls this.
+    func markOperativesLoaded(organizationId: String) {
         if operativesLoadedOrganizationId != organizationId { operativesLoadedOrganizationId = organizationId }
     }
 
@@ -455,9 +462,6 @@ class OperativeStore: ObservableObject {
                 if loadGeneration == generation {
                     isLoading = false
                     finishedLoadOrganizationId = loadingOrganizationId
-                    if let loadingOrganizationId, operativesLoadedOrganizationId != loadingOrganizationId {
-                        operativesLoadedOrganizationId = loadingOrganizationId
-                    }
                     if pendingReloadAfterCurrentLoad {
                         pendingReloadAfterCurrentLoad = false
                         if firebaseBackend?.hasBootstrappedOrgDataLoad == true,
@@ -570,6 +574,9 @@ class OperativeStore: ObservableObject {
                         
                         print("🔥🔥🔥 DEBUG: ✅ Loaded \(self.operatives.count) operatives, \(self.managers.count) managers from Firebase (filtered from \(firebaseOperatives.count) docs)")
                         isOffline = false
+                        // Only a successful server read counts as loaded (never a failed or timed-out load, nor a
+                        // cache-only fallback): screens that wait for the list never act on an empty or partial one.
+                        markOperativesLoaded(organizationId: organizationId)
                     } else {
                         // Organization still nil after recovery attempt - use cached data
                         print("🔥🔥🔥 DEBUG: Organization still nil after recovery, using cached data")

@@ -1129,20 +1129,16 @@ enum TimesheetDraftStore {
         return await refreshFromCloud(userId: userId, weekStart: weekStart, firebaseBackend: firebaseBackend, organizationId: orgId) ?? draft
     }
 
-    /// The writer's alias ids for `canCreateTimesheetRevision` / `timesheetWriterIsReviewer` (`writerAliasIds`), as web
-    /// `userIdsSharingEmail`: every users document of the organisation on the writer's email, with the stored
-    /// `sameEmailUserIds` (a roster not loaded yet still gives those). So the writer is matched under every id they go by.
+    /// The writer's alias ids for `canCreateTimesheetRevision` / `timesheetWriterIsReviewer` (`writerAliasIds`): every
+    /// id the writer goes by, from the shared same-person rule (`personIdSet` over the live roster:
+    /// `RulebookPeople.ownerIds` — own id, `formerUserIds`, `sameEmailUserIds`, every users document of the organisation
+    /// on their email), never a screen's own email lookup. Falls back to the stored ids when the script did not answer.
     static func revisionWriterAliasIds(_ writer: AppUser, users: [AppUser] = RulebookRosterSnapshot.users) -> [String] {
         var out: [String] = []
-        func add(_ id: String) {
+        for id in RulebookPeople.ownerIds(for: writer, users: users) {
             let trimmed = id.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty, !out.contains(trimmed) else { return }
+            guard !trimmed.isEmpty, !out.contains(trimmed) else { continue }
             out.append(trimmed)
-        }
-        writer.sameEmailUserIds.forEach(add)
-        let email = writer.email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if !email.isEmpty {
-            users.filter { $0.email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == email }.map(\.id).forEach(add)
         }
         return out
     }

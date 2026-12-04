@@ -192,6 +192,25 @@ final class Rulebook1104FollowupsTests: XCTestCase {
         )
     }
 
+    /// The writer's alias ids are the shared same-person rule (`personIdSet` via `RulebookPeople.ownerIds`), never the
+    /// screen's own email lookup.
+    func testRevisionWriterAliasIdsUseThePersonIdSetRule() throws {
+        var writer = account("w-1", email: "lm@x.test")
+        writer.formerUserIds = ["w-invite"]
+        let second = account("w-2", email: "LM@x.test")
+        let users = [writer, second]
+        XCTAssertEqual(
+            Set(TimesheetDraftStore.revisionWriterAliasIds(writer, users: users)),
+            Set(RulebookPeople.ownerIds(for: writer, users: users))
+        )
+        XCTAssertTrue(TimesheetDraftStore.revisionWriterAliasIds(writer, users: users).contains("w-invite"))
+        let view = try source("Project Planner/Views/InvoicingView.swift")
+        let start = try XCTUnwrap(view.range(of: "static func revisionWriterAliasIds("))
+        let body = String(view[start.lowerBound...].prefix(600))
+        XCTAssertTrue(body.contains("RulebookPeople.ownerIds(for: writer, users: users)"))
+        XCTAssertFalse(body.contains("users.filter"), "no own same-email lookup")
+    }
+
     func testReviewerCreateRevisionReadsTheSheetFiledUnderTheOlderId() throws {
         let view = try source("Project Planner/Views/InvoicingView.swift")
         let start = try XCTUnwrap(view.range(of: "private func createRevisionForPerson()"))
@@ -267,6 +286,23 @@ final class Rulebook1104FollowupsTests: XCTestCase {
         XCTAssertFalse(view.contains("operativesLoading: operativeStore.isLoading"),
                        "not loading is also true before the Operatives list has started loading")
         XCTAssertTrue(view.contains("if applyPrefillFromEditingGroup(gid) { didApplyEditingGroupPrefill = true }"))
+    }
+
+    /// A failed, timed-out or cache-only one-off load never marks the Operatives list loaded: only the successful server
+    /// read (or the live listener's server answer) does, so the group edit never prefills from an empty list.
+    func testFailedOperativesLoadDoesNotCountAsLoaded() throws {
+        let store = OperativeStore()
+        store.markOperativesLoaded(organizationId: "TEST-ORG")
+        XCTAssertEqual(store.operativesLoadedOrganizationId, "TEST-ORG")
+        let text = try source("Project Planner/Core/OperativeStore.swift")
+        XCTAssertEqual(text.components(separatedBy: "operativesLoadedOrganizationId = ").count - 1, 2,
+                       "set only in markOperativesLoaded and cleared on a company switch")
+        let success = try XCTUnwrap(text.range(of: "markOperativesLoaded(organizationId: organizationId)\n"))
+        let before = String(text[..<success.lowerBound].suffix(700))
+        XCTAssertTrue(before.contains("isOffline = false"), "marked only after the successful Firebase read")
+        let deferStart = try XCTUnwrap(text.range(of: "finishedLoadOrganizationId = loadingOrganizationId"))
+        XCTAssertFalse(String(text[deferStart.upperBound...].prefix(200)).contains("operativesLoaded"),
+                       "the load's defer (which also runs on failure) does not mark it loaded")
     }
 
     /// The Operatives list counts as loaded only once it has answered for the open organisation — never merely because
