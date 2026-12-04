@@ -245,6 +245,7 @@ struct ProjectDetailView: View {
                 .environmentObject(firebaseBackend)
                 .environmentObject(managerScheduleStore)
                 .environmentObject(notificationService)
+                .environmentObject(smartCache)
                 .preference(key: HideBottomMenuKey.self, value: true)
         }
         .sheet(item: $bookingEditTarget, onDismiss: {

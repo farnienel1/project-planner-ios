@@ -18,6 +18,8 @@ struct ScheduleOperativeView: View {
     @EnvironmentObject var holidayStore: HolidayStore
     @EnvironmentObject var firebaseBackend: FirebaseBackend
     @EnvironmentObject var managerScheduleStore: ManagerScheduleStore
+    /// Observed online state for the group-edit waiting note.
+    @EnvironmentObject var smartCache: SmartCacheService
     
     let project: Project
     /// When opening from a project week booking row, pre-selects operative/date/hours and replaces that booking after confirm.
@@ -1292,20 +1294,33 @@ struct ScheduleOperativeView: View {
         .onChange(of: groupPrefillLoadKey) { _, _ in applyEditingGroupPrefillIfReady() }
     }
 
-    /// While a group edit's prefill waits for the people list (`groupPrefillReady`), say so — never a silent empty form.
-    /// Offline, or after the Operatives load failed, the note says the booking can't be edited until the list loads.
+    /// While a group edit's prefill has not been applied, say why — never a silent empty form
+    /// (`ScheduleEditPrefill.groupPrefillWaitState`): still loading people, people can't load (offline, or a load
+    /// failed / left the roster empty), or the people are loaded but the group has no bookings here any more.
     @ViewBuilder
     private var groupPrefillWaitingSection: some View {
         if editingGroupId != nil && !didApplyEditingGroupPrefill {
-            let stalled = operativeStore.errorMessage != nil || !SmartCacheService.lastKnownOnline
+            let state = ScheduleEditPrefill.groupPrefillWaitState(
+                usersLoading: userStore.isLoading,
+                usersFailed: userStore.errorMessage != nil,
+                operativesLoading: operativeStore.isLoading,
+                operativesFailed: operativeStore.errorMessage != nil,
+                operativesLoaded: operativeStore.operativesLoadedForOpenOrganization,
+                rosterCount: userStore.organizationUsers.count,
+                bookingsLoading: bookingStore.isLoading,
+                isOnline: smartCache.isOnline
+            )
             HStack(alignment: .center, spacing: 12) {
-                if stalled {
-                    PPIconTile(symbol: "wifi.exclamationmark", family: .people, size: 36)
-                } else {
+                switch state {
+                case .loading:
                     ProgressView()
                         .frame(width: 36, height: 36)
+                case .cannotLoad:
+                    PPIconTile(symbol: "wifi.exclamationmark", family: .people, size: 36)
+                case .groupMissing:
+                    PPIconTile(symbol: "calendar.badge.exclamationmark", family: .people, size: 36)
                 }
-                Text(stalled ? ScheduleEditPrefill.waitingForPeopleStalledNote : ScheduleEditPrefill.waitingForPeopleNote)
+                Text(ScheduleEditPrefill.groupPrefillWaitNote(state))
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -2247,5 +2262,6 @@ extension Array {
     .environmentObject(UserStore())
     .environmentObject(HolidayStore())
     .environmentObject(FirebaseBackend())
+    .environmentObject(SmartCacheService())
 }
 

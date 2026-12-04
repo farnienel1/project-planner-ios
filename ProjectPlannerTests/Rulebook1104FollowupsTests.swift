@@ -288,7 +288,8 @@ final class Rulebook1104FollowupsTests: XCTestCase {
         XCTAssertTrue(view.contains("if applyPrefillFromEditingGroup(gid) { didApplyEditingGroupPrefill = true }"))
         // While it waits, the screen says so (never a silent empty form).
         XCTAssertTrue(view.contains("if editingGroupId != nil && !didApplyEditingGroupPrefill {"))
-        XCTAssertTrue(view.contains("ScheduleEditPrefill.waitingForPeopleStalledNote : ScheduleEditPrefill.waitingForPeopleNote"))
+        XCTAssertTrue(view.contains("ScheduleEditPrefill.groupPrefillWaitState("))
+        XCTAssertTrue(view.contains("isOnline: smartCache.isOnline"), "the observed online state, not a static flag")
         XCTAssertTrue(view.contains(".accessibilityIdentifier(\"scheduleOperative.groupPrefillWaiting\")"))
         XCTAssertEqual(ScheduleEditPrefill.waitingForPeopleNote, "Loading people…")
     }
@@ -316,6 +317,33 @@ final class Rulebook1104FollowupsTests: XCTestCase {
         XCTAssertFalse(String(text[catchStart.upperBound...].prefix(1500)).contains("markOperativesLoaded"))
         let deferStart = try XCTUnwrap(text.range(of: "finishedLoadOrganizationId = loadingOrganizationId"))
         XCTAssertFalse(String(text[deferStart.upperBound...].prefix(200)).contains("operativesLoaded"))
+    }
+
+    func testGroupPrefillWaitStateSaysWhy() {
+        typealias P = ScheduleEditPrefill
+        func state(usersLoading: Bool = false, usersFailed: Bool = false, operativesLoading: Bool = false,
+                   operativesFailed: Bool = false, operativesLoaded: Bool = true, rosterCount: Int = 3,
+                   bookingsLoading: Bool = false, isOnline: Bool = true) -> P.GroupPrefillWaitState {
+            P.groupPrefillWaitState(usersLoading: usersLoading, usersFailed: usersFailed, operativesLoading: operativesLoading,
+                                    operativesFailed: operativesFailed, operativesLoaded: operativesLoaded,
+                                    rosterCount: rosterCount, bookingsLoading: bookingsLoading, isOnline: isOnline)
+        }
+        // People ready but no prefill: the group is not on the schedule (no spinner)...
+        XCTAssertEqual(state(), .groupMissing)
+        XCTAssertEqual(P.groupPrefillWaitNote(.groupMissing), "This booking is no longer on the schedule.")
+        // ...unless the schedule itself is still loading.
+        XCTAssertEqual(state(bookingsLoading: true), .loading)
+        // Loading people: the spinner, even with a stale error from an earlier load.
+        XCTAssertEqual(state(operativesLoading: true, operativesFailed: true, operativesLoaded: false), .loading)
+        XCTAssertEqual(state(usersLoading: true, usersFailed: true), .loading)
+        XCTAssertEqual(state(operativesLoaded: false), .loading, "not started yet")
+        // Can't load: offline, a failed people load, or the roster still empty once the Operatives list answered.
+        XCTAssertEqual(state(operativesLoaded: false, isOnline: false), .cannotLoad)
+        XCTAssertEqual(state(operativesFailed: true, operativesLoaded: false), .cannotLoad)
+        XCTAssertEqual(state(usersFailed: true, rosterCount: 0), .cannotLoad)
+        XCTAssertEqual(state(rosterCount: 0), .cannotLoad)
+        XCTAssertEqual(P.groupPrefillWaitNote(.loading), "Loading people…")
+        XCTAssertEqual(P.groupPrefillWaitNote(.cannotLoad), P.waitingForPeopleStalledNote)
     }
 
     /// The Operatives list counts as loaded only once it has answered for the open organisation — never merely because
