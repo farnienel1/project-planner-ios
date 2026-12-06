@@ -205,8 +205,8 @@ final class VariationTrackerDragTests: XCTestCase {
     func testTrackerOffersTheWayToUnlockAndShowsNoPreviousNumber() throws {
         let view = try source("Project Planner/Views/Variations/VariationTrackerView.swift")
         XCTAssertTrue(view.contains("withStatus(.open"))
-        XCTAssertTrue(view.contains("Button(\"Reopen\")"))
-        XCTAssertTrue(view.contains("Button(\"Unlock order\")"))
+        XCTAssertTrue(view.contains("Button(CanonicalBusinessEngine.variationReopenButtonLabel)"), "1.105.0: the label comes from the rulebook")
+        XCTAssertTrue(view.contains("Button(CanonicalBusinessEngine.variationUnlockOrderButtonLabel)"), "1.105.0: the label comes from the rulebook")
         XCTAssertTrue(view.contains("unlockVariationTrackerOrder("))
         XCTAssertFalse(view.contains("Text(\"was "), "owner 23 Nov: no \"was VO-003\" on the iPhone tracker")
         XCTAssertTrue(try source("Project Planner/Views/Variations/VariationDetailView.swift").contains("opened.withStatus(status"),
