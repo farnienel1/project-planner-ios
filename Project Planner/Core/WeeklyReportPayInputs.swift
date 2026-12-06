@@ -52,6 +52,8 @@ enum WeeklyReportPayInputs {
     struct Built {
         let input: [String: Any]
         let people: [String: Person]
+        /// The company's `operatives` rows as `catalogueOperativePaySubjects` reads them (for `weeklyReportPricedPeople`).
+        var catalogueOperativeRows: [[String: Any]] = []
     }
 
     /// The `weeklyReportPayRows` input and the people it names (by person id).
@@ -109,51 +111,23 @@ enum WeeklyReportPayInputs {
         ]
         // Never `showAllPay` in the app: with no viewer every figure is hidden (`reportPayForViewer`).
         input["viewer"] = s.viewer.map { $0 as Any } ?? NSNull()
-        return Built(input: input, people: people)
+        return Built(input: input, people: people, catalogueOperativeRows: s.operatives.map(\.catalogueOperativeRow))
     }
 
-    /// Web #342 `pricedUserIds`: the users documents whose pay this report reads — the people of its bookings, approved
-    /// timesheet weeks and timesheets in the range, matched over every id each person goes by, without case (first
-    /// person wins), as `weeklyReportPayRows` matches them. The report waits only for these people's pay.
-    static func pricedUserIds(_ built: Built) -> Set<String> {
-        var owner: [String: Person] = [:]
-        for person in built.people.values.sorted(by: { $0.id < $1.id }) {
-            for id in [person.id] + person.ids {
-                let key = normalizedId(id)
-                if !key.isEmpty, owner[key] == nil { owner[key] = person }
-            }
-        }
-        var out = Set<String>()
-        func note(_ id: Any?) {
-            guard let id = id as? String, let person = owner[normalizedId(id)], let user = person.user else { return }
-            out.insert(user.id)
-        }
-        for row in built.input["bookings"] as? [[String: Any]] ?? [] { note(row["personId"]) }
-        for row in built.input["timesheetWeeks"] as? [[String: Any]] ?? [] { note(row["userId"]) }
-        for row in built.input["sheets"] as? [[String: Any]] ?? [] { note(row["personId"]) }
-        return out
-    }
-
-    /// Web #347 item 4 `pricedCatalogueOperativeIds`: the catalogue `operatives` rows (people with no account) whose pay
-    /// this report reads, matched as `pricedUserIds` matches users. Row document ids, as stored.
-    static func pricedCatalogueOperativeIds(_ built: Built) -> Set<String> {
-        var owner: [String: Person] = [:]
-        for person in built.people.values.sorted(by: { $0.id < $1.id }) {
-            for id in [person.id] + person.ids {
-                let key = normalizedId(id)
-                if !key.isEmpty, owner[key] == nil { owner[key] = person }
-            }
-        }
-        var out = Set<String>()
-        func note(_ id: Any?) {
-            guard let id = id as? String, let person = owner[normalizedId(id)],
-                  person.user == nil, person.operative != nil else { return }
-            out.insert(person.id)
-        }
-        for row in built.input["bookings"] as? [[String: Any]] ?? [] { note(row["personId"]) }
-        for row in built.input["timesheetWeeks"] as? [[String: Any]] ?? [] { note(row["userId"]) }
-        for row in built.input["sheets"] as? [[String: Any]] ?? [] { note(row["personId"]) }
-        return out
+    /// Rulebook 1.106.0 §7 `weeklyReportPricedPeople`: the people whose pay this report reads — `userIds` (users
+    /// documents) and `catalogueOperativeIds` (`operatives` rows with no account) — matched exactly as
+    /// `weeklyReportPayRows` matches the same `people`, bookings, approved weeks and sheets. The report waits only for
+    /// these people's pay. Nil when the rulebook did not answer.
+    static func pricedPeople(_ built: Built) -> (userIds: Set<String>, catalogueOperativeIds: Set<String>)? {
+        let input: [String: Any] = [
+            "people": built.input["people"] ?? [],
+            "bookings": built.input["bookings"] ?? [],
+            "timesheetWeeks": built.input["timesheetWeeks"] ?? [],
+            "sheets": built.input["sheets"] ?? [],
+            "operatives": built.catalogueOperativeRows,
+            "users": built.input["roster"] ?? [],
+        ]
+        return CanonicalBusinessEngine.weeklyReportPricedPeople(input)
     }
 
     /// `weeklyReportLeaveRows` people: every person with all their ids and their email.

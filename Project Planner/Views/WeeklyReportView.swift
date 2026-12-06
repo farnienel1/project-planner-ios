@@ -1203,20 +1203,20 @@ struct WeeklyReportView: View {
 
     /// The weekly report's `weeklyReportPayRows` answer for the report range, with the people it names. Throws when
     /// the rulebook did not answer (pay is never shown from a partial calculation).
-    /// Web #342: the pay gate over the people this report prices (`pricedUserIds`) and the PAYE people of its overtime
+    /// Web #342: the pay gate over the people this report prices (rulebook 1.106.0 `weeklyReportPricedPeople`) and the PAYE people of its overtime
     /// section. Ready when the switch is off.
     private func reportPayGate() -> ReportPayGate {
-        guard let built = try? weeklyReportPayInputs() else {
+        guard let built = try? weeklyReportPayInputs(), let priced = WeeklyReportPayInputs.pricedPeople(built) else {
             // The pricing itself fails later with its own calculation message.
             return ReportPayGate(status: .ready, message: nil)
         }
-        var ids = WeeklyReportPayInputs.pricedUserIds(built)
+        var ids = priced.userIds
         ids.formUnion(payeOvertimePeopleIds())
         let people = userStore.organizationUsers.filter { ids.contains($0.id) }
         let usersGate = PrivatePayOverlayReadiness.reportGate(people: people)
         guard usersGate.status == .ready else { return usersGate }
         // Web #347 item 4: the catalogue operatives it prices (no app account) wait for their own pay profile too.
-        let catalogue = WeeklyReportPayInputs.pricedCatalogueOperativeIds(built).sorted().map { id in
+        let catalogue = priced.catalogueOperativeIds.sorted().map { id in
             (id: id, name: built.people[id]?.name ?? id)
         }
         return PrivatePayOverlayReadiness.catalogueReportGate(operatives: catalogue) { operativeStore.cataloguePayStatus(for: $0) }
