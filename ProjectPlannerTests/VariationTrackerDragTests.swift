@@ -97,6 +97,34 @@ final class VariationTrackerDragTests: XCTestCase {
         XCTAssertEqual(CanonicalBusinessEngine.variationPinnedMoveText(voNumber: "VO-001", status: "open"), CanonicalBusinessEngine.variationPinnedMessage)
     }
 
+    /// RULEBOOK 1.105.0: the tracker's reopen, unlock and save words come from the packed script.
+    func testTrackerWordingComesFromTheRulebook() throws {
+        let pinned = "VO-003 is submitted and locked. \(CanonicalBusinessEngine.variationPinnedMessage)"
+        XCTAssertEqual(
+            CanonicalBusinessEngine.variationPinnedMoveText(voNumber: "VO-003", status: "submitted", mayReopen: true),
+            "\(pinned) To move it, reopen it: change its status back to Open."
+        )
+        XCTAssertEqual(
+            CanonicalBusinessEngine.variationPinnedMoveText(voNumber: "VO-003", status: "submitted", mayReopen: false),
+            "\(pinned) An admin or a manager can reopen it."
+        )
+        XCTAssertEqual(CanonicalBusinessEngine.variationReopenedMessage(voNumber: "VO-003"), "VO-003 is open again. Drag it to its new place.")
+        XCTAssertEqual(CanonicalBusinessEngine.variationReopenButtonLabel, "Reopen")
+        XCTAssertEqual(CanonicalBusinessEngine.variationUnlockOrderButtonLabel, "Unlock order")
+        XCTAssertEqual(CanonicalBusinessEngine.variationOrderUnlockedMessage, "Order unlocked. You can drag open variations again.")
+        XCTAssertEqual(CanonicalBusinessEngine.variationRenumberSavedMessage(changed: [], copiesFailed: false), "Order saved. No numbers changed.")
+        XCTAssertEqual(
+            CanonicalBusinessEngine.variationRenumberSavedMessage(changed: [(from: "VO-004", to: "VO-003")], copiesFailed: true),
+            "Saved: VO-004 → VO-003. The copy older iPhone builds read did not all update — save again."
+        )
+        XCTAssertEqual(CanonicalBusinessEngine.variationRenumberFailedMessage("offline"), "Nothing was renumbered: offline")
+        XCTAssertEqual(CanonicalBusinessEngine.variationRenumberFailedMessage(""), "Nothing was renumbered.")
+        let view = try source("Project Planner/Views/Variations/VariationTrackerView.swift")
+        XCTAssertFalse(view.contains("\"Order saved. No numbers changed.\""))
+        XCTAssertFalse(view.contains("can reopen it.\""))
+        XCTAssertFalse(view.contains("is open again"))
+    }
+
     // MARK: Refusals
 
     func testConflictWhenTheVariationsChangedSinceLoad() throws {
@@ -177,8 +205,8 @@ final class VariationTrackerDragTests: XCTestCase {
     func testTrackerOffersTheWayToUnlockAndShowsNoPreviousNumber() throws {
         let view = try source("Project Planner/Views/Variations/VariationTrackerView.swift")
         XCTAssertTrue(view.contains("withStatus(.open"))
-        XCTAssertTrue(view.contains("Button(\"Reopen\")"))
-        XCTAssertTrue(view.contains("Button(\"Unlock order\")"))
+        XCTAssertTrue(view.contains("Button(CanonicalBusinessEngine.variationReopenButtonLabel)"), "1.105.0: the label comes from the rulebook")
+        XCTAssertTrue(view.contains("Button(CanonicalBusinessEngine.variationUnlockOrderButtonLabel)"), "1.105.0: the label comes from the rulebook")
         XCTAssertTrue(view.contains("unlockVariationTrackerOrder("))
         XCTAssertFalse(view.contains("Text(\"was "), "owner 23 Nov: no \"was VO-003\" on the iPhone tracker")
         XCTAssertTrue(try source("Project Planner/Views/Variations/VariationDetailView.swift").contains("opened.withStatus(status"),

@@ -210,17 +210,25 @@ struct VariationTrackerView: View {
     /// Owner 23 Nov: the locked message says how to unlock it — reopen (status back to Open) — and offers Reopen to
     /// people who may change the status.
     private func showPinned(_ variation: Variation) {
-        let locked = CanonicalBusinessEngine.variationPinnedMoveText(voNumber: variation.voNumber, status: variation.status.rawValue)
-        let hint = canEditVariation
-            ? "To move it, reopen it: change its status back to Open."
-            : "An admin or a manager assigned to this job can reopen it."
-        message = TrackerMessage(text: "\(locked) \(hint)", tone: .locked, reopenId: canEditVariation ? variation.id : nil)
+        // RULEBOOK 1.105.0: the words come from `variationPinnedMoveText(row, { mayReopen })`.
+        let text = CanonicalBusinessEngine.variationPinnedMoveText(
+            voNumber: variation.voNumber,
+            status: variation.status.rawValue,
+            mayReopen: canEditVariation
+        )
+        // RULEBOOK 1.105.0: Reopen only while the order can be dragged (locked, off or offline: the words alone).
+        message = TrackerMessage(text: text, tone: .locked, reopenId: canEditVariation && canDrag ? variation.id : nil)
     }
 
     /// Reopen: the status control's write (`Variation.withStatus(.open)`, RULEBOOK 1.63.0 `variationStatusWriteFields`:
     /// the number lock cleared in the same write), so the variation can then be dragged.
     private func reopen(_ variationId: String) async {
-        guard !busy, let opened = store.variations.first(where: { $0.id == variationId && !$0.isDeleted }) else { return }
+        // RULEBOOK 1.105.0: read as it is now; a variation removed or already reopened elsewhere is not written again.
+        guard !busy, canDrag, let opened = store.variations.first(where: { $0.id == variationId && !$0.isDeleted }) else { return }
+        guard CanonicalBusinessEngine.variationIsPinned(status: opened.status.rawValue, voNumberLocked: opened.voNumberLocked) else {
+            message = nil
+            return
+        }
         let orgId = (await firebaseBackend.resolveOrganizationIdForFirebaseWrites(
             preferredFallback: firebaseBackend.currentOrganization?.firestoreDocumentId
         )) ?? ""
@@ -234,7 +242,7 @@ struct VariationTrackerView: View {
         do {
             try await firebaseBackend.saveVariation(next, opened: opened, organizationId: orgId)
             store.upsert(next)
-            message = TrackerMessage(text: "\(opened.voNumber) is open again. Drag it to its new place.", tone: .ok)
+            message = TrackerMessage(text: CanonicalBusinessEngine.variationReopenedMessage(voNumber: opened.voNumber), tone: .ok)
         } catch {
             message = TrackerMessage(text: error.localizedDescription, tone: .warn)
         }
@@ -249,7 +257,7 @@ struct VariationTrackerView: View {
         defer { busy = false }
         do {
             try await firebaseBackend.unlockVariationTrackerOrder(parentId: project.documentId, organizationId: orgId)
-            message = TrackerMessage(text: "Order unlocked. You can drag open variations again.", tone: .ok)
+            message = TrackerMessage(text: CanonicalBusinessEngine.variationOrderUnlockedMessage, tone: .ok)
         } catch {
             message = TrackerMessage(text: error.localizedDescription, tone: .warn)
         }
@@ -286,12 +294,15 @@ struct VariationTrackerView: View {
                 baseRows: snapshot,
                 organizationId: orgId
             )
-            if result.changed.isEmpty {
-                message = TrackerMessage(text: "Order saved. No numbers changed.", tone: .ok)
-            } else {
-                let moves = result.changed.map { "\($0.from) → \($0.to)" }.joined(separator: ", ")
-                let copies = result.copiesFailed.isEmpty ? "" : " The copy older iPhone builds read did not all update — save again."
-                message = TrackerMessage(text: "Saved: \(moves).\(copies)", tone: result.copiesFailed.isEmpty ? .ok : .warn)
+            // RULEBOOK 1.105.0 `variationRenumberSavedMessage`: a failed copy is named after a positions-only save too.
+            message = TrackerMessage(
+                text: CanonicalBusinessEngine.variationRenumberSavedMessage(
+                    changed: result.changed.map { (from: $0.from, to: $0.to) },
+                    copiesFailed: !result.copiesFailed.isEmpty
+                ),
+                tone: result.copiesFailed.isEmpty ? .ok : .warn
+            )
+            if !result.changed.isEmpty {
                 let actorName = (userStore.currentUser?.fullName).flatMap { $0.isEmpty ? nil : $0 } ?? "Someone"
                 // Web: the job name stored on the variations (`baseRows[0].parentName`), else "this job".
                 let storedParentName = snapshot.first(where: { !$0.parentName.isEmpty })?.parentName ?? ""
@@ -311,7 +322,7 @@ struct VariationTrackerView: View {
         }
     }
 
-    /// Web's wording: the stale and pinned messages alone, anything else "Nothing was renumbered: …".
+    /// The stale and pinned messages alone, anything else `variationRenumberFailedMessage` (RULEBOOK 1.105.0).
     private static func failureMessage(_ error: Error) -> TrackerMessage {
         let text = (error as? VariationOrderSaveError)?.message ?? error.localizedDescription
         if text == CanonicalBusinessEngine.variationPinnedMessage {
@@ -320,7 +331,7 @@ struct VariationTrackerView: View {
         if text == CanonicalBusinessEngine.variationRenumberStaleMessage {
             return TrackerMessage(text: text, tone: .warn)
         }
-        return TrackerMessage(text: text.isEmpty ? "Nothing was renumbered." : "Nothing was renumbered: \(text)", tone: .warn)
+        return TrackerMessage(text: CanonicalBusinessEngine.variationRenumberFailedMessage(text), tone: .warn)
     }
 
     // MARK: - Views
@@ -349,7 +360,7 @@ struct VariationTrackerView: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("variationTracker.locked")
                     if canReorder {
-                        Button("Unlock order") { Task { await unlockOrder() } }
+                        Button(CanonicalBusinessEngine.variationUnlockOrderButtonLabel) { Task { await unlockOrder() } }
                             .font(.footnote.weight(.semibold))
                             .buttonStyle(.borderless)
                             .foregroundStyle(PPColor.brand)
@@ -376,7 +387,7 @@ struct VariationTrackerView: View {
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
             if let reopenId = message.reopenId {
-                Button("Reopen") { Task { await reopen(reopenId) } }
+                Button(CanonicalBusinessEngine.variationReopenButtonLabel) { Task { await reopen(reopenId) } }
                     .font(.footnote.weight(.semibold))
                     .buttonStyle(.borderless)
                     .foregroundStyle(PPColor.brand)
