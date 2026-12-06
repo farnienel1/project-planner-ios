@@ -322,9 +322,14 @@ struct ContentView: View {
             }
             // Launch checklist 1.128: a line manager change (or anyone joining / leaving) reaches the roster live; the
             // expiry reminders this phone schedules for its reports follow it, a moment after the roster settles.
+            // Only fields the rules read (`WarningsRosterFingerprint`: line managers, level, active, membership),
+            // never a `lastSeenAt` heartbeat or a push-token write (review of #338).
             .onReceive(
-                NotificationCenter.default.publisher(for: .rulebookRosterDidChange)
-                    .debounce(for: .seconds(2), scheduler: RunLoop.main)
+                userStore.$organizationUsers
+                    .map { WarningsRosterFingerprint.value($0) }
+                    .removeDuplicates()
+                    .dropFirst()
+                    .debounce(for: .seconds(2), scheduler: DispatchQueue.main)
             ) { _ in
                 Task { await notificationService.refreshQualificationExpiryReminders() }
             }

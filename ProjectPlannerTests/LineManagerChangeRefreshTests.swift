@@ -14,16 +14,16 @@ final class LineManagerChangeRefreshTests: XCTestCase {
 
     func testHomeRefreshesWhenTheRosterChangesWithoutChangingItsSize() throws {
         let home = try source("Project Planner/Views/HomeView.swift")
-        XCTAssertTrue(home.contains("rosterRevision: RulebookRosterSnapshot.revision"))
-        XCTAssertTrue(home.contains("var rosterRevision: Int"))
+        XCTAssertTrue(home.contains("rosterFingerprint: WarningsRosterFingerprint.value(userStore.organizationUsers)"))
+        XCTAssertTrue(home.contains("var rosterFingerprint: Int"))
     }
 
     func testExpiryRemindersFollowRosterChanges() throws {
         let content = try source("Project Planner/ContentView.swift")
-        guard let range = content.range(of: "publisher(for: .rulebookRosterDidChange)") else {
+        guard let range = content.range(of: ".map { WarningsRosterFingerprint.value($0) }") else {
             return XCTFail("ContentView does not listen for roster changes")
         }
-        let after = content[range.upperBound...].prefix(400)
+        let after = content[range.upperBound...].prefix(300)
         XCTAssertTrue(after.contains("refreshQualificationExpiryReminders()"))
     }
 }
