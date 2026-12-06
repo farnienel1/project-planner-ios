@@ -216,13 +216,19 @@ struct VariationTrackerView: View {
             status: variation.status.rawValue,
             mayReopen: canEditVariation
         )
-        message = TrackerMessage(text: text, tone: .locked, reopenId: canEditVariation ? variation.id : nil)
+        // RULEBOOK 1.105.0: Reopen only while the order can be dragged (locked, off or offline: the words alone).
+        message = TrackerMessage(text: text, tone: .locked, reopenId: canEditVariation && canDrag ? variation.id : nil)
     }
 
     /// Reopen: the status control's write (`Variation.withStatus(.open)`, RULEBOOK 1.63.0 `variationStatusWriteFields`:
     /// the number lock cleared in the same write), so the variation can then be dragged.
     private func reopen(_ variationId: String) async {
-        guard !busy, let opened = store.variations.first(where: { $0.id == variationId && !$0.isDeleted }) else { return }
+        // RULEBOOK 1.105.0: read as it is now; a variation removed or already reopened elsewhere is not written again.
+        guard !busy, canDrag, let opened = store.variations.first(where: { $0.id == variationId && !$0.isDeleted }) else { return }
+        guard CanonicalBusinessEngine.variationIsPinned(status: opened.status.rawValue, voNumberLocked: opened.voNumberLocked) else {
+            message = nil
+            return
+        }
         let orgId = (await firebaseBackend.resolveOrganizationIdForFirebaseWrites(
             preferredFallback: firebaseBackend.currentOrganization?.firestoreDocumentId
         )) ?? ""
