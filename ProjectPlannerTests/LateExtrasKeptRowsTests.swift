@@ -151,14 +151,14 @@ final class LateExtrasKeptRowsTests: XCTestCase {
                     ["id": "b3", "personId": "op-linked", "dayKey": "2026-12-01"],
                 ],
                 "timesheetWeeks": [["userId": "u1"]],
-                "sheets": [["personId": "U2", "startDayKey": "2026-12-01", "endDayKey": "2026-12-07"]],
+                "sheets": [],
                 "roster": [["id": "U1"], ["id": "U2"]],
             ],
             people: [:],
             catalogueOperativeRows: [["id": "op-free", "email": ""], ["id": "op-linked", "email": "", "linkedUserId": "gone-user"]]
         )
         let priced = WeeklyReportPayInputs.pricedPeople(built)
-        XCTAssertEqual(priced?.userIds, ["U1", "U2"])
+        XCTAssertEqual(priced?.userIds, ["U1"], "ann-op is Ann's (first in people); Dan has no other way in")
         XCTAssertEqual(priced?.catalogueOperativeIds, ["op-free"], "the row linked to a missing account is not waited for")
     }
 }

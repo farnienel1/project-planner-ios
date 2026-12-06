@@ -283,7 +283,7 @@ enum PrivatePayOverlayReadiness {
         return ReportPayGate(status: .ready, message: nil)
     }
 
-    /// Web #347 item 4 (`reportGatePeople` with `pricedCatalogueOperativeIds`): the catalogue operatives a report prices
+    /// Web #347 item 4 (`reportGatePeople` with `weeklyReportPricedPeople` `catalogueOperativeIds`): the catalogue operatives a report prices
     /// are waited for too — loading while any of their pay is still being read, refused naming them when a read failed.
     /// `status` is `OperativeStore.cataloguePayStatus(for:)` (ready while `privatePay` is off).
     static func catalogueReportGate(

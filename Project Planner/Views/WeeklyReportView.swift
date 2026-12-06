@@ -1203,12 +1203,17 @@ struct WeeklyReportView: View {
 
     /// The weekly report's `weeklyReportPayRows` answer for the report range, with the people it names. Throws when
     /// the rulebook did not answer (pay is never shown from a partial calculation).
-    /// Web #342: the pay gate over the people this report prices (rulebook 1.106.0 `weeklyReportPricedPeople`) and the PAYE people of its overtime
+    /// Web #342: the pay gate over the people this report prices (rulebook 1.106.0 `weeklyReportPricedPeople`)
+    /// and the PAYE people of its overtime
     /// section. Ready when the switch is off.
     private func reportPayGate() -> ReportPayGate {
-        guard let built = try? weeklyReportPayInputs(), let priced = WeeklyReportPayInputs.pricedPeople(built) else {
+        guard let built = try? weeklyReportPayInputs() else {
             // The pricing itself fails later with its own calculation message.
             return ReportPayGate(status: .ready, message: nil)
+        }
+        // No answer from the rulebook: never price people whose pay may still be loading.
+        guard let priced = WeeklyReportPayInputs.pricedPeople(built) else {
+            return ReportPayGate(status: .failed, message: TimesheetPayrollSummary.calculationFailedMessage)
         }
         var ids = priced.userIds
         ids.formUnion(payeOvertimePeopleIds())
