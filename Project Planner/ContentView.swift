@@ -6,6 +6,7 @@
 //
 
 import SwiftUI
+import Combine
 import FirebaseAuth
 
 // Preference key to track if we're in a detail view (should hide bottom menu)
@@ -317,6 +318,14 @@ struct ContentView: View {
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for: .qualificationExpiryScheduleRefresh)) { _ in
+                Task { await notificationService.refreshQualificationExpiryReminders() }
+            }
+            // Launch checklist 1.128: a line manager change (or anyone joining / leaving) reaches the roster live; the
+            // expiry reminders this phone schedules for its reports follow it, a moment after the roster settles.
+            .onReceive(
+                NotificationCenter.default.publisher(for: .rulebookRosterDidChange)
+                    .debounce(for: .seconds(2), scheduler: RunLoop.main)
+            ) { _ in
                 Task { await notificationService.refreshQualificationExpiryReminders() }
             }
             .onReceive(NotificationCenter.default.publisher(for: .bookingStoreDidChange)) { _ in

@@ -1405,6 +1405,9 @@ struct HomeView: View {
             managerBookingCount: managerScheduleStore.managerSiteBookings.count,
             holidayCount: holidayStore.bookings.count,
             userCount: userStore.organizationUsers.count,
+            // Launch checklist 1.128: a roster change that keeps the count (a line manager moved) still refreshes Home's
+            // on-site / on-leave figures, which read the Daily Overview scope (`dailyOverviewScopeFor`).
+            rosterRevision: RulebookRosterSnapshot.revision,
             taskIncompleteCount: taskStore.tasks.filter { !$0.isCompleted }.count,
             isHomeProfileLoading: userStore.isHomeProfileLoading,
             currentUserId: userStore.currentUser?.id,
@@ -2019,6 +2022,7 @@ private struct HomeDataRefreshTrigger: Equatable {
     var managerBookingCount: Int
     var holidayCount: Int
     var userCount: Int
+    var rosterRevision: Int = 0
     var taskIncompleteCount: Int
     var isHomeProfileLoading: Bool
     var currentUserId: String?
