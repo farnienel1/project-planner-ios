@@ -68,10 +68,53 @@ enum ScheduleEditPrefill {
         return (editable, kept)
     }
 
-    /// The group edit prefill runs only once the people have loaded (users and the Operatives list not loading, the
-    /// roster not empty — the editor is on it), so an empty bookable list never puts every booking among the kept ones.
-    static func groupPrefillReady(usersLoading: Bool, operativesLoading: Bool, rosterCount: Int) -> Bool {
-        !usersLoading && !operativesLoading && rosterCount > 0
+    /// The group edit prefill runs only once the people have loaded (users not loading, the Operatives list loaded at
+    /// least once for this organisation — `OperativeStore.operativesLoadedForOpenOrganization`, never only "not loading",
+    /// which is also true before the load starts — and the roster not empty: the editor is on it), so an empty or not yet
+    /// loaded bookable list never puts every booking among the kept ones ("Not bookable — this booking is kept as it is.").
+    static func groupPrefillReady(usersLoading: Bool, operativesLoaded: Bool, rosterCount: Int) -> Bool {
+        !usersLoading && operativesLoaded && rosterCount > 0
+    }
+
+    /// Shown on a group edit while its prefill waits for the people list (UI only).
+    static let waitingForPeopleNote = "Loading people…"
+    /// Offline, or a people load failed or left the roster empty: the group can't be edited until the list loads.
+    static let waitingForPeopleStalledNote = "This booking can't be edited until the people list loads. Check your connection and try again."
+    /// The people are loaded but the edited group has no bookings in this phone's schedule (deleted elsewhere, or
+    /// outside the loaded days).
+    static let groupMissingNote = "This booking is no longer on the schedule."
+
+    /// Why a group edit's prefill has not been applied (UI only; the prefill itself waits for `groupPrefillReady`).
+    enum GroupPrefillWaitState: Equatable { case loading, cannotLoad, groupMissing }
+
+    /// A load in progress always shows the spinner, even with an older error still set. People ready (and the schedule
+    /// not loading) but no prefill: the group is not on the schedule. Otherwise: offline, a failed people load, or the
+    /// roster still empty after the Operatives list answered and users stopped loading → can't load; else loading.
+    static func groupPrefillWaitState(
+        usersLoading: Bool,
+        usersFailed: Bool,
+        operativesLoading: Bool,
+        operativesFailed: Bool,
+        operativesLoaded: Bool,
+        rosterCount: Int,
+        bookingsLoading: Bool,
+        isOnline: Bool
+    ) -> GroupPrefillWaitState {
+        if groupPrefillReady(usersLoading: usersLoading, operativesLoaded: operativesLoaded, rosterCount: rosterCount) {
+            return bookingsLoading ? .loading : .groupMissing
+        }
+        if usersLoading || operativesLoading { return .loading }
+        if !isOnline || usersFailed || operativesFailed { return .cannotLoad }
+        if operativesLoaded && rosterCount == 0 { return .cannotLoad }
+        return .loading
+    }
+
+    static func groupPrefillWaitNote(_ state: GroupPrefillWaitState) -> String {
+        switch state {
+        case .loading: return waitingForPeopleNote
+        case .cannotLoad: return waitingForPeopleStalledNote
+        case .groupMissing: return groupMissingNote
+        }
     }
 
     static let keptPendingNote = "Sign-up pending — this booking is kept as it is."

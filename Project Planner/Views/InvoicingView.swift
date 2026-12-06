@@ -777,7 +777,11 @@ enum TimesheetApprovalPolicy {
     /// the script did not answer) a write by anyone other than the subject counts as the reviewer's, as
     /// web's `saveTimesheetDraft` does, since only a reviewer may write someone else's sheet.
     static func writerIsReviewer(writerId: String, writer: AppUser?, subjectUserId: String, subject: AppUser?) -> Bool {
-        let writerIds = Set(([writerId] + (writer.map { [$0.id] + $0.formerUserIds + $0.sameEmailUserIds } ?? []))
+        // Every id the writer goes by, from the shared same-person rule (`personIdSet` over the live roster:
+        // `RulebookPeople.ownerIds`), never only the stored `sameEmailUserIds` — a second users document on the same
+        // email that the stored list does not name is still the writer.
+        let writerPersonIds = writer.map { RulebookPeople.ownerIds(for: $0, roster: RulebookRosterSnapshot.roster) } ?? []
+        let writerIds = Set(([writerId] + writerPersonIds)
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
             .filter { !$0.isEmpty })
         let fallback = !writerId.isEmpty
@@ -787,7 +791,7 @@ enum TimesheetApprovalPolicy {
             subjectUserId: subjectUserId,
             writerIsAdmin: writer?.isRosterAdmin ?? false,
             writerFormerIds: writer?.formerUserIds ?? [],
-            writerAliasIds: writer?.sameEmailUserIds ?? [],
+            writerAliasIds: writerPersonIds,
             subjectLineManagerIds: subject?.lineManagerUserIds ?? [],
             roster: RulebookRosterSnapshot.roster
         )
@@ -1125,20 +1129,18 @@ enum TimesheetDraftStore {
         return await refreshFromCloud(userId: userId, weekStart: weekStart, firebaseBackend: firebaseBackend, organizationId: orgId) ?? draft
     }
 
-    /// The writer's alias ids for `canCreateTimesheetRevision` / `timesheetWriterIsReviewer` (`writerAliasIds`), as web
-    /// `userIdsSharingEmail`: every users document of the organisation on the writer's email, with the stored
-    /// `sameEmailUserIds` (a roster not loaded yet still gives those). So the writer is matched under every id they go by.
-    static func revisionWriterAliasIds(_ writer: AppUser, users: [AppUser] = RulebookRosterSnapshot.users) -> [String] {
+    /// The writer's alias ids for `canCreateTimesheetRevision` / `timesheetWriterIsReviewer` (`writerAliasIds`): every
+    /// id the writer goes by, from the shared same-person rule (`personIdSet` over the live roster:
+    /// `RulebookPeople.ownerIds` — own id, `formerUserIds`, `sameEmailUserIds`, every users document of the organisation
+    /// on their email), never a screen's own email lookup. Falls back to the stored ids when the script did not answer.
+    static func revisionWriterAliasIds(_ writer: AppUser, users: [AppUser]? = nil) -> [String] {
+        // The live roster is built once per revision (`RulebookRosterSnapshot.roster`); a passed list is built here.
+        let roster = users.map { RulebookPeople.roster($0) } ?? RulebookRosterSnapshot.roster
         var out: [String] = []
-        func add(_ id: String) {
+        for id in RulebookPeople.ownerIds(for: writer, roster: roster) {
             let trimmed = id.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty, !out.contains(trimmed) else { return }
+            guard !trimmed.isEmpty, !out.contains(trimmed) else { continue }
             out.append(trimmed)
-        }
-        writer.sameEmailUserIds.forEach(add)
-        let email = writer.email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if !email.isEmpty {
-            users.filter { $0.email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == email }.map(\.id).forEach(add)
         }
         return out
     }

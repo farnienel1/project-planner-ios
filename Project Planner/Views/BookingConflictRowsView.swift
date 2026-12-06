@@ -444,6 +444,22 @@ enum BookingLeaveConflictItems {
         )
     }
 
+    /// RULEBOOK 1.104.0 §5 `bookingLeaveConflicts` (`personEmailSet`): leave whose `userId` / `operativeId` is the
+    /// person's email (older iOS builds stored it) is matched only when the person's email reaches the rule — the
+    /// roster carries users documents' emails, but an Operatives row with no account is not on it. The email of the
+    /// first Operatives row or users document under these ids (stored ids, matched without case). Inputs only.
+    static func email(operativeIds: [UUID], userIds: [String], operatives: [Operative], users: [AppUser]) -> String? {
+        let rowIds = Set(operativeIds.map { Booking.operativeMatchKey(for: $0).lowercased() })
+        let accountIds = Set(userIds.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() })
+        let fromRow = operatives.first { operativeIds.contains($0.id) || rowIds.contains($0.documentId.lowercased()) }?.email
+        let fromAccount = users.first { accountIds.contains($0.id.lowercased()) }?.email
+        for candidate in [fromRow, fromAccount] {
+            let trimmed = (candidate ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { return trimmed }
+        }
+        return nil
+    }
+
     static func items(
         booked: [Booked],
         dates: [Date],

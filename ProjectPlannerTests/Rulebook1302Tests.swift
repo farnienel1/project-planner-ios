@@ -125,6 +125,33 @@ final class Rulebook1302Tests: XCTestCase {
         ))
     }
 
+    /// The writer's ids come from the shared same-person rule (`personIdSet` over the live roster), never only the
+    /// stored `sameEmailUserIds`: a second users document on the writer's email that the stored list does not name is
+    /// still the writer, so their own sheet filed under it is never written as the reviewer's — even when the subject's
+    /// profile has not loaded (the fallback path).
+    func testWriterIdsComeFromTheSamePersonRule() throws {
+        let admin = person("TEST-ADMIN", role: .admin, admin: true)
+        XCTAssertTrue(admin.sameEmailUserIds.isEmpty)
+        var twin = person("TEST-ADMIN-TWIN", role: .admin, admin: true)
+        twin.email = admin.email
+        RulebookRosterSnapshot.update([admin, twin])
+        XCTAssertFalse(TimesheetApprovalPolicy.writerIsReviewer(
+            writerId: admin.id, writer: admin, subjectUserId: twin.id, subject: nil
+        ), "the twin document is the writer: their own sheet is the owner's")
+        let other = person("TEST-OP", role: .operative, operativeMode: true)
+        RulebookRosterSnapshot.update([admin, twin, other])
+        XCTAssertTrue(TimesheetApprovalPolicy.writerIsReviewer(
+            writerId: admin.id, writer: admin, subjectUserId: other.id, subject: nil
+        ), "someone else's sheet, subject not loaded: the reviewer's write, as before")
+
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Project Planner/Views/InvoicingView.swift")
+        let text = try String(contentsOf: url, encoding: .utf8)
+        XCTAssertFalse(text.contains("writerAliasIds: writer?.sameEmailUserIds"))
+        XCTAssertFalse(text.contains("$0.formerUserIds + $0.sameEmailUserIds } ?? []"))
+        XCTAssertTrue(text.contains("RulebookPeople.ownerIds(for: $0, roster: RulebookRosterSnapshot.roster)"))
+    }
+
     // MARK: Self-signed vs not (owner path)
 
     func testSelfSignedAdminKeepsTheSnapshotOnTheOwnerPath() {

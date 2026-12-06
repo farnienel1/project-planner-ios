@@ -18,6 +18,8 @@ struct ScheduleOperativeView: View {
     @EnvironmentObject var holidayStore: HolidayStore
     @EnvironmentObject var firebaseBackend: FirebaseBackend
     @EnvironmentObject var managerScheduleStore: ManagerScheduleStore
+    /// Observed online state for the group-edit waiting note.
+    @EnvironmentObject var smartCache: SmartCacheService
     
     let project: Project
     /// When opening from a project week booking row, pre-selects operative/date/hours and replaces that booking after confirm.
@@ -430,14 +432,14 @@ struct ScheduleOperativeView: View {
     /// Changes whenever the people or bookings the group edit prefill waits for load (one `onChange`, kept small for the
     /// type checker).
     private var groupPrefillLoadKey: String {
-        "\(userStore.isLoading)|\(operativeStore.isLoading)|\(userStore.organizationUsers.count)|\(bookingStore.bookings.count)"
+        "\(userStore.isLoading)|\(operativeStore.operativesLoadedForOpenOrganization)|\(userStore.organizationUsers.count)|\(bookingStore.bookings.count)"
     }
 
     private func applyEditingGroupPrefillIfReady() {
         guard let gid = editingGroupId, !didApplyEditingGroupPrefill,
               ScheduleEditPrefill.groupPrefillReady(
                   usersLoading: userStore.isLoading,
-                  operativesLoading: operativeStore.isLoading,
+                  operativesLoaded: operativeStore.operativesLoadedForOpenOrganization,
                   rosterCount: userStore.organizationUsers.count
               ) else { return }
         if applyPrefillFromEditingGroup(gid) { didApplyEditingGroupPrefill = true }
@@ -1283,12 +1285,52 @@ struct ScheduleOperativeView: View {
                         .strokeBorder(PPBookingColor.cardBorder, lineWidth: 0.5)
                 )
             }
+            groupPrefillWaitingSection
             keptPendingGroupSection
         }
         // RULEBOOK 1.102.0 §11: the group edit prefill waits until the people and the group's bookings have loaded, so
         // an empty bookable list never puts everyone among the kept bookings. (Here, not on the screen's long modifier
         // chain, which is at the type checker's limit.)
         .onChange(of: groupPrefillLoadKey) { _, _ in applyEditingGroupPrefillIfReady() }
+    }
+
+    /// While a group edit's prefill has not been applied, say why — never a silent empty form
+    /// (`ScheduleEditPrefill.groupPrefillWaitState`): still loading people, people can't load (offline, or a load
+    /// failed / left the roster empty), or the people are loaded but the group has no bookings here any more.
+    @ViewBuilder
+    private var groupPrefillWaitingSection: some View {
+        if editingGroupId != nil && !didApplyEditingGroupPrefill {
+            let state = ScheduleEditPrefill.groupPrefillWaitState(
+                usersLoading: userStore.isLoading,
+                usersFailed: userStore.errorMessage != nil,
+                operativesLoading: operativeStore.isLoading,
+                operativesFailed: operativeStore.errorMessage != nil,
+                operativesLoaded: operativeStore.operativesLoadedForOpenOrganization,
+                rosterCount: userStore.organizationUsers.count,
+                bookingsLoading: bookingStore.isLoading,
+                isOnline: smartCache.isOnline
+            )
+            HStack(alignment: .center, spacing: 12) {
+                switch state {
+                case .loading:
+                    ProgressView()
+                        .frame(width: 36, height: 36)
+                case .cannotLoad:
+                    PPIconTile(symbol: "wifi.exclamationmark", family: .people, size: 36)
+                case .groupMissing:
+                    PPIconTile(symbol: "calendar.badge.exclamationmark", family: .people, size: 36)
+                }
+                Text(ScheduleEditPrefill.groupPrefillWaitNote(state))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(PPColor.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("scheduleOperative.groupPrefillWaiting")
+        }
     }
 
     /// RULEBOOK 1.102.0 §11: the edited group's bookings whose person is not bookable (sign-up pending, inactive, deleted), shown read-only.
@@ -2220,5 +2262,6 @@ extension Array {
     .environmentObject(UserStore())
     .environmentObject(HolidayStore())
     .environmentObject(FirebaseBackend())
+    .environmentObject(SmartCacheService())
 }
 

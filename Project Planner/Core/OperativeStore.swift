@@ -45,6 +45,13 @@ class OperativeStore: ObservableObject {
     @Published var isLoading: Bool = false
     /// The organisation whose operatives load last finished (read or failed). Warnings wait for it.
     private(set) var finishedLoadOrganizationId: String?
+    /// The organisation whose `operatives` list has been returned at least once since it was opened — the one-off load
+    /// returned a list (from the server, or `getDocumentsPreferringServer`'s fallback to a non-empty cache when the server
+    /// timed out, was offline or refused, so an offline group edit still works, §2), or the live listener answered from
+    /// the server. A load that failed with an error (including a server failure with an empty cache) does not count. Published so a screen that waits for
+    /// the list (Scheduling group edit prefill) runs again when it arrives; `isLoading` alone starts as false, so it
+    /// cannot tell "not started yet" from "loaded". Reset on a company switch.
+    @Published private(set) var operativesLoadedOrganizationId: String?
     @Published var errorMessage: String?
     /// RULEBOOK 1.59.0 §11 `FORMER_PERSON_RECORD_SKIPPED_MESSAGE`: set when a delete went ahead but the row's former-person
     /// record could not be kept (the deleter is told; an admin can link the id later in Data health).
@@ -370,6 +377,27 @@ class OperativeStore: ObservableObject {
     /// `operativesServerSnapshotOrganizationId`).
     func markOperativesServerSnapshot(organizationId: String) {
         operativesServerSnapshotOrganizationId = organizationId
+        markOperativesLoaded(organizationId: organizationId)
+    }
+
+    /// The `operatives` list was returned for `organizationId` (the one-off load returned a list — server or non-empty
+    /// cache fallback — or the live listener's server snapshot). A load that failed with an error never calls this.
+    func markOperativesLoaded(organizationId: String) {
+        if operativesLoadedOrganizationId != organizationId { operativesLoadedOrganizationId = organizationId }
+    }
+
+    /// True once the open organisation's `operatives` list has loaded at least once (and is not reloading).
+    var operativesLoadedForOpenOrganization: Bool {
+        Self.operativesLoaded(
+            isLoading: isLoading,
+            loadedOrganizationId: operativesLoadedOrganizationId,
+            openOrganizationId: firebaseBackend?.currentOrganization?.firestoreDocumentId
+        )
+    }
+
+    /// Pure form of `operativesLoadedForOpenOrganization` (tested): loaded for this organisation, not loading.
+    static func operativesLoaded(isLoading: Bool, loadedOrganizationId: String?, openOrganizationId: String?) -> Bool {
+        !isLoading && organizationIdsMatch(loadedOrganizationId, openOrganizationId)
     }
 
     /// RULEBOOK 1.89.0 §34 (review of #299): the open organisation's operatives and managers have finished loading, so a
@@ -390,6 +418,7 @@ class OperativeStore: ObservableObject {
 
     func discardInMemoryForOrganizationSwitch() {
         operativesServerSnapshotOrganizationId = nil
+        operativesLoadedOrganizationId = nil
         loadGeneration += 1
         pendingReloadAfterCurrentLoad = false
         isLoading = false
@@ -546,6 +575,10 @@ class OperativeStore: ObservableObject {
                         
                         print("🔥🔥🔥 DEBUG: ✅ Loaded \(self.operatives.count) operatives, \(self.managers.count) managers from Firebase (filtered from \(firebaseOperatives.count) docs)")
                         isOffline = false
+                        // A returned list counts as loaded (the server's, or the non-empty cache fallback of
+                        // `getDocumentsPreferringServer`, so an offline group edit still works). A load that throws —
+                        // a failed read, or a server failure with an empty cache — never reaches this line.
+                        markOperativesLoaded(organizationId: organizationId)
                     } else {
                         // Organization still nil after recovery attempt - use cached data
                         print("🔥🔥🔥 DEBUG: Organization still nil after recovery, using cached data")
