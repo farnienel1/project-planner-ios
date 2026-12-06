@@ -886,17 +886,24 @@ var ProjectPlannerCanonical = (() => {
     VARIATION_MATERIAL_UNITS: () => VARIATION_MATERIAL_UNITS,
     VARIATION_NUMBER_WRITE_GROUP: () => VARIATION_NUMBER_WRITE_GROUP,
     VARIATION_ORDER_LOCKED_MESSAGE: () => VARIATION_ORDER_LOCKED_MESSAGE,
+    VARIATION_ORDER_SAVED_NO_CHANGE_MESSAGE: () => VARIATION_ORDER_SAVED_NO_CHANGE_MESSAGE,
+    VARIATION_ORDER_UNLOCKED_MESSAGE: () => VARIATION_ORDER_UNLOCKED_MESSAGE,
     VARIATION_PINNED_MESSAGE: () => VARIATION_PINNED_MESSAGE,
     VARIATION_QUANTITY_MAX: () => VARIATION_QUANTITY_MAX,
     VARIATION_QUANTITY_MESSAGE: () => VARIATION_QUANTITY_MESSAGE,
     VARIATION_QUANTITY_MIN: () => VARIATION_QUANTITY_MIN,
+    VARIATION_RENUMBER_COPIES_FAILED_TEXT: () => VARIATION_RENUMBER_COPIES_FAILED_TEXT,
     VARIATION_RENUMBER_STALE_MESSAGE: () => VARIATION_RENUMBER_STALE_MESSAGE,
+    VARIATION_REOPEN_ASK_TEXT: () => VARIATION_REOPEN_ASK_TEXT,
+    VARIATION_REOPEN_BUTTON_LABEL: () => VARIATION_REOPEN_BUTTON_LABEL,
+    VARIATION_REOPEN_TO_MOVE_TEXT: () => VARIATION_REOPEN_TO_MOVE_TEXT,
     VARIATION_STATUS_LABELS: () => VARIATION_STATUS_LABELS,
     VARIATION_STATUS_TOKENS: () => VARIATION_STATUS_TOKENS,
     VARIATION_STATUS_WRITE_GROUP: () => VARIATION_STATUS_WRITE_GROUP,
     VARIATION_TRACKER_LOCK_FIELDS: () => VARIATION_TRACKER_LOCK_FIELDS,
     VARIATION_TRACKER_ORDER_LOCK_FIELDS: () => VARIATION_TRACKER_ORDER_LOCK_FIELDS,
     VARIATION_TRADES_DOCUMENT_ID: () => VARIATION_TRADES_DOCUMENT_ID,
+    VARIATION_UNLOCK_ORDER_BUTTON_LABEL: () => VARIATION_UNLOCK_ORDER_BUTTON_LABEL,
     WARNING_RESOLUTION_STATUSES: () => WARNING_RESOLUTION_STATUSES,
     WARNING_SCOPE_ALL: () => WARNING_SCOPE_ALL,
     WEB_SESSION_ORGANIZATION_STORAGE_PREFIX: () => WEB_SESSION_ORGANIZATION_STORAGE_PREFIX,
@@ -2413,11 +2420,15 @@ var ProjectPlannerCanonical = (() => {
     variationMaterialQuantityText: () => variationMaterialQuantityText,
     variationNumberTaken: () => variationNumberTaken,
     variationNumberValue: () => variationNumberValue,
+    variationPinnedMoveText: () => variationPinnedMoveText,
     variationPreviousNumbers: () => variationPreviousNumbers,
     variationRenumberConflict: () => variationRenumberConflict,
+    variationRenumberFailedMessage: () => variationRenumberFailedMessage,
     variationRenumberMissingRefusal: () => variationRenumberMissingRefusal,
     variationRenumberPlan: () => variationRenumberPlan,
+    variationRenumberSavedMessage: () => variationRenumberSavedMessage,
     variationRenumberWriteFields: () => variationRenumberWriteFields,
+    variationReopenedMessage: () => variationReopenedMessage,
     variationStaleNumberLocks: () => variationStaleNumberLocks,
     variationStatusWriteFields: () => variationStatusWriteFields,
     variationSubcontractorLineError: () => variationSubcontractorLineError,
@@ -18531,8 +18542,8 @@ var ProjectPlannerCanonical = (() => {
   // lib/canonical/rulebookStamp.ts
   function rulebookStamp() {
     return {
-      version: true ? "1.104.0" : "",
-      sha256: true ? "80f56a72b8540d143278ef62f3a87a21c6ea6aa565a781b6079ecc793654490c" : ""
+      version: true ? "1.105.0" : "",
+      sha256: true ? "cb94772328153229e599bee41da95a9433c5be4f6cf320a9e096a19911e5a8e6" : ""
     };
   }
   function rulebookVersionLabel(version) {
@@ -20699,6 +20710,34 @@ var ProjectPlannerCanonical = (() => {
   }
   var VARIATION_RENUMBER_STALE_MESSAGE = "Someone else changed the variations \u2014 reload";
   var VARIATION_PINNED_MESSAGE = "Submitted and closed variations keep their numbers. They cannot be moved.";
+  var VARIATION_REOPEN_TO_MOVE_TEXT = "To move it, reopen it: change its status back to Open.";
+  var VARIATION_REOPEN_ASK_TEXT = "An admin or a manager can reopen it.";
+  var VARIATION_REOPEN_BUTTON_LABEL = "Reopen";
+  var VARIATION_UNLOCK_ORDER_BUTTON_LABEL = "Unlock order";
+  var VARIATION_ORDER_UNLOCKED_MESSAGE = "Order unlocked. You can drag open variations again.";
+  var VARIATION_ORDER_SAVED_NO_CHANGE_MESSAGE = "Order saved. No numbers changed.";
+  var VARIATION_RENUMBER_COPIES_FAILED_TEXT = "The copy older iPhone builds read did not all update \u2014 save again.";
+  function variationPinnedMoveText(row3, options) {
+    const label = VARIATION_STATUS_LABELS[text30(row3?.status).toLowerCase()];
+    const name = text30(row3?.voNumber) || "This variation";
+    const base = label && label !== "Open" ? `${name} is ${label.toLowerCase()} and locked. ${VARIATION_PINNED_MESSAGE}` : VARIATION_PINNED_MESSAGE;
+    const mayReopen = options?.mayReopen;
+    if (mayReopen === true) return `${base} ${VARIATION_REOPEN_TO_MOVE_TEXT}`;
+    if (mayReopen === false) return `${base} ${VARIATION_REOPEN_ASK_TEXT}`;
+    return base;
+  }
+  function variationReopenedMessage(voNumber) {
+    return `${text30(voNumber) || "The variation"} is open again. Drag it to its new place.`;
+  }
+  function variationRenumberSavedMessage(changed, copiesFailed) {
+    const rows3 = (changed || []).filter((row3) => row3 && text30(row3.from) !== text30(row3.to));
+    const saved = rows3.length === 0 ? VARIATION_ORDER_SAVED_NO_CHANGE_MESSAGE : `Saved: ${rows3.map((row3) => `${text30(row3.from)} \u2192 ${text30(row3.to)}`).join(", ")}.`;
+    return copiesFailed ? `${saved} ${VARIATION_RENUMBER_COPIES_FAILED_TEXT}` : saved;
+  }
+  function variationRenumberFailedMessage(reason) {
+    const why = text30(reason);
+    return why ? `Nothing was renumbered: ${why}` : "Nothing was renumbered.";
+  }
   function renumberFingerprint(rows3) {
     return (rows3 || []).filter((row3) => row3 && text30(row3.id)).map((row3) => [normalizeDocumentId(row3.id), text30(row3.voNumber).toLowerCase(), Math.trunc(documentNumber(row3.sequence) ?? 0), text30(row3.status).toLowerCase(), documentBool(row3.isDeleted) === true ? 1 : 0].join("|")).sort().join("\n");
   }

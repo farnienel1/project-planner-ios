@@ -424,15 +424,44 @@ extension CanonicalBusinessEngine {
         constant("VARIATION_PINNED_MESSAGE", as: String.self) ?? ""
     }
 
-    /// The message shown when someone tries to move a Submitted or Closed variation (web `variationPinnedMoveText`):
-    /// "VO-003 is submitted and locked. " + `VARIATION_PINNED_MESSAGE`, the status word from `VARIATION_STATUS_LABELS`.
-    nonisolated static func variationPinnedMoveText(voNumber: String, status: String) -> String {
-        let labels = constant("VARIATION_STATUS_LABELS", as: [String: String].self) ?? [:]
-        let label = labels[status.lowercased()] ?? ""
-        let trimmed = voNumber.trimmingCharacters(in: .whitespacesAndNewlines)
-        let name = trimmed.isEmpty ? "This variation" : trimmed
-        guard !label.isEmpty, label != "Open" else { return variationPinnedMessage }
-        return "\(name) is \(label.lowercased()) and locked. \(variationPinnedMessage)"
+    /// RULEBOOK 1.105.0 §22 `variationPinnedMoveText(row, { mayReopen })`: "VO-003 is submitted and locked. " +
+    /// `VARIATION_PINNED_MESSAGE`, then the reopen help when `mayReopen` is given (true: how to reopen it; false: who can).
+    nonisolated static func variationPinnedMoveText(voNumber: String, status: String, mayReopen: Bool? = nil) -> String {
+        let row: [String: Any] = ["voNumber": voNumber, "status": status]
+        var options: [String: Any] = [:]
+        if let mayReopen { options["mayReopen"] = mayReopen }
+        return (callJSON("variationPinnedMoveText", arguments: [row, options]) as? String) ?? variationPinnedMessage
+    }
+
+    /// RULEBOOK 1.105.0 `VARIATION_REOPEN_BUTTON_LABEL` ("Reopen").
+    nonisolated static var variationReopenButtonLabel: String {
+        constant("VARIATION_REOPEN_BUTTON_LABEL", as: String.self) ?? "Reopen"
+    }
+
+    /// RULEBOOK 1.105.0 `VARIATION_UNLOCK_ORDER_BUTTON_LABEL` ("Unlock order").
+    nonisolated static var variationUnlockOrderButtonLabel: String {
+        constant("VARIATION_UNLOCK_ORDER_BUTTON_LABEL", as: String.self) ?? "Unlock order"
+    }
+
+    /// RULEBOOK 1.105.0 `VARIATION_ORDER_UNLOCKED_MESSAGE`.
+    nonisolated static var variationOrderUnlockedMessage: String {
+        constant("VARIATION_ORDER_UNLOCKED_MESSAGE", as: String.self) ?? ""
+    }
+
+    /// RULEBOOK 1.105.0 `variationReopenedMessage(voNumber)`: "VO-003 is open again. Drag it to its new place."
+    nonisolated static func variationReopenedMessage(voNumber: String) -> String {
+        (callJSON("variationReopenedMessage", arguments: [voNumber]) as? String) ?? ""
+    }
+
+    /// RULEBOOK 1.105.0 `variationRenumberSavedMessage(changed, copiesFailed)`.
+    nonisolated static func variationRenumberSavedMessage(changed: [(from: String, to: String)], copiesFailed: Bool) -> String {
+        let rows: [[String: Any]] = changed.map { ["from": $0.from, "to": $0.to] }
+        return (callJSON("variationRenumberSavedMessage", arguments: [rows, copiesFailed]) as? String) ?? ""
+    }
+
+    /// RULEBOOK 1.105.0 `variationRenumberFailedMessage(reason)`: "Nothing was renumbered: …" or "Nothing was renumbered."
+    nonisolated static func variationRenumberFailedMessage(_ reason: String) -> String {
+        (callJSON("variationRenumberFailedMessage", arguments: [reason]) as? String) ?? ""
     }
 
     // MARK: - Evidence
