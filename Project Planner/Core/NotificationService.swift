@@ -891,6 +891,8 @@ class NotificationService: ObservableObject {
 
     /// Writes one inbox row per recipient when a toolbox talk is issued. The issuer is excluded.
     /// Recipient ids are resolved across same-email accounts so the signed-in phone sees the alert.
+    /// `alreadyIssuedUserIds` (RULEBOOK 1.111.0): people added to a talk already issued — only the newly added
+    /// people are told (`toolboxTalkAddedRecipients`), never anyone already on the issue.
     func notifyToolboxTalkIssued(
         projectId: UUID,
         siteName: String,
@@ -900,16 +902,27 @@ class NotificationService: ObservableObject {
         recipientUserIds: [String],
         issueId: String? = nil,
         jobDocumentId: String? = nil,
-        isSmallWorks: Bool? = nil
+        isSmallWorks: Bool? = nil,
+        alreadyIssuedUserIds: [String]? = nil
     ) async {
         guard let firebaseBackend = firebaseBackend,
               let organizationId = firebaseBackend.currentOrganization?.firestoreDocumentId else { return }
         // `toolboxTalkRecipients`: the chosen people without the issuer (the signed-in user).
-        let recipientIds = CanonicalBusinessEngine.toolboxTalkRecipients(
-            ids: recipientUserIds,
-            issuer: actorPerson,
-            roster: recipientRoster
-        ) ?? []
+        let recipientIds: [String]
+        if let alreadyIssuedUserIds {
+            recipientIds = CanonicalBusinessEngine.toolboxTalkAddedRecipients(
+                currentIds: alreadyIssuedUserIds,
+                addedIds: recipientUserIds,
+                issuer: actorPerson,
+                roster: recipientRoster
+            ) ?? []
+        } else {
+            recipientIds = CanonicalBusinessEngine.toolboxTalkRecipients(
+                ids: recipientUserIds,
+                issuer: actorPerson,
+                roster: recipientRoster
+            ) ?? []
+        }
         guard !recipientIds.isEmpty else {
             print("🔥🔥🔥 DEBUG: [TOOLBOX NOTIFY] no recipients (issuer=\(issuedByUserId ?? "nil"))")
             return

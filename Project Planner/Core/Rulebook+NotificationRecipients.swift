@@ -99,6 +99,17 @@ extension CanonicalBusinessEngine {
         callJSON("toolboxTalkRecipients", arguments: [ids, issuer, roster]) as? [String]
     }
 
+    /// RULEBOOK 1.111.0 `toolboxTalkAddedRecipients(currentIds, addedIds, issuer, roster)` (`toolbox_talk_issued` for
+    /// people added to an issued talk): the newly added accounts, never the issuer or anyone already on the issue.
+    nonisolated static func toolboxTalkAddedRecipients(
+        currentIds: [String],
+        addedIds: [String],
+        issuer: Any,
+        roster: [[String: Any]]
+    ) -> [String]? {
+        callJSON("toolboxTalkAddedRecipients", arguments: [currentIds, addedIds, issuer, roster]) as? [String]
+    }
+
     /// `timesheetNotificationDedupeKey`: the de-dupe key for a timesheet notice, the period start written as
     /// unix seconds of that day's midnight in the organisation zone. Nil for a bad input or no answer.
     nonisolated static func timesheetNotificationDedupeKey(

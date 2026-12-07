@@ -1096,6 +1096,7 @@ struct ProjectHealthSafetyView: View {
                 liveRecipientUserIds: liveRecipientUserIds
             ) { selectedUserIds in
                 Task {
+                    let alreadyIssued = vm.data.issues.first(where: { $0.id == issue.id })?.recipientUserIds ?? issue.recipientUserIds
                     let added = await vm.addRecipients(
                         issueId: issue.id,
                         recipientIds: selectedUserIds,
@@ -1103,6 +1104,9 @@ struct ProjectHealthSafetyView: View {
                         userStore: userStore
                     )
                     if let added { Feedback.saved(added) }
+                    if added == true {
+                        await notifyToolboxTalkRecipientsAdded(issue: issue, alreadyIssued: alreadyIssued, added: selectedUserIds)
+                    }
                 }
             }
             .environmentObject(userStore)
@@ -1215,8 +1219,12 @@ struct ProjectHealthSafetyView: View {
                 },
                 onAddRecipients: { issue, newRecipientIds in
                     Task {
+                        let alreadyIssued = vm.data.issues.first(where: { $0.id == issue.id })?.recipientUserIds ?? issue.recipientUserIds
                         let added = await vm.addRecipients(issueId: issue.id, recipientIds: newRecipientIds, firebaseBackend: firebaseBackend, userStore: userStore)
                         if let added { Feedback.saved(added) }
+                        if added == true {
+                            await notifyToolboxTalkRecipientsAdded(issue: issue, alreadyIssued: alreadyIssued, added: newRecipientIds)
+                        }
                     }
                 },
                 onRemoveRecipient: { issue, recipientId in
@@ -1301,6 +1309,25 @@ struct ProjectHealthSafetyView: View {
             .init(id: .rams, title: "RAMS", icon: "doc.richtext.fill", count: vm.data.ramsDocuments.count),
             .init(id: .other, title: "Other", icon: "folder.fill", count: vm.data.otherDocuments.count)
         ]
+    }
+
+    /// RULEBOOK 1.111.0 §13 (owner report 7 Dec): people added to an issued talk ("Send to further operatives", or a
+    /// scheduled talk's recipients) get the same `toolbox_talk_issued` as at first issue — only the newly added people
+    /// (`toolboxTalkAddedRecipients`), once each, never the person adding them.
+    private func notifyToolboxTalkRecipientsAdded(issue: HSToolboxIssue, alreadyIssued: [String], added: [String]) async {
+        let rawIssuer = userStore.currentUser?.fullName.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        await notificationService.notifyToolboxTalkIssued(
+            projectId: project.id,
+            siteName: project.siteName,
+            talkTitle: vm.issueDisplayTitle(issue),
+            issuedByName: rawIssuer.isEmpty ? "Someone" : rawIssuer,
+            issuedByUserId: userStore.currentUser?.id,
+            recipientUserIds: added,
+            issueId: issue.id,
+            jobDocumentId: project.documentId,
+            isSmallWorks: project.isSmallWorksDocument,
+            alreadyIssuedUserIds: alreadyIssued
+        )
     }
 
     private func openSignedTalkFromTracking(_ issue: HSToolboxIssue) {
