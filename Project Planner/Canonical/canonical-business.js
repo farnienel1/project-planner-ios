@@ -884,6 +884,15 @@ var ProjectPlannerCanonical = (() => {
     VARIATION_LINE_NAME_MESSAGE: () => VARIATION_LINE_NAME_MESSAGE,
     VARIATION_MATERIALS_WRITE_GROUP: () => VARIATION_MATERIALS_WRITE_GROUP,
     VARIATION_MATERIAL_UNITS: () => VARIATION_MATERIAL_UNITS,
+    VARIATION_NUMBER_CHANGE_BLANK_MESSAGE: () => VARIATION_NUMBER_CHANGE_BLANK_MESSAGE,
+    VARIATION_NUMBER_CHANGE_BUTTON_LABEL: () => VARIATION_NUMBER_CHANGE_BUTTON_LABEL,
+    VARIATION_NUMBER_CHANGE_NOT_ALLOWED_MESSAGE: () => VARIATION_NUMBER_CHANGE_NOT_ALLOWED_MESSAGE,
+    VARIATION_NUMBER_CHANGE_NOT_FOUND_MESSAGE: () => VARIATION_NUMBER_CHANGE_NOT_FOUND_MESSAGE,
+    VARIATION_NUMBER_CHANGE_PINNED_MESSAGE: () => VARIATION_NUMBER_CHANGE_PINNED_MESSAGE,
+    VARIATION_NUMBER_CHANGE_UNCHANGED_MESSAGE: () => VARIATION_NUMBER_CHANGE_UNCHANGED_MESSAGE,
+    VARIATION_NUMBER_HELP_TEXT: () => VARIATION_NUMBER_HELP_TEXT,
+    VARIATION_NUMBER_MAX: () => VARIATION_NUMBER_MAX,
+    VARIATION_NUMBER_REUSE_CONFIRM_BUTTON_LABEL: () => VARIATION_NUMBER_REUSE_CONFIRM_BUTTON_LABEL,
     VARIATION_NUMBER_WRITE_GROUP: () => VARIATION_NUMBER_WRITE_GROUP,
     VARIATION_ORDER_LOCKED_MESSAGE: () => VARIATION_ORDER_LOCKED_MESSAGE,
     VARIATION_ORDER_SAVED_NO_CHANGE_MESSAGE: () => VARIATION_ORDER_SAVED_NO_CHANGE_MESSAGE,
@@ -892,6 +901,7 @@ var ProjectPlannerCanonical = (() => {
     VARIATION_QUANTITY_MAX: () => VARIATION_QUANTITY_MAX,
     VARIATION_QUANTITY_MESSAGE: () => VARIATION_QUANTITY_MESSAGE,
     VARIATION_QUANTITY_MIN: () => VARIATION_QUANTITY_MIN,
+    VARIATION_REMOVE_NUMBER_TEXT: () => VARIATION_REMOVE_NUMBER_TEXT,
     VARIATION_RENUMBER_COPIES_FAILED_TEXT: () => VARIATION_RENUMBER_COPIES_FAILED_TEXT,
     VARIATION_RENUMBER_STALE_MESSAGE: () => VARIATION_RENUMBER_STALE_MESSAGE,
     VARIATION_REOPEN_ASK_TEXT: () => VARIATION_REOPEN_ASK_TEXT,
@@ -901,6 +911,7 @@ var ProjectPlannerCanonical = (() => {
     VARIATION_STATUS_TOKENS: () => VARIATION_STATUS_TOKENS,
     VARIATION_STATUS_WRITE_GROUP: () => VARIATION_STATUS_WRITE_GROUP,
     VARIATION_TRACKER_LOCK_FIELDS: () => VARIATION_TRACKER_LOCK_FIELDS,
+    VARIATION_TRACKER_NUMBER_NOTE: () => VARIATION_TRACKER_NUMBER_NOTE,
     VARIATION_TRACKER_ORDER_LOCK_FIELDS: () => VARIATION_TRACKER_ORDER_LOCK_FIELDS,
     VARIATION_TRADES_DOCUMENT_ID: () => VARIATION_TRADES_DOCUMENT_ID,
     VARIATION_UNLOCK_ORDER_BUTTON_LABEL: () => VARIATION_UNLOCK_ORDER_BUTTON_LABEL,
@@ -1571,6 +1582,7 @@ var ProjectPlannerCanonical = (() => {
     normalizeUploadContentType: () => normalizeUploadContentType,
     normalizeUserRoleToken: () => normalizeUserRoleToken,
     normalizeVariationMaterialUnit: () => normalizeVariationMaterialUnit,
+    normalizeVariationNumberInput: () => normalizeVariationNumberInput,
     normalizeVariationStatus: () => normalizeVariationStatus,
     notificationCatalogRow: () => notificationCatalogRow,
     notificationCreateFields: () => notificationCreateFields,
@@ -2418,10 +2430,20 @@ var ProjectPlannerCanonical = (() => {
     variationMaterialQuantity: () => variationMaterialQuantity,
     variationMaterialQuantityError: () => variationMaterialQuantityError,
     variationMaterialQuantityText: () => variationMaterialQuantityText,
+    variationNumberChangeChoice: () => variationNumberChangeChoice,
+    variationNumberChangeTrackerWriteFields: () => variationNumberChangeTrackerWriteFields,
+    variationNumberChangeWriteFields: () => variationNumberChangeWriteFields,
+    variationNumberFormatMessage: () => variationNumberFormatMessage,
+    variationNumberKey: () => variationNumberKey,
+    variationNumberRetiredMessage: () => variationNumberRetiredMessage,
+    variationNumberReuseRemovedConfirm: () => variationNumberReuseRemovedConfirm,
+    variationNumberReuseRenumberedConfirm: () => variationNumberReuseRenumberedConfirm,
     variationNumberTaken: () => variationNumberTaken,
+    variationNumberTakenMessage: () => variationNumberTakenMessage,
     variationNumberValue: () => variationNumberValue,
     variationPinnedMoveText: () => variationPinnedMoveText,
     variationPreviousNumbers: () => variationPreviousNumbers,
+    variationRemoveConfirmText: () => variationRemoveConfirmText,
     variationRenumberConflict: () => variationRenumberConflict,
     variationRenumberFailedMessage: () => variationRenumberFailedMessage,
     variationRenumberMissingRefusal: () => variationRenumberMissingRefusal,
@@ -2437,6 +2459,7 @@ var ProjectPlannerCanonical = (() => {
     variationTrackerOrder: () => variationTrackerOrder,
     variationTrackerWriteFields: () => variationTrackerWriteFields,
     variationTradesWriteFields: () => variationTradesWriteFields,
+    variationWasEverSent: () => variationWasEverSent,
     variationWriteFields: () => variationWriteFields,
     visibleJobs: () => visibleJobs,
     visibleJobsFor: () => visibleJobsFor,
@@ -18543,8 +18566,8 @@ var ProjectPlannerCanonical = (() => {
   // lib/canonical/rulebookStamp.ts
   function rulebookStamp() {
     return {
-      version: true ? "1.106.0" : "",
-      sha256: true ? "6f70c60bc8217da650a135ca06e5964e786ab89babc8a8bb8dc6d4105e882048" : ""
+      version: true ? "1.107.0" : "",
+      sha256: true ? "e9e1ff4ea35bac491e70f63d1294876ff6ee44673f6c5ec1bbcaf6bf763aa127" : ""
     };
   }
   function rulebookVersionLabel(version) {
@@ -20177,6 +20200,28 @@ var ProjectPlannerCanonical = (() => {
       return variationIssuedNumbers([row3]).some((value) => value.trim().toLowerCase() === needle);
     });
   }
+  function separatorFree(value) {
+    return value.replace(/[^A-Za-z0-9]+/g, "").toLowerCase();
+  }
+  function variationNumberKey(voNumber) {
+    const raw = String(voNumber ?? "").trim();
+    if (!raw) return "";
+    const match = /^(.*?)(\d+)$/.exec(raw);
+    if (!match) return `text:${raw.toLowerCase()}`;
+    return `${separatorFree(match[1])}:${Number(match[2])}`;
+  }
+  var VARIATION_NUMBER_MAX = 999999;
+  function normalizeVariationNumberInput(typed, prefix = DEFAULT_VARIATION_PREFIX, padding = DEFAULT_VARIATION_PADDING) {
+    const raw = String(typed ?? "").trim();
+    if (!raw) return { number: "", error: "blank" };
+    const match = /^(.*?)(\d+)$/.exec(raw);
+    if (!match) return { number: "", error: "format" };
+    const head = separatorFree(match[1]);
+    if (head && head !== separatorFree(prefix || DEFAULT_VARIATION_PREFIX)) return { number: "", error: "format" };
+    const value = Number(match[2]);
+    if (!Number.isFinite(value) || value < 1 || value > VARIATION_NUMBER_MAX) return { number: "", error: "format" };
+    return { number: formatVariationNumber(value, prefix || DEFAULT_VARIATION_PREFIX, padding), error: null };
+  }
 
   // lib/canonical/variations.ts
   function record9(value) {
@@ -20657,29 +20702,58 @@ var ProjectPlannerCanonical = (() => {
     }
     let next = 0;
     const ordered = stored.map((row3) => variationIsPinned(row3) ? row3 : openOrder[next++]);
+    const lastTo = (row3) => {
+      const history = row3.numberHistory || [];
+      return history.length > 0 ? text30(history[history.length - 1]?.to).toLowerCase() : "";
+    };
+    const reusedByChange = /* @__PURE__ */ new Set();
+    for (const row3 of live) {
+      if (variationIsPinned(row3)) continue;
+      const n = text30(row3.voNumber).toLowerCase();
+      if (n && lastTo(row3) === n) reusedByChange.add(n);
+    }
     const reserved = /* @__PURE__ */ new Set();
     for (const row3 of all) {
-      if (documentBool(row3.isDeleted) === true || variationIsPinned(row3)) {
+      if (variationIsPinned(row3)) {
         const n = text30(row3.voNumber).toLowerCase();
         if (n) reserved.add(n);
+      } else if (documentBool(row3.isDeleted) === true) {
+        const n = text30(row3.voNumber).toLowerCase();
+        if (n && !(reusedByChange.has(n) && !variationWasEverSent(row3))) reserved.add(n);
       }
     }
+    const sentKeys = /* @__PURE__ */ new Set();
+    for (const row3 of all) {
+      if (!variationWasEverSent(row3)) continue;
+      for (const value of [row3.voNumber, ...(row3.numberHistory || []).flatMap((entry) => [entry?.from, entry?.to])]) {
+        const key8 = variationNumberKey(text30(value));
+        if (key8) sentKeys.add(key8);
+      }
+    }
+    const keepsOwnNumber = (row3) => {
+      const n = text30(row3.voNumber);
+      if (!n || variationIsPinned(row3)) return false;
+      if (variationWasEverSent(row3)) return true;
+      return sentKeys.has(variationNumberKey(n)) && !reserved.has(n.toLowerCase());
+    };
     let highest = 0;
     for (const row3 of all) {
       highest = Math.max(highest, variationNumberValue(row3.voNumber));
       for (const entry of row3.numberHistory || []) highest = Math.max(highest, variationNumberValue(entry?.from), variationNumberValue(entry?.to));
     }
     const poolSeen = /* @__PURE__ */ new Set();
+    for (const row3 of openOrder) if (keepsOwnNumber(row3)) poolSeen.add(text30(row3.voNumber).toLowerCase());
+    const free = openOrder.filter((row3) => !keepsOwnNumber(row3));
     const pool = [];
-    for (const row3 of openOrder) {
+    for (const row3 of free) {
       const n = text30(row3.voNumber);
       const key8 = n.toLowerCase();
-      if (!n || reserved.has(key8) || poolSeen.has(key8)) continue;
+      if (!n || reserved.has(key8) || poolSeen.has(key8) || sentKeys.has(variationNumberKey(n))) continue;
       poolSeen.add(key8);
       pool.push(n);
     }
     pool.sort((a, b) => variationNumberValue(a) - variationNumberValue(b));
-    while (pool.length < openOrder.length) {
+    while (pool.length < free.length) {
       highest += 1;
       pool.push(formatVariationNumber(highest, prefix, padding));
     }
@@ -20687,7 +20761,7 @@ var ProjectPlannerCanonical = (() => {
     const out = ordered.map((row3, index) => {
       const from = text30(row3.voNumber);
       const pinned = variationIsPinned(row3);
-      const to = pinned ? from : pool[cursor++];
+      const to = pinned || keepsOwnNumber(row3) ? from : pool[cursor++];
       const sequence = index + 1;
       return {
         id: text30(row3.id),
@@ -20750,6 +20824,86 @@ var ProjectPlannerCanonical = (() => {
     if (role.isSuperAdmin === true || role.isAdmin === true) return true;
     return role.isManager === true && options.managesJob === true;
   }
+  function variationWasEverSent(row3) {
+    if (!row3) return false;
+    if (variationIsPinned(row3)) return true;
+    if (documentBool(row3.voNumberLocked) === true) return true;
+    if (documentInstantMs(row3.submittedAt) != null || documentInstantMs(row3.closedAt) != null) return true;
+    return (row3.statusHistory || []).some((entry) => entry != null && normalizeVariationStatus(entry.status) !== "open");
+  }
+  var VARIATION_NUMBER_CHANGE_NOT_ALLOWED_MESSAGE = "Only an admin or one of the job's managers can change a VO number.";
+  var VARIATION_NUMBER_CHANGE_NOT_FOUND_MESSAGE = "This variation was removed or has not loaded yet. Reload and try again.";
+  var VARIATION_NUMBER_CHANGE_PINNED_MESSAGE = "Submitted and closed variations keep their numbers. To change it, reopen it first.";
+  var VARIATION_NUMBER_CHANGE_BLANK_MESSAGE = "Enter a VO number.";
+  var VARIATION_NUMBER_CHANGE_UNCHANGED_MESSAGE = "That is already its number.";
+  var VARIATION_NUMBER_CHANGE_BUTTON_LABEL = "Change number";
+  var VARIATION_NUMBER_REUSE_CONFIRM_BUTTON_LABEL = "Use it again";
+  function variationNumberFormatMessage(prefix, padding) {
+    const p = text30(prefix) || DEFAULT_VARIATION_PREFIX;
+    const width = Number.isFinite(Number(padding)) && Number(padding) >= 1 ? Number(padding) : DEFAULT_VARIATION_PADDING;
+    return `Enter the number like ${formatVariationNumber(4, p, width)} (or just 4).`;
+  }
+  function variationNumberRetiredMessage(voNumber) {
+    return `${text30(voNumber)} was on a variation sent to the client, so it can never be used again. Pick another number.`;
+  }
+  function variationNumberTakenMessage(voNumber) {
+    return `${text30(voNumber)} is already used on this job. Pick another number.`;
+  }
+  function variationNumberReuseRemovedConfirm(voNumber) {
+    const n = text30(voNumber);
+    return `${n} belonged to a removed variation that was never sent to the client. Use ${n} again for this variation?`;
+  }
+  function variationNumberReuseRenumberedConfirm(voNumber, nowNumber) {
+    const n = text30(voNumber);
+    return `${n} was used before by ${text30(nowNumber) || "another variation"}, which was never sent to the client. Use ${n} again for this variation?`;
+  }
+  function variationNumberChangeChoice(input) {
+    if (!canRenumberVariations(input?.role, { managesJob: input?.managesJob === true })) {
+      return { ok: false, message: VARIATION_NUMBER_CHANGE_NOT_ALLOWED_MESSAGE };
+    }
+    const rows3 = (input?.variations || []).filter((row3) => !!row3 && !!text30(row3.id));
+    const key8 = normalizeDocumentId(input?.variationId);
+    const target = key8 ? rows3.find((row3) => normalizeDocumentId(row3.id) === key8) : void 0;
+    if (!target || documentBool(target.isDeleted) === true) return { ok: false, message: VARIATION_NUMBER_CHANGE_NOT_FOUND_MESSAGE };
+    if (variationIsPinned(target)) return { ok: false, message: VARIATION_NUMBER_CHANGE_PINNED_MESSAGE };
+    if (documentBool(input?.tracker?.orderLocked) === true) return { ok: false, message: VARIATION_ORDER_LOCKED_MESSAGE };
+    const prefix = text30(input?.tracker?.prefix) || DEFAULT_VARIATION_PREFIX;
+    const rawPadding = Number(input?.tracker?.padding);
+    const padding = Number.isFinite(rawPadding) && rawPadding >= 1 ? rawPadding : DEFAULT_VARIATION_PADDING;
+    const read = normalizeVariationNumberInput(input?.typed, prefix, padding);
+    if (read.error === "blank") return { ok: false, message: VARIATION_NUMBER_CHANGE_BLANK_MESSAGE };
+    if (read.error) return { ok: false, message: variationNumberFormatMessage(prefix, padding) };
+    const number = read.number;
+    const wanted = variationNumberKey(number);
+    if (wanted === variationNumberKey(target.voNumber)) return { ok: false, message: VARIATION_NUMBER_CHANGE_UNCHANGED_MESSAGE };
+    const issued = (row3) => {
+      const out = [text30(row3.voNumber)];
+      for (const entry of row3.numberHistory || []) {
+        if (!entry) continue;
+        out.push(text30(entry.from), text30(entry.to));
+      }
+      return out.filter(Boolean).map(variationNumberKey);
+    };
+    const others = rows3.filter((row3) => row3 !== target && normalizeDocumentId(row3.id) !== key8);
+    if (others.some((row3) => variationWasEverSent(row3) && issued(row3).includes(wanted))) {
+      return { ok: false, message: variationNumberRetiredMessage(number) };
+    }
+    if (others.some((row3) => documentBool(row3.isDeleted) !== true && variationNumberKey(row3.voNumber) === wanted)) {
+      return { ok: false, message: variationNumberTakenMessage(number) };
+    }
+    if (others.some((row3) => documentBool(row3.isDeleted) === true && issued(row3).includes(wanted))) {
+      return { ok: true, number, needsConfirm: variationNumberReuseRemovedConfirm(number) };
+    }
+    const renumbered = others.find((row3) => issued(row3).includes(wanted));
+    if (renumbered) return { ok: true, number, needsConfirm: variationNumberReuseRenumberedConfirm(number, renumbered.voNumber) };
+    return { ok: true, number, needsConfirm: null };
+  }
+  var VARIATION_REMOVE_NUMBER_TEXT = "If it was never sent to the client, its number can be used again; otherwise it is retired.";
+  function variationRemoveConfirmText(voNumber) {
+    return `Remove ${text30(voNumber) || "this variation"}? ${VARIATION_REMOVE_NUMBER_TEXT} The other numbers stay as they are.`;
+  }
+  var VARIATION_TRACKER_NUMBER_NOTE = "New variations and drags never reuse a number, and the others do not close a gap. An admin or the job's manager can change an open variation's number; a removed variation's number can be used again only if it was never sent to the client.";
+  var VARIATION_NUMBER_HELP_TEXT = "New variations always get a new number. An admin or the job's manager can change an open variation's number in the tracker; a number that was sent to the client is never used again.";
 
   // lib/canonical/recordsDocuments.ts
   function text31(value) {
@@ -21232,6 +21386,29 @@ var ProjectPlannerCanonical = (() => {
       ];
     }
     return Object.keys(set).length > 0 ? { set } : null;
+  }
+  function variationNumberChangeWriteFields(input) {
+    const row3 = record10(input?.stored);
+    const to = text31(input?.number);
+    if (!to || to === text31(row3.voNumber) || variationIsPinned(row3)) return null;
+    const renumber = variationRenumberWriteFields({ stored: row3, to, sequence: row3.sequence, at: input?.at, byUid: input?.byUid });
+    if (!renumber || renumber.set.voNumber == null) return null;
+    const set = {
+      voNumber: renumber.set.voNumber,
+      numberHistory: renumber.set.numberHistory,
+      updatedAt: input?.at,
+      updatedByUid: text31(input?.byUid),
+      ...writeMetadataFields(input?.byUid, input?.platform) ?? {}
+    };
+    return { set, clearStaleLockFirst: documentBool(row3.voNumberLocked) === true };
+  }
+  function variationNumberChangeTrackerWriteFields(stored, input) {
+    if (stored) {
+      const write2 = variationTrackerWriteFields(stored, { kind: "renumbered" });
+      return { set: write2?.set ?? {}, remove: write2?.remove ?? [], create: false };
+    }
+    const write = variationTrackerWriteFields(null, { kind: "enable", parentId: input?.parentId, parentType: input?.parentType, actorUid: input?.actorUid, at: input?.at });
+    return { set: write?.set ?? {}, remove: [], create: true };
   }
   function parseVariationTrackerDocument(parentId, data) {
     const row3 = record10(data);
