@@ -1,3 +1,4 @@
+import PDFKit
 import XCTest
 @testable import Project_Planner
 
@@ -67,5 +68,31 @@ final class PaySummarySpacingTests: XCTestCase {
         func text(_ row: String) -> Bool { row.contains("<t>") }
         // Header, Alice ×2, total, check, BLANK, Bob, total, BLANK, Cara, total, check, BLANK, Grand Total.
         XCTAssertEqual(rows.map(text), [true, true, true, true, true, false, true, true, false, true, true, true, false, true])
+    }
+    /// The PDF draws a gap as a 10pt space (no separator) and never starts a page with one: a Pay Summary long enough
+    /// to run over several pages still builds, and its text keeps every person in order.
+    func testThePDFBuildsAcrossPagesWithGaps() throws {
+        let people = (1...40).map { index in
+            RulebookWeeklyReportPayPerson(
+                personId: "p\(index)", person: "Person \(index)", role: "Operative", lines: [Self.line(100)],
+                personTotal: 100, personTotalLabel: nil,
+                check: RulebookWeeklyReportCheckLine(label: "Timesheet: Signed · Timesheet £100.00 ✓", tone: "good")
+            )
+        }
+        let pay = RulebookWeeklyReportPay(people: people, grandTotal: 4000, hiddenPeople: 0, paidDays: [], unmatchedBookingIds: [])
+        let context = WeeklyReportExportBuilder.Context(
+            organizationName: "TEST-Org", periodStart: Date(timeIntervalSince1970: 1_789_344_000),
+            periodEnd: Date(timeIntervalSince1970: 1_789_862_400), invoicingPeriodLabel: nil, logoImage: nil,
+            sections: [WeeklyReportView.paySummarySection(pay)]
+        )
+        let urls = try WeeklyReportExportBuilder.makeExports(context: context)
+        let document = try XCTUnwrap(PDFDocument(url: urls.pdf))
+        XCTAssertGreaterThan(document.pageCount, 1)
+        // A narrow column wraps "Person N total" in the PDF text, so look for the names in the line rows.
+        let text = document.string ?? ""
+        let first = try XCTUnwrap(text.range(of: "Person 1"))
+        let last = try XCTUnwrap(text.range(of: "Person 40"))
+        XCTAssertLessThan(first.lowerBound, last.lowerBound)
+        XCTAssertTrue(text.contains("Grand Total"))
     }
 }
