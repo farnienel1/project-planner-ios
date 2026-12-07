@@ -150,12 +150,25 @@ enum SiteAuditPDFBuilder {
     /// answer counts (a refusal's JSON body is never read as a picture). Nil means the photo keeps its grey box.
     nonisolated static func loadStoredPhoto(urlString: String?) async -> UIImage? {
         guard let url = CanonicalBusinessEngine.safeExternalURL(urlString) else { return nil }
+        // Owner report 7 Dec (Share slow): a photo that loaded is kept while the app runs, so opening the audit again
+        // (or another PDF of it) does not download it again. A stored photo's URL changes when the photo changes.
+        let key = url.absoluteString as NSString
+        if let kept = storedPhotoCache.object(forKey: key) { return kept }
         var request = URLRequest(url: url)
         request.timeoutInterval = 20
         guard let (data, response) = try? await URLSession.shared.data(for: request) else { return nil }
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) { return nil }
-        return UIImage(data: data)
+        guard let image = UIImage(data: data) else { return nil }
+        storedPhotoCache.setObject(image, forKey: key, cost: data.count)
+        return image
     }
+
+    /// Loaded site audit photos (NSCache is thread-safe; the system empties it under memory pressure).
+    nonisolated(unsafe) private static let storedPhotoCache: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.totalCostLimit = 48 * 1024 * 1024
+        return cache
+    }()
 
     /// What the share button says when some photos could not be drawn (nil when every photo is in the PDF). The same
     /// words as web (`siteAuditPdfPhotosNotice`).

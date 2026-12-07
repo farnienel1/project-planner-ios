@@ -218,16 +218,19 @@ enum OvertimeReportPDFBuilder {
     }
 
     private static func drawTitleBlock(_ content: Content, origin: CGPoint, width: CGFloat) {
-        if let logo = content.logo, logo.size.height > 0, logo.size.width > 0 {
-            let maxHeight: CGFloat = 44
-            let maxWidth: CGFloat = 150
-            let scale = min(maxHeight / logo.size.height, maxWidth / logo.size.width)
-            let size = CGSize(width: logo.size.width * scale, height: logo.size.height * scale)
-            logo.draw(in: CGRect(x: origin.x + width - size.width, y: origin.y + (48 - size.height) / 2, width: size.width, height: size.height))
-        }
-        let titleWidth = width - (content.logo == nil ? 0 : 160)
+        // RULEBOOK 1.112.0 §29.1 (owner 7 Dec): the shared brand row — logo and company name on one row at the top
+        // right, centred on the title's capitals (`documentBrandRow`), as web `InvoiceFamilyPdf.titleBlock`.
+        let titleFont = UIFont.systemFont(ofSize: 31, weight: .bold)
+        let capMiddle = origin.y + titleFont.ascender - titleFont.capHeight / 2
+        let right = origin.x + width
+        let maxWidth = (width / 2).rounded()
+        let measured = DocumentBrandRow.layout(y: 0, right: right, maxWidth: maxWidth, name: content.companyName, logo: content.logo)
+        let brandTop = max(origin.y, capMiddle - (measured?.height ?? 0) / 2)
+        let brand = DocumentBrandRow.layout(y: brandTop, right: right, maxWidth: maxWidth, name: content.companyName, logo: content.logo)
+        brand?.draw(logo: content.logo, nameColor: navy)
+        let titleWidth = brand.map { $0.x - origin.x - 16 } ?? width
         draw(content.title, in: CGRect(x: origin.x, y: origin.y, width: titleWidth, height: 38),
-             font: .systemFont(ofSize: 31, weight: .bold), color: navy, lines: 1)
+             font: titleFont, color: navy, lines: 1)
         ("Project Planner" as NSString).draw(at: CGPoint(x: origin.x, y: origin.y + 36), withAttributes: [
             .font: UIFont.systemFont(ofSize: 10, weight: .bold),
             .foregroundColor: cyan,

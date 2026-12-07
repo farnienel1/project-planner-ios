@@ -229,10 +229,14 @@ enum WeeklyReportExportBuilder {
         navy.setFill()
         path.fill()
 
-        if let logo = context.logoImage {
-            let logoBox = CGRect(x: headerRect.maxX - 68, y: headerRect.minY + 10, width: 56, height: 52)
-            drawAspectFit(image: logo, in: logoBox)
-        }
+        // RULEBOOK 1.112.0 §29.1 (owner 7 Dec): the shared brand row — the logo (within 150 × 44) and the company
+        // name beside it, vertically centred in the band, ending 14 points inside its right edge (`documentBrandRow`).
+        let brandRight = headerRect.maxX - 14
+        let brandMax = (contentWidth * 0.45).rounded()
+        let measured = DocumentBrandRow.layout(y: 0, right: brandRight, maxWidth: brandMax, name: context.organizationName, logo: context.logoImage)
+        let brandTop = headerRect.minY + (headerHeight - (measured?.height ?? 0)) / 2
+        DocumentBrandRow.layout(y: brandTop, right: brandRight, maxWidth: brandMax, name: context.organizationName, logo: context.logoImage)?
+            .draw(logo: context.logoImage, nameColor: .white)
 
         let titleAttrs: [NSAttributedString.Key: Any] = [
             .font: UIFont.systemFont(ofSize: 16, weight: .black),
@@ -243,17 +247,12 @@ enum WeeklyReportExportBuilder {
         plannerAttrs[.foregroundColor] = cyan
         (" PLANNER" as NSString).draw(at: CGPoint(x: headerRect.minX + 14 + ("PROJECT" as NSString).size(withAttributes: titleAttrs).width - 4, y: headerRect.minY + 14), withAttributes: plannerAttrs)
 
-        (context.organizationName as NSString).draw(
-            at: CGPoint(x: headerRect.minX + 14, y: headerRect.minY + 34),
-            withAttributes: [.font: UIFont.systemFont(ofSize: 10, weight: .medium), .foregroundColor: UIColor.white.withAlphaComponent(0.55)]
-        )
-
         let weeklyAttrs: [NSAttributedString.Key: Any] = [
             .font: UIFont.systemFont(ofSize: 10, weight: .heavy),
             .foregroundColor: cyan,
         ]
         ("WEEKLY REPORT" as NSString).draw(
-            at: CGPoint(x: headerRect.minX + 14, y: headerRect.minY + 50),
+            at: CGPoint(x: headerRect.minX + 14, y: headerRect.minY + 40),
             withAttributes: weeklyAttrs
         )
 
@@ -366,20 +365,6 @@ enum WeeklyReportExportBuilder {
             y += 30
         }
         return y
-    }
-
-    private static func drawAspectFit(image: UIImage, in rect: CGRect) {
-        let size = image.size
-        guard size.width > 0, size.height > 0 else { return }
-        let scale = min(rect.width / size.width, rect.height / size.height)
-        let drawSize = CGSize(width: size.width * scale, height: size.height * scale)
-        let drawRect = CGRect(
-            x: rect.midX - drawSize.width / 2,
-            y: rect.midY - drawSize.height / 2,
-            width: drawSize.width,
-            height: drawSize.height
-        )
-        image.draw(in: drawRect)
     }
 
     private static func formatPeriod(_ start: Date, _ end: Date) -> String {
