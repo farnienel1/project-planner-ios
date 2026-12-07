@@ -496,6 +496,9 @@ private struct SubcontractorFirmDetailView: View {
             await subcontractorStore.saveSubcontractor(subcontractor, mode: .update)
             if let message = subcontractorStore.errorMessage, !message.isEmpty {
                 saveError = "\(contact.name.isEmpty ? "This operative" : contact.name) was not saved. \(message) Try again."
+                Feedback.saved(false)
+            } else {
+                Feedback.saved(true)
             }
         }
     }
@@ -850,9 +853,11 @@ private struct SubcontractorFirmEditorView: View {
             if let message = subcontractorStore.errorMessage, !message.isEmpty {
                 await MainActor.run {
                     saveErrorMessage = message
+                    Feedback.saved(false)
                 }
             } else {
                 dismiss()
+                Feedback.saved(true)
             }
         }
     }

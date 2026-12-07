@@ -407,6 +407,8 @@ struct SiteAuditHubView: View {
                     Task.detached(priority: .userInitiated) {
                         SiteAuditDraftStore.shared.delete(draftId: draft.id, userId: draft.userId, organizationId: draft.organizationId)
                     }
+                    // Local result: the draft is removed from this phone (the file delete has no failure to report).
+                    Feedback.saved(true)
                 }
                 .accessibilityIdentifier("siteAuditHub.confirmDeleteDraft")
             } message: { draft in
@@ -1517,6 +1519,7 @@ struct SiteAuditCreateFlowView: View {
                 isSubmitting = false
                 submitStatusMessage = ""
                 errorMessage = "Could not resolve your organization. Open Settings, tap Force Reload Data, wait until projects load, then try again."
+                Feedback.saved(false)
                 return
             }
 
@@ -1538,6 +1541,7 @@ struct SiteAuditCreateFlowView: View {
                 isSubmitting = false
                 submitStatusMessage = ""
                 errorMessage = "Could not keep this audit on the phone: \(error.localizedDescription). Nothing was sent; your work is still here."
+                Feedback.saved(false)
                 return
             }
             // Queued: the draft is kept as a backup (marked submitted) until the queue has saved the audit; the
@@ -1555,6 +1559,8 @@ struct SiteAuditCreateFlowView: View {
             submitStatusMessage = ""
             submitSuccessPDFURL = pdfURL
             showingSubmitSuccess = true
+            // Kept in the upload queue on this phone, not yet on the server: the guide's `savedOffline`.
+            Feedback.saved(true, pendingSync: true)
             errorMessage = pdfURL == nil
                 ? "The audit is kept and will upload, but the PDF could not be made. Open the audit again to share its PDF."
                 : nil

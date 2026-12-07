@@ -715,6 +715,7 @@ struct EditProjectView: View {
                 } else {
                     dismiss()
                 }
+                Feedback.saved(refusal: projectStore.errorMessage)
             }
         }
     }

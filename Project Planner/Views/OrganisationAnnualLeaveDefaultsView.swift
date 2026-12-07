@@ -355,8 +355,10 @@ struct OrganisationAnnualLeaveDefaultsView: View {
                     await BankHolidayService.shared.ensureLoaded(region: region, forceRefresh: true)
                 }
             }
+            Feedback.saved(true)
         } catch {
             errorMessage = error.localizedDescription
+            Feedback.saved(false)
         }
     }
 }

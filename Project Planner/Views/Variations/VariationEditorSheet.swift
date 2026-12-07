@@ -1768,8 +1768,10 @@ struct VariationEditorSheet: View {
                 Task {
                     do {
                         try await firebaseBackend.addCustomVariationTrade(name, organizationId: orgId)
+                        Feedback.saved(true)
                     } catch {
                         errorMessage = "“\(name)” was not saved to your trade list. \(error.localizedDescription) It is still used on this line."
+                        Feedback.saved(false)
                     }
                 }
             }
@@ -1992,9 +1994,11 @@ struct VariationEditorSheet: View {
                     evidenceId: item.id,
                     organizationId: firebaseBackend.currentOrganization?.firestoreDocumentId ?? ""
                 )
+                Feedback.saved(true)
             } catch {
                 evidence.insert(item, at: min(index, evidence.count))
                 errorMessage = "Could not remove this file. \(error.localizedDescription)"
+                Feedback.saved(false)
                 return
             }
         }
@@ -2149,6 +2153,7 @@ struct VariationEditorSheet: View {
         } catch {
             errorMessage = error.localizedDescription
             isSaving = false
+            Feedback.saved(false)
             return
         }
         let uploadError = await uploadQueuedEvidence(orgId: orgId)
@@ -2161,9 +2166,12 @@ struct VariationEditorSheet: View {
         if let uploadError {
             errorMessage = uploadError
             isSaving = false
+            // The variation is saved but evidence the person added did not upload or link.
+            Feedback.saved(false)
             return
         }
         dismiss()
+        Feedback.saved(true)
     }
 
     /// Uploads files queued on this variation, then links them (RULEBOOK 1.52.0 §24

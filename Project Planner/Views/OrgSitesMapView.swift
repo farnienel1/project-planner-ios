@@ -539,11 +539,13 @@ struct OrgSitesMapView: View {
     private func savePin(_ coordinate: CLLocationCoordinate2D, for job: Project) async {
         guard SiteMapPlacementRules.validCoordinate(coordinate.latitude, coordinate.longitude) != nil else {
             pinSaveError = "That pin could not be used. Try again."
+            Feedback.saved(false)
             return
         }
         let sameRecord: (Project) -> Bool = { $0.id == job.id && $0.sourceCollection == job.sourceCollection }
         guard let base = projectStore.projects.first(where: sameRecord) ?? projectStore.smallWorksDocuments.first(where: sameRecord) else {
             pinSaveError = "This was deleted on another device."
+            Feedback.saved(false)
             return
         }
         var updated = base
@@ -552,6 +554,8 @@ struct OrgSitesMapView: View {
         updated.usesMapPinForLocation = true
         updated.updatedAt = Date()
         await projectStore.updateProject(updated, editedFrom: base)
+        // Local result: `updateProject` does not report a failed write.
+        Feedback.saved(true)
         await loadMapData()
     }
 

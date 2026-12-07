@@ -96,7 +96,8 @@ struct MyWorksPickerSheet: View {
     var startsFromPrefill: Bool = false
     /// Hands the list to Firestore (`MyWorksPicksModel.save`). Returns at once: Firestore applies it on this phone and
     /// the server's answer is awaited in the background. Throws only when nothing could be written.
-    let onSave: @MainActor ([String]) throws -> Void
+    /// Hands the list to Firestore and returns the save's settling outcome (never awaited before closing).
+    let onSave: @MainActor ([String]) throws -> Task<MyWorksPicksSaveOutcome, Never>
 
     @Environment(\.dismiss) private var dismiss
     @State private var ids: [String] = []
@@ -258,10 +259,19 @@ struct MyWorksPickerSheet: View {
         guard ready else { return }
         errorMessage = nil
         do {
-            try onSave(ids)
+            let settled = try onSave(ids)
             dismiss()
+            // One haptic when the save settles: saved, Pending sync (`savedOffline`) or refused.
+            Task { @MainActor in
+                switch await settled.value {
+                case .saved: Feedback.saved(true)
+                case .pendingSync: Feedback.saved(true, pendingSync: true)
+                case .refused: Feedback.saved(false)
+                }
+            }
         } catch {
             errorMessage = error.localizedDescription.isEmpty ? MyWorksPicksModel.saveFailedMessage : error.localizedDescription
+            Feedback.saved(error: error)
         }
     }
 }

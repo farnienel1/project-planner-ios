@@ -176,12 +176,14 @@ struct PolicyAcceptanceView: View {
                 await MainActor.run {
                     userStore.applyLocalCurrentUser(updatedUser)
                     isAccepting = false
+                    Feedback.saved(true)
                 }
                 await userStore.loadCurrentUser()
             } catch {
                 await MainActor.run {
                     isAccepting = false
                     acceptError = error.localizedDescription
+                    Feedback.saved(false)
                 }
             }
         }

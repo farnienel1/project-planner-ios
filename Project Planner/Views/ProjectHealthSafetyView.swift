@@ -109,6 +109,8 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
     /// The id of the last issue `issueTalk` created (`toolbox_talk_issued` names it).
     var lastIssuedIssueId: String?
 
+    /// Returns whether the issue was saved; nil when nothing was written (no recipients).
+    @discardableResult
     func issueTalk(
         talk: HSToolboxTalk,
         weekCommencing: Date,
@@ -116,8 +118,8 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
         issuedByUserId: String,
         firebaseBackend: FirebaseBackend,
         userStore: UserStore
-    ) async {
-        guard !recipients.isEmpty else { return }
+    ) async -> Bool? {
+        guard !recipients.isEmpty else { return nil }
         // Date on the issue sheet is the talk date, not a hidden schedule. Issued talks
         // must appear in Tracking immediately — matching how managers expect the flow.
         let issueId = UUID().uuidString
@@ -150,9 +152,11 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
             )
         }
         recalculateIssueStatuses()
-        await persist(firebaseBackend: firebaseBackend, userStore: userStore)
+        return await persist(firebaseBackend: firebaseBackend, userStore: userStore)
     }
 
+    /// Returns whether the upload and the save went through.
+    @discardableResult
     func addUploadedTalk(
         title: String,
         trade: String,
@@ -162,7 +166,7 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
         originalFileName: String?,
         firebaseBackend: FirebaseBackend,
         userStore: UserStore
-    ) async {
+    ) async -> Bool {
         let normalizedTrade = trade.trimmingCharacters(in: .whitespacesAndNewlines)
         let isGeneral = normalizedTrade.caseInsensitiveCompare("General") == .orderedSame
         var uploadedURL: String?
@@ -181,12 +185,12 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
                 )
             } catch {
                 errorMessage = error.localizedDescription
-                return
+                return false
             }
         }
         if localFileURL != nil && uploadedURL == nil {
             errorMessage = "Couldn’t upload the toolbox talk file. Check your connection and try again."
-            return
+            return false
         }
         let talk = HSToolboxTalk(
             id: "TBT-UP-\(UUID().uuidString.prefix(8))",
@@ -204,7 +208,7 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
             fileURL: uploadedURL
         )
         data.talks.insert(talk, at: 0)
-        await persist(firebaseBackend: firebaseBackend, userStore: userStore)
+        return await persist(firebaseBackend: firebaseBackend, userStore: userStore)
     }
 
     /// Saves the signature first and shows it as signed only once the save succeeded, so a failed save never leaves a
@@ -324,22 +328,25 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
         id.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     }
 
-    func sendReminder(issueId: String, firebaseBackend: FirebaseBackend, userStore: UserStore) async -> Int {
-        guard let issue = data.issues.first(where: { $0.id == issueId }) else { return 0 }
+    /// `reminded`: the people reminded (0: nothing written). `saved`: every reminder stamp was stored.
+    func sendReminder(issueId: String, firebaseBackend: FirebaseBackend, userStore: UserStore) async -> (reminded: Int, saved: Bool) {
+        guard let issue = data.issues.first(where: { $0.id == issueId }) else { return (0, false) }
         let pendingUserIds = data.signatures
             .filter { $0.issueId == issueId && $0.status == .pending }
             .map(\.userId)
-        guard !pendingUserIds.isEmpty else { return 0 }
+        guard !pendingUserIds.isEmpty else { return (0, false) }
         for idx in data.signatures.indices where data.signatures[idx].issueId == issueId && data.signatures[idx].status == .pending {
             data.signatures[idx].reminderSentAt = Date()
         }
-        guard let orgId = organizationId(firebaseBackend: firebaseBackend, userStore: userStore) else { return pendingUserIds.count }
+        guard let orgId = organizationId(firebaseBackend: firebaseBackend, userStore: userStore) else { return (pendingUserIds.count, false) }
         // RULEBOOK 1.8.0 §1: each reminder stamp is that signer's own entry (`healthSafetySignatureWriteFields`).
+        var stampsSaved = true
         for signature in data.signatures where signature.issueId == issueId && signature.status == .pending {
             do {
                 try await firebaseBackend.saveHealthSafetySignature(signature, project: project, organizationId: orgId)
             } catch {
                 errorMessage = error.localizedDescription
+                stampsSaved = false
             }
         }
         let talkTitle = data.talks.first(where: { $0.id == issue.talkId })?.title
@@ -379,15 +386,17 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
             )
             try? await firebaseBackend.saveNotification(notification, organizationId: orgId, actorUserId: senderUid)
         }
-        return pendingUserIds.count
+        return (pendingUserIds.count, stampsSaved)
     }
 
-    func removeIssue(issueId: String, firebaseBackend: FirebaseBackend, userStore: UserStore) async {
+    /// Returns whether the removal was saved.
+    @discardableResult
+    func removeIssue(issueId: String, firebaseBackend: FirebaseBackend, userStore: UserStore) async -> Bool {
         data.issues.removeAll { $0.id == issueId }
         data.signatures.removeAll { $0.issueId == issueId }
         recalculateIssueStatuses()
         // RULEBOOK 1.9.0: a deliberate removal (the last issue can be removed) and its signatures go with it.
-        await persist(
+        return await persist(
             firebaseBackend: firebaseBackend,
             userStore: userStore,
             removedIds: ["issues": [issueId]],
@@ -411,13 +420,15 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
             .filter { !isIssueScheduled($0, now: now) }
     }
 
+    /// Returns whether the new recipients were saved; nil when nothing was written (no issue, nobody new).
+    @discardableResult
     func addRecipients(
         issueId: String,
         recipientIds: [String],
         firebaseBackend: FirebaseBackend,
         userStore: UserStore
-    ) async {
-        guard let issueIdx = data.issues.firstIndex(where: { $0.id == issueId }) else { return }
+    ) async -> Bool? {
+        guard let issueIdx = data.issues.firstIndex(where: { $0.id == issueId }) else { return nil }
         var issue = data.issues[issueIdx]
         var allRecipients = Set(issue.recipientUserIds)
         var didAdd = false
@@ -442,31 +453,35 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
                 didAdd = true
             }
         }
-        guard didAdd else { return }
+        guard didAdd else { return nil }
         issue.recipientUserIds = Array(allRecipients)
         data.issues[issueIdx] = issue
         recalculateIssueStatuses()
-        await persist(firebaseBackend: firebaseBackend, userStore: userStore)
+        return await persist(firebaseBackend: firebaseBackend, userStore: userStore)
     }
 
+    /// Returns whether the removal was saved; nil when nothing was written (no issue).
+    @discardableResult
     func removeRecipient(
         issueId: String,
         recipientId: String,
         firebaseBackend: FirebaseBackend,
         userStore: UserStore
-    ) async {
-        guard let issueIdx = data.issues.firstIndex(where: { $0.id == issueId }) else { return }
+    ) async -> Bool? {
+        guard let issueIdx = data.issues.firstIndex(where: { $0.id == issueId }) else { return nil }
         data.issues[issueIdx].recipientUserIds.removeAll { $0 == recipientId }
         data.signatures.removeAll { $0.issueId == issueId && $0.userId == recipientId }
         recalculateIssueStatuses()
         // RULEBOOK 1.9.0: the removed recipient's signature for this issue is removed too.
-        await persist(
+        return await persist(
             firebaseBackend: firebaseBackend,
             userStore: userStore,
             signatureRemovals: [(issueId: issueId, userId: recipientId)]
         )
     }
 
+    /// Returns whether the upload and the issue were saved; nil when nothing new was written.
+    @discardableResult
     func addRams(
         title: String,
         trade: String,
@@ -477,7 +492,7 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
         recipientUserIds: [String],
         firebaseBackend: FirebaseBackend,
         userStore: UserStore
-    ) async {
+    ) async -> Bool? {
         var uploadedURL: String?
         let persisted = localFileURL.flatMap { HSImportedFile.persist($0) }
         let fileURL = persisted?.url ?? localFileURL
@@ -494,12 +509,12 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
                 )
             } catch {
                 errorMessage = error.localizedDescription
-                return
+                return false
             }
         }
         if localFileURL != nil && uploadedURL == nil {
             errorMessage = "Couldn’t upload the RAMS file. Check your connection and try again."
-            return
+            return false
         }
         let doc = HSRamsDocument(
             id: UUID().uuidString,
@@ -514,7 +529,7 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
             attachedDocTitles: attachedDocTitles
         )
         data.ramsDocuments.insert(doc, at: 0)
-        await issueRams(
+        return await issueRams(
             document: doc,
             recipients: recipientUserIds,
             issuedByUserId: userStore.currentUser?.id ?? firebaseBackend.currentUser?.uid ?? "",
@@ -523,22 +538,23 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
         )
     }
 
+    /// Returns whether the issue was saved; nil when nothing was written (an existing issue with nobody new).
+    @discardableResult
     func issueRams(
         document: HSRamsDocument,
         recipients: [String],
         issuedByUserId: String,
         firebaseBackend: FirebaseBackend,
         userStore: UserStore
-    ) async {
+    ) async -> Bool? {
         let uniqueRecipients = Array(Set(recipients.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }))
         if let existing = data.issues.first(where: { $0.ramsDocumentId == document.id }) {
-            await addRecipients(
+            return await addRecipients(
                 issueId: existing.id,
                 recipientIds: uniqueRecipients,
                 firebaseBackend: firebaseBackend,
                 userStore: userStore
             )
-            return
         }
         let issueId = UUID().uuidString
         let issue = HSToolboxIssue(
@@ -570,9 +586,11 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
             )
         }
         recalculateIssueStatuses()
-        await persist(firebaseBackend: firebaseBackend, userStore: userStore)
+        return await persist(firebaseBackend: firebaseBackend, userStore: userStore)
     }
 
+    /// Returns whether the upload and the save went through.
+    @discardableResult
     func addOtherDoc(
         title: String,
         trade: String?,
@@ -582,7 +600,7 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
         originalFileName: String?,
         firebaseBackend: FirebaseBackend,
         userStore: UserStore
-    ) async {
+    ) async -> Bool {
         var uploadedURL: String?
         let persisted = localFileURL.flatMap { HSImportedFile.persist($0) }
         let fileURL = persisted?.url ?? localFileURL
@@ -599,12 +617,12 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
                 )
             } catch {
                 errorMessage = error.localizedDescription
-                return
+                return false
             }
         }
         if localFileURL != nil && uploadedURL == nil {
             errorMessage = "Couldn’t upload the H&S document. Check your connection and try again."
-            return
+            return false
         }
         data.otherDocuments.insert(
             HSOtherDocument(
@@ -619,7 +637,7 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
             ),
             at: 0
         )
-        await persist(firebaseBackend: firebaseBackend, userStore: userStore)
+        return await persist(firebaseBackend: firebaseBackend, userStore: userStore)
     }
 
     func signatures(for issueId: String) -> [HSToolboxSignature] {
@@ -657,16 +675,18 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
         }
     }
 
+    /// Returns whether the save was stored.
+    @discardableResult
     private func persist(
         firebaseBackend: FirebaseBackend,
         userStore: UserStore,
         fields: Set<String> = ["talks", "issues", "signatures", "ramsDocuments", "otherDocuments"],
         removedIds: [String: [String]] = [:],
         signatureRemovals: [(issueId: String, userId: String?)] = []
-    ) async {
+    ) async -> Bool {
         guard let orgId = organizationId(firebaseBackend: firebaseBackend, userStore: userStore) else {
             errorMessage = "Cannot save without organization."
-            return
+            return false
         }
         data.updatedAt = Date()
         do {
@@ -684,7 +704,9 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
             let reason = error.localizedDescription
             await load(firebaseBackend: firebaseBackend, userStore: userStore)
             errorMessage = "Your change was not saved. \(reason) Try again."
+            return false
         }
+        return true
     }
 
     private func organizationId(firebaseBackend: FirebaseBackend, userStore: UserStore) -> String? {
@@ -1008,7 +1030,7 @@ struct ProjectHealthSafetyView: View {
                 liveRecipientUserIds: liveRecipientUserIds
             ) { selectedTalk, weekCommencing, recipients in
                 Task {
-                    await vm.issueTalk(
+                    let issued = await vm.issueTalk(
                         talk: selectedTalk,
                         weekCommencing: weekCommencing,
                         recipients: recipients,
@@ -1016,6 +1038,7 @@ struct ProjectHealthSafetyView: View {
                         firebaseBackend: firebaseBackend,
                         userStore: userStore
                     )
+                    if let issued { Feedback.saved(issued) }
                     guard vm.errorMessage == nil else { return }
                     let rawIssuer = userStore.currentUser?.fullName
                         .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -1042,9 +1065,11 @@ struct ProjectHealthSafetyView: View {
                 signatures: vm.signatures(for: issue.id)
             ) {
                 Task {
-                    let reminded = await vm.sendReminder(issueId: issue.id, firebaseBackend: firebaseBackend, userStore: userStore)
+                    let reminder = await vm.sendReminder(issueId: issue.id, firebaseBackend: firebaseBackend, userStore: userStore)
+                    let reminded = reminder.reminded
                     await MainActor.run {
                         reminderSuccessMessage = reminded > 0 ? "Toolbox Reminder Sent." : "No pending recipients to remind."
+                        if reminded > 0 { Feedback.saved(reminder.saved) }
                     }
                 }
             } onViewSignedTalk: {
@@ -1053,7 +1078,10 @@ struct ProjectHealthSafetyView: View {
                     openSignedTalkFromTracking(issueCopy)
                 }
             } onRemoveIssue: {
-                Task { await vm.removeIssue(issueId: issue.id, firebaseBackend: firebaseBackend, userStore: userStore) }
+                Task {
+                    let removed = await vm.removeIssue(issueId: issue.id, firebaseBackend: firebaseBackend, userStore: userStore)
+                    Feedback.saved(removed)
+                }
                 selectedIssueToTrack = nil
             } onSendToFurtherOperatives: {
                 selectedIssueToAddRecipients = issue
@@ -1068,12 +1096,13 @@ struct ProjectHealthSafetyView: View {
                 liveRecipientUserIds: liveRecipientUserIds
             ) { selectedUserIds in
                 Task {
-                    await vm.addRecipients(
+                    let added = await vm.addRecipients(
                         issueId: issue.id,
                         recipientIds: selectedUserIds,
                         firebaseBackend: firebaseBackend,
                         userStore: userStore
                     )
+                    if let added { Feedback.saved(added) }
                 }
             }
             .environmentObject(userStore)
@@ -1087,7 +1116,7 @@ struct ProjectHealthSafetyView: View {
                     ? nil : ProjectHealthSafetyViewModel.offlineSignRefusedMessage
             ) { base64Signature in
                 Task {
-                    await vm.signTalk(
+                    let signed = await vm.signTalk(
                         issueId: issue.id,
                         userId: userStore.currentUser?.id ?? "",
                         myIdKeys: myIdKeys,
@@ -1097,6 +1126,10 @@ struct ProjectHealthSafetyView: View {
                         firebaseBackend: firebaseBackend,
                         userStore: userStore
                     )
+                    // Signed offline: kept on this phone and synced later (`savedOffline`), read from the view
+                    // model's own Pending sync list.
+                    let queued = vm.signatures(for: issue.id).contains { vm.isPendingSync($0) }
+                    Feedback.saved(signed, pendingSync: queued)
                 }
             }
         }
@@ -1144,13 +1177,14 @@ struct ProjectHealthSafetyView: View {
                 liveRecipientUserIds: liveRecipientUserIds
             ) { selectedUserIds in
                 Task {
-                    await vm.issueRams(
+                    let issued = await vm.issueRams(
                         document: doc,
                         recipients: selectedUserIds,
                         issuedByUserId: userStore.currentUser?.id ?? "unknown",
                         firebaseBackend: firebaseBackend,
                         userStore: userStore
                     )
+                    if let issued { Feedback.saved(issued) }
                 }
             }
             .environmentObject(userStore)
@@ -1174,13 +1208,22 @@ struct ProjectHealthSafetyView: View {
                 talksById: Dictionary(vm.data.talks.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last }),
                 usersById: Dictionary(userStore.organizationUsers.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last }),
                 onCancelIssue: { issue in
-                    Task { await vm.removeIssue(issueId: issue.id, firebaseBackend: firebaseBackend, userStore: userStore) }
+                    Task {
+                        let removed = await vm.removeIssue(issueId: issue.id, firebaseBackend: firebaseBackend, userStore: userStore)
+                        Feedback.saved(removed)
+                    }
                 },
                 onAddRecipients: { issue, newRecipientIds in
-                    Task { await vm.addRecipients(issueId: issue.id, recipientIds: newRecipientIds, firebaseBackend: firebaseBackend, userStore: userStore) }
+                    Task {
+                        let added = await vm.addRecipients(issueId: issue.id, recipientIds: newRecipientIds, firebaseBackend: firebaseBackend, userStore: userStore)
+                        if let added { Feedback.saved(added) }
+                    }
                 },
                 onRemoveRecipient: { issue, recipientId in
-                    Task { await vm.removeRecipient(issueId: issue.id, recipientId: recipientId, firebaseBackend: firebaseBackend, userStore: userStore) }
+                    Task {
+                        let removed = await vm.removeRecipient(issueId: issue.id, recipientId: recipientId, firebaseBackend: firebaseBackend, userStore: userStore)
+                        if let removed { Feedback.saved(removed) }
+                    }
                 },
                 liveRecipientUserIds: liveRecipientUserIds
             )
@@ -1189,7 +1232,7 @@ struct ProjectHealthSafetyView: View {
         .sheet(isPresented: $showingUploadTalkSheet) {
             HSUploadTalkSheet { title, trade, purpose, keyPoints, localFileURL, originalFileName in
                 Task {
-                    await vm.addUploadedTalk(
+                    let uploaded = await vm.addUploadedTalk(
                         title: title,
                         trade: trade,
                         purpose: purpose,
@@ -1199,13 +1242,14 @@ struct ProjectHealthSafetyView: View {
                         firebaseBackend: firebaseBackend,
                         userStore: userStore
                     )
+                    Feedback.saved(uploaded)
                 }
             }
         }
         .sheet(isPresented: $showingAddRams) {
             HSRamsUploadSheet { title, trade, reviewDate, attachedDocTitles, localFileURL, originalFileName in
                 Task {
-                    await vm.addRams(
+                    let issued = await vm.addRams(
                         title: title,
                         trade: trade ?? "General",
                         reviewDate: reviewDate,
@@ -1216,13 +1260,14 @@ struct ProjectHealthSafetyView: View {
                         firebaseBackend: firebaseBackend,
                         userStore: userStore
                     )
+                    if let issued { Feedback.saved(issued) }
                 }
             }
         }
         .sheet(isPresented: $showingAddOtherDoc) {
             HSOtherDocumentUploadSheet { title, trade, category, issuableToClient, localFileURL, originalFileName in
                 Task {
-                    await vm.addOtherDoc(
+                    let uploaded = await vm.addOtherDoc(
                         title: title,
                         trade: trade,
                         category: category ?? "trade",
@@ -1232,6 +1277,7 @@ struct ProjectHealthSafetyView: View {
                         firebaseBackend: firebaseBackend,
                         userStore: userStore
                     )
+                    Feedback.saved(uploaded)
                 }
             }
         }
@@ -2214,7 +2260,6 @@ private struct HSIssueTalkSheet: View {
 
                     Button {
                         guard let selectedTalkId, let talk = talks.first(where: { $0.id == selectedTalkId }) else { return }
-                        HSHaptic.success()
                         onIssue(talk, issueDate, Array(selectedRecipientIds))
                         dismiss()
                     } label: {
@@ -3001,7 +3046,6 @@ private struct HSSignTalkView: View {
 
                     Button {
                         guard let signatureImageData else { return }
-                        HSHaptic.success()
                         onSubmit(signatureImageData.base64EncodedString())
                         dismiss()
                     } label: {
@@ -3181,7 +3225,6 @@ private struct HSUploadTalkSheet: View {
 
                     Button {
                         guard canSave else { return }
-                        HSHaptic.success()
                         onSave(
                             title.trimmingCharacters(in: .whitespacesAndNewlines),
                             trade.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -3281,7 +3324,6 @@ private struct HSRamsUploadSheet: View {
 
                     Button {
                         let cleanTrade = trade.trimmingCharacters(in: .whitespacesAndNewlines)
-                        HSHaptic.success()
                         onSave(
                             docTitle.trimmingCharacters(in: .whitespacesAndNewlines),
                             cleanTrade.isEmpty ? nil : cleanTrade,
@@ -3371,7 +3413,6 @@ private struct HSOtherDocumentUploadSheet: View {
                     Button {
                         let cleanTrade = trade.trimmingCharacters(in: .whitespacesAndNewlines)
                         let cleanCategory = category.trimmingCharacters(in: .whitespacesAndNewlines)
-                        HSHaptic.success()
                         onSave(
                             docTitle.trimmingCharacters(in: .whitespacesAndNewlines),
                             cleanTrade.isEmpty ? nil : cleanTrade,

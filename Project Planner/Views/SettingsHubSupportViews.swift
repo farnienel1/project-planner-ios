@@ -465,6 +465,7 @@ struct SettingsProfileDetailView: View {
                 utrDraft.reset(saved: utr)
             }
             billingSaveMessage = ok ? "Billing details saved." : (userStore.errorMessage ?? "Could not save billing details.")
+            Feedback.saved(ok)
         }
     }
 
@@ -480,6 +481,7 @@ struct SettingsProfileDetailView: View {
             } else {
                 linkError = "Could not link. Check the organisation ID."
             }
+            Feedback.saved(ok)
         }
     }
 
@@ -490,6 +492,7 @@ struct SettingsProfileDetailView: View {
         await MainActor.run {
             isUploadingProfilePhoto = false
             profilePhotoUploadMessage = success ? "Profile photo updated." : (userStore.errorMessage ?? "Could not upload profile photo.")
+            Feedback.saved(success)
         }
         if success {
             await userStore.loadCurrentUser()
@@ -613,6 +616,7 @@ struct SettingsNotificationsHubView: View {
         // A failed save keeps the screen unsaved (Save stays on) and says so; the toggles never look saved.
         if let message = appSettings.errorMessage, !message.isEmpty {
             saveError = "Your notification settings were not saved. \(message)"
+            Feedback.saved(false)
             return
         }
         if previous.canonicalPreferenceIsOn("materialOrderCutOff") != draft.canonicalPreferenceIsOn("materialOrderCutOff") {
@@ -625,6 +629,7 @@ struct SettingsNotificationsHubView: View {
             await notificationService.refreshTimesheetSubmissionReminders()
         }
         baseline = draft
+        Feedback.saved(true)
     }
 
     /// Visible keys whose draft differs from the loaded values. Hidden keys are not in this patch.

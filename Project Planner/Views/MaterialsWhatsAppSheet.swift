@@ -238,8 +238,10 @@ struct MaterialsWhatsAppSheet: View {
             try await firebaseBackend.saveWholesaler(wholesaler, organizationId: organizationId)
             hint = "Mobile number saved to this contact."
             onContactPhoneSaved()
+            Feedback.saved(true)
         } catch {
             hint = error.localizedDescription.isEmpty ? "Could not save the mobile number." : error.localizedDescription
+            Feedback.saved(false)
         }
     }
 }

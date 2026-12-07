@@ -797,11 +797,13 @@ struct CreateProjectView: View {
                 await MainActor.run {
                     isLoading = false
                     dismiss()
+                    Feedback.saved(true)
                 }
             } catch {
                 await MainActor.run {
                     isLoading = false
                     errorMessage = "Failed to save project: \(error.localizedDescription). Please try again."
+                    Feedback.saved(false)
                 }
             }
         }

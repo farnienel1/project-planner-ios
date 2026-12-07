@@ -208,9 +208,11 @@ struct MyScheduleGeneralOptionsView: View {
         await appSettings.updateMyScheduleOptions(draft)
         if let message = appSettings.errorMessage, !message.isEmpty {
             saveError = "Schedule options were not saved. \(message)"
+            Feedback.saved(false)
             return
         }
         draft = appSettings.settings.myScheduleOptions
         baseline = draft
+        Feedback.saved(true)
     }
 }

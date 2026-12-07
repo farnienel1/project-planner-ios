@@ -608,6 +608,7 @@ struct SettingsView: View {
         }
         
         isLinking = false
+        Feedback.saved(success)
     }
     
     

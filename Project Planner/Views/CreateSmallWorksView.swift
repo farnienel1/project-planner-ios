@@ -794,11 +794,13 @@ struct CreateSmallWorksView: View {
             await MainActor.run {
                 isSaving = false
                 dismiss()
+                Feedback.saved(true)
             }
         } catch {
             await MainActor.run {
                 isSaving = false
                 errorMessage = "Failed to save Small Works project: \(error.localizedDescription). Please try again."
+                Feedback.saved(false)
             }
         }
     }

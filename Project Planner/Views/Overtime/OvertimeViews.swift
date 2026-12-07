@@ -766,7 +766,10 @@ struct OvertimeLinesView: View {
                 }
                 ForEach(pending) { request in
                     Button("Withdraw request (\(OvertimeScreenSupport.rangeTitle(OvertimeDayRange(start: request.rangeStart, end: request.rangeEnd))))") {
-                        Task { await run { try await firebaseBackend.withdrawOvertimeRequest(request) } }
+                        Task {
+                            let withdrawn = await run { try await firebaseBackend.withdrawOvertimeRequest(request) }
+                            Feedback.saved(withdrawn)
+                        }
                     }
                     .disabled(busy || !isOnline)
                 }
@@ -1234,7 +1237,7 @@ struct OvertimeLinesView: View {
     /// A direct change (`overtimeDirectWrites`); `booking_hours_changed_by_owner` when the booking changed or was deleted.
     private func direct(_ booking: OvertimeBookingInput, action: OvertimeAction, organization: [String: Any]) async {
         guard let subject else { return }
-        await run {
+        let ran = await run {
             guard let plan = try await firebaseBackend.applyDirectOvertime(
                 booking: booking,
                 action: action,
@@ -1254,6 +1257,8 @@ struct OvertimeLinesView: View {
                 )
             }
         }
+        // `run` clears `message`; a refused plan ("not allowed") sets it without throwing.
+        Feedback.saved(ran && message == nil)
     }
 
     /// Send for approval (1.33.0): the request lines are `overtimeSubmitLines` (only lines marked or changed since the

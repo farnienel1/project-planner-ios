@@ -348,12 +348,14 @@ struct OperativeMaterialsPanel: View {
                 )
                 await MainActor.run {
                     materials.removeAll { $0.id == material.id }
+                    Feedback.saved(true)
                 }
                 NotificationCenter.default.post(name: NSNotification.Name("reloadMaterials"), object: nil)
             } catch {
                 await MainActor.run {
                     deleteErrorMessage = error.localizedDescription
                     showingDeleteErrorAlert = true
+                    Feedback.saved(false)
                 }
             }
         }

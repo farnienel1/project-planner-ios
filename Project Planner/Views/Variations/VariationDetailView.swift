@@ -298,8 +298,10 @@ struct VariationDetailView: View {
             // RULEBOOK 1.52.0 §22: only the status fields this change made (against the copy shown).
             try await firebaseBackend.saveVariation(variation, opened: opened, organizationId: orgId)
             store.upsert(variation)
+            Feedback.saved(true)
         } catch {
             statusError = error.localizedDescription
+            Feedback.saved(false)
         }
     }
 

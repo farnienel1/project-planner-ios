@@ -106,7 +106,7 @@ struct ProjectsView: View {
             }
             // 1.33.1: hands the list to Firestore and returns; the server's answer is awaited in the background
             // (bounded), so the sheet closes at once and never waits on "Saving…".
-            try myWorks.save(backend: firebaseBackend, organizationId: orgId, uid: uid, kind: .projects, ids: ids)
+            return try myWorks.save(backend: firebaseBackend, organizationId: orgId, uid: uid, kind: .projects, ids: ids)
         }
     }
 
@@ -1027,9 +1027,11 @@ struct AddProjectView: View {
                 try await projectStore.addProject(project)
                 await MainActor.run {
                     dismiss()
+                    Feedback.saved(true)
                 }
             } catch {
                 print("🔥🔥🔥 DEBUG: Error adding project: \(error.localizedDescription)")
+                Feedback.saved(false)
                 // You might want to show an alert to the user here
             }
         }

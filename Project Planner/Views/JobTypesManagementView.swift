@@ -137,6 +137,8 @@ struct JobTypesManagementView: View {
             let jobTypeToDelete = jobTypesArray[index]
             projectStore.removeJobType(jobTypeToDelete)
         }
+        // Local result: removeJobType writes in the background and reports no result here.
+        Feedback.saved(true)
     }
 }
 
@@ -215,6 +217,8 @@ struct AddJobTypeView: View {
         
         projectStore.addJobType(trimmedJobType)
         dismiss()
+        // Local result: addJobType writes in the background and reports no result here.
+        Feedback.saved(true)
     }
 }
 

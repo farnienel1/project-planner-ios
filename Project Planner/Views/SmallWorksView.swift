@@ -101,7 +101,7 @@ struct SmallWorksView: View {
             }
             // 1.33.1: hands the list to Firestore and returns; the server's answer is awaited in the background
             // (bounded), so the sheet closes at once and never waits on "Saving…".
-            try myWorks.save(backend: firebaseBackend, organizationId: orgId, uid: uid, kind: .smallWorks, ids: ids)
+            return try myWorks.save(backend: firebaseBackend, organizationId: orgId, uid: uid, kind: .smallWorks, ids: ids)
         }
     }
 

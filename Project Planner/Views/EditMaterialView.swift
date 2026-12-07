@@ -192,6 +192,7 @@ struct EditMaterialView: View {
                 await MainActor.run {
                     isSaving = false
                     isPresented = false
+                    Feedback.saved(true)
                     
                     // Post notification to reload materials in parent view
                     NotificationCenter.default.post(name: NSNotification.Name("reloadMaterials"), object: nil)
@@ -202,6 +203,7 @@ struct EditMaterialView: View {
                     isSaving = false
                     saveErrorMessage = error.localizedDescription
                     showingSaveErrorAlert = true
+                    Feedback.saved(false)
                 }
             }
         }

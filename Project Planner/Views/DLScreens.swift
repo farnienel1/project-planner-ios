@@ -394,7 +394,7 @@ struct DLDeadlineDetailSheet: View {
 
                         if live.status != .complete {
                             Button {
-                                HSHaptic.success()
+                                // The save haptic plays when the host's save finishes (ProjectDeadlinesView).
                                 store.complete(live, author: authorName)
                                 confirmComplete = true
                             } label: {
@@ -405,7 +405,7 @@ struct DLDeadlineDetailSheet: View {
                         } else {
                             Button {
                                 HSHaptic.tap()
-                                store.reopen(live, author: authorName)
+                                if !store.reopen(live, author: authorName) { Feedback.saved(false) }
                             } label: {
                                 Label(CanonicalBusinessEngine.deadlineReopenLabel(), systemImage: "arrow.uturn.backward")
                             }
@@ -471,7 +471,6 @@ struct DLDeadlineDetailSheet: View {
 
                 if percent != live.progressPercent {
                     Button {
-                        HSHaptic.success()
                         store.setProgress(live, to: percent, author: authorName)
                     } label: {
                         Text("Save progress")
@@ -823,7 +822,6 @@ struct DLRescheduleSheet: View {
                             .foregroundStyle(HS.slate2)
                     }
                     Button {
-                        HSHaptic.success()
                         guard let picked, reasonError == nil,
                               let text = CanonicalBusinessEngine.deadlineRescheduleReasonText(reason: picked, note: reason)
                         else { return }
@@ -987,7 +985,6 @@ struct DLEditDeadlineScreen: View {
                             .foregroundStyle(HS.slate2)
                     }
                     Button {
-                        HSHaptic.success()
                         onSave?(builtDeadline(), pickedFileURL)
                         dismiss()
                     } label: {

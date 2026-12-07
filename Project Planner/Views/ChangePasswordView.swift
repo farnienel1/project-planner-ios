@@ -133,8 +133,10 @@ struct ChangePasswordView: View {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
                     dismiss()
                 }
+                Feedback.saved(true)
             } catch {
                 // Error is handled by firebaseBackend.errorMessage
+                Feedback.saved(false)
             }
         }
     }

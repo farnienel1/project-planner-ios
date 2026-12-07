@@ -484,10 +484,12 @@ struct PersonalSiteAuditCreateView: View {
             try await firebaseBackend.savePersonalSiteAudit(auditId: auditId, draft: draft(uploaded))
             saving = nil
             dismiss()
+            Feedback.saved(true)
         } catch {
             await firebaseBackend.discardPersonalSiteAuditPhotos(uploaded.compactMap { $0["imagePath"] as? String })
             saving = nil
             self.error = error.localizedDescription
+            Feedback.saved(false)
         }
     }
 }

@@ -155,6 +155,7 @@ struct CreateManagerView: View {
                 await MainActor.run {
                     isLoading = false
                     errorMessage = message
+                    Feedback.saved(false)
                 }
                 return
             }
@@ -170,6 +171,7 @@ struct CreateManagerView: View {
             await MainActor.run {
                 isLoading = false
                 dismiss()
+                Feedback.saved(true)
             }
         }
     }

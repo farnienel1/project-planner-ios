@@ -2892,6 +2892,7 @@ private struct MyTimesheetView: View {
                 // An already-open revision is simply opened (no error).
                 saveErrorMessage = result.revisionOpen ? nil : result.message
                 if result.message != nil && !result.revisionOpen { Feedback.play(.actionRefused) }
+                if result.documentId != nil { Feedback.saved(true) }
             }
             // Created, or already open (review of #243 L1): show the open revision and listen to it.
             if result.documentId != nil || result.revisionOpen {
@@ -3824,7 +3825,11 @@ private struct MyTimesheetView: View {
                     if draft.operativeSignedAt == nil {
                         Button("Sign timesheet") {
                             draft.operativeSignedAt = Date()
-                            saveDraft()
+                            if let save = saveDraft() {
+                                Task { Feedback.saved(refusal: await save.value) }
+                            } else if firebaseBackend.currentOrganization?.firestoreDocumentId != nil {
+                                Feedback.saved(false)
+                            }
                         }
                         .accessibilityIdentifier("timesheets.signTimesheet")
                         .buttonStyle(.borderedProminent)
@@ -3899,7 +3904,11 @@ private struct MyTimesheetView: View {
                     return
                 }
                 TimesheetApprovalPolicy.clearSignatures(draft: &draft)
-                saveDraft()
+                if let save = saveDraft() {
+                    Task { Feedback.saved(refusal: await save.value) }
+                } else if firebaseBackend.currentOrganization?.firestoreDocumentId != nil {
+                    Feedback.saved(false)
+                }
                 openPendingExtraSheet()
             }
                 .accessibilityIdentifier("timesheets.acceptAddAnyway")
@@ -4246,12 +4255,14 @@ private struct MyTimesheetView: View {
     /// Adds, replaces or removes one late extra and saves (the signed entries are never touched).
     private func applyLateExtraChange(_ change: @escaping (inout [TimesheetLateExtra]) -> Void) async -> String? {
         guard lateExtrasPermission.allowed else { return lateExtrasPermission.message ?? CanonicalBusinessEngine.timesheetExportedExtrasMessage }
-        // Merge with main (1.54): saved without a feedback sound, as on main (late extras are a sound follow-up).
-        return await applyEntryChangeSaving(clearingSignatures: false) { sheet in
+        // Merge with main (1.54): no named sound for late extras; the save haptic follows the save's answer.
+        let message = await applyEntryChangeSaving(clearingSignatures: false) { sheet in
             var late = sheet.lateExtras ?? []
             change(&late)
             sheet.lateExtras = late
         }
+        Feedback.saved(refusal: message)
+        return message
     }
 
     private func beginAddingExtra(_ mode: TimesheetExtraMode) {
@@ -5999,6 +6010,13 @@ struct OperativeTimesheetsView: View {
             let line = "\(skippedPay.joined(separator: ", ")): \(PrivatePayOverlayReadiness.exportSkippedMessage)"
             exportMessage = [exportMessage, line].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n")
         }
+        // One haptic for the export: saved when sheets were stamped and none failed, refused when a stamp failed, and
+        // nothing when every sheet was skipped (nothing was written).
+        if stampError != nil {
+            Feedback.saved(false)
+        } else if !stamped.isEmpty {
+            Feedback.saved(true)
+        }
     }
 
     /// RULEBOOK 1.43.0 (review r318, web `downloadExportedPdf`): Exported → Download PDF rebuilds the PDF from the
@@ -6828,11 +6846,13 @@ private struct OperativeTimesheetReviewView: View {
                     isSendingDraftRevision = false
                     saveErrorMessage = nil
                     reviewBookingNotice = sent ? CanonicalBusinessEngine.timesheetRevisionDraftSentMessage : nil
+                    Feedback.saved(sent)
                 }
             } catch {
                 await MainActor.run {
                     isSendingDraftRevision = false
                     saveErrorMessage = "Couldn't send the revision: \(error.localizedDescription)"
+                    Feedback.saved(false)
                 }
             }
         }
@@ -6857,6 +6877,7 @@ private struct OperativeTimesheetReviewView: View {
                     await MainActor.run {
                         isSendingDraftRevision = false
                         saveErrorMessage = [outcome.message, undo.message].filter { !$0.isEmpty }.joined(separator: "\n")
+                        Feedback.saved(false)
                     }
                     return
                 }
@@ -6866,11 +6887,13 @@ private struct OperativeTimesheetReviewView: View {
                     isSendingDraftRevision = false
                     saveErrorMessage = nil
                     reviewBookingNotice = cancelled ? outcome.message : nil
+                    Feedback.saved(true)
                 }
             } catch {
                 await MainActor.run {
                     isSendingDraftRevision = false
                     saveErrorMessage = "Couldn't cancel the revision: \(error.localizedDescription)"
+                    Feedback.saved(false)
                 }
             }
         }
@@ -6934,11 +6957,13 @@ private struct OperativeTimesheetReviewView: View {
                     if result.refused.isEmpty { makingChangesFor = nil }
                     saveErrorMessage = nil
                     reviewBookingNotice = result.message
+                    Feedback.saved(result.refused.isEmpty)
                 }
             } catch {
                 await MainActor.run {
                     isCancellingReviewerChanges = false
                     reviewBookingNotice = TimesheetReviewBookingWriteError.from(error).message
+                    Feedback.saved(false)
                 }
             }
         }
@@ -7174,7 +7199,7 @@ private struct OperativeTimesheetReviewView: View {
                 showingManagerSignSheet: $showingManagerSignSheet,
                 userStore: userStore,
                 notificationService: notificationService,
-                onSaveDraft: { saveDraft() },
+                onSaveDraft: { playSaved(saveDraft()) },
                 // RULEBOOK 1.76.0 (owner answer 23 Nov, b): the counter-signature takes the signed price work and
                 // expenses afresh from the decided entries; no other save does.
                 onCounterSignSave: { saveDraft(refreshSignedMoney: true) },
@@ -7606,7 +7631,7 @@ private struct OperativeTimesheetReviewView: View {
         late[index].managerDecision = decision
         late[index].managerRevisedAmount = revisedAmount
         draft.lateExtras = late
-        saveDraft()
+        playSaved(saveDraft())
     }
 
     /// ⚙: the reviewer's revised amount for one late extra (in pennies, `roundPennies`), as for a signed entry.
@@ -7712,6 +7737,11 @@ private struct OperativeTimesheetReviewView: View {
                 isCreatingRevision = false
                 // An already-open revision is simply opened (no error).
                 saveErrorMessage = result.revisionOpen ? nil : result.message
+                if result.documentId != nil {
+                    Feedback.saved(true)
+                } else if !result.revisionOpen {
+                    Feedback.saved(false)
+                }
             }
         }
     }
@@ -7872,7 +7902,7 @@ private struct OperativeTimesheetReviewView: View {
         entries[index].managerDecision = decision
         entries[index].managerRevisedAmount = nil
         draft.expenseEntries = entries
-        saveDraft()
+        playSaved(saveDraft())
     }
 
     private func updatePriceWorkDecision(id: UUID, decision: TimesheetManagerDecision) {
@@ -7881,7 +7911,7 @@ private struct OperativeTimesheetReviewView: View {
         entries[index].managerDecision = decision
         entries[index].managerRevisedAmount = nil
         draft.priceWorkEntries = entries
-        saveDraft()
+        playSaved(saveDraft())
     }
 
     @ViewBuilder
@@ -8023,7 +8053,7 @@ private struct OperativeTimesheetReviewView: View {
                     canApprove: canManagerReview,
                     onApprove: {
                         draft.payrollLineReviews[row.id] = TimesheetPayrollLineReview(decision: .approved, revisedAmount: nil)
-                        saveDraft()
+                        playSaved(saveDraft())
                     },
                     onDecline: { requestReviewRemoval(row) },
                     onEdit: {
@@ -8186,8 +8216,10 @@ private struct OperativeTimesheetReviewView: View {
                 // RULEBOOK 1.74.0: the local copy carries the record at once; the sheet stays with the reviewer.
                 if let record = pending.sheetRecord { TimesheetReviewerBookingEdits.adding(record.edit, to: &draft) }
                 reviewBookingNotice = TimesheetReviewerEditRecorder.notice(recorded: pending.sheetRecord != nil, draft: draft)
+                Feedback.saved(true)
             } catch {
                 reviewBookingNotice = TimesheetReviewBookingWriteError.from(error).message
+                Feedback.saved(false)
             }
         }
     }
@@ -8393,6 +8425,16 @@ private struct OperativeTimesheetReviewView: View {
             saveErrorMessage = message
             return message
         }
+    }
+
+    /// Owner 7 Dec: a reviewer's own save (✓ / ✕ / amount) gives the save haptic once the cloud save answers. A save
+    /// refused before it started (`saveDraft` returned nil with an organisation open) is a refusal.
+    private func playSaved(_ save: Task<String?, Never>?) {
+        guard let save else {
+            if firebaseBackend.currentOrganization?.firestoreDocumentId != nil { Feedback.saved(false) }
+            return
+        }
+        Task { Feedback.saved(refusal: await save.value) }
     }
 
     private static let liveTimesheetKey = "timesheet.review"
@@ -8648,9 +8690,11 @@ private struct OperativeTimesheetReviewSheetsModifier: ViewModifier {
                 if let record { TimesheetReviewerBookingEdits.adding(record.edit, to: &draft) }
                 editingPayrollLineId = nil
                 reviewBookingNotice = TimesheetReviewerEditRecorder.notice(recorded: record != nil, draft: draft)
+                Feedback.saved(true)
                 return nil
             }
         } catch {
+            Feedback.saved(false)
             return TimesheetReviewBookingWriteError.from(error).message
         }
     }
@@ -9123,6 +9167,8 @@ private struct TimesheetMoneyEntrySheet: View {
         } catch {
             saving = nil
             saveError = error.localizedDescription
+            // The evidence upload failed before the entry save ran (that save plays its own feedback).
+            Feedback.saved(false)
             return
         }
         saving = "Saving…"

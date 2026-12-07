@@ -522,6 +522,8 @@ struct OperativesView: View {
                         operativeToDelete = nil
                         Task {
                             await operativeStore.deleteOperative(op, bookingStore: bookingStore)
+                            // Local result: deleteOperative reports no failure (the store retries the write).
+                            Feedback.saved(true)
                         }
                     }
                         .accessibilityIdentifier("operatives.delete2")
@@ -1030,6 +1032,8 @@ struct EditOperativeView: View {
                     await operativeStore.deleteOperative(operative, bookingStore: bookingStore)
                     await MainActor.run {
                         dismiss()
+                        // Local result: deleteOperative reports no failure (the store retries the write).
+                        Feedback.saved(true)
                     }
                 }
             }
@@ -1164,7 +1168,10 @@ struct EditOperativeView: View {
             // The rate history is written only once the operative itself saved (owner 25 Nov save sweep).
             guard await operativeStore.updateOperative(updatedOperative) else {
                 let message = operativeStore.errorMessage ?? "The rate was not saved. Try again."
-                await MainActor.run { payErrorMessage = message }
+                await MainActor.run {
+                    payErrorMessage = message
+                    Feedback.saved(false)
+                }
                 return
             }
             if let orgId = firebaseBackend.currentOrganization?.firestoreDocumentId {
@@ -1186,6 +1193,7 @@ struct EditOperativeView: View {
 
             await MainActor.run {
                 dismiss()
+                Feedback.saved(true)
             }
         }
     }
