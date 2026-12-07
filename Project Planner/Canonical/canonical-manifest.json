@@ -1,7 +1,7 @@
 {
-  "rulebookVersion": "1.105.0",
-  "rulebookSha256": "cb94772328153229e599bee41da95a9433c5be4f6cf320a9e096a19911e5a8e6",
-  "bundleSha256": "033d1c15847a16f09929f2bb53d4ded983ad1f7c0d369ed223feceb09cacc93d",
+  "rulebookVersion": "1.106.0",
+  "rulebookSha256": "6f70c60bc8217da650a135ca06e5964e786ab89babc8a8bb8dc6d4105e882048",
+  "bundleSha256": "e27f1fde13bbdf50d2689ae6a954b4cf3adc7d0d0e5f5c473b41010c9ca288d1",
   "crossPlatformContractSha256": "713114761ecf204c48aba9480e004c0e725c00286dc2c9818f2574d36c98cf92",
   "dataParityFixtureSha256": "c2db4a64c22f36ddda48453c0d26da28fc802df9c8c93c0d876e8097a9eb176f",
   "exports": [
@@ -2463,6 +2463,7 @@
     "weeklyReportPaySummaryNote",
     "weeklyReportPayeDay",
     "weeklyReportPayeOvertime",
+    "weeklyReportPricedPeople",
     "weeklyReportTimesheetFeed",
     "wholesalerContactId",
     "wholesalerWriteFields",

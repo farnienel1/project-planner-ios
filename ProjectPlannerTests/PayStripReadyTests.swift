@@ -581,11 +581,18 @@ final class PayStripReadyTests: XCTestCase {
             "OP-A": WeeklyReportPayInputs.Person(id: "OP-A", name: "A", role: "", user: a, operative: nil, ids: ["OP-A", "Old-A"], operativeIds: []),
             "OP-B": WeeklyReportPayInputs.Person(id: "OP-B", name: "B", role: "", user: b, operative: nil, ids: ["OP-B"], operativeIds: []),
         ]
+        // The rulebook reads the people as `weeklyReportPayRows` does (the JSON `people` of the pay input).
         let built = WeeklyReportPayInputs.Built(
-            input: ["bookings": [["personId": "old-a"]], "timesheetWeeks": [], "sheets": []],
+            input: [
+                "people": [
+                    ["id": "OP-A", "name": "A", "role": "", "ids": ["OP-A", "Old-A"], "user": [:] as [String: Any]],
+                    ["id": "OP-B", "name": "B", "role": "", "ids": ["OP-B"], "user": [:] as [String: Any]],
+                ],
+                "bookings": [["personId": "old-a", "dayKey": "2026-12-01"]], "timesheetWeeks": [], "sheets": [],
+            ],
             people: people
         )
-        XCTAssertEqual(WeeklyReportPayInputs.pricedUserIds(built), ["OP-A"], "without case, over every id; B has no rows")
+        XCTAssertEqual(WeeklyReportPayInputs.pricedPeople(built)?.userIds, ["OP-A"], "without case, over every id; B has no rows")
     }
 
     func testRowsAreLookedUpAgainWithTheirPayLaidOver() {

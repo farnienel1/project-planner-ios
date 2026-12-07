@@ -2479,6 +2479,7 @@ var ProjectPlannerCanonical = (() => {
     weeklyReportPaySummaryNote: () => weeklyReportPaySummaryNote,
     weeklyReportPayeDay: () => weeklyReportPayeDay,
     weeklyReportPayeOvertime: () => weeklyReportPayeOvertime,
+    weeklyReportPricedPeople: () => weeklyReportPricedPeople,
     weeklyReportTimesheetFeed: () => weeklyReportTimesheetFeed,
     wholesalerContactId: () => wholesalerContactId,
     wholesalerWriteFields: () => wholesalerWriteFields,
@@ -18542,8 +18543,8 @@ var ProjectPlannerCanonical = (() => {
   // lib/canonical/rulebookStamp.ts
   function rulebookStamp() {
     return {
-      version: true ? "1.105.0" : "",
-      sha256: true ? "cb94772328153229e599bee41da95a9433c5be4f6cf320a9e096a19911e5a8e6" : ""
+      version: true ? "1.106.0" : "",
+      sha256: true ? "6f70c60bc8217da650a135ca06e5964e786ab89babc8a8bb8dc6d4105e882048" : ""
     };
   }
   function rulebookVersionLabel(version) {
@@ -32099,6 +32100,37 @@ var ProjectPlannerCanonical = (() => {
     }
     if (row3.kind === "weekendOutside") return `${prefix}${day} outside the window \xD7${round27(row3.multiplier ?? 1)}${multiplied}${signed}`;
     return `${prefix}${day} every hour \xD7${round27(row3.multiplier ?? 1)}${multiplied}${signed}`;
+  }
+  function weeklyReportPricedPeople(input) {
+    const owner = /* @__PURE__ */ new Map();
+    for (const person of input.people || []) {
+      if (!person || !idKey9(person.id)) continue;
+      for (const id2 of [person.id, ...person.ids ?? []]) {
+        const key8 = idKey9(id2);
+        if (key8 && !owner.has(key8)) owner.set(key8, person);
+      }
+    }
+    const catalogueKeys = new Set(
+      catalogueOperativePaySubjects(input.operatives, input.users).map((subject) => idKey9(subject.id))
+    );
+    const userIds = [];
+    const catalogueOperativeIds = [];
+    const seen = /* @__PURE__ */ new Set();
+    const note = (id2) => {
+      const person = owner.get(idKey9(id2));
+      if (!person || seen.has(person.id)) return;
+      if (person.user) {
+        seen.add(person.id);
+        userIds.push(person.id);
+      } else if (person.operative && catalogueKeys.has(idKey9(person.id))) {
+        seen.add(person.id);
+        catalogueOperativeIds.push(person.id);
+      }
+    };
+    for (const booking of input.bookings || []) note(booking?.personId);
+    for (const week of input.timesheetWeeks || []) note(week?.userId);
+    for (const sheet of input.sheets || []) note(sheet?.personId);
+    return { userIds, catalogueOperativeIds };
   }
   function weeklyReportPayRows(input) {
     const zone3 = zoneOrLondon(input.timeZone);

@@ -132,4 +132,33 @@ final class LateExtrasKeptRowsTests: XCTestCase {
         XCTAssertEqual(failed.status, .failed)
         XCTAssertEqual(failed.message, PrivatePayOverlayReadiness.reportPeopleFailedMessage(["Ann", "Bob"]))
     }
+
+    /// Rulebook 1.106.0 `weeklyReportPricedPeople` (web `canonical.test.ts` "1.106.0 weeklyReportPricedPeople"): a row
+    /// linked to a missing account is never waited for; a shared id goes to the first person in `people`.
+    func testPricedPeopleComeFromTheRulebook() {
+        let people: [[String: Any]] = [
+            ["id": "U1", "name": "Ann", "role": "operative", "ids": ["U1", "ann-op"], "user": [:] as [String: Any]],
+            ["id": "op-free", "name": "Bob", "role": "operative", "ids": ["op-free"], "operative": [:] as [String: Any]],
+            ["id": "op-linked", "name": "Cat", "role": "operative", "ids": ["op-linked"], "operative": [:] as [String: Any]],
+            ["id": "U2", "name": "Dan", "role": "operative", "ids": ["U2", "ANN-OP"], "user": [:] as [String: Any]],
+        ]
+        let built = WeeklyReportPayInputs.Built(
+            input: [
+                "people": people,
+                "bookings": [
+                    ["id": "b1", "personId": "ann-op", "dayKey": "2026-12-01"],
+                    ["id": "b2", "personId": "OP-FREE", "dayKey": "2026-12-01"],
+                    ["id": "b3", "personId": "op-linked", "dayKey": "2026-12-01"],
+                ],
+                "timesheetWeeks": [["userId": "u1"]],
+                "sheets": [],
+                "roster": [["id": "U1"], ["id": "U2"]],
+            ],
+            people: [:],
+            catalogueOperativeRows: [["id": "op-free", "email": ""], ["id": "op-linked", "email": "", "linkedUserId": "gone-user"]]
+        )
+        let priced = WeeklyReportPayInputs.pricedPeople(built)
+        XCTAssertEqual(priced?.userIds, ["U1"], "ann-op is Ann's (first in people); Dan has no other way in")
+        XCTAssertEqual(priced?.catalogueOperativeIds, ["op-free"], "the row linked to a missing account is not waited for")
+    }
 }

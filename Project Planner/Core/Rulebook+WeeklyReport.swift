@@ -108,6 +108,16 @@ extension CanonicalBusinessEngine {
 
     // MARK: Pay Summary
 
+    /// RULEBOOK 1.106.0 §7 `weeklyReportPricedPeople(input)` → `{ userIds, catalogueOperativeIds }`: whose pay the report
+    /// waits for, matched as `weeklyReportPayRows` matches (`people`, `bookings`, `timesheetWeeks`, `sheets`; catalogue
+    /// operatives from `operatives` and `users` as `catalogueOperativePaySubjects` reads them). Nil when the script did not answer.
+    nonisolated static func weeklyReportPricedPeople(_ input: [String: Any]) -> (userIds: Set<String>, catalogueOperativeIds: Set<String>)? {
+        guard let row = callJSON("weeklyReportPricedPeople", arguments: [input]) as? [String: Any],
+              let users = row["userIds"] as? [String],
+              let operatives = row["catalogueOperativeIds"] as? [String] else { return nil }
+        return (Set(users), Set(operatives))
+    }
+
     /// RULEBOOK 1.51.0 §7 `weeklyReportPayRows(input)`. `input` is the plain `WeeklyReportPayInput` (people, bookings,
     /// timesheetWeeks, sheets, roster, organization, payRateHistory, range, timeZone, viewer, currency). The app never
     /// passes `showAllPay`: with no viewer every figure is hidden. Nil when the script did not answer.
