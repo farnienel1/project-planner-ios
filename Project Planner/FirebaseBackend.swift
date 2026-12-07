@@ -219,6 +219,10 @@ class FirebaseBackend: ObservableObject {
     /// material cut-off) has been read by the live listener or a server read. Warnings wait for it
     /// (`WarningInputsReadiness`) so defaults are never scanned or shown as the organisation's settings.
     @Published private(set) var warningSettingsLoadedOrganizationId: String?
+    /// True when the last warnings scan's bounded server read of `organizations/{orgId}`
+    /// (`refreshWarningDetectionFromServer`) went unanswered or failed. The Warnings screen says "Weak signal" only
+    /// when something like this is really still coming from the server (`WarningsWeakSignal.note`). Not published.
+    private(set) var warningOrganizationReadUnanswered = false
     /// True while the user is moving from one organisation to another. Root shows the login splash.
     @Published var isSwitchingOrganization = false
     /// Bumped when Settings or the deactivated gate asks to switch. Root performs the switch.
@@ -5480,8 +5484,11 @@ class FirebaseBackend: ObservableObject {
                 db.collection("organizations").document(orgId),
                 timeoutSeconds: WarningsFirstOpenPolicy.organizationReadSeconds
             )
+            warningOrganizationReadUnanswered = false
         } catch {
             print("🔥🔥🔥 DEBUG: warningDetection server read failed: \(error.localizedDescription)")
+            // A scan cancelled by a newer one says nothing about the connection.
+            if !Task.isCancelled, !(error is CancellationError) { warningOrganizationReadUnanswered = true }
             // The live organisation listener keeps these settings current once it has delivered them.
             return WarningsFirstOpenPolicy.settingsUsable(
                 serverReadAnswered: false,

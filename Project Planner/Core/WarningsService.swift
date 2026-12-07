@@ -187,6 +187,8 @@ class WarningsService: ObservableObject {
 
     private let resolutionStore: WarningResolutionStore
     private var updateTask: Task<Void, Never>?
+    /// The detached rule work of the scan in flight, cancelled with it (`cancelInFlightUpdate`).
+    private var generateJob: Task<(warnings: [Warning], legacyKeys: [String: [String]]), Never>?
     private var updateGeneration = 0
     private var cacheOrganizationId: String?
 
@@ -228,7 +230,7 @@ class WarningsService: ObservableObject {
     nonisolated(unsafe) static var currentUserIdProvider: () -> String? = { Auth.auth().currentUser?.uid }
 
     /// Puts this organisation's last complete scan saved on this device on screen while the first live scan is still
-    /// waiting for its inputs (weak signal, after `WarningsWeakSignal.waitSeconds`). Never the saved list as it was:
+    /// waiting for its inputs (shown at once, owner report 7 Dec; `WarningsWeakSignal.note`). Never the saved list as it was:
     /// its rows are rebuilt for today's scan window (`warningScanWindow` → `warningsInsideCoverageWindow`) and the
     /// approvals and dismissals held now are applied again (`uniqueActive`). Without a window (the script did not
     /// answer) only rows dated before today are dropped. Shown only when the scan was saved for the same signed-in
@@ -704,10 +706,22 @@ class WarningsService: ObservableObject {
         await Task.yield()
         let snapshot = WarningsComputation.makeSnapshot(from: input)
         await Task.yield()
-        let result = await Task.detached(priority: .utility) {
+        // Owner report 7 Dec: a scan replaced by a newer one (a burst of listener deliveries) used to run on to the
+        // end in its detached task, holding the one rulebook script context (`CanonicalBusinessEngine.scriptLock`)
+        // while the newer scan, and every screen asking the rulebook on the main thread, waited for it. It is now
+        // cancelled with the scan, and stops at its next rule (`generateWithLegacyKeys` checks between rules).
+        let job = Task.detached(priority: .utility) {
             WarningsComputation.generateWithLegacyKeys(snapshot)
-        }.value
-        guard generation == updateGeneration else { return }
+        }
+        generateJob = job
+        let result = await withTaskCancellationHandler {
+            await job.value
+        } onCancel: {
+            job.cancel()
+        }
+        if generateJob == job { generateJob = nil }
+        // A stopped scan's rows are partial: never published.
+        guard generation == updateGeneration, !job.isCancelled, !Task.isCancelled else { return }
         let generated = result.warnings
         let generatedInWindow = Self.warningsInsideCoverageWindow(
             generated,
@@ -757,6 +771,8 @@ class WarningsService: ObservableObject {
         updateGeneration += 1
         updateTask?.cancel()
         updateTask = nil
+        generateJob?.cancel()
+        generateJob = nil
         print("🔥🔥🔥 DEBUG: WarningsService cancelInFlightUpdate")
     }
 

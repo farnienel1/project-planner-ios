@@ -105,16 +105,13 @@ nonisolated struct WarningInputsReadiness: Equatable, Sendable {
     )
 }
 
-/// Weak signal on the Warnings screen (owner report 24 Nov). The live scan waits for every input
-/// (`WarningInputsReadiness`); on a weak signal that can take a long time, so after `waitSeconds` the last complete
-/// scan saved on this device is shown with a note, and the live scan keeps trying and replaces it.
+/// Weak signal on the Warnings screen (owner report 24 Nov, 7 Dec). The live scan waits for every input
+/// (`WarningInputsReadiness`). The last complete scan saved on this device is shown at once with a quiet "Updating"
+/// note, and the live scan keeps trying and replaces it; "Weak signal" is said only when the server has not answered.
 nonisolated enum WarningsWeakSignal {
-    /// How long the first scan may wait before the saved results are shown.
+    /// How long the first scan may wait on the server before "Weak signal" is said. The saved results are shown at
+    /// once (owner report 7 Dec), not after this wait.
     static let waitSeconds: TimeInterval = 10
-
-    static func shouldShowSaved(waitingSince: Date, now: Date, hasCompletedLiveDetection: Bool) -> Bool {
-        !hasCompletedLiveDetection && now.timeIntervalSince(waitingSince) >= waitSeconds
-    }
 
     /// "Weak signal — showing saved warnings. Last updated 24 Nov 2026, 14:05" (the time from the rulebook's
     /// `offlineLastUpdatedLabel`, organisation zone).
@@ -125,6 +122,46 @@ nonisolated enum WarningsWeakSignal {
 
     /// Shown under the spinner while waiting with nothing saved to show.
     static let waitingNote = "Weak signal — still loading. Warnings appear when the connection catches up."
+
+    /// Owner report 7 Dec ("weak signal warning on warnings … this seems to keep happening"): the note above was
+    /// decided by the clock alone, so a first scan that was slow for local reasons (the stores reading from this
+    /// phone, the scan itself working through hundreds of bookings, a scan restarted by a burst of listener
+    /// deliveries) said "Weak signal" on a good connection. "Weak signal" is now said only when the phone is online
+    /// and something is really still coming from the server: an input the scan needs has not loaded
+    /// (`WarningInputsReadiness.missingStoreInputs`), or the scan's bounded server read of the organisation went
+    /// unanswered. Anything else is the quiet "Updating" line. Offline has its own "Last updated" label.
+    nonisolated enum Note: Equatable, Sendable {
+        /// A live scan has published, or the phone is offline (the offline label says so).
+        case none
+        /// Inputs are in hand and the scan is working: a quiet line, never a connection warning.
+        case updating
+        /// Online, waited `waitSeconds`, and still waiting for the server.
+        case weakSignal
+    }
+
+    static func note(
+        isOnline: Bool,
+        hasCompletedLiveDetection: Bool,
+        waitingSince: Date,
+        now: Date,
+        waitingForServer: Bool
+    ) -> Note {
+        guard isOnline, !hasCompletedLiveDetection else { return .none }
+        if waitingForServer, now.timeIntervalSince(waitingSince) >= waitSeconds { return .weakSignal }
+        return .updating
+    }
+
+    /// True while the scan is waiting on the server rather than on this phone: an input not yet loaded, or the
+    /// last bounded organisation read unanswered.
+    static func isWaitingForServer(readiness: WarningInputsReadiness, organisationReadTimedOut: Bool) -> Bool {
+        !readiness.storeInputsReady || organisationReadTimedOut
+    }
+
+    /// The quiet line over saved warnings while the live scan works.
+    static func updatingNote(lastUpdated: String?) -> String {
+        guard let lastUpdated, !lastUpdated.isEmpty else { return "Updating warnings…" }
+        return "Updating warnings… \(lastUpdated)"
+    }
 }
 
 /// What the Warnings screen and the Home pill show for the live list.

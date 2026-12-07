@@ -88,8 +88,9 @@ struct WarningsDetailView: View {
         )
     }
 
-    /// True once the first scan has waited `WarningsWeakSignal.waitSeconds` (weak signal).
-    @State private var weakSignalWaiting = false
+    /// What the first scan's wait is called (`WarningsWeakSignal.note`): a quiet "Updating" while the inputs are in
+    /// hand and the scan works, "Weak signal" only when the server really has not answered after the wait.
+    @State private var loadNote: WarningsWeakSignal.Note = .none
 
     private var organisationSubtitle: String {
         firebaseBackend.currentOrganization?.name ?? "Organisation"
@@ -213,8 +214,13 @@ struct WarningsDetailView: View {
                             .padding(.horizontal, PPMetrics.screenGutter)
                             .padding(.bottom, 8)
                     } else if case .saved(_, let savedAt) = displayPhase {
-                        // Weak signal: the saved list is on screen while the live scan keeps trying.
-                        weakSignalNote(WarningsWeakSignal.savedNote(lastUpdated: OfflinePolicy.lastUpdatedMessage(savedAt)))
+                        // The saved list is on screen while the live scan keeps trying. "Weak signal" only when the
+                        // server has not answered (`WarningsWeakSignal.note`); otherwise a quiet "Updating".
+                        if loadNote == .weakSignal {
+                            weakSignalNote(WarningsWeakSignal.savedNote(lastUpdated: OfflinePolicy.lastUpdatedMessage(savedAt)))
+                        } else {
+                            updatingNote(WarningsWeakSignal.updatingNote(lastUpdated: OfflinePolicy.lastUpdatedMessage(savedAt)))
+                        }
                     }
                 }
                 .frame(maxWidth: .infinity)
@@ -414,7 +420,7 @@ struct WarningsDetailView: View {
                             .foregroundStyle(WarningsUI.textMuted)
                             .multilineTextAlignment(.center)
                             .padding(.horizontal, 24)
-                        if weakSignalWaiting, !isRefreshingWarnings, smartCache.isOnline {
+                        if loadNote == .weakSignal, !isRefreshingWarnings, smartCache.isOnline {
                             HStack(alignment: .firstTextBaseline, spacing: 6) {
                                 Image(systemName: "exclamationmark.triangle.fill")
                                     .foregroundStyle(Color.orange)
@@ -1406,7 +1412,17 @@ struct WarningsDetailView: View {
         guard userStore.canViewStaffWarnings() else { return }
         var pause: UInt64 = WarningsFirstOpenPolicy.firstPauseNanoseconds
         let waitingSince = Date()
-        defer { weakSignalWaiting = false }
+        defer { loadNote = .none }
+        if !warningsService.hasCompletedLiveDetection {
+            // Owner report 7 Dec: the last complete scan saved on this device for this account and organisation is
+            // shown at once (it waited 10 s before), rebuilt for today's window with today's approvals and dismissals,
+            // labelled with its time and a quiet "Updating" line; the live scan replaces it.
+            warningsService.showSavedWarningsWhileWaiting(
+                signedInUserId: WarningsService.currentUserIdProvider(),
+                detection: firebaseBackend.currentOrganization?.settings.warningDetection,
+                invoicing: firebaseBackend.currentOrganization?.settings.invoicing
+            )
+        }
         while WarningsFirstOpenPolicy.keepWaiting(
             cancelled: Task.isCancelled,
             hasCompletedLiveDetection: warningsService.hasCompletedLiveDetection
@@ -1421,20 +1437,7 @@ struct WarningsDetailView: View {
             }
             let readiness = currentInputsReadiness()
             loadingInputsMessage = readiness.waitingMessage
-            if WarningsWeakSignal.shouldShowSaved(
-                waitingSince: waitingSince,
-                now: Date(),
-                hasCompletedLiveDetection: warningsService.hasCompletedLiveDetection
-            ), !weakSignalWaiting {
-                weakSignalWaiting = true
-                // The last complete scan saved on this device for this account and organisation, rebuilt for
-                // today's window with today's approvals and dismissals, labelled with its time; the loop keeps trying.
-                warningsService.showSavedWarningsWhileWaiting(
-                    signedInUserId: WarningsService.currentUserIdProvider(),
-                    detection: firebaseBackend.currentOrganization?.settings.warningDetection,
-                    invoicing: firebaseBackend.currentOrganization?.settings.invoicing
-                )
-            }
+            updateLoadNote(readiness: readiness, waitingSince: waitingSince)
             if readiness.storeInputsReady, !isRefreshingWarnings {
                 let published = await WarningsRefreshHelper.refreshSharedWarnings(
                     operativeStore: operativeStore,
@@ -1452,13 +1455,48 @@ struct WarningsDetailView: View {
                 if published || warningsService.hasCompletedLiveDetection { break }
                 // 1.33.1: incomplete data no longer ends the loop (the banner stays until a scan of loaded data runs).
                 // Settings or payment runs not read yet: say so, then try again a little later.
-                loadingInputsMessage = currentInputsReadiness().waitingMessage
+                let after = currentInputsReadiness()
+                loadingInputsMessage = after.waitingMessage
                     ?? "Waiting for organisation settings and payment runs."
+                updateLoadNote(readiness: after, waitingSince: waitingSince)
             }
             try? await Task.sleep(nanoseconds: pause)
             pause = WarningsFirstOpenPolicy.nextPause(after: pause)
         }
         loadingInputsMessage = nil
+    }
+
+    /// `WarningsWeakSignal.note`: "Weak signal" only when online, waited, and still waiting on the server.
+    @MainActor
+    private func updateLoadNote(readiness: WarningInputsReadiness, waitingSince: Date) {
+        let next = WarningsWeakSignal.note(
+            isOnline: smartCache.isOnline,
+            hasCompletedLiveDetection: warningsService.hasCompletedLiveDetection,
+            waitingSince: waitingSince,
+            now: Date(),
+            waitingForServer: WarningsWeakSignal.isWaitingForServer(
+                readiness: readiness,
+                organisationReadTimedOut: firebaseBackend.warningOrganizationReadUnanswered
+            )
+        )
+        if next != loadNote { loadNote = next }
+    }
+
+    private func updatingNote(_ text: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            ProgressView()
+                .controlSize(.mini)
+                .tint(.white)
+                .accessibilityHidden(true)
+            Text(text)
+                .foregroundStyle(Color.white.opacity(0.8))
+        }
+            .font(.caption)
+            .accessibilityElement(children: .combine)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, PPMetrics.screenGutter)
+            .padding(.bottom, 8)
+            .accessibilityIdentifier("warnings.updating.saved")
     }
 
     private func weakSignalNote(_ text: String) -> some View {
