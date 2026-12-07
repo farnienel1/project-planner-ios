@@ -2477,9 +2477,15 @@ struct SiteAuditDetailView: View {
             job: job
         )
         await MainActor.run {
-            guard pdfGeneration.isLatest(generation) else { return }
+            // A build that lost to a newer one deletes its own file; the newest replaces (and deletes) the old one.
+            guard pdfGeneration.isLatest(generation) else {
+                SiteAuditPDFBuilder.discardBuild(at: generated)
+                return
+            }
+            let superseded = pdfURL
             pdfURL = generated
             pdfPhotosNotDrawn = notDrawn
+            if superseded != generated { SiteAuditPDFBuilder.discardBuild(at: superseded) }
         }
     }
 

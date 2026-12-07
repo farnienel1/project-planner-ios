@@ -71,9 +71,60 @@ final class DocumentBrandRowTests: XCTestCase {
     func testPhotoCacheCostAndSignOut() {
         let photo = image(1280, 960)
         XCTAssertEqual(SiteAuditPhotoCache.cost(of: photo), Int(1280 * 960 * photo.scale * photo.scale * 4))
-        SiteAuditPhotoCache.shared.keep(photo, for: "https://example.test/a.jpg")
+        SiteAuditPhotoCache.shared.keep(photo, for: "https://example.test/a.jpg", generation: SiteAuditPhotoCache.shared.generation)
         XCTAssertNotNil(SiteAuditPhotoCache.shared.image(for: "https://example.test/a.jpg"))
         NotificationCenter.default.post(name: .userDidSignOut, object: nil)
         XCTAssertNil(SiteAuditPhotoCache.shared.image(for: "https://example.test/a.jpg"))
+    }
+
+    /// Review of #348: a photo whose download started before sign-out or a company switch is not kept when it
+    /// arrives afterwards.
+    func testPhotoStillDownloadingDuringACompanySwitchIsNotKept() {
+        let photo = image(200, 100)
+        let key = "https://example.test/in-flight.jpg"
+        for name in [Notification.Name.userDidSignOut, .organizationDidLoad, .firebaseAuthUIDChanged] {
+            let started = SiteAuditPhotoCache.shared.generation
+            NotificationCenter.default.post(name: name, object: nil)
+            SiteAuditPhotoCache.shared.keep(photo, for: key, generation: started)
+            XCTAssertNil(SiteAuditPhotoCache.shared.image(for: key), "\(name.rawValue)")
+        }
+        SiteAuditPhotoCache.shared.keep(photo, for: key, generation: SiteAuditPhotoCache.shared.generation)
+        XCTAssertNotNil(SiteAuditPhotoCache.shared.image(for: key))
+        SiteAuditPhotoCache.shared.removeAll()
+    }
+
+    /// Review of #348: each build of the same audit writes its own file (same name for the share sheet), so a late
+    /// older build cannot overwrite the newest; a superseded build's folder is deleted, and nothing outside the
+    /// builds folder ever is.
+    func testEachPDFBuildHasItsOwnFileAndSupersededBuildsAreDeleted() throws {
+        let audit = SiteAudit(
+            id: UUID(), projectId: UUID(), projectJobNumber: "J100", projectName: "Test site", type: .general,
+            customTitle: "Plant room", authorName: "Sam", date: Date(timeIntervalSince1970: 1_765_000_000), items: [],
+            createdAt: Date(timeIntervalSince1970: 1_765_000_000), createdByUserId: "sam", visibleToOperatives: true
+        )
+        func build() throws -> URL {
+            try XCTUnwrap(SiteAuditPDFBuilder.makePDF(
+                audit: audit, localItems: [], organizationName: "Acme", logoImage: nil, timeZone: "Europe/London"
+            ))
+        }
+        let older = try build()
+        let newer = try build()
+        XCTAssertNotEqual(older, newer)
+        XCTAssertEqual(older.lastPathComponent, newer.lastPathComponent)
+        XCTAssertNotEqual(older.deletingLastPathComponent(), newer.deletingLastPathComponent())
+        let fm = FileManager.default
+        XCTAssertTrue(fm.fileExists(atPath: older.path))
+        SiteAuditPDFBuilder.discardBuild(at: older)
+        XCTAssertFalse(fm.fileExists(atPath: older.deletingLastPathComponent().path))
+        XCTAssertTrue(fm.fileExists(atPath: newer.path))
+
+        let outside = fm.temporaryDirectory.appendingPathComponent("NotABuild-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: outside, withIntermediateDirectories: true)
+        let stray = outside.appendingPathComponent("x.pdf")
+        try Data("x".utf8).write(to: stray)
+        SiteAuditPDFBuilder.discardBuild(at: stray)
+        XCTAssertTrue(fm.fileExists(atPath: stray.path))
+        try? fm.removeItem(at: outside)
+        SiteAuditPDFBuilder.discardBuild(at: newer)
     }
 }
