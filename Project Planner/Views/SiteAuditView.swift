@@ -718,7 +718,8 @@ struct SiteAuditProjectAuditsView: View {
                 isLoading: isLoading,
                 onSelect: { selectedAudit = $0 },
                 onCreate: { showingCreate = true },
-                showsCreateButton: true
+                // Same test as the hub's New site audit: this screen is only reached with Site audit allowed.
+                showsCreateButton: userStore.canViewSiteAudit()
             )
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -803,7 +804,9 @@ struct SiteAuditProjectHubView: View {
             selectedTypeTab: $selectedTypeTab,
             isLoading: isLoading,
             onSelect: { selectedAudit = $0 },
-            onCreate: { showingCreate = true }
+            onCreate: { showingCreate = true },
+            // Same test as the hub's New site audit and the job's Site Audit tile (`canViewSiteAudit`).
+            showsCreateButton: userStore.canViewSiteAudit()
         )
         .task(id: firebaseBackend.currentOrganization?.firestoreDocumentId ?? "") {
             guard !(firebaseBackend.currentOrganization?.firestoreDocumentId ?? "").isEmpty else { return }

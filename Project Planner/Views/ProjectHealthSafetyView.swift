@@ -1566,6 +1566,7 @@ struct ProjectHealthSafetyView: View {
             signedProgress: (signedCount, signatures.count),
             primaryTitle: isPending ? "Sign now" : "View signed",
             primaryTone: isPending ? .green : .blue,
+            primaryTitleWidths: ["Sign now", "View signed"],
             primaryAction: {
                 if isPending { selectedIssueToSign = entry.issue } else { selectedIssueToView = entry.issue }
             },
@@ -1933,6 +1934,7 @@ struct ProjectHealthSafetyView: View {
                             status: isPending ? (overdue ? .overdue : .awaiting) : .signed,
                             primaryTitle: isPending ? "Open to sign" : "View signed",
                             primaryTone: isPending ? .green : .blue,
+                            primaryTitleWidths: ["Open to sign", "View signed"],
                             primaryAction: {
                                 if isPending { selectedIssueToSign = issue } else { selectedIssueToView = issue }
                             },
