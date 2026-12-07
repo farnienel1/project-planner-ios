@@ -140,6 +140,9 @@ final class WarningsScanPerformanceTests: XCTestCase {
         }
         _ = await job.value
         print("WARNINGS_PERF mainThreadWorstWait=\(worst) calls=\(calls)")
+        // Measured 127 ms on a heavily loaded simulator host (review of #344: assert a bound). A main thread held for
+        // a whole scan would be several times this.
+        XCTAssertLessThan(worst, .seconds(1), "a rulebook call on the main thread waited too long for the scan")
     }
 }
 

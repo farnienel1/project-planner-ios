@@ -219,10 +219,15 @@ class FirebaseBackend: ObservableObject {
     /// material cut-off) has been read by the live listener or a server read. Warnings wait for it
     /// (`WarningInputsReadiness`) so defaults are never scanned or shown as the organisation's settings.
     @Published private(set) var warningSettingsLoadedOrganizationId: String?
-    /// True when the last warnings scan's bounded server read of `organizations/{orgId}`
-    /// (`refreshWarningDetectionFromServer`) went unanswered or failed. The Warnings screen says "Weak signal" only
-    /// when something like this is really still coming from the server (`WarningsWeakSignal.note`). Not published.
-    private(set) var warningOrganizationReadUnanswered = false
+    /// The warnings scan's bounded server read of `organizations/{orgId}` (`refreshWarningDetectionFromServer`): out,
+    /// answered, or unanswered. The Warnings screen says "Weak signal" only when something like this is really still
+    /// coming from the server (`WarningsWeakSignal.note`). Not published.
+    private(set) var warningOrganizationRead = WarningOrganizationReadState()
+
+    /// Whether the open organisation's warnings read is unanswered or has been out a while.
+    func warningOrganizationReadIsWaiting(now: Date = Date()) -> Bool {
+        warningOrganizationRead.isWaitingForServer(currentOrganizationId: currentOrganization?.firestoreDocumentId, now: now)
+    }
     /// True while the user is moving from one organisation to another. Root shows the login splash.
     @Published var isSwitchingOrganization = false
     /// Bumped when Settings or the deactivated gate asks to switch. Root performs the switch.
@@ -5478,17 +5483,26 @@ class FirebaseBackend: ObservableObject {
     func refreshWarningDetectionFromServer() async -> Bool {
         guard let orgId = currentOrganization?.firestoreDocumentId else { return false }
         let snapshot: DocumentSnapshot
+        warningOrganizationRead.start(organizationId: orgId, at: Date())
         do {
             // 1.33.1: bounded (`WarningsFirstOpenPolicy`): an unanswered read held the first Warnings scan.
             snapshot = try await Self.boundedServerRead(
                 db.collection("organizations").document(orgId),
                 timeoutSeconds: WarningsFirstOpenPolicy.organizationReadSeconds
             )
-            warningOrganizationReadUnanswered = false
+            warningOrganizationRead.finish(
+                organizationId: orgId,
+                currentOrganizationId: currentOrganization?.firestoreDocumentId,
+                error: nil
+            )
         } catch {
             print("🔥🔥🔥 DEBUG: warningDetection server read failed: \(error.localizedDescription)")
-            // A scan cancelled by a newer one says nothing about the connection.
-            if !Task.isCancelled, !(error is CancellationError) { warningOrganizationReadUnanswered = true }
+            // Only no answer counts (`WarningOrganizationReadState.meansNoAnswer`); a cancelled scan says nothing.
+            warningOrganizationRead.finish(
+                organizationId: orgId,
+                currentOrganizationId: currentOrganization?.firestoreDocumentId,
+                error: Task.isCancelled ? CancellationError() : error
+            )
             // The live organisation listener keeps these settings current once it has delivered them.
             return WarningsFirstOpenPolicy.settingsUsable(
                 serverReadAnswered: false,

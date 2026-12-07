@@ -92,6 +92,13 @@ struct WarningsDetailView: View {
     /// hand and the scan works, "Weak signal" only when the server really has not answered after the wait.
     @State private var loadNote: WarningsWeakSignal.Note = .none
 
+    /// The note both the saved-list header and the loading state show: never "Weak signal" while a Refresh the
+    /// person tapped is scanning (review of #344: one condition for both places).
+    private var visibleLoadNote: WarningsWeakSignal.Note {
+        guard smartCache.isOnline else { return .none }
+        return isRefreshingWarnings ? .updating : loadNote
+    }
+
     private var organisationSubtitle: String {
         firebaseBackend.currentOrganization?.name ?? "Organisation"
     }
@@ -216,7 +223,7 @@ struct WarningsDetailView: View {
                     } else if case .saved(_, let savedAt) = displayPhase {
                         // The saved list is on screen while the live scan keeps trying. "Weak signal" only when the
                         // server has not answered (`WarningsWeakSignal.note`); otherwise a quiet "Updating".
-                        if loadNote == .weakSignal {
+                        if visibleLoadNote == .weakSignal {
                             weakSignalNote(WarningsWeakSignal.savedNote(lastUpdated: OfflinePolicy.lastUpdatedMessage(savedAt)))
                         } else {
                             updatingNote(WarningsWeakSignal.updatingNote(lastUpdated: OfflinePolicy.lastUpdatedMessage(savedAt)))
@@ -420,7 +427,7 @@ struct WarningsDetailView: View {
                             .foregroundStyle(WarningsUI.textMuted)
                             .multilineTextAlignment(.center)
                             .padding(.horizontal, 24)
-                        if loadNote == .weakSignal, !isRefreshingWarnings, smartCache.isOnline {
+                        if visibleLoadNote == .weakSignal {
                             HStack(alignment: .firstTextBaseline, spacing: 6) {
                                 Image(systemName: "exclamationmark.triangle.fill")
                                     .foregroundStyle(Color.orange)
@@ -1412,17 +1419,20 @@ struct WarningsDetailView: View {
         guard userStore.canViewStaffWarnings() else { return }
         var pause: UInt64 = WarningsFirstOpenPolicy.firstPauseNanoseconds
         let waitingSince = Date()
-        defer { loadNote = .none }
-        if !warningsService.hasCompletedLiveDetection {
-            // Owner report 7 Dec: the last complete scan saved on this device for this account and organisation is
-            // shown at once (it waited 10 s before), rebuilt for today's window with today's approvals and dismissals,
-            // labelled with its time and a quiet "Updating" line; the live scan replaces it.
-            warningsService.showSavedWarningsWhileWaiting(
-                signedInUserId: WarningsService.currentUserIdProvider(),
-                detection: firebaseBackend.currentOrganization?.settings.warningDetection,
-                invoicing: firebaseBackend.currentOrganization?.settings.invoicing
-            )
+        // Review of #344: after `waitSeconds` the note is looked at every second on its own, so "Weak signal" shows
+        // while a slow server read is still out, not only once it returns.
+        let noteTimer = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: UInt64(WarningsWeakSignal.waitSeconds * 1_000_000_000))
+            while !Task.isCancelled, !warningsService.hasCompletedLiveDetection {
+                updateLoadNote(readiness: currentInputsReadiness(), waitingSince: waitingSince)
+                try? await Task.sleep(nanoseconds: UInt64(WarningsWeakSignal.recheckSeconds * 1_000_000_000))
+            }
         }
+        defer {
+            noteTimer.cancel()
+            loadNote = .none
+        }
+        showSavedWarningsIfAny()
         while WarningsFirstOpenPolicy.keepWaiting(
             cancelled: Task.isCancelled,
             hasCompletedLiveDetection: warningsService.hasCompletedLiveDetection
@@ -1435,6 +1445,7 @@ struct WarningsDetailView: View {
             if WarningsFirstOpenPolicy.shouldReload(lastLoadFailed: managerScheduleStore.lastLoadFailed, isLoading: managerScheduleStore.isLoading) {
                 managerScheduleStore.loadData(force: true)
             }
+            showSavedWarningsIfAny()
             let readiness = currentInputsReadiness()
             loadingInputsMessage = readiness.waitingMessage
             updateLoadNote(readiness: readiness, waitingSince: waitingSince)
@@ -1466,6 +1477,26 @@ struct WarningsDetailView: View {
         loadingInputsMessage = nil
     }
 
+    /// Owner report 7 Dec: the last complete scan saved on this device for this account and the open organisation is
+    /// shown at once when it has active rows, labelled with its time and a quiet "Updating" line; the live scan
+    /// replaces it. A saved all-clear is not shown (the loading state stays until a scan of loaded inputs publishes).
+    /// Rows are trimmed to today's window only once this organisation's settings have loaded.
+    @MainActor
+    private func showSavedWarningsIfAny() {
+        guard !warningsService.hasCompletedLiveDetection, warningsService.savedResultsShownAt == nil else { return }
+        let organization = firebaseBackend.currentOrganization
+        warningsService.showSavedWarningsWhileWaiting(
+            signedInUserId: WarningsService.currentUserIdProvider(),
+            currentOrganizationId: organization?.firestoreDocumentId,
+            settingsLoaded: organizationIdsMatch(
+                firebaseBackend.warningSettingsLoadedOrganizationId,
+                organization?.firestoreDocumentId
+            ),
+            detection: organization?.settings.warningDetection,
+            invoicing: organization?.settings.invoicing
+        )
+    }
+
     /// `WarningsWeakSignal.note`: "Weak signal" only when online, waited, and still waiting on the server.
     @MainActor
     private func updateLoadNote(readiness: WarningInputsReadiness, waitingSince: Date) {
@@ -1476,7 +1507,7 @@ struct WarningsDetailView: View {
             now: Date(),
             waitingForServer: WarningsWeakSignal.isWaitingForServer(
                 readiness: readiness,
-                organisationReadTimedOut: firebaseBackend.warningOrganizationReadUnanswered
+                organisationReadTimedOut: firebaseBackend.warningOrganizationReadIsWaiting()
             )
         )
         if next != loadNote { loadNote = next }

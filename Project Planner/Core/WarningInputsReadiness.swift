@@ -152,15 +152,73 @@ nonisolated enum WarningsWeakSignal {
     }
 
     /// True while the scan is waiting on the server rather than on this phone: an input not yet loaded, or the
-    /// last bounded organisation read unanswered.
+    /// organisation read (`WarningOrganizationReadState.isWaitingForServer`) unanswered or still out.
     static func isWaitingForServer(readiness: WarningInputsReadiness, organisationReadTimedOut: Bool) -> Bool {
         !readiness.storeInputsReady || organisationReadTimedOut
     }
+
+    /// Review of #344: after `waitSeconds` the note is looked at again on its own every this many seconds, not only
+    /// between the scan's server reads (which can take 30 s and more on a weak signal).
+    static let recheckSeconds: TimeInterval = 1
 
     /// The quiet line over saved warnings while the live scan works.
     static func updatingNote(lastUpdated: String?) -> String {
         guard let lastUpdated, !lastUpdated.isEmpty else { return "Updating warnings…" }
         return "Updating warnings… \(lastUpdated)"
+    }
+}
+
+/// The warnings scan's bounded server read of `organizations/{orgId}` (`FirebaseBackend.refreshWarningDetectionFromServer`),
+/// as the Warnings screen's "Weak signal" note sees it (review of #344). Only a read that gave no answer counts: the
+/// bounded wait ran out, or Firestore said unavailable or deadline exceeded. A refusal, a cancelled scan or any other
+/// error is not a connection problem. A read that has been out for `pendingPatienceSeconds` also counts. An answer
+/// for an organisation that is no longer open is ignored. Load state only, not a rule.
+nonisolated struct WarningOrganizationReadState: Equatable, Sendable {
+    /// A read out this long, with no answer yet, counts as waiting for the server.
+    static let pendingPatienceSeconds: TimeInterval = 2
+
+    private(set) var organizationId: String?
+    private(set) var pendingSince: Date?
+    private(set) var unanswered = false
+
+    /// A new read: the previous result no longer stands.
+    mutating func start(organizationId: String, at now: Date) {
+        self.organizationId = organizationId
+        pendingSince = now
+        unanswered = false
+    }
+
+    /// The read for `organizationId` finished (`error` nil when it answered). Ignored when another read started
+    /// since, or when the open organisation is no longer that one.
+    mutating func finish(organizationId: String, currentOrganizationId: String?, error: Error?) {
+        guard Self.sameId(self.organizationId, organizationId),
+              Self.sameId(currentOrganizationId, organizationId) else { return }
+        pendingSince = nil
+        unanswered = error.map(Self.meansNoAnswer) ?? false
+    }
+
+    /// Whether the open organisation's read is unanswered, or has been out for `pendingPatienceSeconds`.
+    func isWaitingForServer(currentOrganizationId: String?, now: Date) -> Bool {
+        guard Self.sameId(organizationId, currentOrganizationId) else { return false }
+        if unanswered { return true }
+        guard let pendingSince else { return false }
+        return now.timeIntervalSince(pendingSince) >= Self.pendingPatienceSeconds
+    }
+
+    /// The bounded wait ran out (`FirestoreWriteAck.ReadTimedOut`), or Firestore unavailable (14) / deadline
+    /// exceeded (4). Never a cancellation, a refusal or another error.
+    static func meansNoAnswer(_ error: Error) -> Bool {
+        if error is CancellationError { return false }
+        if error is FirestoreWriteAck.ReadTimedOut { return true }
+        let nsError = error as NSError
+        guard nsError.domain == "FIRFirestoreErrorDomain" else { return false }
+        return nsError.code == 14 || nsError.code == 4
+    }
+
+    private static func sameId(_ lhs: String?, _ rhs: String?) -> Bool {
+        let left = lhs?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+        let right = rhs?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+        return !left.isEmpty && left == right
     }
 }
 
