@@ -776,6 +776,14 @@ extension UserStore {
         return CanonicalBusinessEngine.canRenumberVariations(viewer.role, managesJob: managesJob)
     }
 
+    /// RULEBOOK 1.107.0 §22: the role and job-manager flag `variationNumberChangeChoice` reads — the same inputs
+    /// `canRenumberVariations(on:)` passes. Nil without a signed-in viewer.
+    func variationRenumberAuthority(on job: Project) -> (role: CanonicalBusinessEngine.CanonicalStaffAccountRole, managesJob: Bool)? {
+        guard let viewer = displayJobAccessViewer else { return nil }
+        let managesJob = CanonicalBusinessEngine.isJobManager(viewer, job: job.jobAccessFields, managers: JobAccessContext.managers)
+        return (viewer.role, managesJob)
+    }
+
     /// `canChangeJobManagers`: the manager picker on a job of this kind.
     func canChangeJobManagers(kind: JobKind) -> Bool {
         guard let viewer = displayJobAccessViewer else { return false }

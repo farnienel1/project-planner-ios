@@ -568,6 +568,230 @@ extension FirebaseBackend {
         return VariationOrderSaveOutcome(changed: changed, copiesFailed: copiesFailed)
     }
 
+    // MARK: - Change the number of an open variation (RULEBOOK 1.107.0 §22, owner decision 7 Dec "Build it now")
+
+    /// RULEBOOK 1.107.0 §22: changes the number of one Open variation from the tracker. The job's `variations` are read
+    /// and `variationNumberChangeChoice` is asked on them; a stored `voNumberLocked: true` on the Open variation
+    /// (`variationNumberChangeWriteFields` `clearStaleLockFirst`) is cleared first in its own transaction (the rules read
+    /// the stored lock). Then ONE transaction reads the tracker document and every `variations/{id}` of the job, re-runs
+    /// `variationNumberChangeChoice` on the stored copies (refused → `.refused`; a reuse question not yet confirmed →
+    /// `.needsConfirm`), writes `variationNumberChangeWriteFields(...).set` on the variation and ALWAYS writes the tracker
+    /// (`variationNumberChangeTrackerWriteFields`: `renumbered` update, or the `enable` create on a job with no tracker
+    /// document), so two changes — or a change and a drag — on one job serialise. Then the `settings/variationItem_{id}`
+    /// copy and the settings log entry take the same number; a copy that fails is reported in `copiesFailed`.
+    /// `screenRows` are the variations on screen: one with no `variations/{id}` document (a settings-only copy) is still
+    /// passed to the choice so its numbers count. Online only (`UnlistedOfflineAction.renumberVariations`).
+    func changeVariationNumber(
+        variationId: String,
+        typed: String,
+        confirmedReuse: Bool,
+        parentId: String,
+        parentType: VariationParentType,
+        screenRows: [Variation],
+        role: CanonicalBusinessEngine.CanonicalStaffAccountRole,
+        managesJob: Bool,
+        organizationId: String
+    ) async throws -> VariationNumberChangeOutcome {
+        let orgId = normalizedOrganizationId(organizationId)
+        guard !orgId.isEmpty else { throw VariationNumberChangeError.refused("Organization ID is missing.") }
+        let uid = currentUser?.uid ?? ""
+        let collection = variationsCollection(organizationId: orgId)
+        let trackerRef = variationTrackerDocument(organizationId: orgId, parentId: parentId)
+        let currentDocs = try await collection.whereField("parentId", in: variationParentIdForms(parentId)).getDocuments().documents
+        var collectionIds: [String: String] = [:]
+        for doc in currentDocs { collectionIds[doc.documentID.lowercased()] = doc.documentID }
+        let notFound = CanonicalBusinessEngine.constant("VARIATION_NUMBER_CHANGE_NOT_FOUND_MESSAGE", as: String.self)
+            ?? "This variation was removed or has not loaded yet. Reload and try again."
+        guard let storedId = collectionIds[variationId.lowercased()],
+              let targetData = currentDocs.first(where: { $0.documentID == storedId })?.data() else {
+            throw VariationNumberChangeError.refused(notFound)
+        }
+        let current = currentDocs.compactMap { VariationCodec.variation(from: $0.data(), documentId: $0.documentID) }
+        let screenOnly = screenRows.filter { collectionIds[$0.id.lowercased()] == nil }
+        let trackerNow = (try? await trackerRef.getDocument())?.data()
+        let tracker = VariationCodec.tracker(from: trackerNow ?? [:], parentId: parentId, parentType: parentType)
+        let number = try Self.variationNumberChangeAnswer(
+            typed: typed, variationId: storedId, rows: current + screenOnly, tracker: tracker,
+            role: role, managesJob: managesJob, confirmedReuse: confirmedReuse
+        )
+        let now = Timestamp(date: Date())
+        guard let preview = CanonicalBusinessEngine.variationNumberChangeWriteFields(stored: targetData, number: number, at: now, byUid: uid) else {
+            throw CanonicalWriteUnavailableError(function: "variationNumberChangeWriteFields")
+        }
+        if preview?.clearStaleLockFirst == true {
+            try await Self.runVariationStaleLockClear(db: db, ref: collection.document(storedId), variationId: storedId, userId: uid)
+        }
+
+        let answer = try await Self.runVariationNumberChangeTransaction(
+            db: db,
+            trackerRef: trackerRef,
+            collection: collection,
+            parentId: parentId,
+            parentType: parentType,
+            targetId: storedId,
+            typed: typed,
+            storedIds: Array(collectionIds.values),
+            screenOnly: screenOnly,
+            role: role,
+            managesJob: managesJob,
+            confirmedReuse: confirmedReuse,
+            userId: uid,
+            now: now
+        )
+
+        var copiesFailed = false
+        let itemRef = variationItemDocument(organizationId: orgId, variationId: storedId)
+        do {
+            let item = try await itemRef.getDocument()
+            if let data = item.data() {
+                guard let itemWrite = CanonicalBusinessEngine.variationNumberChangeWriteFields(stored: data, number: answer.to, at: now, byUid: uid) else {
+                    throw CanonicalWriteUnavailableError(function: "variationNumberChangeWriteFields")
+                }
+                if let fields = itemWrite?.set {
+                    try await itemRef.updateData(WriteMetadata.stamped(fields, userId: uid.isEmpty ? nil : uid))
+                }
+            }
+        } catch {
+            copiesFailed = true
+            print("⚠️ [Variations] a changed number's settings copy did not save: \(error.localizedDescription)")
+        }
+        do {
+            var merged = answer.stored
+            for (key, value) in answer.set { merged[key] = value }
+            guard var next = VariationCodec.variation(from: merged, documentId: storedId) else {
+                throw CanonicalWriteUnavailableError(function: "parseVariationDocument")
+            }
+            if let base = screenRows.first(where: { $0.id.lowercased() == storedId.lowercased() }) {
+                if !base.parentId.isEmpty { next.parentId = base.parentId }
+                next.parentType = base.parentType
+            }
+            if next.parentId.isEmpty { next.parentId = parentId; next.parentType = parentType }
+            let map = try VariationCodec.firestoreMap(from: next)
+            try await saveVariationToSettingsFallback(next, map: map, changedKeys: nil, organizationId: orgId)
+        } catch {
+            copiesFailed = true
+            print("⚠️ [Variations] a changed number's settings log entry did not save: \(error.localizedDescription)")
+        }
+        return VariationNumberChangeOutcome(id: storedId, from: answer.from, to: answer.to, copiesFailed: copiesFailed)
+    }
+
+    /// `variationNumberChangeChoice` on `rows` as the save reads it: the number to write, or the refusal / the reuse
+    /// question not yet confirmed as an error.
+    nonisolated private static func variationNumberChangeAnswer(
+        typed: String,
+        variationId: String,
+        rows: [Variation],
+        tracker: VariationTracker,
+        role: CanonicalBusinessEngine.CanonicalStaffAccountRole,
+        managesJob: Bool,
+        confirmedReuse: Bool
+    ) throws -> String {
+        guard let choice = CanonicalBusinessEngine.variationNumberChangeChoice(
+            typed: typed,
+            variationId: variationId,
+            variations: rows.map(\.rulebookInput),
+            prefix: tracker.prefix,
+            padding: tracker.padding,
+            orderLocked: tracker.orderLocked,
+            role: role,
+            managesJob: managesJob
+        ) else {
+            throw CanonicalWriteUnavailableError(function: "variationNumberChangeChoice")
+        }
+        switch choice {
+        case .refused(let message):
+            throw VariationNumberChangeError.refused(message)
+        case .allowed(let number, let needsConfirm):
+            if let needsConfirm, !needsConfirm.isEmpty, !confirmedReuse {
+                throw VariationNumberChangeError.needsConfirm(needsConfirm)
+            }
+            return number
+        }
+    }
+
+    /// The number change's transaction (see `changeVariationNumber`). `nonisolated` so the block never runs on the main
+    /// actor.
+    nonisolated private static func runVariationNumberChangeTransaction(
+        db: Firestore,
+        trackerRef: DocumentReference,
+        collection: CollectionReference,
+        parentId: String,
+        parentType: VariationParentType,
+        targetId: String,
+        typed: String,
+        storedIds: [String],
+        screenOnly: [Variation],
+        role: CanonicalBusinessEngine.CanonicalStaffAccountRole,
+        managesJob: Bool,
+        confirmedReuse: Bool,
+        userId: String,
+        now: Timestamp
+    ) async throws -> VariationNumberChangeTransactionAnswer {
+        let answer = try await db.runTransaction { transaction, errorPointer -> Any? in
+            func fail(_ error: Error) -> Any? {
+                errorPointer?.pointee = error as NSError
+                return nil
+            }
+            let trackerData: [String: Any]?
+            do {
+                trackerData = try transaction.getDocument(trackerRef).data()
+            } catch {
+                return fail(error)
+            }
+            var rows: [Variation] = []
+            var targetData: [String: Any]?
+            for id in storedIds {
+                let snap: DocumentSnapshot
+                do {
+                    snap = try transaction.getDocument(collection.document(id))
+                } catch {
+                    return fail(error)
+                }
+                guard let data = snap.data(), let parsed = VariationCodec.variation(from: data, documentId: id) else { continue }
+                if id == targetId { targetData = data }
+                rows.append(parsed)
+            }
+            let notFound = CanonicalBusinessEngine.constant("VARIATION_NUMBER_CHANGE_NOT_FOUND_MESSAGE", as: String.self)
+                ?? "This variation was removed or has not loaded yet. Reload and try again."
+            guard let stored = targetData else { return fail(VariationNumberChangeError.refused(notFound)) }
+            let tracker = VariationCodec.tracker(from: trackerData ?? [:], parentId: parentId, parentType: parentType)
+            let number: String
+            do {
+                number = try Self.variationNumberChangeAnswer(
+                    typed: typed, variationId: targetId, rows: rows + screenOnly, tracker: tracker,
+                    role: role, managesJob: managesJob, confirmedReuse: confirmedReuse
+                )
+            } catch {
+                return fail(error)
+            }
+            guard let write = CanonicalBusinessEngine.variationNumberChangeWriteFields(stored: stored, number: number, at: now, byUid: userId) else {
+                return fail(CanonicalWriteUnavailableError(function: "variationNumberChangeWriteFields"))
+            }
+            guard let set = write?.set else { return fail(VariationNumberChangeError.refused(notFound)) }
+            guard let trackerWrite = CanonicalBusinessEngine.variationNumberChangeTrackerWriteFields(
+                stored: trackerData,
+                parentId: parentId,
+                parentType: parentType.rawValue,
+                actorUid: userId,
+                at: now
+            ) else {
+                return fail(CanonicalWriteUnavailableError(function: "variationNumberChangeTrackerWriteFields"))
+            }
+            transaction.updateData(WriteMetadata.stamped(set, userId: userId.isEmpty ? nil : userId), forDocument: collection.document(targetId))
+            if trackerWrite.create {
+                transaction.setData(trackerWrite.fields, forDocument: trackerRef)
+            } else if !trackerWrite.fields.isEmpty {
+                transaction.updateData(trackerWrite.fields, forDocument: trackerRef)
+            }
+            let from = (stored["voNumber"] as? String) ?? ""
+            return VariationNumberChangeTransactionAnswer(from: from, to: number, set: set, stored: stored)
+        }
+        guard let result = answer as? VariationNumberChangeTransactionAnswer else {
+            throw CanonicalWriteUnavailableError(function: "variationNumberChangeChoice")
+        }
+        return result
+    }
+
     /// RULEBOOK 1.52.0 §22 `variationTrackerWriteFields(stored, { kind: 'unlockOrder' })` (web `setTrackerOrderLock`
     /// with `locked: false`): clears the tracker's stored order lock, one partial update read and written in a
     /// transaction. Admins and the job's managers (the security rules decide); online only. Nothing when no tracker
@@ -1370,4 +1594,36 @@ nonisolated struct VariationOrderTransactionAnswer: @unchecked Sendable {
     let planRows: [RulebookVariationPlanRow]
     let writes: [(id: String, set: [String: Any])]
     let stored: [String: [String: Any]]
+}
+
+/// `changeVariationNumber`'s answer: the number before and after, and whether a settings copy or log entry did not
+/// take the new number (`VARIATION_RENUMBER_COPIES_FAILED_TEXT` via `variationRenumberSavedMessage`).
+nonisolated struct VariationNumberChangeOutcome: Sendable {
+    let id: String
+    let from: String
+    let to: String
+    let copiesFailed: Bool
+}
+
+/// Why `changeVariationNumber` wrote nothing: the rulebook refused (`variationNumberChangeChoice` `message`), or the
+/// number reuses a removed / renumbered-away number and the person has not answered the rulebook's question yet.
+nonisolated enum VariationNumberChangeError: LocalizedError, Sendable, Equatable {
+    case refused(String)
+    case needsConfirm(String)
+
+    var message: String {
+        switch self {
+        case .refused(let text), .needsConfirm(let text): return text
+        }
+    }
+
+    var errorDescription: String? { message }
+}
+
+/// What the number change's transaction wrote (the stored copy and the variation's update).
+nonisolated struct VariationNumberChangeTransactionAnswer: @unchecked Sendable {
+    let from: String
+    let to: String
+    let set: [String: Any]
+    let stored: [String: Any]
 }

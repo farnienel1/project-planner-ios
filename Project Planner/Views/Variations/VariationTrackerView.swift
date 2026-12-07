@@ -7,6 +7,8 @@
 //  (`variationRenumberPlan`, the plan the save uses) and the order is saved on drop with the same write as web
 //  (`FirebaseBackend.applyVariationOrder`). Submitted and Closed are pinned (`variationIsPinned`); a locked order
 //  (`orderLocked`) cannot be changed. Online only. Everyone else sees the tracker read-only.
+//  RULEBOOK 1.107.0 (owner decision 7 Dec "Build it now"): the same people change an Open row's number with Change
+//  number (`variationNumberChangeChoice`, written by `FirebaseBackend.changeVariationNumber`).
 //
 
 import SwiftUI
@@ -31,6 +33,8 @@ struct VariationTrackerView: View {
     @State private var baseRows: [Variation]?
     @State private var busy = false
     @State private var message: TrackerMessage?
+    /// RULEBOOK 1.107.0: the Open variation whose number is being changed (the Change number sheet).
+    @State private var numberChange: Variation?
 
     private struct TrackerMessage: Equatable {
         enum Tone { case ok, warn, locked }
@@ -90,6 +94,11 @@ struct VariationTrackerView: View {
         .navigationTitle("Tracker")
         .navigationBarTitleDisplayMode(.inline)
         .ppNavyNavigationBar()
+        .sheet(item: $numberChange) { variation in
+            VariationNumberChangeSheet(voNumber: variation.voNumber) { typed, confirmed in
+                await changeNumber(variation, typed: typed, confirmedReuse: confirmed)
+            }
+        }
     }
 
     // MARK: - Who and when
@@ -263,6 +272,95 @@ struct VariationTrackerView: View {
         }
     }
 
+    // MARK: - Change number (RULEBOOK 1.107.0 §22, owner decision 7 Dec "Build it now")
+
+    /// RULEBOOK 1.107.0: Change number is offered on the rows that can be dragged (Open, `canDrag`), never while a
+    /// dragged order is waiting to be saved or a save runs.
+    static func offersNumberChange(movable: Bool, orderPending: Bool, busy: Bool) -> Bool {
+        movable && !orderPending && !busy
+    }
+
+    private func openNumberChange(_ variation: Variation) {
+        guard Self.offersNumberChange(movable: canDrag && !isPinned(variation), orderPending: order != nil, busy: busy) else { return }
+        message = nil
+        numberChange = variation
+    }
+
+    /// Save of the Change number sheet: `variationNumberChangeChoice` on every variation on screen (removed ones
+    /// included) for an instant answer, then `FirebaseBackend.changeVariationNumber`, which asks the rule again on the
+    /// stored copies in its transaction.
+    private func changeNumber(_ variation: Variation, typed: String, confirmedReuse: Bool) async -> VariationNumberChangeSheet.Outcome {
+        guard let project, let authority = userStore.variationRenumberAuthority(on: project),
+              let orgId = firebaseBackend.currentOrganization?.firestoreDocumentId, !orgId.isEmpty else {
+            return .error(CanonicalBusinessEngine.variationRenumberFailedMessage(""))
+        }
+        guard isOnline else {
+            return .error(OnlineOnlyActionError(actionId: UnlistedOfflineAction.renumberVariations.rawValue).localizedDescription)
+        }
+        guard !busy, order == nil else { return .error(CanonicalBusinessEngine.variationRenumberStaleMessage) }
+        let choice = CanonicalBusinessEngine.variationNumberChangeChoice(
+            typed: typed,
+            variationId: variation.id,
+            variations: store.variations.map(\.rulebookInput),
+            prefix: store.tracker.prefix,
+            padding: store.tracker.padding,
+            orderLocked: store.tracker.orderLocked,
+            role: authority.role,
+            managesJob: authority.managesJob
+        )
+        switch choice {
+        case .none:
+            return .error(CanonicalBusinessEngine.variationRenumberFailedMessage(""))
+        case .refused(let text)?:
+            return .error(text)
+        case .allowed(_, let needsConfirm)?:
+            if let needsConfirm, !needsConfirm.isEmpty, !confirmedReuse { return .confirm(needsConfirm) }
+        }
+        busy = true
+        defer { busy = false }
+        do {
+            let result = try await firebaseBackend.changeVariationNumber(
+                variationId: variation.id,
+                typed: typed,
+                confirmedReuse: confirmedReuse,
+                parentId: project.documentId,
+                parentType: project.isSmallWorksDocument ? .smallWork : .project,
+                screenRows: store.variations,
+                role: authority.role,
+                managesJob: authority.managesJob,
+                organizationId: orgId
+            )
+            // RULEBOOK 1.105.0 `variationRenumberSavedMessage`, the drag save's wording and banner.
+            message = TrackerMessage(
+                text: CanonicalBusinessEngine.variationRenumberSavedMessage(
+                    changed: [(from: result.from, to: result.to)],
+                    copiesFailed: result.copiesFailed
+                ),
+                tone: result.copiesFailed ? .warn : .ok
+            )
+            let actorName = (userStore.currentUser?.fullName).flatMap { $0.isEmpty ? nil : $0 } ?? "Someone"
+            let storedParentName = store.variations.first(where: { !$0.parentName.isEmpty })?.parentName ?? ""
+            Task {
+                await notificationService.notifyVariationRenumbered(
+                    parentDocumentId: project.documentId,
+                    parentName: storedParentName,
+                    isSmallWorks: project.isSmallWorksDocument,
+                    actorName: actorName,
+                    jobManagerIds: project.managerIds
+                )
+            }
+            return .saved
+        } catch let error as VariationNumberChangeError {
+            switch error {
+            case .needsConfirm(let text): return .confirm(text)
+            case .refused(let text): return .error(text)
+            }
+        } catch {
+            logAndReportError("⚠️ [Variations] number change failed: \(error.localizedDescription)")
+            return .error(CanonicalBusinessEngine.variationRenumberFailedMessage(error.localizedDescription))
+        }
+    }
+
     // MARK: - Save
 
     /// One save at a time (review of #273): `busy` is set before the save's task starts, so a second drop or a tap on
@@ -352,6 +450,14 @@ struct VariationTrackerView: View {
                     .foregroundStyle(.primary)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("variationTracker.info")
+                // RULEBOOK 1.107.0 `VARIATION_TRACKER_NUMBER_NOTE`: how numbers are (and are not) reused.
+                if canReorder, !CanonicalBusinessEngine.variationTrackerNumberNote.isEmpty {
+                    Text(CanonicalBusinessEngine.variationTrackerNumberNote)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("variationTracker.numberNote")
+                }
                 // RULEBOOK 1.52.0 §22: the tracker's order lock (`orderLocked`), set on web.
                 if store.tracker.orderLocked {
                     Text(lockedText)
@@ -481,6 +587,18 @@ struct VariationTrackerView: View {
                 .opacity(order != nil && dragId == variation.id ? 0.5 : 1)
                 .accessibilityAction(named: "Move up") { moveBy(variation.id, -1) }
                 .accessibilityAction(named: "Move down") { moveBy(variation.id, 1) }
+                // RULEBOOK 1.107.0: Change number on Open rows that can be dragged.
+                .contextMenu {
+                    if Self.offersNumberChange(movable: movable, orderPending: order != nil, busy: busy) {
+                        Button {
+                            openNumberChange(variation)
+                        } label: {
+                            Label(CanonicalBusinessEngine.variationNumberChangeButtonLabel, systemImage: "number")
+                        }
+                        .accessibilityIdentifier("variationTracker.changeNumber.\(variation.id)")
+                    }
+                }
+                .accessibilityAction(named: Text(CanonicalBusinessEngine.variationNumberChangeButtonLabel)) { openNumberChange(variation) }
         } else if pinned && canReorder {
             content
                 .contentShape(Rectangle())
@@ -561,6 +679,98 @@ struct VariationTrackerView: View {
         case .open: return .orange
         case .submitted: return .green
         case .closed: return .red
+        }
+    }
+}
+
+/// RULEBOOK 1.107.0 §22: the Change number sheet — a field pre-filled with the current number, the rulebook's refusal
+/// shown inline, and its reuse question (`needsConfirm`) asked with `VARIATION_NUMBER_REUSE_CONFIRM_BUTTON_LABEL` and
+/// Cancel before anything is written. Every answer comes from `onSave` (the rulebook); this view only shows it.
+struct VariationNumberChangeSheet: View {
+    enum Outcome: Equatable {
+        case saved
+        case error(String)
+        case confirm(String)
+    }
+
+    let voNumber: String
+    let onSave: @MainActor (_ typed: String, _ confirmedReuse: Bool) async -> Outcome
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var typed: String = ""
+    @State private var error: String?
+    @State private var question: String?
+    @State private var saving = false
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField(voNumber, text: $typed)
+                        .textInputAutocapitalization(.characters)
+                        .autocorrectionDisabled()
+                        .focused($focused)
+                        .submitLabel(.done)
+                        .onSubmit { Task { await save(confirmed: false) } }
+                        .accessibilityIdentifier("variationNumberChange.field")
+                } footer: {
+                    if let error {
+                        Text(error)
+                            .foregroundStyle(.orange)
+                            .accessibilityIdentifier("variationNumberChange.error")
+                    }
+                }
+            }
+            .navigationTitle(CanonicalBusinessEngine.variationNumberChangeButtonLabel)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                        .disabled(saving)
+                        .accessibilityIdentifier("variationNumberChange.cancel")
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    if saving {
+                        ProgressView()
+                    } else {
+                        Button("Save") { Task { await save(confirmed: false) } }
+                            .accessibilityIdentifier("variationNumberChange.save")
+                    }
+                }
+            }
+            .alert(
+                CanonicalBusinessEngine.variationNumberChangeButtonLabel,
+                isPresented: Binding(get: { question != nil }, set: { if !$0 { question = nil } })
+            ) {
+                Button(CanonicalBusinessEngine.variationNumberReuseConfirmButtonLabel) {
+                    question = nil
+                    Task { await save(confirmed: true) }
+                }
+                .accessibilityIdentifier("variationNumberChange.useAgain")
+                Button("Cancel", role: .cancel) { question = nil }
+            } message: {
+                Text(question ?? "")
+            }
+        }
+        .presentationDetents([.medium])
+        .interactiveDismissDisabled(saving)
+        .onAppear {
+            typed = voNumber
+            focused = true
+        }
+    }
+
+    private func save(confirmed: Bool) async {
+        guard !saving else { return }
+        saving = true
+        error = nil
+        let outcome = await onSave(typed, confirmed)
+        saving = false
+        switch outcome {
+        case .saved: dismiss()
+        case .error(let text): error = text
+        case .confirm(let text): question = text
         }
     }
 }

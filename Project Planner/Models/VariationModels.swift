@@ -221,7 +221,10 @@ nonisolated struct Variation: Identifiable, Hashable, Sendable {
             "voNumberLocked": voNumberLocked,
             "isDeleted": isDeleted,
             "numberHistory": numberHistory.map { ["from": $0.from, "to": $0.to] },
-            "labour": labour.map { line -> [String: Any] in
+            // RULEBOOK 1.107.0 §22 `variationWasEverSent`: the plan (`variationRenumberPlan`) and the number change
+            // (`variationNumberChangeChoice`) read these for every variation, removed ones included.
+            "statusHistory": statusHistory.map { ["status": $0.status] },
+            "labour":labour.map { line -> [String: Any] in
                 line.hoursEach > 0
                     ? ["trade": line.trade, "hours": line.hours, "operatives": line.operatives, "hoursEach": line.hoursEach]
                     : ["trade": line.trade, "hours": line.hours]
@@ -240,6 +243,8 @@ nonisolated struct Variation: Identifiable, Hashable, Sendable {
             if !line.unit.isEmpty { row["unit"] = line.unit }
             return row
         }
+        if let submittedAt { input["submittedAt"] = submittedAt.timeIntervalSince1970 * 1000 }
+        if let closedAt { input["closedAt"] = closedAt.timeIntervalSince1970 * 1000 }
         return input
     }
 }
