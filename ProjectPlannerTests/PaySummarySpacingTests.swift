@@ -1,0 +1,71 @@
+import XCTest
+@testable import Project_Planner
+
+/// Owner request (test week, 7 Dec; web `weeklyReportSections`, PR "Pay Summary: a blank row between people"): the
+/// weekly report's Pay Summary puts one blank row after each person's total and check line, so the total stands out
+/// before the next person and before the Grand Total. Layout only — `weeklyReportPayRows` and every figure unchanged.
+final class PaySummarySpacingTests: XCTestCase {
+    static func line(_ pay: Double, dates: String = "14 Sep") -> RulebookWeeklyReportPayRow {
+        RulebookWeeklyReportPayRow(
+            kind: "weekdayStandard", dates: dates, line: "Weekday standard", hours: 8.5, days: 1, daysExact: 1,
+            rateText: "£\(Int(pay)).00/day", pay: pay, payLabel: nil, source: "live"
+        )
+    }
+
+    static let sample = RulebookWeeklyReportPay(
+        people: [
+            RulebookWeeklyReportPayPerson(
+                personId: "a", person: "Alice Fixture", role: "Operative", lines: [line(200), line(200, dates: "15 Sep")],
+                personTotal: 400, personTotalLabel: nil,
+                check: RulebookWeeklyReportCheckLine(label: "Timesheet: Signed · Timesheet £400.00 ✓", tone: "good")
+            ),
+            RulebookWeeklyReportPayPerson(
+                personId: "b", person: "Bob Fixture", role: "Operative", lines: [line(180)],
+                personTotal: 180, personTotalLabel: nil, check: nil
+            ),
+            RulebookWeeklyReportPayPerson(
+                personId: "c", person: "Cara Fixture", role: "Manager", lines: [line(250)],
+                personTotal: 250, personTotalLabel: nil,
+                check: RulebookWeeklyReportCheckLine(label: "Timesheet: Signed · Timesheet £200.00 · report £250.00", tone: "warn")
+            ),
+        ],
+        grandTotal: 830,
+        hiddenPeople: 0,
+        paidDays: [],
+        unmatchedBookingIds: []
+    )
+
+    func testABlankRowFollowsEachPersonsTotalAndCheckLine() {
+        let section = WeeklyReportView.paySummarySection(Self.sample)
+        let shape = section.rows.map { row -> String in
+            if row.allSatisfy(\.isEmpty) { return "blank" }
+            if !row[0].isEmpty { return "line \(row[0])" }
+            if row[3].hasSuffix(" total") { return row[3] }
+            return "check"
+        }
+        XCTAssertEqual(shape, [
+            "line Alice Fixture", "line Alice Fixture", "Alice Fixture total", "check", "blank",
+            "line Bob Fixture", "Bob Fixture total", "blank",
+            "line Cara Fixture", "Cara Fixture total", "check", "blank",
+        ])
+        // The Grand Total follows the last blank row (it is the section's total row).
+        XCTAssertEqual(section.totalRow?[3], "Grand Total")
+        // Every blank row has all eight columns; the amber and spanning rows are still the check lines.
+        XCTAssertTrue(section.rows.filter { $0.allSatisfy(\.isEmpty) }.allSatisfy { $0.count == section.headers.count })
+        XCTAssertEqual(section.spanRows, [3, 10])
+        XCTAssertEqual(section.warnRows, [10])
+        // No figure moves.
+        XCTAssertEqual(section.rows.filter { $0[3].hasSuffix(" total") }.map { $0[7] }, [400, 180, 250].map { OrgMoney.format($0) })
+        XCTAssertEqual(section.totalRow?.last, OrgMoney.format(830))
+    }
+
+    func testTheWorkbookKeepsTheBlankRows() throws {
+        let section = WeeklyReportView.paySummarySection(Self.sample)
+        let xml = WeeklyReportExportBuilder.worksheetXML(rows: [section.headers] + section.rows + [section.totalRow ?? []])
+        let rows = Array(xml.components(separatedBy: "<row ")[1...])
+        XCTAssertEqual(rows.count, 1 + section.rows.count + 1)
+        func text(_ row: String) -> Bool { row.contains("<t>") }
+        // Header, Alice ×2, total, check, BLANK, Bob, total, BLANK, Cara, total, check, BLANK, Grand Total.
+        XCTAssertEqual(rows.map(text), [true, true, true, true, true, false, true, true, false, true, true, true, false, true])
+    }
+}
