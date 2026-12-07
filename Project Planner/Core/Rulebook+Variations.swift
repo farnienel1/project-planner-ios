@@ -97,6 +97,13 @@ nonisolated struct RulebookVariationPlanRow: Hashable, Sendable {
     let sequence: Int
 }
 
+/// RULEBOOK 1.107.0 `variationNumberChangeChoice(...)`: the number to write (with the question to ask first, when
+/// it reuses a removed or renumbered-away number never sent to the client), or the refusal to show.
+nonisolated enum RulebookVariationNumberChoice: Hashable, Sendable {
+    case allowed(number: String, needsConfirm: String?)
+    case refused(String)
+}
+
 /// `variationEvidenceAddWriteFields(stored, entries)`.
 nonisolated struct RulebookVariationEvidenceAdd {
     /// `{ evidence, evidenceCount }` (script JSON) to write, or nil when nothing is added.
@@ -462,6 +469,137 @@ extension CanonicalBusinessEngine {
     /// RULEBOOK 1.105.0 `variationRenumberFailedMessage(reason)`: "Nothing was renumbered: …" or "Nothing was renumbered."
     nonisolated static func variationRenumberFailedMessage(_ reason: String) -> String {
         (callJSON("variationRenumberFailedMessage", arguments: [reason]) as? String) ?? ""
+    }
+
+    // MARK: - Change the number of an open variation (RULEBOOK 1.107.0 §22, owner decision 7 Dec "Build it now")
+
+    /// `variationNumberChangeChoice({ typed, variationId, variations, tracker, role, managesJob })`. `variations` are
+    /// every stored variation of the job, removed ones included (`Variation.rulebookInput`: `numberHistory`, `status`,
+    /// `statusHistory`, `submittedAt`, `closedAt`, `voNumberLocked`). Nil when the script did not answer.
+    nonisolated static func variationNumberChangeChoice(
+        typed: String,
+        variationId: String,
+        variations: [[String: Any]],
+        prefix: String,
+        padding: Int,
+        orderLocked: Bool,
+        role: CanonicalStaffAccountRole,
+        managesJob: Bool
+    ) -> RulebookVariationNumberChoice? {
+        let input: [String: Any] = [
+            "typed": typed,
+            "variationId": variationId,
+            "variations": variations,
+            "tracker": ["prefix": prefix, "padding": padding, "orderLocked": orderLocked],
+            "role": [
+                "isSuperAdmin": role.isSuperAdmin, "isAdmin": role.isAdmin,
+                "isManager": role.isManager, "isOperativeMode": role.isOperativeMode,
+            ],
+            "managesJob": managesJob,
+        ]
+        guard let result = callJSON("variationNumberChangeChoice", arguments: [input]) as? [String: Any] else { return nil }
+        if (result["ok"] as? Bool) == true, let number = result["number"] as? String {
+            return .allowed(number: number, needsConfirm: result["needsConfirm"] as? String)
+        }
+        guard let message = result["message"] as? String else { return nil }
+        return .refused(message)
+    }
+
+    /// `normalizeVariationNumberInput(typed, prefix, padding)`: "4" → "VO-004"; `error` is "blank" or "format".
+    nonisolated static func normalizeVariationNumberInput(_ typed: String, prefix: String, padding: Int) -> (number: String, error: String?)? {
+        guard let result = callJSON("normalizeVariationNumberInput", arguments: [typed, prefix, padding]) as? [String: Any] else { return nil }
+        return (result["number"] as? String ?? "", result["error"] as? String)
+    }
+
+    /// `variationNumberChangeWriteFields({ stored, variationId, variations, tracker, number, at, byUid, platform: "ios" })`
+    /// as Firestore values: `set` (`voNumber`, `numberHistory`, `updatedAt`, `updatedByUid`, `updatedBy`, `updatedFrom`
+    /// and, from 1.108.0, `sequence` — the place its new number belongs, written as an Int) and `clearStaleLockFirst`.
+    /// `variations` are every stored variation of the job, removed included (`Variation.rulebookInput`); `prefix` /
+    /// `padding` are the tracker's. `.some(nil)` when nothing is written (pinned, blank, already its number); nil when
+    /// the script did not answer.
+    nonisolated static func variationNumberChangeWriteFields(
+        stored: [String: Any],
+        variationId: String,
+        variations: [[String: Any]],
+        prefix: String,
+        padding: Int,
+        number: String,
+        at: Timestamp,
+        byUid: String
+    ) -> (set: [String: Any], clearStaleLockFirst: Bool)?? {
+        let input: [String: Any] = [
+            "stored": peopleDocumentJSON(stored),
+            "variationId": variationId,
+            "variations": variations,
+            "tracker": ["prefix": prefix, "padding": padding],
+            "number": number,
+            "at": FirebaseBackend.firestoreJSON(at),
+            "byUid": byUid,
+            "platform": "ios",
+        ]
+        guard let value = callJSON("variationNumberChangeWriteFields", arguments: [input]) else { return nil }
+        if value is NSNull { return .some(nil) }
+        guard let row = value as? [String: Any], let set = row["set"] as? [String: Any] else { return nil }
+        var fields: [String: Any] = [:]
+        for (key, entry) in set { fields[key] = ScriptFirestoreValue.native(entry) }
+        // 1.108.0: `sequence` is a whole place; a JS number arrives as a double-backed NSNumber, so it is written as Int.
+        if let place = fields["sequence"] as? NSNumber { fields["sequence"] = place.intValue }
+        return .some((fields, (row["clearStaleLockFirst"] as? Bool) ?? false))
+    }
+
+    /// `variationNumberChangeTrackerWriteFields(stored, { parentId, parentType, actorUid, at })`: the tracker write that
+    /// goes in the same transaction as every number change. `create` true: write `fields` with a transaction set;
+    /// otherwise a partial update (removed keys as `FieldValue.delete()`). Nil when the script did not answer.
+    nonisolated static func variationNumberChangeTrackerWriteFields(
+        stored: [String: Any]?,
+        parentId: String,
+        parentType: String,
+        actorUid: String,
+        at: Timestamp
+    ) -> (fields: [String: Any], create: Bool)? {
+        let options: [String: Any] = [
+            "parentId": parentId, "parentType": parentType, "actorUid": actorUid, "at": FirebaseBackend.firestoreJSON(at),
+        ]
+        let storedJSON: Any = stored.map { peopleDocumentJSON($0) as Any } ?? NSNull()
+        guard let row = callJSON("variationNumberChangeTrackerWriteFields", arguments: [storedJSON, options]) as? [String: Any],
+              let set = row["set"] as? [String: Any] else { return nil }
+        let create = (row["create"] as? Bool) ?? false
+        var fields: [String: Any] = [:]
+        for (key, entry) in set { fields[key] = ScriptFirestoreValue.native(entry) }
+        if !create {
+            for key in ((row["remove"] as? [Any]) ?? []).compactMap({ $0 as? String }) { fields[key] = FieldValue.delete() }
+        }
+        return (fields, create)
+    }
+
+    /// `VARIATION_NUMBER_CHANGE_BUTTON_LABEL` ("Change number").
+    nonisolated static var variationNumberChangeButtonLabel: String {
+        constant("VARIATION_NUMBER_CHANGE_BUTTON_LABEL", as: String.self) ?? "Change number"
+    }
+
+    /// `VARIATION_NUMBER_REUSE_CONFIRM_BUTTON_LABEL` ("Use it again").
+    nonisolated static var variationNumberReuseConfirmButtonLabel: String {
+        constant("VARIATION_NUMBER_REUSE_CONFIRM_BUTTON_LABEL", as: String.self) ?? "Use it again"
+    }
+
+    /// `VARIATION_REMOVE_NUMBER_TEXT`: what happens to a removed variation's number.
+    nonisolated static var variationRemoveNumberText: String {
+        constant("VARIATION_REMOVE_NUMBER_TEXT", as: String.self) ?? ""
+    }
+
+    /// `variationRemoveConfirmText(voNumber)`: the Remove question.
+    nonisolated static func variationRemoveConfirmText(voNumber: String) -> String {
+        (callJSON("variationRemoveConfirmText", arguments: [voNumber]) as? String) ?? ""
+    }
+
+    /// `VARIATION_TRACKER_NUMBER_NOTE`: the tracker's note on numbers.
+    nonisolated static var variationTrackerNumberNote: String {
+        constant("VARIATION_TRACKER_NUMBER_NOTE", as: String.self) ?? ""
+    }
+
+    /// `VARIATION_NUMBER_HELP_TEXT`: the help sentence on VO numbers.
+    nonisolated static var variationNumberHelpText: String {
+        constant("VARIATION_NUMBER_HELP_TEXT", as: String.self) ?? ""
     }
 
     // MARK: - Evidence
