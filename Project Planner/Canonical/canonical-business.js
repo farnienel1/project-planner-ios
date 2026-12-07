@@ -2439,6 +2439,7 @@ var ProjectPlannerCanonical = (() => {
     variationNumberRetiredMessage: () => variationNumberRetiredMessage,
     variationNumberReuseRemovedConfirm: () => variationNumberReuseRemovedConfirm,
     variationNumberReuseRenumberedConfirm: () => variationNumberReuseRenumberedConfirm,
+    variationNumberReuseSentConfirm: () => variationNumberReuseSentConfirm,
     variationNumberTaken: () => variationNumberTaken,
     variationNumberTakenMessage: () => variationNumberTakenMessage,
     variationNumberValue: () => variationNumberValue,
@@ -18567,8 +18568,8 @@ var ProjectPlannerCanonical = (() => {
   // lib/canonical/rulebookStamp.ts
   function rulebookStamp() {
     return {
-      version: true ? "1.108.0" : "",
-      sha256: true ? "874aa21c568652a501d4db1645e1f7da364d3944a9a2ed26c567312558aa22ac" : ""
+      version: true ? "1.109.0" : "",
+      sha256: true ? "e9291e99bec94dc037d7502cb69db9314b312ebced84b2763754907dd270dafc" : ""
     };
   }
   function rulebookVersionLabel(version) {
@@ -20707,22 +20708,16 @@ var ProjectPlannerCanonical = (() => {
       const history = row3.numberHistory || [];
       return history.length > 0 ? text30(history[history.length - 1]?.to).toLowerCase() : "";
     };
-    const reusedByChange = /* @__PURE__ */ new Set();
-    for (const row3 of live) {
-      if (variationIsPinned(row3)) continue;
-      const n = text30(row3.voNumber).toLowerCase();
-      if (n && lastTo(row3) === n) reusedByChange.add(n);
-    }
-    const reserved = /* @__PURE__ */ new Set();
+    const ownRenumberGave = (row3, n) => !!n && lastTo(row3) === n;
+    const reservedRemoved = /* @__PURE__ */ new Set();
+    const reservedPinned = /* @__PURE__ */ new Set();
     for (const row3 of all) {
-      if (variationIsPinned(row3)) {
-        const n = text30(row3.voNumber).toLowerCase();
-        if (n) reserved.add(n);
-      } else if (documentBool(row3.isDeleted) === true) {
-        const n = text30(row3.voNumber).toLowerCase();
-        if (n && !(reusedByChange.has(n) && !variationWasEverSent(row3))) reserved.add(n);
-      }
+      const n = text30(row3.voNumber).toLowerCase();
+      if (!n) continue;
+      if (documentBool(row3.isDeleted) === true) reservedRemoved.add(n);
+      else if (variationIsPinned(row3)) reservedPinned.add(n);
     }
+    const reservedFor = (row3, n) => reservedPinned.has(n) || reservedRemoved.has(n) && !ownRenumberGave(row3, n);
     const sentKeys = /* @__PURE__ */ new Set();
     for (const row3 of all) {
       if (!variationWasEverSent(row3)) continue;
@@ -20735,7 +20730,7 @@ var ProjectPlannerCanonical = (() => {
       const n = text30(row3.voNumber);
       if (!n || variationIsPinned(row3)) return false;
       if (variationWasEverSent(row3)) return true;
-      return sentKeys.has(variationNumberKey(n)) && !reserved.has(n.toLowerCase());
+      return sentKeys.has(variationNumberKey(n)) && !reservedFor(row3, n.toLowerCase());
     };
     let highest = 0;
     for (const row3 of all) {
@@ -20749,7 +20744,7 @@ var ProjectPlannerCanonical = (() => {
     for (const row3 of free) {
       const n = text30(row3.voNumber);
       const key8 = n.toLowerCase();
-      if (!n || reserved.has(key8) || poolSeen.has(key8) || sentKeys.has(variationNumberKey(n))) continue;
+      if (!n || reservedFor(row3, key8) || poolSeen.has(key8) || sentKeys.has(variationNumberKey(n))) continue;
       poolSeen.add(key8);
       pool.push(n);
     }
@@ -20899,6 +20894,12 @@ var ProjectPlannerCanonical = (() => {
     const n = text30(voNumber);
     return `${n} belonged to a removed variation that was never sent to the client. Use ${n} again for this variation?`;
   }
+  function variationNumberReuseSentConfirm(voNumber, nowNumber) {
+    const n = text30(voNumber);
+    const now = text30(nowNumber);
+    const which = now ? `that is now ${now}` : "that has since been removed";
+    return `${n} was on a variation sent to the client ${which}. The client may already have a ${n}. Use ${n} again for this variation?`;
+  }
   function variationNumberReuseRenumberedConfirm(voNumber, nowNumber) {
     const n = text30(voNumber);
     return `${n} was used before by ${text30(nowNumber) || "another variation"}, which was never sent to the client. Use ${n} again for this variation?`;
@@ -20931,11 +20932,13 @@ var ProjectPlannerCanonical = (() => {
       return out.filter(Boolean).map(variationNumberKey);
     };
     const others = rows3.filter((row3) => row3 !== target && normalizeDocumentId(row3.id) !== key8);
-    if (others.some((row3) => variationWasEverSent(row3) && issued(row3).includes(wanted))) {
-      return { ok: false, message: variationNumberRetiredMessage(number) };
-    }
     if (others.some((row3) => documentBool(row3.isDeleted) !== true && variationNumberKey(row3.voNumber) === wanted)) {
       return { ok: false, message: variationNumberTakenMessage(number) };
+    }
+    const sent = others.filter((row3) => variationWasEverSent(row3) && issued(row3).includes(wanted));
+    if (sent.length > 0) {
+      const live = sent.find((row3) => documentBool(row3.isDeleted) !== true);
+      return { ok: true, number, needsConfirm: variationNumberReuseSentConfirm(number, live ? live.voNumber : null) };
     }
     if (others.some((row3) => documentBool(row3.isDeleted) === true && issued(row3).includes(wanted))) {
       return { ok: true, number, needsConfirm: variationNumberReuseRemovedConfirm(number) };
@@ -20944,12 +20947,12 @@ var ProjectPlannerCanonical = (() => {
     if (renumbered) return { ok: true, number, needsConfirm: variationNumberReuseRenumberedConfirm(number, renumbered.voNumber) };
     return { ok: true, number, needsConfirm: null };
   }
-  var VARIATION_REMOVE_NUMBER_TEXT = "If it was never sent to the client, its number can be used again; otherwise it is retired.";
+  var VARIATION_REMOVE_NUMBER_TEXT = "New variations will not get its number. An admin or the job's manager can still give it to an open variation, but is asked first.";
   function variationRemoveConfirmText(voNumber) {
     return `Remove ${text30(voNumber) || "this variation"}? ${VARIATION_REMOVE_NUMBER_TEXT} The other numbers stay as they are.`;
   }
-  var VARIATION_TRACKER_NUMBER_NOTE = "New variations and drags never reuse a number, and the others do not close a gap. An admin or the job's manager can change an open variation's number; a removed variation's number can be used again only if it was never sent to the client.";
-  var VARIATION_NUMBER_HELP_TEXT = "New variations always get a new number. An admin or the job's manager can change an open variation's number in the tracker; a number that was sent to the client is never used again.";
+  var VARIATION_TRACKER_NUMBER_NOTE = "New variations and drags never reuse a number, and the others do not close a gap. An admin or the job's manager can give an open variation any number no live variation has, and is asked first if another variation had that number before.";
+  var VARIATION_NUMBER_HELP_TEXT = "New variations always get a new number, and dragging never reuses one. In the tracker, an admin or the job's manager can give an open variation any number no live variation has, and is asked first if another variation had that number before.";
 
   // lib/canonical/recordsDocuments.ts
   function text31(value) {
