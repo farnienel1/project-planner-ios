@@ -511,17 +511,27 @@ extension CanonicalBusinessEngine {
         return (result["number"] as? String ?? "", result["error"] as? String)
     }
 
-    /// `variationNumberChangeWriteFields({ stored, number, at, byUid, platform: "ios" })` as Firestore values: `set`
-    /// (`voNumber`, `numberHistory`, `updatedAt`, `updatedByUid`, `updatedBy`, `updatedFrom`) and `clearStaleLockFirst`.
-    /// `.some(nil)` when nothing is written (pinned, blank, already its number); nil when the script did not answer.
+    /// `variationNumberChangeWriteFields({ stored, variationId, variations, tracker, number, at, byUid, platform: "ios" })`
+    /// as Firestore values: `set` (`voNumber`, `numberHistory`, `updatedAt`, `updatedByUid`, `updatedBy`, `updatedFrom`
+    /// and, from 1.108.0, `sequence` — the place its new number belongs, written as an Int) and `clearStaleLockFirst`.
+    /// `variations` are every stored variation of the job, removed included (`Variation.rulebookInput`); `prefix` /
+    /// `padding` are the tracker's. `.some(nil)` when nothing is written (pinned, blank, already its number); nil when
+    /// the script did not answer.
     nonisolated static func variationNumberChangeWriteFields(
         stored: [String: Any],
+        variationId: String,
+        variations: [[String: Any]],
+        prefix: String,
+        padding: Int,
         number: String,
         at: Timestamp,
         byUid: String
     ) -> (set: [String: Any], clearStaleLockFirst: Bool)?? {
         let input: [String: Any] = [
             "stored": peopleDocumentJSON(stored),
+            "variationId": variationId,
+            "variations": variations,
+            "tracker": ["prefix": prefix, "padding": padding],
             "number": number,
             "at": FirebaseBackend.firestoreJSON(at),
             "byUid": byUid,
@@ -532,6 +542,8 @@ extension CanonicalBusinessEngine {
         guard let row = value as? [String: Any], let set = row["set"] as? [String: Any] else { return nil }
         var fields: [String: Any] = [:]
         for (key, entry) in set { fields[key] = ScriptFirestoreValue.native(entry) }
+        // 1.108.0: `sequence` is a whole place; a JS number arrives as a double-backed NSNumber, so it is written as Int.
+        if let place = fields["sequence"] as? NSNumber { fields["sequence"] = place.intValue }
         return .some((fields, (row["clearStaleLockFirst"] as? Bool) ?? false))
     }
 

@@ -44,8 +44,8 @@ final class VariationNumberChangeTests: XCTestCase {
         CanonicalBusinessEngine.callJSON(function, arguments: arguments) as? String
     }
 
-    func testRulebookIs1107() {
-        XCTAssertEqual(CanonicalBusinessEngine.rulebookVersionLabel(), "Rules 1.107.0")
+    func testRulebookIs1108() {
+        XCTAssertEqual(CanonicalBusinessEngine.rulebookVersionLabel(), "Rules 1.108.0")
     }
 
     // MARK: Choice
@@ -90,16 +90,50 @@ final class VariationNumberChangeTests: XCTestCase {
 
     // MARK: Writes
 
+    private func changeWrite(_ stored: [String: Any], _ number: String, _ at: Timestamp, id: String = "A", variations: [Variation] = []) -> (set: [String: Any], clearStaleLockFirst: Bool)?? {
+        CanonicalBusinessEngine.variationNumberChangeWriteFields(
+            stored: stored, variationId: id, variations: variations.map(\.rulebookInput),
+            prefix: "VO-", padding: 3, number: number, at: at, byUid: "u1"
+        )
+    }
+
+    /// RULEBOOK 1.108.0: VO-003 → VO-011 among open VO-004 (place 2) and VO-005 (place 3) moves to place 3, written as
+    /// an Int, and the plan over the result has no pending renumber.
+    func testChangedNumberMovesToItsPlaceAndThePlanHasNoChange() throws {
+        let rows = [
+            LogicFixtures.variation(id: "A", voNumber: "VO-003", sequence: 1),
+            LogicFixtures.variation(id: "B", voNumber: "VO-004", sequence: 2),
+            LogicFixtures.variation(id: "C", voNumber: "VO-005", sequence: 3),
+        ]
+        let at = Timestamp(seconds: 5, nanoseconds: 0)
+        let stored: [String: Any] = ["voNumber": "VO-003", "status": "open", "sequence": 1, "numberHistory": []]
+        let result = try XCTUnwrap(try XCTUnwrap(changeWrite(stored, "VO-011", at, variations: rows)))
+        XCTAssertEqual(result.set["voNumber"] as? String, "VO-011")
+        let place = try XCTUnwrap(result.set["sequence"])
+        XCTAssertTrue(type(of: place) == Int.self, "sequence is written as a Swift Int, never a Double-backed NSNumber")
+        XCTAssertEqual(place as? Int, 3)
+
+        var moved = rows
+        moved[0].voNumber = "VO-011"
+        moved[0].sequence = 3
+        moved[0].numberHistory = [VariationNumberHistoryEntry(from: "VO-003", to: "VO-011", at: Date(timeIntervalSince1970: 5), byUid: "u1")]
+        let plan = try XCTUnwrap(CanonicalBusinessEngine.variationRenumberPlanChanges(
+            rows: moved.map(\.rulebookInput), order: [], prefix: "VO-", padding: 3, orderLocked: false
+        ))
+        XCTAssertFalse(plan.rows.contains(where: \.changed), "no number change pending after the change")
+        XCTAssertEqual(plan.rows.map(\.id), ["B", "C", "A"])
+    }
+
     func testWriteFieldsAddOneHistoryEntryAndTheStamps() throws {
         let at = Timestamp(seconds: 5, nanoseconds: 0)
         let stored: [String: Any] = ["voNumber": "VO-001", "status": "open", "sequence": 1, "numberHistory": []]
-        let write = try XCTUnwrap(try XCTUnwrap(CanonicalBusinessEngine.variationNumberChangeWriteFields(stored: stored, number: "VO-004", at: at, byUid: "u1")))
+        let write = try XCTUnwrap(try XCTUnwrap(changeWrite(stored, "VO-004", at)))
         XCTAssertFalse(write.clearStaleLockFirst)
         XCTAssertEqual(write.set["voNumber"] as? String, "VO-004")
         XCTAssertEqual(write.set["updatedByUid"] as? String, "u1")
         XCTAssertEqual(write.set["updatedFrom"] as? String, "ios")
         XCTAssertEqual(write.set["updatedAt"] as? Timestamp, at)
-        XCTAssertNil(write.set["sequence"], "the variation keeps its place")
+        XCTAssertNil(write.set["sequence"], "no stored places passed: no place is written")
         let history = try XCTUnwrap(write.set["numberHistory"] as? [[String: Any]])
         XCTAssertEqual(history.count, 1)
         XCTAssertEqual(history.first?["from"] as? String, "VO-001")
@@ -108,10 +142,10 @@ final class VariationNumberChangeTests: XCTestCase {
 
         var locked = stored
         locked["voNumberLocked"] = true
-        XCTAssertEqual(CanonicalBusinessEngine.variationNumberChangeWriteFields(stored: locked, number: "VO-004", at: at, byUid: "u1")??.clearStaleLockFirst, true)
+        XCTAssertEqual(changeWrite(locked, "VO-004", at)??.clearStaleLockFirst, true)
         var submitted = stored
         submitted["status"] = "submitted"
-        let pinned = try XCTUnwrap(CanonicalBusinessEngine.variationNumberChangeWriteFields(stored: submitted, number: "VO-004", at: at, byUid: "u1"))
+        let pinned = try XCTUnwrap(changeWrite(submitted, "VO-004", at))
         XCTAssertNil(pinned, "a submitted variation is never written")
     }
 

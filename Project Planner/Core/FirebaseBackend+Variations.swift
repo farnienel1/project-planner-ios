@@ -578,7 +578,9 @@ extension FirebaseBackend {
     /// `.needsConfirm`), writes `variationNumberChangeWriteFields(...).set` on the variation and ALWAYS writes the tracker
     /// (`variationNumberChangeTrackerWriteFields`: `renumbered` update, or the `enable` create on a job with no tracker
     /// document), so two changes — or a change and a drag — on one job serialise. Then the `settings/variationItem_{id}`
-    /// copy and the settings log entry take the same number; a copy that fails is reported in `copiesFailed`.
+    /// copy and the settings log entry take the same number; a copy that fails is reported in `copiesFailed`. 1.108.0: the
+    /// write also carries `sequence` (the place the new number belongs, from the copies read in the transaction), and the
+    /// settings copy and log entry take it too, so the tracker shows no pending renumber after the change.
     /// `screenRows` are the variations on screen: one with no `variations/{id}` document (a settings-only copy) is still
     /// passed to the choice so its numbers count. Online only (`UnlistedOfflineAction.renumberVariations`).
     func changeVariationNumber(
@@ -615,7 +617,10 @@ extension FirebaseBackend {
             role: role, managesJob: managesJob, confirmedReuse: confirmedReuse
         )
         let now = Timestamp(date: Date())
-        guard let preview = CanonicalBusinessEngine.variationNumberChangeWriteFields(stored: targetData, number: number, at: now, byUid: uid) else {
+        guard let preview = CanonicalBusinessEngine.variationNumberChangeWriteFields(
+            stored: targetData, variationId: storedId, variations: (current + screenOnly).map(\.rulebookInput),
+            prefix: tracker.prefix, padding: tracker.padding, number: number, at: now, byUid: uid
+        ) else {
             throw CanonicalWriteUnavailableError(function: "variationNumberChangeWriteFields")
         }
         if preview?.clearStaleLockFirst == true {
@@ -644,7 +649,11 @@ extension FirebaseBackend {
         do {
             let item = try await itemRef.getDocument()
             if let data = item.data() {
-                guard let itemWrite = CanonicalBusinessEngine.variationNumberChangeWriteFields(stored: data, number: answer.to, at: now, byUid: uid) else {
+                // 1.108.0: the same variations and tracker the transaction read, so the copy takes the same place.
+                guard let itemWrite = CanonicalBusinessEngine.variationNumberChangeWriteFields(
+                    stored: data, variationId: storedId, variations: answer.variations,
+                    prefix: answer.prefix, padding: answer.padding, number: answer.to, at: now, byUid: uid
+                ) else {
                     throw CanonicalWriteUnavailableError(function: "variationNumberChangeWriteFields")
                 }
                 if let fields = itemWrite?.set {
@@ -764,7 +773,12 @@ extension FirebaseBackend {
             } catch {
                 return fail(error)
             }
-            guard let write = CanonicalBusinessEngine.variationNumberChangeWriteFields(stored: stored, number: number, at: now, byUid: userId) else {
+            // RULEBOOK 1.108.0: the copies read in this transaction decide the place its new number belongs (`sequence`).
+            let variationsInput = (rows + screenOnly).map(\.rulebookInput)
+            guard let write = CanonicalBusinessEngine.variationNumberChangeWriteFields(
+                stored: stored, variationId: targetId, variations: variationsInput,
+                prefix: tracker.prefix, padding: tracker.padding, number: number, at: now, byUid: userId
+            ) else {
                 return fail(CanonicalWriteUnavailableError(function: "variationNumberChangeWriteFields"))
             }
             guard let set = write?.set else { return fail(VariationNumberChangeError.refused(notFound)) }
@@ -784,7 +798,10 @@ extension FirebaseBackend {
                 transaction.updateData(trackerWrite.fields, forDocument: trackerRef)
             }
             let from = (stored["voNumber"] as? String) ?? ""
-            return VariationNumberChangeTransactionAnswer(from: from, to: number, set: set, stored: stored)
+            return VariationNumberChangeTransactionAnswer(
+                from: from, to: number, set: set, stored: stored,
+                variations: variationsInput, prefix: tracker.prefix, padding: tracker.padding
+            )
         }
         guard let result = answer as? VariationNumberChangeTransactionAnswer else {
             throw CanonicalWriteUnavailableError(function: "variationNumberChangeChoice")
@@ -1626,4 +1643,8 @@ nonisolated struct VariationNumberChangeTransactionAnswer: @unchecked Sendable {
     let to: String
     let set: [String: Any]
     let stored: [String: Any]
+    /// 1.108.0: the variations and tracker format the transaction read (for the settings copy's write).
+    let variations: [[String: Any]]
+    let prefix: String
+    let padding: Int
 }
