@@ -6010,8 +6010,13 @@ struct OperativeTimesheetsView: View {
             let line = "\(skippedPay.joined(separator: ", ")): \(PrivatePayOverlayReadiness.exportSkippedMessage)"
             exportMessage = [exportMessage, line].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n")
         }
-        // One haptic for the export: at least one sheet stamped and no stamp failed.
-        Feedback.saved(stampError == nil && !stamped.isEmpty)
+        // One haptic for the export: saved when sheets were stamped and none failed, refused when a stamp failed, and
+        // nothing when every sheet was skipped (nothing was written).
+        if stampError != nil {
+            Feedback.saved(false)
+        } else if !stamped.isEmpty {
+            Feedback.saved(true)
+        }
     }
 
     /// RULEBOOK 1.43.0 (review r318, web `downloadExportedPdf`): Exported → Download PDF rebuilds the PDF from the

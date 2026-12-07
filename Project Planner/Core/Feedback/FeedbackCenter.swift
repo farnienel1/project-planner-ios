@@ -210,6 +210,12 @@ extension FeedbackDecision {
         succeeded ? .savedHaptic : .event(.actionRefused)
     }
 
+    /// A save kept on this phone for sync (Pending sync, queued offline) plays the guide's `savedOffline`, as bookings
+    /// and leave do; a refusal still wins.
+    static func save(succeeded: Bool, pendingSync: Bool) -> SaveFeedback {
+        succeeded && pendingSync ? .event(.savedOffline) : save(succeeded: succeeded)
+    }
+
     /// A save that reports a refusal or error message (nil when it saved).
     static func save(refusal: String?) -> SaveFeedback {
         save(succeeded: refusal == nil)
@@ -284,6 +290,11 @@ enum Feedback {
     /// `true` when the save went through, `false` when it failed or was refused.
     static func saved(_ succeeded: Bool) {
         saved(FeedbackDecision.save(succeeded: succeeded))
+    }
+
+    /// `pendingSync`: the save is kept on this phone and sent later → `savedOffline`.
+    static func saved(_ succeeded: Bool, pendingSync: Bool) {
+        saved(FeedbackDecision.save(succeeded: succeeded, pendingSync: pendingSync))
     }
 
     /// A save that reports a refusal or error message: nil when it saved.

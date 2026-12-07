@@ -271,8 +271,9 @@ struct OperativeQualificationsEditorView: View {
                 Button(isSaving ? "Saving…" : "Save") {
                     Task {
                         let saved = await saveChanges(dismissAfterSave: false, mergeAdditions: nil)
-                        // Queued on this phone (server slow) counts as saved; the screen says so.
-                        Feedback.saved(saved || errorMessage == Self.waitingForServerMessage)
+                        // Queued on this phone (server slow): the guide's `savedOffline`; the screen says so.
+                        let queued = !saved && errorMessage == Self.waitingForServerMessage
+                        Feedback.saved(saved || queued, pendingSync: queued)
                     }
                 }
                 .accessibilityIdentifier("operativeQualificationsEditor.saving")
@@ -292,8 +293,9 @@ struct OperativeQualificationsEditorView: View {
                 Button(isSaving ? "Saving…" : "Save") {
                     Task {
                         let saved = await saveChanges(dismissAfterSave: true, mergeAdditions: nil)
-                        // Queued on this phone (server slow) counts as saved; the screen says so.
-                        Feedback.saved(saved || errorMessage == Self.waitingForServerMessage)
+                        // Queued on this phone (server slow): the guide's `savedOffline`; the screen says so.
+                        let queued = !saved && errorMessage == Self.waitingForServerMessage
+                        Feedback.saved(saved || queued, pendingSync: queued)
                     }
                 }
                 .accessibilityIdentifier("operativeQualificationsEditor.saving2")

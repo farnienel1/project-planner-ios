@@ -248,6 +248,8 @@ final class MyWorksPicksModel: ObservableObject {
     /// sheet shows the error and stays open. Otherwise the write is handed to Firestore — which applies it on this
     /// phone at once — the shown list follows straight away, and the server's answer is awaited in the background for
     /// at most `timeoutSeconds`: confirmed, Pending sync, or refused (shown on the list).
+    /// Returns the save's settling outcome (the sheet never waits on it; its haptic does).
+    @discardableResult
     func save(
         backend: FirebaseBackend,
         organizationId: String?,
@@ -255,13 +257,13 @@ final class MyWorksPicksModel: ObservableObject {
         kind: JobKind,
         ids: [String],
         timeoutSeconds: Double = FirestoreWriteAck.defaultTimeoutSeconds
-    ) throws {
+    ) throws -> Task<MyWorksPicksSaveOutcome, Never> {
         guard let org = organizationId, let user = uid,
               let write = FirebaseBackend.myWorksPicksWrite(organizationId: org, uid: user, kind: kind, ids: ids) else {
             throw NSError(domain: "MyWorks", code: 400, userInfo: [NSLocalizedDescriptionKey: "Could not save your list. Try again."])
         }
         let written = MyWorksPicks.after(picks, kind: kind, ids: write.fields[kind.rawValue] as? [String] ?? ids)
-        start(timeoutSeconds: timeoutSeconds, optimistic: written) {
+        return start(timeoutSeconds: timeoutSeconds, optimistic: written) {
             try await backend.writeMyWorksPicks(path: write.path, fields: write.fields)
         }
     }

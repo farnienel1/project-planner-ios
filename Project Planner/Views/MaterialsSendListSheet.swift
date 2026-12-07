@@ -735,7 +735,7 @@ struct MaterialsSendListSheet: View {
                     isSending = false
                     // Sent, or queued with its own request id: a later press of this email is a new request.
                     MaterialRequestRetryIds.confirmed(signature: contentSignature)
-                    Feedback.saved(true)
+                    Feedback.saved(true, pendingSync: result == .queuedForSync)
                     if result == .queuedForSync {
                         sendConfirmation = SendConfirmationState(
                             requestType: type,

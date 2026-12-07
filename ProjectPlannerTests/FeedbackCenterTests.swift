@@ -363,6 +363,18 @@ final class FeedbackCenterTests: XCTestCase {
         XCTAssertEqual(spy.haptics.count, 3)
     }
 
+    /// Kept on this phone for sync (Pending sync, queued offline): the guide's `savedOffline`, as bookings and leave.
+    func testAQueuedSavePlaysSavedOffline() {
+        XCTAssertEqual(FeedbackDecision.save(succeeded: true, pendingSync: true), .event(.savedOffline))
+        XCTAssertEqual(FeedbackDecision.save(succeeded: true, pendingSync: false), .savedHaptic)
+        XCTAssertEqual(FeedbackDecision.save(succeeded: false, pendingSync: true), .event(.actionRefused), "a refusal wins")
+        let spy = Spy()
+        Feedback.player = spy
+        Feedback.saved(true, pendingSync: true)
+        XCTAssertEqual(spy.events, [.savedOffline])
+        XCTAssertEqual(spy.haptics, [])
+    }
+
     func testASavePlaysTheSuccessHapticWithNoSound() {
         let sounds = SoundSpy()
         let haptics = HapticSpy()
@@ -396,18 +408,39 @@ final class FeedbackCenterTests: XCTestCase {
 
     // MARK: Stores: writes unchanged, and they never play anything themselves
 
-    /// A listener, a sync replay or another person's change never plays: no store, listener, sync or backend file
-    /// calls the feedback service — only the screens do, after the person's own action (owner decision 2).
+    /// Every way into the feedback service: named events, prepare, and the save haptic (owner decision 7 Dec).
+    private static let feedbackCalls = ["Feedback.play(", "Feedback.prepare(", "Feedback.saved(", ".playHaptic("]
+
+    private static func playsFeedback(_ text: String) -> Bool {
+        feedbackCalls.contains { text.contains($0) }
+    }
+
+    /// A listener, a sync replay or another person's change never plays: no store, model, listener, sync or backend
+    /// file calls the feedback service — only the screens do, after the person's own action (owner decision 2). That
+    /// includes the stores that live under Views/ (`DLStore` in DLModels.swift, any *Store / *Model file) and the H&S
+    /// view model, whose methods return their outcome to the screen instead.
     func testNoStoreListenerOrSyncCodePlaysFeedback() throws {
-        let enumerator = try XCTUnwrap(FileManager.default.enumerator(at: appRoot.appendingPathComponent("Core"), includingPropertiesForKeys: nil))
         var offenders: [String] = []
-        for case let url as URL in enumerator where url.pathExtension == "swift" && !url.path.contains("/Core/Feedback/") {
-            let text = try String(contentsOf: url, encoding: .utf8)
-            if text.contains("Feedback.play(") || text.contains("Feedback.prepare(") { offenders.append(url.lastPathComponent) }
+        for folder in ["Core", "Models", "Views"] {
+            let enumerator = try XCTUnwrap(FileManager.default.enumerator(at: appRoot.appendingPathComponent(folder), includingPropertiesForKeys: nil))
+            for case let url as URL in enumerator where url.pathExtension == "swift" && !url.path.contains("/Core/Feedback/") {
+                let name = url.deletingPathExtension().lastPathComponent
+                let isStoreOrModel = folder != "Views" || name.hasSuffix("Store") || name.hasSuffix("Model") || name.hasSuffix("Models")
+                guard isStoreOrModel else { continue }
+                if Self.playsFeedback(try String(contentsOf: url, encoding: .utf8)) { offenders.append(url.lastPathComponent) }
+            }
         }
-        for file in ["FirebaseBackend.swift", "Project_PlannerApp.swift"] {
-            if try source(file).contains("Feedback.play(") { offenders.append(file) }
+        for file in ["FirebaseBackend.swift", "Project_PlannerApp.swift", "SimpleAuthManager.swift"] {
+            if Self.playsFeedback(try source(file)) { offenders.append(file) }
         }
+        // The H&S view model shares its file with the screen: only the class body is checked.
+        let healthSafety = try source("Views/ProjectHealthSafetyView.swift")
+        let start = try XCTUnwrap(healthSafety.range(of: "private final class ProjectHealthSafetyViewModel"))
+        let end = try XCTUnwrap(healthSafety.range(of: "\n}\n", range: start.upperBound..<healthSafety.endIndex))
+        if Self.playsFeedback(String(healthSafety[start.lowerBound..<end.upperBound])) {
+            offenders.append("ProjectHealthSafetyViewModel")
+        }
+        XCTAssertTrue(try source("Views/DLModels.swift").contains("final class DLStore"), "DLStore is still checked")
         XCTAssertEqual(offenders, [])
     }
 

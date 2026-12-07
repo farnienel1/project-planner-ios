@@ -15,9 +15,16 @@ extension FirebaseBackend {
     /// Hides the card at once on this device and queues the write (offline it is sent when back online; never waited
     /// on). `onFailure` runs on the main actor when the server refuses it, so the card can come back.
     @MainActor
-    func dismissOnboardingChecklist(organizationId: String, onFailure: @escaping @MainActor (Error) -> Void = { _ in }) {
+    /// Returns false when nothing was written (no signed-in user, no organisation, or no rulebook fields). `onSuccess`
+    /// runs once the server has the write; `onFailure` when it refused it.
+    @discardableResult
+    func dismissOnboardingChecklist(
+        organizationId: String,
+        onSuccess: @escaping @MainActor () -> Void = {},
+        onFailure: @escaping @MainActor (Error) -> Void = { _ in }
+    ) -> Bool {
         guard let uid = auth.currentUser?.uid, !organizationId.isEmpty,
-              var fields = CanonicalBusinessEngine.onboardingDismissWriteFields(userId: uid) else { return }
+              var fields = CanonicalBusinessEngine.onboardingDismissWriteFields(userId: uid) else { return false }
         fields["onboardingDismissedAt"] = FieldValue.serverTimestamp()
         let previous = currentOrganization
         if var org = currentOrganization, organizationIdsMatch(org.firestoreDocumentId, organizationId) {
@@ -30,7 +37,10 @@ extension FirebaseBackend {
             }
         }
         db.collection("organizations").document(organizationId).updateData(WriteMetadata.stamped(fields, userId: uid)) { [weak self] error in
-            guard let error else { return }
+            guard let error else {
+                Task { @MainActor in onSuccess() }
+                return
+            }
             Task { @MainActor in
                 if let self, let previous, organizationIdsMatch(self.currentOrganization?.firestoreDocumentId, organizationId) {
                     var org = self.currentOrganization ?? previous
@@ -40,5 +50,6 @@ extension FirebaseBackend {
                 onFailure(error)
             }
         }
+        return true
     }
 }

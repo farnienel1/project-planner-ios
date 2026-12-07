@@ -1559,8 +1559,8 @@ struct SiteAuditCreateFlowView: View {
             submitStatusMessage = ""
             submitSuccessPDFURL = pdfURL
             showingSubmitSuccess = true
-            // Local result: the audit is kept in the upload queue; the success sheet follows its upload.
-            Feedback.saved(true)
+            // Kept in the upload queue on this phone, not yet on the server: the guide's `savedOffline`.
+            Feedback.saved(true, pendingSync: true)
             errorMessage = pdfURL == nil
                 ? "The audit is kept and will upload, but the PDF could not be made. Open the audit again to share its PDF."
                 : nil
