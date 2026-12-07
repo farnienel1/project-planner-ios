@@ -126,6 +126,16 @@ enum SiteAuditWorksBrowserKind: String, Identifiable {
     }
 }
 
+/// Whether "+ Add" is offered on a job's site audits from the Site audit hub's Projects / Small works browser (owner
+/// decision 23 Nov, as web `siteAuditJobAllowed`): Site audit allowed for the person (`canViewSiteAudit`) and the job
+/// one they see (`SiteAuditProjectAccess.visibleProjects` / `visibleSmallWorks` → RULEBOOK §21 `visibleJobs`). A job
+/// listed only because the person wrote an audit there can be browsed, not added to.
+enum SiteAuditCreateAccess {
+    static func allowsCreate(jobId: UUID, canViewSiteAudit: Bool, visibleJobIds: Set<UUID>) -> Bool {
+        canViewSiteAudit && visibleJobIds.contains(jobId)
+    }
+}
+
 private struct SiteAuditProjectAccess {
     /// `ProjectStore.smallWorks` is a subset of `projects` — never concatenate the two.
     static func uniqueById(_ projects: [Project]) -> [Project] {
@@ -458,31 +468,35 @@ struct SiteAuditProjectsBrowserView: View {
     @State private var authoredAuditProjectIds: Set<UUID> = []
     @State private var extraVisibleProjectIds: Set<UUID> = []
 
+    /// The jobs this person sees (`SiteAuditProjectAccess` → `WorkAccess.visibleWorks` → RULEBOOK §21 `visibleJobs`),
+    /// before the jobs added only because they wrote an audit there.
+    private var visibleWorksForKind: [Project] {
+        switch kind {
+        case .projects:
+            return SiteAuditProjectAccess.visibleProjects(
+                userStore: userStore,
+                projectStore: projectStore,
+                bookingStore: bookingStore,
+                operativeStore: operativeStore,
+                managerBookings: managerScheduleStore.managerSiteBookings,
+                taskStore: taskStore,
+                extraProjectIds: extraVisibleProjectIds
+            )
+        case .smallWorks:
+            return SiteAuditProjectAccess.visibleSmallWorks(
+                userStore: userStore,
+                projectStore: projectStore,
+                bookingStore: bookingStore,
+                operativeStore: operativeStore,
+                managerBookings: managerScheduleStore.managerSiteBookings,
+                taskStore: taskStore,
+                extraProjectIds: extraVisibleProjectIds
+            )
+        }
+    }
+
     private var mergedWorksForSiteAudit: [Project] {
-        let visible: [Project] = {
-            switch kind {
-            case .projects:
-                return SiteAuditProjectAccess.visibleProjects(
-                    userStore: userStore,
-                    projectStore: projectStore,
-                    bookingStore: bookingStore,
-                    operativeStore: operativeStore,
-                    managerBookings: managerScheduleStore.managerSiteBookings,
-                    taskStore: taskStore,
-                    extraProjectIds: extraVisibleProjectIds
-                )
-            case .smallWorks:
-                return SiteAuditProjectAccess.visibleSmallWorks(
-                    userStore: userStore,
-                    projectStore: projectStore,
-                    bookingStore: bookingStore,
-                    operativeStore: operativeStore,
-                    managerBookings: managerScheduleStore.managerSiteBookings,
-                    taskStore: taskStore,
-                    extraProjectIds: extraVisibleProjectIds
-                )
-            }
-        }()
+        let visible = visibleWorksForKind
         let fromAuthored = SiteAuditProjectAccess.uniqueById(projectStore.projects)
             .filter { kind.includes($0) && authoredAuditProjectIds.contains($0.id) }
         var byId: [UUID: Project] = [:]
@@ -547,7 +561,14 @@ struct SiteAuditProjectsBrowserView: View {
                 .foregroundStyle(.white)
                 .accessibilityIdentifier("siteAuditProjectsBrowser.done") } }
             .sheet(item: $selectedProject) { project in
-                SiteAuditProjectAuditsView(project: project)
+                SiteAuditProjectAuditsView(
+                    project: project,
+                    allowCreate: SiteAuditCreateAccess.allowsCreate(
+                        jobId: project.id,
+                        canViewSiteAudit: userStore.canViewSiteAudit(),
+                        visibleJobIds: Set(visibleWorksForKind.map(\.id))
+                    )
+                )
                     .environmentObject(projectStore)
                     .environmentObject(bookingStore)
                     .environmentObject(operativeStore)
@@ -691,6 +712,9 @@ struct SiteAuditProjectsBrowserView: View {
 
 struct SiteAuditProjectAuditsView: View {
     let project: Project
+    /// "+ Add" on this job (`SiteAuditCreateAccess.allowsCreate`): never on a job listed only because the person wrote
+    /// an audit there.
+    var allowCreate = false
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject var firebaseBackend: FirebaseBackend
     @EnvironmentObject var userStore: UserStore
@@ -718,8 +742,8 @@ struct SiteAuditProjectAuditsView: View {
                 isLoading: isLoading,
                 onSelect: { selectedAudit = $0 },
                 onCreate: { showingCreate = true },
-                // Same test as the hub's New site audit: this screen is only reached with Site audit allowed.
-                showsCreateButton: userStore.canViewSiteAudit()
+                // Site audit allowed AND a job the person sees (`visibleJobs`), as web `siteAuditJobAllowed`.
+                showsCreateButton: allowCreate
             )
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
