@@ -51,6 +51,9 @@ final class VariationNumberChangeTests: XCTestCase {
         let manifest = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
         let version = try XCTUnwrap(manifest["rulebookVersion"] as? String)
         XCTAssertEqual(CanonicalBusinessEngine.rulebookVersionLabel(), "Rules \(version)")
+        // This code needs rulebook 1.109.0 or later (the sent-number question, and the plan keeping a reused number).
+        let parts = version.split(separator: ".").map { Int($0) ?? 0 }
+        XCTAssertFalse(parts.lexicographicallyPrecedes([1, 109, 0]), "rulebook \(version) is older than 1.109.0")
     }
 
     // MARK: Choice
@@ -66,6 +69,26 @@ final class VariationNumberChangeTests: XCTestCase {
         let question = script("variationNumberReuseSentConfirm", ["VO-003"])
         XCTAssertNotNil(question)
         XCTAssertEqual(choice("3"), .allowed(number: "VO-003", needsConfirm: question))
+    }
+
+    /// RULEBOOK 1.109.0: a live variation that was sent, reopened and changed VO-002 → VO-006 — VO-002 may be used again
+    /// after the question that names its number now.
+    func testNumberOfARenumberedSentVariationNeedsTheSentQuestionNamingItsNumberNow() {
+        var sent = LogicFixtures.variation(id: "S", voNumber: "VO-006", sequence: 2)
+        sent.statusHistory = [
+            VariationStatusHistoryEntry(status: "submitted", byUid: "u1", byName: "Ada", at: Date(timeIntervalSince1970: 2_000)),
+            VariationStatusHistoryEntry(status: "open", byUid: "u1", byName: "Ada", at: Date(timeIntervalSince1970: 3_000)),
+        ]
+        sent.submittedAt = Date(timeIntervalSince1970: 2_000)
+        sent.numberHistory = [VariationNumberHistoryEntry(from: "VO-002", to: "VO-006", at: Date(timeIntervalSince1970: 4_000), byUid: "u1")]
+        let rows = [LogicFixtures.variation(id: "A", voNumber: "VO-001", sequence: 1), sent]
+        let question = script("variationNumberReuseSentConfirm", ["VO-002", "VO-006"])
+        XCTAssertEqual(question?.contains("that is now VO-006"), true)
+        let choice = CanonicalBusinessEngine.variationNumberChangeChoice(
+            typed: "2", variationId: "A", variations: rows.map(\.rulebookInput),
+            prefix: "VO-", padding: 3, orderLocked: false, role: admin, managesJob: false
+        )
+        XCTAssertEqual(choice, .allowed(number: "VO-002", needsConfirm: question))
     }
 
     func testNumberALiveSubmittedVariationHoldsIsTaken() {
