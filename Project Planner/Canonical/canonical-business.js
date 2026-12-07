@@ -2369,6 +2369,7 @@ var ProjectPlannerCanonical = (() => {
     toggleTaskPerson: () => toggleTaskPerson,
     tokenizeMaterialSearch: () => tokenizeMaterialSearch,
     tokenizeQualificationSearch: () => tokenizeQualificationSearch,
+    toolboxTalkAddedRecipients: () => toolboxTalkAddedRecipients,
     toolboxTalkRecipients: () => toolboxTalkRecipients,
     tradeTypeInventoryWriteFields: () => tradeTypeInventoryWriteFields,
     unbookedLabourRows: () => unbookedLabourRows,
@@ -14939,6 +14940,22 @@ var ProjectPlannerCanonical = (() => {
   function toolboxTalkRecipients(ids, issuer, roster) {
     return excludeActor(ids, issuer, roster);
   }
+  function toolboxTalkAddedRecipients(currentIds, addedIds, issuer, roster) {
+    const members = rosterOf(roster);
+    const already = /* @__PURE__ */ new Set();
+    for (const raw of currentIds || []) {
+      const given = idText(raw);
+      if (!given) continue;
+      already.add(idKey(given));
+      const account = members.length > 0 ? notificationRecipientAccountId(given, members) : null;
+      if (account) already.add(idKey(account));
+    }
+    return toolboxTalkRecipients(
+      (addedIds || []).filter((raw) => !already.has(idKey(idText(raw)))),
+      issuer,
+      roster
+    ).filter((id2) => !already.has(idKey(id2)));
+  }
   function ideaRecipients(ids, actor, roster) {
     return excludeActor(ids, actor, roster);
   }
@@ -15109,10 +15126,10 @@ var ProjectPlannerCanonical = (() => {
     ),
     row(
       "toolbox_talk_issued",
-      "Toolbox talk issued",
-      "toolboxTalkRecipients",
+      "Toolbox talk issued, or people added to an issued talk (1.111.0)",
+      "toolboxTalkRecipients; toolboxTalkAddedRecipients for people added later",
       ["web", "ios"],
-      "1.79.0: relatedId the job id with the job's catalogue; opens that job's Health & safety."
+      "1.79.0: relatedId the job id with the job's catalogue; opens that job's Health & safety. 1.111.0: Send to further operatives notifies only the newly added people, once."
     ),
     row("hs_toolbox_reminder", "Reminder to the people who have not signed a toolbox talk", "toolboxTalkRecipients", ["web", "ios"], "1.79.0: as toolbox_talk_issued."),
     row(
@@ -18570,8 +18587,8 @@ var ProjectPlannerCanonical = (() => {
   // lib/canonical/rulebookStamp.ts
   function rulebookStamp() {
     return {
-      version: true ? "1.112.0" : "",
-      sha256: true ? "a50e32826d63ceec33f859784fce3291e54000bad3f9bdcb6e00025be8784431" : ""
+      version: true ? "1.112.1" : "",
+      sha256: true ? "c628384151ac68c916a439ceb0f12606a8e70af69a0c0cdf9face8e10042bee3" : ""
     };
   }
   function rulebookVersionLabel(version) {
