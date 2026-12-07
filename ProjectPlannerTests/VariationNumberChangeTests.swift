@@ -44,8 +44,13 @@ final class VariationNumberChangeTests: XCTestCase {
         CanonicalBusinessEngine.callJSON(function, arguments: arguments) as? String
     }
 
-    func testRulebookIs1108() {
-        XCTAssertEqual(CanonicalBusinessEngine.rulebookVersionLabel(), "Rules 1.108.0")
+    /// The packed script is the mirrored one (its version is the manifest's), not pinned to one release.
+    func testRulebookIsTheMirroredVersion() throws {
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Project Planner/Canonical/canonical-manifest.json")
+        let manifest = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        let version = try XCTUnwrap(manifest["rulebookVersion"] as? String)
+        XCTAssertEqual(CanonicalBusinessEngine.rulebookVersionLabel(), "Rules \(version)")
     }
 
     // MARK: Choice
@@ -54,9 +59,17 @@ final class VariationNumberChangeTests: XCTestCase {
         XCTAssertEqual(choice("2"), .refused(script("variationNumberTakenMessage", ["VO-002"]) ?? "?"))
     }
 
-    func testNumberOfARemovedVariationThatWasSentIsRetired() {
+    /// RULEBOOK 1.109.0 (owner decision 7 Dec, C646): a number on a removed variation that was sent to the client may
+    /// be used again after the sent question (1.107.0 refused it as retired).
+    func testNumberOfARemovedVariationThatWasSentNeedsTheSentQuestion() {
         // C is Open and removed now; only its status history says it was submitted, so the wrapper must pass it.
-        XCTAssertEqual(choice("3"), .refused(script("variationNumberRetiredMessage", ["VO-003"]) ?? "?"))
+        let question = script("variationNumberReuseSentConfirm", ["VO-003"])
+        XCTAssertNotNil(question)
+        XCTAssertEqual(choice("3"), .allowed(number: "VO-003", needsConfirm: question))
+    }
+
+    func testNumberALiveSubmittedVariationHoldsIsTaken() {
+        XCTAssertEqual(choice("5"), .refused(script("variationNumberTakenMessage", ["VO-005"]) ?? "?"))
     }
 
     func testNumberOfARemovedNeverSentVariationNeedsTheQuestion() {
@@ -191,6 +204,36 @@ final class VariationNumberChangeTests: XCTestCase {
         ))
         XCTAssertEqual(plan.rows.map(\.id), ["B", "C", "A"])
         XCTAssertEqual(plan.rows.first(where: { $0.id == "A" })?.to, "VO-001")
+    }
+
+    // MARK: Plan after a sent number is reused (RULEBOOK 1.109.0, owner case C646)
+
+    /// W removed Submitted VO-002; X open, changed VO-003 → VO-002; Y open VO-004.
+    private var c646: [Variation] {
+        let removedSent = LogicFixtures.variation(id: "W", voNumber: "VO-002", sequence: 1, status: .submitted, isDeleted: true)
+        var reused = LogicFixtures.variation(id: "X", voNumber: "VO-002", sequence: 2)
+        reused.numberHistory = [VariationNumberHistoryEntry(from: "VO-003", to: "VO-002", at: Date(timeIntervalSince1970: 5), byUid: "u1")]
+        return [removedSent, reused, LogicFixtures.variation(id: "Y", voNumber: "VO-004", sequence: 3)]
+    }
+
+    func testPlanAfterReusingASentNumberHasNoChange() throws {
+        let plan = try XCTUnwrap(CanonicalBusinessEngine.variationRenumberPlanChanges(
+            rows: c646.map(\.rulebookInput), order: [], prefix: "VO-", padding: 3, orderLocked: false
+        ))
+        XCTAssertFalse(plan.rows.contains(where: \.changed))
+        XCTAssertTrue(plan.changes.allSatisfy { $0.from == $0.to }, "no number change is saved by the next drag")
+        XCTAssertEqual(plan.rows.first(where: { $0.id == "X" })?.to, "VO-002")
+    }
+
+    func testOlderDuplicateOfAReusedNumberIsStillMoved() throws {
+        let rows = c646 + [LogicFixtures.variation(id: "Z", voNumber: "VO-002", sequence: 4)]
+        let plan = try XCTUnwrap(CanonicalBusinessEngine.variationRenumberPlanChanges(
+            rows: rows.map(\.rulebookInput), order: [], prefix: "VO-", padding: 3, orderLocked: false
+        ))
+        XCTAssertEqual(plan.rows.first(where: { $0.id == "X" })?.to, "VO-002", "X keeps the number its own change gave it")
+        let duplicate = try XCTUnwrap(plan.rows.first(where: { $0.id == "Z" }))
+        XCTAssertTrue(duplicate.changed)
+        XCTAssertNotEqual(duplicate.to, "VO-002")
     }
 
     // MARK: Screen

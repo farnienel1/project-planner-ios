@@ -97,8 +97,9 @@ nonisolated struct RulebookVariationPlanRow: Hashable, Sendable {
     let sequence: Int
 }
 
-/// RULEBOOK 1.107.0 `variationNumberChangeChoice(...)`: the number to write (with the question to ask first, when
-/// it reuses a removed or renumbered-away number never sent to the client), or the refusal to show.
+/// RULEBOOK 1.107.0 / 1.109.0 `variationNumberChangeChoice(...)`: the number to write, with the question to ask first
+/// when it reuses a number no live variation holds now but a removed or renumbered variation once had (sent to the
+/// client or not: the rulebook words the question), or the refusal to show.
 nonisolated enum RulebookVariationNumberChoice: Hashable, Sendable {
     case allowed(number: String, needsConfirm: String?)
     case refused(String)
