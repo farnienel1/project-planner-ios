@@ -104,6 +104,13 @@ nonisolated enum WarningsDiskCacheStore {
         return cache
     }
 
+    #if DEBUG
+    /// Tests: waits for the saves already queued to be written.
+    static func flushPendingWritesForTesting() {
+        writeQueue.sync {}
+    }
+    #endif
+
     static func save(_ cache: WarningsDiskCache) {
         guard !cache.organizationId.isEmpty else { return }
         // Record the org before the file write. A switch must not be overwritten
@@ -174,6 +181,9 @@ class WarningsService: ObservableObject {
     /// When the list on screen is the last complete scan saved on this device (shown while a slow first scan waits,
     /// owner report 24 Nov), the time that scan ran. Nil once a live scan publishes. Not @Published (see above).
     private(set) var savedResultsShownAt: Date?
+    /// The organisation, account, settings state and day the saved file was last checked for; the check is not
+    /// repeated until one of them changes.
+    private var savedResultsCheckKey: String?
     private var livePublishScheduled = false
     /// True until the deferred objectWillChange for this live list has been sent.
     var isLivePublishQueued: Bool { livePublishScheduled }
@@ -222,6 +232,7 @@ class WarningsService: ObservableObject {
         totals = WarningTotals()
         hasCompletedLiveDetection = false
         savedResultsShownAt = nil
+        savedResultsCheckKey = nil
         scheduleLivePublish()
     }
 
@@ -234,12 +245,15 @@ class WarningsService: ObservableObject {
     /// - the open organisation (`currentOrganizationId`) is the one this service holds and the scan was saved for
     ///   (review of #344: never another company's list at launch);
     /// - the scan was saved for the same signed-in account and was complete;
-    /// - it still has at least one active row. A saved all-clear is never shown: "0 active" or "All clear" waits for
-    ///   a scan of loaded inputs (owner rule; review of #344), so the loading state stays instead.
-    /// Its rows are rebuilt for today's scan window (`warningScanWindow` → `warningsInsideCoverageWindow`) only once
-    /// the organisation's own settings have loaded (`settingsLoaded`); before that the saved rows are shown as saved.
-    /// The approvals and dismissals held now are applied again (`uniqueActive`). The live scan replaces it when it
-    /// publishes. Returns whether saved results are shown.
+    /// - after trimming it still has at least one active row. A saved all-clear is never shown: "0 active" or
+    ///   "All clear" waits for a scan of loaded inputs (owner rule; review of #344), so the loading state stays.
+    /// Rows are trimmed before they are shown: to today's scan window (`warningScanWindow` →
+    /// `warningsInsideCoverageWindow`) once the organisation's own settings have loaded (`settingsLoaded`), and
+    /// before that to rows not dated before today. When the settings load later, the list is trimmed again (and
+    /// taken off screen if nothing active is left). The same check is not repeated while the organisation, account
+    /// and settings state are unchanged (a rejected saved file is not re-read each pass). The approvals and
+    /// dismissals held now are applied again (`uniqueActive`). The live scan replaces it when it publishes.
+    /// Returns whether saved results are shown.
     @discardableResult
     func showSavedWarningsWhileWaiting(
         signedInUserId: String?,
@@ -250,10 +264,18 @@ class WarningsService: ObservableObject {
         now: Date = Date()
     ) -> Bool {
         guard self === WarningsService.shared, !hasCompletedLiveDetection else { return false }
-        if savedResultsShownAt != nil { return true }
         guard let organizationId = cacheOrganizationId, !organizationId.isEmpty else { return false }
+        let checkKey = [
+            organizationId.lowercased(),
+            currentOrganizationId?.lowercased() ?? "",
+            signedInUserId ?? "",
+            settingsLoaded ? "settings" : "no-settings",
+            CanonicalBusinessEngine.dayKey(for: now),
+        ].joined(separator: "|")
+        if checkKey == savedResultsCheckKey { return savedResultsShownAt != nil }
+        savedResultsCheckKey = checkKey
         let cache = WarningsDiskCacheStore.load(organizationId: organizationId)
-        guard let rows = Self.savedRowsToShow(
+        let rows = Self.savedRowsToShow(
             cache: cache,
             heldOrganizationId: organizationId,
             currentOrganizationId: currentOrganizationId,
@@ -262,9 +284,16 @@ class WarningsService: ObservableObject {
             detection: detection,
             invoicing: invoicing,
             now: now
-        ) else { return false }
-        let active = uniqueActive(rows)
-        guard !active.isEmpty else { return false }
+        )
+        let active = rows.map(uniqueActive) ?? []
+        guard let rows, !active.isEmpty else {
+            if savedResultsShownAt != nil {
+                // Nothing active left after trimming: back to the loading state, never a saved all-clear.
+                savedResultsShownAt = nil
+                applyLiveWarnings(generated: [], active: [], completed: false)
+            }
+            return false
+        }
         savedResultsShownAt = cache.savedAt
         // Not persisted: the saved file keeps the last real scan; the live scan overwrites it.
         applyLiveWarnings(generated: rows, active: active, completed: false)
@@ -295,11 +324,11 @@ class WarningsService: ObservableObject {
               cache.userId == userId,
               cache.hasCompletedLiveDetection,
               cache.savedAt > .distantPast else { return nil }
-        guard settingsLoaded else { return cache.allGeneratedWarnings }
+        // Before this organisation's settings load, the "not before today" fallback (no window); after, today's window.
         return savedRowsForCurrentWindow(
             cache.allGeneratedWarnings,
-            detection: detection,
-            invoicing: invoicing,
+            detection: settingsLoaded ? detection : nil,
+            invoicing: settingsLoaded ? invoicing : nil,
             now: now
         )
     }
@@ -875,6 +904,9 @@ class WarningsService: ObservableObject {
         activeWarnings = active
         totals = Self.totals(for: active)
         scheduleLivePublish()
+        // Review of #344: before a live scan has completed, the list on screen is a saved list or nothing. Writing it
+        // would replace the last good scan with an incomplete one, and the next launch would have nothing to show.
+        guard completed else { return }
         persistLiveCacheToDisk(
             organizationId: organizationId,
             generated: generated,

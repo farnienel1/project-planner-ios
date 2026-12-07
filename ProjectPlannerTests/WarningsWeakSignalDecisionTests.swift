@@ -79,40 +79,60 @@ final class WarningsWeakSignalDecisionTests: XCTestCase {
 
     func testAReadOutAWhileIsWaitingAndAnAnswerClearsIt() {
         var read = WarningOrganizationReadState()
-        read.start(organizationId: "org-A", at: start)
+        let token = read.start(organizationId: "org-A", at: start)
         XCTAssertFalse(read.isWaitingForServer(currentOrganizationId: "org-A", now: start.addingTimeInterval(1)))
         XCTAssertTrue(read.isWaitingForServer(
             currentOrganizationId: "org-A",
             now: start.addingTimeInterval(WarningOrganizationReadState.pendingPatienceSeconds)
         ))
-        read.finish(organizationId: "org-A", currentOrganizationId: "org-A", error: nil)
+        read.finish(token: token, currentOrganizationId: "org-A", error: nil)
         XCTAssertFalse(read.isWaitingForServer(currentOrganizationId: "org-A", now: start.addingTimeInterval(60)))
     }
 
     func testATimeoutStaysUntilTheNextReadStarts() {
         var read = WarningOrganizationReadState()
-        read.start(organizationId: "org-A", at: start)
-        read.finish(organizationId: "org-A", currentOrganizationId: "org-A", error: FirestoreWriteAck.ReadTimedOut())
+        var token = read.start(organizationId: "org-A", at: start)
+        read.finish(token: token, currentOrganizationId: "org-A", error: FirestoreWriteAck.ReadTimedOut())
         XCTAssertTrue(read.isWaitingForServer(currentOrganizationId: "org-A", now: start))
         // The next read clears it at its start.
-        read.start(organizationId: "org-A", at: start.addingTimeInterval(5))
+        token = read.start(organizationId: "org-A", at: start.addingTimeInterval(5))
         XCTAssertFalse(read.isWaitingForServer(currentOrganizationId: "org-A", now: start.addingTimeInterval(5.5)))
         // A refusal or a cancelled scan is not a connection problem.
-        read.finish(organizationId: "org-A", currentOrganizationId: "org-A", error: CancellationError())
+        read.finish(token: token, currentOrganizationId: "org-A", error: CancellationError())
         XCTAssertFalse(read.isWaitingForServer(currentOrganizationId: "org-A", now: start.addingTimeInterval(60)))
     }
 
     func testAnotherOrganisationsResultIsIgnored() {
         var read = WarningOrganizationReadState()
-        read.start(organizationId: "org-A", at: start)
+        let token = read.start(organizationId: "org-A", at: start)
         // The person switched company before the read answered: the result is dropped.
-        read.finish(organizationId: "org-A", currentOrganizationId: "org-B", error: FirestoreWriteAck.ReadTimedOut())
+        read.finish(token: token, currentOrganizationId: "org-B", error: FirestoreWriteAck.ReadTimedOut())
         XCTAssertFalse(read.isWaitingForServer(currentOrganizationId: "org-B", now: start.addingTimeInterval(60)))
         // And org-A's state never speaks for org-B.
         var timedOut = WarningOrganizationReadState()
-        timedOut.start(organizationId: "org-A", at: start)
-        timedOut.finish(organizationId: "org-A", currentOrganizationId: "org-A", error: FirestoreWriteAck.ReadTimedOut())
+        let timedOutToken = timedOut.start(organizationId: "org-A", at: start)
+        timedOut.finish(token: timedOutToken, currentOrganizationId: "org-A", error: FirestoreWriteAck.ReadTimedOut())
         XCTAssertFalse(timedOut.isWaitingForServer(currentOrganizationId: "org-B", now: start))
+    }
+
+    /// Re-check of #344: an older read that answers (or is cancelled) after a newer one started never touches the
+    /// newer read's state.
+    func testOverlappingReadsOnlyTheNewestCounts() {
+        var read = WarningOrganizationReadState()
+        let older = read.start(organizationId: "org-A", at: start)
+        let newer = read.start(organizationId: "org-A", at: start.addingTimeInterval(1))
+        // The older one times out after the newer started: ignored.
+        read.finish(token: older, currentOrganizationId: "org-A", error: FirestoreWriteAck.ReadTimedOut())
+        XCTAssertFalse(read.isWaitingForServer(currentOrganizationId: "org-A", now: start.addingTimeInterval(1.5)))
+        // The older one is cancelled: it does not clear the newer read being out.
+        read.finish(token: older, currentOrganizationId: "org-A", error: CancellationError())
+        XCTAssertTrue(read.isWaitingForServer(currentOrganizationId: "org-A", now: start.addingTimeInterval(4)))
+        // The newer one's own answer counts.
+        read.finish(token: newer, currentOrganizationId: "org-A", error: NSError(domain: "FIRFirestoreErrorDomain", code: 14))
+        XCTAssertTrue(read.isWaitingForServer(currentOrganizationId: "org-A", now: start.addingTimeInterval(4)))
+        read.finish(token: older, currentOrganizationId: "org-A", error: nil)
+        XCTAssertTrue(read.isWaitingForServer(currentOrganizationId: "org-A", now: start.addingTimeInterval(5)),
+                      "an older read answering late never clears the newer read's timeout")
     }
 
     // MARK: - Saved warnings at launch (review of #344)
@@ -161,18 +181,42 @@ final class WarningsWeakSignalDecisionTests: XCTestCase {
         ))
     }
 
-    /// Before this company's settings load the saved rows are shown as saved; after, trimmed to today's window.
-    func testSavedRowsAreTrimmedOnlyOnceSettingsHaveLoaded() {
-        let cache = savedCache(organizationId: "org-A", rows: [oldRow])
-        let untrimmed = WarningsService.savedRowsToShow(
+    private var todayRow: Warning {
+        Warning(resolutionKey: "today", type: .unbookedLabour, title: "TEST", message: "TEST", severity: .high,
+                occurrenceDate: CanonicalBusinessEngine.businessCalendar.startOfDay(for: Date()))
+    }
+
+    /// Re-check of #344: before this company's settings load, rows dated before today still go (Friday's rows are not
+    /// shown on Monday); today's stay.
+    func testSavedRowsBeforeSettingsLoadDropDaysBeforeToday() {
+        let cache = savedCache(organizationId: "org-A", rows: [oldRow, todayRow])
+        let rows = WarningsService.savedRowsToShow(
             cache: cache, heldOrganizationId: "org-A", currentOrganizationId: "ORG-A",
-            signedInUserId: "TEST-USER", settingsLoaded: false, detection: nil, invoicing: nil
+            signedInUserId: "TEST-USER", settingsLoaded: false, detection: .default, invoicing: .default
         )
-        XCTAssertEqual(untrimmed?.map(\.resolutionKey), ["old"])
-        let trimmed = WarningsService.savedRowsToShow(
-            cache: cache, heldOrganizationId: "org-A", currentOrganizationId: "org-A",
-            signedInUserId: "TEST-USER", settingsLoaded: true, detection: nil, invoicing: nil
+        XCTAssertEqual(rows?.map(\.resolutionKey), ["today"])
+        // Only past rows saved: nothing left, so no saved list (the loading state stays, never a saved all-clear).
+        let onlyOld = WarningsService.savedRowsToShow(
+            cache: savedCache(organizationId: "org-A", rows: [oldRow]), heldOrganizationId: "org-A",
+            currentOrganizationId: "org-A", signedInUserId: "TEST-USER", settingsLoaded: false,
+            detection: nil, invoicing: nil
         )
-        XCTAssertEqual(trimmed?.map(\.resolutionKey), [])
+        XCTAssertEqual(onlyOld?.map(\.resolutionKey), [])
+    }
+
+    /// Re-check of #344: approving or dismissing while a saved list is on screen (no live scan yet) never writes over
+    /// the last good scan saved on this device.
+    func testResolutionsBeforeALiveScanDoNotOverwriteTheSavedScan() throws {
+        let service = WarningsService.shared
+        let organizationId = "TEST-org-persist-\(UUID().uuidString)"
+        service.adoptOrganization(organizationId)
+        XCTAssertFalse(service.hasCompletedLiveDetection)
+        WarningsDiskCacheStore.save(savedCache(organizationId: organizationId, rows: [todayRow]))
+        WarningsDiskCacheStore.flushPendingWritesForTesting()
+        service.reapplyResolutions()
+        WarningsDiskCacheStore.flushPendingWritesForTesting()
+        let after = WarningsDiskCacheStore.load(organizationId: organizationId)
+        XCTAssertTrue(after.hasCompletedLiveDetection, "the last good scan is kept")
+        XCTAssertEqual(after.allGeneratedWarnings.map(\.resolutionKey), ["today"])
     }
 }

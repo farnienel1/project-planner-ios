@@ -5483,7 +5483,7 @@ class FirebaseBackend: ObservableObject {
     func refreshWarningDetectionFromServer() async -> Bool {
         guard let orgId = currentOrganization?.firestoreDocumentId else { return false }
         let snapshot: DocumentSnapshot
-        warningOrganizationRead.start(organizationId: orgId, at: Date())
+        let readToken = warningOrganizationRead.start(organizationId: orgId, at: Date())
         do {
             // 1.33.1: bounded (`WarningsFirstOpenPolicy`): an unanswered read held the first Warnings scan.
             snapshot = try await Self.boundedServerRead(
@@ -5491,7 +5491,7 @@ class FirebaseBackend: ObservableObject {
                 timeoutSeconds: WarningsFirstOpenPolicy.organizationReadSeconds
             )
             warningOrganizationRead.finish(
-                organizationId: orgId,
+                token: readToken,
                 currentOrganizationId: currentOrganization?.firestoreDocumentId,
                 error: nil
             )
@@ -5499,7 +5499,7 @@ class FirebaseBackend: ObservableObject {
             print("🔥🔥🔥 DEBUG: warningDetection server read failed: \(error.localizedDescription)")
             // Only no answer counts (`WarningOrganizationReadState.meansNoAnswer`); a cancelled scan says nothing.
             warningOrganizationRead.finish(
-                organizationId: orgId,
+                token: readToken,
                 currentOrganizationId: currentOrganization?.firestoreDocumentId,
                 error: Task.isCancelled ? CancellationError() : error
             )

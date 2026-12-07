@@ -172,26 +172,37 @@ nonisolated enum WarningsWeakSignal {
 /// as the Warnings screen's "Weak signal" note sees it (review of #344). Only a read that gave no answer counts: the
 /// bounded wait ran out, or Firestore said unavailable or deadline exceeded. A refusal, a cancelled scan or any other
 /// error is not a connection problem. A read that has been out for `pendingPatienceSeconds` also counts. An answer
-/// for an organisation that is no longer open is ignored. Load state only, not a rule.
+/// for an organisation that is no longer open is ignored, and so is an older read's answer once a newer read has
+/// started (`start` returns a token that `finish` must give back). Load state only, not a rule.
 nonisolated struct WarningOrganizationReadState: Equatable, Sendable {
     /// A read out this long, with no answer yet, counts as waiting for the server.
     static let pendingPatienceSeconds: TimeInterval = 2
 
+    /// Which read a `finish` belongs to.
+    struct Token: Equatable, Sendable {
+        fileprivate let value: UInt64
+    }
+
     private(set) var organizationId: String?
     private(set) var pendingSince: Date?
     private(set) var unanswered = false
+    private var latestToken: UInt64 = 0
 
-    /// A new read: the previous result no longer stands.
-    mutating func start(organizationId: String, at now: Date) {
+    /// A new read: the previous result no longer stands. Give the token back to `finish`.
+    @discardableResult
+    mutating func start(organizationId: String, at now: Date) -> Token {
+        latestToken &+= 1
         self.organizationId = organizationId
         pendingSince = now
         unanswered = false
+        return Token(value: latestToken)
     }
 
-    /// The read for `organizationId` finished (`error` nil when it answered). Ignored when another read started
-    /// since, or when the open organisation is no longer that one.
-    mutating func finish(organizationId: String, currentOrganizationId: String?, error: Error?) {
-        guard Self.sameId(self.organizationId, organizationId),
+    /// The read `token` finished (`error` nil when it answered). Ignored when a newer read has started since (an
+    /// overlapping or cancelled older read never clears or sets the newer one's state), or when the open
+    /// organisation is no longer the read's.
+    mutating func finish(token: Token, currentOrganizationId: String?, error: Error?) {
+        guard token.value == latestToken,
               Self.sameId(currentOrganizationId, organizationId) else { return }
         pendingSince = nil
         unanswered = error.map(Self.meansNoAnswer) ?? false

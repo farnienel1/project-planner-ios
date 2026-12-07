@@ -1480,10 +1480,12 @@ struct WarningsDetailView: View {
     /// Owner report 7 Dec: the last complete scan saved on this device for this account and the open organisation is
     /// shown at once when it has active rows, labelled with its time and a quiet "Updating" line; the live scan
     /// replaces it. A saved all-clear is not shown (the loading state stays until a scan of loaded inputs publishes).
-    /// Rows are trimmed to today's window only once this organisation's settings have loaded.
+    /// Rows are trimmed to today (no window) until this organisation's settings load, then to today's window.
     @MainActor
     private func showSavedWarningsIfAny() {
-        guard !warningsService.hasCompletedLiveDetection, warningsService.savedResultsShownAt == nil else { return }
+        // Asked every pass: the service re-checks only when the organisation, account or settings state changed, and
+        // trims a list already shown once the settings load (review of #344).
+        guard !warningsService.hasCompletedLiveDetection else { return }
         let organization = firebaseBackend.currentOrganization
         warningsService.showSavedWarningsWhileWaiting(
             signedInUserId: WarningsService.currentUserIdProvider(),
