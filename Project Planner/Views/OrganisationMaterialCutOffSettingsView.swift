@@ -255,9 +255,11 @@ struct OrganisationMaterialCutOffSettingsView: View {
             try await firebaseBackend.updateOrganizationMaterialCutOff(cutOff)
         } catch {
             appSettings.errorMessage = "Failed to save material cut-off: \(error.localizedDescription)"
+            Feedback.saved(false)
             return
         }
         await notificationService.refreshDailyMaterialCutOffReminder()
         baseline = draft
+        Feedback.saved(true)
     }
 }

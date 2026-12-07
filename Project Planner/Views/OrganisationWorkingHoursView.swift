@@ -1315,11 +1315,13 @@ struct OrganisationWorkingHoursView: View {
                 saveSucceeded = true
                 // Saved: back to the previous screen.
                 dismiss()
+                Feedback.saved(true)
             }
         } catch {
             await MainActor.run {
                 isSaving = false
                 errorMessage = error.localizedDescription
+                Feedback.saved(false)
             }
         }
     }
@@ -1340,6 +1342,7 @@ struct OrganisationWorkingHoursView: View {
                 baselineDraft = draft
                 showingScheduleSheet = false
                 saveSucceeded = true
+                Feedback.saved(true)
             }
             // Let the sheet close, then go back to the previous screen.
             try? await Task.sleep(nanoseconds: 350_000_000)
@@ -1348,6 +1351,7 @@ struct OrganisationWorkingHoursView: View {
             await MainActor.run {
                 isSaving = false
                 errorMessage = error.localizedDescription
+                Feedback.saved(false)
             }
         }
     }
@@ -1363,9 +1367,11 @@ struct OrganisationWorkingHoursView: View {
             )
             isSaving = false
             if !isDirty { loadDraft() }
+            Feedback.saved(true)
         } catch {
             isSaving = false
             errorMessage = error.localizedDescription
+            Feedback.saved(false)
         }
     }
 

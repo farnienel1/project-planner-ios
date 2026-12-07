@@ -224,6 +224,7 @@ struct ProjectDeadlinesView: View {
         guard OfflinePolicy.isEnabled(.saveDeadlines, isOnline: smartCache.isOnline) else {
             store.replaceAll(DeadlineScreenMerge.screenAfterSave(sent: items, saved: serverBaseItems, onScreen: store.items))
             errorMessage = OnlineOnlyActionError(actionId: UnlistedOfflineAction.saveDeadlines.rawValue).localizedDescription
+            Feedback.saved(false)
             return
         }
         do {
@@ -258,21 +259,25 @@ struct ProjectDeadlinesView: View {
                 let titles = result.notApplied.map(\.title).joined(separator: ", ")
                 errorMessage = "Not saved — changed or deleted on another device: \(titles). Check it and try again."
             }
+            Feedback.saved(result.notApplied.isEmpty)
         } catch {
             // Puts back only what this save sent; a newer edit made since stays (its own save follows).
             store.replaceAll(DeadlineScreenMerge.screenAfterSave(sent: items, saved: serverBaseItems, onScreen: store.items))
             errorMessage = error.localizedDescription
+            Feedback.saved(false)
         }
     }
 
     private func commit(_ draft: DLDeadline, localFileURL: URL?) async {
         guard let orgId = organizationId() else {
             errorMessage = "Cannot save without organization."
+            Feedback.saved(false)
             return
         }
         // RULEBOOK §2: deadlines are online only (not in `OFFLINE_ACTIONS`); nothing is saved on the device.
         guard OfflinePolicy.isEnabled(.saveDeadlines, isOnline: smartCache.isOnline) else {
             errorMessage = OnlineOnlyActionError(actionId: UnlistedOfflineAction.saveDeadlines.rawValue).localizedDescription
+            Feedback.saved(false)
             return
         }
         var item = draft
@@ -296,6 +301,7 @@ struct ProjectDeadlinesView: View {
                 item.history.insert(DLChange(at: Date(), author: authorName, kind: .fileAttached(name: name)), at: 0)
             } catch {
                 errorMessage = error.localizedDescription
+                Feedback.saved(false)
                 return
             }
         }

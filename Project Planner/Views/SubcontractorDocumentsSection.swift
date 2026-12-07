@@ -178,6 +178,7 @@ struct SubcontractorDocumentsSection: View {
         }
         let result = failures.isEmpty ? nil : "Not uploaded — " + failures.joined(separator: " · ")
         message = result
+        Feedback.saved(refusal: result)
         return result
     }
 
@@ -192,8 +193,10 @@ struct SubcontractorDocumentsSection: View {
                 expiresOn: expiresOn
             )
             message = nil
+            Feedback.saved(true)
             return nil
         } catch {
+            Feedback.saved(false)
             return error.localizedDescription
         }
     }
@@ -224,8 +227,10 @@ struct SubcontractorDocumentsSection: View {
                 viewerRole: role
             )
             message = kept ? CanonicalBusinessEngine.fileKeptOnRemoveCopy : nil
+            Feedback.saved(true)
         } catch {
             message = error.localizedDescription
+            Feedback.saved(false)
         }
     }
 }

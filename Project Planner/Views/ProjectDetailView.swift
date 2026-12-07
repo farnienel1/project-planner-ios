@@ -3440,7 +3440,11 @@ private struct ProjectVisibilitySettingsView: View {
         } else {
             project.hiddenOperativeUserIds.insert(user.id)
         }
-        Task { await projectStore.updateProject(project, editedFrom: opened) }
+        Task {
+            await projectStore.updateProject(project, editedFrom: opened)
+            // Local result: `updateProject` does not report a failed write.
+            Feedback.saved(true)
+        }
     }
 }
 
@@ -5067,6 +5071,7 @@ private struct AddProjectTaskView: View {
                     await MainActor.run {
                         isSaving = false
                         isPresented = false
+                        Feedback.saved(true)
                     }
                 } catch {
                     await MainActor.run {
@@ -5074,6 +5079,7 @@ private struct AddProjectTaskView: View {
                         isUploadingImages = false
                         errorMessage = error.localizedDescription
                         showingError = true
+                        Feedback.saved(false)
                     }
                 }
             }
@@ -5458,6 +5464,7 @@ private struct EditProjectTaskView: View {
                 guard let changed = TaskRulebook.applyingStatus(nextStatus, to: updatedTask, by: userStore.currentUser?.fullName ?? "") else {
                     isSaving = false
                     saveError = "Couldn't save. The app's rules did not load — close and reopen the app, then try again."
+                    Feedback.saved(false)
                     return
                 }
                 updatedTask = changed
@@ -5476,6 +5483,7 @@ private struct EditProjectTaskView: View {
             } else {
                 saveError = taskStore.lastWriteError ?? TaskRulebook.copy("errors", "saveFailed", fallback: "The task wasn't saved. Check your connection and try again.")
             }
+            Feedback.saved(ok)
         }
     }
 
@@ -5490,6 +5498,7 @@ private struct EditProjectTaskView: View {
             } else {
                 saveError = taskStore.lastWriteError ?? TaskRulebook.copy("errors", "deleteRefused", fallback: "Only an admin can delete a task.")
             }
+            Feedback.saved(ok)
         }
     }
 }
@@ -6061,6 +6070,7 @@ struct TaskCompletionPopupView: View {
                 await MainActor.run {
                     isUploading = false
                     validationMessage = error.localizedDescription
+                    Feedback.saved(false)
                 }
                 return
             }
@@ -6096,6 +6106,7 @@ struct TaskCompletionPopupView: View {
                 } else {
                     validationMessage = taskStore.lastWriteError
                 }
+                Feedback.saved(ok)
             }
         }
     }
@@ -6529,6 +6540,7 @@ struct CompletedTaskDetailView: View {
             guard let status = TaskRulebook.actionStatus(action),
                   let updated = TaskRulebook.applyingStatus(status, to: displayTask, by: userStore.currentUser?.fullName ?? "") else {
                 actionError = "Couldn't save. The app's rules did not load — close and reopen the app, then try again."
+                Feedback.saved(false)
                 return
             }
             actionBusy = true
@@ -6537,6 +6549,7 @@ struct CompletedTaskDetailView: View {
                 let ok = await taskStore.updateTaskReportingError(updated)
                 actionBusy = false
                 if !ok { actionError = taskStore.lastWriteError }
+                Feedback.saved(ok)
             }
         }
     }
@@ -6548,6 +6561,7 @@ struct CompletedTaskDetailView: View {
             let ok = await taskStore.deleteTaskReportingError(displayTask)
             actionBusy = false
             if ok { dismiss() } else { actionError = taskStore.lastWriteError }
+            Feedback.saved(ok)
         }
     }
 
@@ -7226,6 +7240,7 @@ struct CompletedTaskDetailView: View {
         // RULEBOOK 1.89.0 §34: who and when from `taskStatusChangeFields`; ticks are the real items (F25), older kept.
         guard var updatedTask = TaskRulebook.applyingStatus(.completed, to: displayTask, by: completedBy) else {
             actionError = "Couldn't save. The app's rules did not load — close and reopen the app, then try again."
+            Feedback.saved(false)
             return
         }
         var ticks = updatedTask.completedItemIds
@@ -7237,8 +7252,10 @@ struct CompletedTaskDetailView: View {
         updatedTask.updatedAt = Date()
         guard await taskStore.updateTaskReportingError(updatedTask) else {
             actionError = taskStore.lastWriteError
+            Feedback.saved(false)
             return
         }
+        Feedback.saved(true)
         await notificationService.notifyTaskCompleted(task: updatedTask, completedBy: completedBy)
     }
 }

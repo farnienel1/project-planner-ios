@@ -252,8 +252,10 @@ struct VariationTrackerView: View {
             try await firebaseBackend.saveVariation(next, opened: opened, organizationId: orgId)
             store.upsert(next)
             message = TrackerMessage(text: CanonicalBusinessEngine.variationReopenedMessage(voNumber: opened.voNumber), tone: .ok)
+            Feedback.saved(true)
         } catch {
             message = TrackerMessage(text: error.localizedDescription, tone: .warn)
+            Feedback.saved(false)
         }
     }
 
@@ -267,8 +269,10 @@ struct VariationTrackerView: View {
         do {
             try await firebaseBackend.unlockVariationTrackerOrder(parentId: project.documentId, organizationId: orgId)
             message = TrackerMessage(text: CanonicalBusinessEngine.variationOrderUnlockedMessage, tone: .ok)
+            Feedback.saved(true)
         } catch {
             message = TrackerMessage(text: error.localizedDescription, tone: .warn)
+            Feedback.saved(false)
         }
     }
 
@@ -349,14 +353,18 @@ struct VariationTrackerView: View {
                     jobManagerIds: project.managerIds
                 )
             }
+            Feedback.saved(true)
             return .saved
         } catch let error as VariationNumberChangeError {
             switch error {
             case .needsConfirm(let text): return .confirm(text)
-            case .refused(let text): return .error(text)
+            case .refused(let text):
+                Feedback.saved(false)
+                return .error(text)
             }
         } catch {
             logAndReportError("⚠️ [Variations] number change failed: \(error.localizedDescription)")
+            Feedback.saved(false)
             return .error(CanonicalBusinessEngine.variationRenumberFailedMessage(error.localizedDescription))
         }
     }
@@ -414,9 +422,11 @@ struct VariationTrackerView: View {
                     )
                 }
             }
+            Feedback.saved(true)
         } catch {
             logAndReportError("⚠️ [Variations] tracker save failed: \(error.localizedDescription)")
             message = Self.failureMessage(error)
+            Feedback.saved(false)
         }
     }
 

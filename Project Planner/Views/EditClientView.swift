@@ -144,6 +144,8 @@ struct EditClientView: View {
             await MainActor.run {
                 isLoading = false
                 dismiss()
+                // Local result: updateClient reports no failure; the store keeps and retries the write.
+                Feedback.saved(true)
             }
         }
     }
@@ -153,6 +155,8 @@ struct EditClientView: View {
             await projectStore.deleteClient(client)
             await MainActor.run {
                 dismiss()
+                // Local result: deleteClient reports no failure; the store keeps and retries the write.
+                Feedback.saved(true)
             }
         }
     }

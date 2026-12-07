@@ -241,6 +241,7 @@ struct DeleteMyAccountView: View {
                     companiesToConfirm.append(org)
                 }
             }
+            Feedback.saved(refusal: result.failureMessage)
         }
     }
 

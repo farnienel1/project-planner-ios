@@ -179,8 +179,10 @@ struct MaterialCatalogueRootView: View {
                         do {
                             try await store.save(item, mode: .create)
                             showingAdd = false
+                            Feedback.saved(true)
                         } catch {
                             saveError = error.localizedDescription
+                            Feedback.saved(false)
                         }
                     }
                 }
@@ -201,8 +203,10 @@ struct MaterialCatalogueRootView: View {
                             do {
                                 try await store.delete(item.id)
                                 selectedItem = nil
+                                Feedback.saved(true)
                             } catch {
                                 deleteError = error.localizedDescription
+                                Feedback.saved(false)
                             }
                         }
                     }
@@ -216,8 +220,10 @@ struct MaterialCatalogueRootView: View {
                             try await store.save(updated, mode: .update)
                             editItem = nil
                             if selectedItem?.id == updated.id { selectedItem = updated }
+                            Feedback.saved(true)
                         } catch {
                             saveError = error.localizedDescription
+                            Feedback.saved(false)
                         }
                     }
                 }
@@ -1259,8 +1265,10 @@ struct MaterialCatalogueBulkImportView: View {
                 createdByUserId: uid,
                 createdByName: name
             )
+            Feedback.saved(true)
         } catch {
             importError = error.localizedDescription
+            Feedback.saved(false)
         }
     }
 }

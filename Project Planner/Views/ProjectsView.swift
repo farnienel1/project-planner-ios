@@ -1027,9 +1027,11 @@ struct AddProjectView: View {
                 try await projectStore.addProject(project)
                 await MainActor.run {
                     dismiss()
+                    Feedback.saved(true)
                 }
             } catch {
                 print("🔥🔥🔥 DEBUG: Error adding project: \(error.localizedDescription)")
+                Feedback.saved(false)
                 // You might want to show an alert to the user here
             }
         }

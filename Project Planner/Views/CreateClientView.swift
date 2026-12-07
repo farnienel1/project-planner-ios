@@ -117,6 +117,8 @@ struct CreateClientView: View {
                 alertMessage = "Client '\(newClient.name)' has been created successfully!"
                 showingAlert = true
             }
+            // Local result: addClient reports no failure; the store keeps and retries the write.
+            Feedback.saved(true)
         }
     }
 }

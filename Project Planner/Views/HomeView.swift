@@ -227,6 +227,8 @@ struct HomeView: View {
                 onSave: {
                     persistedAdminOverviewMetricIds = draftAdminOverviewMetricIds
                     savePersistedAdminOverviewMetrics()
+                    // Local result: saved on this phone (`UserDefaults`), nothing can fail.
+                    Feedback.saved(true)
                 }
             )
         }
@@ -388,8 +390,10 @@ struct HomeView: View {
                     do {
                         try await firebaseBackend.resetPassword(email: email)
                         resetPasswordMessage = "A password reset email has been sent to \(email)."
+                        Feedback.saved(true)
                     } catch {
                         resetPasswordMessage = "The password reset email was not sent: \(error.localizedDescription)"
+                        Feedback.saved(false)
                     }
                 }
             }

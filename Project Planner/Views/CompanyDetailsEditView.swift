@@ -648,11 +648,13 @@ struct CompanyDetailsEditView: View {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
                     dismiss()
                 }
+                Feedback.saved(true)
             }
         } catch {
             await MainActor.run {
                 isSaving = false
                 errorMessage = error.localizedDescription
+                Feedback.saved(false)
             }
         }
     }

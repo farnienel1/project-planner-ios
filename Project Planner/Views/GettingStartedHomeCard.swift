@@ -175,6 +175,9 @@ struct GettingStartedHomeCard: View {
         hideError = nil
         firebaseBackend.dismissOnboardingChecklist(organizationId: organizationId) { _ in
             hideError = "Could not hide the card. Try again."
+            Feedback.saved(false)
         }
+        // Local result: the card hides at once; a failed write is reported above when Firestore answers.
+        Feedback.saved(true)
     }
 }

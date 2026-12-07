@@ -196,6 +196,31 @@ enum FeedbackDecision {
     }
 }
 
+/// Owner decision 7 Dec ("It should be on anything you save"): what a save with no named guide §4 event plays once its
+/// result is known. A save that went through gets the success haptic and no sound (the §4 table, and so web, is
+/// unchanged); a save that failed or was refused is the guide's own `actionRefused`.
+nonisolated enum SaveFeedback: Equatable {
+    case savedHaptic
+    case event(FeedbackEvent)
+}
+
+extension FeedbackDecision {
+    /// Saved → the success haptic; failed or refused → `actionRefused`.
+    static func save(succeeded: Bool) -> SaveFeedback {
+        succeeded ? .savedHaptic : .event(.actionRefused)
+    }
+
+    /// A save that reports a refusal or error message (nil when it saved).
+    static func save(refusal: String?) -> SaveFeedback {
+        save(succeeded: refusal == nil)
+    }
+
+    /// A throwing save's caught error (nil when it saved).
+    static func save(error: Error?) -> SaveFeedback {
+        save(succeeded: error == nil)
+    }
+}
+
 /// Plays a sound. Returns false when it could not (missing file, no audio) — never throws.
 @MainActor
 protocol FeedbackSoundOutput: AnyObject {
@@ -213,6 +238,8 @@ protocol FeedbackHapticOutput: AnyObject {
 @MainActor
 protocol FeedbackPlaying: AnyObject {
     func play(_ event: FeedbackEvent)
+    /// A haptic with no sound (`SaveFeedback.savedHaptic`), under the same Haptics setting and throttle.
+    func playHaptic(_ haptic: FeedbackHaptic)
     func prepare()
 }
 
@@ -241,6 +268,32 @@ enum Feedback {
     /// Guide §3: readies the haptic engine when a confirming button is pressed, so the haptic lands with the sound.
     static func prepare() {
         player.prepare()
+    }
+
+    // MARK: Every other save (owner decision 7 Dec)
+
+    /// Call once a save this person made has its result: on the main actor, after the existing handling (message,
+    /// dismiss), never on the button press and never for listeners, sync replay or automatic writes.
+    static func saved(_ feedback: SaveFeedback) {
+        switch feedback {
+        case .savedHaptic: player.playHaptic(.success)
+        case .event(let event): player.play(event)
+        }
+    }
+
+    /// `true` when the save went through, `false` when it failed or was refused.
+    static func saved(_ succeeded: Bool) {
+        saved(FeedbackDecision.save(succeeded: succeeded))
+    }
+
+    /// A save that reports a refusal or error message: nil when it saved.
+    static func saved(refusal: String?) {
+        saved(FeedbackDecision.save(refusal: refusal))
+    }
+
+    /// A throwing save's caught error: nil when it saved.
+    static func saved(error: Error?) {
+        saved(FeedbackDecision.save(error: error))
     }
 }
 
@@ -296,6 +349,16 @@ final class FeedbackCenter: FeedbackPlaying {
         if playsHaptic {
             haptics.play(event.haptic)
         }
+    }
+
+    func playHaptic(_ haptic: FeedbackHaptic) {
+        guard Self.hapticsEnabled(defaults) else { return }
+        let time = now()
+        if let last = lastPlayedAt, time >= last, time.timeIntervalSince(last) < Self.throttleInterval {
+            return
+        }
+        lastPlayedAt = time
+        haptics.play(haptic)
     }
 
     func prepare() {

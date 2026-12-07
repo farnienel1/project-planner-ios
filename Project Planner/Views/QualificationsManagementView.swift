@@ -317,6 +317,8 @@ struct AddQualificationView: View {
             await operativeStore.addQualification(qualification)
             isLoading = false
             dismiss()
+            // Local result: the catalogue write reports no failure back to this screen.
+            Feedback.saved(true)
         }
     }
 }
@@ -450,6 +452,8 @@ struct EditOrganisationQualificationView: View {
         updated.updatedAt = Date()
         await operativeStore.updateQualification(updated)
         dismiss()
+        // Local result: the catalogue write reports no failure back to this screen.
+        Feedback.saved(true)
     }
 
     @MainActor
@@ -459,6 +463,8 @@ struct EditOrganisationQualificationView: View {
         defer { isDeleting = false }
         await operativeStore.deleteQualification(qualification)
         dismiss()
+        // Local result: the catalogue write reports no failure back to this screen.
+        Feedback.saved(true)
     }
 }
 

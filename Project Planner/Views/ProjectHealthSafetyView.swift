@@ -1016,6 +1016,7 @@ struct ProjectHealthSafetyView: View {
                         firebaseBackend: firebaseBackend,
                         userStore: userStore
                     )
+                    Feedback.saved(vm.errorMessage == nil)
                     guard vm.errorMessage == nil else { return }
                     let rawIssuer = userStore.currentUser?.fullName
                         .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -1045,6 +1046,7 @@ struct ProjectHealthSafetyView: View {
                     let reminded = await vm.sendReminder(issueId: issue.id, firebaseBackend: firebaseBackend, userStore: userStore)
                     await MainActor.run {
                         reminderSuccessMessage = reminded > 0 ? "Toolbox Reminder Sent." : "No pending recipients to remind."
+                        if reminded > 0 { Feedback.saved(vm.errorMessage == nil) }
                     }
                 }
             } onViewSignedTalk: {
@@ -1053,7 +1055,10 @@ struct ProjectHealthSafetyView: View {
                     openSignedTalkFromTracking(issueCopy)
                 }
             } onRemoveIssue: {
-                Task { await vm.removeIssue(issueId: issue.id, firebaseBackend: firebaseBackend, userStore: userStore) }
+                Task {
+                    await vm.removeIssue(issueId: issue.id, firebaseBackend: firebaseBackend, userStore: userStore)
+                    Feedback.saved(vm.errorMessage == nil)
+                }
                 selectedIssueToTrack = nil
             } onSendToFurtherOperatives: {
                 selectedIssueToAddRecipients = issue
@@ -1074,6 +1079,7 @@ struct ProjectHealthSafetyView: View {
                         firebaseBackend: firebaseBackend,
                         userStore: userStore
                     )
+                    Feedback.saved(vm.errorMessage == nil)
                 }
             }
             .environmentObject(userStore)
@@ -1087,7 +1093,7 @@ struct ProjectHealthSafetyView: View {
                     ? nil : ProjectHealthSafetyViewModel.offlineSignRefusedMessage
             ) { base64Signature in
                 Task {
-                    await vm.signTalk(
+                    let signed = await vm.signTalk(
                         issueId: issue.id,
                         userId: userStore.currentUser?.id ?? "",
                         myIdKeys: myIdKeys,
@@ -1097,6 +1103,7 @@ struct ProjectHealthSafetyView: View {
                         firebaseBackend: firebaseBackend,
                         userStore: userStore
                     )
+                    Feedback.saved(signed)
                 }
             }
         }
@@ -1151,6 +1158,7 @@ struct ProjectHealthSafetyView: View {
                         firebaseBackend: firebaseBackend,
                         userStore: userStore
                     )
+                    Feedback.saved(vm.errorMessage == nil)
                 }
             }
             .environmentObject(userStore)
@@ -1174,13 +1182,22 @@ struct ProjectHealthSafetyView: View {
                 talksById: Dictionary(vm.data.talks.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last }),
                 usersById: Dictionary(userStore.organizationUsers.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last }),
                 onCancelIssue: { issue in
-                    Task { await vm.removeIssue(issueId: issue.id, firebaseBackend: firebaseBackend, userStore: userStore) }
+                    Task {
+                        await vm.removeIssue(issueId: issue.id, firebaseBackend: firebaseBackend, userStore: userStore)
+                        Feedback.saved(vm.errorMessage == nil)
+                    }
                 },
                 onAddRecipients: { issue, newRecipientIds in
-                    Task { await vm.addRecipients(issueId: issue.id, recipientIds: newRecipientIds, firebaseBackend: firebaseBackend, userStore: userStore) }
+                    Task {
+                        await vm.addRecipients(issueId: issue.id, recipientIds: newRecipientIds, firebaseBackend: firebaseBackend, userStore: userStore)
+                        Feedback.saved(vm.errorMessage == nil)
+                    }
                 },
                 onRemoveRecipient: { issue, recipientId in
-                    Task { await vm.removeRecipient(issueId: issue.id, recipientId: recipientId, firebaseBackend: firebaseBackend, userStore: userStore) }
+                    Task {
+                        await vm.removeRecipient(issueId: issue.id, recipientId: recipientId, firebaseBackend: firebaseBackend, userStore: userStore)
+                        Feedback.saved(vm.errorMessage == nil)
+                    }
                 },
                 liveRecipientUserIds: liveRecipientUserIds
             )
@@ -1199,6 +1216,7 @@ struct ProjectHealthSafetyView: View {
                         firebaseBackend: firebaseBackend,
                         userStore: userStore
                     )
+                    Feedback.saved(vm.errorMessage == nil)
                 }
             }
         }
@@ -1216,6 +1234,7 @@ struct ProjectHealthSafetyView: View {
                         firebaseBackend: firebaseBackend,
                         userStore: userStore
                     )
+                    Feedback.saved(vm.errorMessage == nil)
                 }
             }
         }
@@ -1232,6 +1251,7 @@ struct ProjectHealthSafetyView: View {
                         firebaseBackend: firebaseBackend,
                         userStore: userStore
                     )
+                    Feedback.saved(vm.errorMessage == nil)
                 }
             }
         }
@@ -2214,7 +2234,6 @@ private struct HSIssueTalkSheet: View {
 
                     Button {
                         guard let selectedTalkId, let talk = talks.first(where: { $0.id == selectedTalkId }) else { return }
-                        HSHaptic.success()
                         onIssue(talk, issueDate, Array(selectedRecipientIds))
                         dismiss()
                     } label: {
@@ -3001,7 +3020,6 @@ private struct HSSignTalkView: View {
 
                     Button {
                         guard let signatureImageData else { return }
-                        HSHaptic.success()
                         onSubmit(signatureImageData.base64EncodedString())
                         dismiss()
                     } label: {
@@ -3181,7 +3199,6 @@ private struct HSUploadTalkSheet: View {
 
                     Button {
                         guard canSave else { return }
-                        HSHaptic.success()
                         onSave(
                             title.trimmingCharacters(in: .whitespacesAndNewlines),
                             trade.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -3281,7 +3298,6 @@ private struct HSRamsUploadSheet: View {
 
                     Button {
                         let cleanTrade = trade.trimmingCharacters(in: .whitespacesAndNewlines)
-                        HSHaptic.success()
                         onSave(
                             docTitle.trimmingCharacters(in: .whitespacesAndNewlines),
                             cleanTrade.isEmpty ? nil : cleanTrade,
@@ -3371,7 +3387,6 @@ private struct HSOtherDocumentUploadSheet: View {
                     Button {
                         let cleanTrade = trade.trimmingCharacters(in: .whitespacesAndNewlines)
                         let cleanCategory = category.trimmingCharacters(in: .whitespacesAndNewlines)
-                        HSHaptic.success()
                         onSave(
                             docTitle.trimmingCharacters(in: .whitespacesAndNewlines),
                             cleanTrade.isEmpty ? nil : cleanTrade,

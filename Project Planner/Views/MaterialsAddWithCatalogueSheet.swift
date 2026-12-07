@@ -780,8 +780,10 @@ struct MaterialsAddWithCatalogueSheet: View {
                 userInfo: ["materialBookingDayIntervals": [item.date.timeIntervalSince1970]]
             )
             dismiss()
+            Feedback.saved(true)
         } catch {
             saveError = error.localizedDescription
+            Feedback.saved(false)
         }
     }
 }

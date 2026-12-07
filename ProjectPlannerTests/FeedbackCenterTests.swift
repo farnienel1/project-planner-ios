@@ -10,8 +10,10 @@ final class FeedbackCenterTests: XCTestCase {
     @MainActor
     private final class Spy: FeedbackPlaying {
         var events: [FeedbackEvent] = []
+        var haptics: [FeedbackHaptic] = []
         var prepared = 0
         func play(_ event: FeedbackEvent) { events.append(event) }
+        func playHaptic(_ haptic: FeedbackHaptic) { haptics.append(haptic) }
         func prepare() { prepared += 1 }
     }
 
@@ -333,6 +335,63 @@ final class FeedbackCenterTests: XCTestCase {
         XCTAssertEqual(spy.events, [.bookingSaved, .savedOffline, .actionRefused])
         Feedback.prepare()
         XCTAssertEqual(spy.prepared, 1)
+    }
+
+    // MARK: Every other save (owner decision 7 Dec "haptic on anything you save")
+
+    func testASaveMapsToTheSuccessHapticOrActionRefused() {
+        XCTAssertEqual(FeedbackDecision.save(succeeded: true), .savedHaptic)
+        XCTAssertEqual(FeedbackDecision.save(succeeded: false), .event(.actionRefused))
+        XCTAssertEqual(FeedbackDecision.save(refusal: nil), .savedHaptic)
+        XCTAssertEqual(FeedbackDecision.save(refusal: "Couldn't save"), .event(.actionRefused))
+        XCTAssertEqual(FeedbackDecision.save(error: nil), .savedHaptic)
+        XCTAssertEqual(FeedbackDecision.save(error: NSError(domain: "TEST", code: 1)), .event(.actionRefused))
+    }
+
+    func testTheSpySeesASaveAsAHapticAndAFailureAsActionRefused() {
+        let spy = Spy()
+        Feedback.player = spy
+        Feedback.saved(true)
+        Feedback.saved(refusal: nil)
+        Feedback.saved(error: nil)
+        XCTAssertEqual(spy.haptics, [.success, .success, .success])
+        XCTAssertEqual(spy.events, [], "a save plays no named event and so no sound")
+        Feedback.saved(false)
+        Feedback.saved(refusal: "No")
+        Feedback.saved(error: NSError(domain: "TEST", code: 1))
+        XCTAssertEqual(spy.events, [.actionRefused, .actionRefused, .actionRefused])
+        XCTAssertEqual(spy.haptics.count, 3)
+    }
+
+    func testASavePlaysTheSuccessHapticWithNoSound() {
+        let sounds = SoundSpy()
+        let haptics = HapticSpy()
+        let center = FeedbackCenter(defaults: defaults, sounds: sounds, haptics: haptics)
+        center.playHaptic(.success)
+        XCTAssertEqual(haptics.played, [.success])
+        XCTAssertEqual(sounds.played, [])
+    }
+
+    func testASaveHapticFollowsTheHapticsSettingAndTheThrottle() {
+        let sounds = SoundSpy()
+        let haptics = HapticSpy()
+        var clock = Date(timeIntervalSince1970: 0)
+        let center = FeedbackCenter(defaults: defaults, sounds: sounds, haptics: haptics, now: { clock })
+        defaults.set(false, forKey: FeedbackCenter.hapticsKey)
+        center.playHaptic(.success)
+        XCTAssertEqual(haptics.played, [], "Haptics off: nothing")
+        defaults.set(true, forKey: FeedbackCenter.hapticsKey)
+        clock = clock.addingTimeInterval(0.1)
+        center.playHaptic(.success)
+        XCTAssertEqual(haptics.played, [.success], "the disabled play started no throttle window")
+        clock = clock.addingTimeInterval(0.2)
+        center.playHaptic(.success)
+        center.play(.bookingSaved)
+        XCTAssertEqual(haptics.played, [.success], "one feedback every 400 ms, shared with the named events")
+        clock = clock.addingTimeInterval(0.5)
+        center.playHaptic(.success)
+        XCTAssertEqual(haptics.played, [.success, .success])
+        XCTAssertEqual(sounds.played, [])
     }
 
     // MARK: Stores: writes unchanged, and they never play anything themselves

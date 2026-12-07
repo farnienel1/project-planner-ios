@@ -1317,9 +1317,13 @@ struct WholesalerEditorSheet: View {
                 isPresented = false
                 onSaved()
                 NotificationCenter.default.post(name: NSNotification.Name("reloadWholesalers"), object: nil)
+                Feedback.saved(true)
             }
         } catch {
-            await MainActor.run { isSaving = false }
+            await MainActor.run {
+                isSaving = false
+                Feedback.saved(false)
+            }
         }
     }
 
@@ -1332,9 +1336,11 @@ struct WholesalerEditorSheet: View {
                 isPresented = false
                 onSaved()
                 NotificationCenter.default.post(name: NSNotification.Name("reloadWholesalers"), object: nil)
+                Feedback.saved(true)
             }
         } catch {
             print("Delete wholesaler failed: \(error)")
+            Feedback.saved(false)
         }
     }
 }

@@ -166,12 +166,14 @@ struct EditWholesalerView: View {
                 await MainActor.run {
                     isSaving = false
                     isPresented = false
+                    Feedback.saved(true)
                     NotificationCenter.default.post(name: NSNotification.Name("reloadWholesalers"), object: nil)
                 }
             } catch {
                 logAndReportError("Error saving wholesaler: \(error.localizedDescription)")
                 await MainActor.run {
                     isSaving = false
+                    Feedback.saved(false)
                 }
             }
         }
@@ -194,12 +196,14 @@ struct EditWholesalerView: View {
                 await MainActor.run {
                     isDeleting = false
                     isPresented = false
+                    Feedback.saved(true)
                     NotificationCenter.default.post(name: NSNotification.Name("reloadWholesalers"), object: nil)
                 }
             } catch {
                 logAndReportError("Error deleting wholesaler: \(error.localizedDescription)")
                 await MainActor.run {
                     isDeleting = false
+                    Feedback.saved(false)
                 }
             }
         }

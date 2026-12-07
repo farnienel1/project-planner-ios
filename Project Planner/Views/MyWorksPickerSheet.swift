@@ -260,8 +260,11 @@ struct MyWorksPickerSheet: View {
         do {
             try onSave(ids)
             dismiss()
+            // Local result: the list is handed to Firestore, which applies it on this phone at once.
+            Feedback.saved(true)
         } catch {
             errorMessage = error.localizedDescription.isEmpty ? MyWorksPicksModel.saveFailedMessage : error.localizedDescription
+            Feedback.saved(error: error)
         }
     }
 }

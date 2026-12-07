@@ -107,8 +107,10 @@ struct OrganisationCurrencyView: View {
         do {
             try await firebaseBackend.updateOrganizationCurrencyCode(currencyCode)
             dismiss()
+            Feedback.saved(true)
         } catch {
             errorMessage = error.localizedDescription
+            Feedback.saved(false)
         }
     }
 }

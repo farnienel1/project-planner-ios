@@ -343,8 +343,10 @@ struct InsuranceAccreditationsView: View {
             createdLink = try await OrgComplianceShareClient.create(organizationId: organizationId, documents: selection.refs)
             message = nil
             await loadLinks()
+            Feedback.saved(true)
         } catch {
             message = error.localizedDescription
+            Feedback.saved(false)
         }
     }
 
@@ -355,8 +357,10 @@ struct InsuranceAccreditationsView: View {
             try await OrgComplianceShareClient.revoke(organizationId: organizationId, id: link.id)
             if createdLink?.id == link.id { createdLink = nil }
             await loadLinks()
+            Feedback.saved(true)
         } catch {
             linksError = error.localizedDescription
+            Feedback.saved(false)
         }
     }
 
@@ -395,8 +399,10 @@ struct InsuranceAccreditationsView: View {
                 )
             }
             message = nil
+            Feedback.saved(true)
             return nil
         } catch {
+            Feedback.saved(false)
             return error.localizedDescription
         }
     }
@@ -405,8 +411,10 @@ struct InsuranceAccreditationsView: View {
         do {
             try await firebaseBackend.removeOrgComplianceDocument(organizationId: organizationId, section: entry.section, entryId: entry.id)
             message = nil
+            Feedback.saved(true)
         } catch {
             message = error.localizedDescription
+            Feedback.saved(false)
         }
     }
 

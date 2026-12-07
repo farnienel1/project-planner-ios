@@ -186,6 +186,9 @@ struct ManageUsersView: View {
                                     userToDelete = nil
                                     if userStore.rosterRow(for: user.id) != nil, let message = userStore.errorMessage {
                                         deleteErrorMessage = message
+                                        Feedback.saved(false)
+                                    } else {
+                                        Feedback.saved(true)
                                     }
                                 }
                             }
@@ -1279,11 +1282,13 @@ struct ManageUserRowView: View {
                     } else {
                         rowEmailFeedback = "❌ The sign-up email was not sent: \(emailProblem ?? "unknown error"). Please try again."
                     }
+                    Feedback.saved(success)
                 }
             } catch {
                 await MainActor.run {
                     isSendingSignUpEmail = false
                     rowEmailFeedback = "❌ Error: \(error.localizedDescription)"
+                    Feedback.saved(false)
                 }
             }
         }
@@ -1300,6 +1305,7 @@ struct ManageUserRowView: View {
                 rowEmailFeedback = success
                     ? "✅ Password reset email sent to \(user.email)."
                     : "❌ The password reset email was not sent: \(resetProblem ?? "unknown error")."
+                Feedback.saved(success)
             }
         }
     }
@@ -1854,6 +1860,7 @@ struct EditUserView: View {
                     showingGiveAppAccess = false
                     ghostAccessMessage = "Invitation sent to \(email.lowercased()). They stay bookable as they are until they accept."
                 }
+                Feedback.saved(refusal: result.error)
             }
         }
     }
@@ -3164,6 +3171,7 @@ struct EditUserView: View {
         await MainActor.run {
             isApplyingUserType = false
             if let note = result.note { userTypeChangeMessage = note }
+            Feedback.saved(ok)
         }
         if ok {
             // `updateUserPermissions` read the saved document back from the server; this screen shows that copy.
@@ -3693,6 +3701,7 @@ struct EditUserView: View {
             } else {
                 profilePhotoUploadMessage = userStore.errorMessage ?? "Could not upload profile photo."
             }
+            Feedback.saved(success)
         }
     }
     
@@ -4086,6 +4095,7 @@ struct EditUserView: View {
                     ? "✅ Ownership transferred. \(display) is now Super Admin."
                     : (userStore.errorMessage ?? "❌ Failed to transfer ownership.")
                 if success { dismiss() }
+                Feedback.saved(success)
             }
         }
     }
@@ -4148,6 +4158,7 @@ struct EditUserView: View {
                 } else {
                     activeStatusMessage = userStore.errorMessage ?? "❌ Could not update status. Check connection or Firestore rules."
                 }
+                Feedback.saved(ok)
             }
         }
     }
@@ -4790,6 +4801,7 @@ struct EditUserView: View {
             selfBookOffConfirmationAccepted = false
             if identitySuccess && permissionsSuccess && activeSuccess && operativeDetailsSuccess && managerDayRateSuccess && tradeSuccess && employmentTypeSuccess && employmentStartSuccess && annualLeaveEnabledSuccess && annualLeaveSuccess && billingSuccess {
                 dismiss()
+                Feedback.saved(true)
             } else {
                 if !permissionsSuccess {
                     // A refused permission save shows the stored flags again, never the unsaved ones.
@@ -4798,6 +4810,7 @@ struct EditUserView: View {
                     permissionsBaseline = stored.permissions
                 }
                 saveErrorMessage = userStore.errorMessage ?? "Could not save these user changes. Please try again."
+                Feedback.saved(false)
             }
         }
     }
@@ -4834,6 +4847,7 @@ struct EditUserView: View {
                 resetPasswordMessage = success
                     ? "✅ Password reset email sent to \(user.email). They should use the link in that email to choose a new password."
                     : "❌ The password reset email was not sent: \(resetProblem ?? "unknown error")."
+                Feedback.saved(success)
             }
         }
     }
@@ -4935,11 +4949,13 @@ struct EditUserView: View {
                     resendEmailMessage = "✅ Verification email sent successfully to \(user.email)\n\(closedNote)"
                 }
                 isResendingEmail = false
+                Feedback.saved(refusal: emailProblem)
             }
         } catch {
             await MainActor.run {
                 resendEmailMessage = "❌ Failed to create invitation: \(error.localizedDescription)"
                 isResendingEmail = false
+                Feedback.saved(false)
             }
         }
     }
@@ -5031,6 +5047,7 @@ struct EditUserView: View {
                         signUpEmailMessage = "❌ The sign-up email was not sent: \(emailProblem ?? "unknown error"). Please try again."
                         resendEmailMessage = "❌ The sign-up email was not sent: \(emailProblem ?? "unknown error"). Please try again."
                     }
+                    Feedback.saved(success)
                 }
             } catch {
                 await MainActor.run {
@@ -5038,6 +5055,7 @@ struct EditUserView: View {
                     isResendingEmail = false
                     signUpEmailMessage = "❌ Error: \(error.localizedDescription)"
                     resendEmailMessage = "❌ Error: \(error.localizedDescription)"
+                    Feedback.saved(false)
                 }
             }
         }
@@ -5054,8 +5072,10 @@ struct EditUserView: View {
                 // A refused delete (RULEBOOK 1.31.0 `lineManagerChangeBlock` lists the reports) keeps the screen open.
                 if userStore.rosterRow(for: user.id) != nil, let message = userStore.errorMessage {
                     saveErrorMessage = message
+                    Feedback.saved(false)
                 } else {
                     dismiss()
+                    Feedback.saved(true)
                 }
             }
         }

@@ -1127,9 +1127,11 @@ struct WarningsDetailView: View {
                     expiryDayKey: detail.expiryDayKey,
                     dismissKey: detail.dismissKey
                 )
+                Feedback.saved(true)
                 await refreshWarningsTodayOnly()
             } catch {
                 refreshMessage = error.localizedDescription
+                Feedback.saved(false)
             }
         }
     }
@@ -1313,6 +1315,7 @@ struct WarningsDetailView: View {
             if error != nil {
                 refreshMessage = "Could not un-approve this clash. Check your connection, or ask an admin."
             }
+            Feedback.saved(error: error)
         }
         if !started {
             unapprovingKey = nil

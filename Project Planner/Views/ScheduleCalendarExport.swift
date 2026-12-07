@@ -82,6 +82,7 @@ enum ScheduleCalendarExport {
                 return
             }
             let added = save(events: events, store: store, calendar: store.defaultCalendarForNewEvents)
+            Feedback.saved(added > 0)
             if added > 0 {
                 completion("Added \(added) event(s) to Apple Calendar.")
             } else {
@@ -121,6 +122,12 @@ enum ScheduleCalendarExport {
             urls = outlookLaunchURLs(events: events, alreadySaved: savedCount > 0)
         }
         openFirstAvailable(urls) { opened in
+            // Only events written to this iPhone's calendar count as a save; opening the app alone is a hand-off.
+            if savedCount > 0 {
+                Feedback.saved(true)
+            } else if !opened {
+                Feedback.saved(false)
+            }
             let appName = destination.title
             if savedCount > 0, opened {
                 completion("Added \(savedCount) event(s) and opened \(appName).")

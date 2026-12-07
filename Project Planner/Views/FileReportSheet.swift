@@ -148,11 +148,13 @@ struct FileReportSheet: View {
                 try await firebaseBackend.submitFileReport(target, reason: reason, details: details)
                 isSending = false
                 sent = true
+                Feedback.saved(true)
                 try? await Task.sleep(for: .seconds(1.5))
                 dismiss()
             } catch {
                 isSending = false
                 failed = true
+                Feedback.saved(false)
             }
         }
     }

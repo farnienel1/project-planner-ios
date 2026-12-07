@@ -135,9 +135,13 @@ struct EditWholesalerContactView: View {
                     isSaving = false
                     onDismiss()
                     NotificationCenter.default.post(name: NSNotification.Name("reloadWholesalers"), object: nil)
+                    Feedback.saved(true)
                 }
             } catch {
-                await MainActor.run { isSaving = false }
+                await MainActor.run {
+                    isSaving = false
+                    Feedback.saved(false)
+                }
             }
         }
     }
@@ -158,9 +162,13 @@ struct EditWholesalerContactView: View {
                     isDeleting = false
                     onDismiss()
                     NotificationCenter.default.post(name: NSNotification.Name("reloadWholesalers"), object: nil)
+                    Feedback.saved(true)
                 }
             } catch {
-                await MainActor.run { isDeleting = false }
+                await MainActor.run {
+                    isDeleting = false
+                    Feedback.saved(false)
+                }
             }
         }
     }
@@ -238,9 +246,13 @@ struct AddWholesalerContactView: View {
                     isSaving = false
                     isPresented = false
                     NotificationCenter.default.post(name: NSNotification.Name("reloadWholesalers"), object: nil)
+                    Feedback.saved(true)
                 }
             } catch {
-                await MainActor.run { isSaving = false }
+                await MainActor.run {
+                    isSaving = false
+                    Feedback.saved(false)
+                }
             }
         }
     }

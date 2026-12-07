@@ -388,11 +388,13 @@ private struct OperativeMaterialsView: View {
                     if let idx = materials.firstIndex(where: { $0.id == material.id }) {
                         materials.remove(at: idx)
                     }
+                    Feedback.saved(true)
                 }
             } catch {
                 await MainActor.run {
                     deleteErrorMessage = error.localizedDescription
                     showingDeleteErrorAlert = true
+                    Feedback.saved(false)
                 }
             }
         }
@@ -788,6 +790,8 @@ struct AddMaterialView: View {
                     saveErrorMessage = firstError ?? "No materials were saved."
                     showingSaveErrorAlert = true
                 }
+                // One haptic for the batch; follows the sheet (any line saved = dismissed as saved).
+                Feedback.saved(savedCount > 0)
             }
         }
     }

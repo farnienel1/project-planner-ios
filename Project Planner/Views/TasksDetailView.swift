@@ -768,6 +768,7 @@ private struct MyTasksRedesignTaskCard: View {
         // (F25), older ticks kept.
         guard var updatedTask = TaskRulebook.applyingStatus(.completed, to: resolvedTask, by: completedBy) else {
             actionError = "Couldn't save. The app's rules did not load — close and reopen the app, then try again."
+            Feedback.saved(false)
             return
         }
         var ticks = updatedTask.completedItemIds
@@ -779,8 +780,10 @@ private struct MyTasksRedesignTaskCard: View {
         updatedTask.updatedAt = Date()
         guard await taskStore.updateTaskReportingError(updatedTask) else {
             actionError = taskStore.lastWriteError
+            Feedback.saved(false)
             return
         }
+        Feedback.saved(true)
         await notificationService.notifyTaskCompleted(task: updatedTask, completedBy: completedBy)
     }
 
@@ -832,6 +835,7 @@ private struct MyTasksRedesignTaskCard: View {
             guard let status = TaskRulebook.actionStatus(action),
                   let updated = TaskRulebook.applyingStatus(status, to: resolvedTask, by: name) else {
                 actionError = "Couldn't save. The app's rules did not load — close and reopen the app, then try again."
+                Feedback.saved(false)
                 return
             }
             actionBusy = true
@@ -840,6 +844,7 @@ private struct MyTasksRedesignTaskCard: View {
                 let ok = await taskStore.updateTaskReportingError(updated)
                 actionBusy = false
                 if !ok { actionError = taskStore.lastWriteError ?? "Couldn't save. Check the connection and try again." }
+                Feedback.saved(ok)
             }
         }
     }

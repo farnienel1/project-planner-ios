@@ -186,8 +186,10 @@ struct AnnualLeaveAdjustmentForm: View {
             days = 1
             adds = true
             errorText = nil
+            Feedback.saved(true)
         } catch {
             errorText = error.localizedDescription
+            Feedback.saved(error: error)
         }
     }
 }

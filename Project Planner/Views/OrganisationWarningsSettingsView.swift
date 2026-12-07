@@ -826,8 +826,11 @@ struct OrganisationWarningsSettingsView: View {
             } else {
                 saveSucceeded = true
             }
+            // The settings write went through; a late warnings refresh is reported in the message only.
+            Feedback.saved(true)
         } catch {
             errorMessage = error.localizedDescription
+            Feedback.saved(false)
         }
     }
 

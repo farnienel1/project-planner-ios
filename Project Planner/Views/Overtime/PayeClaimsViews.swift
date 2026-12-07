@@ -837,8 +837,10 @@ struct PayeClaimDetailSheet: View {
         do {
             try await firebaseBackend.removePayeClaim(item)
             dismiss()
+            Feedback.saved(true)
         } catch {
             self.error = error.localizedDescription
+            Feedback.saved(false)
         }
     }
 }

@@ -1084,8 +1084,10 @@ struct OrganisationInvoicingSettingsView: View {
             if after.failed {
                 errorMessage = Self.payePaydayNotSavedMessage
             }
+            Feedback.saved(!after.failed)
         } catch {
             errorMessage = error.localizedDescription
+            Feedback.saved(false)
         }
     }
 }
