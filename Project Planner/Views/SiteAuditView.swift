@@ -2133,6 +2133,8 @@ struct SiteAuditDetailView: View {
     @State private var isPreparingSharePDF = false
     /// The PDF being made now (opening the audit starts it); Share waits for it instead of making a second one.
     @State private var pdfBuild: Task<Void, Never>?
+    /// Only the newest build writes `pdfURL` / `pdfPhotosNotDrawn` (review of #348).
+    @State private var pdfGeneration = SiteAuditPDFBuildGeneration()
     /// Photos of this audit that the last PDF could not draw (grey boxes); a share builds it again first.
     @State private var pdfPhotosNotDrawn = 0
     @State private var pdfPhotosNotice: String?
@@ -2391,14 +2393,19 @@ struct SiteAuditDetailView: View {
     }
 
     private func shareAuditPDF() async {
-        // A PDF missing photos is built again (the connection may be back) rather than shared as it was.
-        // Owner report 7 Dec ("share … very slow"): the PDF made when the audit opened is reused; a tap while it is
-        // still being made waits for that one (with "Preparing…") rather than starting a second.
-        if pdfURL == nil || pdfPhotosNotDrawn > 0 {
-            isPreparingSharePDF = true
-            await buildPDFPreviewOnce(fresh: pdfURL != nil)
-            isPreparingSharePDF = false
+        // Owner report 7 Dec ("share … very slow"): the PDF made when the audit opened is reused. Review of #348: a
+        // build still running (the one started on open, or after an edit) is always waited for first, with
+        // "Preparing…", so Share never sends the PDF of the audit as it was before an edit.
+        isPreparingSharePDF = true
+        while let running = pdfBuild {
+            await running.value
+            if pdfBuild == running { break }
         }
+        // A PDF missing photos is built again (the connection may be back) rather than shared as it was.
+        if pdfURL == nil || pdfPhotosNotDrawn > 0 {
+            await buildPDFPreviewOnce(fresh: true)
+        }
+        isPreparingSharePDF = false
         guard pdfURL != nil else { return }
         let photos = displayAudit.items.filter { !($0.imageURL ?? "").isEmpty }.count
         if let notice = SiteAuditPDFBuilder.photosNotDrawnNotice(photos: photos, notDrawn: pdfPhotosNotDrawn) {
@@ -2410,32 +2417,29 @@ struct SiteAuditDetailView: View {
     }
 
     /// Joins the PDF being made, or starts one (`fresh`: start a new one even when one is running, after an edit).
+    /// Each build works on a copy of the audit taken when it starts, and only the newest may write the result.
     private func buildPDFPreviewOnce(fresh: Bool = false) async {
         if let running = pdfBuild, !fresh {
             await running.value
             return
         }
-        let task = Task { @MainActor in await buildPDFPreview() }
+        let generation = pdfGeneration.begin()
+        let snapshot = displayAudit
+        let task = Task { @MainActor in await buildPDFPreview(of: snapshot, generation: generation) }
         pdfBuild = task
         await task.value
         if pdfBuild == task { pdfBuild = nil }
     }
 
-    private func buildPDFPreview() async {
+    private func buildPDFPreview(of audit: SiteAudit, generation: Int) async {
         // The logo and every photo load at the same time (each photo at most 20 s, the logo 15 s), and each photo is
         // prepared for the PDF as soon as it arrives, off the main thread (owner report 7 Dec: Share slow).
         async let logoLoad = loadLogo()
         let loaded = await withTaskGroup(of: (UUID, UIImage?).self) { group -> [UUID: UIImage] in
-            for item in displayAudit.items where !(item.imageURL ?? "").isEmpty {
+            for item in audit.items where !(item.imageURL ?? "").isEmpty {
                 let id = item.id
                 let urlString = item.imageURL
-                group.addTask {
-                    guard let raw = await SiteAuditPDFBuilder.loadStoredPhoto(urlString: urlString) else { return (id, nil) }
-                    let prepared = await Task.detached(priority: .utility) {
-                        SiteAuditMediaProcessor.normalizedForDisplay(raw)
-                    }.value
-                    return (id, prepared)
-                }
+                group.addTask { (id, await SiteAuditPDFBuilder.loadPreparedPhoto(urlString: urlString)) }
             }
             var result: [UUID: UIImage] = [:]
             for await (id, image) in group { if let image { result[id] = image } }
@@ -2444,7 +2448,7 @@ struct SiteAuditDetailView: View {
         let logo = await logoLoad
         var drafts: [SiteAuditDraftItem] = []
         var notDrawn = 0
-        for item in displayAudit.items {
+        for item in audit.items {
             let image = loaded[item.id]
             if image == nil, !(item.imageURL ?? "").isEmpty {
                 notDrawn += 1
@@ -2461,7 +2465,6 @@ struct SiteAuditDetailView: View {
                 createdAt: item.createdAt
             ))
         }
-        let audit = displayAudit
         let orgName = firebaseBackend.currentOrganization?.name
         let orgAbbrev = firebaseBackend.currentOrganization?.documentAbbreviation
         let job = SiteAuditPDFBuilder.job(for: clientProject)
@@ -2474,6 +2477,7 @@ struct SiteAuditDetailView: View {
             job: job
         )
         await MainActor.run {
+            guard pdfGeneration.isLatest(generation) else { return }
             pdfURL = generated
             pdfPhotosNotDrawn = notDrawn
         }

@@ -150,25 +150,28 @@ enum SiteAuditPDFBuilder {
     /// answer counts (a refusal's JSON body is never read as a picture). Nil means the photo keeps its grey box.
     nonisolated static func loadStoredPhoto(urlString: String?) async -> UIImage? {
         guard let url = CanonicalBusinessEngine.safeExternalURL(urlString) else { return nil }
-        // Owner report 7 Dec (Share slow): a photo that loaded is kept while the app runs, so opening the audit again
-        // (or another PDF of it) does not download it again. A stored photo's URL changes when the photo changes.
-        let key = url.absoluteString as NSString
-        if let kept = storedPhotoCache.object(forKey: key) { return kept }
         var request = URLRequest(url: url)
         request.timeoutInterval = 20
         guard let (data, response) = try? await URLSession.shared.data(for: request) else { return nil }
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) { return nil }
-        guard let image = UIImage(data: data) else { return nil }
-        storedPhotoCache.setObject(image, forKey: key, cost: data.count)
-        return image
+        return UIImage(data: data)
     }
 
-    /// Loaded site audit photos (NSCache is thread-safe; the system empties it under memory pressure).
-    nonisolated(unsafe) private static let storedPhotoCache: NSCache<NSString, UIImage> = {
-        let cache = NSCache<NSString, UIImage>()
-        cache.totalCostLimit = 48 * 1024 * 1024
-        return cache
-    }()
+    /// A stored photo ready for the PDF (`SiteAuditMediaProcessor.normalizedForDisplay`, off the main thread). Owner
+    /// report 7 Dec (Share slow) and review of #348: the prepared photo is kept while the app runs, costed by its
+    /// decoded size (width × height × scale² × 4 bytes, 48 MB in all), so opening the audit again does not download or
+    /// prepare it again. Emptied on sign-out, a change of signed-in user and a company switch (`SiteAuditPhotoCache`).
+    nonisolated static func loadPreparedPhoto(urlString: String?) async -> UIImage? {
+        guard let url = CanonicalBusinessEngine.safeExternalURL(urlString) else { return nil }
+        let key = url.absoluteString
+        if let kept = SiteAuditPhotoCache.shared.image(for: key) { return kept }
+        guard let raw = await loadStoredPhoto(urlString: urlString) else { return nil }
+        let prepared = await Task.detached(priority: .utility) {
+            SiteAuditMediaProcessor.normalizedForDisplay(raw)
+        }.value
+        SiteAuditPhotoCache.shared.keep(prepared, for: key)
+        return prepared
+    }
 
     /// What the share button says when some photos could not be drawn (nil when every photo is in the PDF). The same
     /// words as web (`siteAuditPdfPhotosNotice`).
@@ -320,4 +323,48 @@ enum SiteAuditPDFBuilder {
         guard let data = resized.pngData() else { return resized }
         return UIImage(data: data) ?? resized
     }
+}
+
+/// Prepared site audit photos kept for the PDF (review of #348). NSCache is thread-safe and the system empties it under
+/// memory pressure; this also empties it when the signed-in user changes, on sign-out and when a company loads, so no
+/// photo of another company or person stays in memory.
+final class SiteAuditPhotoCache: @unchecked Sendable {
+    nonisolated static let shared = SiteAuditPhotoCache()
+    nonisolated static let totalCostLimit = 48 * 1024 * 1024
+
+    nonisolated(unsafe) private let cache: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.totalCostLimit = SiteAuditPhotoCache.totalCostLimit
+        return cache
+    }()
+    nonisolated(unsafe) private var observers: [NSObjectProtocol] = []
+
+    nonisolated private init() {
+        let center = NotificationCenter.default
+        for name in [Notification.Name.userDidSignOut, .firebaseAuthUIDChanged, .organizationDidLoad] {
+            observers.append(center.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in self?.removeAll() })
+        }
+    }
+
+    /// Decoded bytes of an image: width × height × scale² × 4.
+    nonisolated static func cost(of image: UIImage) -> Int {
+        let scale = image.scale
+        return max(1, Int(image.size.width * image.size.height * scale * scale * 4))
+    }
+
+    nonisolated func image(for key: String) -> UIImage? { cache.object(forKey: key as NSString) }
+    nonisolated func keep(_ image: UIImage, for key: String) { cache.setObject(image, forKey: key as NSString, cost: Self.cost(of: image)) }
+    nonisolated func removeAll() { cache.removeAllObjects() }
+}
+
+/// Which PDF build is the latest (review of #348): only the newest build may write the screen's PDF, so a build of
+/// the audit as it was before an edit can never replace the PDF of the edited audit.
+struct SiteAuditPDFBuildGeneration: Equatable {
+    private(set) var current = 0
+    /// Starts a build and returns its number.
+    mutating func begin() -> Int {
+        current += 1
+        return current
+    }
+    func isLatest(_ generation: Int) -> Bool { generation == current }
 }

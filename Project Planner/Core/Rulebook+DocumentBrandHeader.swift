@@ -22,15 +22,19 @@ struct DocumentBrandRow: Equatable {
     let x: CGFloat
     let width: CGFloat
     let height: CGFloat
+    /// The logo picture's box (its aspect ratio) and, with a padding, the tile around it (equal without one).
     let logo: CGRect?
+    let tile: CGRect?
     let nameX: CGFloat
     let nameSize: CGFloat
     let lines: [Line]
 
     /// The row for `name` and `logo` (its size as loaded) with its top at `y`, ending at `right`. Nil when the script
     /// did not answer (the caller then draws no brand row rather than a guessed one).
-    nonisolated static func layout(y: CGFloat, right: CGFloat, maxWidth: CGFloat, name: String, logo: UIImage?) -> DocumentBrandRow? {
-        var args: [String: Any] = ["y": Double(y), "right": Double(right), "maxWidth": Double(maxWidth), "name": name]
+    /// `logoPadding`: space around the logo on its tile (a document with a dark header draws a white tile, as the site
+    /// audit report does).
+    nonisolated static func layout(y: CGFloat, right: CGFloat, maxWidth: CGFloat, name: String, logo: UIImage?, logoPadding: CGFloat = 0) -> DocumentBrandRow? {
+        var args: [String: Any] = ["y": Double(y), "right": Double(right), "maxWidth": Double(maxWidth), "name": name, "logoPadding": Double(logoPadding)]
         if let logo, logo.size.width > 0, logo.size.height > 0 {
             args["logo"] = ["width": Double(logo.size.width), "height": Double(logo.size.height)]
         }
@@ -50,6 +54,7 @@ struct DocumentBrandRow: Equatable {
         self.width = width
         self.height = height
         self.logo = box(row["logo"])
+        self.tile = box(row["tile"])
         self.nameX = nameX
         self.nameSize = size
         self.lines = ((name["lines"] as? [[String: Any]]) ?? []).compactMap { line in
@@ -58,9 +63,16 @@ struct DocumentBrandRow: Equatable {
         }
     }
 
-    /// Draws the logo into its box and each name line on its baseline, Helvetica-Bold.
-    nonisolated func draw(logo image: UIImage?, nameColor: UIColor) {
-        if let image, let logo { image.draw(in: logo) }
+    /// Draws the tile (when `tileColor` is given), the logo into its box and each name line on its baseline,
+    /// Helvetica-Bold.
+    nonisolated func draw(logo image: UIImage?, nameColor: UIColor, tileColor: UIColor? = nil) {
+        if let image, let logo {
+            if let tileColor, let tile {
+                tileColor.setFill()
+                UIBezierPath(roundedRect: tile, cornerRadius: 6).fill()
+            }
+            image.draw(in: logo)
+        }
         let font = UIFont(name: "Helvetica-Bold", size: nameSize) ?? .boldSystemFont(ofSize: nameSize)
         for line in lines {
             (line.text as NSString).draw(

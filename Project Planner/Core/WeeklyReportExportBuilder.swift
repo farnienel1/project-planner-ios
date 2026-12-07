@@ -229,14 +229,16 @@ enum WeeklyReportExportBuilder {
         navy.setFill()
         path.fill()
 
-        // RULEBOOK 1.112.0 §29.1 (owner 7 Dec): the shared brand row — the logo (within 150 × 44) and the company
-        // name beside it, vertically centred in the band, ending 14 points inside its right edge (`documentBrandRow`).
+        // RULEBOOK 1.112.0 §29.1 (owner 7 Dec): the shared brand row — the logo (within 150 × 44) on a white tile, so a
+        // dark or transparent logo shows on the navy band as on the site audit report, and the company name beside it,
+        // vertically centred in the band, ending 14 points inside its right edge (`documentBrandRow`).
         let brandRight = headerRect.maxX - 14
         let brandMax = (contentWidth * 0.45).rounded()
-        let measured = DocumentBrandRow.layout(y: 0, right: brandRight, maxWidth: brandMax, name: context.organizationName, logo: context.logoImage)
+        let tilePadding: CGFloat = 4
+        let measured = DocumentBrandRow.layout(y: 0, right: brandRight, maxWidth: brandMax, name: context.organizationName, logo: context.logoImage, logoPadding: tilePadding)
         let brandTop = headerRect.minY + (headerHeight - (measured?.height ?? 0)) / 2
-        DocumentBrandRow.layout(y: brandTop, right: brandRight, maxWidth: brandMax, name: context.organizationName, logo: context.logoImage)?
-            .draw(logo: context.logoImage, nameColor: .white)
+        DocumentBrandRow.layout(y: brandTop, right: brandRight, maxWidth: brandMax, name: context.organizationName, logo: context.logoImage, logoPadding: tilePadding)?
+            .draw(logo: context.logoImage, nameColor: .white, tileColor: .white)
 
         let titleAttrs: [NSAttributedString.Key: Any] = [
             .font: UIFont.systemFont(ofSize: 16, weight: .black),

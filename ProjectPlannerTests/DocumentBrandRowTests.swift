@@ -46,4 +46,34 @@ final class DocumentBrandRowTests: XCTestCase {
         }
         XCTAssertGreaterThan(data.count, 500)
     }
+
+    /// Review of #348: the weekly report's white tile — the rulebook's `tile` is the logo plus its padding.
+    func testLogoPaddingGivesATileAroundTheLogo() throws {
+        let row = try XCTUnwrap(DocumentBrandRow.layout(y: 14, right: 567, maxWidth: 240, name: "Raccord MEP", logo: image(240, 420), logoPadding: 4))
+        let logo = try XCTUnwrap(row.logo), tile = try XCTUnwrap(row.tile)
+        XCTAssertEqual(tile.minX, logo.minX - 4, accuracy: 0.05)
+        XCTAssertEqual(tile.width, logo.width + 8, accuracy: 0.05)
+        XCTAssertEqual(tile.height, logo.height + 8, accuracy: 0.05)
+        XCTAssertLessThanOrEqual(row.height, 72, "fits the weekly report's 72-point band")
+    }
+
+    /// Review of #348: only the newest PDF build may write the screen's PDF (a build of the audit before an edit that
+    /// finishes late is ignored).
+    func testOnlyTheLatestPDFBuildWins() {
+        var generations = SiteAuditPDFBuildGeneration()
+        let beforeEdit = generations.begin()
+        let afterEdit = generations.begin()
+        XCTAssertFalse(generations.isLatest(beforeEdit))
+        XCTAssertTrue(generations.isLatest(afterEdit))
+    }
+
+    /// Review of #348: a kept photo is costed by its decoded size, and sign-out empties the cache.
+    func testPhotoCacheCostAndSignOut() {
+        let photo = image(1280, 960)
+        XCTAssertEqual(SiteAuditPhotoCache.cost(of: photo), Int(1280 * 960 * photo.scale * photo.scale * 4))
+        SiteAuditPhotoCache.shared.keep(photo, for: "https://example.test/a.jpg")
+        XCTAssertNotNil(SiteAuditPhotoCache.shared.image(for: "https://example.test/a.jpg"))
+        NotificationCenter.default.post(name: .userDidSignOut, object: nil)
+        XCTAssertNil(SiteAuditPhotoCache.shared.image(for: "https://example.test/a.jpg"))
+    }
 }
