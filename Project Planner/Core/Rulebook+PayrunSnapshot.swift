@@ -32,12 +32,19 @@ nonisolated struct PayrunSnapshotPeriods: Codable, Hashable, Sendable {
 /// range.
 nonisolated struct PayrunSnapshotLink: Codable, Hashable, Sendable {
     var kind: String
+    /// RULEBOOK 1.116.0 §7: `mine` (the viewer's own My Timesheets / My Overtime, Expenses & Price Work) or `users` (the
+    /// person under User Timesheets / Users'). Missing (a script before 1.116.0) reads as `users`.
+    var scope: String?
+    /// The id the destination opens: the person as its list has them, or the viewer's own id for `mine`.
     var personId: String
     var start: String
     var end: String
     /// RULEBOOK 1.79.0: a Timesheet cell names the stored sheet it reports (the pay run's latest version); nil with no
     /// stored sheet. The review screen opens that pay run's latest version for the person.
     var documentId: String?
+
+    /// RULEBOOK 1.116.0: the link opens the viewer's own page.
+    var opensOwnPage: Bool { scope == "mine" }
 }
 
 /// `PayrunSnapshotCell`: `tone` is `neutral` | `good` | `warn` | `blocked`; red (`blocked`) cells have no link.
@@ -117,13 +124,18 @@ extension CanonicalBusinessEngine {
 
     /// `payrunSnapshotRows(input)`: one row per person for `period`, sorted by name. `bookings` (every booking as overtime
     /// inputs), `overtimeReviews` and `operatives` let a saved overtime report's out-of-date check run, as web.
+    /// RULEBOOK 1.116.0 §7: `viewer` (the signed-in person, `PayrunSnapshotPeople.person`) and `timesheetSubjectIds`
+    /// (`userTimesheetSubjects`, the people User Timesheets opens) let the script link a cell only where its page shows
+    /// that person; a nil viewer gives no links.
     nonisolated static func payrunSnapshotRows(
         roster: [[String: Any]],
         organization: [String: Any],
         period: PayrunSnapshotPeriod,
         inputs: PayrunSnapshotInputs,
         bookings: [OvertimeBookingInput],
-        operatives: [[String: Any]]
+        operatives: [[String: Any]],
+        viewer: [String: Any]?,
+        timesheetSubjectIds: [String]
     ) -> [PayrunSnapshotRow] {
         let input: [String: Any] = [
             "roster": roster,
@@ -139,6 +151,8 @@ extension CanonicalBusinessEngine {
             "expenses": RulebookJSON.object(inputs.expenses) ?? [Any](),
             "bookings": bookings.map(\.json),
             "operatives": operatives,
+            "viewer": viewer ?? NSNull(),
+            "timesheetSubjectIds": timesheetSubjectIds,
         ]
         return RulebookJSON.decode([PayrunSnapshotRow].self, from: callJSON("payrunSnapshotRows", arguments: [input])) ?? []
     }

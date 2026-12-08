@@ -308,7 +308,13 @@ struct PayrunSnapshotView: View {
             period: current,
             inputs: withChanges,
             bookings: bookings,
-            operatives: operatives
+            operatives: operatives,
+            // RULEBOOK 1.116.0 §7: the destinations' own lists decide which cells link (`overtimeUserSubjects` inside
+            // the script, `userTimesheetSubjects` here) — a cell whose page would not show that person is plain text.
+            viewer: userStore.displayUser.map { PayrunSnapshotPeople.person($0) },
+            timesheetSubjectIds: userStore.displayUser.flatMap {
+                UserTimesheetAccessRulebook.subjectUserIds(viewer: $0, members: userStore.organizationUsers)
+            } ?? []
         )
         // Web #342 `reportGatePeople`: only the people who get a row are waited for.
         let rowPeople = rows.compactMap { personById[$0.personId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()] }
@@ -321,16 +327,22 @@ struct PayrunSnapshotView: View {
     private func destination(_ link: PayrunSnapshotLink) -> some View {
         let range = OvertimeDayRange(start: link.start, end: link.end)
         Group {
+            // RULEBOOK 1.116.0 §7: the viewer's own row (`scope` "mine") opens their own pages.
+            let scope: OvertimeScope = link.opensOwnPage ? .mine : .review
             switch link.kind {
             case "timesheet":
                 let settings = firebaseBackend.currentOrganization?.settings.invoicing ?? .default
-                OperativeTimesheetsView(settings: settings, week: week(for: link, settings: settings), initialReviewUserId: link.personId)
+                if link.opensOwnPage {
+                    MyTimesheetView(settings: settings, week: week(for: link, settings: settings))
+                } else {
+                    OperativeTimesheetsView(settings: settings, week: week(for: link, settings: settings), initialReviewUserId: link.personId)
+                }
             case "overtime":
-                OvertimeLinesView(subjectId: link.personId, scope: .review, range: range)
+                OvertimeLinesView(subjectId: link.personId, scope: scope, range: range)
             case "expenses":
-                PayeClaimsRangeView(kind: .expense, subjectId: link.personId, scope: .review, range: range)
+                PayeClaimsRangeView(kind: .expense, subjectId: link.personId, scope: scope, range: range)
             default:
-                PayeClaimsRangeView(kind: .priceWork, subjectId: link.personId, scope: .review, range: range)
+                PayeClaimsRangeView(kind: .priceWork, subjectId: link.personId, scope: scope, range: range)
             }
         }
         .environmentObject(firebaseBackend)

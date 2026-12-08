@@ -2752,7 +2752,8 @@ enum TimesheetEntryTarget: Equatable {
     case expense(UUID)
 }
 
-private struct MyTimesheetView: View {
+/// Internal (not private) so the Payrun Snapshot opens the viewer's own sheet (RULEBOOK 1.116.0 §7, `scope` "mine").
+struct MyTimesheetView: View {
     @EnvironmentObject var firebaseBackend: FirebaseBackend
     @EnvironmentObject private var smartCache: SmartCacheService
     /// RULEBOOK 1.43.0 §8 (review r318): the period's bookings are asked for again when the app becomes active.

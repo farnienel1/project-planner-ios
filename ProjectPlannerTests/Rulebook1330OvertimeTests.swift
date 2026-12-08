@@ -381,7 +381,10 @@ final class Rulebook1330OvertimeTests: XCTestCase {
             period: try XCTUnwrap(periods.paye),
             inputs: PayrunSnapshotInputs(overtimeRequests: [pending], expenses: [fuel]),
             bookings: [],
-            operatives: []
+            operatives: [],
+            // RULEBOOK 1.116.0: the line manager looks; Sam is theirs, their own row opens their own page.
+            viewer: people[1],
+            timesheetSubjectIds: []
         )
         XCTAssertEqual(rows.map(\.name), ["Lee Manager", "Sam Test"])
         let sam = try XCTUnwrap(rows.last)
@@ -390,7 +393,7 @@ final class Rulebook1330OvertimeTests: XCTestCase {
         XCTAssertEqual(sam.cells.timesheet.tone, "blocked")
         XCTAssertNil(sam.cells.timesheet.link, "red cells open nothing")
         XCTAssertEqual(sam.cells.overtime.label, "Submitted")
-        XCTAssertEqual(sam.cells.overtime.link, PayrunSnapshotLink(kind: "overtime", personId: "TEST-sam", start: "2026-10-26", end: "2026-11-25"))
+        XCTAssertEqual(sam.cells.overtime.link, PayrunSnapshotLink(kind: "overtime", scope: "users", personId: "TEST-sam", start: "2026-10-26", end: "2026-11-25"))
         XCTAssertEqual(sam.cells.expenses.label, "1 item, no report")
         XCTAssertEqual(sam.cells.expenses.link?.kind, "expenses")
         XCTAssertEqual(sam.cells.priceWork.label, "No items")
@@ -398,6 +401,7 @@ final class Rulebook1330OvertimeTests: XCTestCase {
         XCTAssertEqual(lee.employmentLabel, "Self-employed")
         XCTAssertEqual(lee.cells.overtime.label, "Self Employed")
         XCTAssertEqual(lee.cells.timesheet.link?.kind, "timesheet")
+        XCTAssertEqual(lee.cells.timesheet.link?.scope, "mine")
         XCTAssertEqual(
             CanonicalBusinessEngine.payrunSnapshotColumns,
             ["Name", "User level", "Employment type", "Timesheet", "Overtime", "Expenses", "Price work"]
