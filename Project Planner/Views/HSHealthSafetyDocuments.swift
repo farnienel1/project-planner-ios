@@ -33,26 +33,35 @@ struct HSRowFileButton: View {
     let onOpen: (URL) -> Void
 
     var body: some View {
-        if let fileURL {
-            Button {
-                HSHaptic.tap()
-                onOpen(fileURL)
-            } label: {
-                Label("View", systemImage: "eye.fill")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(HS.blue)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(Capsule().fill(HS.blue.opacity(0.12)))
-            }
-            .buttonStyle(HSPressStyle())
-            .accessibilityIdentifier(identifier)
-        } else {
-            Text("No file")
-                .font(HSFont.meta)
-                .foregroundStyle(HS.slate2)
+        // Owner request 7 Dec (not stepped): "No file" takes the View button's width, so the status badge to its
+        // left sits in the same place on every row.
+        ZStack(alignment: .trailing) {
+            viewCapsule.hidden()
+            if let fileURL {
+                Button {
+                    HSHaptic.tap()
+                    onOpen(fileURL)
+                } label: {
+                    viewCapsule
+                }
+                .buttonStyle(HSPressStyle())
                 .accessibilityIdentifier(identifier)
+            } else {
+                Text("No file")
+                    .font(HSFont.meta)
+                    .foregroundStyle(HS.slate2)
+                    .accessibilityIdentifier(identifier)
+            }
         }
+    }
+
+    private var viewCapsule: some View {
+        Label("View", systemImage: "eye.fill")
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(HS.blue)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(Capsule().fill(HS.blue.opacity(0.12)))
     }
 }
 
