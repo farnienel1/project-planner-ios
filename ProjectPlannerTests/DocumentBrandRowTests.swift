@@ -1,5 +1,6 @@
 import XCTest
 import UIKit
+import PDFKit
 @testable import Project_Planner
 
 /// RULEBOOK 1.112.0 §29.1 (owner report 7 Dec: "logo and company name don't align well on site audits. check all
@@ -55,6 +56,20 @@ final class DocumentBrandRowTests: XCTestCase {
         XCTAssertEqual(tile.width, logo.width + 8, accuracy: 0.05)
         XCTAssertEqual(tile.height, logo.height + 8, accuracy: 0.05)
         XCTAssertLessThanOrEqual(row.height, 72, "fits the weekly report's 72-point band")
+    }
+
+    /// Row 1.215 (render check 8 Dec): with a wide logo the weekly report's company name is not cut to one word — the
+    /// row may use the band to the right of "PROJECT PLANNER / WEEKLY REPORT".
+    func testWeeklyReportPrintsAnOrdinaryNameWholeBesideAWideLogo() throws {
+        let context = WeeklyReportExportBuilder.Context(
+            organizationName: "TEST Raccord MEP Ltd", periodStart: Date(timeIntervalSince1970: 1_762_128_000),
+            periodEnd: Date(timeIntervalSince1970: 1_762_646_400), invoicingPeriodLabel: nil, logoImage: image(800, 160),
+            sections: [.init(title: "Labour", headers: ["Name"], rows: [["TEST Sam"]], totalRow: nil)]
+        )
+        let data = try XCTUnwrap(WeeklyReportExportBuilder.makePDF(context: context))
+        let text = try XCTUnwrap(PDFDocument(data: data)?.page(at: 0)?.string)
+        XCTAssertTrue(text.contains("Ltd"), text)
+        XCTAssertFalse(text.contains("…"), text)
     }
 
     /// Review of #348: only the newest PDF build may write the screen's PDF (a build of the audit before an edit that
