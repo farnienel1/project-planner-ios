@@ -132,7 +132,7 @@ final class PayeClaimReportCanvas {
 
     // MARK: Header block (the invoice's title block)
 
-    /// Title (and an optional cyan line under it), the logo on the right, a navy rule, then label / value pairs in
+    /// Title (and an optional cyan line under it), the brand row (logo and company name) on the right, a navy rule, then label / value pairs in
     /// `columns` columns. Same in measuring and drawing passes.
     func headerBlock(
         eyebrow: String?,
@@ -140,19 +140,25 @@ final class PayeClaimReportCanvas {
         titleSize: CGFloat,
         brandLine: String?,
         logo: UIImage?,
+        companyName: String? = nil,
         meta: [(label: String, value: String)],
         columns: Int
     ) {
         let top = y
-        var logoWidth: CGFloat = 0
-        let logoHeight: CGFloat = 44
-        if let logo, logo.size.height > 0, logo.size.width > 0 {
-            logoWidth = min(120, logo.size.width * logoHeight / logo.size.height)
-            if drawing {
-                logo.draw(in: CGRect(x: left + width - logoWidth, y: top, width: logoWidth, height: logoHeight))
-            }
-        }
-        let textWidth = width - (logoWidth > 0 ? logoWidth + 14 : 0)
+        // RULEBOOK 1.112.0 §29.1 (owner 7 Dec): the shared brand row — logo and company name on one row at the top
+        // right, centred on the title's capitals (`documentBrandRow`), as web `InvoiceFamilyPdf.titleBlock`.
+        let titleFont = UIFont.systemFont(ofSize: titleSize, weight: .bold)
+        let brandName = companyName ?? meta.first(where: { $0.label.uppercased() == "COMPANY" })?.value ?? ""
+        let eyebrowShown = !(eyebrow ?? "").isEmpty
+        let titleTop = top + (eyebrowShown ? 16 : 0)
+        let capMiddle = titleTop + titleFont.ascender - titleFont.capHeight / 2
+        let right = left + width
+        let maxWidth = (width / 2).rounded()
+        let measured = DocumentBrandRow.layout(y: 0, right: right, maxWidth: maxWidth, name: brandName, logo: logo)
+        let brandTop = max(top, capMiddle - (measured?.height ?? 0) / 2)
+        let brand = DocumentBrandRow.layout(y: brandTop, right: right, maxWidth: maxWidth, name: brandName, logo: logo)
+        if drawing { brand?.draw(logo: logo, nameColor: PayeClaimPDFStyle.navy) }
+        let textWidth = brand.map { $0.x - left - 16 } ?? width
         var cursor = top
         if let eyebrow, !eyebrow.isEmpty {
             let font = UIFont.systemFont(ofSize: 10.5, weight: .bold)
@@ -160,7 +166,6 @@ final class PayeClaimReportCanvas {
             if drawing { Self.draw(eyebrow, font: font, color: PayeClaimPDFStyle.cyan, in: CGRect(x: left, y: cursor, width: textWidth, height: h)) }
             cursor += h + 3
         }
-        let titleFont = UIFont.systemFont(ofSize: titleSize, weight: .bold)
         let titleHeight = min(Self.height(title, font: titleFont, width: textWidth), titleSize * 2.6)
         if drawing { Self.draw(title, font: titleFont, color: PayeClaimPDFStyle.navy, in: CGRect(x: left, y: cursor, width: textWidth, height: titleHeight)) }
         cursor += titleHeight + 2
@@ -169,7 +174,7 @@ final class PayeClaimReportCanvas {
             if drawing { Self.draw(brandLine, font: font, color: PayeClaimPDFStyle.cyan, in: CGRect(x: left, y: cursor, width: textWidth, height: 14), lines: 1) }
             cursor += 14
         }
-        let ruleY = max(cursor, top + logoHeight) + 8
+        let ruleY = max(cursor, brandTop + (brand?.height ?? 0)) + 8
         if drawing {
             PayeClaimPDFStyle.navy.setFill()
             UIRectFill(CGRect(x: left, y: ruleY, width: width, height: 1.6))
@@ -396,7 +401,7 @@ enum PayeClaimReportPDF {
             drawSummary(layout, logo: logo, canvas: canvas)
             for (heading, content) in zip(layout.evidencePages, contents) {
                 drawEvidencePage(heading, content: content, approvedByLabel: layout.isPriceWork ? "APPROVED BY" : nil,
-                                 logo: logo, canvas: canvas, notDrawnNote: notDrawnNote, unreadableNote: unreadableNote)
+                                 logo: logo, companyName: layout.companyName, canvas: canvas, notDrawnNote: notDrawnNote, unreadableNote: unreadableNote)
             }
         }
         let label = report.kind == PayeClaimKind.priceWork.rawValue ? "price-work" : "expenses"
@@ -606,6 +611,7 @@ enum PayeClaimReportPDF {
         content: EvidenceContent,
         approvedByLabel: String?,
         logo: UIImage?,
+        companyName: String? = nil,
         canvas: PayeClaimReportCanvas,
         notDrawnNote: String,
         unreadableNote: String
@@ -623,6 +629,7 @@ enum PayeClaimReportPDF {
             titleSize: 22,
             brandLine: nil,
             logo: logo,
+            companyName: companyName,
             meta: meta,
             columns: approvedByLabel == nil ? 3 : 4
         )

@@ -133,14 +133,33 @@ enum SiteAuditPDFBuilder {
             return nil
         }
         let fileName = (layout["fileName"] as? String) ?? "SiteAudit.pdf"
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent(fileName)
+        // Review of #348: every build writes into its own folder (the file keeps the rulebook's name for the share
+        // sheet), so an older build that finishes late can never overwrite the newest PDF on disk.
+        let folder = buildsFolder.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let url = folder.appendingPathComponent(fileName)
         do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             try render(layout: layout, images: images, to: url)
             return url
         } catch {
+            try? FileManager.default.removeItem(at: folder)
             print("PDF generation error: \(error.localizedDescription)")
             return nil
         }
+    }
+
+    /// Where each site audit PDF build gets its own folder.
+    nonisolated static var buildsFolder: URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("SiteAuditPDFBuilds", isDirectory: true)
+    }
+
+    /// Deletes the folder of a build that was superseded (or lost to a newer one). Only a folder directly inside
+    /// `buildsFolder` is ever removed.
+    nonisolated static func discardBuild(at url: URL?) {
+        guard let url else { return }
+        let folder = url.deletingLastPathComponent().standardizedFileURL
+        guard folder.deletingLastPathComponent().standardizedFileURL.path == buildsFolder.standardizedFileURL.path else { return }
+        try? FileManager.default.removeItem(at: folder)
     }
 
     // MARK: - Photos of a saved audit
@@ -155,6 +174,24 @@ enum SiteAuditPDFBuilder {
         guard let (data, response) = try? await URLSession.shared.data(for: request) else { return nil }
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) { return nil }
         return UIImage(data: data)
+    }
+
+    /// A stored photo ready for the PDF (`SiteAuditMediaProcessor.normalizedForDisplay`, off the main thread). Owner
+    /// report 7 Dec (Share slow) and review of #348: the prepared photo is kept while the app runs, costed by its
+    /// decoded size (width × height × scale² × 4 bytes, 48 MB in all), so opening the audit again does not download or
+    /// prepare it again. Emptied on sign-out, a change of signed-in user and a company switch (`SiteAuditPhotoCache`).
+    nonisolated static func loadPreparedPhoto(urlString: String?) async -> UIImage? {
+        guard let url = CanonicalBusinessEngine.safeExternalURL(urlString) else { return nil }
+        let key = url.absoluteString
+        if let kept = SiteAuditPhotoCache.shared.image(for: key) { return kept }
+        // A download that is still running when the cache is emptied (sign-out, company switch) must not refill it.
+        let generation = SiteAuditPhotoCache.shared.generation
+        guard let raw = await loadStoredPhoto(urlString: urlString) else { return nil }
+        let prepared = await Task.detached(priority: .utility) {
+            SiteAuditMediaProcessor.normalizedForDisplay(raw)
+        }.value
+        SiteAuditPhotoCache.shared.keep(prepared, for: key, generation: generation)
+        return prepared
     }
 
     /// What the share button says when some photos could not be drawn (nil when every photo is in the PDF). The same
@@ -307,4 +344,65 @@ enum SiteAuditPDFBuilder {
         guard let data = resized.pngData() else { return resized }
         return UIImage(data: data) ?? resized
     }
+}
+
+/// Prepared site audit photos kept for the PDF (review of #348). NSCache is thread-safe and the system empties it under
+/// memory pressure; this also empties it when the signed-in user changes, on sign-out and when a company loads, so no
+/// photo of another company or person stays in memory.
+final class SiteAuditPhotoCache: @unchecked Sendable {
+    nonisolated static let shared = SiteAuditPhotoCache()
+    nonisolated static let totalCostLimit = 48 * 1024 * 1024
+
+    nonisolated(unsafe) private let cache: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.totalCostLimit = SiteAuditPhotoCache.totalCostLimit
+        return cache
+    }()
+    nonisolated(unsafe) private var observers: [NSObjectProtocol] = []
+
+    nonisolated private init() {
+        let center = NotificationCenter.default
+        for name in [Notification.Name.userDidSignOut, .firebaseAuthUIDChanged, .organizationDidLoad] {
+            observers.append(center.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in self?.removeAll() })
+        }
+    }
+
+    /// Decoded bytes of an image: width × height × scale² × 4.
+    nonisolated static func cost(of image: UIImage) -> Int {
+        let scale = image.scale
+        return max(1, Int(image.size.width * image.size.height * scale * scale * 4))
+    }
+
+    nonisolated(unsafe) private let lock = NSLock()
+    nonisolated(unsafe) private var emptied = 0
+
+    /// Goes up each time the cache is emptied. Read it before a download starts and pass it to `keep`.
+    nonisolated var generation: Int { lock.withLock { emptied } }
+
+    nonisolated func image(for key: String) -> UIImage? { cache.object(forKey: key as NSString) }
+    /// Keeps the photo only if the cache has not been emptied since `generation` was read.
+    nonisolated func keep(_ image: UIImage, for key: String, generation: Int) {
+        lock.withLock {
+            guard generation == emptied else { return }
+            cache.setObject(image, forKey: key as NSString, cost: Self.cost(of: image))
+        }
+    }
+    nonisolated func removeAll() {
+        lock.withLock {
+            emptied += 1
+            cache.removeAllObjects()
+        }
+    }
+}
+
+/// Which PDF build is the latest (review of #348): only the newest build may write the screen's PDF, so a build of
+/// the audit as it was before an edit can never replace the PDF of the edited audit.
+struct SiteAuditPDFBuildGeneration: Equatable {
+    private(set) var current = 0
+    /// Starts a build and returns its number.
+    mutating func begin() -> Int {
+        current += 1
+        return current
+    }
+    func isLatest(_ generation: Int) -> Bool { generation == current }
 }
