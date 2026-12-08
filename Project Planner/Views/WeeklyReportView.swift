@@ -1007,31 +1007,21 @@ struct WeeklyReportView: View {
         let projectKinds: Set<String> = [ManagerLocationType.project.rawValue, ManagerLocationType.smallWork.rawValue]
         let projectRows = workRows(pay.built, pay.result.paidDays.filter { projectKinds.contains($0.locationKind) })
         let grouped = Dictionary(grouping: projectRows) { "\($0.projectName)|\($0.jobNumber)" }
-        var projectCells: [[String]] = []
-        var projectHours = 0.0
-        var projectDays = 0.0
+        var projectGroups: [ProjectBreakdownGroup] = []
         for key in grouped.keys.sorted() {
             guard let group = grouped[key] else { continue }
             var groupHours = 0.0
             var groupDays = 0.0
+            var lines: [[String]] = []
             for row in group.sorted(by: projectWorkRowSort) {
                 let tradeCell = row.tradeDisplay == "—" ? "" : row.tradeDisplay
-                projectCells.append([row.projectName, row.jobNumber, row.personName, tradeCell, row.role, hoursText(row.hours), daysText(row.days)])
+                lines.append([row.projectName, row.jobNumber, row.personName, tradeCell, row.role, hoursText(row.hours), daysText(row.days)])
                 groupHours += row.hours
                 groupDays += row.days
             }
-            projectHours += groupHours
-            projectDays += groupDays
-            projectCells.append(["", "", "", "", "Project Total", hoursText(groupHours), daysText(groupDays)])
+            projectGroups.append(ProjectBreakdownGroup(lines: lines, hours: groupHours, days: groupDays))
         }
-        sections.append(
-            WeeklyReportExportBuilder.Section(
-                title: "🏗  Project Breakdown",
-                headers: ["Project", "Job No.", "Person", "Trade", "Role", "Hours", "Paid days"],
-                rows: projectCells,
-                totalRow: ["", "", "", "", "All Project Work Total", hoursText(projectHours), daysText(projectDays)]
-            )
-        )
+        sections.append(Self.projectBreakdownSection(projectGroups))
 
         var subcontractorTotal = 0.0
         let subRows = try subcontractorRows().map { row -> [String] in
@@ -1151,6 +1141,38 @@ struct WeeklyReportView: View {
         return sections
     }
 
+    /// One project's rows in the Project Breakdown: its person lines and the hours and paid days they add up to.
+    struct ProjectBreakdownGroup {
+        let lines: [[String]]
+        let hours: Double
+        let days: Double
+    }
+
+    /// The Project Breakdown: each project's lines, then its "Project Total" row, then "All Project Work Total".
+    /// Each "Project Total" is a total row (bold in the PDF and Excel, web tone 'total'; owner 8 Dec 2026, checklist
+    /// 1.214). Layout only: the figures are the sums the caller passes.
+    static func projectBreakdownSection(_ groups: [ProjectBreakdownGroup]) -> WeeklyReportExportBuilder.Section {
+        var rows: [[String]] = []
+        var totalRows = Set<Int>()
+        var allHours = 0.0
+        var allDays = 0.0
+        for group in groups {
+            rows.append(contentsOf: group.lines)
+            totalRows.insert(rows.count)
+            rows.append(["", "", "", "", "Project Total", reportHoursText(group.hours), reportDaysText(group.days)])
+            allHours += group.hours
+            allDays += group.days
+        }
+        var section = WeeklyReportExportBuilder.Section(
+            title: "🏗  Project Breakdown",
+            headers: ["Project", "Job No.", "Person", "Trade", "Role", "Hours", "Paid days"],
+            rows: rows,
+            totalRow: ["", "", "", "", "All Project Work Total", reportHoursText(allHours), reportDaysText(allDays)]
+        )
+        section.totalRows = totalRows
+        return section
+    }
+
     /// RULEBOOK 1.51.0 §7 (Q1–Q3): the Pay Summary as `weeklyReportPayRows` returns it — Person | Role | Dates | Line |
     /// Hours | Days | Rate | Pay (`WEEKLY_REPORT_PAY_COLUMNS`); then "<name> total" and the person's invoice check line
     /// (amber when it does not match) and a blank row; then the Grand Total and `PAY_HIDDEN_NOTE` when someone's pay is
@@ -1159,6 +1181,7 @@ struct WeeklyReportView: View {
         var rows: [[String]] = []
         var warnRows = Set<Int>()
         var spanRows = Set<Int>()
+        var totalRows = Set<Int>()
         for person in pay.people {
             for line in person.lines {
                 let claim = line.source == "claim"
@@ -1173,6 +1196,8 @@ struct WeeklyReportView: View {
                     line.payLabel ?? OrgMoney.format(line.pay),
                 ])
             }
+            // Owner request 8 Dec 2026 (checklist 1.214; web tone 'total'): "<name> total" is bold in the PDF and Excel.
+            totalRows.insert(rows.count)
             rows.append(["", "", "", "\(person.person) total", "", "", "", person.personTotalLabel ?? OrgMoney.format(person.personTotal)])
             if let check = person.check {
                 if check.tone == "warn" { warnRows.insert(rows.count) }
@@ -1192,6 +1217,7 @@ struct WeeklyReportView: View {
         )
         section.warnRows = warnRows
         section.spanRows = spanRows
+        section.totalRows = totalRows
         return section
     }
 

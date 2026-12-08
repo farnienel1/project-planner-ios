@@ -20,6 +20,9 @@ enum WeeklyReportExportBuilder {
         var warnRows: Set<Int> = []
         /// Rows whose one text runs across the table (a Pay Summary check line).
         var spanRows: Set<Int> = []
+        /// Rows drawn bold, like `totalRow` (web tone `'total'`): each Pay Summary "<name> total". Owner request
+        /// 8 Dec 2026 (checklist 1.214), layout only.
+        var totalRows: Set<Int> = []
     }
 
     struct Context {
@@ -54,7 +57,14 @@ enum WeeklyReportExportBuilder {
     // MARK: - XLSX
 
     private static func writeXLSX(context: Context, to url: URL) throws {
+        try SimpleZipWriter.writeArchive(entries: workbookEntries(context: context), to: url)
+    }
+
+    /// The .xlsx parts. Every section's total row and each Pay Summary "<name> total" row are bold (cell style 1),
+    /// as in the PDF and on web (owner request 8 Dec 2026, checklist 1.214). Layout only: the cells are unchanged.
+    static func workbookEntries(context: Context) -> [String: Data] {
         var rows: [[String]] = []
+        var boldRows = Set<Int>()
         rows.append(["⬛ PROJECT PLANNER", "", "", "", "WEEKLY REPORT", "", "", ""])
         rows.append(["", "", "", "", "Period:  \(formatPeriod(context.periodStart, context.periodEnd))", "", "", ""])
         if let invoicing = context.invoicingPeriodLabel, !invoicing.isEmpty {
@@ -68,9 +78,13 @@ enum WeeklyReportExportBuilder {
             if section.rows.isEmpty {
                 rows.append(Array(repeating: "", count: max(section.headers.count, 1)))
             } else {
-                rows.append(contentsOf: section.rows)
+                for (index, row) in section.rows.enumerated() {
+                    if section.totalRows.contains(index) { boldRows.insert(rows.count) }
+                    rows.append(row)
+                }
             }
             if let totalRow = section.totalRow {
+                boldRows.insert(rows.count)
                 rows.append(totalRow)
             }
             if let note = section.note, !note.isEmpty {
@@ -79,7 +93,7 @@ enum WeeklyReportExportBuilder {
             rows.append([""])
         }
 
-        let sheetXML = worksheetXML(rows: rows)
+        let sheetXML = worksheetXML(rows: rows, boldRows: boldRows)
         let workbookXML = """
         <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
         <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
@@ -90,6 +104,7 @@ enum WeeklyReportExportBuilder {
         <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
         <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
           <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+          <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
         </Relationships>
         """
         let rootRels = """
@@ -105,36 +120,50 @@ enum WeeklyReportExportBuilder {
           <Default Extension="xml" ContentType="application/xml"/>
           <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
           <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+          <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
         </Types>
         """
 
-        try SimpleZipWriter.writeArchive(
-            entries: [
-                "[Content_Types].xml": Data(contentTypes.utf8),
-                "_rels/.rels": Data(rootRels.utf8),
-                "xl/workbook.xml": Data(workbookXML.utf8),
-                "xl/_rels/workbook.xml.rels": Data(relsXML.utf8),
-                "xl/worksheets/sheet1.xml": Data(sheetXML.utf8),
-            ],
-            to: url
-        )
+        return [
+            "[Content_Types].xml": Data(contentTypes.utf8),
+            "_rels/.rels": Data(rootRels.utf8),
+            "xl/workbook.xml": Data(workbookXML.utf8),
+            "xl/_rels/workbook.xml.rels": Data(relsXML.utf8),
+            "xl/styles.xml": Data(stylesXML.utf8),
+            "xl/worksheets/sheet1.xml": Data(sheetXML.utf8),
+        ]
     }
 
-    static func worksheetXML(rows: [[String]]) -> String {
+    /// Cell style 1 is bold (`VariationWorkbookBuilder` uses the same layout).
+    static let boldCellStyle = 1
+
+    static let stylesXML = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
+        + "<styleSheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">"
+        + "<fonts count=\"2\"><font><sz val=\"11\"/><name val=\"Calibri\"/></font><font><b/><sz val=\"11\"/><name val=\"Calibri\"/></font></fonts>"
+        + "<fills count=\"2\"><fill><patternFill patternType=\"none\"/></fill><fill><patternFill patternType=\"gray125\"/></fill></fills>"
+        + "<borders count=\"1\"><border><left/><right/><top/><bottom/><diagonal/></border></borders>"
+        + "<cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs>"
+        + "<cellXfs count=\"2\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/>"
+        + "<xf numFmtId=\"0\" fontId=\"1\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyFont=\"1\"/></cellXfs>"
+        + "<cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles>"
+        + "</styleSheet>"
+
+    static func worksheetXML(rows: [[String]], boldRows: Set<Int> = []) -> String {
         var xml = """
         <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
         <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
           <sheetData>
         """
         for (rowIndex, row) in rows.enumerated() {
+            let style = boldRows.contains(rowIndex) ? " s=\"\(boldCellStyle)\"" : ""
             xml += "<row r=\"\(rowIndex + 1)\">"
             for (colIndex, value) in row.enumerated() {
                 let cellRef = columnName(colIndex + 1) + "\(rowIndex + 1)"
                 let escaped = ExportTextEscaping.escapeHTML(ExportTextEscaping.spreadsheetFormulaPrefix(value))
                 if value.isEmpty {
-                    xml += "<c r=\"\(cellRef)\"/>"
+                    xml += "<c r=\"\(cellRef)\"\(style)/>"
                 } else {
-                    xml += "<c r=\"\(cellRef)\" t=\"inlineStr\"><is><t>\(escaped)</t></is></c>"
+                    xml += "<c r=\"\(cellRef)\"\(style) t=\"inlineStr\"><is><t>\(escaped)</t></is></c>"
                 }
             }
             xml += "</row>"
@@ -288,6 +317,11 @@ enum WeeklyReportExportBuilder {
         return origin.y + 44
     }
 
+    /// The PDF font of a table row: bold for a total row (`Section.totalRows`), regular otherwise.
+    static func rowFont(section: Section, rowIndex: Int) -> UIFont {
+        section.totalRows.contains(rowIndex) ? UIFont.systemFont(ofSize: 8.5, weight: .bold) : UIFont.systemFont(ofSize: 8.5)
+    }
+
     private static func drawSection(
         section: Section,
         pdf: UIGraphicsPDFRendererContext,
@@ -340,10 +374,14 @@ enum WeeklyReportExportBuilder {
                     withAttributes: [.font: UIFont.systemFont(ofSize: 8.5, weight: .semibold), .foregroundColor: color]
                 )
             } else {
+                // A total row inside the table (each Pay Summary "<name> total"; web tone 'total') is bold, like the
+                // section's own total row. Owner request 8 Dec 2026 (checklist 1.214), layout only.
+                let font = rowFont(section: section, rowIndex: rowIndex)
+                let rowColor = section.totalRows.contains(rowIndex) && !section.warnRows.contains(rowIndex) ? navy : color
                 for (index, cell) in row.enumerated() {
                     (cell as NSString).draw(
                         in: CGRect(x: margin + CGFloat(index) * colWidth + 4, y: y + 4, width: colWidth - 6, height: 28),
-                        withAttributes: [.font: UIFont.systemFont(ofSize: 8.5), .foregroundColor: color]
+                        withAttributes: [.font: font, .foregroundColor: rowColor]
                     )
                 }
             }
