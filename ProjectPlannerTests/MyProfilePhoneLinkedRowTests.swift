@@ -228,7 +228,168 @@ final class MyProfilePhoneLinkedRowTests: XCTestCase {
         let view = try source("Project Planner/Views/SettingsHubSupportViews.swift")
         XCTAssertTrue(view.contains("accessibilityIdentifier(\"settingsProfileDetail.mobileNumber\")"))
         XCTAssertTrue(view.contains("TextField(\"Add your mobile number\", text: $mobileDraft)"))
-        XCTAssertTrue(view.contains("userStore.updateUserIdentityProfile("), "My Profile saves through the one identity save")
+        XCTAssertTrue(view.contains("userStore.updateOwnMobileNumber("), "My Profile saves the phone only, as web My Profile")
+        XCTAssertFalse(view.contains("userStore.updateUserIdentityProfile("), "no names, email, other documents or managers rows")
+        XCTAssertTrue(view.contains(".accessibilityLabel(\"Mobile number\")"))
+        XCTAssertTrue(view.contains(".scrollDismissesKeyboard(.interactively)"))
+        XCTAssertFalse(view.contains("== \"Mobile number saved.\""), "the colour is not decided by the text")
+    }
+
+    func testARefusedOwnUsersDocumentFailsTheEditUserSaveBeforeAnyCopy() throws {
+        let store = try source("Project Planner/Core/UserStore.swift")
+        let start = try XCTUnwrap(store.range(of: "for id in [userId] + idsToPatch.filter"))
+        let copy = try XCTUnwrap(store.range(of: "await copyProfileToLinkedOperativeRow(\n                    organizationId: firebaseBackend.currentOrganization"))
+        let refusal = try XCTUnwrap(store.range(of: "if id == userId {", range: start.upperBound..<store.endIndex))
+        XCTAssertLessThan(refusal.lowerBound, copy.lowerBound)
+        let block = store[refusal.lowerBound..<copy.lowerBound]
+        XCTAssertTrue(block.contains("return false"))
+    }
+
+    // MARK: - The store's copy (`UserStore.linkedRowCopy`, fake reads and write)
+
+    private final class FakeFirestore {
+        var claimEmailsAsked: [[String]] = []
+        var claims: [String: String]? = nil
+        var stored: [String: [String: Any]] = [:]
+        var writes: [(String, RulebookLinkedRosterRowWrite)] = []
+        var writeError: Error? = nil
+
+        var io: LinkedRowCopyIO {
+            LinkedRowCopyIO(
+                emailClaims: { _, emails in self.claimEmailsAsked.append(emails); return self.claims },
+                storedRow: { _, rowId in self.stored[rowId] },
+                write: { _, rowId, write in
+                    if let error = self.writeError { throw error }
+                    self.writes.append((rowId, write))
+                }
+            )
+        }
+    }
+
+    private func copy(
+        _ saved: AppUser,
+        roster: [AppUser]? = nil,
+        rows: [[String: Any]],
+        previousEmail: String? = "old@example.test",
+        actor: RulebookLinkedRosterRowActor,
+        signedInEmail: String? = " Jo@Example.test ",
+        fake: FakeFirestore
+    ) async -> LinkedRowCopyResult {
+        await UserStore.linkedRowCopy(
+            organizationId: org,
+            saved: saved,
+            roster: roster ?? [saved],
+            rows: rows,
+            previousEmail: previousEmail,
+            actor: actor,
+            signedInEmail: signedInEmail,
+            privatePay: false,
+            io: fake.io
+        )
+    }
+
+    func testTheActorIsSelfOnlyForTheSignedInPerson() {
+        XCTAssertEqual(UserStore.linkedRowActor(subjectUserId: "uid-jo", signedInUserId: "uid-jo"), .selfSave)
+        XCTAssertEqual(UserStore.linkedRowActor(subjectUserId: "UID-JO", signedInUserId: "uid-jo"), .selfSave)
+        XCTAssertEqual(UserStore.linkedRowActor(subjectUserId: "uid-jo", signedInUserId: "uid-admin"), .staff)
+        XCTAssertEqual(UserStore.linkedRowActor(subjectUserId: "uid-jo", signedInUserId: nil), .staff)
+    }
+
+    func testASelfCopyWritesThePhoneOnTheSignedInEmailRow() async {
+        let fake = FakeFirestore()
+        fake.stored["R-jo"] = storedRow()
+        let result = await copy(person(), rows: [rowDoc("R-jo", email: "jo@example.test")], actor: .selfSave, fake: fake)
+        XCTAssertEqual(result, .written("R-jo"))
+        XCTAssertEqual(fake.writes.count, 1)
+        XCTAssertEqual(fake.writes.first?.1.set["phone"] as? String, "07700 900222")
+        XCTAssertNil(result.errorMessage)
+    }
+
+    func testThePreviousEmailIsPassedOnlyOnAStaffSave() async {
+        let selfFake = FakeFirestore()
+        _ = await copy(person(), rows: [], actor: .selfSave, fake: selfFake)
+        XCTAssertEqual(selfFake.claimEmailsAsked, [["jo@example.test"]], "signed-in and profile email, no previous email")
+
+        let staffFake = FakeFirestore()
+        _ = await copy(person(), rows: [], actor: .staff, fake: staffFake)
+        XCTAssertEqual(staffFake.claimEmailsAsked, [["jo@example.test", "old@example.test"]], "no signed-in email for staff")
+
+        // A staff save reaches the row whose id is the person's with their previous email; a self save never does.
+        let rows = [rowDoc("uid-jo", email: "old@example.test")]
+        let staff = FakeFirestore()
+        staff.stored["uid-jo"] = storedRow(email: "old@example.test")
+        let staffResult = await copy(person(), rows: rows, actor: .staff, fake: staff)
+        XCTAssertEqual(staffResult, .written("uid-jo"))
+        let me = FakeFirestore()
+        me.stored["uid-jo"] = storedRow(email: "old@example.test")
+        let answer1 = await copy(person(), rows: rows, actor: .selfSave, fake: me)
+        XCTAssertEqual(answer1, .noRow)
+        XCTAssertTrue(me.writes.isEmpty)
+    }
+
+    func testOnlyAPersonInOperativeModeIsCopied() async {
+        var manager = person()
+        manager.permissions.operativeMode = false
+        let fake = FakeFirestore()
+        fake.stored["R-jo"] = storedRow()
+        let result = await copy(manager, rows: [rowDoc("R-jo", email: "jo@example.test")], actor: .selfSave, fake: fake)
+        XCTAssertEqual(result, .notOperative)
+        XCTAssertTrue(fake.claimEmailsAsked.isEmpty, "nothing is read")
+        XCTAssertTrue(fake.writes.isEmpty)
+    }
+
+    func testASecondLiveAccountOnTheEmailStopsTheStaffFallback() async {
+        // The unfolded roster: a second live account on the same email makes the shared-email row ambiguous.
+        let visitor = person(storedOrg: "home-org")
+        let twin = person("uid-twin")
+        let rows = [rowDoc("R-shared", email: "jo@example.test")]
+        let alone = FakeFirestore()
+        alone.stored["R-shared"] = storedRow(email: "jo@example.test")
+        let answer2 = await copy(visitor, roster: [visitor], rows: rows, actor: .staff, fake: alone)
+        XCTAssertEqual(answer2, .written("R-shared"))
+        let shared = FakeFirestore()
+        shared.stored["R-shared"] = storedRow(email: "jo@example.test")
+        let answer3 = await copy(visitor, roster: [visitor, twin], rows: rows, actor: .staff, fake: shared)
+        XCTAssertEqual(answer3, .noRow)
+        XCTAssertTrue(shared.writes.isEmpty)
+    }
+
+    func testAGoneRowIsNeverCreatedAndAFailedWriteIsShown() async {
+        let gone = FakeFirestore()
+        let result = await copy(person(), rows: [rowDoc("R-jo", email: "jo@example.test")], actor: .selfSave, fake: gone)
+        XCTAssertEqual(result, .rowGone("R-jo"))
+        XCTAssertTrue(gone.writes.isEmpty)
+        XCTAssertNil(result.errorMessage)
+
+        let refused = FakeFirestore()
+        refused.stored["R-jo"] = storedRow()
+        refused.writeError = NSError(domain: "test", code: 7, userInfo: [NSLocalizedDescriptionKey: "Missing or insufficient permissions."])
+        let failed = await copy(person(), rows: [rowDoc("R-jo", email: "jo@example.test")], actor: .selfSave, fake: refused)
+        XCTAssertEqual(failed, .failed("Missing or insufficient permissions."))
+        XCTAssertEqual(failed.errorMessage, "Saved. Updating your Operatives record failed: Missing or insufficient permissions.")
+    }
+
+    func testAnUnansweredRulebookIsShownNotSaved() {
+        let message = LinkedRowCopyResult.rulebookUnavailable.errorMessage
+        XCTAssertNotNil(message)
+        XCTAssertTrue(message?.hasPrefix("Saved. Updating your Operatives record failed") == true)
+        for quiet in [LinkedRowCopyResult.notOperative, .noRow, .rowGone("r"), .nothingToWrite("r"), .written("r")] {
+            XCTAssertNil(quiet.errorMessage)
+        }
+    }
+
+    func testARefusedProfileWriteNeverCopiesTheRow() async {
+        var copied = false
+        let refused = await UserStore.saveOwnProfileThenCopy(
+            patchProfile: { throw NSError(domain: "test", code: 7, userInfo: [NSLocalizedDescriptionKey: "refused"]) },
+            copyRow: { copied = true }
+        )
+        XCTAssertEqual(refused, "refused")
+        XCTAssertFalse(copied)
+
+        let saved = await UserStore.saveOwnProfileThenCopy(patchProfile: {}, copyRow: { copied = true })
+        XCTAssertNil(saved)
+        XCTAssertTrue(copied)
     }
 
     func testTheIdentitySaveCopiesThroughTheRulebookNotTheEmailMatch() throws {

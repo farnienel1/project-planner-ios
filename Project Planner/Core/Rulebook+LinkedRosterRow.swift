@@ -37,6 +37,45 @@ nonisolated struct RulebookLinkedRosterRowWrite: @unchecked Sendable {
     var isEmpty: Bool { self.set.isEmpty && self.remove.isEmpty }
 }
 
+/// The Firestore reads and the write the profile → row copy needs (`UserStore.linkedRowCopy`); tests pass fakes.
+struct LinkedRowCopyIO {
+    /// `organizations/{orgId}/userEmails/{email}.userId` per email; nil when none could be read.
+    var emailClaims: (_ organizationId: String, _ emails: [String]) async -> [String: String]?
+    /// The stored row (JSON values), or nil when it is gone.
+    var storedRow: (_ organizationId: String, _ rowId: String) async throws -> [String: Any]?
+    var write: (_ organizationId: String, _ rowId: String, _ write: RulebookLinkedRosterRowWrite) async throws -> Void
+}
+
+/// What the profile → row copy did.
+nonisolated enum LinkedRowCopyResult: Equatable, Sendable {
+    /// Not in operative mode: no row is kept in step (web guard).
+    case notOperative
+    /// `linkedRosterRowFor` answered null: no row is theirs.
+    case noRow
+    /// The row it named is gone: never created again.
+    case rowGone(String)
+    /// The row already matches the profile.
+    case nothingToWrite(String)
+    case written(String)
+    /// The packed script did not answer (`linkedRosterRowFor` or `linkedRosterRowProfileFields`).
+    case rulebookUnavailable
+    /// A read or the write failed.
+    case failed(String)
+
+    /// The text My Profile shows instead of "saved" (web: "Saved. Updating your Operatives record failed: …"). Nil
+    /// when nothing went wrong.
+    var errorMessage: String? {
+        switch self {
+        case .rulebookUnavailable:
+            return "Saved. Updating your Operatives record failed: the rules could not be read on this phone."
+        case .failed(let reason):
+            return "Saved. Updating your Operatives record failed: \(reason)"
+        default:
+            return nil
+        }
+    }
+}
+
 extension CanonicalBusinessEngine {
     /// `LINKED_ROW_SELF_FIELDS`. Nil when the script did not load.
     nonisolated static var linkedRowSelfFields: [String]? {

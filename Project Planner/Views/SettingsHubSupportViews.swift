@@ -176,6 +176,9 @@ struct SettingsProfileDetailView: View {
     @State private var savedMobile = ""
     @State private var isSavingMobile = false
     @State private var mobileSaveMessage: String?
+    /// The colour of `mobileSaveMessage`: true for a plain "saved", false for a refusal or a failed row copy.
+    @State private var mobileSaveSucceeded = false
+    @FocusState private var mobileFocused: Bool
     @Environment(\.dismiss) private var dismiss
 
     private var mobileDirty: Bool {
@@ -209,6 +212,17 @@ struct SettingsProfileDetailView: View {
     var body: some View {
         profileScroll
             .background(PPColor.page.ignoresSafeArea())
+            .scrollDismissesKeyboard(.interactively)
+            .toolbar {
+                // The phone pad has no Return key.
+                ToolbarItemGroup(placement: .keyboard) {
+                    if mobileFocused {
+                        Spacer()
+                        Button("Done") { mobileFocused = false }
+                            .accessibilityIdentifier("settingsProfileDetail.mobileNumberDone")
+                    }
+                }
+            }
             .navigationTitle("My Profile")
             .navigationBarTitleDisplayMode(.inline)
             .ppNavyNavigationBar()
@@ -436,12 +450,20 @@ struct SettingsProfileDetailView: View {
                     .textContentType(.telephoneNumber)
                     .multilineTextAlignment(.trailing)
                     .disabled(isSavingMobile)
+                    .focused($mobileFocused)
+                    .accessibilityLabel("Mobile number")
                     .accessibilityIdentifier("settingsProfileDetail.mobileNumber")
+                    .onChange(of: mobileDraft) { _, value in
+                        // A new edit replaces the last save's message (not the draft being reset to what was saved).
+                        if !isSavingMobile && value.trimmingCharacters(in: .whitespacesAndNewlines) != savedMobile {
+                            mobileSaveMessage = nil
+                        }
+                    }
             }
             if let mobileSaveMessage {
                 Text(mobileSaveMessage)
                     .font(.caption)
-                    .foregroundStyle(mobileSaveMessage == "Mobile number saved." ? ProjectWorksRevampColors.activeGreen : PPColor.danger)
+                    .foregroundStyle(mobileSaveSucceeded ? ProjectWorksRevampColors.activeGreen : PPColor.danger)
                     .accessibilityIdentifier("settingsProfileDetail.mobileNumberMessage")
             }
         }
@@ -467,34 +489,30 @@ struct SettingsProfileDetailView: View {
         else if mobileOK { Feedback.saved(true) }
     }
 
-    /// Saves the person's own mobile number through `UserStore.updateUserIdentityProfile` (actor `self`): the users
-    /// document's `mobileNumber`, then the copy onto their own Operatives row (RULEBOOK 1.113 §11, §16,
-    /// `linkedRosterRowFor` + `linkedRosterRowProfileFields`). Names and email are passed as stored, so only the phone
-    /// changes. An empty number clears it.
+    /// Saves the person's own mobile number as web My Profile does (`UserStore.updateOwnMobileNumber`): their users
+    /// document's `mobileNumber`, then — only once that is saved — the copy onto their own Operatives row as the
+    /// person (RULEBOOK 1.113 §11, §16, `linkedRosterRowFor` + `linkedRosterRowProfileFields`). An empty number
+    /// clears it.
     private func saveMobile() async -> Bool {
-        guard let me = userStore.currentUser, let row = userStore.rosterRow(for: me.id) else {
-            mobileSaveMessage = "Could not save your mobile number. Open the company first, then try again."
-            Feedback.saved(false)
-            return false
-        }
         let next = mobileDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        mobileFocused = false
         isSavingMobile = true
         mobileSaveMessage = nil
         userStore.errorMessage = nil
-        let ok = await userStore.updateUserIdentityProfile(
-            userId: me.id,
-            firstName: row.firstName,
-            surname: row.surname,
-            email: row.email,
-            mobileNumber: next.isEmpty ? nil : next,
-            operativeStore: operativeStore
-        )
-        isSavingMobile = false
+        let ok = await userStore.updateOwnMobileNumber(next, operativeStore: operativeStore)
         if ok {
             savedMobile = next
             mobileDraft = next
-            mobileSaveMessage = userStore.lastLinkedRowCopyError ?? "Mobile number saved."
+        }
+        isSavingMobile = false
+        if ok, let copyError = userStore.lastLinkedRowCopyError {
+            mobileSaveSucceeded = false
+            mobileSaveMessage = copyError
+        } else if ok {
+            mobileSaveSucceeded = true
+            mobileSaveMessage = "Mobile number saved."
         } else {
+            mobileSaveSucceeded = false
             mobileSaveMessage = userStore.errorMessage ?? "Could not save your mobile number."
             Feedback.saved(false)
         }
