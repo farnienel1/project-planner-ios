@@ -170,10 +170,20 @@ struct SettingsProfileDetailView: View {
     @State private var isLoadingBillingDetails = false
     @State private var isSavingBillingDetails = false
     @State private var billingSaveMessage: String?
+    /// Owner 8 Dec (checklist 1.213): the person's own mobile number, edited here as on web My Profile. `savedMobile` is
+    /// the profile's `mobileNumber` this draft started from.
+    @State private var mobileDraft = ""
+    @State private var savedMobile = ""
+    @State private var isSavingMobile = false
+    @State private var mobileSaveMessage: String?
     @Environment(\.dismiss) private var dismiss
 
+    private var mobileDirty: Bool {
+        mobileDraft.trimmingCharacters(in: .whitespacesAndNewlines) != savedMobile
+    }
+
     private var isDirty: Bool {
-        vatDraft.isDirty || utrDraft.isDirty
+        vatDraft.isDirty || utrDraft.isDirty || mobileDirty
     }
 
     private var billingColors: SensitiveFieldColors {
@@ -203,13 +213,14 @@ struct SettingsProfileDetailView: View {
             .navigationBarTitleDisplayMode(.inline)
             .ppNavyNavigationBar()
             .safeAreaInset(edge: .bottom) {
-                SettingsStickySaveBar(isDirty: isDirty, isSaving: isSavingBillingDetails) {
-                    Task { await saveBillingDetails() }
+                SettingsStickySaveBar(isDirty: isDirty, isSaving: isSavingBillingDetails || isSavingMobile) {
+                    Task { await saveProfile() }
                 }
             }
             .modifier(ProfileLeaveGuard(isSheetRoot: isSheetRoot, isDirty: isDirty) {
                 vatDraft.reset(saved: vatDraft.saved)
                 utrDraft.reset(saved: utrDraft.saved)
+                mobileDraft = savedMobile
                 dismiss()
             })
             .modifier(SettingsProfileSheetsModifier(
@@ -228,6 +239,7 @@ struct SettingsProfileDetailView: View {
                 }
             ))
             .task(id: userStore.currentUser?.id) { await loadBillingDetails() }
+            .task(id: "\(userStore.currentUser?.id ?? "")|\(userStore.currentUser?.mobileNumber ?? "")") { loadMobile() }
             // Reruns once the switches are known (and when they change), not only once per person (review of #240).
             .task(id: "\(userStore.currentUser?.id ?? "")|\(SecuritySwitchContext.hasRead)|\(SecuritySwitchContext.privatePay)") {
                 guard let me = userStore.currentUser else { return }
@@ -292,6 +304,8 @@ struct SettingsProfileDetailView: View {
                         profileValueRow("Email", email)
                         SettingsHubChrome.divider()
                     }
+                    mobileRow
+                    SettingsHubChrome.divider()
                     if let org = firebaseBackend.currentOrganization {
                         profileValueRow(
                             "Organisation",
@@ -406,6 +420,85 @@ struct SettingsProfileDetailView: View {
                 .multilineTextAlignment(.trailing)
         }
         .padding(.vertical, 12)
+    }
+
+    /// The editable mobile number (web My Profile "Mobile number"). Saved with the sticky Save bar.
+    private var mobileRow: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text("Mobile number")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(Color.primary)
+                Spacer()
+                TextField("Add your mobile number", text: $mobileDraft)
+                    .font(.subheadline)
+                    .keyboardType(.phonePad)
+                    .textContentType(.telephoneNumber)
+                    .multilineTextAlignment(.trailing)
+                    .disabled(isSavingMobile)
+                    .accessibilityIdentifier("settingsProfileDetail.mobileNumber")
+            }
+            if let mobileSaveMessage {
+                Text(mobileSaveMessage)
+                    .font(.caption)
+                    .foregroundStyle(mobileSaveMessage == "Mobile number saved." ? ProjectWorksRevampColors.activeGreen : PPColor.danger)
+                    .accessibilityIdentifier("settingsProfileDetail.mobileNumberMessage")
+            }
+        }
+        .padding(.vertical, 12)
+    }
+
+    /// The draft follows the saved profile while it is not being edited.
+    private func loadMobile() {
+        let stored = (userStore.currentUser?.mobileNumber ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !mobileDirty || mobileDraft.trimmingCharacters(in: .whitespacesAndNewlines) == stored else {
+            savedMobile = stored
+            return
+        }
+        savedMobile = stored
+        mobileDraft = stored
+    }
+
+    /// One Save for the screen: the mobile number (when changed), then the billing details (when changed).
+    private func saveProfile() async {
+        var mobileOK = true
+        if mobileDirty { mobileOK = await saveMobile() }
+        if vatDraft.isDirty || utrDraft.isDirty { await saveBillingDetails() }
+        else if mobileOK { Feedback.saved(true) }
+    }
+
+    /// Saves the person's own mobile number through `UserStore.updateUserIdentityProfile` (actor `self`): the users
+    /// document's `mobileNumber`, then the copy onto their own Operatives row (RULEBOOK 1.113 §11, §16,
+    /// `linkedRosterRowFor` + `linkedRosterRowProfileFields`). Names and email are passed as stored, so only the phone
+    /// changes. An empty number clears it.
+    private func saveMobile() async -> Bool {
+        guard let me = userStore.currentUser, let row = userStore.rosterRow(for: me.id) else {
+            mobileSaveMessage = "Could not save your mobile number. Open the company first, then try again."
+            Feedback.saved(false)
+            return false
+        }
+        let next = mobileDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        isSavingMobile = true
+        mobileSaveMessage = nil
+        userStore.errorMessage = nil
+        let ok = await userStore.updateUserIdentityProfile(
+            userId: me.id,
+            firstName: row.firstName,
+            surname: row.surname,
+            email: row.email,
+            mobileNumber: next.isEmpty ? nil : next,
+            operativeStore: operativeStore
+        )
+        isSavingMobile = false
+        if ok {
+            savedMobile = next
+            mobileDraft = next
+            mobileSaveMessage = userStore.lastLinkedRowCopyError ?? "Mobile number saved."
+        } else {
+            mobileSaveMessage = userStore.errorMessage ?? "Could not save your mobile number."
+            Feedback.saved(false)
+        }
+        return ok
     }
 
     private func loadBillingDetails() async {

@@ -1,0 +1,242 @@
+//
+//  MyProfilePhoneLinkedRowTests.swift
+//  Checklist 1.213 (owner 8 Dec: a phone number field on iPhone My Profile) and RULEBOOK 1.113.0–1.113.3 §11, §16 (web
+//  `linkedRosterRow.test.ts`): the saved profile phone is copied onto the person's own Operatives row only. Every answer
+//  comes from the packed script through `CanonicalBusinessEngine` (`linkedRosterRowFor`, `linkedRosterRowProfileFields`,
+//  `personPhone`, `LINKED_ROW_SELF_FIELDS`); Swift only builds the inputs.
+//
+
+import XCTest
+@testable import Project_Planner
+
+@MainActor
+final class MyProfilePhoneLinkedRowTests: XCTestCase {
+    private let org = "org-1213"
+
+    private var repoRoot: URL {
+        URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+    }
+
+    private func source(_ path: String) throws -> String {
+        try String(contentsOf: repoRoot.appendingPathComponent(path), encoding: .utf8)
+    }
+
+    private func person(
+        _ id: String = "uid-jo",
+        email: String = "jo@example.test",
+        mobile: String? = "07700 900222",
+        storedOrg: String? = nil,
+        ghost: Bool = false,
+        passwordSet: Bool = true
+    ) -> AppUser {
+        var user = AppUser(id: id, email: email, organizationId: org, role: .operative, firstName: "TEST-Jo", surname: "Nel",
+                           passwordSet: passwordSet)
+        user.storedOrganizationId = storedOrg ?? org
+        user.isGhost = ghost
+        user.mobileNumber = mobile
+        user.permissions.operativeMode = true
+        user.payBasis = "day"
+        user.dayRate = 180
+        return user
+    }
+
+    private func storedRow(phone: String? = "07700 900111", email: String = "jo@example.test") -> [String: Any] {
+        var row: [String: Any] = [
+            "firstName": "TEST-Jo",
+            "lastName": "Nel",
+            "name": "TEST-Jo Nel",
+            "email": email,
+            "isActive": true,
+            "payBasis": "day",
+            "dayRate": 180,
+        ]
+        if let phone { row["phone"] = phone }
+        return row
+    }
+
+    private func rowDoc(_ id: String, email: String, linkedUserId: String? = nil, isActive: Bool = true) -> [String: Any] {
+        ["id": id, "data": ["id": id, "email": email, "linkedUserId": linkedUserId.map { $0 as Any } ?? NSNull(), "isActive": isActive] as [String: Any]]
+    }
+
+    private func find(
+        _ user: AppUser,
+        rows: [[String: Any]],
+        users: [AppUser]? = nil,
+        claims: [String: String]? = nil,
+        actor: RulebookLinkedRosterRowActor,
+        signedInEmail: String? = nil,
+        previousEmail: String? = nil
+    ) -> RulebookLinkedRosterRowAnswer {
+        CanonicalBusinessEngine.linkedRosterRowFor(
+            organizationId: org,
+            user: LinkedRosterRowContext.profileDocument(user),
+            rows: rows,
+            users: (users ?? [user]).map(LinkedRosterRowContext.profileDocument),
+            emailClaims: claims,
+            actor: actor,
+            signedInEmail: signedInEmail,
+            previousEmail: previousEmail
+        )
+    }
+
+    private func fields(_ user: AppUser, row: [String: Any], actor: RulebookLinkedRosterRowActor, privatePay: Bool = false) throws -> RulebookLinkedRosterRowWrite {
+        let data = try XCTUnwrap(LinkedRosterRowContext.profileDocument(user)["data"] as? [String: Any])
+        return try XCTUnwrap(CanonicalBusinessEngine.linkedRosterRowProfileFields(user: data, row: row, actor: actor, privatePay: privatePay))
+    }
+
+    // MARK: - The script
+
+    func testThePackedScriptExportsTheLinkedRowRules() {
+        let names = CanonicalBusinessEngine.exportNames()
+        for name in ["linkedRosterRowFor", "linkedRosterRowProfileFields", "personPhone", "LINKED_ROW_SELF_FIELDS"] {
+            XCTAssertTrue(names.contains(name), name)
+        }
+        XCTAssertEqual(CanonicalBusinessEngine.linkedRowSelfFields?.contains("phone"), true)
+    }
+
+    // MARK: - Which row (`linkedRosterRowFor`)
+
+    func testASelfSaveFindsTheRowOnTheSignedInEmail() {
+        let jo = person()
+        let rows = [rowDoc("R-jo", email: "Jo@example.test"), rowDoc("R-other", email: "other@example.test")]
+        XCTAssertEqual(find(jo, rows: rows, actor: .selfSave, signedInEmail: "jo@example.test"), .row("R-jo"))
+    }
+
+    func testASelfSaveNeverTakesARowOnAnotherEmailEvenWhenLinked() {
+        // The rules let a person write only the row on their own signed-in email.
+        let jo = person()
+        let rows = [rowDoc("R-linked", email: "old@example.test", linkedUserId: "uid-jo")]
+        XCTAssertEqual(find(jo, rows: rows, actor: .selfSave, signedInEmail: "jo@example.test"), .none)
+        XCTAssertEqual(find(jo, rows: rows, actor: .staff), .row("R-linked"), "staff find it by the stored link")
+    }
+
+    func testARowAnotherAccountClaimedIsNeverTaken() {
+        let jo = person()
+        let rows = [rowDoc("R-shared", email: "jo@example.test")]
+        XCTAssertEqual(
+            find(jo, rows: rows, claims: ["jo@example.test": "uid-someone-else"], actor: .selfSave, signedInEmail: "jo@example.test"),
+            .none
+        )
+        XCTAssertEqual(find(jo, rows: rows, claims: ["jo@example.test": "uid-someone-else"], actor: .staff), .none)
+        XCTAssertEqual(
+            find(jo, rows: rows, claims: ["jo@example.test": "uid-jo"], actor: .selfSave, signedInEmail: "jo@example.test"),
+            .row("R-shared"),
+            "the email claim (passed to the script as a Map) decides"
+        )
+    }
+
+    func testNoRowMeansNothingIsWrittenNeverCreated() {
+        XCTAssertEqual(find(person(), rows: [], actor: .selfSave, signedInEmail: "jo@example.test"), .none)
+        XCTAssertEqual(find(person(), rows: [], actor: .staff), .none)
+    }
+
+    func testADeletedProfileGetsNoRow() {
+        var deleted = person("uid-del", email: "", mobile: nil)
+        deleted.firstName = "Deleted"
+        deleted.surname = "User"
+        let rows = [rowDoc("uid-del", email: "")]
+        XCTAssertEqual(find(deleted, rows: rows, actor: .staff), .none)
+        XCTAssertEqual(find(deleted, rows: rows, actor: .selfSave, signedInEmail: ""), .none)
+    }
+
+    func testAMemberHomedInAnotherCompanyIsFoundByStaffNotByTheEmailJoinOnASelfSave() {
+        // As web: their users document names another organisation, so the row's account is not theirs here; staff fall
+        // back to the unclaimed row on their email, a self save writes nothing.
+        let visitor = person(storedOrg: "home-org")
+        let rows = [rowDoc("R-v", email: "jo@example.test")]
+        XCTAssertEqual(find(visitor, rows: rows, actor: .staff), .row("R-v"))
+        XCTAssertEqual(find(visitor, rows: rows, actor: .selfSave, signedInEmail: "jo@example.test"), .none)
+    }
+
+    func testAStaffSaveFindsTheRowLinkedByIdWhoseEmailDiffersFromThePreviousEmail() {
+        let jo = person(email: "new@example.test")
+        let rows = [rowDoc("R-linked", email: "something-else@example.test", linkedUserId: "uid-jo")]
+        XCTAssertEqual(find(jo, rows: rows, actor: .staff, previousEmail: "jo@example.test"), .row("R-linked"))
+    }
+
+    // MARK: - What is written (`linkedRosterRowProfileFields`)
+
+    func testASelfSaveWritesThePhoneAndOnlyOwnRowFields() throws {
+        var jo = person()
+        jo.email = "elsewhere@example.test"
+        jo.isActive = false
+        jo.dayRate = 999
+        let write = try fields(jo, row: storedRow(), actor: .selfSave)
+        XCTAssertEqual(write.set["phone"] as? String, "07700 900222")
+        let allowed = Set(try XCTUnwrap(CanonicalBusinessEngine.linkedRowSelfFields))
+        for key in write.set.keys { XCTAssertTrue(allowed.contains(key), key) }
+        for key in write.remove { XCTAssertTrue(allowed.contains(key), key) }
+        XCTAssertNil(write.set["email"])
+        XCTAssertNil(write.set["isActive"])
+        XCTAssertNil(write.set["dayRate"])
+    }
+
+    func testAStaffSaveCopiesTheChangedPhone() throws {
+        let write = try fields(person(), row: storedRow(), actor: .staff)
+        XCTAssertEqual(write.set.keys.sorted(), ["phone"])
+        XCTAssertEqual(write.set["phone"] as? String, "07700 900222")
+        XCTAssertEqual(write.remove, [])
+    }
+
+    func testAnEmptyPhoneRemovesTheRowPhone() throws {
+        for actor in [RulebookLinkedRosterRowActor.selfSave, .staff] {
+            let write = try fields(person(mobile: nil), row: storedRow(), actor: actor)
+            XCTAssertEqual(write.remove, ["phone"], actor.rawValue)
+            XCTAssertNil(write.set["phone"], actor.rawValue)
+        }
+        XCTAssertTrue(try fields(person(mobile: nil), row: storedRow(phone: nil), actor: .selfSave).isEmpty, "a row with none is left alone")
+    }
+
+    func testAProfileAlreadyMatchingItsRowWritesNothing() throws {
+        XCTAssertTrue(try fields(person(mobile: "07700 900111"), row: storedRow(), actor: .selfSave).isEmpty)
+    }
+
+    func testWithPrivatePayOnNoPayKeyIsWrittenOrRemoved() throws {
+        var jo = person()
+        jo.payBasis = "hourly"
+        jo.dayRate = nil
+        jo.hourlyRate = 25
+        let write = try fields(jo, row: storedRow(), actor: .staff, privatePay: true)
+        for key in ["payBasis", "dayRate", "hourlyRate"] {
+            XCTAssertNil(write.set[key], key)
+            XCTAssertFalse(write.remove.contains(key), key)
+        }
+        XCTAssertEqual(write.set["phone"] as? String, "07700 900222")
+    }
+
+    func testAGhostRowGetsNoEmailOrActiveFlag() throws {
+        var ghost = person("ghost-1", email: "", ghost: true, passwordSet: false)
+        ghost.isActive = false
+        let write = try fields(ghost, row: storedRow(email: ""), actor: .staff)
+        XCTAssertNil(write.set["email"])
+        XCTAssertNil(write.set["isActive"])
+    }
+
+    func testPersonPhoneIsTheProfileFirstElseTheRow() {
+        XCTAssertEqual(CanonicalBusinessEngine.personPhone(user: ["mobileNumber": " 07700 900222 "], row: ["phone": "07700 900111"]), "07700 900222")
+        XCTAssertEqual(CanonicalBusinessEngine.personPhone(user: ["mobileNumber": ""], row: ["phone": "07700 900111"]), "07700 900111")
+    }
+
+    func testClaimEmailsAreTrimmedLowerCaseAndUnique() {
+        XCTAssertEqual(LinkedRosterRowContext.claimEmails([" Jo@Example.test ", nil, "", "jo@example.test", "old@example.test"]),
+                       ["jo@example.test", "old@example.test"])
+    }
+
+    // MARK: - Wiring
+
+    func testMyProfileHasAnEditableMobileNumberSavedAsTheSelf() throws {
+        let view = try source("Project Planner/Views/SettingsHubSupportViews.swift")
+        XCTAssertTrue(view.contains("accessibilityIdentifier(\"settingsProfileDetail.mobileNumber\")"))
+        XCTAssertTrue(view.contains("TextField(\"Add your mobile number\", text: $mobileDraft)"))
+        XCTAssertTrue(view.contains("userStore.updateUserIdentityProfile("), "My Profile saves through the one identity save")
+    }
+
+    func testTheIdentitySaveCopiesThroughTheRulebookNotTheEmailMatch() throws {
+        let store = try source("Project Planner/Core/UserStore.swift")
+        XCTAssertTrue(store.contains("await copyProfileToLinkedOperativeRow("))
+        XCTAssertTrue(store.contains("CanonicalBusinessEngine.linkedRosterRowFor("))
+        XCTAssertTrue(store.contains("CanonicalBusinessEngine.linkedRosterRowProfileFields("))
+        // The 1.108 email-matched copy is gone (it could take another account's row).
+        XCTAssertFalse(store.contains("opStore.operatives.firstIndex(where: {\n                    $0.email.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) == oldEmailNorm"))
+    }
+}

@@ -3147,6 +3147,28 @@ nonisolated enum CanonicalBusinessEngine {
         return evaluateJSONCall(function, argumentsJSON: argsJSON)
     }
 
+    /// `callJSON` for a rule that takes one input object holding a `Map` (web passes `Map<string, string>`, which JSON
+    /// cannot carry): each key of `input` named in `mapKeys` whose value is a JSON object becomes
+    /// `new Map(Object.entries(value))` before the call. Nothing else is changed. Not memoised.
+    static func callJSON(_ function: String, input: [String: Any], mapKeys: [String]) -> Any? {
+        guard JSONSerialization.isValidJSONObject(input), JSONSerialization.isValidJSONObject(mapKeys),
+              let inputData = try? JSONSerialization.data(withJSONObject: input),
+              let inputJSON = String(data: inputData, encoding: .utf8),
+              let keysData = try? JSONSerialization.data(withJSONObject: mapKeys),
+              let keysJSON = String(data: keysData, encoding: .utf8),
+              let nameJSON = jsonFragment(function),
+              let value = evaluate(
+                "(function(){var f=ProjectPlannerCanonical[\(nameJSON)];if(typeof f!=='function')return undefined;var i=\(inputJSON);var k=\(keysJSON);for(var n=0;n<k.length;n++){var v=i[k[n]];if(v&&typeof v==='object'&&!Array.isArray(v))i[k[n]]=new Map(Object.entries(v));}var r=f(i);return JSON.stringify(r===undefined?null:r);})()"
+              ),
+              value.isString,
+              let text = value.toString(),
+              let data = text.data(using: .utf8),
+              let object = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) else {
+            return nil
+        }
+        return object
+    }
+
     /// Runs `ProjectPlannerCanonical[name]` on arguments already serialised as a JSON array.
     private static func evaluateJSONCall(_ function: String, argumentsJSON argsJSON: String) -> Any? {
         guard let nameJSON = jsonFragment(function),

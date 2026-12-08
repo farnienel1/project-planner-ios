@@ -1,0 +1,143 @@
+//
+//  Rulebook+LinkedRosterRow.swift
+//  Project Planner
+//
+//  Rulebook 1.113.0–1.113.3 (docs/RULEBOOK.md §11, §16; owner decision 7 Dec: "its on their card as well as in their
+//  profile"). Web `lib/canonical/linkedRosterRow.ts`, called through `CanonicalBusinessEngine`; nothing is decided here:
+//    - `linkedRosterRowFor` — the person's own `operatives` row, or null (then nothing is written; a row is never
+//      created, never another account's, never for a Deleted profile).
+//    - `linkedRosterRowProfileFields` — `{ set, remove }` for that stored row (names, phone, trade; staff also email,
+//      active flag and pay; `self` only `LINKED_ROW_SELF_FIELDS`).
+//    - `personPhone` — the profile's `mobileNumber` first, else the row's `phone`.
+//  The copy goes profile → row only, never back.
+//
+
+import Foundation
+
+/// Who saved the profile: the person themselves (My Profile) or staff (Edit User).
+nonisolated enum RulebookLinkedRosterRowActor: String, Sendable {
+    case selfSave = "self"
+    case staff
+}
+
+/// What `linkedRosterRowFor` answered.
+nonisolated enum RulebookLinkedRosterRowAnswer: Equatable, Sendable {
+    /// The person's own row (its document id).
+    case row(String)
+    /// No row is theirs: write nothing.
+    case none
+    /// The script did not answer: write nothing.
+    case unavailable
+}
+
+/// `linkedRosterRowProfileFields` → the changed keys to set and the keys to delete.
+nonisolated struct RulebookLinkedRosterRowWrite: @unchecked Sendable {
+    var set: [String: Any]
+    var remove: [String]
+    var isEmpty: Bool { self.set.isEmpty && self.remove.isEmpty }
+}
+
+extension CanonicalBusinessEngine {
+    /// `LINKED_ROW_SELF_FIELDS`. Nil when the script did not load.
+    nonisolated static var linkedRowSelfFields: [String]? {
+        constant("LINKED_ROW_SELF_FIELDS", as: [String].self)
+    }
+
+    /// `linkedRosterRowFor({ organizationId, user: { id, data }, rows, users, emailClaims, actor, signedInEmail,
+    /// previousEmail })`. `rows` and `users` are `{ id, data }` documents of this organisation; `emailClaims` is
+    /// `email → userId` from `organizations/{orgId}/userEmails` (nil when none could be read: the rulebook then reads
+    /// the claim from the users documents).
+    nonisolated static func linkedRosterRowFor(
+        organizationId: String,
+        user: [String: Any],
+        rows: [[String: Any]],
+        users: [[String: Any]],
+        emailClaims: [String: String]?,
+        actor: RulebookLinkedRosterRowActor,
+        signedInEmail: String?,
+        previousEmail: String?
+    ) -> RulebookLinkedRosterRowAnswer {
+        let input: [String: Any] = [
+            "organizationId": organizationId,
+            "user": user,
+            "rows": rows,
+            "users": users,
+            "emailClaims": emailClaims.map { $0 as Any } ?? NSNull(),
+            "actor": actor.rawValue,
+            "signedInEmail": signedInEmail.map { $0 as Any } ?? NSNull(),
+            "previousEmail": previousEmail.map { $0 as Any } ?? NSNull(),
+        ]
+        guard let answer = callJSON("linkedRosterRowFor", input: input, mapKeys: ["emailClaims"]) else { return .unavailable }
+        if answer is NSNull { return .none }
+        guard let row = answer as? [String: Any], let id = row["id"] as? String, !id.isEmpty else { return .unavailable }
+        return .row(id)
+    }
+
+    /// `linkedRosterRowProfileFields({ user, row, actor, privatePay, kind })` for the stored `row`. Nil when the script
+    /// did not answer. A `null` in `set` (none expected) is returned as `NSNull`; the writer deletes it.
+    nonisolated static func linkedRosterRowProfileFields(
+        user: [String: Any],
+        row: [String: Any],
+        actor: RulebookLinkedRosterRowActor,
+        privatePay: Bool,
+        kind: String = "operatives"
+    ) -> RulebookLinkedRosterRowWrite? {
+        let input: [String: Any] = [
+            "user": user,
+            "row": row,
+            "actor": actor.rawValue,
+            "privatePay": privatePay,
+            "kind": kind,
+        ]
+        guard let answer = callJSONUncached("linkedRosterRowProfileFields", arguments: [input]) as? [String: Any] else {
+            return nil
+        }
+        return RulebookLinkedRosterRowWrite(
+            set: answer["set"] as? [String: Any] ?? [:],
+            remove: (answer["remove"] as? [Any])?.compactMap { $0 as? String } ?? []
+        )
+    }
+
+    /// `personPhone({ user, row })`: the phone to show and search for a person. Nil when the script did not answer.
+    nonisolated static func personPhone(user: [String: Any]?, row: [String: Any]?) -> String? {
+        let input: [String: Any] = [
+            "user": user.map { $0 as Any } ?? NSNull(),
+            "row": row.map { $0 as Any } ?? NSNull(),
+        ]
+        return callJSONUncached("personPhone", arguments: [input]) as? String
+    }
+}
+
+/// The inputs the 1.113 linked-row rules read, built from what this phone holds. App plumbing, not a rule.
+enum LinkedRosterRowContext {
+    /// A users document as `linkedRosterRowFor` / `linkedRosterRowProfileFields` read it: the `BookingPersonIdContext`
+    /// document (stored `organizationId`, email, ghost, names, active flag) plus phone, trade and stored pay.
+    static func profileDocument(_ user: AppUser) -> [String: Any] {
+        var document = BookingPersonIdContext.userDocument(user)
+        var data = document["data"] as? [String: Any] ?? [:]
+        data["mobileNumber"] = user.mobileNumber.map { $0 as Any } ?? NSNull()
+        data["tradeTypePreset"] = user.tradeTypePreset.map { $0 as Any } ?? NSNull()
+        data["tradeTypeCustom"] = user.tradeTypeCustom.map { $0 as Any } ?? NSNull()
+        data["payBasis"] = user.payBasis.map { $0 as Any } ?? NSNull()
+        data["dayRate"] = user.dayRate.map { $0 as Any } ?? NSNull()
+        data["hourlyRate"] = user.hourlyRate.map { $0 as Any } ?? NSNull()
+        document["data"] = data
+        return document
+    }
+
+    /// The `operatives` rows as `{ id, data: { id, email, linkedUserId, isActive } }` (as web passes them).
+    static func rowDocuments(_ operatives: [Operative]) -> [[String: Any]] {
+        operatives.compactMap { BookingPersonIdContext.operativeDocument($0.catalogueOperativeRow) }
+    }
+
+    /// The emails whose `userEmails` claims a save can match a row on (web `linkedRowEmailClaims`): the signed-in
+    /// email (self), the person's email and their previous email; trimmed, lower case, no blanks, no repeats.
+    static func claimEmails(_ emails: [String?]) -> [String] {
+        var seen = Set<String>()
+        return emails.compactMap { raw -> String? in
+            let email = (raw ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard !email.isEmpty, seen.insert(email).inserted else { return nil }
+            return email
+        }
+    }
+}

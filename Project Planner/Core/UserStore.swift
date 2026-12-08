@@ -122,6 +122,10 @@ class UserStore: ObservableObject {
     @Published var errorMessage: String?
     /// RULEBOOK 1.13.0 §14 `selfEmailChangeSentMessage`: shown after a person asked to change their own sign-in email.
     @Published var selfEmailChangeNotice: String?
+    /// RULEBOOK 1.113 §11: the last profile save was kept, but copying it onto the person's own Operatives row failed
+    /// (web My Profile: "Saved. Updating your Operatives record failed: …"). Nil when the copy succeeded or had nothing
+    /// to write.
+    var lastLinkedRowCopyError: String?
     /// RULEBOOK 1.59.0 §11 `FORMER_PERSON_RECORD_SKIPPED_MESSAGE`: the person was deleted but their past bookings could
     /// not keep their name (the former-person record was refused, or an Operatives manager deleted an invite
     /// placeholder or a list row — only admins write those records). Shown to the deleter once.
@@ -3133,18 +3137,18 @@ class UserStore: ObservableObject {
                 )
             }
 
+            lastLinkedRowCopyError = nil
             if let opStore = operativeStore {
-                if !oldEmailNorm.isEmpty, let oi = opStore.operatives.firstIndex(where: {
-                    $0.email.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) == oldEmailNorm
-                }) {
-                    var op = opStore.operatives[oi]
-                    op.firstName = trimmedFirst
-                    op.lastName = trimmedSurname
-                    op.email = savedEmail
-                    op.phone = mobileOut
-                    op.updatedAt = Date()
-                    await opStore.updateOperative(op, checkDuplicate: false)
-                }
+                // RULEBOOK 1.113 §11, §16: the saved profile (after the email decision, so a pending self email change
+                // never moves the row's email) goes onto the person's own Operatives row only — `linkedRosterRowFor`
+                // finds it, `linkedRosterRowProfileFields` says what to write. Never a row matched on the email alone.
+                await copyProfileToLinkedOperativeRow(
+                    organizationId: firebaseBackend.currentOrganization?.firestoreDocumentId ?? orgId,
+                    saved: updated,
+                    previousEmail: oldEmailNorm,
+                    actor: isSelf ? .selfSave : .staff,
+                    operativeStore: opStore
+                )
                 let managerIndexes: [Int] = oldEmailNorm.isEmpty ? [] : opStore.managers.indices.filter {
                     opStore.managers[$0].email.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) == oldEmailNorm
                 }
@@ -3209,6 +3213,62 @@ class UserStore: ObservableObject {
             errorMessage = "Could not save profile: \(error.localizedDescription)"
             print("🔥🔥🔥 DEBUG: updateUserIdentityProfile error: \(error)")
             return false
+        }
+    }
+
+    /// RULEBOOK 1.113 §11, §16 (web `userStore.syncLinkedOperative`): copies the saved profile onto the person's own
+    /// `operatives` row. `linkedRosterRowFor` picks the row (this organisation's rows and roster, the `userEmails`
+    /// claims, the signed-in email for a self save, the previous email for a staff save); the stored row is read and
+    /// `linkedRosterRowProfileFields` gives the one `updateData`. No row → nothing written (never created, never
+    /// another account's, never for a Deleted profile). The profile → row copy only; a row never writes back.
+    /// A failure never undoes the profile save; it is left in `lastLinkedRowCopyError`.
+    func copyProfileToLinkedOperativeRow(
+        organizationId: String,
+        saved: AppUser,
+        previousEmail: String?,
+        actor: RulebookLinkedRosterRowActor,
+        operativeStore: OperativeStore
+    ) async {
+        guard let firebaseBackend else { return }
+        // As web `syncLinkedOperative`: only a person in operative mode has an Operatives row to keep in step.
+        guard saved.permissions.operativeMode else { return }
+        let signedInEmail: String? = actor == .selfSave
+            ? (Auth.auth().currentUser?.email ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            : nil
+        // Web passes the previous email on a staff save only (Edit User); My Profile passes none.
+        let previous: String? = actor == .staff ? previousEmail : nil
+        let claims = await firebaseBackend.linkedRowEmailClaims(
+            organizationId: organizationId,
+            emails: LinkedRosterRowContext.claimEmails([signedInEmail, saved.email, previous])
+        )
+        let profile = LinkedRosterRowContext.profileDocument(saved)
+        var roster = organizationUsers.filter { $0.id != saved.id }.map(LinkedRosterRowContext.profileDocument)
+        roster.append(profile)
+        let answer = CanonicalBusinessEngine.linkedRosterRowFor(
+            organizationId: organizationId,
+            user: profile,
+            rows: LinkedRosterRowContext.rowDocuments(operativeStore.operatives),
+            users: roster,
+            emailClaims: claims,
+            actor: actor,
+            signedInEmail: signedInEmail,
+            previousEmail: previous
+        )
+        guard case .row(let rowId) = answer else { return }
+        do {
+            guard let stored = try await firebaseBackend.storedOperativeRow(organizationId: organizationId, rowId: rowId),
+                  let write = CanonicalBusinessEngine.linkedRosterRowProfileFields(
+                      user: profile["data"] as? [String: Any] ?? [:],
+                      row: stored,
+                      actor: actor,
+                      // Before `platformConfig/app` has answered, as if `privatePay` were on: no pay key is written.
+                      privatePay: SecuritySwitchContext.privatePay || !SecuritySwitchContext.hasRead
+                  ),
+                  !write.isEmpty else { return }
+            try await firebaseBackend.applyLinkedOperativeRowWrite(organizationId: organizationId, rowId: rowId, write: write)
+        } catch {
+            lastLinkedRowCopyError = "Saved. Updating your Operatives record failed: \(error.localizedDescription)"
+            print("🔥🔥🔥 DEBUG: linked operatives row copy failed for \(saved.id): \(error)")
         }
     }
 
