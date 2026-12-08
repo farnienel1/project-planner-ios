@@ -182,6 +182,9 @@ class FirebaseBackend: ObservableObject {
             if currentOrganization != nil { sessionHasNoOrganization = false }
             OrganizationDocumentAbbreviation.update(from: currentOrganization)
             OrganizationRulebookContext.update(from: currentOrganization)
+            // RULEBOOK 1.120.0 §5: the open organisation's bank holidays, for Warnings, Home, Book labour and Daily
+            // Overview (nobody is unbooked on one); a switch drops the previous company's dates first.
+            BankHolidayService.shared.organizationDidChange(currentOrganization)
             // Users parsed before the organisation's leave defaults were known (`annualLeaveDefaultsPending` from
             // `CanonicalBusinessEngine.parseUserDocument`) are read again once they arrive or change.
             if let next = currentOrganization {

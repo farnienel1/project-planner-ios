@@ -69,7 +69,8 @@ final class BankHolidayService: ObservableObject {
     private var loadedScope: String?
     /// Bank holidays are organisation business days: organisation zone, not the device zone.
     private var calendar: Calendar { OrganizationRulebookContext.calendar }
-    private let cacheSchemaVersion = 4
+    /// 5: rulebook 1.121.0 `bankHolidaysForRegion` decides each row (a cache built by the old Swift filter is refetched).
+    private let cacheSchemaVersion = 5
     private let cacheFileName = "bank-holiday-cache-v4.json"
     private let urlSession: URLSession = {
         let config = URLSessionConfiguration.default
@@ -100,16 +101,55 @@ final class BankHolidayService: ObservableObject {
         }
     }
 
-    private struct NagerHolidayDTO: Decodable {
-        let date: String
-        let localName: String
-        let name: String
-        let countryCode: String
-        let global: Bool
-        let counties: [String]?
-    }
+    /// The open organisation's own load (organisation id | region id) and its task. Warnings wait for it before listing
+    /// unbooked people (RULEBOOK 1.120.1: an unbooked row worked out before the bank holidays load lists everyone on one).
+    private var organizationLoadKey: String?
+    private var organizationLoad: Task<Void, Never>?
 
     private init() {}
+
+    /// Called on every `FirebaseBackend.currentOrganization` change. A new organisation or region drops the previous
+    /// company's dates first (AGENTS rule 2), then loads its own region (`resolvedBankHolidayRegion`: the stored region,
+    /// else the country default, England & Wales for GB). A failed fetch counts as loaded with no holidays (owner, 8 Dec).
+    func organizationDidChange(_ organization: Organization?) {
+        guard let organization,
+              let region = CanonicalBusinessEngine.resolvedBankHolidayRegion(for: organization) else {
+            guard organizationLoadKey != nil else { return }
+            organizationLoadKey = nil
+            organizationLoad?.cancel()
+            organizationLoad = nil
+            clearPublishedHolidays()
+            return
+        }
+        let key = Self.loadScope(organizationId: organization.firestoreDocumentId, regionId: region.id)
+        guard key != organizationLoadKey else { return }
+        let hadPrevious = organizationLoadKey != nil
+        organizationLoadKey = key
+        organizationLoad?.cancel()
+        if hadPrevious { clearPublishedHolidays() }
+        organizationLoad = Task { [weak self] in
+            await self?.ensureLoaded(region: region)
+        }
+    }
+
+    /// Waits for the open organisation's bank holidays (loaded, failed, or `timeoutSeconds` passed, whichever is first).
+    func waitForOrganizationHolidays(timeoutSeconds: Double = 10) async {
+        guard let load = organizationLoad else { return }
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { await load.value }
+            group.addTask { try? await Task.sleep(nanoseconds: UInt64(timeoutSeconds * 1_000_000_000)) }
+            await group.next()
+            group.cancelAll()
+        }
+    }
+
+    private func clearPublishedHolidays() {
+        activeRegionId = nil
+        loadedYears = []
+        loadedScope = nil
+        holidaysByDayKey = [:]
+        OrganizationBankHolidays.update([])
+    }
 
     func holidays(for region: BankHolidayRegion, referenceDate: Date = Date()) async -> [BankHolidayDay] {
         await ensureLoaded(region: region, referenceDate: referenceDate)
@@ -124,11 +164,7 @@ final class BankHolidayService: ObservableObject {
         let url = cacheFileURL(regionId: regionId)
         try? FileManager.default.removeItem(at: url)
         if activeRegionId == regionId {
-            activeRegionId = nil
-            loadedYears = []
-            loadedScope = nil
-            holidaysByDayKey = [:]
-            OrganizationBankHolidays.update([])
+            clearPublishedHolidays()
         }
     }
 
@@ -192,6 +228,8 @@ final class BankHolidayService: ObservableObject {
         cache.schemaVersion = cacheSchemaVersion
         cache.updatedAt = Date()
         writeCache(cache)
+        // A load replaced by another organisation's (`organizationDidChange`) keeps its cache but never publishes.
+        guard !Task.isCancelled else { return }
         activeRegionId = region.id
         loadMergedCache(regionId: region.id, years: years)
 
@@ -250,16 +288,18 @@ final class BankHolidayService: ObservableObject {
         guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
             throw URLError(.badServerResponse)
         }
-        let decoded = try JSONDecoder().decode([NagerHolidayDTO].self, from: data)
-
-        return decoded.compactMap { dto -> BankHolidayDay? in
-            guard matchesRegion(dto, region: region) else { return nil }
-            guard let sod = Self.parseHolidayDateString(dto.date, calendar: calendar) else { return nil }
-            let key = BankHolidayDay.dayKey(for: sod, calendar: calendar)
-            let label = dto.localName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? dto.name : dto.localName
-            return BankHolidayDay(dayKey: key, date: sod, name: label)
+        // RULEBOOK 1.121.0 §4.1: the raw Nager rows go to `bankHolidaysForRegion` unchanged (a row without `counties`
+        // or `countryCode` reaches the rule as web passes it); the rule decides which rows are the region's days.
+        guard let rows = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+            throw URLError(.cannotParseResponse)
         }
-        .sorted { $0.date < $1.date }
+        guard let holidays = CanonicalBusinessEngine.bankHolidaysForRegion(nagerRows: rows, region: region.id) else {
+            throw URLError(.cannotDecodeContentData)
+        }
+        return holidays.compactMap { holiday -> BankHolidayDay? in
+            guard let sod = Self.parseHolidayDateString(holiday.dayKey, calendar: calendar) else { return nil }
+            return BankHolidayDay(dayKey: holiday.dayKey, date: sod, name: holiday.name)
+        }
     }
 
     /// Parses `"yyyy-MM-dd"` as an organisation-zone calendar day (avoids UTC day-shift bugs).
@@ -270,14 +310,6 @@ final class BankHolidayService: ObservableObject {
               let m = Int(parts[1]),
               let d = Int(parts[2]) else { return nil }
         return calendar.date(from: DateComponents(year: y, month: m, day: d)).map { calendar.startOfDay(for: $0) }
-    }
-
-    private func matchesRegion(_ dto: NagerHolidayDTO, region: BankHolidayRegion) -> Bool {
-        guard dto.countryCode.uppercased() == region.countryCode.uppercased() else { return false }
-        guard let countyCodes = region.countyCodes, !countyCodes.isEmpty else { return true }
-        if dto.global { return true }
-        guard let counties = dto.counties, !counties.isEmpty else { return false }
-        return !Set(countyCodes).isDisjoint(with: Set(counties))
     }
 
     private var cacheDirectoryURL: URL {

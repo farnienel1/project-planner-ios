@@ -125,7 +125,8 @@ extension CanonicalBusinessEngine {
         recurringRunStartDay: String,
         recurringRunEndDay: String,
         includeWeekends: Bool,
-        weekendCoverage: OrgWeekendCoverage? = nil
+        weekendCoverage: OrgWeekendCoverage? = nil,
+        bankHolidayDayKeys: [String] = OrganizationBankHolidays.dayKeys
     ) -> CanonicalClashScanDays? {
         var payload = coverageWindowPayload(
             reference: reference,
@@ -140,6 +141,8 @@ extension CanonicalBusinessEngine {
         payload["includeWeekends"] = includeWeekends
         // RULEBOOK 1.19.0 §5: a Saturday or Sunday whose `weekendCoverage` toggle is off is not scanned.
         if let weekendCoverage { payload["weekendCoverage"] = weekendCoverage.asFirestoreDictionary() }
+        // RULEBOOK 1.120.0 §5: a bank holiday is not an unbooked day (as web's `computeUnbookedScanWindow`).
+        payload["bankHolidayDayKeys"] = bankHolidayDayKeys
         guard let row = callJSON("unbookedScanDays", arguments: [payload]) as? [String: Any],
               let start = row["startDayKey"] as? String, !start.isEmpty,
               let end = row["endDayKey"] as? String, !end.isEmpty else { return nil }

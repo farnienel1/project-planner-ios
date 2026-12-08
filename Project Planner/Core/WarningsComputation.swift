@@ -46,6 +46,9 @@ struct WarningsComputationInput: @unchecked Sendable {
     /// RULEBOOK 1.10.0 §17: `warningScopeFor(...)` as JSON, passed as `scope` to `unbookedLabourRows`,
     /// `qualificationExpiryRows`, `unverifiedOperativeRows` and `materialCutOffWarningRows`. Nil is everything.
     var warningScopeJSON: Data? = nil
+    /// RULEBOOK 1.120.0 §5: the region's bank holidays for `unbookedLabourRows` and `leaveCoverageRows`. Nil reads
+    /// `OrganizationBankHolidays.dayKeys` when the snapshot is taken.
+    var bankHolidayDayKeys: [String]? = nil
 }
 
 struct WarningsComputationSnapshot: Sendable {
@@ -228,6 +231,8 @@ struct WarningsComputationSnapshot: Sendable {
     var payrollPolicyStateJSON: Data? = nil
     /// RULEBOOK 1.19.0 §4.6 / §5: `warningDetection.weekendCoverage` (Saturday / Sunday toggles and "Hours to cover").
     var weekendCoverage: OrgWeekendCoverage? = nil
+    /// RULEBOOK 1.120.0 §5: the region's bank holidays (day keys); nobody is unbooked on one.
+    var bankHolidayDayKeys: [String] = []
 
     /// The policy state object for a rulebook payload, or nil.
     nonisolated var payrollPolicyState: Any? {
@@ -458,7 +463,8 @@ enum WarningsComputation {
                 ?? CanonicalBusinessEngine.payrollPolicyJSON(input.payrollTimePolicy)).flatMap {
                 try? JSONSerialization.data(withJSONObject: $0)
             },
-            weekendCoverage: input.warningDetection.weekendCoverage
+            weekendCoverage: input.warningDetection.weekendCoverage,
+            bankHolidayDayKeys: input.bankHolidayDayKeys ?? OrganizationBankHolidays.dayKeys
         )
     }
 
@@ -1026,7 +1032,8 @@ enum WarningsComputation {
         excludedUserIds: [String],
         weekendCoverage: OrgWeekendCoverage? = nil,
         policyState: [String: Any]? = CanonicalBusinessEngine.openOrganizationPayrollPolicyState,
-        scope: UnbookedRowsScope = .warnings
+        scope: UnbookedRowsScope = .warnings,
+        bankHolidayDayKeys: [String] = OrganizationBankHolidays.dayKeys
     ) -> [CanonicalUnbookedLabourRow] {
         let calendar = CanonicalBusinessEngine.businessCalendar
         let dayStart = calendar.startOfDay(for: day)
@@ -1122,7 +1129,9 @@ enum WarningsComputation {
             people: people.compactMap(unbookedPerson),
             operatives: operativeRows.compactMap(unbookedOperative),
             bookings: bookingRows.compactMap(unbookedBooking),
-            holidays: holidayRows.compactMap(unbookedHoliday)
+            holidays: holidayRows.compactMap(unbookedHoliday),
+            // RULEBOOK 1.120.0 §5: nobody is unbooked on a bank holiday (Book labour and Daily Overview).
+            bankHolidayDayKeys: bankHolidayDayKeys
         )
         // RULEBOOK 1.10.0 §17: a manager's rows are scoped (passed as `scope`): Book labour uses their warning scope
         // (`warningScopeFor`), Daily Overview their team (`dailyOverviewScopeFor`, 1.33.0 §6) — the same people, so
@@ -1334,6 +1343,8 @@ enum WarningsComputation {
                 // RULEBOOK 1.19.0 §5: each day under its own working hours, and the weekend "Hours to cover".
                 "payrollPolicy": input.payrollPolicyState ?? NSNull(),
                 "weekendCoverage": input.weekendCoverage.map { $0.asFirestoreDictionary() as Any } ?? NSNull(),
+                // RULEBOOK 1.120.0 §5: nobody is unbooked on a bank holiday.
+                "bankHolidayDayKeys": input.bankHolidayDayKeys,
             ]
         ) else {
             return nil
@@ -1491,7 +1502,9 @@ enum WarningsComputation {
             excludedUserIds: excluded,
             people: people,
             leave: leave,
-            bookings: bookings
+            bookings: bookings,
+            // RULEBOOK 1.120.0 §5: a half day on a bank holiday gives no `leave_cover` row.
+            bankHolidayDayKeys: input.bankHolidayDayKeys
         )
         // RULEBOOK 1.23.0 §5, §9: each day under its own working hours (`day` = the policy state, `standardDayOn`).
         guard let rows = CanonicalBusinessEngine.leaveCoverageRows(

@@ -118,6 +118,9 @@ nonisolated struct CanonicalLeaveCoverageInput: Codable, Hashable, Sendable {
     var people: [CanonicalLeavePerson]
     var leave: [CanonicalLeaveRecord]
     var bookings: [CanonicalLeaveBooking]
+    /// RULEBOOK 1.120.0 §5: the region's bank holidays (`OrganizationBankHolidays.dayKeys`). A half day on one gives no
+    /// `leave_cover` row. Nil is none.
+    var bankHolidayDayKeys: [String]? = nil
 }
 
 /// One booking that overlaps a leave window (`LeaveClashEntry` in the script).
@@ -232,6 +235,9 @@ nonisolated struct CanonicalUnbookedLabourInput: Codable, Equatable, Sendable {
     var operatives: [CanonicalUnbookedLabourOperative]
     var bookings: [CanonicalUnbookedLabourBooking]
     var holidays: [CanonicalUnbookedLabourHoliday]
+    /// RULEBOOK 1.120.0 §5: the region's bank holidays (`OrganizationBankHolidays.dayKeys`); nobody is unbooked on
+    /// one. Nil is none.
+    var bankHolidayDayKeys: [String]? = nil
 }
 
 /// Payload for `unbookedLabourRowsOnDay`. The script sets the window to `dayKey`.
@@ -251,6 +257,9 @@ nonisolated struct CanonicalUnbookedLabourDayInput: Codable, Equatable, Sendable
     var operatives: [CanonicalUnbookedLabourOperative]
     var bookings: [CanonicalUnbookedLabourBooking]
     var holidays: [CanonicalUnbookedLabourHoliday]
+    /// RULEBOOK 1.120.0 §5: the region's bank holidays (`OrganizationBankHolidays.dayKeys`); nobody is unbooked on
+    /// one. Nil is none.
+    var bankHolidayDayKeys: [String]? = nil
 }
 
 /// The script's `WeekendPayrollSettings`, built from `OrgWeekendDayPayrollSettings` field for field.
@@ -892,6 +901,24 @@ nonisolated enum CanonicalBusinessEngine {
             return decode([String].self, function: "parseFormerUserIds", arguments: [["formerUserIds": strings]])
         }
         return decodeExpression([String].self, "ProjectPlannerCanonical.parseFormerUserIds(\(json))")
+    }
+
+    // MARK: - Bank holidays of a region (§4.1)
+
+    /// RULEBOOK 1.121.0 §4.1 `bankHolidaysForRegion(rows, region)`: the region's bank holidays from one country's raw
+    /// Nager rows (passed unchanged), one per day, sorted. `region` is the organisation's region value (bare `GB` / `UK`
+    /// = every nation, 1.121.5). Nil when the script did not answer.
+    nonisolated static func bankHolidaysForRegion(nagerRows: [[String: Any]], region: String) -> [(dayKey: String, name: String)]? {
+        guard let rows = callJSON("bankHolidaysForRegion", arguments: [nagerRows, region]) as? [[String: Any]] else { return nil }
+        return rows.compactMap { row in
+            guard let dayKey = row["dayKey"] as? String, !dayKey.isEmpty else { return nil }
+            return (dayKey, row["name"] as? String ?? "")
+        }
+    }
+
+    /// RULEBOOK 1.121.0 §4.1 `bankHolidayDayKeysForRegion(rows, region)`: the day keys of `bankHolidaysForRegion`.
+    nonisolated static func bankHolidayDayKeysForRegion(nagerRows: [[String: Any]], region: String) -> [String]? {
+        callJSON("bankHolidayDayKeysForRegion", arguments: [nagerRows, region]) as? [String]
     }
 
     // MARK: - Booking documents and booking people

@@ -86,6 +86,8 @@ struct BookLabourFlowView: View {
     @EnvironmentObject var operativeStore: OperativeStore
     @EnvironmentObject var userStore: UserStore
     @EnvironmentObject var holidayStore: HolidayStore
+    /// RULEBOOK 1.120.0 §5: redraw when the region's bank holidays load (nobody is unbooked on one).
+    @ObservedObject private var bankHolidayService = BankHolidayService.shared
     @EnvironmentObject var managerScheduleStore: ManagerScheduleStore
     @EnvironmentObject var firebaseBackend: FirebaseBackend
     @EnvironmentObject var notificationService: NotificationService
@@ -433,6 +435,7 @@ struct BookLabourFlowView: View {
             bookings: bookingStore.revision,
             managerBookings: managerScheduleStore.revision,
             holidays: holidayStore.revision,
+            bankHolidays: OrganizationBankHolidays.revision,
             timeZone: OrganizationRulebookContext.timeZoneIdentifier
         )
         if let cached = candidateCache.value, candidateCache.key == key { return cached }
@@ -2874,6 +2877,7 @@ final class BookLabourCandidateCache {
         let bookings: Int
         let managerBookings: Int
         let holidays: Int
+        let bankHolidays: Int
         let timeZone: String
     }
 
