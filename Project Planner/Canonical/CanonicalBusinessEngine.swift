@@ -992,6 +992,41 @@ nonisolated enum CanonicalBusinessEngine {
         decode(CanonicalResolvedBookingPerson.self, function: "resolveBookingPerson", arguments: [operativeId, input])
     }
 
+    /// A large argument encoded once and kept in the script context as JSON text, for a rule asked many times with it
+    /// (owner, 8 Dec: Warnings load speed; a 300-person roster was encoded and compiled again for every person asked).
+    /// Each call still gives the rule a fresh copy (`JSON.parse`), exactly what passing the value itself gave it.
+    /// Removed from the context when released.
+    nonisolated final class HeldScriptArgument: @unchecked Sendable {
+        fileprivate let globalNameJSON: String
+
+        init?(_ value: Encodable) {
+            guard let json = CanonicalBusinessEngine.jsonFragment(value),
+                  let text = CanonicalBusinessEngine.jsonObjectFragment(json) else { return nil }
+            let name = "__ppHeldArgument_" + UUID().uuidString.replacingOccurrences(of: "-", with: "")
+            guard let nameJSON = CanonicalBusinessEngine.jsonObjectFragment(name),
+                  CanonicalBusinessEngine.evaluate("globalThis[\(nameJSON)] = \(text); true")?.toBool() == true else { return nil }
+            globalNameJSON = nameJSON
+        }
+
+        deinit {
+            _ = CanonicalBusinessEngine.evaluate("delete globalThis[\(globalNameJSON)]; true")
+        }
+
+        fileprivate var expression: String { "JSON.parse(globalThis[\(globalNameJSON)])" }
+    }
+
+    /// `resolveBookingPerson(operativeId, input)` with the input held once (`HeldScriptArgument`). Same rule, same answer.
+    static func resolveBookingPerson(_ operativeId: String, held input: HeldScriptArgument) -> CanonicalResolvedBookingPerson? {
+        guard let id = jsonFragment(operativeId) else { return nil }
+        return decodeExpression(CanonicalResolvedBookingPerson.self, "ProjectPlannerCanonical.resolveBookingPerson(\(id), \(input.expression))")
+    }
+
+    /// `bookingPersonKey(operativeId, input)` with the input held once (`HeldScriptArgument`). Same rule, same answer.
+    static func bookingPersonKey(_ operativeId: String, held input: HeldScriptArgument) -> String? {
+        guard let id = jsonFragment(operativeId) else { return nil }
+        return decodeExpression(String.self, "ProjectPlannerCanonical.bookingPersonKey(\(id), \(input.expression))")
+    }
+
     struct CanonicalRemovableBooking: Codable, Equatable, Sendable {
         var id: String
         var operativeId: String

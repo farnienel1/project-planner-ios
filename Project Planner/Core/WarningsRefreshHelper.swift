@@ -555,6 +555,8 @@ enum WarningsRefreshHelper {
         let dataEnd = scanWindow?.dataEnd ?? max(coverageEnd, unbookedEnd)
         let dayCount = max(1, (cal.dateComponents([.day], from: coverageStart, to: coverageEnd).day ?? 0) + 1)
         print("🔥🔥🔥 DEBUG: Warnings coverage mode=\(warningDetection.clashLookaheadMode.displayName) days=\(dayCount) \(coverageStart)…\(coverageEnd)")
+        // Review of #353: the material reads start only once the checks above have passed (a pass that publishes
+        // nothing sends no material reads), and the job list is taken here, after the organisation read, as before.
         let tomorrow = cal.startOfDay(for: cal.date(byAdding: .day, value: 1, to: today) ?? today)
         let tomorrowIds = Set(
             bookingStore.bookings
@@ -654,14 +656,25 @@ enum WarningsRefreshHelper {
         guard let organizationId = firebaseBackend.currentOrganization?.firestoreDocumentId, !organizationId.isEmpty else {
             return ([], [], [])
         }
+        guard !projectIds.isEmpty else { return ([], [], []) }
+        // Owner, 8 Dec (Warnings load speed): the organisation is resolved once for the scan. Each job's lines and
+        // records each re-read the organisation document from the server first (two extra round trips per job, up to
+        // 8 s each on a weak signal). When it cannot be resolved, no job's lines are read, exactly as when each job's
+        // own resolve failed: no job is loaded and no cut-off row is made this scan.
+        guard let readableOrganizationId = try? await firebaseBackend.resolveOrganizationIdForMaterials(
+            preferredOrganizationId: organizationId
+        ) else {
+            return ([], [], [])
+        }
+        if Task.isCancelled { return ([], [], []) }
         // Every job at once (they were read one after the other); same reads, same result (`WarningsMaterialCutOffLoad`).
         let result = await WarningsMaterialCutOffLoad.load(
             projectIds: projectIds,
             lines: { projectId in
-                try? await firebaseBackend.loadMaterialItems(organizationId: organizationId, projectId: projectId)
+                try? await firebaseBackend.loadMaterialItems(readableOrganizationId: readableOrganizationId, projectId: projectId)
             },
             records: { projectId in
-                try? await firebaseBackend.loadMaterialSendRecords(organizationId: organizationId, projectId: projectId)
+                try? await firebaseBackend.loadMaterialSendRecords(readableOrganizationId: readableOrganizationId, projectId: projectId)
             }
         )
         return (result.lines, result.records, result.loadedProjectIds)

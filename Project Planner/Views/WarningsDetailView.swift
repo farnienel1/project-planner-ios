@@ -1471,10 +1471,27 @@ struct WarningsDetailView: View {
                     ?? "Waiting for organisation settings and payment runs."
                 updateLoadNote(readiness: after, waitingSince: waitingSince)
             }
-            try? await Task.sleep(nanoseconds: pause)
+            // Owner, 8 Dec (load speed): the pause ends as soon as inputs that were still loading have loaded, so the
+            // scan starts then rather than up to 2 s later. Same scan, same rows.
+            // A store whose last read failed is not counted as loaded, so a failing read keeps the full pause (review
+            // of #353).
+            await WarningsFirstOpenPolicy.pauseUntilInputsLoad(
+                pause: pause,
+                inputsLoadedAtStart: inputsCountAsLoadedForPause(),
+                inputsLoaded: { inputsCountAsLoadedForPause() }
+            )
             pause = WarningsFirstOpenPolicy.nextPause(after: pause)
         }
         loadingInputsMessage = nil
+    }
+
+    @MainActor
+    private func inputsCountAsLoadedForPause() -> Bool {
+        WarningsFirstOpenPolicy.inputsCountAsLoaded(
+            storeInputsReady: currentInputsReadiness().storeInputsReady,
+            bookingsLoadFailed: bookingStore.lastLoadFailed,
+            managerBookingsLoadFailed: managerScheduleStore.lastLoadFailed
+        )
     }
 
     /// Owner report 7 Dec: the last complete scan saved on this device for this account and the open organisation is
