@@ -465,6 +465,9 @@ struct HSTalkCard: View {
     var signedProgress: (signed: Int, total: Int)? = nil
     var primaryTitle: String
     var primaryTone: HSPillButton.Tone
+    /// Every title the primary button can show on this list (e.g. "Sign now" and "View signed"). The button is as
+    /// wide as the widest of them, so the buttons beside it line up on every card (owner request 7 Dec: not stepped).
+    var primaryTitleWidths: [String] = []
     var primaryAction: () -> Void
     var secondaryTitle: String? = nil
     var secondaryAction: (() -> Void)? = nil
@@ -561,7 +564,9 @@ struct HSTalkCard: View {
                         .accessibilityIdentifier("hsTalkCard.\(AccessibilityID.token(secondaryTitle))")
                         .buttonStyle(HSPillButton(tone: .neutral))
                 }
-                Button(primaryTitle) { HSHaptic.tap(); primaryAction() }
+                Button { HSHaptic.tap(); primaryAction() } label: {
+                    HSWidestTitle(title: primaryTitle, reserving: primaryTitleWidths)
+                }
                     .accessibilityIdentifier("hsTalkCard.\(AccessibilityID.token(primaryTitle))")
                     .buttonStyle(HSPillButton(tone: primaryTone))
             }
@@ -570,6 +575,20 @@ struct HSTalkCard: View {
         .contentShape(RoundedRectangle(cornerRadius: HSMetric.cardRadius, style: .continuous))
         
         .accessibilityIdentifier("hsTalkCard.tap").onTapGesture { if let onOpen { HSHaptic.tap(); onOpen() } }
+    }
+}
+
+/// A button title as wide as the widest of `reserving` (the other titles the same button shows on other rows), so
+/// the buttons beside it line up from row to row (owner request 7 Dec: toolbox talk rows not stepped).
+struct HSWidestTitle: View {
+    let title: String
+    var reserving: [String] = []
+
+    var body: some View {
+        ZStack {
+            ForEach(reserving, id: \.self) { Text($0).hidden() }
+            Text(title)
+        }
     }
 }
 

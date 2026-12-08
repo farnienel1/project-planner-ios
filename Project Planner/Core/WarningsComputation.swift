@@ -547,14 +547,19 @@ enum WarningsComputation {
             return CanonicalBusinessEngine.isWarningRowInScope(rowScope, jobIds: jobIds, personIds: personIds)
         }
 
+        // Owner report 7 Dec: a replaced scan stops between rules (`Task.isCancelled`), freeing the one script context
+        // for the newer scan; its partial rows are never published (`WarningsService.performUpdate`).
+        if Task.isCancelled { return (generated, legacyKeys) }
         if let rows = qualificationRows(input, reference: now, dismissedKeys: input.dismissedQualificationKeys) {
             generated.append(contentsOf: rows)
         }
 
+        if Task.isCancelled { return (generated, legacyKeys) }
         if let rows = unverifiedRows(input, reference: now) {
             generated.append(contentsOf: rows)
         }
 
+        if Task.isCancelled { return (generated, legacyKeys) }
         let bookingPeople = WarningsBookingPeople(users: input.users, operatives: input.operatives)
         if input.warningDetection.detectClashes,
            let groups = scheduleIndex.canonicalOperativeClashGroups(
@@ -630,6 +635,7 @@ enum WarningsComputation {
             }
         }
 
+        if Task.isCancelled { return (generated, legacyKeys) }
         if input.warningDetection.detectClashes {
             func appendManagerClash(_ sortedCluster: [WarningsScheduleIndex.ManagerPersonDayItem], userId: String, resolutionKey: String, dayKey: String) {
                 let user = usersById[userId]
@@ -694,18 +700,21 @@ enum WarningsComputation {
             }
         }
 
+        if Task.isCancelled { return (generated, legacyKeys) }
         // Unbooked labour comes only from canonical-business.js. A second loop that
         // treats any booking as a full day would hide a morning gap.
         if let rows = unbookedRows(input, coverageStart: coverageStart, coverageEnd: coverageEnd) {
             generated.append(contentsOf: rows)
         }
 
+        if Task.isCancelled { return (generated, legacyKeys) }
         // Leave clash and half-day cover come only from the script. Swift does not decide
         // which half is open or whether a booking sits inside the leave.
         if let rows = leaveRows(input, coverageStart: coverageStart, coverageEnd: coverageEnd, scope: rowScope) {
             generated.append(contentsOf: rows)
         }
 
+        if Task.isCancelled { return (generated, legacyKeys) }
         // `materialCutOffWarningRows` decides the clock, tomorrow, the weekend flags and which lines count as ordered.
         if let material = materialCutOffRows(input, now: now) {
             generated.append(contentsOf: material.warnings)

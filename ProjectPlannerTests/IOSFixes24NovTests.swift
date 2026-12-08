@@ -92,11 +92,17 @@ final class IOSFixes24NovTests: XCTestCase {
 
     // MARK: 4. Warnings on a weak signal
 
-    func testSavedResultsShowAfterTheWait() {
+    /// Owner report 7 Dec: the clock alone no longer says "Weak signal" (see `WarningsWeakSignalDecisionTests`).
+    func testWeakSignalNeedsTheWaitAndTheServer() {
         let start = Date(timeIntervalSince1970: 1_000)
-        XCTAssertFalse(WarningsWeakSignal.shouldShowSaved(waitingSince: start, now: start.addingTimeInterval(9), hasCompletedLiveDetection: false))
-        XCTAssertTrue(WarningsWeakSignal.shouldShowSaved(waitingSince: start, now: start.addingTimeInterval(10), hasCompletedLiveDetection: false))
-        XCTAssertFalse(WarningsWeakSignal.shouldShowSaved(waitingSince: start, now: start.addingTimeInterval(60), hasCompletedLiveDetection: true))
+        func note(_ seconds: TimeInterval, server: Bool, completed: Bool = false) -> WarningsWeakSignal.Note {
+            WarningsWeakSignal.note(isOnline: true, hasCompletedLiveDetection: completed, waitingSince: start,
+                                    now: start.addingTimeInterval(seconds), waitingForServer: server)
+        }
+        XCTAssertEqual(note(9, server: true), .updating)
+        XCTAssertEqual(note(10, server: true), .weakSignal)
+        XCTAssertEqual(note(60, server: false), .updating)
+        XCTAssertEqual(note(60, server: true, completed: true), .none)
     }
 
     func testSavedPhaseUntilTheLiveScanPublishes() {

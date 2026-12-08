@@ -146,8 +146,11 @@ struct SiteAuditProjectListView: View {
                 }
             }
             if showsCreateButton {
+                // Owner request 7 Dec: a clear "+ Add" (was a bare + circle). Opens the same New site audit flow,
+                // locked to this job, so the audit never needs the Site audit hub's New site audit.
                 ToolbarItem(placement: .topBarTrailing) {
-                    SiteAuditIconCircleButton(systemName: "plus", primary: true, onNavy: true, action: onCreate)
+                    SiteAuditToolbarPill(title: "+ Add", filled: true, onNavy: true, action: onCreate)
+                        .accessibilityLabel("Add site audit")
                 }
             }
         }
