@@ -7537,9 +7537,17 @@ var ProjectPlannerCanonical = (() => {
       people.filter(isManagerOrAdmin).filter(hasFinishedSignup).map((person) => nid(person.id))
     );
     const operativeUserEmails = new Set(operativeUsers.map((person) => emailKey(person.email)).filter(Boolean));
+    const peopleByEmail = /* @__PURE__ */ new Map();
+    for (const person of people) {
+      const email = emailKey(person.email);
+      if (!email) continue;
+      const list = peopleByEmail.get(email) || [];
+      list.push(person);
+      peopleByEmail.set(email, list);
+    }
     const verifiedUserForEmail = (email) => {
       if (!email) return void 0;
-      return preferFinishedAccount(people.filter((person) => emailKey(person.email) === email));
+      return preferFinishedAccount(peopleByEmail.get(email) || []);
     };
     const roster = operatives.filter((operative) => operative.isActive !== false && !operative.isPlaceholder);
     const personIdKeys = new Set(people.flatMap((person) => labourPersonIds(person).map(nid)).filter(Boolean));
@@ -7550,6 +7558,7 @@ var ProjectPlannerCanonical = (() => {
       const { dayPolicy, weekendWindow, weekendBreak } = rulesOn(dayKey, iso);
       if (iso >= 6 && !weekendWindow) continue;
       const seen = /* @__PURE__ */ new Set();
+      let dayLabel = null;
       const append = (args) => {
         const seenKey = args.email || args.personKey;
         if (seen.has(seenKey)) return;
@@ -7570,7 +7579,7 @@ var ProjectPlannerCanonical = (() => {
           personKey: args.personKey,
           dayKey,
           missingHours,
-          message: `${args.name} is missing ${label}h on ${formatUnbookedDay(dayKey, timeZone)}.`
+          message: `${args.name} is missing ${label}h on ${dayLabel ?? (dayLabel = formatUnbookedDay(dayKey, timeZone))}.`
         });
       };
       for (const person of operativeUsers) {
@@ -7604,7 +7613,7 @@ var ProjectPlannerCanonical = (() => {
         const email = emailKey(operative.email);
         if (email && operativeUserEmails.has(email)) continue;
         const matched = email ? verifiedUserForEmail(email) : void 0;
-        if (!matched && email && people.some((person) => emailKey(person.email) === email)) continue;
+        if (!matched && email && peopleByEmail.has(email)) continue;
         if (matched && managerAdminUserIds.has(nid(matched.id))) continue;
         if (matched && isExcluded(matched)) continue;
         if (holidayCovers(dayKey, email, matched?.id, operative.id)) continue;
@@ -7617,9 +7626,10 @@ var ProjectPlannerCanonical = (() => {
         });
       }
     }
+    const compareNames = new Intl.Collator(void 0, { sensitivity: "base" }).compare;
     return rows3.sort((a, b) => {
       if (a.dayKey !== b.dayKey) return a.dayKey < b.dayKey ? -1 : 1;
-      return a.operativeName.localeCompare(b.operativeName, void 0, { sensitivity: "base" });
+      return compareNames(a.operativeName, b.operativeName);
     });
   }
   function qualificationExpiryRows(input) {
@@ -11938,6 +11948,22 @@ var ProjectPlannerCanonical = (() => {
     }
     return found;
   }
+  function formerPersonIndex(formerPeople) {
+    const best = /* @__PURE__ */ new Map();
+    for (const person of Array.isArray(formerPeople) ? formerPeople : []) {
+      if (!person || typeof person !== "object") continue;
+      const keys = /* @__PURE__ */ new Set([idKey4(person.id), ...Array.isArray(person.personIds) ? person.personIds.map(idKey4) : []]);
+      for (const key8 of keys) {
+        if (!key8) continue;
+        const found = best.get(key8);
+        if (!found || (person.deletedAtMs ?? 0) > (found.deletedAtMs ?? 0)) best.set(key8, person);
+      }
+    }
+    return (personId2) => {
+      const needle = idKey4(personId2);
+      return needle ? best.get(needle) ?? null : null;
+    };
+  }
   function formerPersonLabel(name) {
     return `Former: ${text6(name) || FORMER_PERSON_ANONYMOUS_NAME}`;
   }
@@ -12016,27 +12042,75 @@ var ProjectPlannerCanonical = (() => {
     }
     return ids;
   }
-  function resolveBookingPerson(operativeId, input) {
+  function scanningLookups(input) {
+    const managers = input.managers || [];
+    return {
+      operativeById: (key8) => input.operatives.find((row3) => idKey5(row3.id) === key8) || null,
+      managerById: (key8) => managers.find((row3) => idKey5(row3.id) === key8) || null,
+      accountById: (key8) => input.accounts.find((row3) => idKey5(row3.id) === key8) || null,
+      accountByFormerId: (key8) => input.accounts.find((row3) => (row3.formerIds || []).some((id2) => idKey5(id2) === key8)) || null,
+      accountByAliasId: (key8) => input.accounts.find((row3) => (row3.aliasIds || []).some((id2) => idKey5(id2) === key8)) || null,
+      accountByEmail: (email) => input.accounts.find((row3) => emailKey2(row3.email) === email) || null,
+      operativeByEmail: (email) => input.operatives.find((row3) => emailKey2(row3.email) === email) || null,
+      managerByEmail: (email) => managers.find((row3) => emailKey2(row3.email) === email) || null,
+      former: (operativeId) => formerPersonForId(operativeId, input.formerPeople)
+    };
+  }
+  function firstByKey(rows3, keysOf) {
+    const map = /* @__PURE__ */ new Map();
+    for (const row3 of Array.isArray(rows3) ? rows3 : []) {
+      if (!row3 || typeof row3 !== "object") continue;
+      for (const key8 of keysOf(row3)) {
+        if (key8 && !map.has(key8)) map.set(key8, row3);
+      }
+    }
+    return map;
+  }
+  function indexedLookups(input) {
+    const managers = input.managers || [];
+    const operativeById = firstByKey(input.operatives, (row3) => [idKey5(row3.id)]);
+    const operativeByEmail = firstByKey(input.operatives, (row3) => [emailKey2(row3.email)]);
+    const managerById = firstByKey(managers, (row3) => [idKey5(row3.id)]);
+    const managerByEmail = firstByKey(managers, (row3) => [emailKey2(row3.email)]);
+    const accountById = firstByKey(input.accounts, (row3) => [idKey5(row3.id)]);
+    const idList9 = (ids) => Array.isArray(ids) ? ids.map(idKey5) : [];
+    const accountByFormerId = firstByKey(input.accounts, (row3) => idList9(row3.formerIds));
+    const accountByAliasId = firstByKey(input.accounts, (row3) => idList9(row3.aliasIds));
+    const accountByEmail2 = firstByKey(input.accounts, (row3) => [emailKey2(row3.email)]);
+    let formerIdx = null;
+    const former = (id2) => (formerIdx ?? (formerIdx = formerPersonIndex(input.formerPeople)))(id2);
+    return {
+      operativeById: (key8) => operativeById.get(key8) || null,
+      managerById: (key8) => managerById.get(key8) || null,
+      accountById: (key8) => accountById.get(key8) || null,
+      accountByFormerId: (key8) => accountByFormerId.get(key8) || null,
+      accountByAliasId: (key8) => accountByAliasId.get(key8) || null,
+      accountByEmail: (email) => accountByEmail2.get(email) || null,
+      operativeByEmail: (email) => operativeByEmail.get(email) || null,
+      managerByEmail: (email) => managerByEmail.get(email) || null,
+      former
+    };
+  }
+  function resolveWith(operativeId, find) {
     const needle = idKey5(operativeId);
     if (!needle) return { accountId: null, operativeId: null, email: null };
-    const managers = input.managers || [];
-    const operative = input.operatives.find((row3) => idKey5(row3.id) === needle) || null;
-    const managerRow = operative ? null : managers.find((row3) => idKey5(row3.id) === needle) || null;
-    let account = input.accounts.find((row3) => idKey5(row3.id) === needle) || input.accounts.find((row3) => (row3.formerIds || []).some((id2) => idKey5(id2) === needle)) || input.accounts.find((row3) => (row3.aliasIds || []).some((id2) => idKey5(id2) === needle)) || null;
+    const operative = find.operativeById(needle);
+    const managerRow = operative ? null : find.managerById(needle);
+    let account = find.accountById(needle) || find.accountByFormerId(needle) || find.accountByAliasId(needle) || null;
     const operativeEmail = emailKey2(operative?.email);
     const managerEmail = emailKey2(managerRow?.email);
     if (!account && operativeEmail) {
-      account = input.accounts.find((row3) => emailKey2(row3.email) === operativeEmail) || null;
+      account = find.accountByEmail(operativeEmail);
     }
     if (!account && managerEmail) {
-      account = input.accounts.find((row3) => emailKey2(row3.email) === managerEmail) || null;
+      account = find.accountByEmail(managerEmail);
     }
     const accountEmail = emailKey2(account?.email);
-    const linkedOperative = operative || (accountEmail ? input.operatives.find((row3) => emailKey2(row3.email) === accountEmail) || null : null);
-    const linkedManager = managerRow || (accountEmail ? managers.find((row3) => emailKey2(row3.email) === accountEmail) || null : null);
+    const linkedOperative = operative || (accountEmail ? find.operativeByEmail(accountEmail) : null);
+    const linkedManager = managerRow || (accountEmail ? find.managerByEmail(accountEmail) : null);
     const email = operativeEmail || managerEmail || accountEmail || emailKey2(linkedOperative?.email) || null;
     const resolved = Boolean(account || linkedOperative || linkedManager);
-    const former = resolved ? null : formerPersonForId(operativeId, input.formerPeople);
+    const former = resolved ? null : find.former(operativeId);
     const result2 = {
       accountId: account ? account.id : null,
       operativeId: linkedOperative ? linkedOperative.id : null,
@@ -12046,8 +12120,21 @@ var ProjectPlannerCanonical = (() => {
     if (former) result2.former = { id: former.id, displayName: former.displayName };
     return result2;
   }
+  function resolveBookingPerson(operativeId, input) {
+    return resolveWith(operativeId, scanningLookups(input));
+  }
+  function bookingPersonResolver(input) {
+    let lookups = null;
+    return (operativeId) => {
+      if (!idKey5(operativeId)) return { accountId: null, operativeId: null, email: null };
+      lookups ?? (lookups = indexedLookups(input));
+      return resolveWith(operativeId, lookups);
+    };
+  }
   function bookingPersonKey(operativeId, input) {
-    const person = resolveBookingPerson(operativeId, input);
+    return bookingPersonKeyOf(operativeId, resolveBookingPerson(operativeId, input));
+  }
+  function bookingPersonKeyOf(operativeId, person) {
     if (person.accountId) return `account:${idKey5(person.accountId)}`;
     if (person.operativeId) return `operative:${idKey5(person.operativeId)}`;
     if (person.managerId) return `manager:${idKey5(person.managerId)}`;
@@ -12577,9 +12664,10 @@ var ProjectPlannerCanonical = (() => {
       const email = emailKey3(account.email);
       if (kept && email && !managerIdByEmail.has(email)) managerIdByEmail.set(email, kept);
     }
+    const resolve = bookingPersonResolver(people);
     const ownerOf = (storedId) => {
       const direct = managerIdByKey.get(idKey7(storedId));
-      const person = resolveBookingPerson(storedId, people);
+      const person = resolve(storedId);
       const account = person.accountId ? managerIdByKey.get(idKey7(person.accountId)) : void 0;
       if (account) return account;
       if (direct) return direct;
@@ -12839,10 +12927,10 @@ var ProjectPlannerCanonical = (() => {
       const email = emailKey3(account.email);
       if (email && managerKeys.has(idKey7(account.id))) managerEmails.add(email);
     }
-    const isManager = (storedId) => {
+    const resolve = bookingPersonResolver(people);
+    const isManager = (storedId, person) => {
       if (managerKeys.size === 0) return false;
       if (managerKeys.has(idKey7(storedId))) return true;
-      const person = resolveBookingPerson(storedId, people);
       if (person.accountId && managerKeys.has(idKey7(person.accountId))) return true;
       return Boolean(person.email && managerEmails.has(person.email));
     };
@@ -12855,8 +12943,9 @@ var ProjectPlannerCanonical = (() => {
       if (!id2 || !day || !stored || !occupiesDay(booking.status)) return;
       if (seenIds.has(id2.toLowerCase())) return;
       seenIds.add(id2.toLowerCase());
-      if (isManager(stored)) return;
-      const personKey2 = bookingPersonKey(stored, people);
+      const person = resolve(stored);
+      if (isManager(stored, person)) return;
+      const personKey2 = bookingPersonKeyOf(stored, person);
       const key8 = `${personKey2}|${day}`;
       const entry = days.get(key8) || { personKey: personKey2, dayKey: day, indexes: [] };
       entry.indexes.push(index);
@@ -18591,8 +18680,8 @@ var ProjectPlannerCanonical = (() => {
   // lib/canonical/rulebookStamp.ts
   function rulebookStamp() {
     return {
-      version: true ? "1.116.0" : "",
-      sha256: true ? "716cbe99ac22f96af6840312e8b1d8d089c10e866d42689f5ebd621091aaf1dc" : ""
+      version: true ? "1.117.1" : "",
+      sha256: true ? "dc37b2d568554529278e1b6ba28f283c1cdfc374415731cf188d023c87312a79" : ""
     };
   }
   function rulebookVersionLabel(version) {

@@ -73,7 +73,8 @@ final class SiteAuditReportLayoutTests: XCTestCase {
     }
 
     /// 1.68.0 (owner request 17 Nov): the company logo at the top right, fitted whole; the initials badge when
-    /// there is no logo or it could not be loaded (the app passes no logo).
+    /// there is no logo or it could not be loaded (the app passes no logo). 1.112.0 (owner report 7 Dec): the shared
+    /// brand row — the logo within 150 × 44 with the company name beside it, centred on the logo.
     func testCompanyLogoTopRightOrInitialsBadge() throws {
         let fixture = try XCTUnwrap(CanonicalBusinessEngine.siteAuditReportFixture())
         func firstPageOps(_ name: String) throws -> [[String: Any]] {
@@ -81,17 +82,19 @@ final class SiteAuditReportLayoutTests: XCTestCase {
             let layout = try XCTUnwrap(CanonicalBusinessEngine.siteAuditReportLayout(input), name)
             return try XCTUnwrap((layout["pages"] as? [[String: Any]])?.first?["ops"] as? [[String: Any]], name)
         }
-        let rightMargin = 595.28 - 32
         for (name, aspect) in [("logo-very-wide", 12.0), ("logo-very-tall", 1.0 / 12.0), ("owner-c646", 4.0 / 3.0)] {
             let ops = try firstPageOps(name)
             let logo = try XCTUnwrap(ops.first { $0["kind"] as? String == "image" && $0["ref"] as? String == "logo" }, name)
             let w = try XCTUnwrap(logo["w"] as? Double), h = try XCTUnwrap(logo["h"] as? Double)
             let x = try XCTUnwrap(logo["x"] as? Double), y = try XCTUnwrap(logo["y"] as? Double)
             XCTAssertEqual(w / h, aspect, accuracy: aspect * 0.03, "\(name): aspect kept")
-            XCTAssertLessThanOrEqual(w, 98.01, "\(name): fits the box")
-            XCTAssertLessThanOrEqual(h, 52.01, "\(name): fits the box")
-            XCTAssertEqual(x + w + 6, rightMargin, accuracy: 0.05, "\(name): right edge on the margin")
-            XCTAssertEqual(y, 30, accuracy: 0.05, "\(name): at the top")
+            XCTAssertLessThanOrEqual(w, 150.01, "\(name): fits the box")
+            XCTAssertLessThanOrEqual(h, 44.01, "\(name): fits the box")
+            let company = try XCTUnwrap(ops.first { $0["kind"] as? String == "text" && $0["text"] as? String == "Raccord MEP" }, "\(name): company name")
+            let nameX = try XCTUnwrap(company["x"] as? Double), baseline = try XCTUnwrap(company["baseline"] as? Double)
+            let size = try XCTUnwrap(company["size"] as? Double)
+            XCTAssertGreaterThan(nameX, x + w, "\(name): the name is beside the logo, never under it")
+            XCTAssertEqual(baseline - size * 0.718 / 2, y + h / 2, accuracy: 0.05, "\(name): the name is centred on the logo")
             XCTAssertFalse(ops.contains { $0["kind"] as? String == "text" && $0["text"] as? String == "RM" }, "\(name): no badge")
         }
         let missing = try firstPageOps("logo-missing-or-failed")

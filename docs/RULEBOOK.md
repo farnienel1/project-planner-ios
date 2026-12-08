@@ -1,6 +1,6 @@
 # Project Planner Rulebook
 
-Version: 1.116.0
+Version: 1.117.1
 Updated: 2026-12-08
 
 This is the one rulebook for every Project Planner platform: web, iOS and (later) Android. It is written platform-neutral. Each rule names the shared function in `lib/canonical` that implements it; platforms call that function (web `@/lib/canonical`, iOS `CanonicalBusinessEngine`, Android the same packed script) and never keep a second copy.
@@ -1215,6 +1215,11 @@ No Functions, index or Storage change; no migration writes; `minimumIosBuild` un
 
 ## Changelog
 
+### 1.117.1 — 2026-12-08
+- **Hardening of 1.117.0, and merge of 1.116.0** (review of #538). The 1.117.0 roster index skips a malformed row (not an object) and reads `formerIds`, `aliasIds` and `personIds` only when they are arrays, and the former-people index is built only when an id matches no current person, so a malformed row never throws where the old scan did not reach it. `unbookedLabourRows` no longer throws on a row with a missing name (the shared collator reads it as text; `localeCompare` on a missing name threw). Well-formed data gives exactly the 1.115.1 outputs (the 1.117.0 sha256 tests are unchanged). Brings in 1.116.0 (§7 Payrun Snapshot links) from the integration branch. No stored field, rule or permission changes; no Firebase deploy; no `minimumIosBuild`.
+
+### 1.117.0 — 2026-12-08
+- **No behaviour change; faster lookup** (§5 warnings, owner instruction 8 Dec: iPhone Warnings load faster). `operativeClashGroups`, `managerClashGroups` / `personDayItems` and `unbookedLabourRows` gave the same rows as before but scanned the whole roster per booking. `bookingPersonResolver(people)` (`bookingPerson.ts`) indexes the accounts, catalogue, managers rows and former people once per call (first matching row per id and per email, in the given order, as `resolveBookingPerson` picks it; `formerPersonIndex` keeps the latest deleted, first on a tie) and answers exactly as `resolveBookingPerson`; `bookingPersonKeyOf` is `bookingPersonKey` from an already resolved person. `unbookedLabourRows` groups people by email once, formats each day's label once and sorts names with one collator (`localeCompare(…, undefined, { sensitivity: 'base' })` is defined as that collator's `compare`). Nothing is cached across calls or organisations. `canonical.test.ts` locks every output on a generated 300-person / ~2,900-booking roster with duplicate emails, former and alias ids, ghosts, deleted and inactive people, managers, case and whitespace differences against the outputs of 1.115.1. No stored field, rule or permission changes; no Firebase deploy; no `minimumIosBuild` (iOS takes the mirror sync only).
 ### 1.116.0 — 2026-12-08
 - **Payrun Snapshot: a cell links only to a page that shows that person; otherwise its label is plain text** (§7; owner report 8 Dec: clicking "Report generated: No" opened Users' Overtime, which said "This person is not one you can see here"; owner: "not sure it needs to be a page? it should just be text?"). `payrunSnapshotRows` takes the `viewer` and `timesheetSubjectIds` (`userTimesheetSubjects`) and decides each link from the destinations' own rules: the viewer's own row opens My Timesheets or (with `overtimeHubAccess` `mine`) My Overtime, Expenses & Price Work (`scope: 'mine'`); anyone else opens User Timesheets / Users' Overtime, Expenses & Price Work only when `timesheetSubjectIds` / `overtimeUserSubjects` list them (`scope: 'users'`); every other cell is plain text (`link: null`) — inactive, pending and deleted people listed for their records, PAYE ghosts' claim cells, and people a line manager does not manage. New `PayrunSnapshotLink.scope` (`PayrunSnapshotLinkScope`, `users` for every link without a viewer). Labels, states, tones and who is listed are unchanged. Display only: no stored field, Firestore or Storage rule changes; no Firebase deploy. `minimumIosBuild` not needed (an older iPhone keeps its links until it updates).
 
