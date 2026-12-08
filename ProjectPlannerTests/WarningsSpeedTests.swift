@@ -153,7 +153,9 @@ final class WarningsSpeedTests: XCTestCase {
         XCTAssertEqual(actual.loadedProjectIds, expected.loadedProjectIds)
         XCTAssertFalse(actual.loadedProjectIds.contains(ids[2]), "a job whose lines failed is still left out")
         XCTAssertTrue(actual.loadedProjectIds.contains(ids[6]), "a job with no lines is still a loaded job")
-        XCTAssertFalse(recordReads.ids.contains(ids[2]), "send records are read only after the job's lines were read")
+        // Owner, 8 Dec (load speed): lines and records are read at the same time; a job whose lines failed still
+        // contributes no record (the equality above), so the answer is the one-after-the-other answer.
+        XCTAssertFalse(actual.records.contains("sent-2"), "a job whose lines failed contributes no send record")
     }
 
     func testConcurrentMaterialReadWithNoJobsIsEmpty() async {

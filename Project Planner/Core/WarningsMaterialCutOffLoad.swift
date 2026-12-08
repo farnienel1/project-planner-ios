@@ -8,8 +8,9 @@
 //
 //  Owner report 23 Nov ("Warnings says Checking for about 30 seconds"): the scan read every job's lines and records
 //  one after the other, two server round trips per job, before it could start. The jobs are now read at the same
-//  time; each job still reads its lines first and its send records only when its lines were read, and a job whose
-//  lines could not be read is still left out (`loadedProjectIds`), so the result is the same as reading them in turn.
+//  time, and (owner, 8 Dec) each job's lines and send records are read at the same time too. Send records are kept
+//  only for a job whose lines were read, and a job whose lines could not be read is still left out
+//  (`loadedProjectIds`), so the result is the same as reading them in turn.
 //
 
 import Foundation
@@ -22,7 +23,7 @@ enum WarningsMaterialCutOffLoad {
         var records: [Record]?
     }
 
-    /// Every job's lines, then (only when its lines were read) its send records, for all jobs at once. The rows come
+    /// Every job's lines and send records (kept only when its lines were read), for all jobs at once. The rows come
     /// back in `projectIds` order, exactly as the one-after-the-other read returned them. The reads are child tasks of
     /// the caller, so cancelling the scan cancels them (the caller then publishes nothing).
     @MainActor
@@ -34,9 +35,13 @@ enum WarningsMaterialCutOffLoad {
         let results = projectIds.map { _ in JobResult<Line, Record>() }
         await withTaskGroup(of: Void.self) { group in
             for (projectId, result) in zip(projectIds, results) {
+                // Owner, 8 Dec (Warnings load speed): a job's lines and send records are read at the same time (they
+                // were one round trip after the other). Records are still kept only for a job whose lines were read
+                // (below), so the answer is the same as reading them in turn.
                 group.addTask { @MainActor in
-                    guard let loaded = await lines(projectId) else { return }
-                    result.lines = loaded
+                    result.lines = await lines(projectId)
+                }
+                group.addTask { @MainActor in
                     result.records = await records(projectId)
                 }
             }
