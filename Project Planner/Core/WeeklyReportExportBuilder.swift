@@ -261,27 +261,35 @@ enum WeeklyReportExportBuilder {
         // RULEBOOK 1.112.0 §29.1 (owner 7 Dec): the shared brand row — the logo (within 150 × 44) on a white tile, so a
         // dark or transparent logo shows on the navy band as on the site audit report, and the company name beside it,
         // vertically centred in the band, ending 14 points inside its right edge (`documentBrandRow`).
+        // Row 1.215 (render check 8 Dec): the row may use the whole band to the right of the "PROJECT PLANNER" /
+        // "WEEKLY REPORT" lines (16 points clear of them), not a fixed 45 % — with a wide logo the 45 % left about 70
+        // points for the name, so an ordinary name such as "Raccord MEP Ltd" ended "…" after one word.
+        let titleAttrs: [NSAttributedString.Key: Any] = [
+            .font: UIFont.systemFont(ofSize: 16, weight: .black),
+            .foregroundColor: UIColor.white,
+        ]
+        var plannerAttrs = titleAttrs
+        plannerAttrs[.foregroundColor] = cyan
+        let weeklyAttrs: [NSAttributedString.Key: Any] = [
+            .font: UIFont.systemFont(ofSize: 10, weight: .heavy),
+            .foregroundColor: cyan,
+        ]
+        let projectWidth = ("PROJECT" as NSString).size(withAttributes: titleAttrs).width
+        let leftTextWidth = max(
+            projectWidth - 4 + (" PLANNER" as NSString).size(withAttributes: plannerAttrs).width,
+            ("WEEKLY REPORT" as NSString).size(withAttributes: weeklyAttrs).width
+        )
         let brandRight = headerRect.maxX - 14
-        let brandMax = (contentWidth * 0.45).rounded()
+        let brandMax = (brandRight - (headerRect.minX + 14 + leftTextWidth) - 16).rounded(.down)
         let tilePadding: CGFloat = 4
         let measured = DocumentBrandRow.layout(y: 0, right: brandRight, maxWidth: brandMax, name: context.organizationName, logo: context.logoImage, logoPadding: tilePadding)
         let brandTop = headerRect.minY + (headerHeight - (measured?.height ?? 0)) / 2
         DocumentBrandRow.layout(y: brandTop, right: brandRight, maxWidth: brandMax, name: context.organizationName, logo: context.logoImage, logoPadding: tilePadding)?
             .draw(logo: context.logoImage, nameColor: .white, tileColor: .white)
 
-        let titleAttrs: [NSAttributedString.Key: Any] = [
-            .font: UIFont.systemFont(ofSize: 16, weight: .black),
-            .foregroundColor: UIColor.white,
-        ]
         ("PROJECT" as NSString).draw(at: CGPoint(x: headerRect.minX + 14, y: headerRect.minY + 14), withAttributes: titleAttrs)
-        var plannerAttrs = titleAttrs
-        plannerAttrs[.foregroundColor] = cyan
-        (" PLANNER" as NSString).draw(at: CGPoint(x: headerRect.minX + 14 + ("PROJECT" as NSString).size(withAttributes: titleAttrs).width - 4, y: headerRect.minY + 14), withAttributes: plannerAttrs)
+        (" PLANNER" as NSString).draw(at: CGPoint(x: headerRect.minX + 14 + projectWidth - 4, y: headerRect.minY + 14), withAttributes: plannerAttrs)
 
-        let weeklyAttrs: [NSAttributedString.Key: Any] = [
-            .font: UIFont.systemFont(ofSize: 10, weight: .heavy),
-            .foregroundColor: cyan,
-        ]
         ("WEEKLY REPORT" as NSString).draw(
             at: CGPoint(x: headerRect.minX + 14, y: headerRect.minY + 40),
             withAttributes: weeklyAttrs
