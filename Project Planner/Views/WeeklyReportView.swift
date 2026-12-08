@@ -1159,6 +1159,7 @@ struct WeeklyReportView: View {
         var rows: [[String]] = []
         var warnRows = Set<Int>()
         var spanRows = Set<Int>()
+        var totalRows = Set<Int>()
         for person in pay.people {
             for line in person.lines {
                 let claim = line.source == "claim"
@@ -1173,6 +1174,8 @@ struct WeeklyReportView: View {
                     line.payLabel ?? OrgMoney.format(line.pay),
                 ])
             }
+            // Owner request 8 Dec 2026 (checklist 1.214; web tone 'total'): "<name> total" is bold in the PDF and Excel.
+            totalRows.insert(rows.count)
             rows.append(["", "", "", "\(person.person) total", "", "", "", person.personTotalLabel ?? OrgMoney.format(person.personTotal)])
             if let check = person.check {
                 if check.tone == "warn" { warnRows.insert(rows.count) }
@@ -1192,6 +1195,7 @@ struct WeeklyReportView: View {
         )
         section.warnRows = warnRows
         section.spanRows = spanRows
+        section.totalRows = totalRows
         return section
     }
 
