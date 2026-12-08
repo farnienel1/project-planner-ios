@@ -104,6 +104,13 @@ nonisolated enum WarningsDiskCacheStore {
         return cache
     }
 
+    #if DEBUG
+    /// Tests: waits for the saves already queued to be written.
+    static func flushPendingWritesForTesting() {
+        writeQueue.sync {}
+    }
+    #endif
+
     static func save(_ cache: WarningsDiskCache) {
         guard !cache.organizationId.isEmpty else { return }
         // Record the org before the file write. A switch must not be overwritten
@@ -174,6 +181,9 @@ class WarningsService: ObservableObject {
     /// When the list on screen is the last complete scan saved on this device (shown while a slow first scan waits,
     /// owner report 24 Nov), the time that scan ran. Nil once a live scan publishes. Not @Published (see above).
     private(set) var savedResultsShownAt: Date?
+    /// The organisation, account, settings state and day the saved file was last checked for; the check is not
+    /// repeated until one of them changes.
+    private var savedResultsCheckKey: String?
     private var livePublishScheduled = false
     /// True until the deferred objectWillChange for this live list has been sent.
     var isLivePublishQueued: Bool { livePublishScheduled }
@@ -187,6 +197,8 @@ class WarningsService: ObservableObject {
 
     private let resolutionStore: WarningResolutionStore
     private var updateTask: Task<Void, Never>?
+    /// The detached rule work of the scan in flight, cancelled with it (`cancelInFlightUpdate`).
+    private var generateJob: Task<(warnings: [Warning], legacyKeys: [String: [String]]), Never>?
     private var updateGeneration = 0
     private var cacheOrganizationId: String?
 
@@ -220,6 +232,7 @@ class WarningsService: ObservableObject {
         totals = WarningTotals()
         hasCompletedLiveDetection = false
         savedResultsShownAt = nil
+        savedResultsCheckKey = nil
         scheduleLivePublish()
     }
 
@@ -228,39 +241,96 @@ class WarningsService: ObservableObject {
     nonisolated(unsafe) static var currentUserIdProvider: () -> String? = { Auth.auth().currentUser?.uid }
 
     /// Puts this organisation's last complete scan saved on this device on screen while the first live scan is still
-    /// waiting for its inputs (weak signal, after `WarningsWeakSignal.waitSeconds`). Never the saved list as it was:
-    /// its rows are rebuilt for today's scan window (`warningScanWindow` → `warningsInsideCoverageWindow`) and the
-    /// approvals and dismissals held now are applied again (`uniqueActive`). Without a window (the script did not
-    /// answer) only rows dated before today are dropped. Shown only when the scan was saved for the same signed-in
-    /// account and organisation; nothing when none was saved, a live scan has published, or it is already shown.
-    /// The live scan replaces it when it publishes. Returns whether saved results are shown.
+    /// waiting for its inputs (owner reports 24 Nov and 7 Dec; `WarningsWeakSignal.note`). Shown only when:
+    /// - the open organisation (`currentOrganizationId`) is the one this service holds and the scan was saved for
+    ///   (review of #344: never another company's list at launch);
+    /// - the scan was saved for the same signed-in account and was complete;
+    /// - after trimming it still has at least one active row. A saved all-clear is never shown: "0 active" or
+    ///   "All clear" waits for a scan of loaded inputs (owner rule; review of #344), so the loading state stays.
+    /// Rows are trimmed before they are shown: to today's scan window (`warningScanWindow` →
+    /// `warningsInsideCoverageWindow`) once the organisation's own settings have loaded (`settingsLoaded`), and
+    /// before that to rows not dated before today. When the settings load later, the list is trimmed again (and
+    /// taken off screen if nothing active is left). The same check is not repeated while the organisation, account
+    /// and settings state are unchanged (a rejected saved file is not re-read each pass). The approvals and
+    /// dismissals held now are applied again (`uniqueActive`). The live scan replaces it when it publishes.
+    /// Returns whether saved results are shown.
     @discardableResult
     func showSavedWarningsWhileWaiting(
         signedInUserId: String?,
+        currentOrganizationId: String?,
+        settingsLoaded: Bool,
         detection: OrgWarningDetectionSettings?,
         invoicing: OrganizationInvoicingSettings?,
         now: Date = Date()
     ) -> Bool {
         guard self === WarningsService.shared, !hasCompletedLiveDetection else { return false }
-        if savedResultsShownAt != nil { return true }
         guard let organizationId = cacheOrganizationId, !organizationId.isEmpty else { return false }
-        let userId = signedInUserId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        guard !userId.isEmpty else { return false }
+        let checkKey = [
+            organizationId.lowercased(),
+            currentOrganizationId?.lowercased() ?? "",
+            signedInUserId ?? "",
+            settingsLoaded ? "settings" : "no-settings",
+            CanonicalBusinessEngine.dayKey(for: now),
+        ].joined(separator: "|")
+        if checkKey == savedResultsCheckKey { return savedResultsShownAt != nil }
+        savedResultsCheckKey = checkKey
         let cache = WarningsDiskCacheStore.load(organizationId: organizationId)
-        guard cache.organizationId == organizationId,
-              cache.userId == userId,
-              cache.hasCompletedLiveDetection,
-              cache.savedAt > .distantPast else { return false }
-        let rows = Self.savedRowsForCurrentWindow(
-            cache.allGeneratedWarnings,
+        let rows = Self.savedRowsToShow(
+            cache: cache,
+            heldOrganizationId: organizationId,
+            currentOrganizationId: currentOrganizationId,
+            signedInUserId: signedInUserId,
+            settingsLoaded: settingsLoaded,
             detection: detection,
             invoicing: invoicing,
             now: now
         )
+        let active = rows.map(uniqueActive) ?? []
+        guard let rows, !active.isEmpty else {
+            if savedResultsShownAt != nil {
+                // Nothing active left after trimming: back to the loading state, never a saved all-clear.
+                savedResultsShownAt = nil
+                applyLiveWarnings(generated: [], active: [], completed: false)
+            }
+            return false
+        }
         savedResultsShownAt = cache.savedAt
         // Not persisted: the saved file keeps the last real scan; the live scan overwrites it.
-        applyLiveWarnings(generated: rows, active: uniqueActive(rows), completed: false)
+        applyLiveWarnings(generated: rows, active: active, completed: false)
         return true
+    }
+
+    /// The saved rows that may be shown (see `showSavedWarningsWhileWaiting`), or nil when the saved scan is not this
+    /// organisation's and account's complete scan.
+    static func savedRowsToShow(
+        cache: WarningsDiskCache,
+        heldOrganizationId: String?,
+        currentOrganizationId: String?,
+        signedInUserId: String?,
+        settingsLoaded: Bool,
+        detection: OrgWarningDetectionSettings?,
+        invoicing: OrganizationInvoicingSettings?,
+        now: Date = Date()
+    ) -> [Warning]? {
+        func normalized(_ id: String?) -> String {
+            id?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+        }
+        let held = normalized(heldOrganizationId)
+        guard !held.isEmpty,
+              normalized(currentOrganizationId) == held,
+              normalized(cache.organizationId) == held else { return nil }
+        let userId = signedInUserId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !userId.isEmpty,
+              cache.userId == userId,
+              cache.hasCompletedLiveDetection,
+              cache.savedAt > .distantPast else { return nil }
+        // Before this organisation's settings load, the "not before today" fallback (no window); after, today's window.
+        return savedRowsForCurrentWindow(
+            cache.allGeneratedWarnings,
+            detection: settingsLoaded ? detection : nil,
+            invoicing: settingsLoaded ? invoicing : nil,
+            now: now
+        )
     }
 
     /// The saved rows that still belong on screen today: inside today's scan window (the clash days from the
@@ -702,12 +772,26 @@ class WarningsService: ObservableObject {
         await Task.yield()
         try? await Task.sleep(nanoseconds: isLiveScan ? 300_000_000 : 50_000_000)
         await Task.yield()
+        // A scan replaced while it waited builds nothing (review of #344).
+        if Task.isCancelled || generation != updateGeneration { return }
         let snapshot = WarningsComputation.makeSnapshot(from: input)
         await Task.yield()
-        let result = await Task.detached(priority: .utility) {
+        // Owner report 7 Dec: a scan replaced by a newer one (a burst of listener deliveries) used to run on to the
+        // end in its detached task, holding the one rulebook script context (`CanonicalBusinessEngine.scriptLock`)
+        // while the newer scan, and every screen asking the rulebook on the main thread, waited for it. It is now
+        // cancelled with the scan, and stops at its next rule (`generateWithLegacyKeys` checks between rules).
+        let job = Task.detached(priority: .utility) {
             WarningsComputation.generateWithLegacyKeys(snapshot)
-        }.value
-        guard generation == updateGeneration else { return }
+        }
+        generateJob = job
+        let result = await withTaskCancellationHandler {
+            await job.value
+        } onCancel: {
+            job.cancel()
+        }
+        if generateJob == job { generateJob = nil }
+        // A stopped scan's rows are partial: never published.
+        guard generation == updateGeneration, !job.isCancelled, !Task.isCancelled else { return }
         let generated = result.warnings
         let generatedInWindow = Self.warningsInsideCoverageWindow(
             generated,
@@ -757,6 +841,8 @@ class WarningsService: ObservableObject {
         updateGeneration += 1
         updateTask?.cancel()
         updateTask = nil
+        generateJob?.cancel()
+        generateJob = nil
         print("🔥🔥🔥 DEBUG: WarningsService cancelInFlightUpdate")
     }
 
@@ -818,6 +904,9 @@ class WarningsService: ObservableObject {
         activeWarnings = active
         totals = Self.totals(for: active)
         scheduleLivePublish()
+        // Review of #344: before a live scan has completed, the list on screen is a saved list or nothing. Writing it
+        // would replace the last good scan with an incomplete one, and the next launch would have nothing to show.
+        guard completed else { return }
         persistLiveCacheToDisk(
             organizationId: organizationId,
             generated: generated,

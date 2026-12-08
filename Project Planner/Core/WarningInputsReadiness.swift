@@ -105,16 +105,13 @@ nonisolated struct WarningInputsReadiness: Equatable, Sendable {
     )
 }
 
-/// Weak signal on the Warnings screen (owner report 24 Nov). The live scan waits for every input
-/// (`WarningInputsReadiness`); on a weak signal that can take a long time, so after `waitSeconds` the last complete
-/// scan saved on this device is shown with a note, and the live scan keeps trying and replaces it.
+/// Weak signal on the Warnings screen (owner report 24 Nov, 7 Dec). The live scan waits for every input
+/// (`WarningInputsReadiness`). The last complete scan saved on this device is shown at once with a quiet "Updating"
+/// note, and the live scan keeps trying and replaces it; "Weak signal" is said only when the server has not answered.
 nonisolated enum WarningsWeakSignal {
-    /// How long the first scan may wait before the saved results are shown.
+    /// How long the first scan may wait on the server before "Weak signal" is said. The saved results are shown at
+    /// once (owner report 7 Dec), not after this wait.
     static let waitSeconds: TimeInterval = 10
-
-    static func shouldShowSaved(waitingSince: Date, now: Date, hasCompletedLiveDetection: Bool) -> Bool {
-        !hasCompletedLiveDetection && now.timeIntervalSince(waitingSince) >= waitSeconds
-    }
 
     /// "Weak signal — showing saved warnings. Last updated 24 Nov 2026, 14:05" (the time from the rulebook's
     /// `offlineLastUpdatedLabel`, organisation zone).
@@ -125,6 +122,115 @@ nonisolated enum WarningsWeakSignal {
 
     /// Shown under the spinner while waiting with nothing saved to show.
     static let waitingNote = "Weak signal — still loading. Warnings appear when the connection catches up."
+
+    /// Owner report 7 Dec ("weak signal warning on warnings … this seems to keep happening"): the note above was
+    /// decided by the clock alone, so a first scan that was slow for local reasons (the stores reading from this
+    /// phone, the scan itself working through hundreds of bookings, a scan restarted by a burst of listener
+    /// deliveries) said "Weak signal" on a good connection. "Weak signal" is now said only when the phone is online
+    /// and something is really still coming from the server: an input the scan needs has not loaded
+    /// (`WarningInputsReadiness.missingStoreInputs`), or the scan's bounded server read of the organisation went
+    /// unanswered. Anything else is the quiet "Updating" line. Offline has its own "Last updated" label.
+    nonisolated enum Note: Equatable, Sendable {
+        /// A live scan has published, or the phone is offline (the offline label says so).
+        case none
+        /// Inputs are in hand and the scan is working: a quiet line, never a connection warning.
+        case updating
+        /// Online, waited `waitSeconds`, and still waiting for the server.
+        case weakSignal
+    }
+
+    static func note(
+        isOnline: Bool,
+        hasCompletedLiveDetection: Bool,
+        waitingSince: Date,
+        now: Date,
+        waitingForServer: Bool
+    ) -> Note {
+        guard isOnline, !hasCompletedLiveDetection else { return .none }
+        if waitingForServer, now.timeIntervalSince(waitingSince) >= waitSeconds { return .weakSignal }
+        return .updating
+    }
+
+    /// True while the scan is waiting on the server rather than on this phone: an input not yet loaded, or the
+    /// organisation read (`WarningOrganizationReadState.isWaitingForServer`) unanswered or still out.
+    static func isWaitingForServer(readiness: WarningInputsReadiness, organisationReadTimedOut: Bool) -> Bool {
+        !readiness.storeInputsReady || organisationReadTimedOut
+    }
+
+    /// Review of #344: after `waitSeconds` the note is looked at again on its own every this many seconds, not only
+    /// between the scan's server reads (which can take 30 s and more on a weak signal).
+    static let recheckSeconds: TimeInterval = 1
+
+    /// The quiet line over saved warnings while the live scan works.
+    static func updatingNote(lastUpdated: String?) -> String {
+        guard let lastUpdated, !lastUpdated.isEmpty else { return "Updating warnings…" }
+        return "Updating warnings… \(lastUpdated)"
+    }
+}
+
+/// The warnings scan's bounded server read of `organizations/{orgId}` (`FirebaseBackend.refreshWarningDetectionFromServer`),
+/// as the Warnings screen's "Weak signal" note sees it (review of #344). Only a read that gave no answer counts: the
+/// bounded wait ran out, or Firestore said unavailable or deadline exceeded. A refusal, a cancelled scan or any other
+/// error is not a connection problem. A read that has been out for `pendingPatienceSeconds` also counts. An answer
+/// for an organisation that is no longer open is ignored, and so is an older read's answer once a newer read has
+/// started (`start` returns a token that `finish` must give back). Load state only, not a rule.
+nonisolated struct WarningOrganizationReadState: Equatable, Sendable {
+    /// A read out this long, with no answer yet, counts as waiting for the server.
+    static let pendingPatienceSeconds: TimeInterval = 2
+
+    /// Which read a `finish` belongs to.
+    struct Token: Equatable, Sendable {
+        fileprivate let value: UInt64
+    }
+
+    private(set) var organizationId: String?
+    private(set) var pendingSince: Date?
+    private(set) var unanswered = false
+    private var latestToken: UInt64 = 0
+
+    /// A new read: the previous result no longer stands. Give the token back to `finish`.
+    @discardableResult
+    mutating func start(organizationId: String, at now: Date) -> Token {
+        latestToken &+= 1
+        self.organizationId = organizationId
+        pendingSince = now
+        unanswered = false
+        return Token(value: latestToken)
+    }
+
+    /// The read `token` finished (`error` nil when it answered). Ignored when a newer read has started since (an
+    /// overlapping or cancelled older read never clears or sets the newer one's state), or when the open
+    /// organisation is no longer the read's.
+    mutating func finish(token: Token, currentOrganizationId: String?, error: Error?) {
+        guard token.value == latestToken,
+              Self.sameId(currentOrganizationId, organizationId) else { return }
+        pendingSince = nil
+        unanswered = error.map(Self.meansNoAnswer) ?? false
+    }
+
+    /// Whether the open organisation's read is unanswered, or has been out for `pendingPatienceSeconds`.
+    func isWaitingForServer(currentOrganizationId: String?, now: Date) -> Bool {
+        guard Self.sameId(organizationId, currentOrganizationId) else { return false }
+        if unanswered { return true }
+        guard let pendingSince else { return false }
+        return now.timeIntervalSince(pendingSince) >= Self.pendingPatienceSeconds
+    }
+
+    /// The bounded wait ran out (`FirestoreWriteAck.ReadTimedOut`), or Firestore unavailable (14) / deadline
+    /// exceeded (4). Never a cancellation, a refusal or another error.
+    static func meansNoAnswer(_ error: Error) -> Bool {
+        if error is CancellationError { return false }
+        if error is FirestoreWriteAck.ReadTimedOut { return true }
+        let nsError = error as NSError
+        guard nsError.domain == "FIRFirestoreErrorDomain" else { return false }
+        return nsError.code == 14 || nsError.code == 4
+    }
+
+    private static func sameId(_ lhs: String?, _ rhs: String?) -> Bool {
+        let left = lhs?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+        let right = rhs?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+        return !left.isEmpty && left == right
+    }
 }
 
 /// What the Warnings screen and the Home pill show for the live list.
