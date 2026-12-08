@@ -1949,7 +1949,8 @@ nonisolated final class WarningsBookingPeople {
     func key(for operativeId: UUID) -> String {
         if let hit = keys[operativeId] { return hit }
         let stored = Booking.operativeMatchKey(for: operativeId)
-        let answer = heldInput.map { CanonicalBusinessEngine.bookingPersonKey(stored, held: $0) }
+        // Review of #353: a held call that did not answer falls back to the call with the roster itself.
+        let answer = heldInput.flatMap { CanonicalBusinessEngine.bookingPersonKey(stored, held: $0) }
             ?? CanonicalBusinessEngine.bookingPersonKey(stored, input)
         let key = answer ?? "id:\(stored.lowercased())"
         keys[operativeId] = key
@@ -1959,7 +1960,7 @@ nonisolated final class WarningsBookingPeople {
     func person(for operativeId: UUID) -> CanonicalBusinessEngine.CanonicalResolvedBookingPerson? {
         if let hit = people[operativeId] { return hit }
         let stored = Booking.operativeMatchKey(for: operativeId)
-        let found = heldInput.map { CanonicalBusinessEngine.resolveBookingPerson(stored, held: $0) }
+        let found = heldInput.flatMap { CanonicalBusinessEngine.resolveBookingPerson(stored, held: $0) }
             ?? CanonicalBusinessEngine.resolveBookingPerson(stored, input)
         people[operativeId] = found
         return found

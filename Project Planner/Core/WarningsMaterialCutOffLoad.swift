@@ -8,8 +8,9 @@
 //
 //  Owner report 23 Nov ("Warnings says Checking for about 30 seconds"): the scan read every job's lines and records
 //  one after the other, two server round trips per job, before it could start. The jobs are now read at the same
-//  time; each job still reads its lines first and its send records only when its lines were read, and a job whose
-//  lines could not be read is still left out (`loadedProjectIds`), so the result is the same as reading them in turn.
+//  time, and (owner, 8 Dec) each job's lines and send records are read at the same time too. Send records are kept
+//  only for a job whose lines were read, and a job whose lines could not be read is still left out
+//  (`loadedProjectIds`), so the result is the same as reading them in turn.
 //
 
 import Foundation

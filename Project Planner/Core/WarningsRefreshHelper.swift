@@ -477,23 +477,6 @@ enum WarningsRefreshHelper {
         // `async let`: cancelled with the scan.
         let dismissedKeysOrganizationId = firebaseBackend.currentOrganization?.firestoreDocumentId ?? ""
         async let dismissedKeysRead = firebaseBackend.loadDismissedQualificationKeys(organizationId: dismissedKeysOrganizationId)
-        // Owner, 8 Dec (Warnings load speed): the material lines and send records of the jobs booked tomorrow are read
-        // while the organisation read is out (they waited for it). Neither read needs the other: the jobs come from
-        // the bookings on this phone and the organisation id does not change with the read. Same reads, same rows
-        // (`materialCutOffWarningRows` still decides). A scan that stops early cancels them without waiting.
-        let tomorrow = cal.startOfDay(for: cal.date(byAdding: .day, value: 1, to: today) ?? today)
-        let tomorrowIds = Set(
-            bookingStore.bookings
-                .filter {
-                    cal.isDate($0.date, inSameDayAs: tomorrow) &&
-                        ($0.status.occupiesDay)
-                }
-                .map(\.projectId)
-        )
-        let materialRead = Task { @MainActor in
-            await loadMaterialCutOffInputs(projectIds: Array(tomorrowIds), firebaseBackend: firebaseBackend)
-        }
-        defer { materialRead.cancel() }
         let livePaymentRuns = await firebaseBackend.refreshWarningDetectionFromServer()
         if Task.isCancelled { return false }
         // Returns false whenever nothing was published, so no caller reports "Updated · 0 active" for a
@@ -572,6 +555,17 @@ enum WarningsRefreshHelper {
         let dataEnd = scanWindow?.dataEnd ?? max(coverageEnd, unbookedEnd)
         let dayCount = max(1, (cal.dateComponents([.day], from: coverageStart, to: coverageEnd).day ?? 0) + 1)
         print("🔥🔥🔥 DEBUG: Warnings coverage mode=\(warningDetection.clashLookaheadMode.displayName) days=\(dayCount) \(coverageStart)…\(coverageEnd)")
+        // Review of #353: the material reads start only once the checks above have passed (a pass that publishes
+        // nothing sends no material reads), and the job list is taken here, after the organisation read, as before.
+        let tomorrow = cal.startOfDay(for: cal.date(byAdding: .day, value: 1, to: today) ?? today)
+        let tomorrowIds = Set(
+            bookingStore.bookings
+                .filter {
+                    cal.isDate($0.date, inSameDayAs: tomorrow) &&
+                        ($0.status.occupiesDay)
+                }
+                .map(\.projectId)
+        )
         let projects = projectStore.projects
         let projectsTomorrow = projects.filter { tomorrowIds.contains($0.id) }
         // `materialCutOffWarningRows` decides which of these bookings are on tomorrow and active; this only
@@ -581,11 +575,10 @@ enum WarningsRefreshHelper {
             let day = cal.startOfDay(for: $0.date)
             return day >= today && day <= dayAfterTomorrow
         }
-        let materialLoad = await withTaskCancellationHandler {
-            await materialRead.value
-        } onCancel: {
-            materialRead.cancel()
-        }
+        let materialLoad = await loadMaterialCutOffInputs(
+            projectIds: Array(tomorrowIds),
+            firebaseBackend: firebaseBackend
+        )
         if Task.isCancelled { return false }
 
         // Pre-window to the detection horizon before WarningsService snapshot work.

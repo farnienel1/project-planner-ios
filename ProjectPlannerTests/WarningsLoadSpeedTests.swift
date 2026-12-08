@@ -123,7 +123,78 @@ final class WarningsLoadSpeedTests: XCTestCase {
         encoder.outputFormatting = [.sortedKeys]
         XCTAssertEqual(try encoder.encode(now), try encoder.encode(before), "the same rows, in the same order")
         XCTAssertEqual(now.map(\.resolutionKey), before.map(\.resolutionKey))
-        XCTAssertLessThan(nowTime, beforeTime)
+        // Timings are logged, not asserted (review of #353: a loaded CI host must not fail the build).
+    }
+
+    /// The same rows with former ids, same-email aliases and bookings stored under an account's former id or under a
+    /// login id (review of #353): every way `resolveBookingPerson` can find a person.
+    func testHeldRosterGivesTheSameRowsWithFormerIdsAndAliases() throws {
+        let fixture = Self.makeFixture(people: 60, jobs: 6, weekdays: 5)
+        let base = fixture.input
+        var users = base.users
+        let operatives = base.operatives
+        // Accounts 10–19 were once the operative rows 10–19 (former ids); 20–29 share an email with a second login.
+        for index in 10..<20 { users[index].formerUserIds = [operatives[index].id.uuidString.lowercased()] }
+        for index in 20..<30 {
+            users[index].sameEmailUserIds = ["TEST-ALIAS-\(index)"]
+            var alias = users[index]
+            alias = AppUser(
+                id: "TEST-ALIAS-\(index)",
+                email: alias.email,
+                organizationId: "org-test",
+                role: .operative,
+                firstName: alias.firstName,
+                surname: alias.surname,
+                isActive: true,
+                passwordSet: true,
+                permissions: UserPermissions(adminAccess: false)
+            )
+            alias.sameEmailUserIds = [users[index].id]
+            users.append(alias)
+        }
+        // Double bookings on people found through a former id or an alias, so clash rows depend on the lookup.
+        let monday = CanonicalBusinessEngine.date(fromDayKey: "2026-12-07")!
+        var bookings = base.bookings
+        for index in 10..<30 {
+            bookings.append(Booking(operativeId: operatives[index].id, projectId: base.projects[index % base.projects.count].id, date: monday, timeSlot: .morning, bookedBy: "TEST"))
+            bookings.append(Booking(operativeId: operatives[index].id, projectId: base.projects[(index + 1) % base.projects.count].id, date: monday, timeSlot: .fullDay, bookedBy: "TEST"))
+        }
+        let input = WarningsComputationInput(
+            operatives: operatives,
+            bookings: bookings,
+            projects: base.projects,
+            users: users,
+            managerSiteBookings: [],
+            holidayBookings: [],
+            payrollTimePolicy: .default,
+            warningDetection: .default,
+            coverageStart: base.coverageStart,
+            coverageEnd: base.coverageEnd,
+            materialOrderCutOffEnabled: false,
+            materialCutOffOnSaturday: false,
+            materialCutOffOnSunday: false,
+            projectsWithTomorrowBookings: [],
+            materialItemsForTomorrow: []
+        )
+        let snapshot = WarningsComputation.makeSnapshot(from: input)
+        defer { WarningsBookingPeople.holdsInputForTesting = true }
+        WarningsBookingPeople.holdsInputForTesting = false
+        let before = WarningsComputation.generate(snapshot)
+        WarningsBookingPeople.holdsInputForTesting = true
+        let now = WarningsComputation.generate(snapshot)
+        XCTAssertTrue(now.contains { $0.type == .operativeBookingClash })
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        XCTAssertEqual(try encoder.encode(now), try encoder.encode(before), "the same rows, in the same order")
+
+        WarningsBookingPeople.holdsInputForTesting = false
+        let direct = WarningsBookingPeople(users: snapshot.users, operatives: snapshot.operatives)
+        WarningsBookingPeople.holdsInputForTesting = true
+        let held = WarningsBookingPeople(users: snapshot.users, operatives: snapshot.operatives)
+        for operative in snapshot.operatives {
+            XCTAssertEqual(held.key(for: operative.id), direct.key(for: operative.id))
+            XCTAssertEqual(held.person(for: operative.id), direct.person(for: operative.id))
+        }
     }
 
     /// Every person the scan can ask about gets the same answer with the roster held once.
@@ -175,20 +246,17 @@ final class WarningsLoadSpeedTests: XCTestCase {
         )
     }
 
-    /// Now: the organisation read and the material reads at the same time; the organisation resolved once, then every
-    /// job's lines and records at once (`WarningsMaterialCutOffLoad.load`).
+    /// Now: the organisation read, then (once the scan's checks pass, review of #353) the organisation resolved once
+    /// and every job's lines and records at once (`WarningsMaterialCutOffLoad.load`).
     private static func readsAsNow(
         projectIds: [UUID],
         rtt: UInt64,
         lines: @escaping @MainActor @Sendable (UUID) async -> [String]?,
         records: @escaping @MainActor @Sendable (UUID) async -> [String]?
     ) async -> (lines: [String], records: [String], loadedProjectIds: Set<UUID>) {
-        let materials = Task { @MainActor in
-            await roundTrip(rtt) // resolveOrganizationIdForMaterials, once
-            return await WarningsMaterialCutOffLoad.load(projectIds: projectIds, lines: lines, records: records)
-        }
-        await roundTrip(rtt) // refreshWarningDetectionFromServer, at the same time
-        return await materials.value
+        await roundTrip(rtt) // refreshWarningDetectionFromServer
+        await roundTrip(rtt) // resolveOrganizationIdForMaterials, once
+        return await WarningsMaterialCutOffLoad.load(projectIds: projectIds, lines: lines, records: records)
     }
 
     func testServerReadsBeforeTheScanTakeFewerRoundTripsWithTheSameAnswer() async {
@@ -218,9 +286,11 @@ final class WarningsLoadSpeedTests: XCTestCase {
         XCTAssertEqual(now.lines, before.lines)
         XCTAssertEqual(now.records, before.records)
         XCTAssertEqual(now.loadedProjectIds, before.loadedProjectIds)
-        // Before: 5 round trips in turn (organisation, then resolve, lines, resolve, records). Now: 2.
-        XCTAssertGreaterThan(beforeTime, .milliseconds(950))
-        XCTAssertLessThan(nowTime, .milliseconds(800))
+        // Before: 5 round trips in turn (organisation, resolve, lines, resolve, records). Now: 3 (organisation,
+        // resolve, lines and records together). Only the lower bound is asserted (a sleep never ends early); the
+        // timings are logged (review of #353: no wall-clock upper bounds on CI).
+        XCTAssertGreaterThanOrEqual(beforeTime, .milliseconds(1_000))
+        XCTAssertGreaterThanOrEqual(nowTime, .milliseconds(600))
     }
 
     // MARK: - The first-open pause
@@ -237,8 +307,7 @@ final class WarningsLoadSpeedTests: XCTestCase {
             )
         }
         print("WARNINGS_LOAD_PERF pause inputsLoadAt=250ms pause=2s waited=\(elapsed)")
-        XCTAssertTrue(ended)
-        XCTAssertLessThan(elapsed, .milliseconds(900), "the scan starts once the inputs have loaded, not after 2 s")
+        XCTAssertTrue(ended, "the scan starts once the inputs have loaded, not after the whole 2 s pause")
     }
 
     func testThePauseIsKeptWhenTheInputsWereAlreadyLoaded() async {
@@ -253,6 +322,48 @@ final class WarningsLoadSpeedTests: XCTestCase {
         }
         XCTAssertFalse(ended)
         XCTAssertGreaterThanOrEqual(elapsed, .milliseconds(390), "a scan waiting on the server is not retried sooner")
+    }
+
+    /// Review of #353: a booking read that fails ends with `isLoading` false. It must not count as loaded, or the pause
+    /// ends at once and the failing read is asked again every few hundred milliseconds. Models the first-open loop:
+    /// each pass reloads the failed store (it fails again after 50 ms) and then pauses.
+    func testAFailingStoreKeepsTheOldPauseSpacing() async {
+        let store = FailingStoreModel()
+        var pause = WarningsFirstOpenPolicy.firstPauseNanoseconds
+        var reloadTimes: [Date] = []
+        let start = Date()
+        for _ in 0..<3 {
+            if WarningsFirstOpenPolicy.shouldReload(lastLoadFailed: store.lastLoadFailed, isLoading: store.isLoading) {
+                reloadTimes.append(Date())
+                store.reloadAndFail(after: 50_000_000)
+            }
+            let loaded = {
+                WarningsFirstOpenPolicy.inputsCountAsLoaded(
+                    storeInputsReady: !store.isLoading,
+                    bookingsLoadFailed: store.lastLoadFailed,
+                    managerBookingsLoadFailed: false
+                )
+            }
+            let ended = await WarningsFirstOpenPolicy.pauseUntilInputsLoad(
+                pause: pause,
+                inputsLoadedAtStart: loaded(),
+                inputsLoaded: loaded
+            )
+            XCTAssertFalse(ended, "a failed read never ends the pause early")
+            pause = WarningsFirstOpenPolicy.nextPause(after: pause)
+        }
+        XCTAssertEqual(reloadTimes.count, 3)
+        // Old spacing: 300 ms, then 600 ms between the reloads (lower bounds only: a sleep never ends early).
+        XCTAssertGreaterThanOrEqual(reloadTimes[1].timeIntervalSince(reloadTimes[0]), 0.29)
+        XCTAssertGreaterThanOrEqual(reloadTimes[2].timeIntervalSince(reloadTimes[1]), 0.59)
+        print("WARNINGS_LOAD_PERF failingStore reloads at \(reloadTimes.map { Int($0.timeIntervalSince(start) * 1000) }) ms")
+    }
+
+    func testAStoreCountsAsLoadedOnlyWithoutAFailedRead() {
+        XCTAssertTrue(WarningsFirstOpenPolicy.inputsCountAsLoaded(storeInputsReady: true, bookingsLoadFailed: false, managerBookingsLoadFailed: false))
+        XCTAssertFalse(WarningsFirstOpenPolicy.inputsCountAsLoaded(storeInputsReady: true, bookingsLoadFailed: true, managerBookingsLoadFailed: false))
+        XCTAssertFalse(WarningsFirstOpenPolicy.inputsCountAsLoaded(storeInputsReady: true, bookingsLoadFailed: false, managerBookingsLoadFailed: true))
+        XCTAssertFalse(WarningsFirstOpenPolicy.inputsCountAsLoaded(storeInputsReady: false, bookingsLoadFailed: false, managerBookingsLoadFailed: false))
     }
 
     func testThePauseRunsItsFullLengthWhileInputsStillLoad() async {
@@ -306,5 +417,21 @@ enum WarningsMaterialCutOffLoadBefore {
             if let sent = result.records { outRecords.append(contentsOf: sent) }
         }
         return (outLines, outRecords, loaded)
+    }
+}
+
+/// A booking store whose read always fails: loading while the read is out, then not loading with `lastLoadFailed`.
+@MainActor
+private final class FailingStoreModel {
+    private(set) var isLoading = false
+    private(set) var lastLoadFailed = true
+
+    func reloadAndFail(after nanoseconds: UInt64) {
+        isLoading = true
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: nanoseconds)
+            self.isLoading = false
+            self.lastLoadFailed = true
+        }
     }
 }

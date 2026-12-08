@@ -32,6 +32,18 @@ enum WarningsFirstOpenPolicy {
         min(pause.multipliedReportingOverflow(by: 2).partialValue, maxPauseNanoseconds)
     }
 
+    /// Whether the inputs count as loaded for ending the pause early (`pauseUntilInputsLoad`). A booking or manager
+    /// booking read that failed ends with `isLoading` false, so `storeInputsReady` alone would end the pause at once and
+    /// the failing read would be asked again every few hundred milliseconds (review of #353). A store whose last read
+    /// failed is not loaded here: the pause then runs its full length, as before 8 Dec.
+    static func inputsCountAsLoaded(
+        storeInputsReady: Bool,
+        bookingsLoadFailed: Bool,
+        managerBookingsLoadFailed: Bool
+    ) -> Bool {
+        storeInputsReady && !bookingsLoadFailed && !managerBookingsLoadFailed
+    }
+
     /// How often the pause looks at whether the inputs have just loaded (`pauseUntilInputsLoad`).
     static let readinessPollNanoseconds: UInt64 = 100_000_000
 
