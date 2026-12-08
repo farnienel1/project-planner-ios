@@ -60,6 +60,32 @@ final class WeeklyReportBoldTotalsTests: XCTestCase {
         XCTAssertEqual(rows.filter { $0.contains(" s=") }.count, boldRows.count)
     }
 
+    /// Each "Project Total" in the Project Breakdown is a total row (web tone 'total'), bold in the PDF and Excel;
+    /// "All Project Work Total" stays the section total row. Figures are the sums passed in, unchanged.
+    func testProjectBreakdownProjectTotalsAreBold() throws {
+        let section = WeeklyReportView.projectBreakdownSection([
+            .init(lines: [["TEST-Kitchen refit", "J-1", "Alice Fixture", "", "Operative", "8.5h", "1.00"],
+                          ["TEST-Kitchen refit", "J-1", "Bob Fixture", "", "Operative", "8.5h", "1.00"]], hours: 17, days: 2),
+            .init(lines: [["TEST-Bathroom", "J-2", "Cara Fixture", "", "Manager", "4h", "0.50"]], hours: 4, days: 0.5),
+        ])
+        XCTAssertEqual(section.totalRows, [2, 4])
+        XCTAssertEqual(section.totalRows.sorted().map { section.rows[$0][4] }, ["Project Total", "Project Total"])
+        XCTAssertEqual(section.rows[2][5...], [WeeklyReportView.reportHoursText(17), WeeklyReportView.reportDaysText(2)])
+        XCTAssertEqual(section.rows[4][5...], [WeeklyReportView.reportHoursText(4), WeeklyReportView.reportDaysText(0.5)])
+        XCTAssertEqual(section.totalRow, ["", "", "", "", "All Project Work Total", WeeklyReportView.reportHoursText(21), WeeklyReportView.reportDaysText(2.5)])
+        for index in section.rows.indices {
+            XCTAssertEqual(WeeklyReportExportBuilder.rowFont(section: section, rowIndex: index).fontDescriptor.symbolicTraits.contains(.traitBold), section.totalRows.contains(index))
+        }
+
+        let entries = WeeklyReportExportBuilder.workbookEntries(context: context([section]))
+        let sheet = try XCTUnwrap(entries["xl/worksheets/sheet1.xml"].flatMap { String(data: $0, encoding: .utf8) })
+        let rows = sheet.components(separatedBy: "<row ").dropFirst().map { String($0) }
+        let bold = rows.filter { $0.contains(" s=\"1\"") }.map { row in
+            row.components(separatedBy: "<t>").dropFirst().map { $0.components(separatedBy: "</t>")[0] }.first ?? ""
+        }
+        XCTAssertEqual(bold, ["Project Total", "Project Total", "All Project Work Total"])
+    }
+
     /// The PDF draws each "<name> total" row with the bold font, lines and check lines with the regular one.
     func testPDFDrawsPersonTotalsInBold() throws {
         let section = WeeklyReportView.paySummarySection(PaySummarySpacingTests.sample)
