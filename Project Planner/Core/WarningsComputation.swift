@@ -491,6 +491,9 @@ enum WarningsComputation {
     ) -> (warnings: [Warning], legacyKeys: [String: [String]]) {
         var generated: [Warning] = []
         var legacyKeys: [String: [String]] = [:]
+        #if DEBUG
+        WarningsStageClock.start()
+        #endif
         let cal = CanonicalBusinessEngine.businessCalendar
         let now = Date()
         let coverageStart = cal.startOfDay(for: input.coverageStart)
@@ -549,18 +552,30 @@ enum WarningsComputation {
 
         // Owner report 7 Dec: a replaced scan stops between rules (`Task.isCancelled`), freeing the one script context
         // for the newer scan; its partial rows are never published (`WarningsService.performUpdate`).
+        #if DEBUG
+        WarningsStageClock.mark("setup")
+        #endif
         if Task.isCancelled { return (generated, legacyKeys) }
         if let rows = qualificationRows(input, reference: now, dismissedKeys: input.dismissedQualificationKeys) {
             generated.append(contentsOf: rows)
         }
 
+        #if DEBUG
+        WarningsStageClock.mark("qualification")
+        #endif
         if Task.isCancelled { return (generated, legacyKeys) }
         if let rows = unverifiedRows(input, reference: now) {
             generated.append(contentsOf: rows)
         }
 
+        #if DEBUG
+        WarningsStageClock.mark("unverified")
+        #endif
         if Task.isCancelled { return (generated, legacyKeys) }
         let bookingPeople = WarningsBookingPeople(users: input.users, operatives: input.operatives)
+        #if DEBUG
+        WarningsStageClock.mark("bookingPeople")
+        #endif
         if input.warningDetection.detectClashes,
            let groups = scheduleIndex.canonicalOperativeClashGroups(
             input,
@@ -570,6 +585,9 @@ enum WarningsComputation {
             // `operativeClashGroups` decides the person (`bookingPersonKey`), which bookings overlap, every
             // overlapping pair and the key; manager and admin accounts are left out. Names and timelines stay here.
             // No Swift fallback: when the script does not answer there are no operative clash rows.
+            #if DEBUG
+            WarningsStageClock.mark("operativeClashScript")
+            #endif
             var clusterIndexByPersonDay: [String: Int] = [:]
             for group in groups {
                 let sortedCluster = group.bookings
@@ -635,6 +653,9 @@ enum WarningsComputation {
             }
         }
 
+        #if DEBUG
+        WarningsStageClock.mark("operativeClash")
+        #endif
         if Task.isCancelled { return (generated, legacyKeys) }
         if input.warningDetection.detectClashes {
             func appendManagerClash(_ sortedCluster: [WarningsScheduleIndex.ManagerPersonDayItem], userId: String, resolutionKey: String, dayKey: String) {
@@ -700,6 +721,9 @@ enum WarningsComputation {
             }
         }
 
+        #if DEBUG
+        WarningsStageClock.mark("managerClash")
+        #endif
         if Task.isCancelled { return (generated, legacyKeys) }
         // Unbooked labour comes only from canonical-business.js. A second loop that
         // treats any booking as a full day would hide a morning gap.
@@ -707,6 +731,9 @@ enum WarningsComputation {
             generated.append(contentsOf: rows)
         }
 
+        #if DEBUG
+        WarningsStageClock.mark("unbooked")
+        #endif
         if Task.isCancelled { return (generated, legacyKeys) }
         // Leave clash and half-day cover come only from the script. Swift does not decide
         // which half is open or whether a booking sits inside the leave.
@@ -714,6 +741,9 @@ enum WarningsComputation {
             generated.append(contentsOf: rows)
         }
 
+        #if DEBUG
+        WarningsStageClock.mark("leave")
+        #endif
         if Task.isCancelled { return (generated, legacyKeys) }
         // `materialCutOffWarningRows` decides the clock, tomorrow, the weekend flags and which lines count as ordered.
         if let material = materialCutOffRows(input, now: now) {
@@ -723,6 +753,9 @@ enum WarningsComputation {
             }
         }
 
+        #if DEBUG
+        WarningsStageClock.mark("materialCutOff")
+        #endif
         return (generated, legacyKeys)
     }
 
@@ -1882,6 +1915,12 @@ private struct WarningsScheduleIndex {
 /// `resolveBookingPerson` (web's clash check asks the same functions). Each distinct id asks the script once.
 nonisolated final class WarningsBookingPeople {
     private let input: CanonicalBusinessEngine.CanonicalBookingPersonInput
+    #if DEBUG
+    /// Tests: false asks the script the way it was asked before 8 Dec (the roster encoded on every call), to compare.
+    nonisolated(unsafe) static var holdsInputForTesting = true
+    #endif
+    /// Owner, 8 Dec (load speed): the roster is handed to the script once, not re-encoded for every person asked.
+    private let heldInput: CanonicalBusinessEngine.HeldScriptArgument?
     private let accountIdByFormerId: [String: String]
     private var keys: [UUID: String] = [:]
     private var people: [UUID: CanonicalBusinessEngine.CanonicalResolvedBookingPerson?] = [:]
@@ -1897,6 +1936,11 @@ nonisolated final class WarningsBookingPeople {
                 CanonicalBusinessEngine.CanonicalBookingPersonOperative(id: Booking.operativeMatchKey(for: $0.id), email: $0.emailLowercased)
             }
         )
+        #if DEBUG
+        heldInput = Self.holdsInputForTesting ? CanonicalBusinessEngine.HeldScriptArgument(input) : nil
+        #else
+        heldInput = CanonicalBusinessEngine.HeldScriptArgument(input)
+        #endif
         accountIdByFormerId = CanonicalBusinessEngine.formerIdAliases(
             users.map { CanonicalFormerIdPerson(id: $0.id, formerIds: $0.formerUserIds) }
         ) ?? [:]
@@ -1905,14 +1949,18 @@ nonisolated final class WarningsBookingPeople {
     func key(for operativeId: UUID) -> String {
         if let hit = keys[operativeId] { return hit }
         let stored = Booking.operativeMatchKey(for: operativeId)
-        let key = CanonicalBusinessEngine.bookingPersonKey(stored, input) ?? "id:\(stored.lowercased())"
+        let answer = heldInput.map { CanonicalBusinessEngine.bookingPersonKey(stored, held: $0) }
+            ?? CanonicalBusinessEngine.bookingPersonKey(stored, input)
+        let key = answer ?? "id:\(stored.lowercased())"
         keys[operativeId] = key
         return key
     }
 
     func person(for operativeId: UUID) -> CanonicalBusinessEngine.CanonicalResolvedBookingPerson? {
         if let hit = people[operativeId] { return hit }
-        let found = CanonicalBusinessEngine.resolveBookingPerson(Booking.operativeMatchKey(for: operativeId), input)
+        let stored = Booking.operativeMatchKey(for: operativeId)
+        let found = heldInput.map { CanonicalBusinessEngine.resolveBookingPerson(stored, held: $0) }
+            ?? CanonicalBusinessEngine.resolveBookingPerson(stored, input)
         people[operativeId] = found
         return found
     }
@@ -1921,3 +1969,30 @@ nonisolated final class WarningsBookingPeople {
         accountIdByFormerId[id] ?? id
     }
 }
+
+#if DEBUG
+/// Tests only: how long each rule of the last `generateWithLegacyKeys` took (owner, 8 Dec: Warnings load speed).
+nonisolated enum WarningsStageClock {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var last = DispatchTime.now().uptimeNanoseconds
+    nonisolated(unsafe) private(set) static var stages: [(String, Double)] = []
+
+    static func start() {
+        lock.lock(); defer { lock.unlock() }
+        stages = []
+        last = DispatchTime.now().uptimeNanoseconds
+    }
+
+    static func mark(_ name: String) {
+        lock.lock(); defer { lock.unlock() }
+        let now = DispatchTime.now().uptimeNanoseconds
+        stages.append((name, Double(now - last) / 1_000_000))
+        last = now
+    }
+
+    static var summary: String {
+        lock.lock(); defer { lock.unlock() }
+        return stages.map { "\($0.0)=\(Int($0.1))ms" }.joined(separator: " ")
+    }
+}
+#endif

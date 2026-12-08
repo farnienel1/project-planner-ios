@@ -477,6 +477,23 @@ enum WarningsRefreshHelper {
         // `async let`: cancelled with the scan.
         let dismissedKeysOrganizationId = firebaseBackend.currentOrganization?.firestoreDocumentId ?? ""
         async let dismissedKeysRead = firebaseBackend.loadDismissedQualificationKeys(organizationId: dismissedKeysOrganizationId)
+        // Owner, 8 Dec (Warnings load speed): the material lines and send records of the jobs booked tomorrow are read
+        // while the organisation read is out (they waited for it). Neither read needs the other: the jobs come from
+        // the bookings on this phone and the organisation id does not change with the read. Same reads, same rows
+        // (`materialCutOffWarningRows` still decides). A scan that stops early cancels them without waiting.
+        let tomorrow = cal.startOfDay(for: cal.date(byAdding: .day, value: 1, to: today) ?? today)
+        let tomorrowIds = Set(
+            bookingStore.bookings
+                .filter {
+                    cal.isDate($0.date, inSameDayAs: tomorrow) &&
+                        ($0.status.occupiesDay)
+                }
+                .map(\.projectId)
+        )
+        let materialRead = Task { @MainActor in
+            await loadMaterialCutOffInputs(projectIds: Array(tomorrowIds), firebaseBackend: firebaseBackend)
+        }
+        defer { materialRead.cancel() }
         let livePaymentRuns = await firebaseBackend.refreshWarningDetectionFromServer()
         if Task.isCancelled { return false }
         // Returns false whenever nothing was published, so no caller reports "Updated · 0 active" for a
@@ -555,15 +572,6 @@ enum WarningsRefreshHelper {
         let dataEnd = scanWindow?.dataEnd ?? max(coverageEnd, unbookedEnd)
         let dayCount = max(1, (cal.dateComponents([.day], from: coverageStart, to: coverageEnd).day ?? 0) + 1)
         print("🔥🔥🔥 DEBUG: Warnings coverage mode=\(warningDetection.clashLookaheadMode.displayName) days=\(dayCount) \(coverageStart)…\(coverageEnd)")
-        let tomorrow = cal.startOfDay(for: cal.date(byAdding: .day, value: 1, to: today) ?? today)
-        let tomorrowIds = Set(
-            bookingStore.bookings
-                .filter {
-                    cal.isDate($0.date, inSameDayAs: tomorrow) &&
-                        ($0.status.occupiesDay)
-                }
-                .map(\.projectId)
-        )
         let projects = projectStore.projects
         let projectsTomorrow = projects.filter { tomorrowIds.contains($0.id) }
         // `materialCutOffWarningRows` decides which of these bookings are on tomorrow and active; this only
@@ -573,10 +581,11 @@ enum WarningsRefreshHelper {
             let day = cal.startOfDay(for: $0.date)
             return day >= today && day <= dayAfterTomorrow
         }
-        let materialLoad = await loadMaterialCutOffInputs(
-            projectIds: Array(tomorrowIds),
-            firebaseBackend: firebaseBackend
-        )
+        let materialLoad = await withTaskCancellationHandler {
+            await materialRead.value
+        } onCancel: {
+            materialRead.cancel()
+        }
         if Task.isCancelled { return false }
 
         // Pre-window to the detection horizon before WarningsService snapshot work.
@@ -654,14 +663,25 @@ enum WarningsRefreshHelper {
         guard let organizationId = firebaseBackend.currentOrganization?.firestoreDocumentId, !organizationId.isEmpty else {
             return ([], [], [])
         }
+        guard !projectIds.isEmpty else { return ([], [], []) }
+        // Owner, 8 Dec (Warnings load speed): the organisation is resolved once for the scan. Each job's lines and
+        // records each re-read the organisation document from the server first (two extra round trips per job, up to
+        // 8 s each on a weak signal). When it cannot be resolved, no job's lines are read, exactly as when each job's
+        // own resolve failed: no job is loaded and no cut-off row is made this scan.
+        guard let readableOrganizationId = try? await firebaseBackend.resolveOrganizationIdForMaterials(
+            preferredOrganizationId: organizationId
+        ) else {
+            return ([], [], [])
+        }
+        if Task.isCancelled { return ([], [], []) }
         // Every job at once (they were read one after the other); same reads, same result (`WarningsMaterialCutOffLoad`).
         let result = await WarningsMaterialCutOffLoad.load(
             projectIds: projectIds,
             lines: { projectId in
-                try? await firebaseBackend.loadMaterialItems(organizationId: organizationId, projectId: projectId)
+                try? await firebaseBackend.loadMaterialItems(readableOrganizationId: readableOrganizationId, projectId: projectId)
             },
             records: { projectId in
-                try? await firebaseBackend.loadMaterialSendRecords(organizationId: organizationId, projectId: projectId)
+                try? await firebaseBackend.loadMaterialSendRecords(readableOrganizationId: readableOrganizationId, projectId: projectId)
             }
         )
         return (result.lines, result.records, result.loadedProjectIds)

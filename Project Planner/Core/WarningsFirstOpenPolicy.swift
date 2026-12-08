@@ -32,6 +32,35 @@ enum WarningsFirstOpenPolicy {
         min(pause.multipliedReportingOverflow(by: 2).partialValue, maxPauseNanoseconds)
     }
 
+    /// How often the pause looks at whether the inputs have just loaded (`pauseUntilInputsLoad`).
+    static let readinessPollNanoseconds: UInt64 = 100_000_000
+
+    /// Owner, 8 Dec (Warnings load speed): the pause between tries ends as soon as the inputs that were still loading
+    /// when it began have all loaded, instead of sleeping out the whole pause (up to 2 s) first. When the inputs were
+    /// already loaded at the start (the scan was tried and is waiting on the server), the whole pause is kept, so a
+    /// failing server read is not asked again any faster than before. Returns whether it ended early.
+    @MainActor
+    @discardableResult
+    static func pauseUntilInputsLoad(
+        pause: UInt64,
+        inputsLoadedAtStart: Bool,
+        inputsLoaded: @MainActor () -> Bool,
+        poll: UInt64 = readinessPollNanoseconds
+    ) async -> Bool {
+        guard !inputsLoadedAtStart, poll > 0 else {
+            try? await Task.sleep(nanoseconds: pause)
+            return false
+        }
+        var waited: UInt64 = 0
+        while waited < pause, !Task.isCancelled {
+            let step = min(poll, pause - waited)
+            try? await Task.sleep(nanoseconds: step)
+            waited += step
+            if inputsLoaded() { return waited < pause }
+        }
+        return false
+    }
+
     /// A store whose last load failed is asked to load again (at most once per try, never while it is loading).
     static func shouldReload(lastLoadFailed: Bool, isLoading: Bool) -> Bool {
         lastLoadFailed && !isLoading

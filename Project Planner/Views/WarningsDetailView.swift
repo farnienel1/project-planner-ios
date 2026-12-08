@@ -1471,7 +1471,13 @@ struct WarningsDetailView: View {
                     ?? "Waiting for organisation settings and payment runs."
                 updateLoadNote(readiness: after, waitingSince: waitingSince)
             }
-            try? await Task.sleep(nanoseconds: pause)
+            // Owner, 8 Dec (load speed): the pause ends as soon as inputs that were still loading have loaded, so the
+            // scan starts then rather than up to 2 s later. Same scan, same rows.
+            await WarningsFirstOpenPolicy.pauseUntilInputsLoad(
+                pause: pause,
+                inputsLoadedAtStart: currentInputsReadiness().storeInputsReady,
+                inputsLoaded: { currentInputsReadiness().storeInputsReady }
+            )
             pause = WarningsFirstOpenPolicy.nextPause(after: pause)
         }
         loadingInputsMessage = nil
