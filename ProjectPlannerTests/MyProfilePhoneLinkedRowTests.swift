@@ -378,6 +378,49 @@ final class MyProfilePhoneLinkedRowTests: XCTestCase {
         }
     }
 
+    func testMyProfilePatchesOnlyTheSignedInPersonsOwnDocument() {
+        // An admin whose roster row (found by an email fallback) is another same-email document.
+        let me = person("uid-me")
+        let otherSameEmailDoc = person("uid-old-invite")
+        let plan = UserStore.ownMobilePatch(me: me, exactRosterRow: otherSameEmailDoc, mobileNumber: " 07700 900333 ")
+        XCTAssertEqual(plan.userId, "uid-me")
+        XCTAssertEqual(plan.saved.id, "uid-me")
+        XCTAssertEqual(plan.previous.id, "uid-me")
+        XCTAssertEqual(plan.mobileNumber, "07700 900333")
+        XCTAssertNil(UserStore.ownMobilePatch(me: me, exactRosterRow: nil, mobileNumber: "  ").mobileNumber, "empty clears")
+
+        // The level comes only from the roster row with exactly that id.
+        var row = person("UID-ME")
+        row.permissions.operativeMode = false
+        XCTAssertFalse(UserStore.ownMobilePatch(me: me, exactRosterRow: row, mobileNumber: "1").saved.permissions.operativeMode)
+        XCTAssertTrue(UserStore.ownMobilePatch(me: me, exactRosterRow: otherSameEmailDoc.withOperativeMode(false), mobileNumber: "1")
+            .saved.permissions.operativeMode, "another document's level is never taken")
+    }
+
+    func testMyProfilePatchUsesTheAccountsOwnNamesAndEmailNotThisCompanysName() {
+        var me = person("uid-me", email: "me@example.test")
+        // This company's name for them laid over the account name.
+        me.firstName = "TEST-Jonny"
+        me.surname = "Company"
+        me.orgNameOverlay = OrgNameOverlay(firstName: "TEST-Jonny", surname: "Company", accountFirstName: "TEST-Jo", accountSurname: "Nel")
+        let plan = UserStore.ownMobilePatch(me: me, exactRosterRow: nil, mobileNumber: "07700 900333")
+        XCTAssertEqual(plan.firstName, "TEST-Jo")
+        XCTAssertEqual(plan.surname, "Nel")
+        XCTAssertEqual(plan.email, "me@example.test")
+        XCTAssertEqual(plan.previous.firstName, "TEST-Jo", "the diff base is the account name, so no name field is written")
+        XCTAssertEqual(plan.previous.surname, "Nel")
+        XCTAssertNil(plan.previous.orgNameOverlay)
+        // The users document diff the rulebook makes from these inputs holds the phone only.
+        let changes = FirebaseBackend.userIdentityChanges(
+            firstName: plan.firstName,
+            surname: plan.surname,
+            email: plan.email,
+            mobileNumber: plan.mobileNumber,
+            previous: plan.previous
+        )
+        XCTAssertEqual(changes.map { Set($0.keys) }, Set(["mobileNumber"]))
+    }
+
     func testARefusedProfileWriteNeverCopiesTheRow() async {
         var copied = false
         let refused = await UserStore.saveOwnProfileThenCopy(
@@ -399,5 +442,13 @@ final class MyProfilePhoneLinkedRowTests: XCTestCase {
         XCTAssertTrue(store.contains("CanonicalBusinessEngine.linkedRosterRowProfileFields("))
         // The 1.108 email-matched copy is gone (it could take another account's row).
         XCTAssertFalse(store.contains("opStore.operatives.firstIndex(where: {\n                    $0.email.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) == oldEmailNorm"))
+    }
+}
+
+private extension AppUser {
+    func withOperativeMode(_ on: Bool) -> AppUser {
+        var copy = self
+        copy.permissions.operativeMode = on
+        return copy
     }
 }

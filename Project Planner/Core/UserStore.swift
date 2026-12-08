@@ -3333,33 +3333,32 @@ class UserStore: ObservableObject {
     /// succeeded — the copy onto their own Operatives row as the person (actor `self`). No other users document and
     /// no managers row is touched. Returns false with `errorMessage` set when the profile was not saved.
     func updateOwnMobileNumber(_ mobileNumber: String, operativeStore: OperativeStore) async -> Bool {
-        guard let firebaseBackend, let me = currentUser, let index = rosterIndex(for: me.id) else {
+        guard let firebaseBackend, let me = currentUser, !me.id.isEmpty else {
             errorMessage = "Could not save your mobile number. Open the company first, then try again."
             return false
         }
-        let previous = organizationUsers[index]
-        let trimmed = mobileNumber.trimmingCharacters(in: .whitespacesAndNewlines)
-        let mobileOut: String? = trimmed.isEmpty ? nil : trimmed
-        var saved = previous
-        saved.mobileNumber = mobileOut
-        let orgId = firebaseBackend.currentOrganization?.firestoreDocumentId ?? previous.organizationId
+        // The signed-in person's own users document only (`me.id`), never a roster row found by an email fallback.
+        let exactRow = organizationUsers.first { $0.id.caseInsensitiveCompare(me.id) == .orderedSame }
+        let plan = Self.ownMobilePatch(me: me, exactRosterRow: exactRow, mobileNumber: mobileNumber)
+        let orgId = firebaseBackend.currentOrganization?.firestoreDocumentId ?? me.organizationId
         lastLinkedRowCopyError = nil
         let outcome = await Self.saveOwnProfileThenCopy(
             patchProfile: {
-                // Names and email as stored (`userProfileWriteFields` against the loaded row): only `mobileNumber`.
+                // The account's own stored names and email (`userProfileWriteFields` against the same): only
+                // `mobileNumber` changes.
                 try await firebaseBackend.patchUserIdentity(
-                    userId: previous.id,
-                    firstName: previous.firstName,
-                    surname: previous.surname,
-                    email: previous.email,
-                    mobileNumber: mobileOut,
-                    previous: previous
+                    userId: plan.userId,
+                    firstName: plan.firstName,
+                    surname: plan.surname,
+                    email: plan.email,
+                    mobileNumber: plan.mobileNumber,
+                    previous: plan.previous
                 )
             },
             copyRow: {
                 await self.copyProfileToLinkedOperativeRow(
                     organizationId: orgId,
-                    saved: saved,
+                    saved: plan.saved,
                     previousEmail: nil,
                     actor: .selfSave,
                     operativeStore: operativeStore
@@ -3370,25 +3369,66 @@ class UserStore: ObservableObject {
             errorMessage = "Could not save your mobile number: \(failure)"
             return false
         }
-        if let current = organizationUsers.firstIndex(where: { $0.id == previous.id }) {
-            organizationUsers[current].mobileNumber = mobileOut
+        for offset in organizationUsers.indices where organizationUsers[offset].id.caseInsensitiveCompare(me.id) == .orderedSame {
+            organizationUsers[offset].mobileNumber = plan.mobileNumber
         }
-        if var cu = currentUser, cu.id == previous.id {
-            cu.mobileNumber = mobileOut
+        if var cu = currentUser, cu.id == me.id {
+            cu.mobileNumber = plan.mobileNumber
             currentUser = cu
         }
         identityRevision = IdentityRevision(
-            userIds: [previous.id],
-            previousFirst: previous.firstName,
-            previousSurname: previous.surname,
-            firstName: previous.firstName,
-            surname: previous.surname,
-            email: previous.email,
-            mobile: mobileOut,
+            userIds: [me.id],
+            previousFirst: me.firstName,
+            previousSurname: me.surname,
+            firstName: me.firstName,
+            surname: me.surname,
+            email: me.email,
+            mobile: plan.mobileNumber,
             savedAt: Date()
         )
         RosterRetention.save(organizationUsers, organizationId: orgId)
         return true
+    }
+
+    /// What My Profile's phone save writes (review of #349). The patch is the signed-in person's own users document
+    /// (`me.id`), with the account's own stored names (`MemberNameOverlay.accountName`, never this company's name for
+    /// them) and email, so only `mobileNumber` changes. `saved` (the row copy's profile) is `me` with the new phone;
+    /// it takes this organisation's level only from the roster row with exactly `me.id`.
+    struct OwnMobilePatch {
+        var userId: String
+        var firstName: String
+        var surname: String
+        var email: String
+        var mobileNumber: String?
+        /// `me` with its account name, for `patchUserIdentity`'s field diff.
+        var previous: AppUser
+        var saved: AppUser
+    }
+
+    static func ownMobilePatch(me: AppUser, exactRosterRow: AppUser?, mobileNumber: String) -> OwnMobilePatch {
+        let trimmed = mobileNumber.trimmingCharacters(in: .whitespacesAndNewlines)
+        let mobileOut: String? = trimmed.isEmpty ? nil : trimmed
+        let account = MemberNameOverlay.accountName(me)
+        var previous = me
+        previous.firstName = account.firstName
+        previous.surname = account.surname
+        previous.orgNameOverlay = nil
+        var saved = me
+        saved.mobileNumber = mobileOut
+        if let row = exactRosterRow, row.id.caseInsensitiveCompare(me.id) == .orderedSame {
+            saved.permissions = row.permissions
+            saved.role = row.role
+            if saved.storedOrganizationId == nil { saved.storedOrganizationId = row.storedOrganizationId }
+        }
+        return OwnMobilePatch(
+            userId: me.id,
+            firstName: account.firstName,
+            surname: account.surname,
+            email: me.email,
+            mobileNumber: mobileOut,
+            previous: previous,
+            saved: saved
+        )
     }
 
     /// The profile write first; the row copy runs only after it succeeded (web awaits the users update first).
