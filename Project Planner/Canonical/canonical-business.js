@@ -1144,8 +1144,10 @@ var ProjectPlannerCanonical = (() => {
     currencySymbol: () => currencySymbol,
     customHoursBreakWarning: () => customHoursBreakWarning,
     customHoursPrefillForDays: () => customHoursPrefillForDays,
+    dailyOverviewDay: () => dailyOverviewDay,
     dailyOverviewLeaveRows: () => dailyOverviewLeaveRows,
     dailyOverviewScopeFor: () => dailyOverviewScopeFor,
+    dailyOverviewSettings: () => dailyOverviewSettings,
     dailyOverviewStandardHoursLabel: () => dailyOverviewStandardHoursLabel,
     dataCheckPanelEnabled: () => dataCheckPanelEnabled,
     dataCheckPanelVisible: () => dataCheckPanelVisible,
@@ -6032,6 +6034,20 @@ var ProjectPlannerCanonical = (() => {
     if (mode === "endOfWorkingWeek" || mode === "week") return "endOfWorkingWeek";
     return DEFAULT_WARNING_DETECTION.clashLookaheadMode;
   }
+  function resolveWarningDetectionRaw(topLevel, nested) {
+    const top = asSettingsRecord(topLevel);
+    const nestedRec = asSettingsRecord(nested);
+    if (!top && !nestedRec) return void 0;
+    if (!top) return nestedRec;
+    const merged = { ...top };
+    if (top.excludedUserIdsFromUnbookedWarnings == null && nestedRec) {
+      const nestedIds = nestedRec.excludedUserIdsFromUnbookedWarnings;
+      if (Array.isArray(nestedIds) && nestedIds.length > 0) {
+        merged.excludedUserIdsFromUnbookedWarnings = nestedIds;
+      }
+    }
+    return merged;
+  }
   function excludedUnbookedUserIds(record26) {
     if (Array.isArray(record26.excludedUserIdsFromUnbookedWarnings)) {
       return stringIdList(record26.excludedUserIdsFromUnbookedWarnings);
@@ -6235,11 +6251,11 @@ var ProjectPlannerCanonical = (() => {
     const fromOrg = asSettingsRecord(input.organizationMaterialCutOff) ?? (settings ? asSettingsRecord(settings.materialCutOff) : void 0);
     return parseMaterialCutOff(fromOrg);
   }
-  function materialCutOffClockMinutes(clock6) {
-    return clock6.materialCutOffHour * 60 + clock6.materialCutOffMinute;
+  function materialCutOffClockMinutes(clock7) {
+    return clock7.materialCutOffHour * 60 + clock7.materialCutOffMinute;
   }
-  function formatMaterialCutOffClock(clock6) {
-    return formatClockMinutes(materialCutOffClockMinutes(clock6));
+  function formatMaterialCutOffClock(clock7) {
+    return formatClockMinutes(materialCutOffClockMinutes(clock7));
   }
   function materialCutOffToFirestore(prefs) {
     return {
@@ -6374,8 +6390,8 @@ var ProjectPlannerCanonical = (() => {
     return policy.weekdayOutsideStandardMultiplier;
   }
   function segment(kind, baseHours, multiplier, start, end, workedHours = baseHours, unpaidBreakHours = 0) {
-    const clock6 = (value) => value == null ? void 0 : typeof value === "number" ? formatClockMinutes(value > 24 * 60 ? value - 24 * 60 : Math.min(value, 24 * 60 - 1)) : value;
-    const row3 = { kind, clockStart: clock6(start), clockEnd: clock6(end), baseHours, multiplier, paidHours: baseHours * multiplier, workedHours };
+    const clock7 = (value) => value == null ? void 0 : typeof value === "number" ? formatClockMinutes(value > 24 * 60 ? value - 24 * 60 : Math.min(value, 24 * 60 - 1)) : value;
+    const row3 = { kind, clockStart: clock7(start), clockEnd: clock7(end), baseHours, multiplier, paidHours: baseHours * multiplier, workedHours };
     if (unpaidBreakHours > 0) row3.unpaidBreakHours = unpaidBreakHours;
     return row3;
   }
@@ -6387,15 +6403,15 @@ var ProjectPlannerCanonical = (() => {
     return row3;
   }
   function payrollOutsideClockHours(result2) {
-    let clock6 = 0;
+    let clock7 = 0;
     let brk = 0;
     for (const row3 of result2?.segments ?? []) {
       if (row3.kind === "standardWindow") continue;
       const b = row3.unpaidBreakHours ?? 0;
-      clock6 += row3.baseHours + (b > 0 && row3.multiplier > 0 ? b / row3.multiplier : 0);
+      clock7 += row3.baseHours + (b > 0 && row3.multiplier > 0 ? b / row3.multiplier : 0);
       brk += b;
     }
-    return { outsideClockHours: clock6, outsideBreakHours: brk };
+    return { outsideClockHours: clock7, outsideBreakHours: brk };
   }
   function roundHundredths(value) {
     return Math.round(value * 100) / 100;
@@ -6404,11 +6420,11 @@ var ProjectPlannerCanonical = (() => {
     return `${roundHundredths(hours2)}h`;
   }
   function multipliedHoursText(input) {
-    const clock6 = Math.max(0, Number(input.clockHours) || 0);
+    const clock7 = Math.max(0, Number(input.clockHours) || 0);
     const n = Number(input.multiplier) > 0 ? Number(input.multiplier) : 1;
     const brk = Math.max(0, Number(input.breakHours) || 0);
-    const multiplied = `${plainHoursText(clock6)} \xD7 ${roundHundredths(n)}`;
-    const total = plainHoursText(Math.max(0, clock6 * n - brk));
+    const multiplied = `${plainHoursText(clock7)} \xD7 ${roundHundredths(n)}`;
+    const total = plainHoursText(Math.max(0, clock7 * n - brk));
     return roundHundredths(brk) > 0 ? `${multiplied} \u2212 ${plainHoursText(brk)} break = ${total}` : `${multiplied} = ${total}`;
   }
   function parseMultipliedHoursText(text71) {
@@ -12903,14 +12919,14 @@ var ProjectPlannerCanonical = (() => {
       const id2 = idText2(booking?.id);
       const day = dayKeyText(booking?.dayKey);
       if (!id2 || !day || seen.has(id2.toLowerCase()) || !occupiesDay(booking.status)) continue;
-      const clock6 = { timeSlot: booking.timeSlot, workStartTime: booking.workStartTime, workEndTime: booking.workEndTime };
+      const clock7 = { timeSlot: booking.timeSlot, workStartTime: booking.workStartTime, workEndTime: booking.workEndTime };
       let interval2 = null;
-      if (day === dayKey) interval2 = slotInterval(clock6, standard);
+      if (day === dayKey) interval2 = slotInterval(clock7, standard);
       else if (nextCalendarDayKey(day) === dayKey) {
-        const own = slotInterval(clock6, bookingStandardDayOn(input.day, day));
+        const own = slotInterval(clock7, bookingStandardDayOn(input.day, day));
         interval2 = own && intervalCrossesMidnight(own) ? overnightCarryInterval(own) : null;
       } else if (nextCalendarDayKey(dayKey) === day && intervalCrossesMidnight(probe)) {
-        const own = slotInterval(clock6, bookingStandardDayOn(input.day, day));
+        const own = slotInterval(clock7, bookingStandardDayOn(input.day, day));
         interval2 = own ? { start: own.start + 24 * 60, end: own.end + 24 * 60 } : null;
       }
       if (!interval2 || !intervalsOverlap(probe, interval2)) continue;
@@ -17979,8 +17995,8 @@ var ProjectPlannerCanonical = (() => {
     const name = text22(line?.projectName);
     const title = NO_JOB_NUMBER.has(jobNumber) ? name || "Booking" : name ? `${jobNumber} \xB7 ${name}` : jobNumber;
     const details = text22(line?.details);
-    const clock6 = timesheetLineClockText(details);
-    if (/\d{1,2}:\d{2}/.test(clock6)) return { title, times: clock6 };
+    const clock7 = timesheetLineClockText(details);
+    if (/\d{1,2}:\d{2}/.test(clock7)) return { title, times: clock7 };
     const [head, ...rest] = details.split(" \xB7 ");
     const suffix = rest.length > 0 ? ` \xB7 ${rest.join(" \xB7 ")}` : "";
     const slot = normalizeBookingTimeSlot(head.trim());
@@ -18680,8 +18696,8 @@ var ProjectPlannerCanonical = (() => {
   // lib/canonical/rulebookStamp.ts
   function rulebookStamp() {
     return {
-      version: true ? "1.117.1" : "",
-      sha256: true ? "dc37b2d568554529278e1b6ba28f283c1cdfc374415731cf188d023c87312a79" : ""
+      version: true ? "1.118.1" : "",
+      sha256: true ? "10ab316aa07990e903d97b1452bca28c59d496de03a76caee26628914cd01fb4" : ""
     };
   }
   function rulebookVersionLabel(version) {
@@ -20110,14 +20126,14 @@ var ProjectPlannerCanonical = (() => {
     const timeZone = zoneOrLondon(input.timeZone);
     const now = instant(input.now);
     if (Number.isNaN(now.getTime())) return [];
-    const clock6 = resolveMaterialCutOffClock({ organizationMaterialCutOff: input.cutOff ?? null });
-    if (clock6.materialOrderCutOff === false) return [];
+    const clock7 = resolveMaterialCutOffClock({ organizationMaterialCutOff: input.cutOff ?? null });
+    if (clock7.materialOrderCutOff === false) return [];
     const parts3 = partsInZone(now, timeZone);
-    if (parts3.h * 60 + parts3.min < materialCutOffClockMinutes(clock6)) return [];
+    if (parts3.h * 60 + parts3.min < materialCutOffClockMinutes(clock7)) return [];
     const tomorrow = addDaysInZone(midnightInZone(now, timeZone), 1, timeZone);
     const weekday2 = isoWeekdayInZone(tomorrow, timeZone);
-    if (weekday2 === 6 && clock6.materialCutOffOnSaturday !== true) return [];
-    if (weekday2 === 7 && clock6.materialCutOffOnSunday !== true) return [];
+    if (weekday2 === 6 && clock7.materialCutOffOnSaturday !== true) return [];
+    if (weekday2 === 7 && clock7.materialCutOffOnSunday !== true) return [];
     const tomorrowKey = dayKeyInZone(tomorrow, timeZone);
     const bookedProjectIds = [];
     const seen = /* @__PURE__ */ new Set();
@@ -20131,7 +20147,7 @@ var ProjectPlannerCanonical = (() => {
     }
     const projectsById = new Map((input.projects || []).map((project) => [text29(project.id), project]));
     const ordered = orderedMaterialIds(input.sendRecords);
-    const cutOffLabel = formatMaterialCutOffClock(clock6);
+    const cutOffLabel = formatMaterialCutOffClock(clock7);
     const rows3 = [];
     for (const projectId of bookedProjectIds) {
       const project = projectsById.get(projectId);
@@ -23822,7 +23838,7 @@ var ProjectPlannerCanonical = (() => {
       const range = rangeOf(row3);
       const prefix = parts3 > 0 ? "+ " : "";
       if (row3.kind === "standardWindow") {
-        const clock6 = clockSpanHours(row3) ?? row3.workedHours + (row3.unpaidBreakHours ?? 0);
+        const clock7 = clockSpanHours(row3) ?? row3.workedHours + (row3.unpaidBreakHours ?? 0);
         const note = breakNote(row3, brk);
         if (kind === "weekendWindow") {
           const credited = row3.baseHours + (row3.unpaidBreakHours ?? 0);
@@ -23840,7 +23856,7 @@ var ProjectPlannerCanonical = (() => {
             summaryParts.push(`${h(row3.baseHours)} (full day, unpaid break allowed for)`);
           } else if (!full && lessBreak && lessBreak.window > 0 && windowHours && fullDayHours != null && range) {
             const windowLess = round(windowHours - lessBreak.window / 60);
-            const coveredLess = round(Math.max(0, clock6 - lessBreak.covered / 60));
+            const coveredLess = round(Math.max(0, clock7 - lessBreak.covered / 60));
             const proRata = `${h(fullDayHours)} \xD7 ${coveredLess} \xF7 ${windowLess} = ${h(credited)}`;
             steps.push(`${prefix}Booked ${range} = ${h(coveredLess)} of the ${h(windowLess)} window outside the unpaid break \u2192 ${proRata}`);
             summaryParts.push(`${proRata} (part of the window, unpaid break not counted)`);
@@ -23849,9 +23865,9 @@ var ProjectPlannerCanonical = (() => {
             steps.push(`${prefix}${range ?? label} = ${h(row3.baseHours)} (${why})`);
             summaryParts.push(`${h(row3.baseHours)} (${why})`);
           } else if (windowHours && fullDayHours != null && range) {
-            const proRata = `${h(fullDayHours)} \xD7 ${round(clock6)} \xF7 ${round(windowHours)} = ${h(credited)}`;
+            const proRata = `${h(fullDayHours)} \xD7 ${round(clock7)} \xF7 ${round(windowHours)} = ${h(credited)}`;
             const tail = brk > 0 ? `, ${note} = ${h(row3.baseHours)}` : note ? ` (${note})` : "";
-            steps.push(`${prefix}Booked ${range} = ${h(clock6)} of the ${h(windowHours)} window \u2192 ${proRata}${tail}`);
+            steps.push(`${prefix}Booked ${range} = ${h(clock7)} of the ${h(windowHours)} window \u2192 ${proRata}${tail}`);
             summaryParts.push(`${proRata}${tail} (part of the ${h(windowHours)} window)`);
           } else {
             steps.push(`${prefix}${range ?? label} = ${h(row3.baseHours)}${note ? ` (${note})` : ""}`);
@@ -23864,14 +23880,14 @@ var ProjectPlannerCanonical = (() => {
         }
         parts3 += 1;
       } else {
-        const clock6 = clockSpanHours(row3) ?? row3.baseHours + (row3.multiplier > 0 ? (row3.unpaidBreakHours ?? 0) / row3.multiplier : 0);
-        const multiplied = clock6 * row3.multiplier;
-        steps.push(`${prefix}${range ?? label} = ${h(clock6)} \xD7 ${times(row3.multiplier)} = ${h(multiplied)}`);
+        const clock7 = clockSpanHours(row3) ?? row3.baseHours + (row3.multiplier > 0 ? (row3.unpaidBreakHours ?? 0) / row3.multiplier : 0);
+        const multiplied = clock7 * row3.multiplier;
+        steps.push(`${prefix}${range ?? label} = ${h(clock7)} \xD7 ${times(row3.multiplier)} = ${h(multiplied)}`);
         if (brk > 0) {
           steps.push(`\u2212 ${h(brk)} unpaid break`);
           multipliedBreak = true;
         }
-        summaryParts.push(`${h(clock6)} \xD7 ${times(row3.multiplier)} = ${h(multiplied)}${brk > 0 ? ` \u2212 ${h(brk)} unpaid break` : ""}`);
+        summaryParts.push(`${h(clock7)} \xD7 ${times(row3.multiplier)} = ${h(multiplied)}${brk > 0 ? ` \u2212 ${h(brk)} unpaid break` : ""}`);
         parts3 += 1;
       }
     }
@@ -24234,7 +24250,7 @@ var ProjectPlannerCanonical = (() => {
     const kind = namedSlotKind(input.timeSlot);
     const slot = kind === "UNKNOWN" ? identityPart(input.timeSlot) : kind;
     const custom = kind === "CUSTOM";
-    const clock6 = (value) => {
+    const clock7 = (value) => {
       const minutes = parseClockMinutes(value ?? null);
       return minutes === null ? identityPart(value) : String(minutes);
     };
@@ -24245,8 +24261,8 @@ var ProjectPlannerCanonical = (() => {
       identityPart(input.locationType),
       identityPart(input.locationId),
       identityPart(input.customLocationName),
-      custom ? clock6(input.workStartTime) : "",
-      custom ? clock6(input.workEndTime) : "",
+      custom ? clock7(input.workStartTime) : "",
+      custom ? clock7(input.workEndTime) : "",
       input.isBreakRemoved === true ? "break-off" : ""
     ].join("|");
   }
@@ -24257,9 +24273,9 @@ var ProjectPlannerCanonical = (() => {
     if (!result2) return { hours: 0, label: "0h" };
     const total = roundHours2(Number(result2.totalPaidHours) || 0);
     const standard = roundHours2(Number(result2.standardHours) || 0);
-    const clock6 = result2.segments ? payrollOutsideClockHours({ segments: result2.segments }) : null;
-    const outside = roundHours2(clock6 ? clock6.outsideClockHours : Number(result2.outsideHours) || 0);
-    const outsideBreak = roundHours2(clock6 ? clock6.outsideBreakHours : 0);
+    const clock7 = result2.segments ? payrollOutsideClockHours({ segments: result2.segments }) : null;
+    const outside = roundHours2(clock7 ? clock7.outsideClockHours : Number(result2.outsideHours) || 0);
+    const outsideBreak = roundHours2(clock7 ? clock7.outsideBreakHours : 0);
     const multiplier = roundHours2(Number(result2.outsideMultiplier) || 1);
     if (outside > 0 && Math.abs(multiplier - 1) > 1e-3) {
       const multiplied = standard > 0 ? `${hoursText2(standard)} + ${hoursText2(outside)} \xD7 ${multiplier}` : `${hoursText2(outside)} \xD7 ${multiplier}`;
@@ -24473,12 +24489,12 @@ var ProjectPlannerCanonical = (() => {
     return Number.isFinite(n) && n > 0 ? n : 1;
   }
   function overtimeTotalText(input) {
-    const clock6 = Math.max(0, Number(input?.clockHours) || 0);
-    if (!(round5(clock6) > 0)) return "";
+    const clock7 = Math.max(0, Number(input?.clockHours) || 0);
+    if (!(round5(clock7) > 0)) return "";
     const n = multiplierOf2(input?.multiplier);
     const brk = Math.max(0, Number(input?.breakHours) || 0);
-    const total = h3(Math.max(0, clock6 * n - brk));
-    return round5(brk) > 0 ? `${h3(clock6)} OT \xD7 ${round5(n)} \u2212 ${h3(brk)} break = ${total}` : `${h3(clock6)} OT \xD7 ${round5(n)} = ${total}`;
+    const total = h3(Math.max(0, clock7 * n - brk));
+    return round5(brk) > 0 ? `${h3(clock7)} OT \xD7 ${round5(n)} \u2212 ${h3(brk)} break = ${total}` : `${h3(clock7)} OT \xD7 ${round5(n)} = ${total}`;
   }
   function overtimeIncludedText(input) {
     const text71 = overtimeTotalText(input);
@@ -24486,10 +24502,10 @@ var ProjectPlannerCanonical = (() => {
   }
   function bookedWithOvertimeText(input) {
     const booked = `${h3(Math.max(0, Number(input?.bookedHours) || 0))} booked`;
-    const clock6 = Math.max(0, Number(input?.clockHours) || 0);
-    if (!(round5(clock6) > 0)) return booked;
-    if (input?.multiplier == null) return `${booked} (incl. ${h3(clock6)} OT)`;
-    return `${booked} (incl. ${h3(clock6)} OT \xD7 ${round5(multiplierOf2(input.multiplier))})`;
+    const clock7 = Math.max(0, Number(input?.clockHours) || 0);
+    if (!(round5(clock7) > 0)) return booked;
+    if (input?.multiplier == null) return `${booked} (incl. ${h3(clock7)} OT)`;
+    return `${booked} (incl. ${h3(clock7)} OT \xD7 ${round5(multiplierOf2(input.multiplier))})`;
   }
   function bookingHoursCountText(hours2) {
     const value = round5(Math.max(0, Number(hours2) || 0));
@@ -26372,11 +26388,11 @@ var ProjectPlannerCanonical = (() => {
     for (const booking of bookings) {
       paid += Math.max(0, Number(booking.paidHours) || 0);
       overtime += Math.max(0, Number(booking.overtimeHours) || 0);
-      const clock6 = Math.max(0, Number(booking.overtime?.clockHours) || 0);
-      if (clock6 > 0) {
+      const clock7 = Math.max(0, Number(booking.overtime?.clockHours) || 0);
+      if (clock7 > 0) {
         const rate = Number(booking.overtime?.multiplier) > 0 ? hundredths(Number(booking.overtime?.multiplier)) : 1;
         const row3 = byRate.get(rate) ?? { clock: 0, brk: 0 };
-        row3.clock += clock6;
+        row3.clock += clock7;
         row3.brk += Math.max(0, Number(booking.overtime?.breakHours) || 0);
         byRate.set(rate, row3);
       }
@@ -28535,14 +28551,14 @@ var ProjectPlannerCanonical = (() => {
       if (zeroLine) continue;
       const figures = overtimeForBooking({ booking, organization: input.organization, timeZone: input.timeZone });
       const priced = figures ? figures.overtimeHours : 0;
-      const clock6 = figures ? figures.clockHours : 0;
+      const clock7 = figures ? figures.clockHours : 0;
       const multiplier = figures ? figures.multiplier : null;
-      if (Math.abs(clock6 - line.clockHours) > EPSILON || multiplier != null && Math.abs(multiplier - line.multiplier) > 1e-3) {
+      if (Math.abs(clock7 - line.clockHours) > EPSILON || multiplier != null && Math.abs(multiplier - line.multiplier) > 1e-3) {
         problems.push({
           code: "clock_differs",
           recordId: id2,
           severity: "mismatch",
-          message: `${label}: the report says ${line.clockHours}h \xD7 ${line.multiplier}; the booking gives ${clock6}h \xD7 ${multiplier ?? "\u2014"}.`
+          message: `${label}: the report says ${line.clockHours}h \xD7 ${line.multiplier}; the booking gives ${clock7}h \xD7 ${multiplier ?? "\u2014"}.`
         });
       }
       if (Math.abs(priced - line.overtimeHours) > EPSILON) {
@@ -32646,8 +32662,8 @@ var ProjectPlannerCanonical = (() => {
         rows3.set(person.id, list);
       }
       const row3 = list.get(key8) ?? seed();
-      const clock6 = Number(slice.breakHours) > 0 ? Number(slice.clockHours) || 0 : slice.paidHours;
-      row3.clockHours += row3.overtime ? clock6 : 0;
+      const clock7 = Number(slice.breakHours) > 0 ? Number(slice.clockHours) || 0 : slice.paidHours;
+      row3.clockHours += row3.overtime ? clock7 : 0;
       row3.breakHours += row3.overtime ? Number(slice.breakHours) || 0 : 0;
       const merged = mergeBookingPaySlice({ isOvertime: row3.overtime, paidHours: 0, pay: row3.pay }, slice);
       row3.pay = merged.pay;
@@ -37020,6 +37036,975 @@ var ProjectPlannerCanonical = (() => {
       write.remove = write.remove.filter((key8) => allowed.has(key8));
     }
     return write;
+  }
+
+  // lib/canonical/bookingTimes.ts
+  function minutesFromHourValue(n) {
+    if (!Number.isFinite(n) || n < 0) return null;
+    if (n >= 24 && n < 24 * 60) return Math.round(n);
+    if (n <= 24) return Math.round(n * 60);
+    return null;
+  }
+  function bookingClockMinutes(hhmm, timeZone) {
+    if (hhmm == null) return null;
+    if (hhmm instanceof Date && !Number.isNaN(hhmm.getTime())) {
+      const { h: h4, min } = partsInZone(hhmm, zoneOrLondon(timeZone));
+      return h4 * 60 + min;
+    }
+    if (typeof hhmm === "number" && Number.isFinite(hhmm)) {
+      return minutesFromHourValue(hhmm);
+    }
+    if (typeof hhmm === "object" && hhmm && "toDate" in hhmm) {
+      const date = hhmm.toDate?.();
+      if (date) return bookingClockMinutes(date, timeZone);
+    }
+    const raw = String(hhmm).trim();
+    if (!raw) return null;
+    const iso = raw.match(/T(\d{2}):(\d{2})(?::\d{2})?/);
+    if (iso) return Number(iso[1]) * 60 + Number(iso[2]);
+    const ampm = raw.match(/^(\d{1,2})(?::(\d{2}))?(?::\d{2})?\s*(AM|PM)$/i);
+    if (ampm) {
+      let hours2 = Number(ampm[1]);
+      const minutes = Number(ampm[2] || "0");
+      const mer = ampm[3].toUpperCase();
+      if (mer === "AM" && hours2 === 12) hours2 = 0;
+      if (mer === "PM" && hours2 !== 12) hours2 += 12;
+      return hours2 * 60 + minutes;
+    }
+    const m = /^(\d{1,2}):(\d{2})(?::\d{2}(?:\.\d+)?)?$/.exec(raw);
+    if (m) return Number(m[1]) * 60 + Number(m[2]);
+    const compact = /^(\d{2})(\d{2})$/.exec(raw);
+    if (compact) return Number(compact[1]) * 60 + Number(compact[2]);
+    const numeric = Number(raw);
+    if (raw !== "" && Number.isFinite(numeric)) return minutesFromHourValue(numeric);
+    return null;
+  }
+  function formatOverviewHours(hours2) {
+    const rounded = Math.round(hours2 * 100) / 100;
+    if (Math.abs(rounded - Math.trunc(rounded)) < 1e-3) return String(Math.trunc(rounded));
+    return String(Number(rounded.toFixed(2)));
+  }
+  function bookingShiftKind(timeSlot) {
+    const slot = String(timeSlot || "").toUpperCase().replace(/_/g, " ").trim();
+    if (slot === "AM" || slot.includes("MORNING")) return "am";
+    if (slot === "PM" || slot.includes("AFTERNOON")) return "pm";
+    if (slot.includes("FULL")) return "full";
+    if (slot.includes("CUSTOM")) return "custom";
+    if (slot === "EVENING" || slot === "OVERTIME") return "evening";
+    return "unknown";
+  }
+  function bookingShiftLabel(timeSlot) {
+    switch (bookingShiftKind(timeSlot)) {
+      case "am":
+        return "Morning (AM)";
+      case "pm":
+        return "Afternoon (PM)";
+      case "full":
+        return "Full day";
+      case "custom":
+        return "Custom hours";
+      case "evening":
+        return "Evening";
+      default:
+        return String(timeSlot || "").replace(/_/g, " ").trim() || "Full day";
+    }
+  }
+  function formatClockFromMinutes(minutes) {
+    const wrapped = (Math.round(minutes) % (24 * 60) + 24 * 60) % (24 * 60);
+    const hours2 = Math.floor(wrapped / 60);
+    const mins = wrapped % 60;
+    return `${String(hours2).padStart(2, "0")}:${String(mins).padStart(2, "0")}`;
+  }
+  function formatClockRange(start, end, separator = " - ", timeZone) {
+    const startMin = bookingClockMinutes(start, timeZone);
+    const endMin = bookingClockMinutes(end, timeZone);
+    if (startMin == null || endMin == null) return null;
+    return `${formatClockFromMinutes(startMin)}${separator}${formatClockFromMinutes(endMin)}`;
+  }
+  function bookingTimesParts(input, timeZone) {
+    if (bookingShiftKind(input.timeSlot ?? void 0) === "custom") {
+      const range = formatClockRange(input.workStartTime, input.workEndTime, "\u2013", timeZone);
+      return range ? { shift: "Custom", times: range } : { shift: "Custom hours", times: null };
+    }
+    return { shift: bookingShiftLabel(input.timeSlot ?? void 0), times: null };
+  }
+  function bookingTimesText(input, timeZone) {
+    const { shift, times: times3 } = bookingTimesParts(input, timeZone);
+    return times3 ? `${shift} ${times3}` : shift;
+  }
+  var WEEKDAY_FALLBACK_KEY = "2026-01-07";
+  function clock6(value, timeZone) {
+    const minutes = bookingClockMinutes(value, timeZone);
+    return minutes == null ? void 0 : formatClockFromMinutes(minutes);
+  }
+  function bookingPayrollPolicy(input) {
+    const base = {
+      ...DEFAULT_PAYROLL_POLICY,
+      ...input.policy ?? {},
+      saturday: input.policy?.saturday ?? DEFAULT_PAYROLL_POLICY.saturday,
+      sunday: input.policy?.sunday ?? DEFAULT_PAYROLL_POLICY.sunday
+    };
+    return {
+      ...base,
+      unpaidBreakMinutes: input.unpaidBreakMinutes ?? base.unpaidBreakMinutes,
+      breakWindowStart: input.breakWindowStart ?? base.breakWindowStart,
+      breakWindowEnd: input.breakWindowEnd ?? base.breakWindowEnd,
+      standardPaidHours: input.standardPaidHours ?? base.standardPaidHours,
+      standardDayStart: input.standardDayStart ?? base.standardDayStart,
+      standardDayEnd: input.standardDayEnd ?? base.standardDayEnd,
+      weekdayOutsideStandardMultiplier: input.overtimeMultiplier ?? base.weekdayOutsideStandardMultiplier
+    };
+  }
+  function bookingDayKey(input) {
+    if (input.dayKey != null) return input.dayKey;
+    if (!input.date) return WEEKDAY_FALLBACK_KEY;
+    const date = input.date instanceof Date ? input.date : new Date(input.date);
+    return dayKeyInZone(date, zoneOrLondon(input.timeZone));
+  }
+  function bookingPayrollHours(input) {
+    return payrollHoursResult({
+      booking: {
+        timeSlot: input.timeSlot,
+        workStartTime: clock6(input.workStartTime, input.timeZone),
+        workEndTime: clock6(input.workEndTime, input.timeZone),
+        isBreakRemoved: input.isBreakRemoved === true,
+        otMultiplierOverride: input.otMultiplierOverride ?? void 0
+      },
+      dayKey: bookingDayKey(input),
+      policy: bookingPayrollPolicy(input)
+    });
+  }
+
+  // lib/canonical/dailyOverviewPeople.ts
+  function isRoleOnlyPersonName(value) {
+    return /^(manager|admin|operative|user)$/i.test(value.trim());
+  }
+  function findUserByAnyId(users, userId, aliases) {
+    const needle = userId.trim();
+    if (!needle) return void 0;
+    const direct = users.find((user) => user.id === needle || user.id.toLowerCase() === needle.toLowerCase());
+    if (direct) return direct;
+    const keptId = aliases?.[needle] || aliases?.[needle.toLowerCase()] || Object.entries(aliases || {}).find(([alias]) => alias.toLowerCase() === needle.toLowerCase())?.[1];
+    if (!keptId || keptId === needle) return void 0;
+    return users.find((user) => user.id === keptId || user.id.toLowerCase() === keptId.toLowerCase());
+  }
+  function rosterDisplayName(user) {
+    if (!user) return "";
+    const name = `${user.firstName || ""} ${user.surname || ""}`.trim();
+    if (name && !isRoleOnlyPersonName(name)) return name;
+    const email = (user.email || "").trim();
+    if (email && !isRoleOnlyPersonName(email)) return email;
+    return "";
+  }
+  function labourPersonFromUser(user, userIdAliases) {
+    const sameEmail = Object.entries(userIdAliases || {}).filter(([alias, kept]) => kept === user.id && alias !== user.id).map(([alias]) => alias);
+    return {
+      id: user.id,
+      email: user.email,
+      name: `${user.firstName || ""} ${user.surname || ""}`.trim() || user.email || user.id,
+      isActive: Boolean(user.isActive),
+      passwordSet: user.passwordSet === true,
+      status: user.status,
+      isOperativeMode: Boolean(user.permissions?.operativeMode),
+      isManager: Boolean(user.permissions?.manager),
+      isAdmin: Boolean(user.permissions?.adminAccess) || user.role === "admin",
+      isSuperAdmin: Boolean(user.isSuperAdmin),
+      formerIds: [...user.formerUserIds ?? [], ...sameEmail],
+      // Rulebook 1.34.0: a ghost operative counts as signed up for unbooked labour (no login by design).
+      ghost: user.ghost === true
+    };
+  }
+  function labourRosterOperative(operative) {
+    return {
+      id: operative.id,
+      email: operative.email,
+      name: `${operative.firstName} ${operative.lastName}`.trim() || operative.email || "Operative",
+      isActive: operative.isActive !== false,
+      isPlaceholder: isPlaceholderOperativeRow(operative),
+      profileWeight: (operative.qualifications?.length ?? 0) + Object.keys(operative.qualificationCertificateURLs || {}).length + Object.keys(operative.qualificationExpiryDates || {}).length
+    };
+  }
+  function warningScopeRoster(users, userIdAliases) {
+    return users.map((user) => ({
+      id: user.id,
+      email: user.email,
+      isActive: user.isActive,
+      role: user.role ?? null,
+      isSuperAdmin: user.isSuperAdmin ?? null,
+      adminAccess: user.permissions?.adminAccess ?? null,
+      manager: user.permissions?.manager ?? null,
+      operativeMode: user.permissions?.operativeMode ?? null,
+      formerUserIds: user.formerUserIds ?? [],
+      sameEmailUserIds: Object.entries(userIdAliases || {}).filter(([alias, kept]) => kept === user.id && alias !== user.id).map(([alias]) => alias),
+      assignedManagerUserIds: user.assignedManagerUserIds ?? null,
+      assignedManagerUserId: user.assignedManagerUserId ?? null,
+      hasNoLineManager: user.hasNoLineManager ?? null
+    }));
+  }
+  function orgDailyOverviewScope(input) {
+    if (!input.viewer) return WARNING_SCOPE_ALL;
+    return dailyOverviewScopeFor({
+      viewer: input.viewer,
+      roster: warningScopeRoster(input.users, input.userIdAliases),
+      operatives: input.operatives.map((operative) => ({ id: operative.id, email: operative.email })),
+      enforced: input.enforcedReads === true
+    });
+  }
+  function bookingRowPeople(input) {
+    return {
+      accounts: input.users.map((user) => ({
+        id: user.id,
+        email: user.email ?? null,
+        formerIds: user.formerUserIds ?? [],
+        aliasIds: rosterAliasIdsFor(user.id, input.userIdAliases ?? null)
+      })),
+      operatives: input.operatives.map((row3) => ({ id: row3.id, email: row3.email ?? null }))
+    };
+  }
+  function bookingRowUserResolver(input) {
+    const people = bookingRowPeople(input);
+    const rowsById = new Map(input.operatives.map((entry) => [normalizeDocumentId(entry.id), entry]));
+    return (operativeId) => {
+      const stored = (operativeId || "").trim();
+      if (!stored) return void 0;
+      const linked = (rowsById.get(normalizeDocumentId(stored))?.linkedUserId || "").trim();
+      if (linked) {
+        const viaLink = resolveBookingPerson(linked, people).accountId;
+        if (viaLink) return viaLink;
+      }
+      return resolveBookingPerson(stored, people).accountId ?? void 0;
+    };
+  }
+  function managerSiteBookingDisplayTitle(booking, projectsById) {
+    switch (booking.locationType) {
+      case "office":
+        return "Office";
+      case "working_from_home":
+        return "Working from home";
+      case "site_survey":
+        return "Site survey";
+      case "custom":
+        return booking.customLocationName?.trim() || "Custom location";
+      case "project":
+      case "small_work":
+        if (booking.locationId) {
+          return projectsById.get(booking.locationId) || (booking.locationType === "small_work" ? "Small work" : "Project");
+        }
+        return booking.locationType === "small_work" ? "Small work" : "Project";
+      default:
+        return "Booking";
+    }
+  }
+  function holidayRecordDayKeys(booking, timeZone) {
+    const zone3 = timeZone;
+    if (booking.startDayKey && booking.endDayKey && (!booking.dayKeyTimeZone || booking.dayKeyTimeZone === zone3)) {
+      return { startDayKey: booking.startDayKey, endDayKey: booking.endDayKey };
+    }
+    const start = holidayDocumentDayKey(booking.startDate, zone3);
+    const end = holidayDocumentDayKey(booking.endDate, zone3) || start;
+    return end < start ? { startDayKey: end, endDayKey: start } : { startDayKey: start, endDayKey: end };
+  }
+  function holidayRecordLabourInput(booking, timeZone) {
+    const { startDayKey, endDayKey } = holidayRecordDayKeys(booking, timeZone);
+    return labourHolidayInput({
+      id: booking.id,
+      userId: booking.userId ?? null,
+      operativeId: booking.operativeId ?? null,
+      startDayKey,
+      endDayKey,
+      timeSlot: normalizeHolidayTimeSlot(booking.timeSlot),
+      approved: String(booking.status).toLowerCase() === "approved"
+    });
+  }
+  function emailKey7(value) {
+    return String(value || "").trim().toLowerCase();
+  }
+  function leavePeopleFrom(users, operatives, userIdAliases = null) {
+    const aliasesByKept = /* @__PURE__ */ new Map();
+    for (const [alias, kept] of Object.entries(userIdAliases || {})) {
+      if (!alias || !kept || alias === kept) continue;
+      const list = aliasesByKept.get(kept) || [];
+      list.push(alias);
+      aliasesByKept.set(kept, list);
+    }
+    const operativeIdsByEmail = /* @__PURE__ */ new Map();
+    for (const operative of operatives) {
+      if (isPlaceholderOperativeRow(operative)) continue;
+      const email = emailKey7(operative.email);
+      if (!email) continue;
+      const list = operativeIdsByEmail.get(email) || [];
+      list.push(operative.id);
+      operativeIdsByEmail.set(email, list);
+    }
+    const people = [];
+    const claimedEmails = /* @__PURE__ */ new Set();
+    for (const user of users) {
+      const email = emailKey7(user.email);
+      if (!isBookablePerson(user)) {
+        if (email) claimedEmails.add(email);
+        continue;
+      }
+      const name = `${user.firstName || ""} ${user.surname || ""}`.trim() || user.email || user.id;
+      people.push({
+        personKey: user.id,
+        name,
+        userId: user.id,
+        operativeIds: email ? operativeIdsByEmail.get(email) || [] : [],
+        aliasUserIds: [...user.formerUserIds || [], ...user.sameEmailUserIds || [], ...aliasesByKept.get(user.id) || []].filter(
+          (id2) => id2 && id2 !== user.id
+        )
+      });
+      if (email) claimedEmails.add(email);
+    }
+    for (const operative of operatives) {
+      if (isPlaceholderOperativeRow(operative)) continue;
+      const email = emailKey7(operative.email);
+      if (email && claimedEmails.has(email)) continue;
+      if (email) claimedEmails.add(email);
+      people.push({
+        personKey: operative.id,
+        name: `${operative.firstName} ${operative.lastName}`.trim() || operative.email || "Operative",
+        userId: null,
+        operativeIds: email ? operativeIdsByEmail.get(email) || [operative.id] : [operative.id]
+      });
+    }
+    return people;
+  }
+  function leaveCoverageRowsForDays(input) {
+    const { startDayKey, endDayKey } = input;
+    const inRange2 = (key8) => key8 >= startDayKey && key8 <= endDayKey;
+    const projectsById = new Map(input.projects.map((project) => [project.id, `${project.jobNumber} ${project.siteName}`.trim()]));
+    return leaveCoverageRows({
+      timeZone: input.timeZone,
+      startDayKey,
+      endDayKey,
+      day: input.payrollPolicyState ?? input.payrollPolicy ?? DEFAULT_PAYROLL_POLICY,
+      includeWeekends: input.includeWeekends,
+      excludedUserIds: input.excludedUserIds,
+      people: leavePeopleFrom(input.users, input.operatives, input.userIdAliases ?? null),
+      // Parsed day keys from `parseHolidayDocument` (rulebook §9), never recomputed here.
+      leave: input.leave,
+      bookings: [
+        ...input.bookings.filter(
+          (booking) => bookingOccupiesDay(normalizeBookingStatus(booking.status) ?? booking.status) && Boolean(booking.operativeId) && inRange2(booking.dayKey)
+        ).map((booking) => ({
+          id: booking.id,
+          personId: booking.operativeId,
+          kind: "operative",
+          dayKey: booking.dayKey,
+          timeSlot: String(booking.timeSlot),
+          workStartTime: booking.workStartTime,
+          workEndTime: booking.workEndTime,
+          label: bookingJobLabel(projectsById.get(booking.projectId))
+        })),
+        ...(input.managerSiteBookings || []).filter((booking) => Boolean(booking.userId) && inRange2(booking.dayKey)).map((booking) => ({
+          id: booking.id,
+          personId: booking.userId,
+          kind: "manager",
+          dayKey: booking.dayKey,
+          timeSlot: booking.timeSlot,
+          workStartTime: booking.workStartTime,
+          workEndTime: booking.workEndTime,
+          label: managerSiteBookingDisplayTitle(booking, projectsById)
+        }))
+      ]
+    });
+  }
+  function normalizeRecordId(id2) {
+    const raw = String(id2 || "").trim().toUpperCase();
+    if (!raw) return "";
+    const compact = raw.replace(/-/g, "");
+    if (/^[0-9A-F]{32}$/.test(compact)) return compact;
+    return raw;
+  }
+  function idsMatch(a, b) {
+    const left = normalizeRecordId(a);
+    const right = normalizeRecordId(b);
+    return Boolean(left) && left === right;
+  }
+  function findSubcontractorFirm(firms, id2) {
+    if (!firms?.length) return void 0;
+    return firms.find((row3) => idsMatch(row3.id, id2));
+  }
+  function resolveSubcontractorBookingPeople(booking, firm) {
+    const fromNames = (booking.bookedOperativeNames || []).map((name) => name.trim()).filter(Boolean);
+    if (fromNames.length > 0) return uniqueNames(fromNames);
+    const ids = booking.bookedContactIds || [];
+    if (!ids.length || !firm?.contacts?.length) return [];
+    const names = [];
+    for (const id2 of ids) {
+      const contact = firm.contacts.find((row3) => idsMatch(row3.id, id2));
+      const name = contact?.name?.trim();
+      if (name) names.push(name);
+    }
+    return uniqueNames(names);
+  }
+  function formatSubcontractorBookingLabel(firmName, people) {
+    const firm = firmName.trim() || "Sub contractor";
+    if (people.length === 0) return firm;
+    return `${firm} \xB7 ${people.join(", ")}`;
+  }
+  function uniqueNames(names) {
+    const seen = /* @__PURE__ */ new Set();
+    const out = [];
+    for (const name of names) {
+      const key8 = name.toLowerCase();
+      if (seen.has(key8)) continue;
+      seen.add(key8);
+      out.push(name);
+    }
+    return out;
+  }
+
+  // lib/canonical/dailyOverview.ts
+  function settingsRecord(value) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return void 0;
+    return value;
+  }
+  function dailyOverviewSettings(input) {
+    if (!input.organizationId || input.liveOrganizationId !== input.organizationId || !input.data) return null;
+    const data = input.data;
+    const settings = settingsRecord(data.settings) ?? {};
+    const warningDetection = parseWarningDetection(resolveWarningDetectionRaw(data.warningDetection, settings.warningDetection));
+    const orgZone = organizationTimeZone(parseCompanyDetails(data).countryCode);
+    const payrollTimePolicyState = payrollTimePolicyTimeline(
+      parsePayrollTimePolicyState(data, orgZone),
+      dayKeyInZone(new Date(input.now), orgZone),
+      orgZone
+    );
+    return {
+      // Rulebook 1.17.0 §4.3 / §6: the working hours in effect on the day shown (`effectivePayrollTimePolicy`), so a
+      // past day keeps its old rules and a day after a scheduled change uses the new ones.
+      payrollPolicy: effectivePayrollTimePolicy(data, input.dayKey, input.timeZone),
+      includeWeekendsForUnbookedLabour: warningDetection.includeWeekendsForUnbookedLabour,
+      excludedUserIdsFromUnbookedWarnings: warningDetection.excludedUserIdsFromUnbookedWarnings ?? [],
+      weekendCoverage: warningDetection.weekendCoverage ?? null,
+      payrollPolicyState: payrollTimePolicyState ?? null
+    };
+  }
+  var UNKNOWN_BOOKED_PERSON = "Unknown person";
+  function initialsFrom(name) {
+    const parts3 = name.trim().split(/\s+/).filter(Boolean);
+    if (parts3.length === 0) return "?";
+    if (parts3.length === 1) return parts3[0].slice(0, 2).toUpperCase();
+    return `${parts3[0][0]}${parts3[1][0]}`.toUpperCase();
+  }
+  function normalizeWorkId(id2) {
+    const raw = String(id2 || "").trim().toUpperCase();
+    if (!raw) return "";
+    const compact = raw.replace(/-/g, "");
+    if (/^[0-9A-F]{32}$/.test(compact)) return compact;
+    return raw;
+  }
+  function findWorkById(projects, id2) {
+    const key8 = normalizeWorkId(id2);
+    if (!key8) return void 0;
+    return projects.find((p) => normalizeWorkId(p.id) === key8) || projects.find((p) => normalizeWorkId(p.jobNumber) === key8);
+  }
+  function canonicalWorkKey(id2, projects) {
+    const found = findWorkById(projects, id2);
+    return found ? normalizeWorkId(found.id) : normalizeWorkId(id2);
+  }
+  function slotKey3(slot) {
+    return String(slot ?? "").toUpperCase().replace(/[\s_]+/g, "");
+  }
+  function slotSortKey(slot) {
+    const s = String(slot || "").toUpperCase().replace(/_/g, " ");
+    if (s === "AM" || s.includes("MORNING")) return 0;
+    if (s === "FULL DAY" || s === "FULLDAY") return 1;
+    if (s === "PM" || s.includes("AFTERNOON")) return 2;
+    return 3;
+  }
+  function uniqueById(rows3) {
+    const seen = /* @__PURE__ */ new Set();
+    const out = [];
+    for (const row3 of rows3) {
+      if (seen.has(row3.id)) continue;
+      seen.add(row3.id);
+      out.push(row3);
+    }
+    return out;
+  }
+  function instantDayKey2(iso, timeZone) {
+    if (!iso) return "";
+    const ms = Date.parse(iso);
+    return Number.isNaN(ms) ? "" : dayKeyInZone(new Date(ms), timeZone);
+  }
+  function cellFields(priced, booking, timeZone) {
+    const hours2 = scheduleCellHours(priced);
+    return {
+      cellPaidHours: hours2.paidHours,
+      cellOvertimeHours: hours2.overtimeHours,
+      cell: scheduleCellKind({ ...hours2, timeSlot: booking.timeSlot ?? null }),
+      cellSlot: booking.timeSlot ?? "",
+      bookingParts: [bookingTimesParts(booking, timeZone)]
+    };
+  }
+  function operativeDisplayName(op, operativeId, users, aliases) {
+    const fromCatalogue = op ? rosterDisplayName({ firstName: op.firstName, surname: op.lastName, email: op.email }) : "";
+    if (fromCatalogue) return fromCatalogue;
+    return rosterDisplayName(findUserByAnyId(users, operativeId, aliases));
+  }
+  function dailyOverviewDay(input) {
+    const zone3 = input.timeZone;
+    const dayKey = input.dayKey;
+    const jobs = input.jobs;
+    const users = input.users;
+    const operatives = input.operatives;
+    const settings = input.settings ?? {};
+    const payroll = settings.payrollPolicy ?? (settings.payrollPolicyState ? effectivePayrollTimePolicy(settings.payrollPolicyState, dayKey, zone3) : DEFAULT_PAYROLL_POLICY);
+    const bankHolidayDayKeys = settings.bankHolidayDayKeys ?? [];
+    const includeWeekends = Boolean(settings.includeWeekendsForUnbookedLabour);
+    const iso = isoWeekdayOfDayKey(dayKey, zone3);
+    const bookingDay2 = /* @__PURE__ */ new Map();
+    const dayOf2 = (instant2) => {
+      let key8 = bookingDay2.get(instant2);
+      if (key8 === void 0) {
+        key8 = instantDayKey2(instant2, zone3);
+        bookingDay2.set(instant2, key8);
+      }
+      return key8;
+    };
+    const onDay = (date) => Boolean(date) && dayOf2(date) === dayKey;
+    const scope = input.viewer ? orgDailyOverviewScope({
+      viewer: input.viewer,
+      users,
+      userIdAliases: input.userIdAliases,
+      operatives,
+      enforcedReads: input.enforcedReads === true
+    }) : null;
+    const scopeEmailById = /* @__PURE__ */ new Map();
+    for (const operative of operatives) scopeEmailById.set(normalizeDocumentId(operative.id), operative.email ?? "");
+    for (const user of users) {
+      for (const id2 of [user.id, ...user.formerUserIds ?? []]) {
+        if (!scopeEmailById.get(normalizeDocumentId(id2))) scopeEmailById.set(normalizeDocumentId(id2), user.email ?? "");
+      }
+    }
+    const personInScope = (...ids) => isDailyOverviewRowInScope(scope, {
+      personIds: ids,
+      email: ids.map((id2) => scopeEmailById.get(normalizeDocumentId(id2 ?? "")) || "").find(Boolean) || null
+    });
+    const dayBookings = uniqueById(input.bookings).filter(
+      (b) => onDay(b.date) && bookingOccupiesDay(b.status) && personInScope(b.operativeId)
+    );
+    const dayManager = uniqueById(input.managerSiteBookings).filter((b) => onDay(b.date) && personInScope(b.userId));
+    const daySubs = (input.subcontractorBookings || []).filter((b) => {
+      if (!onDay(b.date)) return false;
+      if (!isDailyOverviewRowInScope(scope, { subcontractor: true })) return false;
+      const status = String(b.status || "").toLowerCase();
+      return status !== "cancelled" && status !== "canceled";
+    });
+    const officeBookings = dayManager.filter((b) => b.locationType === "office");
+    const wfhBookings = dayManager.filter((b) => b.locationType === "working_from_home");
+    const siteSurveyBookings = dayManager.filter((b) => b.locationType === "site_survey");
+    const customMap = /* @__PURE__ */ new Map();
+    for (const b of dayManager.filter((row3) => row3.locationType === "custom")) {
+      const name = b.customLocationName?.trim() || "Custom";
+      const list = customMap.get(name) || [];
+      list.push(b);
+      customMap.set(name, list);
+    }
+    const customGroups = [...customMap.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([name, bookings]) => ({ name, bookings }));
+    const labourPeople = users.map((user) => labourPersonFromUser(user, input.userIdAliases));
+    const userIdAliases = { ...formerIdAliases(labourPeople), ...input.userIdAliases || {} };
+    const operativeById = new Map(operatives.map((operative) => [operative.id, operative]));
+    const bookingRowUser = bookingRowUserResolver({ operatives, users, userIdAliases });
+    const userById = new Map(users.map((user) => [user.id, user]));
+    for (const [aliasId, keptId] of Object.entries(userIdAliases)) {
+      const kept = userById.get(keptId);
+      if (kept && !userById.has(aliasId)) userById.set(aliasId, kept);
+    }
+    const personIdentity2 = (email, fallback) => {
+      const key8 = (email || "").trim().toLowerCase();
+      return key8 ? `email:${key8}` : fallback;
+    };
+    const operativeIdentity = (operativeId) => personIdentity2(operativeById.get(operativeId)?.email || userById.get(operativeId)?.email, `op:${normalizeWorkId(operativeId)}`);
+    const managerIdentity = (userId) => personIdentity2(userById.get(userId)?.email, `mgr:${normalizeWorkId(userId)}`);
+    const holidayRows = input.holidays.map((holiday) => ({
+      holiday,
+      ...holidayRecordDayKeys(holiday, zone3),
+      status: holiday.status,
+      timeSlot: holiday.timeSlot
+    }));
+    const holidays = dailyOverviewLeaveRows(holidayRows, dayKey, zone3, bankHolidayDayKeys).map((row3) => row3.holiday).filter((h4) => personInScope(h4.userId, h4.operativeId));
+    const bookingsByProject = /* @__PURE__ */ new Map();
+    for (const b of dayBookings) {
+      if (!b.projectId) continue;
+      const key8 = canonicalWorkKey(b.projectId, jobs);
+      if (!key8) continue;
+      const list = bookingsByProject.get(key8) || [];
+      list.push(b);
+      bookingsByProject.set(key8, list);
+    }
+    const projectIds = new Set(bookingsByProject.keys());
+    for (const b of dayManager) {
+      if ((b.locationType === "project" || b.locationType === "small_work") && b.locationId) {
+        const key8 = canonicalWorkKey(b.locationId, jobs);
+        if (key8) projectIds.add(key8);
+      }
+    }
+    for (const b of daySubs) {
+      if (b.projectId) {
+        const key8 = canonicalWorkKey(b.projectId, jobs);
+        if (key8) projectIds.add(key8);
+      }
+    }
+    const priceOf = (b) => bookingPayrollHours({
+      timeSlot: b.timeSlot ?? void 0,
+      workStartTime: b.workStartTime ?? void 0,
+      workEndTime: b.workEndTime ?? void 0,
+      isBreakRemoved: b.isBreakRemoved ?? void 0,
+      otMultiplierOverride: b.otMultiplierOverride,
+      policy: payroll,
+      dayKey,
+      timeZone: zone3
+    });
+    const mergePersonRows = (rows3) => {
+      const byPerson = /* @__PURE__ */ new Map();
+      for (const row3 of rows3) {
+        const existing = byPerson.get(row3.personKey);
+        if (!existing) {
+          byPerson.set(row3.personKey, { ...row3, bookedOperativeNames: [...row3.bookedOperativeNames], bookingParts: [...row3.bookingParts] });
+          continue;
+        }
+        existing.hours += row3.hours;
+        existing.otClockHours = (existing.otClockHours ?? 0) + (row3.otClockHours ?? 0);
+        existing.otMultipliers = [...existing.otMultipliers ?? [], ...row3.otMultipliers ?? []];
+        existing.cellPaidHours += row3.cellPaidHours;
+        existing.cellOvertimeHours += row3.cellOvertimeHours;
+        if (existing.cellSlot !== null && slotKey3(existing.cellSlot) !== slotKey3(row3.cellSlot)) existing.cellSlot = null;
+        existing.cell = scheduleCellKind({
+          paidHours: existing.cellPaidHours,
+          overtimeHours: existing.cellOvertimeHours,
+          timeSlot: existing.cellSlot
+        });
+        if (existing.subtitle !== row3.subtitle) existing.bookingParts = [...existing.bookingParts, ...row3.bookingParts];
+        existing.pillText = `${formatOverviewHours(existing.hours)}h`;
+        if (existing.subtitle !== row3.subtitle) {
+          existing.subtitle = `${existing.subtitle} \xB7 ${row3.subtitle}`;
+        }
+        if (existing.name !== row3.name && row3.bookedOperativeNames.length > existing.bookedOperativeNames.length) {
+          existing.name = row3.name;
+        }
+        for (const name of row3.bookedOperativeNames) {
+          if (!existing.bookedOperativeNames.includes(name)) existing.bookedOperativeNames.push(name);
+        }
+      }
+      return [...byPerson.values()];
+    };
+    const personRowsForProject = (projectKey) => {
+      const rows3 = [];
+      const opBookings = (bookingsByProject.get(projectKey) || []).slice().sort((a, b) => {
+        const slot = slotSortKey(a.timeSlot) - slotSortKey(b.timeSlot);
+        if (slot !== 0) return slot;
+        const nameA = operativeDisplayName(
+          operatives.find((o) => normalizeDocumentId(o.id) === normalizeDocumentId(a.operativeId)),
+          a.operativeId,
+          users,
+          userIdAliases
+        );
+        const nameB = operativeDisplayName(
+          operatives.find((o) => normalizeDocumentId(o.id) === normalizeDocumentId(b.operativeId)),
+          b.operativeId,
+          users,
+          userIdAliases
+        );
+        return nameA.localeCompare(nameB);
+      });
+      for (const b of opBookings) {
+        const op = operativeById.get(b.operativeId);
+        const name = operativeDisplayName(op, b.operativeId, users, userIdAliases) || UNKNOWN_BOOKED_PERSON;
+        const priced = priceOf(b);
+        const shown = bookingHoursLabel(priced);
+        const ot = payrollMultipliedHours(priced);
+        const hours2 = shown.hours;
+        const linkedUserId = bookingRowUser(b.operativeId);
+        rows3.push({
+          id: `op-${b.id}`,
+          personKey: operativeIdentity(b.operativeId),
+          name,
+          initials: initialsFrom(name),
+          subtitle: bookingTimesText(b, zone3),
+          pillText: `${shown.hours}h`,
+          // 1.39.0 (owner answer 11 Nov): the hours pill only; the sum is in Edit booking.
+          hours: hours2,
+          otClockHours: ot?.clockHours ?? 0,
+          otMultipliers: ot ? [ot.multiplier] : [],
+          ...cellFields(priced, b, zone3),
+          bookedOperativeNames: [],
+          kind: "operative",
+          bookingId: b.id,
+          operativeId: b.operativeId,
+          userId: linkedUserId,
+          projectId: b.projectId,
+          // As stored (no Full day default): the booking sheet reads a missing slot word with times as Custom.
+          timeSlotRaw: b.timeSlot ? String(b.timeSlot) : void 0,
+          workStartTime: b.workStartTime,
+          workEndTime: b.workEndTime
+        });
+      }
+      const mgrs = dayManager.filter(
+        (b) => canonicalWorkKey(b.locationId, jobs) === projectKey && (b.locationType === "project" || b.locationType === "small_work")
+      ).sort((a, b) => slotSortKey(a.timeSlot) - slotSortKey(b.timeSlot));
+      for (const b of mgrs) {
+        const user = userById.get(b.userId) || findUserByAnyId(users, b.userId, userIdAliases);
+        const name = rosterDisplayName(user) || UNKNOWN_BOOKED_PERSON;
+        const priced = priceOf(b);
+        const shown = bookingHoursLabel(priced);
+        const ot = payrollMultipliedHours(priced);
+        const hours2 = shown.hours;
+        rows3.push({
+          id: `mgr-${b.id}`,
+          personKey: managerIdentity(b.userId),
+          name,
+          initials: initialsFrom(name),
+          subtitle: bookingTimesText(b, zone3),
+          pillText: `${shown.hours}h`,
+          hours: hours2,
+          otClockHours: ot?.clockHours ?? 0,
+          otMultipliers: ot ? [ot.multiplier] : [],
+          ...cellFields(priced, b, zone3),
+          bookedOperativeNames: [],
+          kind: "manager",
+          bookingId: b.id,
+          userId: b.userId,
+          projectId: b.locationId,
+          locationType: b.locationType,
+          customLocationName: b.customLocationName,
+          timeSlotRaw: b.timeSlot,
+          workStartTime: b.workStartTime,
+          workEndTime: b.workEndTime
+        });
+      }
+      const subs = daySubs.filter((b) => canonicalWorkKey(b.projectId, jobs) === projectKey);
+      for (const b of subs) {
+        const firm = findSubcontractorFirm(input.subcontractors, b.subcontractorId);
+        const people = resolveSubcontractorBookingPeople(b, firm);
+        const name = formatSubcontractorBookingLabel(firm?.name || "Subcontractor", people);
+        const priced = priceOf(b);
+        const shown = bookingHoursLabel(priced);
+        const ot = payrollMultipliedHours(priced);
+        const hours2 = shown.hours;
+        rows3.push({
+          id: `sub-${b.id}`,
+          personKey: `sub:${normalizeWorkId(b.subcontractorId)}`,
+          name,
+          initials: initialsFrom(firm?.name || name),
+          subtitle: bookingTimesText(b, zone3),
+          pillText: `${shown.hours}h`,
+          hours: hours2,
+          otClockHours: ot?.clockHours ?? 0,
+          otMultipliers: ot ? [ot.multiplier] : [],
+          ...cellFields(priced, b, zone3),
+          bookedOperativeNames: people,
+          kind: "subcontractor"
+        });
+      }
+      return mergePersonRows(rows3);
+    };
+    const jobCards = [...projectIds].map((id2) => {
+      const found = findWorkById(jobs, id2);
+      const bookings = bookingsByProject.get(id2) || [];
+      const people = personRowsForProject(id2);
+      const bookedHours = people.reduce((sum, row3) => sum + row3.hours, 0);
+      const otClock = people.reduce((sum, row3) => sum + (row3.otClockHours ?? 0), 0);
+      const otRates = new Set(people.flatMap((row3) => row3.otMultipliers ?? []));
+      const overtimeMultiplier2 = otRates.size === 1 ? [...otRates][0] : null;
+      const bookedText = bookedWithOvertimeText({ bookedHours, clockHours: otClock, multiplier: overtimeMultiplier2 });
+      const jobNumber = found ? found.jobNumber : id2.slice(0, 8) || "Job";
+      const siteName = found ? found.siteName : "Unknown job";
+      const jobType = found ? found.jobType : "CAT A";
+      const collection = found ? found.collection : void 0;
+      return {
+        key: id2,
+        jobId: found ? found.id : null,
+        jobNumber,
+        siteName,
+        // Rulebook 1.11.0 / 1.21.0 (`jobKind`): the collection decides small works, never the `jobType` text.
+        isSmallWorks: jobKind({ jobType }, collection ?? null) === "smallWorks",
+        bookingIds: bookings.map((b) => b.id),
+        people,
+        peopleCount: people.length,
+        bookedHours,
+        bookedText,
+        overtimeClockHours: otClock,
+        overtimeMultiplier: otClock > 0 ? overtimeMultiplier2 : null
+      };
+    }).sort((a, b) => a.siteName.localeCompare(b.siteName) || a.jobNumber.localeCompare(b.jobNumber));
+    const onSiteKeys = /* @__PURE__ */ new Set();
+    for (const b of dayBookings) onSiteKeys.add(operativeIdentity(b.operativeId));
+    for (const b of dayManager) {
+      if (b.locationType === "project" || b.locationType === "small_work") onSiteKeys.add(managerIdentity(b.userId));
+    }
+    for (const b of daySubs) onSiteKeys.add(`sub:${b.subcontractorId || b.id}`);
+    const bookedKeys = new Set(onSiteKeys);
+    for (const b of dayManager) bookedKeys.add(managerIdentity(b.userId));
+    const unbookedRows = unbookedLabourRowsOnDayFor({
+      scope,
+      zone: zone3,
+      dayKey,
+      includeWeekends,
+      excludedUserIds: settings.excludedUserIdsFromUnbookedWarnings,
+      weekendCoverage: settings.weekendCoverage ?? null,
+      payroll,
+      labourPeople,
+      operatives,
+      dayBookings,
+      dayManager,
+      holidays
+    });
+    const unbookedNames = unbookedRows.map((row3) => `${row3.operativeName} (missing ${formatOverviewHours(row3.missingHours)}h)`);
+    const leaveCoverRows = leaveCoverageRowsForDays({
+      bookings: uniqueById(input.bookings).map((b) => ({ ...b, dayKey: dayOf2(b.date) })),
+      managerSiteBookings: uniqueById(input.managerSiteBookings).map((b) => ({ ...b, dayKey: dayOf2(b.date) })),
+      operatives,
+      users,
+      projects: jobs,
+      leave: input.holidays.map((holiday) => holidayRecordLabourInput(holiday, zone3)),
+      includeWeekends,
+      excludedUserIds: settings.excludedUserIdsFromUnbookedWarnings,
+      payrollPolicy: payroll,
+      payrollPolicyState: settings.payrollPolicyState ?? null,
+      startDayKey: dayKey,
+      endDayKey: dayKey,
+      timeZone: zone3,
+      userIdAliases: input.userIdAliases ?? null
+    }).filter(
+      (row3) => row3.kind === "leave_cover" && // Never a current row for an anonymised deleted profile (`isAnonymisedDeletedProfile`, as Warnings).
+      !isAnonymisedDeletedProfile({ name: row3.personName }) && personInScope(row3.userId, row3.operativeId, row3.personKey)
+    );
+    const labourResults = [
+      ...dayBookings,
+      ...dayManager.filter((b) => b.locationType === "project" || b.locationType === "small_work"),
+      ...daySubs
+    ].map((b) => priceOf(b));
+    const labourHours = labourResults.reduce((sum, r) => sum + r.totalPaidHours, 0);
+    let standardWorkedHours = 0;
+    let overtimeWorkedHours = 0;
+    let overtimeBreakHours = 0;
+    for (const r of labourResults) {
+      standardWorkedHours += r.standardHours;
+      const multiplied = payrollMultipliedHours(r);
+      overtimeWorkedHours += multiplied ? multiplied.clockHours : r.outsideHours;
+      overtimeBreakHours += multiplied ? multiplied.breakHours : 0;
+    }
+    const overtimeMultiplier = labourResults.filter((r) => r.outsideHours > 0).reduce((max, r) => Math.max(max, r.outsideMultiplier), 0) || payrollOutsideMultiplier({}, iso, payroll);
+    const multipliers = new Set(labourResults.filter((r) => r.outsideHours > 0).map((r) => r.outsideMultiplier));
+    const overtimeText = overtimeWorkedHours > 0 && multipliers.size <= 1 ? multipliedHoursText({ clockHours: overtimeWorkedHours, multiplier: overtimeMultiplier, breakHours: overtimeBreakHours }) : null;
+    const placeRows = (list) => list.map((b) => {
+      const user = userById.get(b.userId) || findUserByAnyId(users, b.userId, userIdAliases);
+      const name = rosterDisplayName(user) || UNKNOWN_BOOKED_PERSON;
+      const priced = priceOf(b);
+      const shown = bookingHoursLabel(priced);
+      const ot = payrollMultipliedHours(priced);
+      return {
+        id: `mgr-${b.id}`,
+        personKey: managerIdentity(b.userId),
+        name,
+        initials: initialsFrom(name),
+        subtitle: bookingTimesText(b, zone3),
+        pillText: `${shown.hours}h`,
+        hours: shown.hours,
+        otClockHours: ot?.clockHours ?? 0,
+        otMultipliers: ot ? [ot.multiplier] : [],
+        ...cellFields(priced, b, zone3),
+        bookedOperativeNames: [],
+        kind: "manager",
+        bookingId: b.id,
+        userId: b.userId,
+        locationType: b.locationType,
+        customLocationName: b.customLocationName,
+        timeSlotRaw: b.timeSlot,
+        workStartTime: b.workStartTime,
+        workEndTime: b.workEndTime
+      };
+    });
+    const otherGroups = [
+      { kind: "office", name: "Office", rows: placeRows(officeBookings) },
+      { kind: "working_from_home", name: "Working from home", rows: placeRows(wfhBookings) },
+      ...customGroups.map((group) => ({ kind: "custom", name: group.name, rows: placeRows(group.bookings) }))
+    ].filter((group) => group.rows.length > 0);
+    const siteSurveyRows = placeRows(siteSurveyBookings);
+    const hasOther = officeBookings.length > 0 || wfhBookings.length > 0 || customGroups.length > 0;
+    const empty = jobCards.length === 0 && holidays.length === 0 && !hasOther && siteSurveyBookings.length === 0;
+    const dayLabel = new Intl.DateTimeFormat("en-GB", {
+      timeZone: zone3,
+      weekday: "long",
+      day: "numeric",
+      month: "long",
+      year: "numeric"
+    }).format(dateFromDayKeyInZone(dayKey, zone3));
+    return {
+      dayKey,
+      dayLabel,
+      isToday: instantDayKey2(input.now, zone3) === dayKey,
+      // Rulebook §1 `WORKING_WEEK`: Monday–Friday in the organisation zone.
+      isWeekday: isStandardWorkingWeekday(iso),
+      labourHours,
+      standardWorkedHours,
+      overtimeWorkedHours,
+      overtimeBreakHours,
+      overtimeText,
+      overtimeMultiplier,
+      peopleCount: Math.max(onSiteKeys.size, bookedKeys.size),
+      jobsCount: jobCards.length,
+      bookedPeopleCount: bookedKeys.size,
+      unbookedCount: unbookedNames.length,
+      unbookedNames,
+      leaveCoverRows,
+      officeCount: new Set(officeBookings.map((b) => managerIdentity(b.userId))).size,
+      wfhCount: new Set(wfhBookings.map((b) => managerIdentity(b.userId))).size,
+      onSiteCount: onSiteKeys.size,
+      officeBookingIds: officeBookings.map((b) => b.id),
+      wfhBookingIds: wfhBookings.map((b) => b.id),
+      siteSurveyBookingIds: siteSurveyBookings.map((b) => b.id),
+      customGroups: customGroups.map((group) => ({ name: group.name, bookingIds: group.bookings.map((b) => b.id) })),
+      otherGroups,
+      siteSurveyRows,
+      holidayIds: holidays.map((holiday) => holiday.id),
+      jobCards,
+      empty
+    };
+  }
+  function unbookedLabourRowsOnDayFor(input) {
+    const { payroll, dayKey, zone: zone3 } = input;
+    return unbookedLabourRowsOnDay({
+      scope: input.scope,
+      timeZone: zone3,
+      dayKey,
+      includeWeekends: input.includeWeekends,
+      excludedUserIds: input.excludedUserIds,
+      // 1.19.0: the weekend requirement is that day's "Hours to cover" window, read under the day's policy.
+      weekendCoverage: input.weekendCoverage,
+      payrollPolicy: payroll,
+      standardPaidHours: weekdayPaidHours(payroll),
+      standardDayStart: payroll.standardDayStart,
+      standardDayEnd: payroll.standardDayEnd,
+      breakWindowStart: payroll.breakWindowStart,
+      breakWindowEnd: payroll.breakWindowEnd,
+      people: input.labourPeople,
+      operatives: input.operatives.map(labourRosterOperative),
+      bookings: [
+        ...input.dayBookings.map((booking) => ({
+          personId: booking.operativeId,
+          dayKey,
+          kind: "operative",
+          timeSlot: booking.timeSlot,
+          workStart: booking.workStartTime,
+          workEnd: booking.workEndTime
+        })),
+        ...input.dayManager.map((booking) => ({
+          personId: booking.userId,
+          dayKey,
+          kind: "manager",
+          timeSlot: booking.timeSlot,
+          workStart: booking.workStartTime,
+          workEnd: booking.workEndTime
+        }))
+      ],
+      // Parsed day keys (rulebook §9); `holidays` is already the approved leave of the day.
+      holidays: input.holidays.map((holiday) => ({ ...holidayRecordLabourInput(holiday, zone3), approved: true }))
+    });
   }
   return __toCommonJS(bundleEntry_exports);
 })();
