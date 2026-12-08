@@ -122,6 +122,10 @@ class UserStore: ObservableObject {
     @Published var errorMessage: String?
     /// RULEBOOK 1.13.0 §14 `selfEmailChangeSentMessage`: shown after a person asked to change their own sign-in email.
     @Published var selfEmailChangeNotice: String?
+    /// RULEBOOK 1.113 §11: the last profile save was kept, but copying it onto the person's own Operatives row failed
+    /// (web My Profile: "Saved. Updating your Operatives record failed: …"). Nil when the copy succeeded or had nothing
+    /// to write.
+    var lastLinkedRowCopyError: String?
     /// RULEBOOK 1.59.0 §11 `FORMER_PERSON_RECORD_SKIPPED_MESSAGE`: the person was deleted but their past bookings could
     /// not keep their name (the former-person record was refused, or an Operatives manager deleted an invite
     /// placeholder or a list row — only admins write those records). Shown to the deleter once.
@@ -3108,7 +3112,10 @@ class UserStore: ObservableObject {
         idsToPatch.insert(userId)
 
         do {
-            for id in idsToPatch {
+            // The person's own users document first: if it is refused the save failed, and nothing else is written
+            // (no other same-email document, no email claim, no Operatives row — web copies the row only after the
+            // profile write succeeded; review of #349).
+            for id in [userId] + idsToPatch.filter({ $0 != userId }).sorted() {
                 do {
                     // Only the changed identity fields of each document (`userProfileWriteFields` against the row
                     // this device loaded for that id).
@@ -3121,6 +3128,11 @@ class UserStore: ObservableObject {
                         previous: organizationUsers.first(where: { $0.id == id })
                     )
                 } catch {
+                    if id == userId {
+                        errorMessage = "Could not save profile: \(error.localizedDescription)"
+                        print("🔥🔥🔥 DEBUG: identity patch refused for \(id): \(error)")
+                        return false
+                    }
                     print("🔥🔥🔥 DEBUG: identity patch skipped for \(id): \(error.localizedDescription)")
                 }
             }
@@ -3133,18 +3145,18 @@ class UserStore: ObservableObject {
                 )
             }
 
+            lastLinkedRowCopyError = nil
             if let opStore = operativeStore {
-                if !oldEmailNorm.isEmpty, let oi = opStore.operatives.firstIndex(where: {
-                    $0.email.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) == oldEmailNorm
-                }) {
-                    var op = opStore.operatives[oi]
-                    op.firstName = trimmedFirst
-                    op.lastName = trimmedSurname
-                    op.email = savedEmail
-                    op.phone = mobileOut
-                    op.updatedAt = Date()
-                    await opStore.updateOperative(op, checkDuplicate: false)
-                }
+                // RULEBOOK 1.113 §11, §16: the saved profile (after the email decision, so a pending self email change
+                // never moves the row's email) goes onto the person's own Operatives row only — `linkedRosterRowFor`
+                // finds it, `linkedRosterRowProfileFields` says what to write. Never a row matched on the email alone.
+                await copyProfileToLinkedOperativeRow(
+                    organizationId: firebaseBackend.currentOrganization?.firestoreDocumentId ?? orgId,
+                    saved: updated,
+                    previousEmail: oldEmailNorm,
+                    actor: Self.linkedRowActor(subjectUserId: userId, signedInUserId: Auth.auth().currentUser?.uid),
+                    operativeStore: opStore
+                )
                 let managerIndexes: [Int] = oldEmailNorm.isEmpty ? [] : opStore.managers.indices.filter {
                     opStore.managers[$0].email.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) == oldEmailNorm
                 }
@@ -3210,6 +3222,228 @@ class UserStore: ObservableObject {
             print("🔥🔥🔥 DEBUG: updateUserIdentityProfile error: \(error)")
             return false
         }
+    }
+
+    /// RULEBOOK 1.113 §11, §16 (web `userStore.syncLinkedOperative`): copies the saved profile onto the person's own
+    /// `operatives` row through `UserStore.linkedRowCopy` with this phone's Firestore reads and write. The result's
+    /// message (a failed or unanswered copy) is left in `lastLinkedRowCopyError`; it never undoes the profile save.
+    func copyProfileToLinkedOperativeRow(
+        organizationId: String,
+        saved: AppUser,
+        previousEmail: String?,
+        actor: RulebookLinkedRosterRowActor,
+        operativeStore: OperativeStore
+    ) async {
+        guard let firebaseBackend else { return }
+        let result = await Self.linkedRowCopy(
+            organizationId: organizationId,
+            saved: saved,
+            // Every users document of the organisation (not the one-per-email fold): a second live account on the
+            // same email is what makes the staff fallback refuse a shared-email row (review of #349).
+            roster: unfoldedOrganizationUsers,
+            rows: LinkedRosterRowContext.rowDocuments(operativeStore.operatives),
+            previousEmail: previousEmail,
+            actor: actor,
+            signedInEmail: Auth.auth().currentUser?.email,
+            // Before `platformConfig/app` has answered, as if `privatePay` were on: no pay key is written.
+            privatePay: SecuritySwitchContext.privatePay || !SecuritySwitchContext.hasRead,
+            io: LinkedRowCopyIO(
+                emailClaims: { org, emails in await firebaseBackend.linkedRowEmailClaims(organizationId: org, emails: emails) },
+                storedRow: { org, rowId in try await firebaseBackend.storedOperativeRow(organizationId: org, rowId: rowId) },
+                write: { org, rowId, write in
+                    try await firebaseBackend.applyLinkedOperativeRowWrite(organizationId: org, rowId: rowId, write: write)
+                }
+            )
+        )
+        if let message = result.errorMessage {
+            lastLinkedRowCopyError = message
+            print("🔥🔥🔥 DEBUG: linked operatives row copy for \(saved.id): \(result)")
+        }
+    }
+
+    /// Who saved a profile: the person (My Profile, or their own Edit User) or staff.
+    nonisolated static func linkedRowActor(subjectUserId: String, signedInUserId: String?) -> RulebookLinkedRosterRowActor {
+        guard let signedInUserId, !signedInUserId.isEmpty else { return .staff }
+        return signedInUserId.caseInsensitiveCompare(subjectUserId) == .orderedSame ? .selfSave : .staff
+    }
+
+    /// The profile → own Operatives row copy (web `syncLinkedOperative`), with its reads and write passed in. Order:
+    /// operative mode only (web guard) → `userEmails` claims for the signed-in email (self), the person's email and
+    /// the previous email (staff only) → `linkedRosterRowFor` → the stored row (gone → nothing) →
+    /// `linkedRosterRowProfileFields` → one write. Nothing here decides which row or which fields.
+    static func linkedRowCopy(
+        organizationId: String,
+        saved: AppUser,
+        roster: [AppUser],
+        rows: [[String: Any]],
+        previousEmail: String?,
+        actor: RulebookLinkedRosterRowActor,
+        signedInEmail: String?,
+        privatePay: Bool,
+        io: LinkedRowCopyIO
+    ) async -> LinkedRowCopyResult {
+        guard saved.permissions.operativeMode else { return .notOperative }
+        let signedIn: String? = actor == .selfSave
+            ? (signedInEmail ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            : nil
+        // Web passes the previous email on a staff save only (Edit User); My Profile passes none.
+        let previous: String? = actor == .staff ? previousEmail : nil
+        let claims = await io.emailClaims(
+            organizationId,
+            LinkedRosterRowContext.claimEmails([signedIn, saved.email, previous])
+        )
+        let profile = LinkedRosterRowContext.profileDocument(saved)
+        var users = roster
+            .filter { $0.id.caseInsensitiveCompare(saved.id) != .orderedSame }
+            .map(LinkedRosterRowContext.profileDocument)
+        users.append(profile)
+        let answer = CanonicalBusinessEngine.linkedRosterRowFor(
+            organizationId: organizationId,
+            user: profile,
+            rows: rows,
+            users: users,
+            emailClaims: claims,
+            actor: actor,
+            signedInEmail: signedIn,
+            previousEmail: previous
+        )
+        let rowId: String
+        switch answer {
+        case .none: return .noRow
+        case .unavailable: return .rulebookUnavailable
+        case .row(let id): rowId = id
+        }
+        do {
+            guard let stored = try await io.storedRow(organizationId, rowId) else { return .rowGone(rowId) }
+            guard let write = CanonicalBusinessEngine.linkedRosterRowProfileFields(
+                user: profile["data"] as? [String: Any] ?? [:],
+                row: stored,
+                actor: actor,
+                privatePay: privatePay
+            ) else { return .rulebookUnavailable }
+            guard !write.isEmpty else { return .nothingToWrite(rowId) }
+            try await io.write(organizationId, rowId, write)
+            return .written(rowId)
+        } catch {
+            return .failed(error.localizedDescription)
+        }
+    }
+
+    /// My Profile's phone save, as web My Profile: one update of the person's own users document, then — only when it
+    /// succeeded — the copy onto their own Operatives row as the person (actor `self`). No other users document and
+    /// no managers row is touched. Returns false with `errorMessage` set when the profile was not saved.
+    func updateOwnMobileNumber(_ mobileNumber: String, operativeStore: OperativeStore) async -> Bool {
+        guard let firebaseBackend, let me = currentUser, !me.id.isEmpty else {
+            errorMessage = "Could not save your mobile number. Open the company first, then try again."
+            return false
+        }
+        // The signed-in person's own users document only (`me.id`), never a roster row found by an email fallback.
+        let exactRow = organizationUsers.first { $0.id.caseInsensitiveCompare(me.id) == .orderedSame }
+        let plan = Self.ownMobilePatch(me: me, exactRosterRow: exactRow, mobileNumber: mobileNumber)
+        let orgId = firebaseBackend.currentOrganization?.firestoreDocumentId ?? me.organizationId
+        lastLinkedRowCopyError = nil
+        let outcome = await Self.saveOwnProfileThenCopy(
+            patchProfile: {
+                // The account's own stored names and email (`userProfileWriteFields` against the same): only
+                // `mobileNumber` changes.
+                try await firebaseBackend.patchUserIdentity(
+                    userId: plan.userId,
+                    firstName: plan.firstName,
+                    surname: plan.surname,
+                    email: plan.email,
+                    mobileNumber: plan.mobileNumber,
+                    previous: plan.previous
+                )
+            },
+            copyRow: {
+                await self.copyProfileToLinkedOperativeRow(
+                    organizationId: orgId,
+                    saved: plan.saved,
+                    previousEmail: nil,
+                    actor: .selfSave,
+                    operativeStore: operativeStore
+                )
+            }
+        )
+        if let failure = outcome {
+            errorMessage = "Could not save your mobile number: \(failure)"
+            return false
+        }
+        for offset in organizationUsers.indices where organizationUsers[offset].id.caseInsensitiveCompare(me.id) == .orderedSame {
+            organizationUsers[offset].mobileNumber = plan.mobileNumber
+        }
+        if var cu = currentUser, cu.id == me.id {
+            cu.mobileNumber = plan.mobileNumber
+            currentUser = cu
+        }
+        identityRevision = IdentityRevision(
+            userIds: [me.id],
+            previousFirst: me.firstName,
+            previousSurname: me.surname,
+            firstName: me.firstName,
+            surname: me.surname,
+            email: me.email,
+            mobile: plan.mobileNumber,
+            savedAt: Date()
+        )
+        RosterRetention.save(organizationUsers, organizationId: orgId)
+        return true
+    }
+
+    /// What My Profile's phone save writes (review of #349). The patch is the signed-in person's own users document
+    /// (`me.id`), with the account's own stored names (`MemberNameOverlay.accountName`, never this company's name for
+    /// them) and email, so only `mobileNumber` changes. `saved` (the row copy's profile) is `me` with the new phone;
+    /// it takes this organisation's level only from the roster row with exactly `me.id`.
+    struct OwnMobilePatch {
+        var userId: String
+        var firstName: String
+        var surname: String
+        var email: String
+        var mobileNumber: String?
+        /// `me` with its account name, for `patchUserIdentity`'s field diff.
+        var previous: AppUser
+        var saved: AppUser
+    }
+
+    static func ownMobilePatch(me: AppUser, exactRosterRow: AppUser?, mobileNumber: String) -> OwnMobilePatch {
+        let trimmed = mobileNumber.trimmingCharacters(in: .whitespacesAndNewlines)
+        let mobileOut: String? = trimmed.isEmpty ? nil : trimmed
+        let account = MemberNameOverlay.accountName(me)
+        var previous = me
+        previous.firstName = account.firstName
+        previous.surname = account.surname
+        previous.orgNameOverlay = nil
+        var saved = me
+        saved.mobileNumber = mobileOut
+        if let row = exactRosterRow, row.id.caseInsensitiveCompare(me.id) == .orderedSame {
+            saved.permissions = row.permissions
+            saved.role = row.role
+            if saved.storedOrganizationId == nil { saved.storedOrganizationId = row.storedOrganizationId }
+        }
+        return OwnMobilePatch(
+            userId: me.id,
+            firstName: account.firstName,
+            surname: account.surname,
+            email: me.email,
+            mobileNumber: mobileOut,
+            previous: previous,
+            saved: saved
+        )
+    }
+
+    /// The profile write first; the row copy runs only after it succeeded (web awaits the users update first).
+    /// Returns the profile write's error text, or nil when it was saved.
+    static func saveOwnProfileThenCopy(
+        patchProfile: () async throws -> Void,
+        copyRow: () async -> Void
+    ) async -> String? {
+        do {
+            try await patchProfile()
+        } catch {
+            return error.localizedDescription
+        }
+        await copyRow()
+        return nil
     }
 
     /// The ghost branch of `updateUserIdentityProfile`: a partial update (`userProfileWriteFields` via
