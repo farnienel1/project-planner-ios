@@ -1153,8 +1153,8 @@ struct WeeklyReportView: View {
 
     /// RULEBOOK 1.51.0 §7 (Q1–Q3): the Pay Summary as `weeklyReportPayRows` returns it — Person | Role | Dates | Line |
     /// Hours | Days | Rate | Pay (`WEEKLY_REPORT_PAY_COLUMNS`); then "<name> total" and the person's invoice check line
-    /// (amber when it does not match); then the Grand Total and `PAY_HIDDEN_NOTE` when someone's pay is hidden. Pay is
-    /// already shown per `reportPayForViewer` (inside the rule); nothing is priced or hidden here.
+    /// (amber when it does not match) and a blank row; then the Grand Total and `PAY_HIDDEN_NOTE` when someone's pay is
+    /// hidden. Pay is already shown per `reportPayForViewer` (inside the rule); nothing is priced or hidden here.
     static func paySummarySection(_ pay: RulebookWeeklyReportPay) -> WeeklyReportExportBuilder.Section {
         var rows: [[String]] = []
         var warnRows = Set<Int>()
@@ -1179,6 +1179,9 @@ struct WeeklyReportView: View {
                 spanRows.insert(rows.count)
                 rows.append(["", "", "", check.label, "", "", "", ""])
             }
+            // Owner request (test week, 7 Dec; web `weeklyReportSections`): one blank row after each person's total and
+            // check line, so the total stands out before the next person and before the Grand Total. Layout only.
+            rows.append(["", "", "", "", "", "", "", ""])
         }
         var section = WeeklyReportExportBuilder.Section(
             title: "💷  Pay Summary",

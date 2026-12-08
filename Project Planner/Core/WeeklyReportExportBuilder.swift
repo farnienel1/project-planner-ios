@@ -320,6 +320,12 @@ enum WeeklyReportExportBuilder {
         let dataRows = section.rows.isEmpty ? [Array(repeating: "—", count: section.headers.count)] : section.rows
         let amber = UIColor(red: 0.71, green: 0.42, blue: 0.0, alpha: 1)
         for (rowIndex, row) in dataRows.enumerated() {
+            // An all-blank row (the Pay Summary gap between people, web `weeklyReportPdf`): a 10pt space with no
+            // separator, and never the first thing on a new page (dropped when the page is full).
+            if row.allSatisfy(\.isEmpty) {
+                if y <= pageRect.height - 60 { y += 10 }
+                continue
+            }
             if y > pageRect.height - 60 {
                 pdf.beginPage()
                 y = margin
