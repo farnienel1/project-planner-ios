@@ -23,10 +23,28 @@ enum DailyOverviewEditTarget: Identifiable {
     }
 }
 
+/// RULEBOOK 1.118.0 §6: the last `dailyOverviewDay` answer and the input it was for, so the script runs once per change
+/// of what the screen sends (stores, day, viewer, settings), not once per render or per row.
+final class DailyOverviewDayMemo {
+    private var input: CanonicalDailyOverviewDayInput?
+    private var answer: CanonicalDailyOverviewDay?
+
+    func day(for input: CanonicalDailyOverviewDayInput) -> CanonicalDailyOverviewDay? {
+        if let cached = self.input, cached == input { return answer }
+        let day = CanonicalBusinessEngine.dailyOverviewDay(input)
+        self.input = input
+        answer = day
+        return day
+    }
+}
+
+/// Daily Overview (RULEBOOK 1.118.0–1.121.3 §6, P16 / P18). Every row, count, hour, text and order on this screen is
+/// the rulebook's `dailyOverviewDay` answer for the day; the screen only builds its input (`DailyOverviewInput`, the open
+/// organisation's stores), lays it out and opens the edit sheets. Web shows the same day from the same function.
 struct DailyOverviewView: View {
     /// When nil, shows today. When set, shows that day (for historic overview).
     var displayDate: Date? = nil
-    
+
     @EnvironmentObject var bookingStore: BookingStore
     @EnvironmentObject var projectStore: ProjectStore
     @EnvironmentObject var operativeStore: OperativeStore
@@ -50,9 +68,10 @@ struct DailyOverviewView: View {
     /// RULEBOOK 1.16.0 `bookingLeaveConflicts`: leave on a changed booking's day is ticked or dropped first.
     @StateObject private var leaveGate = BookingConflictGate()
     @State private var scheduleRefreshTask: Task<Void, Never>?
+    @State private var dayMemo = DailyOverviewDayMemo()
     /// When `displayDate` is nil, the user can change the day from the strip (today’s overview sheet).
     @State private var selectedCalendarDay: Date = OrganizationRulebookContext.calendar.startOfDay(for: Date())
-    
+
     /// Organisation-zone midnight of the day shown. Bookings are stored at that instant, so a phone in
     /// another zone lists the same day's bookings as the web app. Callers pass organisation-zone days
     /// (`date(fromDayKey:)`, warning days, the org-zone pickers below).
@@ -63,6 +82,10 @@ struct DailyOverviewView: View {
             ?? CanonicalBusinessEngine.businessCalendar.startOfDay(for: picked)
     }
 
+    private var overviewDayKey: String {
+        OrganizationRulebookContext.dayKey(overviewDate)
+    }
+
     /// A day before the launch query window (the warning window / current week) is loaded on demand,
     /// so a historic date does not show everyone as not booked.
     private func coverOverviewDay() {
@@ -70,330 +93,100 @@ struct DailyOverviewView: View {
         bookingStore.loadData()
         managerScheduleStore.loadData(force: true)
     }
-    
-    private var scheduleOptions: MyScheduleOptions {
-        appSettings.settings.myScheduleOptions
-    }
-
-    private var payrollTimePolicy: OrgPayrollTimePolicy {
-        firebaseBackend.payrollPolicy(for: overviewDate)
-    }
 
     /// The standard-hours figure's label for the day shown (`dailyOverviewStandardHoursLabel`, the policy state with
     /// its history; `loaded: false` until the organisation's settings have loaded).
     private var standardHoursLabel: RulebookStandardHoursLabel? {
         CanonicalBusinessEngine.dailyOverviewStandardHoursLabel(
             policyState: firebaseBackend.currentOrganization == nil ? nil : CanonicalBusinessEngine.openOrganizationPayrollPolicyState,
-            dayKey: OrganizationRulebookContext.dayKey(overviewDate)
+            dayKey: overviewDayKey
         )
     }
-    
+
     /// Staff open Book Labour; which jobs they may book onto is `canWriteBooking` per job (RULEBOOK 1.10.0 §16).
     /// RULEBOOK §2 `canScheduleOperatives` (`UserStore.canOpenJobScheduling`): Book labour and editing bookings here
     /// are for admins and managers, never operatives; which bookings stays `canWriteBooking`. Worked out once per
     /// render (`onChange` below), not once per row.
     @State private var canBookLabour = false
-    
+
     private var isHistoric: Bool {
         displayDate != nil
     }
-    
-    /// Bookings that fill this day. `bookingOccupiesDay` decides the status (Completed counts; Cancelled does not),
-    /// so the project cards and every row below use the same list as web.
-    private var dayBookings: [Booking] {
-        let scope = overviewScope
-        return bookingStore.bookings.filter { booking in
-            CanonicalBusinessEngine.businessCalendar.isDate(booking.date, inSameDayAs: overviewDate)
-                && CanonicalBusinessEngine.bookingOccupiesDay(booking.status.rawValue) == true
-                && labourBookingInScope(booking, scope: scope)
-        }
-    }
-    
-    private var dayHolidays: [HolidayBooking] { dayLeave ?? [] }
 
-    /// Review of #235: nil when `dailyOverviewLeaveRows` did not answer — the leave section says so.
-    private var dayLeave: [HolidayBooking]? {
-        let scope = overviewScope
-        // RULEBOOK 1.53.0 (A7) `dailyOverviewLeaveRows`: approved records whose leave days include this day (a weekend
-        // or bank holiday inside a multi-day record is not a leave day).
-        let dayKey = OrganizationRulebookContext.dayKey(overviewDate)
-        let candidates = holidayStore.bookings.filter { $0.startDayKey <= dayKey && $0.endDayKey >= dayKey }
-        guard let ids = CanonicalBusinessEngine.dailyOverviewLeaveRecordIds(
-            records: candidates.map {
-                (id: $0.documentId, startDayKey: $0.startDayKey, endDayKey: $0.endDayKey, timeSlot: $0.timeSlot.rawValue, status: $0.status.rawValue)
-            },
+    // MARK: The day (RULEBOOK 1.118.0 §6 `dailyOverviewDay`)
+
+    /// What the screen sends to `dailyOverviewDay`: the open organisation's documents, the day in its zone, the
+    /// signed-in viewer (`dailyOverviewScopeFor` inside the rule: admins see everyone, a manager their team) and the
+    /// day's settings (`dailyOverviewSettings`, plus the region's bank holidays). Nil while the viewer's profile has not
+    /// loaded: the team is not known yet, so nobody is shown rather than everyone.
+    private var overviewInput: CanonicalDailyOverviewDayInput? {
+        guard !JobAccessContext.viewerPending else { return nil }
+        let dayKey = overviewDayKey
+        let zone = OrganizationRulebookContext.timeZoneIdentifier
+        // To the minute: `now` only decides "today" and the working hours promoted to today.
+        let now = Date(timeIntervalSince1970: (Date().timeIntervalSince1970 / 60).rounded(.down) * 60)
+        return DailyOverviewInput.make(
             dayKey: dayKey,
-            timeZone: OrganizationRulebookContext.timeZoneIdentifier,
-            bankHolidayDayKeys: OrganizationBankHolidays.dayKeys
-        ) else {
-            // Review of #235: no Swift leave filter — the section says the leave could not be worked out.
-            return nil
-        }
-        return candidates.filter { ids.contains($0.documentId) && holidayInScope($0, scope: scope) }
-    }
-
-    // MARK: Team scope (RULEBOOK 1.33.0 §6)
-
-    /// The viewer's Daily Overview scope (`dailyOverviewScopeFor`, owner decision 5 Nov / Q-D1 6 Nov): admins see
-    /// everyone and every subcontractor booking; a manager only themselves and their reports. Booked people, leave,
-    /// unbooked people and the day's hours all follow it (`isDailyOverviewRowInScope`). Nil is everything.
-    private var overviewScope: [String: Any]? {
-        DailyOverviewScopeSupport.scope(users: userStore.organizationUsers, operatives: operativeStore.allOperatives)
-    }
-
-    private func labourBookingInScope(_ booking: Booking, scope: [String: Any]?) -> Bool {
-        guard scope != nil else { return true }
-        let email = emailForLabourBooking(
-            operativeId: booking.operativeId,
-            operatives: operativeStore.allOperatives,
-            users: userStore.organizationUsers
-        )
-        return DailyOverviewScopeSupport.isRowInScope(scope, personIds: [booking.storedOperativeId], email: email)
-    }
-
-    private func managerBookingInScope(_ booking: ManagerSiteBooking, scope: [String: Any]?) -> Bool {
-        guard scope != nil else { return true }
-        let email = StaffEmailIdentity.account(forUserId: booking.userId, in: userStore.organizationUsers)?.email
-        return DailyOverviewScopeSupport.isRowInScope(scope, personIds: [booking.userId], email: email)
-    }
-
-    private func holidayInScope(_ holiday: HolidayBooking, scope: [String: Any]?) -> Bool {
-        guard scope != nil else { return true }
-        let ids = [holiday.userId, holiday.operativeIdRaw].compactMap { $0 }.filter { !$0.isEmpty }
-        let email = holiday.userId.flatMap { StaffEmailIdentity.account(forUserId: $0, in: userStore.organizationUsers)?.email }
-            ?? holiday.operativeIdRaw.flatMap { raw in
-                operativeStore.allOperatives.first { $0.documentId.caseInsensitiveCompare(raw) == .orderedSame }?.email
-            }
-        return DailyOverviewScopeSupport.isRowInScope(scope, personIds: ids, email: email)
-    }
-
-    /// Manager schedule bookings of the people in scope.
-    private var scopedManagerBookings: [ManagerSiteBooking] {
-        let scope = overviewScope
-        guard scope != nil else { return managerScheduleStore.managerSiteBookings }
-        return managerScheduleStore.managerSiteBookings.filter { managerBookingInScope($0, scope: scope) }
-    }
-
-    /// Subcontractor bookings: admins only (`isDailyOverviewRowInScope` with `subcontractor`).
-    private var scopedSubcontractorBookings: [SubcontractorBooking] {
-        DailyOverviewScopeSupport.isRowInScope(overviewScope, personIds: [], email: nil, subcontractor: true)
-            ? subcontractorStore.bookings
-            : []
-    }
-    
-    private var dayOfficeBookings: [ManagerSiteBooking] {
-        let p = payrollTimePolicy
-        return scopedManagerBookings
-            .filter { booking in
-                CanonicalBusinessEngine.businessCalendar.isDate(booking.date, inSameDayAs: overviewDate) &&
-                booking.locationType == .office
-            }
-            .sorted { $0.minutesSortKey(policy: p) < $1.minutesSortKey(policy: p) }
-    }
-    
-    private var dayWorkingFromHomeBookings: [ManagerSiteBooking] {
-        let p = payrollTimePolicy
-        return scopedManagerBookings
-            .filter { booking in
-                CanonicalBusinessEngine.businessCalendar.isDate(booking.date, inSameDayAs: overviewDate) &&
-                booking.locationType == .workingFromHome
-            }
-            .sorted { $0.minutesSortKey(policy: p) < $1.minutesSortKey(policy: p) }
-    }
-    
-    private var daySiteSurveyBookings: [ManagerSiteBooking] {
-        let p = payrollTimePolicy
-        return scopedManagerBookings
-            .filter { booking in
-                CanonicalBusinessEngine.businessCalendar.isDate(booking.date, inSameDayAs: overviewDate) &&
-                booking.locationType == .siteSurvey
-            }
-            .sorted { $0.minutesSortKey(policy: p) < $1.minutesSortKey(policy: p) }
-    }
-    
-    private var dayCustomBookingsByName: [String: [ManagerSiteBooking]] {
-        let list = scopedManagerBookings.filter { booking in
-            CanonicalBusinessEngine.businessCalendar.isDate(booking.date, inSameDayAs: overviewDate) &&
-                booking.locationType == .custom
-        }
-        return Dictionary(grouping: list) { booking in
-            let name = booking.customLocationName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            return name.isEmpty ? "Custom" : name
-        }
-    }
-
-    /// Custom location sections respect General → My schedule custom list and toggles.
-    private var filteredCustomBookingsByName: [String: [ManagerSiteBooking]] {
-        dayCustomBookingsByName
-    }
-
-    // RULEBOOK 1.53.0 (A10, owner confirmed 15 Nov): a switched-off schedule option only leaves the pickers; its
-    // bookings still count on Daily Overview (rows, hours and counts).
-    private var visibleOfficeBookings: [ManagerSiteBooking] { dayOfficeBookings }
-
-    private var visibleWFHBookings: [ManagerSiteBooking] { dayWorkingFromHomeBookings }
-
-    private var visibleSiteSurveyBookings: [ManagerSiteBooking] { daySiteSurveyBookings }
-
-    /// Distinct people with a project or small-work booking on this day (operative bookings + manager site bookings).
-    private var onSitePeopleCount: Int {
-        let cal = CanonicalBusinessEngine.businessCalendar
-        var keys = Set<String>()
-        for b in dayBookings {
-            keys.insert(overviewPersonKey(operativeId: b.operativeId))
-        }
-        for b in scopedManagerBookings {
-            guard cal.isDate(b.date, inSameDayAs: overviewDate) else { continue }
-            guard b.locationType == .project || b.locationType == .smallWork else { continue }
-            keys.insert(overviewPersonKey(userId: b.userId))
-        }
-        for b in scopedSubcontractorBookings where cal.isDate(b.date, inSameDayAs: overviewDate) && b.status.occupiesDay {
-            keys.insert("sub:\(b.subcontractorId.uuidString)")
-        }
-        return keys.count
-    }
-
-    private var officePeopleCount: Int {
-        Set(visibleOfficeBookings.map { overviewPersonKey(userId: $0.userId) }).count
-    }
-
-    private var wfhPeopleCount: Int {
-        Set(visibleWFHBookings.map { overviewPersonKey(userId: $0.userId) }).count
-    }
-
-    private var unbookedLabourRows: [CanonicalUnbookedLabourRow] {
-        let detection = firebaseBackend.currentOrganization?.settings.warningDetection ?? .default
-        return WarningsComputation.unbookedLabourRowsOnDay(
-            day: overviewDate,
-            users: userStore.organizationUsers,
-            operatives: operativeStore.allOperatives,
-            operativeBookings: bookingStore.bookings,
-            managerBookings: managerScheduleStore.managerSiteBookings,
-            holidays: holidayStore.bookings,
-            policy: payrollTimePolicy,
-            includeWeekends: detection.includeWeekendsForUnbookedLabour,
-            excludedUserIds: detection.excludedUserIdsFromUnbookedWarnings,
-            weekendCoverage: detection.weekendCoverage,
-            // RULEBOOK 1.33.0 §6: a manager's unbooked people are their own team (`dailyOverviewScopeFor`).
-            scope: .dailyOverview
+            now: now,
+            timeZone: zone,
+            documents: .init(
+                jobs: projectStore.projects,
+                bookings: bookingStore.bookings,
+                managerBookings: managerScheduleStore.managerSiteBookings,
+                holidays: holidayStore.bookings,
+                users: userStore.bookingNameUsers,
+                userIdAliases: userStore.organizationUserIdAliases,
+                operatives: operativeStore.allOperatives,
+                subcontractorBookings: subcontractorStore.bookings,
+                subcontractors: subcontractorStore.subcontractors
+            ),
+            settings: DailyOverviewInput.settings(
+                organization: firebaseBackend.currentOrganization,
+                dayKey: dayKey,
+                now: now,
+                timeZone: zone,
+                payrollPolicyDocument: OrganizationRulebookContext.payrollPolicyDocument,
+                bankHolidayDayKeys: OrganizationBankHolidays.dayKeys
+            ),
+            viewer: JobAccessContext.readViewer,
+            enforcedReads: SecuritySwitchContext.enforcedReads
         )
     }
 
-    private var unbookedAllNames: [String] {
-        unbookedAllRows.map(\.name)
+    /// The rulebook's answer for the day; nil while the viewer is pending or when the script did not answer.
+    private var overviewDay: CanonicalDailyOverviewDay? {
+        overviewInput.flatMap { dayMemo.day(for: $0) }
     }
 
-    /// Each unbooked person once, keyed by the rulebook row id (two people can share a name).
-    private var unbookedAllRows: [DailyOverviewUnbookedRow] {
-        unbookedLabourRows.map { row in
-            DailyOverviewUnbookedRow(id: row.id, name: "\(row.operativeName) (missing \(ScheduleCoverageFormat.hours(row.missingHours))h)")
-        }
+    /// The stored documents behind the rows (edit sheets and "Pending sync"), by the ids the rows carry.
+    private struct RowDocuments {
+        var labour: [String: Booking] = [:]
+        var manager: [String: ManagerSiteBooking] = [:]
+        var subcontractor: [String: SubcontractorBooking] = [:]
+        var jobs: [String: Project] = [:]
     }
 
-    /// Unique people with any same-day booking (operatives on jobs, managers on jobs or “other” locations, subs on jobs).
-    private var bookedPeopleCount: Int {
-        let cal = CanonicalBusinessEngine.businessCalendar
-        var keys = Set<String>()
-        for b in dayBookings {
-            keys.insert(overviewPersonKey(operativeId: b.operativeId))
+    private func rowDocuments(for day: CanonicalDailyOverviewDay) -> RowDocuments {
+        var ids = Set<String>()
+        for card in day.jobCards { for row in card.people { ids.insert(row.id) } }
+        for group in day.otherGroups { for row in group.rows { ids.insert(row.id) } }
+        for row in day.siteSurveyRows { ids.insert(row.id) }
+        let jobIds = Set(day.jobCards.compactMap(\.jobId))
+        var documents = RowDocuments()
+        for booking in bookingStore.bookings where ids.contains("op-\(booking.documentKey)") {
+            documents.labour[booking.documentKey] = booking
         }
-        for b in scopedManagerBookings where cal.isDate(b.date, inSameDayAs: overviewDate) {
-            keys.insert(overviewPersonKey(userId: b.userId))
+        for booking in managerScheduleStore.managerSiteBookings where ids.contains("mgr-\(booking.documentKey)") {
+            documents.manager[booking.documentKey] = booking
         }
-        for b in scopedSubcontractorBookings where cal.isDate(b.date, inSameDayAs: overviewDate) && b.status.occupiesDay {
-            keys.insert("sub:\(b.subcontractorId.uuidString)")
+        for booking in subcontractorStore.bookings where ids.contains("sub-\(booking.documentId)") {
+            documents.subcontractor[booking.documentId] = booking
         }
-        return keys.count
-    }
-
-    /// `workedHoursSplit(payrollHoursResult)` for every job-site booking on the overview day:
-    /// operatives on jobs, managers on project / small-work sites, and subcontractors. Web's
-    /// Daily Overview (lib/daily-overview/buildDailyOverview.ts) sums exactly these.
-    private var dayJobSiteHourSplits: [CanonicalWorkedHoursSplit] {
-        let p = payrollTimePolicy
-        let cal = CanonicalBusinessEngine.businessCalendar
-        var splits: [CanonicalWorkedHoursSplit] = []
-        for b in dayBookings {
-            if let split = b.workedHoursSplit(policy: p) { splits.append(split) }
+        // The card names its job by the id the input sent (`Project.documentId`); no second job match here.
+        for project in projectStore.projects where jobIds.contains(project.documentId) && documents.jobs[project.documentId] == nil {
+            documents.jobs[project.documentId] = project
         }
-        for b in scopedManagerBookings {
-            guard cal.isDate(b.date, inSameDayAs: overviewDate) else { continue }
-            guard b.locationType == .project || b.locationType == .smallWork else { continue }
-            if let split = b.workedHoursSplit(policy: p) { splits.append(split) }
-        }
-        for b in scopedSubcontractorBookings where cal.isDate(b.date, inSameDayAs: overviewDate) && b.status.occupiesDay {
-            if let split = b.payrollMirrorBooking().workedHoursSplit(policy: p) { splits.append(split) }
-        }
-        return splits
-    }
-
-    /// Hours on job sites from the pay rule (`payrollHoursResult.totalPaidHours` for each booking under the policy in
-    /// effect that day), never the clock duration: a Saturday window counting 8h adds 8h, Sunday every hour ×2 adds 13h.
-    private var dayJobSiteLabourHours: Double {
-        dayJobSitePayResults.reduce(0) { $0 + $1.totalPaidHours }
-    }
-
-    /// `payrollHoursResult` for every job-site booking on the overview day (memoised answers), the source of the
-    /// headline total, the standard hours and the hours at the multiplier (web `buildDailyOverview`).
-    private var dayJobSitePayResults: [PayrollHoursResult] {
-        let p = payrollTimePolicy
-        let cal = CanonicalBusinessEngine.businessCalendar
-        var results = dayBookings.map { $0.payrollHoursResult(policy: p) }
-        for b in scopedManagerBookings
-        where cal.isDate(b.date, inSameDayAs: overviewDate) && (b.locationType == .project || b.locationType == .smallWork) {
-            results.append(b.payrollHoursResult(policy: p))
-        }
-        for b in scopedSubcontractorBookings where cal.isDate(b.date, inSameDayAs: overviewDate) && b.status.occupiesDay {
-            results.append(b.payrollMirrorBooking().payrollHoursResult(policy: p))
-        }
-        return results
-    }
-
-    /// RULEBOOK 1.20.4 (web `buildDailyOverview`): the day's hours at the multiplier as clock hours, with the unpaid
-    /// break as plain hours — "6.5h × 2 − 0.5h break = 12.5h" (`multipliedHoursText`) when a break came off and one
-    /// multiplier applies; otherwise the clock hours.
-    private var dayJobSiteOvertimeText: String {
-        var clock = 0.0
-        var breakHours = 0.0
-        var multipliers = Set<Double>()
-        for result in dayJobSitePayResults {
-            let multiplied = result.multipliedHours
-            clock += multiplied?.clockHours ?? result.outsideHours
-            breakHours += multiplied?.breakHours ?? 0
-            if result.outsideHours > 0 { multipliers.insert(result.outsideMultiplier) }
-        }
-        guard clock > 0.0001 else { return "0h OT" }
-        // RULEBOOK 1.39.0 (owner answer 11 Nov) `overtimeTotalText`: "12h OT × 1.5 = 18h". Several rates on one day
-        // keep the clock hours only (no single rate to show), as web.
-        guard multipliers.count <= 1 else { return "\(overviewFormatHours(clock))h OT" }
-        return CanonicalBusinessEngine.overtimeTotalText(
-            clockHours: clock, multiplier: dayJobSiteOvertimeMultiplier, breakHours: breakHours
-        ) ?? "\(overviewFormatHours(clock))h OT"
-    }
-
-    /// Hours worked outside the standard window (`workedHoursSplit.outsideWorkedHours`).
-    private var dayJobSiteOvertimeHours: Double {
-        dayJobSiteHourSplits.reduce(0) { $0 + $1.outsideWorkedHours }
-    }
-
-    /// Hours worked inside the standard window (`workedHoursSplit.standardWorkedHours`).
-    private var dayJobSiteStandardPortionHours: Double {
-        // RULEBOOK 1.20.2 §6: the standard hours of the pay rule (`payrollHoursResult.standardHours`).
-        dayJobSitePayResults.reduce(0) { $0 + $1.standardHours }
-    }
-
-    /// The overtime multiplier label: the highest `outsideMultiplier` among bookings with outside
-    /// hours, else the day's own (web `overtimeMultiplier`).
-    private var dayJobSiteOvertimeMultiplier: Double {
-        let fromBookings = dayJobSiteHourSplits
-            .filter { $0.outsideHours > 0 }
-            .reduce(0) { max($0, $1.outsideMultiplier) }
-        if fromBookings > 0 { return fromBookings }
-        return PayrollTimePolicyCatalog.timelinePolicy(for: overviewDate, policy: payrollTimePolicy).outsideMultiplier
-    }
-
-    private func overviewFormatHours(_ hours: Double) -> String {
-        ScheduleCoverageFormat.hours(hours)
+        return documents
     }
 
     private func shiftOverviewDay(_ delta: Int) {
@@ -404,53 +197,19 @@ struct DailyOverviewView: View {
         selectedCalendarDay = cal.startOfDay(for: d)
     }
 
-    private func overviewPersonKey(operativeId: UUID) -> String {
-        let email = emailForLabourBooking(
-            operativeId: operativeId,
-            operatives: operativeStore.allOperatives,
-            users: userStore.organizationUsers
-        )
-        return StaffEmailIdentity.personKey(email: email, fallbackId: "op:\(operativeId.uuidString)")
+    /// RULEBOOK 1.121.0 §1 `dayLabel` ("Tuesday, 17 November 2026"), the same words as web.
+    private func dayTitle(_ day: CanonicalDailyOverviewDay?) -> String {
+        day?.dayLabel
+            ?? (CanonicalBusinessEngine.callJSON("englishDayKeyText", arguments: [overviewDayKey, "weekdayDayMonthYear"]) as? String)
+            ?? overviewDayKey
     }
 
-    private func overviewPersonKey(userId: String) -> String {
-        let email = StaffEmailIdentity.account(forUserId: userId, in: userStore.organizationUsers)?.email
-        return StaffEmailIdentity.personKey(email: email, fallbackId: "u:\(userId)")
-    }
-
-    // Group bookings by project
-    private var bookingsByProject: [UUID: [Booking]] {
-        Dictionary(grouping: dayBookings) { $0.projectId }
-    }
-    
-    private var displayedProjectIds: [UUID] {
-        var ids = Set(bookingsByProject.keys)
-        let managerIds = scopedManagerBookings.compactMap { booking -> UUID? in
-            guard CanonicalBusinessEngine.businessCalendar.isDate(booking.date, inSameDayAs: overviewDate),
-                  (booking.locationType == .project || booking.locationType == .smallWork) else { return nil }
-            return booking.locationId
-        }
-        let subcontractorIds = scopedSubcontractorBookings.compactMap { booking -> UUID? in
-            guard CanonicalBusinessEngine.businessCalendar.isDate(booking.date, inSameDayAs: overviewDate),
-                  booking.status.occupiesDay else { return nil }  // RULEBOOK `bookingOccupiesDay`
-            return booking.projectId
-        }
-        ids.formUnion(managerIds)
-        ids.formUnion(subcontractorIds)
-        return Array(ids)
-    }
-    
-    private var dateFormatter: DateFormatter {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "EEEE, d MMMM yyyy"
-        formatter.timeZone = CanonicalBusinessEngine.businessCalendar.timeZone
-        return formatter
-    }
-    
     private var overviewContent: some View {
-        ScrollView {
+        let day = overviewDay
+        let documents = day.map { rowDocuments(for: $0) } ?? RowDocuments()
+        return ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                overviewNavyHeader
+                overviewNavyHeader(day)
 
                 VStack(alignment: .leading, spacing: 0) {
                     if !smartCache.isOnline {
@@ -468,43 +227,14 @@ struct DailyOverviewView: View {
                                 .foregroundStyle(.secondary)
                         }
                         .padding(.top, 20)
-                    } else if !unbookedAllNames.isEmpty {
-                        unbookedLabourRevampCard
-                            .padding(.top, 20)
-                    }
-
-                    // RULEBOOK 1.60.0 (owner report 17 Nov): the day's "Half-day unbooked" rows, as Warnings.
-                    if !JobAccessContext.viewerPending, !leaveCoverRows.isEmpty {
-                        leaveCoverRevampCard
-                            .padding(.top, 20)
-                    }
-
-                    if dayLeave == nil || !dayHolidays.isEmpty {
-                        annualLeaveRevampBlock
-                    }
-
-                    otherScheduleRevampSection
-
-                    if !visibleSiteSurveyBookings.isEmpty {
-                        VStack(alignment: .leading, spacing: 0) {
-                            revampSectionHeader(title: "Site survey", trailing: nil)
-                            managerScheduleRevampCard(
-                                sectionIcon: "mappin.and.ellipse",
-                                family: .people,
-                                title: "Site survey",
-                                trailingCaption: "Managers / admins",
-                                bookings: visibleSiteSurveyBookings
-                            )
-                        }
-                    }
-
-                    liveProjectsRevampSection
-
-                    if displayedProjectIds.isEmpty &&
-                        dayHolidays.isEmpty &&
-                        !hasOtherScheduleContent &&
-                        visibleSiteSurveyBookings.isEmpty {
-                        noBookingsView
+                    } else if let day {
+                        dayContent(day, documents: documents)
+                    } else {
+                        // Review of #235: no Swift fallback — the screen says the day could not be worked out.
+                        Text("This day could not be worked out. Pull to refresh or try again shortly.")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .accessibilityIdentifier("dailyOverview.dayUnavailable")
                             .padding(.top, 20)
                     }
                 }
@@ -530,20 +260,64 @@ struct DailyOverviewView: View {
         }
     }
 
+    @ViewBuilder
+    private func dayContent(_ day: CanonicalDailyOverviewDay, documents: RowDocuments) -> some View {
+        if !day.unbookedNames.isEmpty {
+            unbookedLabourRevampCard(day)
+                .padding(.top, 20)
+        }
+
+        // RULEBOOK 1.60.0 (owner report 17 Nov): the day's "Half-day unbooked" rows, as Warnings.
+        if !day.leaveCoverRows.isEmpty {
+            leaveCoverRevampCard(day.leaveCoverRows)
+                .padding(.top, 20)
+        }
+
+        if !day.leaveRows.isEmpty {
+            annualLeaveRevampBlock(day.leaveRows)
+        }
+
+        otherScheduleRevampSection(day, documents: documents)
+
+        if !day.siteSurveyRows.isEmpty {
+            VStack(alignment: .leading, spacing: 0) {
+                revampSectionHeader(title: "Site survey", trailing: nil)
+                VStack(alignment: .leading, spacing: 0) {
+                    otherScheduleInnerHeader(icon: "mappin.and.ellipse", family: .people, title: "Site survey", caption: "Managers / admins")
+                    ForEach(Array(day.siteSurveyRows.enumerated()), id: \.element.id) { idx, row in
+                        managerBookingRevampRow(row, locationTitle: "Site survey", documents: documents)
+                        if idx < day.siteSurveyRows.count - 1 { Divider() }
+                    }
+                }
+                .padding(14)
+                .ppDailyOverviewCard()
+            }
+        }
+
+        liveProjectsRevampSection(day, documents: documents)
+
+        if day.empty {
+            noBookingsView
+                .padding(.top, 20)
+        }
+    }
+
     /// Home-style navy header: day picker (or the fixed date), then the day at a glance.
-    private var overviewNavyHeader: some View {
+    private func overviewNavyHeader(_ day: CanonicalDailyOverviewDay?) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             if !isHistoric {
                 topActionsRow
                     .padding(.bottom, 12)
             }
             if displayDate == nil && !isHistoric {
-                dateDayNavigatorCard
+                dateDayNavigatorCard(day)
             } else if isHistoric {
-                historicDateCaption
+                historicDateCaption(day)
             }
-            todayAtAGlanceHeroCard
-                .padding(.top, 18)
+            if let day {
+                todayAtAGlanceHeroCard(day)
+                    .padding(.top, 18)
+            }
         }
         .padding(.horizontal, PPMetrics.screenGutter)
         .padding(.top, 12)
@@ -564,14 +338,14 @@ struct DailyOverviewView: View {
         }
     }
 
-    private var historicDateCaption: some View {
+    private func historicDateCaption(_ day: CanonicalDailyOverviewDay?) -> some View {
         PPNavyPageTitle(
-            eyebrow: CanonicalBusinessEngine.businessCalendar.isDateInToday(overviewDate) ? "Today" : "Daily overview",
-            title: dateFormatter.string(from: overviewDate)
+            eyebrow: day?.isToday == true ? "Today" : "Daily overview",
+            title: dayTitle(day)
         )
     }
 
-    private var dateDayNavigatorCard: some View {
+    private func dateDayNavigatorCard(_ day: CanonicalDailyOverviewDay?) -> some View {
         HStack(alignment: .center, spacing: 10) {
             Button(action: { shiftOverviewDay(-1) }) {
                 Image(systemName: "chevron.left")
@@ -580,12 +354,12 @@ struct DailyOverviewView: View {
             .buttonStyle(PPOnNavyCircleButtonStyle())
             Button(action: { showingPastBookings = true }) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(CanonicalBusinessEngine.businessCalendar.isDateInToday(overviewDate) ? "TODAY · TAP TO CHANGE" : "TAP TO CHANGE")
+                    Text(day?.isToday == true ? "TODAY · TAP TO CHANGE" : "TAP TO CHANGE")
                         .font(.caption2.weight(.semibold))
                         .tracking(1.1)
                         .foregroundStyle(PPColor.onNavySecondary)
                     HStack(spacing: 6) {
-                        Text(dateFormatter.string(from: overviewDate))
+                        Text(dayTitle(day))
                             .font(.system(.title2, design: .rounded))
                             .fontWeight(.bold)
                             .foregroundStyle(.white)
@@ -609,38 +383,36 @@ struct DailyOverviewView: View {
         }
     }
 
-    private var glanceHeadlinePeopleCount: Int {
-        max(onSitePeopleCount, bookedPeopleCount)
-    }
-
-    private var glanceUnbookedCount: Int {
-        unbookedAllNames.count
-    }
-
-    private var teamLocationBarFractions: (office: CGFloat, wfh: CGFloat, onSite: CGFloat, unbooked: CGFloat) {
-        let office = CGFloat(officePeopleCount)
-        let wfh = CGFloat(wfhPeopleCount)
-        let onSite = CGFloat(onSitePeopleCount)
-        let unbooked = CGFloat(glanceUnbookedCount)
+    /// The bar's shares of the rulebook's counts (display only).
+    private func teamLocationBarFractions(_ day: CanonicalDailyOverviewDay) -> (office: CGFloat, wfh: CGFloat, onSite: CGFloat, unbooked: CGFloat) {
+        let office = CGFloat(day.officeCount)
+        let wfh = CGFloat(day.wfhCount)
+        let onSite = CGFloat(day.onSiteCount)
+        let unbooked = CGFloat(day.unbookedCount)
         let total = office + wfh + onSite + unbooked
         guard total > 0 else { return (0, 0, 0, 0) }
         return (office / total, wfh / total, onSite / total, unbooked / total)
     }
 
+    /// RULEBOOK 1.120.0 §6 (owner decision 8 Dec, item 3): "4.5h OT × 1.5 = 6.75h" (`overtimeText`); with several rates
+    /// or none, the clock hours ("12h OT", "0h OT").
+    static func overtimeStatText(_ day: CanonicalDailyOverviewDay) -> String {
+        day.overtimeText ?? (day.overtimeWorkedHours > 0 ? "\(day.overtimeWorkedHoursText)h OT" : "0h OT")
+    }
+
     /// Day at a glance on the navy header (Home overview style) — display only, not tappable.
-    private var todayAtAGlanceHeroCard: some View {
-        let unbooked = glanceUnbookedCount
-        let jobsCount = displayedProjectIds.count
-        let people = glanceHeadlinePeopleCount
-        let bar = teamLocationBarFractions
-        let isToday = CanonicalBusinessEngine.businessCalendar.isDateInToday(overviewDate)
-        let glanceTitle = isToday ? "Today at a glance" : "Day at a glance"
+    private func todayAtAGlanceHeroCard(_ day: CanonicalDailyOverviewDay) -> some View {
+        let unbooked = day.unbookedCount
+        let jobsCount = day.jobsCount
+        let people = day.peopleCount
+        let bar = teamLocationBarFractions(day)
+        let glanceTitle = day.isToday ? "Today at a glance" : "Day at a glance"
 
         return VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top) {
                 PPOverviewTitle(
                     eyebrow: glanceTitle,
-                    count: "\(overviewFormatHours(dayJobSiteLabourHours))h",
+                    count: "\(day.labourHoursText)h",
                     countLabel: "· \(people) \(people == 1 ? "person" : "people")"
                 )
                 Spacer(minLength: 8)
@@ -663,12 +435,12 @@ struct DailyOverviewView: View {
                 // RULEBOOK 1.73.0 §6 `dailyOverviewStandardHoursLabel` (owner 23 Nov item 31): "Weekend window hrs" and
                 // its hint on a set-window weekend day under the working hours in effect that day. Figure unchanged.
                 PPStat(
-                    value: overviewFormatHours(dayJobSiteStandardPortionHours),
+                    value: day.standardWorkedHoursText,
                     label: standardHoursLabel?.label ?? CanonicalBusinessEngine.dailyOverviewStandardHoursText,
                     hint: standardHoursLabel?.hint
                 )
                 PPStatDivider()
-                PPStat(value: dayJobSiteOvertimeText, label: "Overtime")
+                PPStat(value: Self.overtimeStatText(day), label: "Overtime")
                 PPStatDivider()
                 PPStat(value: "\(jobsCount)", label: jobsCount == 1 ? "Job active" : "Jobs active")
             }
@@ -682,7 +454,7 @@ struct DailyOverviewView: View {
                         .tracking(1.1)
                         .foregroundStyle(PPColor.onNavySecondary)
                     Spacer()
-                    Text("\(bookedPeopleCount) booked · \(unbooked) unbooked")
+                    Text("\(day.bookedPeopleCount) booked · \(unbooked) unbooked")
                         .font(.caption)
                         .monospacedDigit()
                         .foregroundStyle(PPColor.onNavyCaption)
@@ -693,21 +465,21 @@ struct DailyOverviewView: View {
                 HStack(spacing: 14) {
                     glanceLocationLegendItem(
                         systemImage: "building.2.fill",
-                        count: officePeopleCount,
+                        count: day.officeCount,
                         label: "Office",
-                        dimmed: officePeopleCount == 0
+                        dimmed: day.officeCount == 0
                     )
                     glanceLocationLegendItem(
                         systemImage: "house.fill",
-                        count: wfhPeopleCount,
+                        count: day.wfhCount,
                         label: "WFH",
-                        dimmed: wfhPeopleCount == 0
+                        dimmed: day.wfhCount == 0
                     )
                     glanceLocationLegendItem(
                         systemImage: "hammer.fill",
-                        count: onSitePeopleCount,
+                        count: day.onSiteCount,
                         label: "On site",
-                        dimmed: onSitePeopleCount == 0
+                        dimmed: day.onSiteCount == 0
                     )
                     Spacer(minLength: 0)
                     if unbooked > 0 {
@@ -735,9 +507,8 @@ struct DailyOverviewView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(glanceTitle). \(overviewFormatHours(dayJobSiteLabourHours)) hours across \(people) people.")
+        .accessibilityLabel("\(glanceTitle). \(day.labourHoursText) hours across \(people) people.")
     }
-
     /// Location colours shared by the bar and its legend (Home icon families).
     private static let officeTint = PPFamily.plan.top
     private static let wfhTint = PPFamily.sites.top
@@ -820,25 +591,11 @@ struct DailyOverviewView: View {
         .opacity(dimmed ? 0.5 : 1)
     }
 
-    /// RULEBOOK 1.60.0 (owner report 17 Nov): the day's `leaveCoverageRows` `leave_cover` rows, in this viewer's Daily
-    /// Overview scope (`dailyOverviewScopeFor`), under the working hours in effect that day — the rows Warnings lists.
-    private var leaveCoverRows: [Warning] {
-        WarningsComputation.leaveCoverRowsOnDay(
-            day: overviewDate,
-            users: userStore.organizationUsers,
-            operatives: operativeStore.allOperatives,
-            operativeBookings: bookingStore.bookings,
-            managerBookings: managerScheduleStore.managerSiteBookings,
-            holidays: holidayStore.bookings,
-            policy: payrollTimePolicy,
-            warningDetection: firebaseBackend.currentOrganization?.settings.warningDetection ?? .default,
-            scope: .dailyOverview
-        )
-    }
 
-    private var leaveCoverRevampCard: some View {
-        let rows = leaveCoverRows
-        return VStack(alignment: .leading, spacing: 0) {
+    /// RULEBOOK 1.60.0 (owner report 17 Nov): the day's `leaveCoverageRows` `leave_cover` rows (`dailyOverviewDay`
+    /// `leaveCoverRows`: the Warnings rule for this day, in this viewer's Daily Overview scope).
+    private func leaveCoverRevampCard(_ rows: [CanonicalLeaveCoverageRow]) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 13) {
                 PPIconTile(symbol: "sun.max.fill", family: .trade, size: PPMetrics.menuIcon)
                 VStack(alignment: .leading, spacing: 1) {
@@ -866,23 +623,21 @@ struct DailyOverviewView: View {
             }
             .padding(14)
 
-            ForEach(rows) { warning in
-                let detail = warning.annualLeave
-                let name = detail?.personName ?? ""
+            ForEach(rows, id: \.id) { row in
                 PPRowDivider()
                 // Owner 25 Nov: the same person-row size as Annual leave and By project (26pt circle, 13 / 11 pt).
                 HStack(spacing: 9) {
-                    Text(PlannerUIInitials.from(name))
+                    Text(PlannerUIInitials.from(row.personName))
                         .font(.system(size: 10, weight: .medium))
                         .foregroundStyle(.white)
                         .frame(width: 26, height: 26)
                         .background(PPFamily.trade.gradient, in: Circle())
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(name)
+                        Text(row.personName)
                             .font(.system(size: 13, weight: .medium))
                             .foregroundStyle(ProjectWorksRevampColors.ink)
                             .lineLimit(1)
-                        Text("\(detail?.leaveLabel ?? "") annual leave · Not booked: \((detail?.missingRanges ?? []).joined(separator: ", "))")
+                        Text("\(row.leaveLabel) annual leave · Not booked: \(Self.missingRangesText(row))")
                             .font(.system(size: 11))
                             .foregroundStyle(ProjectWorksRevampColors.muted)
                     }
@@ -900,15 +655,25 @@ struct DailyOverviewView: View {
         )
     }
 
-    private var unbookedLabourRevampCard: some View {
-        VStack(alignment: .leading, spacing: 0) {
+    /// The row's unbooked clock ranges ("12:30–16:00"), each end in the rulebook's clock words (`formatClockMinutes`).
+    static func missingRangesText(_ row: CanonicalLeaveCoverageRow) -> String {
+        row.missing.map { range in
+            let start = CanonicalBusinessEngine.formatClockMinutes(range.start) ?? ""
+            let end = CanonicalBusinessEngine.formatClockMinutes(range.end) ?? ""
+            return "\(start)–\(end)"
+        }.joined(separator: ", ")
+    }
+
+    private func unbookedLabourRevampCard(_ day: CanonicalDailyOverviewDay) -> some View {
+        let names = day.unbookedNames
+        return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 13) {
                 PPIconTile(symbol: "person.fill.questionmark", family: .alert, size: PPMetrics.menuIcon)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Unbooked labour")
                         .font(.headline)
                         .foregroundStyle(.primary)
-                    Text("\(unbookedAllNames.count) \(unbookedAllNames.count == 1 ? "person" : "people") with nothing booked")
+                    Text("\(names.count) \(names.count == 1 ? "person" : "people") with nothing booked")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
@@ -928,8 +693,8 @@ struct DailyOverviewView: View {
             }
             .padding(14)
 
-            ForEach(unbookedAllRows) { entry in
-                let name = entry.name
+            // The rulebook's rows in its order ("Name (missing 8h)"); two people may share a name, so by position.
+            ForEach(Array(names.enumerated()), id: \.offset) { _, name in
                 PPRowDivider()
                 // Owner 25 Nov: the same person-row size as Annual leave and By project (26pt circle, 13 pt name).
                 HStack(spacing: 9) {
@@ -956,25 +721,15 @@ struct DailyOverviewView: View {
         )
     }
 
-    /// RULEBOOK 1.20.0 §9: the leave row's slot from `leaveHalfDayLabel` under the working day in effect (memoised in the
-    /// wrapper), e.g. "Annual leave · AM 06:30–10:30".
-    static func leaveRowSlotLabel(_ booking: HolidayBooking, policy: OrgPayrollTimePolicy) -> String? {
-        CanonicalBusinessEngine.leaveHalfDayLabel(timeSlot: booking.timeSlot.rawValue, policy: policy)
-    }
-
-    private var annualLeaveRevampBlock: some View {
+    /// RULEBOOK 1.121.3 §6 (P18): the "Annual leave" rows as the rulebook writes them (`leaveRows`: the person's name
+    /// and `leaveHalfDayLabel` under the day's working hours), "Annual leave · AM 06:30–10:30".
+    private func annualLeaveRevampBlock(_ rows: [CanonicalDailyOverviewDay.LeaveRow]) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             revampSectionHeader(title: "Annual leave", trailing: nil)
             VStack(alignment: .leading, spacing: 0) {
-                if dayLeave == nil {
-                    Text("Annual leave for this day could not be worked out. Pull to refresh or try again shortly.")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .accessibilityIdentifier("dailyOverview.leaveUnavailable")
-                }
-                ForEach(Array(dayHolidays.enumerated()), id: \.element.id) { idx, booking in
-                    OnHolidayRowView(booking: booking, slotLabel: Self.leaveRowSlotLabel(booking, policy: payrollTimePolicy))
-                    if idx < dayHolidays.count - 1 {
+                ForEach(Array(rows.enumerated()), id: \.element.id) { idx, row in
+                    OnHolidayRowView(personName: row.personName, slotLabel: row.slotLabel)
+                    if idx < rows.count - 1 {
                         Divider()
                     }
                 }
@@ -984,53 +739,33 @@ struct DailyOverviewView: View {
         }
     }
 
-    private var hasOtherScheduleContent: Bool {
-        !visibleOfficeBookings.isEmpty ||
-            !visibleWFHBookings.isEmpty ||
-            !filteredCustomBookingsByName.isEmpty
-    }
-
+    /// The "Other" card: the rulebook's groups (Office, Working from home, then each custom place by name).
     @ViewBuilder
-    private var otherScheduleRevampSection: some View {
-        let office = visibleOfficeBookings
-        let wfh = visibleWFHBookings
-        let customGroups = filteredCustomBookingsByName
-        let customBookings = customGroups.values.flatMap { $0 }
-        let people = Set(office.map(\.userId))
-            .union(Set(wfh.map(\.userId)))
-            .union(Set(customBookings.map(\.userId)))
-        if hasOtherScheduleContent {
+    private func otherScheduleRevampSection(_ day: CanonicalDailyOverviewDay, documents: RowDocuments) -> some View {
+        let groups = day.otherGroups
+        if !groups.isEmpty {
+            // How many different people the card's rows are (the rulebook's `personKey` per row).
+            let people = Set(groups.flatMap { $0.rows.map(\.personKey) }).count
             VStack(alignment: .leading, spacing: 0) {
                 revampSectionHeader(
                     title: "Other",
-                    trailing: "\(people.count) person\(people.count == 1 ? "" : "s")"
+                    trailing: "\(people) person\(people == 1 ? "" : "s")"
                 )
                 VStack(alignment: .leading, spacing: 0) {
-                    otherScheduleBlock(
-                        needsTopDivider: false,
-                        icon: "building.2.fill",
-                        family: .plan,
-                        title: "Office",
-                        bookings: office,
-                        locationTitle: "Office"
-                    )
-                    otherScheduleBlock(
-                        needsTopDivider: !office.isEmpty,
-                        icon: "house.fill",
-                        family: .sites,
-                        title: "Working from home",
-                        bookings: wfh,
-                        locationTitle: "Working from home"
-                    )
-                    ForEach(Array(customGroups.keys.sorted().enumerated()), id: \.element) { idx, customName in
-                        otherScheduleBlock(
-                            needsTopDivider: !office.isEmpty || !wfh.isEmpty || idx > 0,
-                            icon: "mappin.and.ellipse",
-                            family: .people,
-                            title: customName,
-                            bookings: customGroups[customName] ?? [],
-                            locationTitle: customName
+                    ForEach(Array(groups.enumerated()), id: \.offset) { idx, group in
+                        if idx > 0 {
+                            Divider().padding(.vertical, 8)
+                        }
+                        otherScheduleInnerHeader(
+                            icon: Self.otherGroupIcon(group.kind),
+                            family: Self.otherGroupFamily(group.kind),
+                            title: group.name,
+                            caption: "Managers / admins"
                         )
+                        ForEach(Array(group.rows.enumerated()), id: \.element.id) { rowIndex, row in
+                            managerBookingRevampRow(row, locationTitle: group.name, documents: documents, editable: false)
+                            if rowIndex < group.rows.count - 1 { Divider() }
+                        }
                     }
                 }
                 .padding(14)
@@ -1039,24 +774,19 @@ struct DailyOverviewView: View {
         }
     }
 
-    @ViewBuilder
-    private func otherScheduleBlock(
-        needsTopDivider: Bool,
-        icon: String,
-        family: PPFamily,
-        title: String,
-        bookings: [ManagerSiteBooking],
-        locationTitle: String
-    ) -> some View {
-        if !bookings.isEmpty {
-            if needsTopDivider {
-                Divider().padding(.vertical, 8)
-            }
-            otherScheduleInnerHeader(icon: icon, family: family, title: title, caption: "Managers / admins")
-            ForEach(Array(bookings.enumerated()), id: \.element.id) { idx, booking in
-                managerBookingRevampRow(booking: booking, locationTitle: locationTitle, editable: false)
-                if idx < bookings.count - 1 { Divider() }
-            }
+    private static func otherGroupIcon(_ kind: String) -> String {
+        switch kind {
+        case "office": return "building.2.fill"
+        case "working_from_home": return "house.fill"
+        default: return "mappin.and.ellipse"
+        }
+    }
+
+    private static func otherGroupFamily(_ kind: String) -> PPFamily {
+        switch kind {
+        case "office": return .plan
+        case "working_from_home": return .sites
+        default: return .people
         }
     }
 
@@ -1076,91 +806,87 @@ struct DailyOverviewView: View {
         .padding(.bottom, 10)
     }
 
-    private var liveProjectsRevampSection: some View {
-        let ids = displayedProjectIds.sorted { id1, id2 in
-            let all = projectStore.projects
-            guard let p1 = all.first(where: { $0.id == id1 }), let p2 = all.first(where: { $0.id == id2 }) else { return false }
-            return p1.siteName < p2.siteName
-        }
-        return Group {
-            if !ids.isEmpty {
-                VStack(alignment: .leading, spacing: 12) {
-                    revampSectionHeader(title: "By project", trailing: nil)
-                        .padding(.bottom, -12)
-                    ForEach(ids, id: \.self) { projectId in
-                        if let project = projectStore.projects.first(where: { $0.id == projectId }) {
-                            liveProjectRevampCard(
-                                project: project,
-                                bookings: bookingsByProject[projectId] ?? []
-                            )
-                        }
-                    }
+    /// "By project": the rulebook's job cards in its order (by site name, then job number), an "Unknown job" card
+    /// included (owner decision 8 Dec, item 5).
+    @ViewBuilder
+    private func liveProjectsRevampSection(_ day: CanonicalDailyOverviewDay, documents: RowDocuments) -> some View {
+        if !day.jobCards.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                revampSectionHeader(title: "By project", trailing: nil)
+                    .padding(.bottom, -12)
+                ForEach(day.jobCards, id: \.key) { card in
+                    liveProjectRevampCard(card, project: card.jobId.flatMap { documents.jobs[$0] }, documents: documents)
                 }
             }
         }
     }
 
     @ViewBuilder
-    private func liveProjectRevampCard(project: Project, bookings: [Booking]) -> some View {
+    private func liveProjectRevampCard(
+        _ card: CanonicalDailyOverviewDay.JobCard,
+        project: Project?,
+        documents: RowDocuments
+    ) -> some View {
+        let locationTitle = "\(card.jobNumber) \(card.siteName)"
         VStack(alignment: .leading, spacing: 0) {
-            ProjectBookingCard(
-                project: project,
-                bookings: bookings,
-                day: overviewDate,
-                scope: overviewScope,
-                // RULEBOOK 1.10.0 §16: `canWriteBooking` — admins, or a manager of this job.
-                canEditBookings: canBookLabour && userStore.canWriteBooking(on: project),
-                onEditOperative: { booking in
-                    let name = rosterNameForLabourBooking(
-                        operativeId: booking.operativeId,
-                        operatives: operativeStore.allOperatives,
-                        users: userStore.bookingNameUsers
-                    )
-                    bookingEditTarget = .operative(
-                        booking: booking,
-                        project: project,
-                        personName: name
-                    )
-                },
-                onEditManager: { booking in
-                    bookingEditTarget = .manager(
-                        booking: booking,
-                        locationTitle: "\(project.jobNumber) \(project.siteName)",
-                        personName: managerName(for: booking.userId)
-                    )
-                },
-                onEditSubcontractor: { booking in
-                    let name = subcontractorStore.subcontractors.first(where: { $0.id == booking.subcontractorId })?.name ?? "Subcontractor"
-                    bookingEditTarget = .subcontractor(
-                        booking: booking,
-                        project: project,
-                        personName: name
-                    )
+            DailyOverviewJobCardView(
+                card: card,
+                // RULEBOOK 1.10.0 §16: `canWriteBooking` — admins, or a manager of this job. An Unknown job card
+                // (no loaded job) is read-only.
+                canEditBookings: project.map { canBookLabour && userStore.canWriteBooking(on: $0) } ?? false,
+                labourBookings: documents.labour,
+                managerBookings: documents.manager,
+                onEdit: { row in
+                    guard let project else { return }
+                    openEditSheet(row, project: project, locationTitle: locationTitle, documents: documents)
                 }
             )
-            .environmentObject(managerScheduleStore)
-            .environmentObject(subcontractorStore)
 
-            Button {
-                openCataloguePage(for: project)
-            } label: {
-                HStack(spacing: 6) {
-                    Text(project.isSmallWorksDocument ? "Open small works" : "Open project")
-                        .font(.subheadline.weight(.semibold))
-                    Image(systemName: "arrow.right")
-                        .font(.footnote.weight(.semibold))
+            if let project {
+                Button {
+                    openCataloguePage(for: project)
+                } label: {
+                    HStack(spacing: 6) {
+                        Text(card.isSmallWorks ? "Open small works" : "Open project")
+                            .font(.subheadline.weight(.semibold))
+                        Image(systemName: "arrow.right")
+                            .font(.footnote.weight(.semibold))
+                    }
+                    .foregroundStyle(PPColor.brand)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 40)
+                    .background(Capsule().fill(PPColor.brand.opacity(0.1)))
                 }
-                .foregroundStyle(PPColor.brand)
-                .frame(maxWidth: .infinity)
-                .frame(height: 40)
-                .background(Capsule().fill(PPColor.brand.opacity(0.1)))
+                .accessibilityIdentifier("dailyOverview.row.\(project.id).openSmallWorks")
+                .padding(.top, 10)
+                .buttonStyle(PPPressableButtonStyle())
             }
-            .accessibilityIdentifier("dailyOverview.row.\(project.id).openSmallWorks")
-            .padding(.top, 10)
-            .buttonStyle(PPPressableButtonStyle())
         }
         .padding(14)
         .ppDailyOverviewCard()
+    }
+
+    /// Opens Edit booking for a job row: the stored booking the row names (`bookingId`, or the subcontractor booking
+    /// of `sub-{id}`), with the row's name as the sheet's header.
+    private func openEditSheet(
+        _ row: CanonicalDailyOverviewDay.PersonRow,
+        project: Project,
+        locationTitle: String,
+        documents: RowDocuments
+    ) {
+        switch row.kind {
+        case "operative":
+            guard let booking = row.bookingId.flatMap({ documents.labour[$0] }) else { return }
+            bookingEditTarget = .operative(booking: booking, project: project, personName: row.name)
+        case "manager":
+            guard let booking = row.bookingId.flatMap({ documents.manager[$0] }) else { return }
+            bookingEditTarget = .manager(booking: booking, locationTitle: locationTitle, personName: row.name)
+        case "subcontractor":
+            guard row.id.hasPrefix("sub-"), let booking = documents.subcontractor[String(row.id.dropFirst(4))] else { return }
+            bookingEditTarget = .subcontractor(booking: booking, project: project, personName: row.name)
+        default:
+            return
+        }
     }
 
     private func revampSectionHeader(title: String, trailing: String?) -> some View {
@@ -1172,75 +898,50 @@ struct DailyOverviewView: View {
         }
     }
 
-    private func managerScheduleRevampCard(
-        sectionIcon: String,
-        family: PPFamily,
-        title: String,
-        trailingCaption: String,
-        bookings: [ManagerSiteBooking]
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            otherScheduleInnerHeader(icon: sectionIcon, family: family, title: title, caption: trailingCaption)
-
-            ForEach(Array(bookings.enumerated()), id: \.element.id) { idx, booking in
-                managerBookingRevampRow(booking: booking, locationTitle: title)
-                if idx < bookings.count - 1 {
-                    Divider()
-                }
-            }
-        }
-        .padding(14)
-        .ppDailyOverviewCard()
-    }
-
+    /// An Other / Site survey row: the rulebook's name, line (`subtitle`), hours pill and Type chip; amber only when
+    /// `overtimeColour` (owner decision 8 Dec, item 8).
     @ViewBuilder
-    private func managerBookingRevampRow(booking: ManagerSiteBooking, locationTitle: String, editable: Bool = true) -> some View {
-        let name = managerName(for: booking.userId)
-        let canEditRow = canBookLabour && editable
-        let coverage = booking.scheduleCoverageSubtitle(policy: payrollTimePolicy)
-        let subtitle = (
-            text: ProjectBookingCard.timesOnlySubtitle(booking.operativePayrollProbe(), fallback: coverage.text),
-            emphasizedOvertime: coverage.emphasizedOvertime
-        )
-        let row = HStack(spacing: 10) {
+    private func managerBookingRevampRow(
+        _ row: CanonicalDailyOverviewDay.PersonRow,
+        locationTitle: String,
+        documents: RowDocuments,
+        editable: Bool = true
+    ) -> some View {
+        let booking = row.bookingId.flatMap { documents.manager[$0] }
+        let canEditRow = canBookLabour && editable && booking != nil
+        let amber = row.overtimeColour
+        let content = HStack(spacing: 10) {
             HStack(spacing: 10) {
-                Text(PlannerUIInitials.from(name))
+                Text(row.initials)
                     .font(.caption2.weight(.bold))
                     .foregroundStyle(Color.white)
                     .frame(width: 30, height: 30)
                     .background(PPFamily.people.gradient, in: Circle())
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(name)
+                    Text(row.name)
                         .font(.body)
                         .foregroundStyle(.primary)
                         .fixedSize(horizontal: false, vertical: true)
-                    // Owner report 17 Nov (UI only): the times read as on a job's row — "Custom 06:00–17:30", or the
-                    // slot's coverage line — never the bare clock range twice or a stored slot word.
-                    Text(subtitle.text)
+                    Text(row.subtitle)
                         .font(.footnote)
-                        .foregroundStyle(subtitle.emphasizedOvertime ? ProjectWorksRevampColors.upcomingAmber : .secondary)
+                        .foregroundStyle(amber ? ProjectWorksRevampColors.upcomingAmber : .secondary)
                         .lineLimit(2)
                     // RULEBOOK §2: queued offline change not yet confirmed by the server.
-                    PendingSyncIndicator(managerBooking: booking)
+                    if let booking {
+                        PendingSyncIndicator(managerBooking: booking)
+                    }
                 }
             }
             Spacer(minLength: 0)
-            // RULEBOOK 1.39.0: the hours pill is the pay rule's hours (`payrollHoursResult.totalPaidHours`), as on a
-            // job's row; it was the clock range a second time.
             VStack(alignment: .trailing, spacing: 4) {
-                Text(booking.scheduleCoveragePillHours(policy: payrollTimePolicy))
+                Text(row.pillText)
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(subtitle.emphasizedOvertime ? ProjectWorksRevampColors.upcomingAmber : PPColor.brand)
+                    .foregroundStyle(amber ? ProjectWorksRevampColors.upcomingAmber : PPColor.brand)
                     .padding(.horizontal, 8)
                     .frame(height: 22)
-                    .background(Capsule().fill((subtitle.emphasizedOvertime ? ProjectWorksRevampColors.upcomingAmber : PPColor.brand).opacity(0.12)))
+                    .background(Capsule().fill((amber ? ProjectWorksRevampColors.upcomingAmber : PPColor.brand).opacity(0.12)))
                 // The Type chip, as on web and the By project rows (owner answer 17 Nov).
-                if let chip = DailyOverviewTypeChip.kind(
-                    for: booking.payrollHoursResult(policy: payrollTimePolicy),
-                    timeSlot: booking.timeSlot.rawValue
-                ) {
-                    DailyOverviewTypeChip(kind: chip)
-                }
+                DailyOverviewTypeChip(kind: DailyOverviewTypeChip.kind(for: row.cell))
             }
             .fixedSize()
             if canEditRow {
@@ -1252,20 +953,16 @@ struct DailyOverviewView: View {
         .padding(.vertical, 8)
         .contentShape(Rectangle())
 
-        if canEditRow {
+        if canEditRow, let booking {
             Button {
-                bookingEditTarget = .manager(
-                    booking: booking,
-                    locationTitle: locationTitle,
-                    personName: name
-                )
+                bookingEditTarget = .manager(booking: booking, locationTitle: locationTitle, personName: row.name)
             } label: {
-                row
+                content
             }
             .accessibilityIdentifier("dailyOverview.managerBookingRevampRow")
             .buttonStyle(.plain)
         } else {
-            row
+            content
         }
     }
 
@@ -1361,10 +1058,6 @@ struct DailyOverviewView: View {
 }
 
 private extension DailyOverviewView {
-    func managerName(for userId: String) -> String {
-        dailyOverviewManagerName(userId: userId, users: userStore.organizationUsers)
-    }
-
     // A computed formatter so it follows an organisation switch (organisation zone, never the phone's, guardrail 2).
     private static var editDateFormatter: DateFormatter { OrganizationWeekSupport.formatter("EEE d MMM") }
 
@@ -1648,53 +1341,25 @@ private extension DailyOverviewView {
     }
 }
 
+/// One "Annual leave" row: the name and slot the rulebook wrote (`dailyOverviewDay` `leaveRows`, RULEBOOK 1.121.3 §6).
 struct OnHolidayRowView: View {
-    let booking: HolidayBooking
+    let personName: String
     /// RULEBOOK 1.20.0 §9 `leaveHalfDayLabel`: "Full day", "AM 06:30–10:30", "PM 10:30–14:30". Nil shows only
     /// "Annual leave".
     var slotLabel: String? = nil
-    @EnvironmentObject var userStore: UserStore
-    @EnvironmentObject var operativeStore: OperativeStore
-    
-    private var displayName: String {
-        if let uid = booking.userId,
-           // Stored ids keep their case and compare without it (§1); a web record may store a lower-case id.
-           let user = userStore.organizationUsers.first(where: { $0.id.caseInsensitiveCompare(uid) == .orderedSame }) {
-            return user.fullName.isEmpty ? user.email : user.fullName
-        }
-        if let oid = booking.operativeId,
-           let operative = operativeStore.operatives.first(where: { $0.id == oid }) {
-            return operative.name
-        }
-        return "On annual leave"
-    }
 
-    private var initialsGradient: [Color] {
-        let palettes: [[Color]] = [
-            [Color(red: 0.094, green: 0.373, blue: 0.651), Color(red: 0.216, green: 0.541, blue: 0.867)],
-            [Color(red: 0.6, green: 0.208, blue: 0.337), Color(red: 0.761, green: 0.333, blue: 0.471)],
-            [Color(red: 0.325, green: 0.29, blue: 0.718), Color(red: 0.498, green: 0.467, blue: 0.867)],
-            [Color(red: 0.2, green: 0.55, blue: 0.42), Color(red: 0.35, green: 0.72, blue: 0.55)],
-        ]
-        var hasher = Hasher()
-        hasher.combine(displayName)
-        let hash = hasher.finalize()
-        let index = ((hash % palettes.count) + palettes.count) % palettes.count
-        return palettes[index]
-    }
-    
     var body: some View {
         HStack(spacing: 10) {
-            Text(PlannerUIInitials.from(displayName))
+            Text(PlannerUIInitials.from(personName))
                 .font(.system(size: 10, weight: .medium))
                 .foregroundStyle(Color.white)
                 .frame(width: 26, height: 26)
                 .background(
-                    LinearGradient(colors: initialsGradient, startPoint: .topLeading, endPoint: .bottomTrailing)
+                    LinearGradient(colors: DailyOverviewInitialsPalette.colors(for: personName), startPoint: .topLeading, endPoint: .bottomTrailing)
                 )
                 .clipShape(Circle())
             VStack(alignment: .leading, spacing: 2) {
-                Text(displayName)
+                Text(personName)
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(ProjectWorksRevampColors.ink)
                 Text(slotLabel.map { "Annual leave · \($0)" } ?? "Annual leave")
@@ -1704,6 +1369,23 @@ struct OnHolidayRowView: View {
             Spacer(minLength: 0)
         }
         .padding(.vertical, 6)
+    }
+}
+
+/// The initials circle's colours on Daily Overview rows (display only), picked from the name.
+enum DailyOverviewInitialsPalette {
+    static func colors(for name: String) -> [Color] {
+        let palettes: [[Color]] = [
+            [Color(red: 0.094, green: 0.373, blue: 0.651), Color(red: 0.216, green: 0.541, blue: 0.867)],
+            [Color(red: 0.6, green: 0.208, blue: 0.337), Color(red: 0.761, green: 0.333, blue: 0.471)],
+            [Color(red: 0.325, green: 0.29, blue: 0.718), Color(red: 0.498, green: 0.467, blue: 0.867)],
+            [Color(red: 0.2, green: 0.55, blue: 0.42), Color(red: 0.35, green: 0.72, blue: 0.55)],
+        ]
+        var hasher = Hasher()
+        hasher.combine(name)
+        let hash = hasher.finalize()
+        let index = ((hash % palettes.count) + palettes.count) % palettes.count
+        return palettes[index]
     }
 }
 
@@ -1804,242 +1486,38 @@ struct ManagerScheduleRowView: View {
     }
 }
 
-struct ProjectBookingCard: View {
-    let project: Project
-    let bookings: [Booking]
-    let day: Date
-    /// RULEBOOK 1.33.0 §6: the viewer's Daily Overview scope (`dailyOverviewScopeFor`); nil is everything.
-    var scope: [String: Any]? = nil
+/// One "By project" card (RULEBOOK 1.118.0–1.120.0 §6): the rulebook's `jobCards[]` entry — job number and site (or
+/// "Unknown job"), "{n} people · {bookedText}", and its person rows in the rulebook's order (labour AM, Full, PM,
+/// custom; then managers; then subcontractors; one row per person per job). Layout only.
+struct DailyOverviewJobCardView: View {
+    let card: CanonicalDailyOverviewDay.JobCard
     var canEditBookings: Bool = false
-    var onEditOperative: ((Booking) -> Void)?
-    var onEditManager: ((ManagerSiteBooking) -> Void)?
-    var onEditSubcontractor: ((SubcontractorBooking) -> Void)?
-    @EnvironmentObject var operativeStore: OperativeStore
-    @EnvironmentObject var userStore: UserStore
-    @EnvironmentObject var managerScheduleStore: ManagerScheduleStore
-    @EnvironmentObject var subcontractorStore: SubcontractorStore
-    @EnvironmentObject var firebaseBackend: FirebaseBackend
-
-    private var payrollTimePolicy: OrgPayrollTimePolicy {
-        firebaseBackend.payrollPolicy(for: day)
-    }
-
-    private var smallWorksFlow: Bool { project.isSmallWorksDocument }
-
-    private var sortedBookings: [Booking] {
-        bookings.sorted { booking1, booking2 in
-            let order1 = timeSlotOrder(booking1.timeSlot)
-            let order2 = timeSlotOrder(booking2.timeSlot)
-            if order1 != order2 {
-                return order1 < order2
-            }
-            let k1 = booking1.minutesSortKey(policy: payrollTimePolicy)
-            let k2 = booking2.minutesSortKey(policy: payrollTimePolicy)
-            if k1 != k2 {
-                return k1 < k2
-            }
-            if let operative1 = operativeStore.operatives.first(where: { $0.id == booking1.operativeId }),
-               let operative2 = operativeStore.operatives.first(where: { $0.id == booking2.operativeId }) {
-                return operative1.name < operative2.name
-            }
-            return false
-        }
-    }
-
-    private var managerBookingsThisProjectDay: [ManagerSiteBooking] {
-        managerScheduleStore.managerSiteBookings
-            .filter { booking in
-                booking.locationId == project.id &&
-                    (booking.locationType == .project || booking.locationType == .smallWork) &&
-                    CanonicalBusinessEngine.businessCalendar.isDate(booking.date, inSameDayAs: day) &&
-                    (scope == nil || DailyOverviewScopeSupport.isRowInScope(
-                        scope,
-                        personIds: [booking.userId],
-                        email: StaffEmailIdentity.account(forUserId: booking.userId, in: userStore.organizationUsers)?.email
-                    ))
-            }
-            .sorted { $0.minutesSortKey(policy: payrollTimePolicy) < $1.minutesSortKey(policy: payrollTimePolicy) }
-    }
-
-    private var subcontractorBookingsThisProjectDay: [SubcontractorBooking] {
-        // RULEBOOK 1.33.0 §6: subcontractor bookings only for admins (`isDailyOverviewRowInScope` with `subcontractor`).
-        guard DailyOverviewScopeSupport.isRowInScope(scope, personIds: [], email: nil, subcontractor: true) else { return [] }
-        return subcontractorStore.bookings
-            .filter { booking in
-                booking.projectId == project.id &&
-                    CanonicalBusinessEngine.businessCalendar.isDate(booking.date, inSameDayAs: day) &&
-                    booking.status.occupiesDay  // RULEBOOK `bookingOccupiesDay`
-            }
-            .sorted { $0.payrollMirrorBooking().minutesSortKey(policy: payrollTimePolicy) < $1.payrollMirrorBooking().minutesSortKey(policy: payrollTimePolicy) }
-    }
-
-    private var cardPeopleCount: Int {
-        var keys = Set<String>()
-        for booking in sortedBookings {
-            let email = emailForLabourBooking(
-                operativeId: booking.operativeId,
-                operatives: operativeStore.allOperatives,
-                users: userStore.organizationUsers
-            )
-            keys.insert(StaffEmailIdentity.personKey(email: email, fallbackId: "op:\(booking.operativeId.uuidString)"))
-        }
-        for booking in managerBookingsThisProjectDay {
-            let email = StaffEmailIdentity.account(forUserId: booking.userId, in: userStore.organizationUsers)?.email
-            keys.insert(StaffEmailIdentity.personKey(email: email, fallbackId: "u:\(booking.userId)"))
-        }
-        for booking in subcontractorBookingsThisProjectDay {
-            keys.insert("sub:\(booking.subcontractorId.uuidString)")
-        }
-        return keys.count
-    }
-
-    private var cardBookedHours: Double {
-        let p = payrollTimePolicy
-        var t = sortedBookings.reduce(0.0) { $0 + $1.paidBookedHours(policy: p) }
-        t += managerBookingsThisProjectDay.reduce(0.0) { $0 + $1.paidBookedHours(policy: p) }
-        t += subcontractorBookingsThisProjectDay.reduce(0.0) { $0 + $1.payrollMirrorBooking().paidBookedHours(policy: p) }
-        return t
-    }
-
-    /// The overtime rates of this card's bookings (`payrollHoursResult.outsideMultiplier` where hours are at a rate).
-    private var cardOvertimeMultiplier: Double? {
-        let p = payrollTimePolicy
-        var results = sortedBookings.map { $0.payrollHoursResult(policy: p) }
-        results += managerBookingsThisProjectDay.map { $0.payrollHoursResult(policy: p) }
-        results += subcontractorBookingsThisProjectDay.map { $0.payrollMirrorBooking().payrollHoursResult(policy: p) }
-        let rates = Set(results.filter { $0.outsideHours > 0 }.map(\.outsideMultiplier))
-        return rates.count == 1 ? rates.first : nil
-    }
-
-    private var cardBookedText: String {
-        let booked = cardBookedHours
-        let overtime = cardOvertimeHours > 0.05 ? cardOvertimeHours : 0
-        return CanonicalBusinessEngine.bookedWithOvertimeText(
-            bookedHours: booked, clockHours: overtime, multiplier: cardOvertimeMultiplier
-        ) ?? "\(ScheduleCoverageFormat.hours(booked))h booked"
-    }
-
-    /// Clock hours at the multiplier on this card (`CanonicalBusinessEngine` `payrollMultipliedHours.clockHours`, as web `bookedWithOvertimeText`
-    /// and the day tile), never `workedHoursSplit` (review 11 Nov).
-    private var cardOvertimeHours: Double {
-        let p = payrollTimePolicy
-        var results = sortedBookings.map { $0.payrollHoursResult(policy: p) }
-        results += managerBookingsThisProjectDay.map { $0.payrollHoursResult(policy: p) }
-        results += subcontractorBookingsThisProjectDay.map { $0.payrollMirrorBooking().payrollHoursResult(policy: p) }
-        return results.reduce(0.0) { $0 + ($1.multipliedHours?.clockHours ?? 0) }
-    }
-
-    /// Per-person pill: the pay rule's hours for that day (`payrollHoursResult`), never the clock duration —
-    /// "8h" for a Saturday window counting 8h, "13h (6.5h × 2)" for Sunday every hour ×2.
-    /// RULEBOOK 1.39.0 (owner answer 11 Nov): the pill is the hours only ("17.5h"); the sum behind it ("8.5h + 6h ×
-    /// 1.5 = 9h") is shown when the booking is opened. The figure is `payrollHoursResult.totalPaidHours`.
-    private static func paidHoursPill(_ result: PayrollHoursResult) -> String {
-        ScheduleCoverageFormat.hours(result.totalPaidHours) + "h"
-    }
-
-    /// RULEBOOK 1.39.0: the row's subtitle is the booking's times only ("Custom 07:00–22:00"); the hours are the pill.
-    /// Shared with the Other / Site survey rows (owner report 17 Nov), so both say the times the same way.
-    static func timesOnlySubtitle(_ booking: Booking, fallback: String) -> String {
-        guard let s = booking.workStartTime, let e = booking.workEndTime, !s.isEmpty, !e.isEmpty else { return fallback }
-        return booking.timeSlot == .customHours ? "Custom \(s)–\(e)" : fallback
-    }
-
-    private var mergedPersonRows: [ProjectDayPersonRow] {
-        let p = payrollTimePolicy
-        var keyed: [(Int, String, ProjectDayPersonRow)] = []
-        // Read once per pass (RULEBOOK §6: every users document, not only the listed roster).
-        let operatives = operativeStore.allOperatives
-        let nameUsers = userStore.bookingNameUsers
-        for b in sortedBookings {
-            let personName = rosterNameForLabourBooking(
-                operativeId: b.operativeId,
-                operatives: operatives,
-                users: nameUsers
-            )
-            let sub = b.scheduleCoverageSubtitle(policy: p)
-            let row = ProjectDayPersonRow(
-                id: "op-\(b.id.uuidString)",
-                name: personName,
-                subtitle: Self.timesOnlySubtitle(b, fallback: sub.text),
-                subtitleOvertime: sub.emphasizedOvertime,
-                pillText: Self.paidHoursPill(b.payrollHoursResult(policy: p)),
-                pillOvertime: sub.emphasizedOvertime,
-                typeChip: DailyOverviewTypeChip.kind(for: b.payrollHoursResult(policy: p), timeSlot: b.timeSlot.rawValue),
-                initials: PlannerUIInitials.from(personName),
-                gradientPair: initialsGradient(for: personName),
-                operativeBooking: b,
-                managerBooking: nil,
-                subcontractorBooking: nil
-            )
-            keyed.append((b.minutesSortKey(policy: p), personName, row))
-        }
-        for b in managerBookingsThisProjectDay {
-            let sub = b.scheduleCoverageSubtitle(policy: p)
-            let row = ProjectDayPersonRow(
-                id: "mgr-\(b.id.uuidString)",
-                name: managerName(userId: b.userId),
-                subtitle: Self.timesOnlySubtitle(b.operativePayrollProbe(), fallback: sub.text),
-                subtitleOvertime: sub.emphasizedOvertime,
-                pillText: Self.paidHoursPill(b.payrollHoursResult(policy: p)),
-                pillOvertime: sub.emphasizedOvertime,
-                typeChip: DailyOverviewTypeChip.kind(for: b.payrollHoursResult(policy: p), timeSlot: b.timeSlot.rawValue),
-                initials: PlannerUIInitials.from(managerName(userId: b.userId)),
-                gradientPair: initialsGradient(for: managerName(userId: b.userId)),
-                operativeBooking: nil,
-                managerBooking: b,
-                subcontractorBooking: nil
-            )
-            let tie = managerName(userId: b.userId)
-            keyed.append((b.minutesSortKey(policy: p), tie, row))
-        }
-        for b in subcontractorBookingsThisProjectDay {
-            let mirror = b.payrollMirrorBooking()
-            let sub = mirror.scheduleCoverageSubtitle(policy: p)
-            let firm = subcontractorStore.subcontractors.first(where: { $0.id == b.subcontractorId })
-            let baseName = firm?.name ?? "Subcontractor"
-            let row = ProjectDayPersonRow(
-                id: "sub-\(b.id.uuidString)",
-                name: baseName,
-                bookedOperativeNames: b.bookedOperativeNames(subcontractor: firm),
-                subtitle: Self.timesOnlySubtitle(mirror, fallback: sub.text),
-                subtitleOvertime: sub.emphasizedOvertime,
-                pillText: Self.paidHoursPill(mirror.payrollHoursResult(policy: p)),
-                pillOvertime: sub.emphasizedOvertime,
-                typeChip: DailyOverviewTypeChip.kind(for: mirror.payrollHoursResult(policy: p), timeSlot: mirror.timeSlot.rawValue),
-                initials: PlannerUIInitials.from(baseName),
-                gradientPair: initialsGradient(for: baseName),
-                operativeBooking: nil,
-                managerBooking: nil,
-                subcontractorBooking: b
-            )
-            keyed.append((mirror.minutesSortKey(policy: p), baseName, row))
-        }
-        return keyed.sorted {
-            if $0.0 != $1.0 { return $0.0 < $1.0 }
-            return $0.1.localizedCaseInsensitiveCompare($1.1) == .orderedAscending
-        }.map(\.2)
-    }
+    /// The stored bookings behind the rows, by id (for "Pending sync").
+    var labourBookings: [String: Booking] = [:]
+    var managerBookings: [String: ManagerSiteBooking] = [:]
+    var onEdit: ((CanonicalDailyOverviewDay.PersonRow) -> Void)?
 
     var body: some View {
+        let smallWorks = card.isSmallWorks
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top, spacing: 10) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(smallWorksFlow ? ProjectWorksRevampColors.amberTint : ProjectWorksRevampColors.greenTint)
+                        .fill(smallWorks ? ProjectWorksRevampColors.amberTint : ProjectWorksRevampColors.greenTint)
                         .frame(width: 32, height: 32)
-                    Image(systemName: smallWorksFlow ? "hammer.fill" : "folder.fill")
+                    Image(systemName: smallWorks ? "hammer.fill" : "folder.fill")
                         .font(.system(size: 16, weight: .medium))
-                        .foregroundStyle(smallWorksFlow ? ProjectWorksRevampColors.upcomingAmber : ProjectWorksRevampColors.activeGreen)
+                        .foregroundStyle(smallWorks ? ProjectWorksRevampColors.upcomingAmber : ProjectWorksRevampColors.activeGreen)
                 }
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
-                        Text(project.jobNumber)
+                        Text(card.jobNumber)
                             .font(.system(size: 14, weight: .medium))
-                            .foregroundStyle(smallWorksFlow ? ProjectWorksRevampColors.upcomingAmber : ProjectWorksRevampColors.blue)
-                        Text(project.siteName)
+                            .foregroundStyle(smallWorks ? ProjectWorksRevampColors.upcomingAmber : ProjectWorksRevampColors.blue)
+                        Text(card.siteName)
                             .font(.system(size: 14, weight: .medium))
                             .foregroundStyle(ProjectWorksRevampColors.ink)
-                        if smallWorksFlow {
+                        if smallWorks {
                             Text("SMALL WORKS")
                                 .font(.system(size: 8, weight: .medium))
                                 .foregroundStyle(ProjectWorksRevampColors.upcomingAmber)
@@ -2050,21 +1528,18 @@ struct ProjectBookingCard: View {
                         }
                         Spacer(minLength: 0)
                     }
-                    HStack(spacing: 4) {
-                        // RULEBOOK 1.39.0 `bookedWithOvertimeText`: "60.5h booked (incl. 12h OT × 1.5)" — the overtime is
-                        // part of the booked hours (was "· +12h OT").
-                        Text("\(cardPeopleCount) \(cardPeopleCount == 1 ? "person" : "people") · \(cardBookedText)")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(ProjectWorksRevampColors.muted)
-                    }
+                    // RULEBOOK 1.39.0 `bookedWithOvertimeText`: "60.5h booked (incl. 12h OT × 1.5)".
+                    Text("\(card.peopleCount) \(card.peopleCount == 1 ? "person" : "people") · \(card.bookedText)")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(ProjectWorksRevampColors.muted)
                 }
             }
             .padding(.bottom, 10)
             Divider().overlay(ProjectWorksRevampColors.border)
                 .padding(.bottom, 8)
-            ForEach(Array(mergedPersonRows.enumerated()), id: \.1.id) { idx, row in
-                projectPersonRowView(row)
-                if idx < mergedPersonRows.count - 1 {
+            ForEach(Array(card.people.enumerated()), id: \.element.id) { idx, row in
+                personRowView(row)
+                if idx < card.people.count - 1 {
                     Divider().overlay(ProjectWorksRevampColors.border)
                 }
             }
@@ -2072,15 +1547,17 @@ struct ProjectBookingCard: View {
     }
 
     @ViewBuilder
-    private func projectPersonRowView(_ row: ProjectDayPersonRow) -> some View {
-        let isEditable = canEditBookings && (row.operativeBooking != nil || row.managerBooking != nil || row.subcontractorBooking != nil)
+    private func personRowView(_ row: CanonicalDailyOverviewDay.PersonRow) -> some View {
+        let isEditable = canEditBookings && onEdit != nil
+        // RULEBOOK 1.120.0 §6 (owner decision 8 Dec, item 8): amber only on "OT only" rows (`overtimeColour`).
+        let amber = row.overtimeColour
         let content = HStack(alignment: .center, spacing: 9) {
             Text(row.initials)
                 .font(.system(size: 10, weight: .medium))
                 .foregroundStyle(Color.white)
                 .frame(width: 26, height: 26)
                 .background(
-                    LinearGradient(colors: row.gradientPair, startPoint: .topLeading, endPoint: .bottomTrailing)
+                    LinearGradient(colors: DailyOverviewInitialsPalette.colors(for: row.name), startPoint: .topLeading, endPoint: .bottomTrailing)
                 )
                 .clipShape(Circle())
             VStack(alignment: .leading, spacing: 2) {
@@ -2088,37 +1565,28 @@ struct ProjectBookingCard: View {
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(ProjectWorksRevampColors.ink)
                     .lineLimit(1)
-                if !row.bookedOperativeNames.isEmpty {
-                    ForEach(Array(row.bookedOperativeNames.enumerated()), id: \.offset) { _, opName in
-                        Text(opName)
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(ProjectWorksRevampColors.muted)
-                            .lineLimit(1)
-                    }
-                }
+                // RULEBOOK 1.120.0 §6 (item 2): the row's line in the iPhone's words (`dailyOverviewRowSubtitle`).
                 Text(row.subtitle)
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(row.subtitleOvertime ? ProjectWorksRevampColors.upcomingAmber : ProjectWorksRevampColors.activeGreen)
+                    .foregroundStyle(amber ? ProjectWorksRevampColors.upcomingAmber : ProjectWorksRevampColors.activeGreen)
                     .lineLimit(2)
                 // RULEBOOK §2: queued offline change not yet confirmed by the server.
-                if let b = row.operativeBooking {
-                    PendingSyncIndicator(booking: b)
-                } else if let b = row.managerBooking {
-                    PendingSyncIndicator(managerBooking: b)
+                if let id = row.bookingId, row.kind == "operative", let booking = labourBookings[id] {
+                    PendingSyncIndicator(booking: booking)
+                } else if let id = row.bookingId, row.kind == "manager", let booking = managerBookings[id] {
+                    PendingSyncIndicator(managerBooking: booking)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             VStack(alignment: .trailing, spacing: 4) {
                 Text(row.pillText)
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(row.pillOvertime ? ProjectWorksRevampColors.upcomingAmber : ProjectWorksRevampColors.activeGreen)
+                    .foregroundStyle(amber ? ProjectWorksRevampColors.upcomingAmber : ProjectWorksRevampColors.activeGreen)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
-                    .background(row.pillOvertime ? ProjectWorksRevampColors.upcomingAmber.opacity(0.16) : ProjectWorksRevampColors.greenTint)
+                    .background(amber ? ProjectWorksRevampColors.upcomingAmber.opacity(0.16) : ProjectWorksRevampColors.greenTint)
                     .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
-                if let chip = row.typeChip {
-                    DailyOverviewTypeChip(kind: chip)
-                }
+                DailyOverviewTypeChip(kind: DailyOverviewTypeChip.kind(for: row.cell))
             }
             .fixedSize()
             if isEditable {
@@ -2132,13 +1600,7 @@ struct ProjectBookingCard: View {
 
         if isEditable {
             Button {
-                if let b = row.operativeBooking {
-                    onEditOperative?(b)
-                } else if let b = row.managerBooking {
-                    onEditManager?(b)
-                } else if let b = row.subcontractorBooking {
-                    onEditSubcontractor?(b)
-                }
+                onEdit?(row)
             } label: {
                 content
             }
@@ -2148,54 +1610,11 @@ struct ProjectBookingCard: View {
             content
         }
     }
-
-    private func managerName(userId: String) -> String {
-        dailyOverviewManagerName(userId: userId, users: userStore.organizationUsers)
-    }
-
-    private func initialsGradient(for name: String) -> [Color] {
-        let palettes: [[Color]] = [
-            [Color(red: 0.094, green: 0.373, blue: 0.651), Color(red: 0.216, green: 0.541, blue: 0.867)],
-            [Color(red: 0.6, green: 0.208, blue: 0.337), Color(red: 0.761, green: 0.333, blue: 0.471)],
-            [Color(red: 0.325, green: 0.29, blue: 0.718), Color(red: 0.498, green: 0.467, blue: 0.867)],
-            [Color(red: 0.2, green: 0.55, blue: 0.42), Color(red: 0.35, green: 0.72, blue: 0.55)],
-        ]
-        var hasher = Hasher()
-        hasher.combine(name)
-        let hash = hasher.finalize()
-        let idx = ((hash % palettes.count) + palettes.count) % palettes.count
-        return palettes[idx]
-    }
-
-    private func timeSlotOrder(_ timeSlot: TimeSlot) -> Int {
-        switch timeSlot {
-        case .morning: return 1
-        case .afternoon: return 2
-        case .fullDay: return 3
-        case .customHours: return 3
-        case .evening: return 4
-        case .overtime: return 5
-        }
-    }
-}
-
-/// The name on a Daily Overview manager row (By project and Other / Site survey): the account the stored id names
-/// (`StaffEmailIdentity.account`, the lookup these rows always used) — its full name, else its email — and
-/// `unknownLabourPersonName` ("Unknown person") when there is none, as web and the labour rows do (owner rule
-/// 17 Nov: both apps match). It used to show the stored id.
-func dailyOverviewManagerName(userId: String, users: [AppUser]) -> String {
-    if let user = StaffEmailIdentity.account(forUserId: userId, in: users) {
-        let name = user.fullName.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !name.isEmpty { return name }
-        let email = user.email.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !email.isEmpty { return email }
-    }
-    return unknownLabourPersonName
 }
 
 /// The Daily Overview Type chip (owner answer 17 Nov: iOS matches web). Its kind is the rulebook's
 /// (`scheduleCellHours` → `scheduleCellKind`, RULEBOOK 1.37.0 §21) and its words are `JOB_SCHEDULE_LEGEND`
-/// (Standard / Std + OT / OT only / Half day). Display only: the figures are the booking's `payrollHoursResult`.
+/// (Standard / Std + OT / OT only / Half day). Display only: the kind comes with each `dailyOverviewDay` row.
 struct DailyOverviewTypeChip: View {
     struct Kind: Equatable {
         /// standard, split, otOnly or halfDay (`scheduleCellKind.tone`).
@@ -2205,15 +1624,9 @@ struct DailyOverviewTypeChip: View {
 
     let kind: Kind
 
-    /// The chip for a booking's pay-rule result and stored slot; nil only when the script did not answer.
-    static func kind(for result: PayrollHoursResult, timeSlot: String?) -> Kind? {
-        guard let hours = CanonicalBusinessEngine.scheduleCellHours(result.scheduleCellHoursInput),
-              let cell = CanonicalBusinessEngine.scheduleCellKind(
-                  paidHours: hours.paidHours,
-                  overtimeHours: hours.overtimeHours,
-                  timeSlot: timeSlot
-              ) else { return nil }
-        return Kind(tone: cell.tone, label: label(forTone: cell.tone))
+    /// The chip for a row's tile kind (`dailyOverviewDay` person row `cell`, `scheduleCellKind`).
+    static func kind(for cell: CanonicalDailyOverviewDay.Cell) -> Kind {
+        Kind(tone: cell.tone, label: label(forTone: cell.tone))
     }
 
     /// `JOB_SCHEDULE_LEGEND` = Standard, Std + OT, OT only, Ann. leave, Half day (the web chip's words).
@@ -2249,33 +1662,9 @@ struct DailyOverviewTypeChip: View {
     }
 }
 
-private struct ProjectDayPersonRow: Identifiable {
-    let id: String
-    let name: String
-    var bookedOperativeNames: [String] = []
-    let subtitle: String
-    let subtitleOvertime: Bool
-    let pillText: String
-    let pillOvertime: Bool
-    /// The Type chip (Standard / Std + OT / OT only / Half day), as web's By project rows (owner answer 17 Nov).
-    var typeChip: DailyOverviewTypeChip.Kind? = nil
-    let initials: String
-    let gradientPair: [Color]
-    let operativeBooking: Booking?
-    let managerBooking: ManagerSiteBooking?
-    let subcontractorBooking: SubcontractorBooking?
-}
-
 private extension View {
     /// White (dark: raised grey) rounded card on the Daily overview's light sheet.
     func ppDailyOverviewCard() -> some View {
         background(PPColor.card, in: RoundedRectangle(cornerRadius: PPMetrics.cardRadius, style: .continuous))
     }
-}
-
-
-/// One unbooked person on Daily Overview, keyed by the rulebook row id (`unbookedLabourRowsOnDay`), not the name.
-struct DailyOverviewUnbookedRow: Identifiable, Hashable {
-    let id: String
-    let name: String
 }

@@ -357,6 +357,359 @@ nonisolated struct CanonicalUnbookedLabourRow: Codable, Equatable, Sendable {
     var message: String
 }
 
+// MARK: - Daily Overview (RULEBOOK 1.118.0–1.121.3 §6, `dailyOverviewDay` / `dailyOverviewSettings`)
+
+/// A JSON value carried through unchanged (the working-hours state, the viewer's permissions): the script reads it,
+/// Swift never does. Plain transport, no rule.
+nonisolated enum CanonicalJSONValue: Codable, Hashable, Sendable {
+    case null
+    case bool(Bool)
+    case number(Double)
+    case string(String)
+    case array([CanonicalJSONValue])
+    case object([String: CanonicalJSONValue])
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if container.decodeNil() { self = .null }
+        else if let value = try? container.decode(Bool.self) { self = .bool(value) }
+        else if let value = try? container.decode(Double.self) { self = .number(value) }
+        else if let value = try? container.decode(String.self) { self = .string(value) }
+        else if let value = try? container.decode([CanonicalJSONValue].self) { self = .array(value) }
+        else { self = .object(try container.decode([String: CanonicalJSONValue].self)) }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .null: try container.encodeNil()
+        case .bool(let value): try container.encode(value)
+        case .number(let value): try container.encode(value)
+        case .string(let value): try container.encode(value)
+        case .array(let value): try container.encode(value)
+        case .object(let value): try container.encode(value)
+        }
+    }
+
+    /// A JSON object or array from `JSONSerialization` (dictionaries, arrays, NSNumber, NSNull) as a value.
+    static func from(_ any: Any?) -> CanonicalJSONValue? {
+        guard let any, !(any is NSNull) else { return .null }
+        guard JSONSerialization.isValidJSONObject([any]),
+              let data = try? JSONSerialization.data(withJSONObject: [any]),
+              let list = try? JSONDecoder().decode([CanonicalJSONValue].self, from: data) else { return nil }
+        return list.first
+    }
+}
+
+/// `dailyOverviewSettings(input)`: the organisation document as stored (Timestamps as `{ seconds, nanoseconds }`).
+nonisolated struct CanonicalDailyOverviewSettingsInput: Encodable, Sendable {
+    var organizationId: String?
+    var liveOrganizationId: String
+    var data: CanonicalJSONValue
+    var dayKey: String
+    var timeZone: String
+    /// ISO-8601.
+    var now: String
+}
+
+/// `DailyOverviewSettings`. The working hours are passed back to `dailyOverviewDay` untouched.
+nonisolated struct CanonicalDailyOverviewSettings: Codable, Hashable, Sendable {
+    var payrollPolicy: CanonicalJSONValue
+    var includeWeekendsForUnbookedLabour: Bool
+    var excludedUserIdsFromUnbookedWarnings: [String]
+    var weekendCoverage: CanonicalJSONValue?
+    var payrollPolicyState: CanonicalJSONValue?
+}
+
+/// `DailyOverviewDayInput`: plain JSON, day keys in the organisation zone, documents as the rulebook readers give them
+/// (field names as `lib/canonical/dailyOverview.ts`). RULEBOOK 1.121.0 §6: a booking carries `date` (ISO-8601) or
+/// `dateMs` (epoch ms, as the readers return it); a non-blank `date` wins. The app sends `dateMs`.
+nonisolated struct CanonicalDailyOverviewDayInput: Codable, Hashable, Sendable {
+    struct Job: Codable, Hashable, Sendable {
+        var id: String
+        var jobNumber: String
+        var siteName: String
+        var jobType: String?
+        /// `projects` or `smallWorks`.
+        var collection: String?
+    }
+
+    struct LabourBooking: Codable, Hashable, Sendable {
+        var id: String
+        var operativeId: String
+        var projectId: String?
+        /// ISO-8601 (web) or nil; `dateMs` is read when this is missing.
+        var date: String? = nil
+        var dateMs: Double? = nil
+        var status: String?
+        var timeSlot: String?
+        /// "HH:mm" (a clock stored as an instant is turned into the organisation zone's "HH:mm" first).
+        var workStartTime: String?
+        var workEndTime: String?
+        var isBreakRemoved: Bool?
+        var otMultiplierOverride: Double?
+    }
+
+    struct PlaceBooking: Codable, Hashable, Sendable {
+        var id: String
+        var userId: String
+        var date: String? = nil
+        var dateMs: Double? = nil
+        var timeSlot: String?
+        var locationType: String?
+        var locationId: String?
+        var customLocationName: String?
+        var workStartTime: String?
+        var workEndTime: String?
+        var isBreakRemoved: Bool?
+        var otMultiplierOverride: Double?
+    }
+
+    struct SubcontractorBooking: Codable, Hashable, Sendable {
+        var id: String
+        var subcontractorId: String
+        var projectId: String?
+        var date: String? = nil
+        var dateMs: Double? = nil
+        var status: String?
+        var timeSlot: String?
+        var workStartTime: String?
+        var workEndTime: String?
+        var isBreakRemoved: Bool?
+        var bookedContactIds: [String]?
+        var bookedOperativeNames: [String]?
+    }
+
+    struct Holiday: Codable, Hashable, Sendable {
+        var id: String
+        var userId: String?
+        var operativeId: String?
+        var status: String?
+        var timeSlot: String?
+        var startDayKey: String?
+        var endDayKey: String?
+        var dayKeyTimeZone: String?
+        var startDate: String?
+        var endDate: String?
+    }
+
+    struct Permissions: Codable, Hashable, Sendable {
+        var adminAccess: Bool?
+        var manager: Bool?
+        var operativeMode: Bool?
+    }
+
+    struct User: Codable, Hashable, Sendable {
+        var id: String
+        var email: String?
+        var firstName: String?
+        var surname: String?
+        var lastName: String?
+        var name: String?
+        var displayName: String?
+        var isActive: Bool?
+        var passwordSet: Bool?
+        var status: String?
+        var role: String?
+        var isSuperAdmin: Bool?
+        var permissions: Permissions?
+        var formerUserIds: [String]?
+        var sameEmailUserIds: [String]?
+        var ghost: Bool?
+        var mobileNumber: String?
+        var assignedManagerUserIds: [String]?
+        var assignedManagerUserId: String?
+        var hasNoLineManager: Bool?
+    }
+
+    struct Operative: Codable, Hashable, Sendable {
+        var id: String
+        var firstName: String?
+        var lastName: String?
+        var email: String?
+        var isActive: Bool?
+        var linkedUserId: String?
+        var qualifications: [CanonicalJSONValue]?
+        var qualificationCertificateURLs: [String: CanonicalJSONValue]?
+        var qualificationExpiryDates: [String: CanonicalJSONValue]?
+    }
+
+    struct SubcontractorContact: Codable, Hashable, Sendable {
+        var id: String
+        var name: String
+    }
+
+    struct Subcontractor: Codable, Hashable, Sendable {
+        var id: String
+        var name: String
+        var contacts: [SubcontractorContact]?
+    }
+
+    struct Settings: Codable, Hashable, Sendable {
+        var payrollPolicy: CanonicalJSONValue?
+        var payrollPolicyState: CanonicalJSONValue?
+        var includeWeekendsForUnbookedLabour: Bool?
+        var excludedUserIdsFromUnbookedWarnings: [String]?
+        var weekendCoverage: CanonicalJSONValue?
+        var bankHolidayDayKeys: [String]?
+    }
+
+    struct ViewerRole: Codable, Hashable, Sendable {
+        var isSuperAdmin: Bool
+        var isAdmin: Bool
+        var isManager: Bool
+        var isOperativeMode: Bool
+    }
+
+    struct ViewerToggles: Codable, Hashable, Sendable {
+        var projects: Bool?
+        var smallWorks: Bool?
+    }
+
+    /// `JobAccessViewer`.
+    struct Viewer: Codable, Hashable, Sendable {
+        var role: ViewerRole
+        var toggles: ViewerToggles?
+        var uid: String?
+        var ids: [String]
+        var email: String?
+    }
+
+    var dayKey: String
+    /// ISO-8601.
+    var now: String
+    var timeZone: String
+    var jobs: [Job]
+    var bookings: [LabourBooking]
+    var managerSiteBookings: [PlaceBooking]
+    var holidays: [Holiday]
+    var users: [User]
+    var userIdAliases: [String: String]?
+    var operatives: [Operative]
+    var subcontractorBookings: [SubcontractorBooking]?
+    var subcontractors: [Subcontractor]?
+    var settings: Settings
+    var viewer: Viewer?
+    var enforcedReads: Bool?
+}
+
+/// `DailyOverviewDay`: rows name documents by id; every text is made by the script.
+nonisolated struct CanonicalDailyOverviewDay: Codable, Hashable, Sendable {
+    struct Cell: Codable, Hashable, Sendable {
+        /// standard, split, otOnly or halfDay (`scheduleCellKind`).
+        var tone: String
+        var standardHours: Double
+        var overtimeHours: Double
+        var halfLabel: String?
+    }
+
+    struct BookingPart: Codable, Hashable, Sendable {
+        var shift: String
+        var times: String?
+    }
+
+    struct PersonRow: Codable, Hashable, Sendable {
+        var id: String
+        var personKey: String
+        var name: String
+        var initials: String
+        var subtitle: String
+        var pillText: String
+        var hours: Double
+        var bookedOperativeNames: [String]
+        /// operative, manager or subcontractor.
+        var kind: String
+        var bookingId: String?
+        var userId: String?
+        var operativeId: String?
+        var projectId: String?
+        var locationType: String?
+        var customLocationName: String?
+        var timeSlotRaw: String?
+        var workStartTime: String?
+        var workEndTime: String?
+        var otClockHours: Double?
+        var otMultipliers: [Double]?
+        var cellPaidHours: Double
+        var cellOvertimeHours: Double
+        var cell: Cell
+        var cellSlot: String?
+        var bookingParts: [BookingPart]
+        /// RULEBOOK 1.120.0 §6 (owner decision 8 Dec, item 8): the row is in the overtime colour ("OT only" rows only).
+        var overtimeColour: Bool
+    }
+
+    struct JobCard: Codable, Hashable, Sendable {
+        var key: String
+        var jobId: String?
+        var jobNumber: String
+        var siteName: String
+        var isSmallWorks: Bool
+        var bookingIds: [String]
+        var people: [PersonRow]
+        var peopleCount: Int
+        var bookedHours: Double
+        var bookedText: String
+        var overtimeClockHours: Double
+        var overtimeMultiplier: Double?
+    }
+
+    /// `DailyOverviewLeaveRow`: `id` is the leave record's id; `slotLabel` is `leaveHalfDayLabel` ("Full day",
+    /// "AM 07:30–11:45").
+    struct LeaveRow: Codable, Hashable, Sendable {
+        var id: String
+        var personName: String
+        var slotLabel: String
+    }
+
+    struct CustomGroup: Codable, Hashable, Sendable {
+        var name: String
+        var bookingIds: [String]
+    }
+
+    struct OtherGroup: Codable, Hashable, Sendable {
+        /// office, working_from_home or custom.
+        var kind: String
+        var name: String
+        var rows: [PersonRow]
+    }
+
+    var dayKey: String
+    var dayLabel: String
+    var isToday: Bool
+    var isWeekday: Bool
+    var labourHours: Double
+    var standardWorkedHours: Double
+    /// RULEBOOK 1.121.3: the three figures as Daily Overview prints them (`formatOverviewHours`), with no unit.
+    var labourHoursText: String
+    var standardWorkedHoursText: String
+    var overtimeWorkedHoursText: String
+    var overtimeWorkedHours: Double
+    var overtimeBreakHours: Double
+    var overtimeText: String?
+    var overtimeMultiplier: Double
+    var peopleCount: Int
+    var jobsCount: Int
+    var bookedPeopleCount: Int
+    var unbookedCount: Int
+    var unbookedNames: [String]
+    var leaveCoverRows: [CanonicalLeaveCoverageRow]
+    var officeCount: Int
+    var wfhCount: Int
+    var onSiteCount: Int
+    var officeBookingIds: [String]
+    var wfhBookingIds: [String]
+    var siteSurveyBookingIds: [String]
+    var customGroups: [CustomGroup]
+    var otherGroups: [OtherGroup]
+    var siteSurveyRows: [PersonRow]
+    var holidayIds: [String]
+    /// RULEBOOK 1.121.3: the "Annual leave" rows, ready to show, in `holidayIds` order.
+    var leaveRows: [LeaveRow]
+    var jobCards: [JobCard]
+    var empty: Bool
+}
+
 nonisolated enum CanonicalBusinessEngine {
     /// Organisation calendar in `organizationTimeZone(countryCode)` (RULEBOOK §1). Device time zone must not decide pay periods or warning windows.
     static var businessCalendar: Calendar {
@@ -868,6 +1221,35 @@ nonisolated enum CanonicalBusinessEngine {
     /// The same rows as `unbookedLabourRows` for one London day. Not a second person loop.
     static func unbookedLabourRowsOnDay(_ input: CanonicalUnbookedLabourDayInput) -> [CanonicalUnbookedLabourRow]? {
         decode([CanonicalUnbookedLabourRow].self, function: "unbookedLabourRowsOnDay", arguments: [input])
+    }
+
+    /// RULEBOOK 1.118.0–1.121.3 §6: Daily Overview's whole day (`dailyOverviewDay`). Plain JSON in and out; nil when the
+    /// script did not answer. Build the input with `DailyOverviewInput`.
+    static func dailyOverviewDay(_ input: CanonicalDailyOverviewDayInput) -> CanonicalDailyOverviewDay? {
+        decode(CanonicalDailyOverviewDay.self, function: "dailyOverviewDay", arguments: [input])
+    }
+
+    /// RULEBOOK 1.118.0 §6: the day's settings from the organisation document (`dailyOverviewSettings`); nil while the
+    /// open organisation's document is not loaded (keep what you had).
+    static func dailyOverviewSettings(_ input: CanonicalDailyOverviewSettingsInput) -> CanonicalDailyOverviewSettings? {
+        decode(CanonicalDailyOverviewSettings.self, function: "dailyOverviewSettings", arguments: [input])
+    }
+
+    /// RULEBOOK 1.121.3 §6 `formatOverviewHours(hours)`: hours as Daily Overview prints them, no unit ("8", "7.5",
+    /// "7.27"). Nil when the script did not answer.
+    static func formatOverviewHours(_ hours: Double) -> String? {
+        callJSON("formatOverviewHours", arguments: [hours]) as? String
+    }
+
+    /// RULEBOOK 1.121.3 §23 `homeHeaderDayLabel(atMs, timeZone)`: Home's date line, the organisation's day in fixed
+    /// English words ("Tuesday 8 Dec"). Nil when the script did not answer.
+    static func homeHeaderDayLabel(atMs: Double, timeZone: String) -> String? {
+        callJSON("homeHeaderDayLabel", arguments: [atMs, timeZone]) as? String
+    }
+
+    /// `formatClockMinutes(minutes)`: minutes after midnight as "HH:mm" ("07:30"). Nil when the script did not answer.
+    static func formatClockMinutes(_ minutes: Int) -> String? {
+        callJSON("formatClockMinutes", arguments: [minutes]) as? String
     }
 
     /// True when a booking with this stored status fills its day (confirmed, tentative, pending, completed).

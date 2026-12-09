@@ -74,7 +74,6 @@ final class RulebookBypassGuardTests: XCTestCase {
             "Views/CreateProjectView.swift": 2,
             "Views/CreateSmallWorksView.swift": 2,
             "Views/DLModels.swift": 1,
-            "Views/DailyOverviewView.swift": 3,
             "Views/EditMaterialView.swift": 1,
             "Views/EditProjectView.swift": 1,
             "Views/HolidayView.swift": 2,
@@ -152,6 +151,8 @@ final class RulebookBypassGuardTests: XCTestCase {
         ],
         "rawLineManagerIds": [
             "Core/DeferredLeaveNotices.swift": 1,
+            // P16: passes the stored `assignedManagerUserId` into `dailyOverviewDay` (manager scope); decides nothing itself.
+            "Core/DailyOverviewInput.swift": 1,
             // Passes the stored fields into `organizationLineManagerFields` and stores its answer; decides nothing itself.
             "Core/FirebaseBackend+OrganizationMembership.swift": 5,
             "Core/LineManagerSupport.swift": 2,
