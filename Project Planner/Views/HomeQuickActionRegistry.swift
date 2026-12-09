@@ -265,12 +265,14 @@ enum HomeQuickActionRegistry {
             return !userStore.isOperativeMode() && userStore.canViewProjects()
         case HomeQuickActionID.staffSiteAudit.rawValue:
             return !userStore.isOperativeMode() && (userStore.canViewSiteAudit() || userStore.isHomeProfileLoading)
+        // RULEBOOK 1.119.0 §35 `navigationPages`: the Managers, Operatives and Sub Contractors tiles open those pages,
+        // so they ask the same rule as the tab bar (owner Q6: Sub Contractors waits for the profile).
         case HomeQuickActionID.staffManagers.rawValue:
-            return !userStore.isOperativeMode() && userStore.hasAdminAccess()
+            return userStore.canViewManagers()
         case HomeQuickActionID.staffOperatives.rawValue:
-            return !userStore.isOperativeMode() && userStore.canViewOperatives()
+            return userStore.canViewOperatives()
         case HomeQuickActionID.staffSubcontractors.rawValue:
-            return !userStore.isOperativeMode() && (userStore.canManageSubcontractors() || userStore.isHomeProfileLoading)
+            return userStore.canManageSubcontractors()
         case HomeQuickActionID.staffSiteMap.rawValue:
             return !userStore.isOperativeMode() && userStore.hasAdminAccess()
         case HomeQuickActionID.staffSettings.rawValue:
@@ -301,7 +303,7 @@ enum HomeQuickActionRegistry {
                          && userStore.displayUser?.permissions.manager == true
                          && userStore.displayUser?.permissions.operatives == true))
         case HomeQuickActionID.staffHelp.rawValue:
-            return !userStore.isOperativeMode()
+            return userStore.canViewHelp()
         case HomeQuickActionID.staffHoliday.rawValue:
             return userStore.isAnnualLeaveFeatureEnabled()
         case HomeQuickActionID.staffGeneralAppSettings.rawValue:

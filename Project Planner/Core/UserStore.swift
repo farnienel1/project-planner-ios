@@ -1720,9 +1720,22 @@ class UserStore: ObservableObject {
         return currentUser.isRosterAdmin
     }
 
-    /// Holiday stays available when a person has no paid allowance. `annualLeaveEnabled` is the allowance, not this switch.
+    /// RULEBOOK 1.119.0 §35 `navigationPages(user, { profileLoading })` through `CanonicalBusinessEngine`: the main
+    /// pages this person gets (tab bar, main menu, Home tiles and the page guards behind them). `displayUser` is passed
+    /// as `permissionSubject`, so a role preview gets the preset's pages. The only "who sees which page" rule here.
+    func navigationPages() -> [RulebookNavigationPage] {
+        CanonicalBusinessEngine.navigationPages(displayUser?.permissionSubject, profileLoading: isHomeProfileLoading)
+    }
+
+    /// `navigationPages()` holds `page` (RULEBOOK §35 `canOpenNavigationPage`).
+    func canOpenPage(_ page: RulebookNavigationPage) -> Bool {
+        navigationPages().contains(page)
+    }
+
+    /// Annual Leave page (§35: everyone). Holiday stays available when a person has no paid allowance;
+    /// `annualLeaveEnabled` is the allowance, not this switch.
     func isAnnualLeaveFeatureEnabled() -> Bool {
-        true
+        canOpenPage(.annualLeave)
     }
 
     /// Shared cross-platform nav label from `organizations/{orgId}.settings.uiLabels.navigationLabels`.
@@ -1755,13 +1768,9 @@ class UserStore: ObservableObject {
         return hasAdminAccess() || hasPermission { $0.permissions.adminAccess }
     }
     
+    /// Operatives page (§35, owner Q1): the Super Admin, else `canManageOperatives`.
     func canViewOperatives() -> Bool {
-        if isOperativeMode() { return false }
-        guard let u = displayUser else { return false }
-        // Super admin keeps the Operatives page. Everyone else follows `canManageOperatives` (RULEBOOK §11: above
-        // operative level with the Operatives toggle in effect; admins have it on and locked).
-        if u.isSuperAdmin { return true }
-        return CanonicalBusinessEngine.canManageOperatives(u.permissionSubject)
+        canOpenPage(.operatives)
     }
     
     /// Organisation material catalogue (batch upload, CRUD). RULEBOOK 1.33.0 §16 `canManageMaterialCatalogue` (owner
@@ -1772,13 +1781,9 @@ class UserStore: ObservableObject {
         return CanonicalBusinessEngine.canManageMaterialCatalogue(Self.staffAccountRole(for: u))
     }
 
-    /// Wholesalers page. Off hides the page. Super admin is unchanged.
+    /// Wholesalers page (§35, owner Q3): the Super Admin, else staff with the Wholesalers toggle in effect.
     func canAccessWholesalers() -> Bool {
-        if isOperativeMode() { return false }
-        guard let u = displayUser else { return false }
-        if u.isSuperAdmin { return true }
-        let isStaff = u.permissions.manager || u.permissions.adminAccess || u.role == .admin || u.role == .manager
-        return isStaff && u.effectivePermissions.wholesalersOrderHistory
+        canOpenPage(.wholesalers)
     }
 
     /// Quote and order history follows the same Wholesalers toggle as the page.
@@ -1824,8 +1829,9 @@ class UserStore: ObservableObject {
         canManageOrganisationQualifications()
     }
     
+    /// Projects page (§35: everyone; which jobs it lists is §17 / §21).
     func canViewProjects() -> Bool {
-        return true
+        canOpenPage(.projects)
     }
 
     func organizationAnnualLeaveDefaults() -> OrganizationAnnualLeaveDefaults {
@@ -2098,10 +2104,14 @@ class UserStore: ObservableObject {
         return canViewOperatives()
     }
     
-    /// Managers roster tab / shortcuts (not Manage Users). Admin-level only; non-admin managers use Operatives or Manage Users as allowed.
+    /// Managers roster tab / shortcuts (not Manage Users). §35 (owner Q2): admins and super admins only.
     func canViewManagers() -> Bool {
-        if isOperativeMode() { return false }
-        return hasAdminAccess()
+        canOpenPage(.managers)
+    }
+
+    /// Help page (§35, owner Q5): everyone except operatives.
+    func canViewHelp() -> Bool {
+        canOpenPage(.help)
     }
     
     /// Editing the dedicated Managers roster (same gate as `canViewManagers()`).
@@ -2145,12 +2155,10 @@ class UserStore: ObservableObject {
     
     /// Directory / menu / home tile for adding and editing sub contractor records.
     /// Booking live subcontractors onto a job is separate and stays available to managers.
+    /// §35 Sub Contractors page: `canManageSubcontractors` (§30) on its own (owner Q4: it does not need Wholesalers),
+    /// and not while the profile loads (owner Q6).
     func canManageSubcontractors() -> Bool {
-        if isOperativeMode() { return false }
-        if isHomeProfileLoading { return true }
-        guard let currentUser = displayUser else { return false }
-        // RULEBOOK 1.80.0 §30 `canManageSubcontractors` (one rule for both apps; also who uploads insurance and RAMS).
-        return CanonicalBusinessEngine.canManageSubcontractors(currentUser.permissionSubject)
+        canOpenPage(.subContractors)
     }
 
     /// Add projects or small works (`canCreateJob`, RULEBOOK 1.10.0 §16 round 2): admins and super admins outside
