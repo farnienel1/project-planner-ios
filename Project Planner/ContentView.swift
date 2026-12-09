@@ -93,10 +93,10 @@ struct ContentView: View {
     private var tabViewIdentity: String {
         var keys: [String] = ["0", "5"]
         if userStore.isAnnualLeaveFeatureEnabled() { keys.append("8") }
-        if !userStore.isOperativeMode() { keys.append("6") }
+        if userStore.canViewHelp() { keys.append("6") }
         if userStore.canViewProjects() { keys.append(contentsOf: ["1", "2"]) }
         if userStore.canViewOperatives() { keys.append("3") }
-        if userStore.hasAdminAccess() { keys.append("4") }
+        if userStore.canViewManagers() { keys.append("4") }
         if userStore.canAccessWholesalers() { keys.append("7") }
         if userStore.canManageSubcontractors() { keys.append("9") }
         let preset = userStore.roleTestingPreset.map(\.rawValue) ?? "none"
@@ -701,7 +701,7 @@ struct ContentView: View {
                     NavigationStack { HomeView() }
                 }
             case 4:
-                if userStore.hasAdminAccess() {
+                if userStore.canViewManagers() {
                     NavigationStack {
                         ManagersView()
                             .toolbar(.hidden, for: .navigationBar)
@@ -712,7 +712,7 @@ struct ContentView: View {
             case 5:
                 NavigationStack { SettingsView() }
             case 6:
-                if !userStore.isOperativeMode() {
+                if userStore.canViewHelp() {
                     NavigationStack { HelpView(showsTabBackButton: true) }
                 } else {
                     NavigationStack { HomeView() }
@@ -1008,8 +1008,8 @@ extension ContentView {
         case 8: return userStore.isAnnualLeaveFeatureEnabled()
         case 1, 2: return userStore.canViewProjects()
         case 3: return userStore.canViewOperatives()
-        case 4: return userStore.hasAdminAccess()
-        case 6: return !userStore.isOperativeMode()
+        case 4: return userStore.canViewManagers()
+        case 6: return userStore.canViewHelp()
         case 7: return userStore.canAccessWholesalers()
         case 9: return userStore.canManageSubcontractors()
         default: return false
@@ -1127,7 +1127,7 @@ extension ContentView {
             items.append(TabButtonConfig(tag: 2, title: "Small\nWorks", icon: "hammer.fill", multilineTitle: true, requiresPermission: true))
         }
         
-        if !userStore.isOperativeMode(), userStore.canViewOperatives() {
+        if userStore.canViewOperatives() {
             items.append(TabButtonConfig(tag: 3, title: "Manage\nOperatives", icon: "person.3.fill", multilineTitle: true, requiresPermission: true))
         }
         
@@ -1140,24 +1140,24 @@ extension ContentView {
             items.append(TabButtonConfig(tag: 8, title: "Annual Leave", icon: "sun.max.fill", multilineTitle: true, requiresPermission: true))
         }
         
-        if userStore.isOperativeMode() {
-            items.append(TabButtonConfig(tag: 5, title: "Settings", icon: "gearshape.fill", multilineTitle: false, requiresPermission: true))
-            return items
-        }
-        
+        // RULEBOOK §35 `navigationPages`: each tab asks its own page (owner Q4: Sub Contractors is not nested under
+        // Wholesalers). Operatives get Annual Leave and Settings only, because the rule gives them nothing else.
         if userStore.canViewManagers() {
             items.append(TabButtonConfig(tag: 4, title: "Managers", icon: "person.badge.key.fill", multilineTitle: false, requiresPermission: true))
         }
         
         if userStore.canAccessWholesalers() {
             items.append(TabButtonConfig(tag: 7, title: "Wholesalers", icon: "building.2.fill", multilineTitle: false, requiresPermission: true))
-            if userStore.canManageSubcontractors() {
-                items.append(TabButtonConfig(tag: 9, title: "Sub Contractors", icon: "person.2.badge.gearshape.fill", multilineTitle: true, requiresPermission: true))
-            }
+        }
+        
+        if userStore.canManageSubcontractors() {
+            items.append(TabButtonConfig(tag: 9, title: "Sub Contractors", icon: "person.2.badge.gearshape.fill", multilineTitle: true, requiresPermission: true))
         }
         
         items.append(TabButtonConfig(tag: 5, title: "Settings", icon: "gearshape.fill", multilineTitle: false, requiresPermission: true))
-        items.append(TabButtonConfig(tag: 6, title: "Help", icon: "questionmark.circle.fill", multilineTitle: false, requiresPermission: false))
+        if userStore.canViewHelp() {
+            items.append(TabButtonConfig(tag: 6, title: "Help", icon: "questionmark.circle.fill", multilineTitle: false, requiresPermission: false))
+        }
         return items
     }
     

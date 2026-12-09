@@ -358,7 +358,7 @@ enum MainMenuCatalog {
                 icon: "questionmark.circle.fill",
                 iconBackground: ProjectWorksRevampColors.greenTint,
                 iconTint: ProjectWorksRevampColors.activeGreen,
-                isEligible: { u, _, _ in !u.isOperativeMode() },
+                isEligible: { u, _, _ in u.canViewHelp() },
                 action: .selectTab(6)
             ),
             MainMenuRowSpec(
