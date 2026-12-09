@@ -939,9 +939,10 @@ struct ProjectDetailView: View {
         .ppNavyHeader()
     }
 
+    /// RULEBOOK 1.122.0 §21 `jobTypeDisplay(job)`, in capitals as styling: the stored type, also on a small works
+    /// document (owner decision 8 Dec, P19 Q5: a small works document stored as CAT A shows CAT A, as its list card).
     private var schedulingCategoryBadgeText: String {
-        if project.isSmallWorksDocument { return "SMALL WORKS" }
-        return heroJobTypePillText ?? ""
+        jobTypeLabel.uppercased()
     }
 
     private var schedulingClientSubtitle: String {
