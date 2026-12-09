@@ -20,7 +20,10 @@ struct Project: Identifiable, Codable, Hashable {
     var client: Client
     var startDate: Date
     var endDate: Date
-    var jobType: JobType // The picker type (`customJobType` is shown). Never decides the collection: see `sourceCollection`.
+    var jobType: JobType { // The picker type (`customJobType` is shown). Never decides the collection: see `sourceCollection`.
+        // A type picked here replaces the type as read: the card shows the new one (`worksCardJSON`).
+        didSet { if jobType != oldValue { storedJobType = nil } }
+    }
     /// RULEBOOK §17 / §21 `jobKind`: the Firestore collection this document was read from (`projects` / `smallWorks`).
     /// The collection decides the kind, never `jobType`: list membership, the My Projects / My Small works picker
     /// (`worksListJSON` `collection`), store slices, and every write and delete go to this collection. Set by the
@@ -57,6 +60,17 @@ struct Project: Identifiable, Codable, Hashable {
     /// RULEBOOK 1.10.0 §16, §17: `managerUserIds` as stored (the account ids of the job's managers, `jobManagerUserIds`).
     /// The security rules match a manager against it; a save writes the recomputed list beside `managerIds`.
     var storedManagerUserIds: [String] = []
+    /// RULEBOOK 1.122.0 §21 job list cards (`jobTypeDisplay`): `parseJobDocument`'s `jobType` exactly as stored. An
+    /// unknown word, or a type that does not match the collection, is kept (owner decision 8 Dec, P19 Q5: the stored
+    /// type is shown); `jobType` above is the decoded picker value. Nil on a job made here before it was read, or once
+    /// the picker type is changed here: the card then passes `jobType`.
+    var storedJobType: String? = nil
+    /// `parseJobDocument`'s one-line `siteAddress` (`worksListSearch`): as stored, else the lines joined by ", ".
+    /// Never map-pin coordinates (`siteAddress` below shows them). Nil on a job made here before it was read.
+    var storedSiteAddress: String? = nil
+    /// `parseJobDocument`'s `client.name`: '' when none is stored (`client.name` then shows "Unknown Client", which
+    /// the search must not match). Nil on a job made here before it was read.
+    var storedClientName: String? = nil
 
     /// The Firestore document id every write, delete and lookup addresses.
     var documentId: String {
@@ -261,6 +275,7 @@ struct Project: Identifiable, Codable, Hashable {
         case hiddenOperativeUserIds
         case usesMapPinForLocation, latitude, longitude
         case firestoreDocumentId, storedManagerIds, storedManagerUserIds
+        case storedJobType, storedSiteAddress, storedClientName
         case sourceCollection
     }
     
@@ -296,6 +311,9 @@ struct Project: Identifiable, Codable, Hashable {
         firestoreDocumentId = try c.decodeIfPresent(String.self, forKey: .firestoreDocumentId)
         storedManagerIds = try c.decodeIfPresent([String].self, forKey: .storedManagerIds) ?? []
         storedManagerUserIds = try c.decodeIfPresent([String].self, forKey: .storedManagerUserIds) ?? []
+        storedJobType = try c.decodeIfPresent(String.self, forKey: .storedJobType)
+        storedSiteAddress = try c.decodeIfPresent(String.self, forKey: .storedSiteAddress)
+        storedClientName = try c.decodeIfPresent(String.self, forKey: .storedClientName)
         // A saved copy read before the server answers: remember stored spellings so writes keep them.
         if let firestoreDocumentId { _ = WorkDocumentKeys.inAppId(for: firestoreDocumentId) }
         for managerId in storedManagerIds { _ = WorkDocumentKeys.inAppId(for: managerId) }
@@ -330,6 +348,9 @@ struct Project: Identifiable, Codable, Hashable {
         try c.encodeIfPresent(firestoreDocumentId, forKey: .firestoreDocumentId)
         try c.encode(storedManagerIds, forKey: .storedManagerIds)
         try c.encode(storedManagerUserIds, forKey: .storedManagerUserIds)
+        try c.encodeIfPresent(storedJobType, forKey: .storedJobType)
+        try c.encodeIfPresent(storedSiteAddress, forKey: .storedSiteAddress)
+        try c.encodeIfPresent(storedClientName, forKey: .storedClientName)
         try c.encode(sourceCollection, forKey: .sourceCollection)
     }
 }

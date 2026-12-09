@@ -137,102 +137,34 @@ struct WorksDashboardListStyle {
     )
 }
 
-enum WorksDashboardJobTypeStyle {
-    struct Swatch {
+/// RULEBOOK 1.122.0 §21: the colours of the rulebook's answers. `jobTypeDisplay` names the type's swatch and
+/// `worksCardDeadline` the chip's tone; this only maps those names to the palette (owner decisions 8 Dec, P19 Q4 / Q6:
+/// iPhone keeps its colours).
+enum WorksDashboardSwatch {
+    struct Colors {
         let color: Color
         let tint: Color
     }
 
-    /// Colour for the chip, left rail, and ring. Names come from `JobType` and the
-    /// organisation job-type labels already shown on the card. Anything else is slate.
-    static func swatch(forDisplayLabel label: String) -> Swatch {
-        switch normalized(label) {
-        case "CAT A":
-            return Swatch(color: WorksDashboardPalette.proj, tint: WorksDashboardPalette.projTint)
-        case "CAT B":
-            return Swatch(color: WorksDashboardPalette.blue, tint: WorksDashboardPalette.blueTint)
-        case "DE CARBONISATION", "DECARBONISATION":
-            return Swatch(color: WorksDashboardPalette.teal, tint: WorksDashboardPalette.tealTint)
-        case "MAINTENANCE":
-            return Swatch(color: WorksDashboardPalette.amber, tint: WorksDashboardPalette.amberTint)
-        case "NEW BUILD":
-            return Swatch(color: WorksDashboardPalette.violet, tint: WorksDashboardPalette.violetTint)
-        case "SMALL WORKS":
-            return Swatch(color: WorksDashboardPalette.sw, tint: WorksDashboardPalette.swTint)
-        default:
-            return Swatch(color: WorksDashboardPalette.slate, tint: WorksDashboardPalette.slateTint)
+    static func colors(_ swatch: RulebookJobTypeDisplay.Swatch) -> Colors {
+        switch swatch {
+        case .proj: return Colors(color: WorksDashboardPalette.proj, tint: WorksDashboardPalette.projTint)
+        case .blue: return Colors(color: WorksDashboardPalette.blue, tint: WorksDashboardPalette.blueTint)
+        case .teal: return Colors(color: WorksDashboardPalette.teal, tint: WorksDashboardPalette.tealTint)
+        case .amber: return Colors(color: WorksDashboardPalette.amber, tint: WorksDashboardPalette.amberTint)
+        case .violet: return Colors(color: WorksDashboardPalette.violet, tint: WorksDashboardPalette.violetTint)
+        case .sw: return Colors(color: WorksDashboardPalette.sw, tint: WorksDashboardPalette.swTint)
+        case .slate: return Colors(color: WorksDashboardPalette.slate, tint: WorksDashboardPalette.slateTint)
         }
     }
 
-    static func displayLabel(for project: Project) -> String {
-        if let custom = project.customJobType?.trimmingCharacters(in: .whitespacesAndNewlines), !custom.isEmpty {
-            return custom.uppercased()
-        }
-        return project.jobType.rawValue.uppercased()
-    }
-
-    private static func normalized(_ label: String) -> String {
-        label
-            .uppercased()
-            .replacingOccurrences(of: "-", with: " ")
-            .replacingOccurrences(of: "_", with: " ")
-            .split(whereSeparator: \.isWhitespace)
-            .joined(separator: " ")
-    }
-}
-
-enum WorksDashboardDeadline {
-    case hidden
-    case completed
-    case remaining(Int)
-    case overdue(Int)
-
-    /// Derived at render time. `Project.endDate` is required; a day count that cannot
-    /// be formed shows nothing rather than a placeholder.
-    /// Days are organisation days (never the phone's calendar, guardrail 2).
-    static func from(project: Project, now: Date = Date()) -> WorksDashboardDeadline {
-        if project.status == .completed { return .completed }
-        let days = OrganizationWeekSupport.daysFromToday(to: project.endDate, now: now)
-        if days < 0 { return .overdue(-days) }
-        return .remaining(days)
-    }
-
-    var label: String? {
-        switch self {
-        case .hidden:
-            return nil
-        case .completed:
-            return "Completed"
-        case .remaining(let days):
-            return days == 1 ? "1 day left" : "\(days) days left"
-        case .overdue(let days):
-            return days == 1 ? "1 day over" : "\(days) days over"
-        }
-    }
-
-    var color: Color {
-        switch self {
-        case .hidden:
-            return WorksDashboardPalette.ink3
-        case .completed:
-            return WorksDashboardPalette.slate
-        case .remaining(let days):
-            return days > 14 ? WorksDashboardPalette.proj : WorksDashboardPalette.amber
-        case .overdue:
-            return WorksDashboardPalette.red
-        }
-    }
-
-    var tint: Color {
-        switch self {
-        case .hidden:
-            return WorksDashboardPalette.soft
-        case .completed:
-            return WorksDashboardPalette.slateTint
-        case .remaining(let days):
-            return days > 14 ? WorksDashboardPalette.projTint : WorksDashboardPalette.amberTint
-        case .overdue:
-            return WorksDashboardPalette.redTint
+    /// The days chip by `tone`: `ok` green, `soon` amber, `over` red, `done` slate.
+    static func colors(_ tone: RulebookWorksCardDeadline.Tone) -> Colors {
+        switch tone {
+        case .ok: return Colors(color: WorksDashboardPalette.proj, tint: WorksDashboardPalette.projTint)
+        case .soon: return Colors(color: WorksDashboardPalette.amber, tint: WorksDashboardPalette.amberTint)
+        case .over: return Colors(color: WorksDashboardPalette.red, tint: WorksDashboardPalette.redTint)
+        case .done: return Colors(color: WorksDashboardPalette.slate, tint: WorksDashboardPalette.slateTint)
         }
     }
 }
@@ -352,28 +284,24 @@ struct WorksDashboardCard: View {
     var showsClientAndManager: Bool = true
 
     @EnvironmentObject private var operativeStore: OperativeStore
+    @EnvironmentObject private var userStore: UserStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var drawnFraction: Double = 0
 
-    private var typeLabel: String { WorksDashboardJobTypeStyle.displayLabel(for: project) }
-    private var typeSwatch: WorksDashboardJobTypeStyle.Swatch {
-        WorksDashboardJobTypeStyle.swatch(forDisplayLabel: typeLabel)
-    }
-    private var progressFraction: Double {
-        min(max(WorksListProgress.fraction(for: project), 0), 1)
-    }
-    private var progressPercent: Int { WorksListProgress.percentDisplay(for: project) }
-    private var deadline: WorksDashboardDeadline { WorksDashboardDeadline.from(project: project) }
+    // RULEBOOK 1.122.0 §21 (P19): the ring, the days chip, the type chip and the manager line are the rulebook's
+    // answers (`CanonicalBusinessEngine.worksCardProgress`, `worksCardDeadline`, `jobTypeDisplay`,
+    // `jobManagerDisplayName`); this view only lays them out.
+    private var typeDisplay: RulebookJobTypeDisplay? { CanonicalBusinessEngine.jobTypeDisplay(project) }
+    /// The type in capitals (styling only, as before).
+    private var typeLabel: String { (typeDisplay?.label ?? "").uppercased() }
+    private var typeSwatch: WorksDashboardSwatch.Colors { WorksDashboardSwatch.colors(typeDisplay?.swatch ?? .slate) }
+    private var progressPercent: Int { CanonicalBusinessEngine.worksCardProgress(project) ?? 0 }
+    private var progressFraction: Double { Double(min(max(progressPercent, 0), 100)) / 100 }
+    private var deadline: RulebookWorksCardDeadline? { CanonicalBusinessEngine.worksCardDeadline(project) }
 
-    private var isPastEnd: Bool {
-        // Past the job's end on the organisation day (never the phone's calendar, guardrail 2).
-        OrganizationWeekSupport.daysFromToday(to: project.endDate) < 0
-    }
-
+    /// Slate when Completed, else the type's colour (a live job past its end is Completed, so the old red is gone).
     private var ringColor: Color {
-        if project.status == .completed { return WorksDashboardPalette.slate }
-        if project.isLive && isPastEnd { return WorksDashboardPalette.red }
-        return typeSwatch.color
+        project.status == .completed ? WorksDashboardPalette.slate : typeSwatch.color
     }
 
     var body: some View {
@@ -423,14 +351,16 @@ struct WorksDashboardCard: View {
                     .font(.title3.weight(.heavy))
                     .foregroundStyle(WorksDashboardPalette.ink)
                     .lineLimit(1)
-                Text(typeLabel)
-                    .font(.subheadline.weight(.heavy))
-                    .foregroundStyle(typeSwatch.color)
-                    .lineLimit(1)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 3)
-                    .background(typeSwatch.tint)
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                if !typeLabel.isEmpty {
+                    Text(typeLabel)
+                        .font(.subheadline.weight(.heavy))
+                        .foregroundStyle(typeSwatch.color)
+                        .lineLimit(1)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 3)
+                        .background(typeSwatch.tint)
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
             }
             Text(project.siteName)
                 .font(.title3.weight(.bold))
@@ -479,8 +409,9 @@ struct WorksDashboardCard: View {
     private var footer: some View {
         HStack(alignment: .top, spacing: 8) {
             WorksDashboardWrap(spacing: 8) {
-                if let label = deadline.label {
-                    tag(label, color: deadline.color, tint: deadline.tint)
+                if let deadline, !deadline.label.isEmpty {
+                    let colors = WorksDashboardSwatch.colors(deadline.tone)
+                    tag(deadline.label, color: colors.color, tint: colors.tint)
                 }
                 tag(statusTitle, color: statusColor, tint: statusTint)
             }
@@ -529,12 +460,13 @@ struct WorksDashboardCard: View {
         }
     }
 
+    /// `jobManagerDisplayName` over the managers list and the open organisation's users documents; '' hides the row.
     private var managerDisplayName: String {
-        if let managerId = project.managerId,
-           let manager = operativeStore.allManagers.first(where: { $0.id == managerId }) {
-            return "\(manager.firstName) \(manager.lastName)".trimmingCharacters(in: .whitespaces)
-        }
-        return project.manager.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let roster = RulebookJobManagerRoster.current(
+            managers: operativeStore.allManagers,
+            users: userStore.unfoldedOrganizationUsers
+        )
+        return CanonicalBusinessEngine.jobManagerDisplayName(project, roster: roster) ?? ""
     }
 
     private var dateRangeDisplay: String {
@@ -562,8 +494,10 @@ struct WorksDashboardCard: View {
     }
 
     private var accessibilitySummary: String {
-        var parts = [project.jobNumber, project.siteName, typeLabel, "\(progressPercent) percent complete"]
-        if let label = deadline.label {
+        var parts = [project.jobNumber, project.siteName]
+        if !typeLabel.isEmpty { parts.append(typeLabel) }
+        parts.append("\(progressPercent) percent complete")
+        if let label = deadline?.label, !label.isEmpty {
             parts.append(label)
         }
         parts.append(project.status.rawValue.lowercased())

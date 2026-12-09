@@ -78,10 +78,16 @@ extension CanonicalBusinessEngine {
         return function + "|" + (String(data: bytes, encoding: .utf8) ?? "")
     }
 
-    /// Calls a §21 function that returns jobs and maps the answer back to the caller's values by `_i`. Nil when the
-    /// script did not answer.
-    @MainActor private static func worksJobs(_ function: String, jobs: [Project], extra: [Any]) -> [Project]? {
-        let rows = jobs.enumerated().map { $0.element.worksListJSON(index: $0.offset) }
+    /// Calls a §21 function that returns jobs and maps the answer back to the caller's values by `_i`. `row` is the
+    /// job as that function reads it (`worksListJSON` unless a caller needs other fields, e.g. `worksListSearch`).
+    /// Nil when the script did not answer.
+    @MainActor static func worksJobs(
+        _ function: String,
+        jobs: [Project],
+        extra: [Any],
+        row: (Project, Int) -> [String: Any] = { $0.worksListJSON(index: $1) }
+    ) -> [Project]? {
+        let rows = jobs.enumerated().map { row($0.element, $0.offset) }
         let arguments: [Any] = [rows] + extra
         let compute: () -> IndexBox? = {
             guard let answer = callJSON(function, arguments: arguments) as? [[String: Any]] else { return nil }
@@ -93,7 +99,7 @@ extension CanonicalBusinessEngine {
     }
 
     /// A §21 call returning a plain value, memoised by input. Nil when the script did not answer.
-    nonisolated private static func worksValue(_ function: String, _ arguments: [Any]) -> Any? {
+    nonisolated static func worksValue(_ function: String, _ arguments: [Any]) -> Any? {
         let compute: () -> RulebookJSONBox? = {
             guard let value = callJSON(function, arguments: arguments), !(value is NSNull) else { return nil }
             return RulebookJSONBox(object: ["v": value])

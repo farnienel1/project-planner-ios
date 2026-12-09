@@ -51,23 +51,16 @@ enum MyWorksPickerFilter {
         return out
     }
 
-    /// The rows shown for a chip from `tabMembership` (All keeps every job, in order), then the search text on job
-    /// number, site name, address and client. Pure Swift filtering of the rulebook's answer.
+    /// The rows shown for a chip from `tabMembership` (All keeps every job, in order), then RULEBOOK 1.122.0 §21
+    /// `worksListSearch(jobs, query)` (web `myWorksPickerFilter` calls the same function).
     static func shownJobs(_ jobs: [Project], chip: ProjectStatus?, search: String, membership: [String: Set<String>]) -> [Project] {
         let tab = WorksListStatusCounts.tab(for: chip)
         let inTab = tab == "all" ? jobs : jobs.filter { membership[tab]?.contains($0.documentId.lowercased()) == true }
-        let q = search.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !q.isEmpty else { return inTab }
-        return inTab.filter { job in
-            job.jobNumber.lowercased().contains(q)
-                || job.siteName.lowercased().contains(q)
-                || job.siteAddress.lowercased().contains(q)
-                || job.client.name.lowercased().contains(q)
-        }
+        return CanonicalBusinessEngine.worksListSearch(inTab, query: search)
     }
 
-    /// The rows shown: `worksInTab(jobs, tab, now, timeZone)` for the chip (All keeps every job, in order), then the
-    /// search text on job number, site name, address and client.
+    /// The rows shown: `worksInTab(jobs, tab, now, timeZone)` for the chip (All keeps every job, in order), then
+    /// `worksListSearch`.
     @MainActor static func shownJobs(
         _ jobs: [Project],
         chip: ProjectStatus?,
