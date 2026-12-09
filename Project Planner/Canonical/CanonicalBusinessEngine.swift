@@ -3549,7 +3549,7 @@ nonisolated enum CanonicalBusinessEngine {
     }
 
     /// The rules whose answers `callJSON` keeps: pure functions of their arguments (none reads the clock), asked
-    /// repeatedly by the timesheet screens.
+    /// repeatedly by the timesheet screens and the tab bar.
     static let memoizedFunctions: Set<String> = [
         "signedTimesheetBookingChanges",
         "signedTimesheetChangeDetails",
@@ -3572,6 +3572,8 @@ nonisolated enum CanonicalBusinessEngine {
         "parseTimesheetStatusFields",
         "signedTimesheetChangesWithPayMarker",
         "timesheetReviewerChangesForPerson",
+        // RULEBOOK 1.119.0 §35: asked several times per render by the tab bar, main menu and Home tiles.
+        "navigationPages",
     ]
 
     /// A script answer (plain JSON objects, never mutated) carried through the memo.
