@@ -491,8 +491,9 @@ struct HomeView: View {
         return "\(f)\(s)".uppercased()
     }
 
+    /// RULEBOOK 1.121.3 §23 (P18): the organisation's day in the rulebook's words (`homeHeaderDayLabel`).
     private var todayWeekdayLine: String {
-        Date().formatted(.dateTime.weekday(.wide).day().month(.abbreviated))
+        HomeDateLine.text()
     }
 
     private var liveProjectCount: Int {
@@ -2133,4 +2134,14 @@ private struct HomeOverviewMetrics: Equatable {
         .environmentObject(OperativeStore())
         .environmentObject(BookingStore())
         .environmentObject(SubcontractorStore())
+}
+
+/// RULEBOOK 1.121.3 §23 (P18) `homeHeaderDayLabel(atMs, timeZone)`: Home's date line ("Tuesday 8 Dec") is the
+/// organisation's day in fixed English words, as web prints it — never the phone's zone or locale.
+enum HomeDateLine {
+    static func text(at date: Date = Date(), timeZone: String = OrganizationRulebookContext.timeZoneIdentifier) -> String {
+        CanonicalBusinessEngine.homeHeaderDayLabel(atMs: (date.timeIntervalSince1970 * 1000).rounded(), timeZone: timeZone)
+            // The script did not answer: the line as it was (hand-off v1.121.3 step 2).
+            ?? date.formatted(.dateTime.weekday(.wide).day().month(.abbreviated))
+    }
 }

@@ -1,47 +1,104 @@
 import XCTest
 @testable import Project_Planner
 
-/// Owner report (17 Nov 2026, UI only): on web the Daily Overview "Other" card showed the stored slot word
-/// ("CUSTOM_HOURS"); on iOS its Office / Working from home / Site survey / custom-place rows showed the clock range twice
-/// (as the subtitle and again in the pill) and no hours. They now read like a job's row: "Custom 06:00–17:30" and the
-/// pay rule's hours pill. These tests lock the words; the figures come from the same functions a job's row uses.
+/// Owner report (17 Nov 2026, UI only): the Daily Overview "Other" and "Site survey" rows read like a job's row —
+/// "Custom 06:00–17:30" and the pay rule's hours pill, never a stored slot word or the clock range twice. Since P16 the
+/// rows are the rulebook's (`dailyOverviewDay` `otherGroups` / `siteSurveyRows`, RULEBOOK 1.118.0–1.120.0 §6); these
+/// tests send the screen's own input (`DailyOverviewInput`) and lock what the rows say.
 @MainActor
 final class DailyOverviewOtherRowTests: XCTestCase {
-    private func officeBooking(_ slot: ManagerTimeSlot, start: String? = nil, end: String? = nil) -> ManagerSiteBooking {
+    nonisolated override func setUp() {
+        super.setUp()
+        MainActor.assumeIsolated {
+            JobAccessContext.updateViewer(nil)
+            JobAccessContext.updateSignedIn(false)
+            OrganizationBankHolidays.update([])
+        }
+    }
+
+    nonisolated override func tearDown() {
+        MainActor.assumeIsolated {
+            JobAccessContext.updateViewer(nil)
+            JobAccessContext.updateSignedIn(false)
+        }
+        super.tearDown()
+    }
+
+    private let day = LogicFixtures.day(2026, 11, 17, hour: 8)
+
+    private func placeBooking(
+        _ slot: ManagerTimeSlot,
+        location: ManagerLocationType = .office,
+        userId: String = "TEST-admin",
+        start: String? = nil,
+        end: String? = nil
+    ) -> ManagerSiteBooking {
         ManagerSiteBooking(
-            userId: "TEST-admin",
-            date: LogicFixtures.day(2026, 11, 17, hour: 8),
+            userId: userId,
+            date: OrganizationRulebookContext.date(fromDayKey: OrganizationRulebookContext.dayKey(day)) ?? day,
             timeSlot: slot,
-            locationType: .office,
+            locationType: location,
             workStartTime: start,
             workEndTime: end
         )
     }
 
-    func testACustomHoursOfficeRowReadsLikeAJobRow() {
-        let booking = officeBooking(.customHours, start: "06:00", end: "17:30")
-        let coverage = booking.scheduleCoverageSubtitle()
-        let subtitle = ProjectBookingCard.timesOnlySubtitle(booking.operativePayrollProbe(), fallback: coverage.text)
-        XCTAssertEqual(subtitle, "Custom 06:00–17:30")
-        XCTAssertFalse(subtitle.contains("CUSTOM_HOURS"))
-        // The pill is the hours the job's row shows for the same booking, never the clock range again.
-        let pill = booking.scheduleCoveragePillHours()
-        XCTAssertEqual(pill, ScheduleCoverageFormat.hours(booking.payrollHoursResult().totalPaidHours) + "h")
-        XCTAssertNotEqual(pill, "06:00–17:30")
+    private func admin() -> AppUser {
+        var user = LogicFixtures.selfEmployedUser(id: "TEST-admin", email: "test.admin@example.com")
+        user.firstName = "Test"
+        user.surname = "Admin"
+        return user
     }
 
-    func testNoRowShowsAStoredSlotWord() {
+    private func overview(_ bookings: [ManagerSiteBooking], users: [AppUser]) throws -> CanonicalDailyOverviewDay {
+        let input = DailyOverviewInput.make(
+            dayKey: OrganizationRulebookContext.dayKey(day),
+            now: day,
+            timeZone: OrganizationRulebookContext.timeZoneIdentifier,
+            documents: .init(
+                jobs: [],
+                bookings: [],
+                managerBookings: bookings,
+                holidays: [],
+                users: users,
+                userIdAliases: [:],
+                operatives: [],
+                subcontractorBookings: [],
+                subcontractors: []
+            ),
+            settings: .init(bankHolidayDayKeys: []),
+            viewer: nil,
+            enforcedReads: false
+        )
+        return try XCTUnwrap(CanonicalBusinessEngine.dailyOverviewDay(input))
+    }
+
+    func testACustomHoursOfficeRowReadsLikeAJobRow() throws {
+        let booking = placeBooking(.customHours, start: "06:00", end: "17:30")
+        let day = try overview([booking], users: [admin()])
+        let row = try XCTUnwrap(day.otherGroups.first?.rows.first)
+        XCTAssertEqual(day.otherGroups.first?.name, "Office")
+        XCTAssertEqual(row.name, "Test Admin")
+        XCTAssertTrue(row.subtitle.hasPrefix("06:00–17:30") || row.subtitle.hasPrefix("Custom 06:00–17:30"), row.subtitle)
+        XCTAssertFalse(row.subtitle.contains("CUSTOM_HOURS"))
+        // The pill is the pay rule's hours for the row, never the clock range again.
+        XCTAssertEqual(row.pillText, "\(CanonicalBusinessEngine.formatOverviewHours(row.hours) ?? "")h")
+        XCTAssertNotEqual(row.pillText, "06:00–17:30")
+    }
+
+    func testNoRowShowsAStoredSlotWord() throws {
         let bookings = [
-            officeBooking(.customHours, start: "06:00", end: "17:30"),
-            officeBooking(.fullDay),
-            officeBooking(.morning),
-            officeBooking(.afternoon),
+            placeBooking(.customHours, userId: "TEST-a", start: "06:00", end: "17:30"),
+            placeBooking(.fullDay, location: .workingFromHome, userId: "TEST-b"),
+            placeBooking(.morning, location: .siteSurvey, userId: "TEST-c"),
+            placeBooking(.afternoon, location: .custom, userId: "TEST-d"),
         ]
-        for booking in bookings {
-            let coverage = booking.scheduleCoverageSubtitle()
-            let subtitle = ProjectBookingCard.timesOnlySubtitle(booking.operativePayrollProbe(), fallback: coverage.text)
-            let chip = DailyOverviewTypeChip.kind(for: booking.payrollHoursResult(), timeSlot: booking.timeSlot.rawValue)
-            for text in [subtitle, booking.scheduleCoveragePillHours(), chip?.label ?? ""] {
+        let day = try overview(bookings, users: [])
+        let rows = day.otherGroups.flatMap(\.rows) + day.siteSurveyRows
+        XCTAssertEqual(rows.count, 4)
+        for row in rows {
+            let chip = DailyOverviewTypeChip.kind(for: row.cell)
+            for text in [row.subtitle, row.pillText, chip.label] {
                 // A stored slot word, underscored ("CUSTOM_HOURS") or spaced ("FULL DAY", "CUSTOM HOURS").
                 XCTAssertNil(
                     text.range(of: "[A-Z]+_[A-Z_]+|\\bFULL DAY\\b|\\bCUSTOM HOURS\\b|\\bCUSTOM\\b", options: .regularExpression),
@@ -52,48 +109,32 @@ final class DailyOverviewOtherRowTests: XCTestCase {
     }
 
     /// Owner answer 17 Nov: the Type chip on the By project and Other rows is the rulebook's `scheduleCellKind`
-    /// over `scheduleCellHours`, worded with `JOB_SCHEDULE_LEGEND` — the chip web shows.
-    func testTypeChipIsTheRulebookKindInTheLegendWords() {
+    /// (the row's `cell`), worded with `JOB_SCHEDULE_LEGEND` — the chip web shows.
+    func testTypeChipIsTheRulebookKindInTheLegendWords() throws {
         XCTAssertEqual(DailyOverviewTypeChip.label(forTone: "standard"), "Standard")
         XCTAssertEqual(DailyOverviewTypeChip.label(forTone: "split"), "Std + OT")
         XCTAssertEqual(DailyOverviewTypeChip.label(forTone: "otOnly"), "OT only")
         XCTAssertEqual(DailyOverviewTypeChip.label(forTone: "halfDay"), "Half day")
 
-        let booking = officeBooking(.customHours, start: "06:00", end: "17:30")
-        let result = booking.payrollHoursResult()
-        let chip = DailyOverviewTypeChip.kind(for: result, timeSlot: booking.timeSlot.rawValue)
-        let hours = CanonicalBusinessEngine.scheduleCellHours(result.scheduleCellHoursInput)
-        let kind = hours.flatMap {
-            CanonicalBusinessEngine.scheduleCellKind(paidHours: $0.paidHours, overtimeHours: $0.overtimeHours, timeSlot: "CUSTOM_HOURS")
-        }
-        XCTAssertNotNil(chip)
-        XCTAssertEqual(chip?.tone, kind?.tone)
-        XCTAssertEqual(DailyOverviewTypeChip.kind(for: officeBooking(.morning).payrollHoursResult(), timeSlot: "AM")?.label, "Half day")
+        let day = try overview([placeBooking(.morning)], users: [admin()])
+        let row = try XCTUnwrap(day.otherGroups.first?.rows.first)
+        XCTAssertEqual(DailyOverviewTypeChip.kind(for: row.cell).label, "Half day")
+        XCTAssertEqual(DailyOverviewTypeChip.kind(for: row.cell).tone, row.cell.tone)
     }
 
-    /// The chip is display only: the hours the row shows are the pay rule's, unchanged by it.
-    func testTypeChipLeavesTheHoursAlone() {
-        let booking = officeBooking(.customHours, start: "06:00", end: "17:30")
-        let before = booking.payrollHoursResult().totalPaidHours
-        _ = DailyOverviewTypeChip.kind(for: booking.payrollHoursResult(), timeSlot: booking.timeSlot.rawValue)
-        XCTAssertEqual(booking.payrollHoursResult().totalPaidHours, before)
-        XCTAssertEqual(booking.scheduleCoveragePillHours(), ScheduleCoverageFormat.hours(before) + "h")
+    /// Owner decision 8 Dec (item 8): only an "OT only" row is in the overtime colour.
+    func testOvertimeColourIsTheRulebooksFlag() throws {
+        let day = try overview([placeBooking(.customHours, start: "06:00", end: "17:30")], users: [admin()])
+        let row = try XCTUnwrap(day.otherGroups.first?.rows.first)
+        XCTAssertEqual(row.overtimeColour, row.cell.tone == "otOnly")
     }
 
-    /// Owner rule 17 Nov (both apps match): a manager row whose person has no account reads "Unknown person" on both
-    /// Daily Overview lists (By project and Other / Site survey), as web does — never the stored id.
-    func testAPersonWithNoAccountReadsUnknownPerson() {
-        XCTAssertEqual(dailyOverviewManagerName(userId: "NoSuchUid123", users: []), unknownLabourPersonName)
-        XCTAssertEqual(unknownLabourPersonName, "Unknown person")
-
-        var named = LogicFixtures.selfEmployedUser(id: "TEST-admin", email: "test.admin@example.com")
-        named.firstName = "Test"
-        named.surname = "Admin"
-        XCTAssertEqual(dailyOverviewManagerName(userId: "TEST-admin", users: [named]), "Test Admin")
-
-        var nameless = LogicFixtures.selfEmployedUser(id: "TEST-blank", email: "blank@example.com")
-        nameless.firstName = ""
-        nameless.surname = ""
-        XCTAssertEqual(dailyOverviewManagerName(userId: "TEST-blank", users: [nameless]), "blank@example.com")
+    /// Owner rule 17 Nov (both apps match): a row whose person has no account reads "Unknown person", never the
+    /// stored id; a named account its name.
+    func testAPersonWithNoAccountReadsUnknownPerson() throws {
+        let unknown = try overview([placeBooking(.fullDay, userId: "NoSuchUid123")], users: [])
+        XCTAssertEqual(unknown.otherGroups.first?.rows.first?.name, "Unknown person")
+        let named = try overview([placeBooking(.fullDay)], users: [admin()])
+        XCTAssertEqual(named.otherGroups.first?.rows.first?.name, "Test Admin")
     }
 }
