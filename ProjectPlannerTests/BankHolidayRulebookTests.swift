@@ -10,6 +10,18 @@ import XCTest
 /// Checked against `CrossPlatformContract.json` (`bankHolidayRegions`, `ruleCalls`), mirrored from web.
 @MainActor
 final class BankHolidayRulebookTests: XCTestCase {
+    /// Other tests leave a signed-in viewer on the shared `JobAccessContext` (e.g. `AdminTimesheetsInboxTests` through
+    /// `UserStore.currentUser`), which scopes `unbookedLabourRowsOnDay` to that viewer's team. These check the unscoped
+    /// rules, so start with no viewer (an admin-wide scope), as `HolidayDocumentReaderTests` does, and leave none.
+    nonisolated override func setUp() {
+        super.setUp()
+        JobAccessContext.updateViewer(nil)
+    }
+
+    nonisolated override func tearDown() {
+        JobAccessContext.updateViewer(nil)
+        super.tearDown()
+    }
     private func contract() throws -> [String: Any] {
         let bundle = Bundle(for: BankHolidayRulebookTests.self)
         let url = bundle.url(forResource: "CrossPlatformContract", withExtension: "json")
