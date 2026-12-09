@@ -679,6 +679,10 @@ class WarningsService: ObservableObject {
         publishToLiveCache: Bool
     ) async {
         if Task.isCancelled { return }
+        // RULEBOOK 1.120.1: unbooked rows wait for the region's bank holidays (a failed fetch counts as loaded with
+        // none), or a scan before they load lists everyone on 25 December.
+        await BankHolidayService.shared.waitForOrganizationHolidays()
+        if Task.isCancelled { return }
         updateGeneration += 1
         let generation = updateGeneration
         let cal = CanonicalBusinessEngine.businessCalendar

@@ -220,10 +220,9 @@ final class Rulebook1330OvertimeTests: XCTestCase {
         XCTAssertEqual(rows.table.map(\.overtime), ["1h × 1.5 = 1.5h", "0h"])
         XCTAssertEqual(rows.table.last?.note, "Declined by TEST Lee")
         XCTAssertEqual(rows.table.last?.declined, true)
-        // The time text is the script's `formatStampInZone` (JavaScriptCore writes "6 Nov 2025 at 14:05", Node
-        // "6 Nov 2025, 14:05": reported to web); only the parts are locked here.
-        XCTAssertTrue(rows.generated.hasPrefix("6 Nov 2025"), rows.generated)
-        XCTAssertTrue(rows.generated.hasSuffix("14:05 by TEST Sam"), rows.generated)
+        // RULEBOOK 1.121.0 §1: fixed English words (`englishInstantStampText`), so JavaScriptCore writes what web
+        // writes (before 1.121.0 it wrote "6 Nov 2025 at 14:05"; owner accepted the change, 8 Dec 2026).
+        XCTAssertEqual(rows.generated, "6 Nov 2025, 14:05 by TEST Sam")
         XCTAssertEqual(rows.footer, "TEST-Co · Overtime report · TEST Sam")
         XCTAssertFalse(rows.outOfDate)
         // A manager changes B1: the line reopens and the saved report is out of date.

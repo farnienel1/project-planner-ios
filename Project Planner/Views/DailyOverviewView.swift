@@ -39,6 +39,8 @@ struct DailyOverviewView: View {
     @EnvironmentObject var taskStore: ProjectTaskStore
     @EnvironmentObject var notificationService: NotificationService
     @EnvironmentObject private var smartCache: SmartCacheService
+    /// RULEBOOK 1.120.0 §5: redraw when the region's bank holidays load (nobody is unbooked on one).
+    @ObservedObject private var bankHolidayService = BankHolidayService.shared
     @Environment(\.dismiss) private var dismiss
     @State private var showingPastBookings = false
     @State private var showingBookLabour = false
