@@ -94,6 +94,37 @@ final class CrossPlatformContractTests: XCTestCase {
         XCTAssertGreaterThan(checked, 0)
     }
 
+    // MARK: Job list cards (RULEBOOK 1.122.0 §21, P19)
+
+    /// Every `worksCards` case (`call`, `args`, `expected`) through the packed script, as web's
+    /// `crossPlatformContract.test.ts` runs them. For `worksListSearch` `expected` is the ids kept, in order.
+    func testEveryWorksCardsCaseMatchesThePackedScript() throws {
+        let bundle = Bundle(for: CrossPlatformContractTests.self)
+        let url = bundle.url(forResource: "CrossPlatformContract", withExtension: "json")
+            ?? URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("CrossPlatformContract.json")
+        let root = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        let cases = try XCTUnwrap(root["worksCards"] as? [[String: Any]])
+        XCTAssertFalse(cases.isEmpty)
+        var calls = Set<String>()
+        for entry in cases {
+            let call = try XCTUnwrap(entry["call"] as? String)
+            let name = "\(call): \(entry["name"] as? String ?? "?")"
+            let args = try XCTUnwrap(entry["args"] as? [Any], name)
+            let got = try XCTUnwrap(CanonicalBusinessEngine.callJSON(call, arguments: args), "\(name): the packed script did not answer")
+            if call == "worksListSearch" {
+                let ids = (got as? [[String: Any]] ?? []).map { $0["id"] as? String ?? "" }
+                XCTAssertEqual(canonicalJSON(ids), canonicalJSON(entry["expected"] ?? NSNull()), name)
+            } else {
+                XCTAssertEqual(canonicalJSON(got), canonicalJSON(entry["expected"] ?? NSNull()), name)
+            }
+            calls.insert(call)
+        }
+        XCTAssertEqual(
+            calls,
+            ["worksCardProgress", "worksCardDeadline", "jobTypeDisplay", "jobManagerDisplayName", "jobManagerDisplayNames", "worksListSearch"]
+        )
+    }
+
     func testEveryContractReaderIsInThePackedScript() throws {
         let contract = try loadContract()
         let names = Set(CanonicalBusinessEngine.callJSON("crossPlatformContractReaderNames", arguments: []) as? [String] ?? [])

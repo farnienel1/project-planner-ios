@@ -209,25 +209,6 @@ struct WorksListStatusCounts {
     }
 }
 
-enum WorksListProgress {
-    /// Timeline-based progress for list cards (0…1). Completed or past end date shows 100%.
-    static func fraction(for project: Project) -> Double {
-        if project.status == .completed { return 1 }
-        let total = project.endDate.timeIntervalSince(project.startDate)
-        guard total > 0 else { return 0 }
-        let now = Date()
-        if now > project.endDate { return 1 }
-        let elapsed = now.timeIntervalSince(project.startDate)
-        let value = elapsed / total
-        guard value.isFinite else { return 0 }
-        return min(max(value, 0), 1)
-    }
-
-    static func percentDisplay(for project: Project) -> Int {
-        min(100, Int((fraction(for: project) * 100).rounded()))
-    }
-}
-
 struct WorksListStatsRow: View {
     let counts: WorksListStatusCounts
 

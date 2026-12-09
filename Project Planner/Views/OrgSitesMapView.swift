@@ -126,7 +126,9 @@ struct OrgSitesMapView: View {
                 infoRow(label: "Job Number", value: pin.jobNumber)
                 infoRow(label: "Job Name", value: pin.siteName)
                 infoRow(label: "Client", value: pin.clientName)
-                infoRow(label: "Manager", value: pin.managerName)
+                if !pin.managerName.isEmpty {
+                    infoRow(label: "Manager", value: pin.managerName)
+                }
             }
             .padding(12)
             .background(PPColor.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -598,12 +600,14 @@ struct OrgSitesMapView: View {
         return CLLocationCoordinate2D(latitude: 51.5074, longitude: -0.1278)
     }
 
+    /// RULEBOOK 1.122.0 §21 `jobManagerDisplayName(job, roster)`: the same manager line as the job's list card; ''
+    /// hides the row.
     private func resolveManagerName(for project: Project) -> String {
-        if let managerId = project.managerId,
-           let manager = operativeStore.managers.first(where: { $0.id == managerId }) {
-            return manager.fullName
-        }
-        return project.manager.displayName
+        let roster = RulebookJobManagerRoster.current(
+            managers: operativeStore.allManagers,
+            users: userStore.unfoldedOrganizationUsers
+        )
+        return CanonicalBusinessEngine.jobManagerDisplayName(project, roster: roster) ?? ""
     }
 
     /// Projects blue, small works red (owner 24 Nov). The collection decides the kind (RULEBOOK §17 `jobKind`), never

@@ -437,7 +437,7 @@ struct SmallWorksView: View {
             myListLoadingState
         } else if showsMyList && filteredSmallWorks.isEmpty && !smallWorksBeforeStatusFilter.isEmpty {
             myListEmptyState
-        } else if searchFilteredSmallWorks.isEmpty {
+        } else if searchedSmallWorks.isEmpty {
             if filteredSmallWorks.isEmpty {
                 emptyStateView
             } else {
@@ -445,7 +445,7 @@ struct SmallWorksView: View {
             }
         } else {
             LazyVStack(spacing: 13) {
-                ForEach(searchFilteredSmallWorks) { project in
+                ForEach(searchedSmallWorks) { project in
                     NavigationLink(value: project) {
                         WorksDashboardCard(
                             project: project,
@@ -453,6 +453,7 @@ struct SmallWorksView: View {
                             showsClientAndManager: !userStore.isOperativeMode()
                         )
                         .environmentObject(operativeStore)
+                        .environmentObject(userStore)
                     }
                     .accessibilityIdentifier("smallWorks.row.\(project.id)")
                     .buttonStyle(.plain)
@@ -518,16 +519,10 @@ struct SmallWorksView: View {
         }
     }
 
-    private var searchFilteredSmallWorks: [Project] {
-        let base = filteredSmallWorks
-        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !q.isEmpty else { return base }
-        return base.filter { p in
-            p.jobNumber.lowercased().contains(q)
-                || p.siteName.lowercased().contains(q)
-                || p.siteAddress.lowercased().contains(q)
-                || p.client.name.lowercased().contains(q)
-        }
+    /// RULEBOOK 1.122.0 §21 `worksListSearch(jobs, query)` (P19): job number, site name, address lines and stored
+    /// one-line address, client name.
+    private var searchedSmallWorks: [Project] {
+        CanonicalBusinessEngine.worksListSearch(filteredSmallWorks, query: searchText)
     }
 
     private var emptySearchState: some View {

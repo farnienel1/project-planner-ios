@@ -417,7 +417,9 @@ struct ProjectDetailView: View {
 
     /// Home-style navy header: job number, type, status, site, and timeline progress.
     private var detailHeroCard: some View {
-        let pct = WorksListProgress.fraction(for: project)
+        // RULEBOOK 1.122.0 §21 `worksCardProgress(job, now, timeZone)`: the same percent as the job's list card.
+        let percent = min(max(CanonicalBusinessEngine.worksCardProgress(project) ?? 0, 0), 100)
+        let pct = Double(percent) / 100
         let daysLeft = heroDaysLeftStat
         return VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top, spacing: 8) {
@@ -438,7 +440,7 @@ struct ProjectDetailView: View {
                 .padding(.top, 18)
 
             HStack(alignment: .top, spacing: 12) {
-                PPStat(value: "\(WorksListProgress.percentDisplay(for: project))%", label: "Complete")
+                PPStat(value: "\(percent)%", label: "Complete")
                 PPStatDivider()
                 PPStat(value: daysLeft.value, label: daysLeft.label)
                 PPStatDivider()
@@ -454,43 +456,32 @@ struct ProjectDetailView: View {
         .ppNavyHeader()
     }
 
-    /// The days-left caption split into a big number and a label for the header stats.
+    /// RULEBOOK 1.122.0 §21 `worksCardDeadline(job, now, timeZone)` split into a big number and a label for the header
+    /// stats: days left as the number ("Day left" / "Days left"); any other answer ("Ends today", "Completed",
+    /// "Inactive") as the label under "—".
     private var heroDaysLeftStat: (value: String, label: String) {
-        switch project.status {
-        case .completed, .inactive:
-            return ("—", daysLeftCaption)
-        default:
-            // Organisation days, never the phone's calendar (guardrail 2).
-            let d = OrganizationWeekSupport.daysFromToday(to: project.endDate)
-            if d < 0 { return ("—", daysLeftCaption) }
-            return ("\(d)", d == 1 ? "Day left" : "Days left")
+        guard let deadline = CanonicalBusinessEngine.worksCardDeadline(project) else { return ("—", "Days left") }
+        if deadline.kind == .remaining, deadline.days > 0 {
+            return ("\(deadline.days)", deadline.days == 1 ? "Day left" : "Days left")
         }
+        return ("—", deadline.label.isEmpty ? "Days left" : deadline.label)
     }
 
+    /// RULEBOOK 1.122.0 §21 `jobTypeDisplay(job)`: the stored type's words, in capitals as styling. A small works
+    /// document shows no type pill in its header (unchanged); nil when the job has no type.
     private var heroJobTypePillText: String? {
         if project.isSmallWorksDocument { return nil }
-        if let c = project.customJobType, !c.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return c.uppercased()
-        }
-        return project.jobType.rawValue
+        let label = jobTypeLabel
+        return label.isEmpty ? nil : label.uppercased()
+    }
+
+    /// `jobTypeDisplay(job).label` as stored (case kept).
+    private var jobTypeLabel: String {
+        CanonicalBusinessEngine.jobTypeDisplay(project)?.label ?? ""
     }
 
     private var heroStatusPill: some View {
         PPOnNavyPill(text: project.status.rawValue, showsDot: true)
-    }
-
-    private var daysLeftCaption: String {
-        switch project.status {
-        case .completed:
-            return "Completed"
-        case .inactive:
-            return "Inactive"
-        default:
-            // Organisation days, never the phone's calendar (guardrail 2).
-            let d = OrganizationWeekSupport.daysFromToday(to: project.endDate)
-            if d < 0 { return "Ended" }
-            return "\(d) days left"
-        }
     }
 
     /// RULEBOOK 1.23.0 §21 `CanonicalBusinessEngine.jobTileBadges`: Scheduling (Tentative bookings), Tasks (not
@@ -538,8 +529,10 @@ struct ProjectDetailView: View {
         return PPGroupedCard {
             PPDetailRowLabel(title: "Client", value: project.client.name, symbol: "building.2.fill", family: .plan)
             PPRowDivider()
-            PPDetailRowLabel(title: "Manager", value: managerDisplayName, symbol: "person.fill.checkmark", family: .people)
-            PPRowDivider()
+            if !managerDisplayName.isEmpty {
+                PPDetailRowLabel(title: "Manager", value: managerDisplayName, symbol: "person.fill.checkmark", family: .people)
+                PPRowDivider()
+            }
             PPDetailRowLabel(title: "Timeline", value: timelineDetailSummary, symbol: "calendar", family: .trade)
             PPRowDivider()
             PPDetailRowLabel(
@@ -915,7 +908,9 @@ struct ProjectDetailView: View {
                     .foregroundStyle(PPColor.onNavySecondary)
                     .lineLimit(2)
                 Spacer(minLength: 8)
-                PPOnNavyPill(text: schedulingCategoryBadgeText)
+                if !schedulingCategoryBadgeText.isEmpty {
+                    PPOnNavyPill(text: schedulingCategoryBadgeText)
+                }
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(project.jobNumber)
@@ -944,10 +939,10 @@ struct ProjectDetailView: View {
         .ppNavyHeader()
     }
 
+    /// RULEBOOK 1.122.0 §21 `jobTypeDisplay(job)`, in capitals as styling: the stored type, also on a small works
+    /// document (owner decision 8 Dec, P19 Q5: a small works document stored as CAT A shows CAT A, as its list card).
     private var schedulingCategoryBadgeText: String {
-        if project.isSmallWorksDocument { return "SMALL WORKS" }
-        if let pill = heroJobTypePillText { return pill.uppercased() }
-        return project.jobType.rawValue.uppercased()
+        jobTypeLabel.uppercased()
     }
 
     private var schedulingClientSubtitle: String {
@@ -2874,18 +2869,14 @@ struct ProjectDetailView: View {
         return (names.filter { $0.kind == .manager }.map(\.name), names.filter { $0.kind == .operative }.map(\.name))
     }
     
+    /// RULEBOOK 1.122.0 §21 `jobManagerDisplayName(job, roster)`: every current manager joined by ", ", over the
+    /// managers list and the open organisation's users documents; '' hides the row.
     private var managerDisplayName: String {
-        let names = project.allAssignedManagerIds.compactMap { id in
-            operativeStore.allManagers.first(where: { $0.id == id })?.fullName
-        }.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-        if !names.isEmpty {
-            return names.joined(separator: ", ")
-        }
-        if let managerId = project.managerId,
-           let manager = operativeStore.managers.first(where: { $0.id == managerId }) {
-            return manager.fullName
-        }
-        return project.manager.displayName
+        let roster = RulebookJobManagerRoster.current(
+            managers: operativeStore.allManagers,
+            users: userStore.unfoldedOrganizationUsers
+        )
+        return CanonicalBusinessEngine.jobManagerDisplayName(project, roster: roster) ?? ""
     }
     
     @ViewBuilder
@@ -3256,8 +3247,10 @@ struct ProjectDetailView: View {
         VStack(spacing: 16) {
             VStack(alignment: .leading, spacing: 8) {
                 infoRow(title: "Job Number", value: project.jobNumber)
-                infoRow(title: "Type", value: project.customJobType ?? project.jobType.rawValue)
-                infoRow(title: "Manager", value: managerDisplayName)
+                infoRow(title: "Type", value: jobTypeLabel)
+                if !managerDisplayName.isEmpty {
+                    infoRow(title: "Manager", value: managerDisplayName)
+                }
                 if !userStore.isOperativeMode() {
                     infoRow(title: "Client", value: project.client.name)
                 }

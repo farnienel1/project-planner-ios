@@ -419,7 +419,7 @@ struct ProjectsView: View {
             myListLoadingState
         } else if showsMyList && filteredProjects.isEmpty && !projectsBeforeStatusFilter.isEmpty {
             myListEmptyState
-        } else if searchFilteredProjects.isEmpty {
+        } else if searchedProjects.isEmpty {
             if filteredProjects.isEmpty {
                 emptyStateView
             } else {
@@ -427,7 +427,7 @@ struct ProjectsView: View {
             }
         } else {
             LazyVStack(spacing: 13) {
-                ForEach(searchFilteredProjects) { project in
+                ForEach(searchedProjects) { project in
                     Button {
                         navigationPath.append(OpenedProjectToken(projectId: project.id))
                     } label: {
@@ -437,6 +437,7 @@ struct ProjectsView: View {
                             showsClientAndManager: !userStore.isOperativeMode()
                         )
                         .environmentObject(operativeStore)
+                        .environmentObject(userStore)
                     }
                     .accessibilityIdentifier("projects.row.\(project.id)")
                     .buttonStyle(.plain)
@@ -502,16 +503,10 @@ struct ProjectsView: View {
         }
     }
 
-    private var searchFilteredProjects: [Project] {
-        let base = filteredProjects
-        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !q.isEmpty else { return base }
-        return base.filter { p in
-            p.jobNumber.lowercased().contains(q)
-                || p.siteName.lowercased().contains(q)
-                || p.siteAddress.lowercased().contains(q)
-                || p.client.name.lowercased().contains(q)
-        }
+    /// RULEBOOK 1.122.0 §21 `worksListSearch(jobs, query)` (P19): job number, site name, address lines and stored
+    /// one-line address, client name.
+    private var searchedProjects: [Project] {
+        CanonicalBusinessEngine.worksListSearch(filteredProjects, query: searchText)
     }
 
     private var emptySearchState: some View {
@@ -753,7 +748,9 @@ struct ProjectDetailRowView: View {
                             .font(.system(size: 16, weight: .medium))
                             .foregroundStyle(ProjectWorksRevampColors.ink)
                             .tracking(-0.2)
-                        jobTypePill
+                        if !jobTypeLabel.isEmpty {
+                            jobTypePill
+                        }
                     }
                     Text(project.siteName)
                         .font(.system(size: 13, weight: .medium))
@@ -766,7 +763,9 @@ struct ProjectDetailRowView: View {
             VStack(alignment: .leading, spacing: 6) {
                 rowIcon("building.2", project.client.name)
                 rowIcon("mappin.and.ellipse", project.displaySiteAddress)
-                rowIcon("person", managerDisplayName)
+                if !managerDisplayName.isEmpty {
+                    rowIcon("person", managerDisplayName)
+                }
                 rowIcon("calendar", dateRangeDisplay)
             }
 
@@ -805,19 +804,18 @@ struct ProjectDetailRowView: View {
             .tracking(0.3)
     }
 
+    /// RULEBOOK 1.122.0 §21 `jobTypeDisplay(job)`: the stored type's words, in capitals as styling.
     private var jobTypeLabel: String {
-        if let c = project.customJobType, !c.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return c.uppercased()
-        }
-        return project.jobType.rawValue
+        (CanonicalBusinessEngine.jobTypeDisplay(project)?.label ?? "").uppercased()
     }
 
+    /// RULEBOOK 1.122.0 §21 `jobManagerDisplayName(job, roster)`: every current manager; '' hides the row.
     private var managerDisplayName: String {
-        if let managerId = project.managerId,
-           let manager = operativeStore.allManagers.first(where: { $0.id == managerId }) {
-            return "\(manager.firstName) \(manager.lastName)"
-        }
-        return project.manager.displayName
+        let roster = RulebookJobManagerRoster.current(
+            managers: operativeStore.allManagers,
+            users: userStore.unfoldedOrganizationUsers
+        )
+        return CanonicalBusinessEngine.jobManagerDisplayName(project, roster: roster) ?? ""
     }
 
     private var dateRangeDisplay: String {
@@ -871,14 +869,16 @@ struct ProjectDetailRowView: View {
     }
 
     private var listProgressSection: some View {
-        let pct = WorksListProgress.fraction(for: project)
+        // RULEBOOK 1.122.0 §21 `worksCardProgress(job, now, timeZone)`: whole organisation days.
+        let percent = min(max(CanonicalBusinessEngine.worksCardProgress(project) ?? 0, 0), 100)
+        let pct = Double(percent) / 100
         return VStack(alignment: .leading, spacing: 5) {
             HStack {
                 Text("Progress")
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(ProjectWorksRevampColors.muted)
                 Spacer()
-                Text("\(WorksListProgress.percentDisplay(for: project))%")
+                Text("\(percent)%")
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(project.status == .completed ? ProjectWorksRevampColors.muted : ProjectWorksRevampColors.ink)
             }

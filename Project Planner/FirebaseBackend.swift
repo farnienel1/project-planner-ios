@@ -2614,6 +2614,10 @@ class FirebaseBackend: ObservableObject {
             storedManagerIds.contains(primary) ? [] : [primary]
         } ?? [])
         job.storedManagerUserIds = row.strings("managerUserIds")
+        // RULEBOOK 1.122.0 §21: the job list cards read these as `parseJobDocument` returns them (`worksCardJSON`).
+        job.storedJobType = row.text("jobType")
+        job.storedSiteAddress = row.text("siteAddress")
+        job.storedClientName = clientRow?.text("name") ?? ""
         return job
     }
     
