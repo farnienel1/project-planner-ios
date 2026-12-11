@@ -829,8 +829,14 @@ struct ScheduleOperativeView: View {
         }
     }
 
+    /// RULEBOOK 1.122.0 §21 `jobTypeDisplay(job).label`: the stored type, as the job's list card shows it (owner
+    /// decision 11 Dec, 2A: a small works job stored as CAT A reads "CAT A" here too). No stored type → no type words.
     private var bookingJobTypeLabel: String {
-        project.isSmallWorksDocument ? "Small works" : (project.customJobType ?? "Project")
+        CanonicalBusinessEngine.jobTypeDisplay(project)?.label ?? ""
+    }
+
+    private var bookingHeaderDetail: String {
+        bookingJobTypeLabel.isEmpty ? project.client.name : "\(project.client.name) · \(bookingJobTypeLabel)"
     }
 
     private var scheduleBookingHeader: some View {
@@ -838,7 +844,7 @@ struct ScheduleOperativeView: View {
             PPJobHeaderBlock(
                 code: project.jobNumber,
                 name: project.siteName,
-                detail: "\(project.client.name) · \(bookingJobTypeLabel)",
+                detail: bookingHeaderDetail,
                 address: project.displaySiteAddress,
                 isSmallWorks: project.isSmallWorksDocument
             )
