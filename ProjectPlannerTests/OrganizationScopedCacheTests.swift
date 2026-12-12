@@ -54,7 +54,7 @@ final class OrganizationScopedCacheTests: XCTestCase {
             encoding: .utf8
         )
         guard let start = source.range(of: "forName: .userDidSignOut") else { return XCTFail("no sign-out observer") }
-        let body = source[start.upperBound...].prefix(500)
+        let body = source[start.upperBound...].prefix(900)
         XCTAssertTrue(body.contains("discardInMemoryForOrganizationSwitch()"), "sign-out empties the job list")
         XCTAssertFalse(body.contains("self?.setCurrentUser(nil)"), "sign-out does not reload jobs from disk")
     }
