@@ -34,6 +34,9 @@ struct AuthenticationView: View {
     @State private var showingForgotPassword = false
     @State private var showPassword = false
     @FocusState private var focusedField: Field?
+    /// The app's root ignores the safe area (Project_PlannerApp), so the logo is pushed below the status bar /
+    /// Dynamic Island by this much, measured as Home does (`StatusBarOverlap`). UI only.
+    @State private var statusBarPadding: CGFloat = 0
 
     private enum Field {
         case email, password
@@ -71,7 +74,7 @@ struct AuthenticationView: View {
             ScrollView {
                 VStack(spacing: 0) {
                     logoSection
-                        .padding(.top, 52)
+                        .padding(.top, 52 + statusBarPadding)
                         .padding(.bottom, 44)
 
                     formSection
@@ -81,6 +84,7 @@ struct AuthenticationView: View {
                 .frame(maxWidth: .infinity)
             }
             .scrollDismissesKeyboard(.interactively)
+            .measuresStatusBarOverlap($statusBarPadding)
         }
         .preferredColorScheme(.dark)
         .onAppear {
