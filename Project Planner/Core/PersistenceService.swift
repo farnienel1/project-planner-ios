@@ -50,12 +50,37 @@ final class PersistenceService: @unchecked Sendable {
         }
         return "\(userId)_\(organizationId)_\(baseKey)"
     }
+
+    /// The key for organisation data (jobs, clients, operatives, managers, bookings): the signed-in person AND the
+    /// open organisation, or nil. AGENTS.md rule 2: never read another company's (or nobody's) saved copy. Before
+    /// 12 Dec a missing person or organisation fell back to `<org>_projects`, `<user>_projects` or the global
+    /// `projects` blob, so straight after a sign-in the iPhone showed an old job list (owner report 12 Dec:
+    /// 6 of 9 projects, none active, until the app was closed).
+    static func organizationScopedKey(_ baseKey: String, userId: String?, organizationId: String?) -> String? {
+        let user = (userId ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let org = (organizationId ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !user.isEmpty, !org.isEmpty else { return nil }
+        return "\(user)_\(org)_\(baseKey)"
+    }
+
+    private func organizationKey(_ baseKey: String) -> String? {
+        let userId: String? = {
+            currentUserIdLock.lock()
+            defer { currentUserIdLock.unlock() }
+            return _currentUserId
+        }()
+        return Self.organizationScopedKey(
+            baseKey,
+            userId: userId,
+            organizationId: userDefaults.string(forKey: "cached_organizationId")
+        )
+    }
     
     // MARK: - Project Data
     
     func saveProjectData(projects: [Project], clients: [Client]) async throws {
-        let projectsKey = getUserSpecificKey(Keys.projects)
-        let clientsKey = getUserSpecificKey(Keys.clients)
+        guard let projectsKey = organizationKey(Keys.projects),
+              let clientsKey = organizationKey(Keys.clients) else { return }
         
         try await withCheckedThrowingContinuation { continuation in
             Task.detached(priority: .userInitiated) { [userDefaults] in
@@ -76,60 +101,35 @@ final class PersistenceService: @unchecked Sendable {
     }
     
     func loadProjectData() async throws -> (projects: [Project], clients: [Client]) {
-        let projectsKey = getUserSpecificKey(Keys.projects)
-        let clientsKey = getUserSpecificKey(Keys.clients)
-        // Capture key strings before entering detached task
-        let legacyProjectsKey = Keys.projects
-        let legacyClientsKey = Keys.clients
-        
+        // Only this person's copy for the open organisation; never a legacy, global or other-company blob.
+        guard let projectsKey = organizationKey(Keys.projects),
+              let clientsKey = organizationKey(Keys.clients) else { return ([], []) }
+
         return try await withCheckedThrowingContinuation { continuation in
-            Task.detached(priority: .userInitiated) { [userDefaults, projectsKey, clientsKey, legacyProjectsKey, legacyClientsKey] in
+            Task.detached(priority: .userInitiated) { [userDefaults, projectsKey, clientsKey] in
                 do {
                     var projects: [Project] = []
                     var clients: [Client] = []
-                    
                     // UserDefaults is thread-safe, no need for MainActor
-                    // Try user-specific key first, then fall back to global key for backward compatibility
                     if let projectsData = userDefaults.data(forKey: projectsKey) {
-                        print("🔥🔥🔥 DEBUG: Found projects data with key: \(projectsKey)")
                         projects = try JSONDecoder().decode([Project].self, from: projectsData)
-                        print("🔥🔥🔥 DEBUG: Decoded \(projects.count) projects from local storage")
-                    } else if projectsKey != legacyProjectsKey, let legacyData = userDefaults.data(forKey: legacyProjectsKey) {
-                        // Fallback to legacy global key
-                        print("🔥🔥🔥 DEBUG: Found projects data with legacy key: \(legacyProjectsKey)")
-                        projects = try JSONDecoder().decode([Project].self, from: legacyData)
-                        print("🔥🔥🔥 DEBUG: Decoded \(projects.count) projects from legacy local storage")
-                    } else {
-                        print("🔥🔥🔥 DEBUG: No projects data found in local storage (checked keys: \(projectsKey), \(legacyProjectsKey))")
                     }
-                    
                     if let clientsData = userDefaults.data(forKey: clientsKey) {
-                        print("🔥🔥🔥 DEBUG: Found clients data with key: \(clientsKey)")
                         clients = try JSONDecoder().decode([Client].self, from: clientsData)
-                        print("🔥🔥🔥 DEBUG: Decoded \(clients.count) clients from local storage")
-                    } else if clientsKey != legacyClientsKey, let legacyData = userDefaults.data(forKey: legacyClientsKey) {
-                        // Fallback to legacy global key
-                        print("🔥🔥🔥 DEBUG: Found clients data with legacy key: \(legacyClientsKey)")
-                        clients = try JSONDecoder().decode([Client].self, from: legacyData)
-                        print("🔥🔥🔥 DEBUG: Decoded \(clients.count) clients from legacy local storage")
-                    } else {
-                        print("🔥🔥🔥 DEBUG: No clients data found in local storage (checked keys: \(clientsKey), \(legacyClientsKey))")
                     }
-                    
                     continuation.resume(returning: (projects, clients))
                 } catch {
-                    print("🔥🔥🔥 DEBUG: Error loading project data from local storage: \(error.localizedDescription)")
                     continuation.resume(throwing: error)
                 }
             }
         }
     }
-    
+
     // MARK: - Operative Data
     
     func saveOperativeData(operatives: [Operative], managers: [Manager]) async throws {
-        let operativesKey = getUserSpecificKey(Keys.operatives)
-        let managersKey = getUserSpecificKey(Keys.managers)
+        guard let operativesKey = organizationKey(Keys.operatives),
+              let managersKey = organizationKey(Keys.managers) else { return }
         
         try await withCheckedThrowingContinuation { continuation in
             Task.detached(priority: .userInitiated) { [userDefaults] in
@@ -150,8 +150,8 @@ final class PersistenceService: @unchecked Sendable {
     }
     
     func loadOperativeData() async throws -> (operatives: [Operative], managers: [Manager]) {
-        let operativesKey = getUserSpecificKey(Keys.operatives)
-        let managersKey = getUserSpecificKey(Keys.managers)
+        guard let operativesKey = organizationKey(Keys.operatives),
+              let managersKey = organizationKey(Keys.managers) else { return ([], []) }
         
         return try await withCheckedThrowingContinuation { continuation in
             Task.detached(priority: .userInitiated) { [userDefaults] in
@@ -179,7 +179,7 @@ final class PersistenceService: @unchecked Sendable {
     // MARK: - Booking Data
     
     func saveBookingData(bookings: [Booking]) async throws {
-        let key = getUserSpecificKey(Keys.bookings)
+        guard let key = organizationKey(Keys.bookings) else { return }
         
         try await withCheckedThrowingContinuation { continuation in
             Task.detached(priority: .userInitiated) { [userDefaults] in
@@ -196,7 +196,7 @@ final class PersistenceService: @unchecked Sendable {
     }
     
     func loadBookingData() async throws -> [Booking] {
-        let key = getUserSpecificKey(Keys.bookings)
+        guard let key = organizationKey(Keys.bookings) else { return [] }
         
         return try await withCheckedThrowingContinuation { continuation in
             Task.detached(priority: .userInitiated) { [userDefaults] in
