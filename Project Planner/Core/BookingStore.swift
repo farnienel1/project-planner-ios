@@ -307,6 +307,10 @@ class BookingStore: ObservableObject {
     
     // MARK: - Data Loading
     
+    /// Moves on each `discardInMemoryForOrganizationSwitch` (organisation switch, sign-out): a load started before it
+    /// never writes its rows afterwards (12 Dec review: the previous session's bookings could come back).
+    private var discardEpoch = 0
+
     func loadData() {
         if isLoading {
             if firebaseBackend?.isBootstrappingOrgDataLoad == true {
@@ -323,16 +327,20 @@ class BookingStore: ObservableObject {
         // until it answers from the server.
         serverCoverage = nil
         let loadingOrganizationId = firebaseBackend?.currentOrganization?.firestoreDocumentId
-        
+        let epoch = discardEpoch
+
         Task { @MainActor in
             defer {
-                self.isLoading = false
-                self.finishedLoadOrganizationId = loadingOrganizationId
-                if self.pendingReloadAfterCurrentLoad {
-                    self.pendingReloadAfterCurrentLoad = false
-                    if self.firebaseBackend?.hasBootstrappedOrgDataLoad == true,
-                       self.firebaseBackend?.isBootstrappingOrgDataLoad != true {
-                        self.loadData()
+                // A load from before a discard leaves the reset store alone.
+                if self.discardEpoch == epoch {
+                    self.isLoading = false
+                    self.finishedLoadOrganizationId = loadingOrganizationId
+                    if self.pendingReloadAfterCurrentLoad {
+                        self.pendingReloadAfterCurrentLoad = false
+                        if self.firebaseBackend?.hasBootstrappedOrgDataLoad == true,
+                           self.firebaseBackend?.isBootstrappingOrgDataLoad != true {
+                            self.loadData()
+                        }
                     }
                 }
             }
@@ -359,6 +367,7 @@ class BookingStore: ObservableObject {
                         organizationId: organizationId,
                         startingOn: queryStart
                     )
+                    guard self.discardEpoch == epoch else { return }
                     let firebaseBookings = read.bookings
                     // A read that came from cache still counts when this window's listener has a server answer
                     // (review r318: the listener is not re-attached for the same window, so it may stay quiet).
@@ -408,6 +417,7 @@ class BookingStore: ObservableObject {
                 }
                 
             } catch {
+                guard self.discardEpoch == epoch else { return }
                 self.errorMessage = error.localizedDescription
                 self.lastLoadFailed = true
                 self.serverCoverage = nil
@@ -1357,6 +1367,7 @@ class BookingStore: ObservableObject {
     }
 
     func discardInMemoryForOrganizationSwitch() {
+        discardEpoch += 1
         bookings = []
         finishedLoadOrganizationId = nil
         serverCoverage = nil

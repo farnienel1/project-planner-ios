@@ -549,6 +549,13 @@ struct ProjectPlannerRootView: View {
             bookingStore.discardInMemoryForOrganizationSwitch()
             managerScheduleStore.discardInMemoryForOrganizationSwitch()
             taskStore.discardInMemoryForOrganizationSwitch()
+            // Who is signed in decides which job documents are read (`jobQueryPlan`). The backend resets this only
+            // when an organisation listener was running, and re-derives it from the profile still in memory; on
+            // sign-out nobody is the viewer until the next account's own profile loads (`refreshJobAccessViewer`).
+            JobAccessContext.resetForOrganizationSwitch()
+            JobAccessContext.updateOwnAccount(nil)
+            JobAccessContext.updateLeaveViewer(operativeLevel: false, email: nil)
+            JobAccessContext.updateViewer(nil)
         }
         .onChange(of: legalCacheGraceKey) { _, _ in
             // A server copy, or another signed-in person, ends the cache-only phase: the next one waits afresh.

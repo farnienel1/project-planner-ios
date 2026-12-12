@@ -56,14 +56,24 @@ final class PersistenceService: @unchecked Sendable {
     /// organisation. AGENTS.md rule 2: never read a copy that is not this company's. Before 12 Dec a missing
     /// organisation used `<person>_projects`, and `loadProjectData` fell back to the global `projects` blob
     /// (owner report 12 Dec: 6 of 9 projects after a sign-in, until the app was closed).
-    static func organizationScopedKey(_ baseKey: String, userId: String?, organizationId: String?) -> String? {
+    static func organizationScopedKey(
+        _ baseKey: String,
+        userId: String?,
+        organizationId: String?,
+        requiresPerson: Bool = false
+    ) -> String? {
         let user = (userId ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let org = (organizationId ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !org.isEmpty else { return nil }
-        return user.isEmpty ? "\(org)_\(baseKey)" : "\(user)_\(org)_\(baseKey)"
+        if user.isEmpty {
+            // Jobs and clients: builds before 12 Dec wrote `<org>_projects` while nobody was set (after a sign-out),
+            // so that copy can be old. Their store always sets the person (`ProjectStore`), so it never reads one.
+            return requiresPerson ? nil : "\(org)_\(baseKey)"
+        }
+        return "\(user)_\(org)_\(baseKey)"
     }
 
-    private func organizationKey(_ baseKey: String) -> String? {
+    private func organizationKey(_ baseKey: String, requiresPerson: Bool = false) -> String? {
         let userId: String? = {
             currentUserIdLock.lock()
             defer { currentUserIdLock.unlock() }
@@ -72,15 +82,16 @@ final class PersistenceService: @unchecked Sendable {
         return Self.organizationScopedKey(
             baseKey,
             userId: userId,
-            organizationId: userDefaults.string(forKey: "cached_organizationId")
+            organizationId: userDefaults.string(forKey: "cached_organizationId"),
+            requiresPerson: requiresPerson
         )
     }
     
     // MARK: - Project Data
     
     func saveProjectData(projects: [Project], clients: [Client]) async throws {
-        guard let projectsKey = organizationKey(Keys.projects),
-              let clientsKey = organizationKey(Keys.clients) else { return }
+        guard let projectsKey = organizationKey(Keys.projects, requiresPerson: true),
+              let clientsKey = organizationKey(Keys.clients, requiresPerson: true) else { return }
         
         try await withCheckedThrowingContinuation { continuation in
             Task.detached(priority: .userInitiated) { [userDefaults] in
@@ -102,8 +113,8 @@ final class PersistenceService: @unchecked Sendable {
     
     func loadProjectData() async throws -> (projects: [Project], clients: [Client]) {
         // Only this person's copy for the open organisation; never a legacy, global or other-company blob.
-        guard let projectsKey = organizationKey(Keys.projects),
-              let clientsKey = organizationKey(Keys.clients) else { return ([], []) }
+        guard let projectsKey = organizationKey(Keys.projects, requiresPerson: true),
+              let clientsKey = organizationKey(Keys.clients, requiresPerson: true) else { return ([], []) }
 
         return try await withCheckedThrowingContinuation { continuation in
             Task.detached(priority: .userInitiated) { [userDefaults, projectsKey, clientsKey] in

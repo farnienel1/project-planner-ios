@@ -523,6 +523,11 @@ class ProjectStore: ObservableObject {
     /// Shows the last saved jobs before Firebase returns. Org-switch sets `suppressStaleOrganizationCache` and skips this.
     func warmLocalCacheForLaunch() async {
         guard firebaseBackend?.suppressStaleOrganizationCache != true else { return }
+        // The saved copy is per person (the same value `.userDidSignIn` sets); set it here too, so the read never
+        // waits on that notification's main-actor hop and never runs with nobody set (12 Dec review).
+        if let person = firebaseBackend?.currentUser?.email, !person.isEmpty {
+            persistenceService.setCurrentUser(person)
+        }
         guard projects.isEmpty else { return }
         _ = await hydrateFromLocalCacheIfNeeded(generation: loadGeneration)
     }
