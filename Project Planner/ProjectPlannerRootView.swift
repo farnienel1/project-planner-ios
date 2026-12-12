@@ -541,6 +541,15 @@ struct ProjectPlannerRootView: View {
             }
         }
         .task { await forcedUpdate.check() }
+        .onReceive(NotificationCenter.default.publisher(for: .userDidSignOut)) { _ in
+            // 12 Dec (owner report: stale jobs after signing in again, until the app was closed): sign-out empties
+            // the organisation stores, as an organisation switch does (`performQueuedOrganizationSwitch`), so the
+            // next account never starts from this session's lists. Projects and operatives also clear themselves.
+            projectStore.discardInMemoryForOrganizationSwitch()
+            bookingStore.discardInMemoryForOrganizationSwitch()
+            managerScheduleStore.discardInMemoryForOrganizationSwitch()
+            taskStore.discardInMemoryForOrganizationSwitch()
+        }
         .onChange(of: legalCacheGraceKey) { _, _ in
             // A server copy, or another signed-in person, ends the cache-only phase: the next one waits afresh.
             legalCacheGraceExpired = false

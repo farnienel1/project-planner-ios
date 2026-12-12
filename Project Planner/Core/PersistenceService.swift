@@ -51,16 +51,16 @@ final class PersistenceService: @unchecked Sendable {
         return "\(userId)_\(organizationId)_\(baseKey)"
     }
 
-    /// The key for organisation data (jobs, clients, operatives, managers, bookings): the signed-in person AND the
-    /// open organisation, or nil. AGENTS.md rule 2: never read another company's (or nobody's) saved copy. Before
-    /// 12 Dec a missing person or organisation fell back to `<org>_projects`, `<user>_projects` or the global
-    /// `projects` blob, so straight after a sign-in the iPhone showed an old job list (owner report 12 Dec:
-    /// 6 of 9 projects, none active, until the app was closed).
+    /// The key for organisation data (jobs, clients, operatives, managers, bookings): always names the open
+    /// organisation (`<person>_<org>_<kind>`, or `<org>_<kind>` for a store that has no person set), or nil with no
+    /// organisation. AGENTS.md rule 2: never read a copy that is not this company's. Before 12 Dec a missing
+    /// organisation used `<person>_projects`, and `loadProjectData` fell back to the global `projects` blob
+    /// (owner report 12 Dec: 6 of 9 projects after a sign-in, until the app was closed).
     static func organizationScopedKey(_ baseKey: String, userId: String?, organizationId: String?) -> String? {
         let user = (userId ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let org = (organizationId ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !user.isEmpty, !org.isEmpty else { return nil }
-        return "\(user)_\(org)_\(baseKey)"
+        guard !org.isEmpty else { return nil }
+        return user.isEmpty ? "\(org)_\(baseKey)" : "\(user)_\(org)_\(baseKey)"
     }
 
     private func organizationKey(_ baseKey: String) -> String? {

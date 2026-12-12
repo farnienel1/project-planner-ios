@@ -131,7 +131,11 @@ class ProjectStore: ObservableObject {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
-                self?.setCurrentUser(nil)
+                // 12 Dec (owner report: 6 of 9 projects after signing in again, until the app was closed): sign-out
+                // empties the jobs, as an organisation switch does, and reads nothing from disk. The next account's
+                // bootstrap loads its own jobs; nothing of this session carries over.
+                self?.persistenceService.setCurrentUser(nil)
+                self?.discardInMemoryForOrganizationSwitch()
             }
         }
         

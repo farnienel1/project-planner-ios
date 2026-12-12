@@ -3,17 +3,19 @@ import XCTest
 
 /// Owner report 12 Dec: straight after signing in, iPhone Projects showed 6 of 9 projects (none active) and Small works
 /// 2 of 5, until the app was closed. The saved job copy was read under a key without the person or the organisation
-/// (`<org>_projects`, `<user>_projects` or the global `projects` blob). AGENTS.md rule 2: organisation data is read
-/// only from this person's copy for the open organisation.
+/// (`<user>_projects` or the global `projects` blob), and the in-memory job list survived sign-out. AGENTS.md
+/// rule 2: organisation data is read only from the open organisation's copy, and sign-out empties the stores.
 final class OrganizationScopedCacheTests: XCTestCase {
-    func testKeyNeedsBothPersonAndOrganisation() {
+    func testKeyAlwaysNamesTheOrganisation() {
         XCTAssertEqual(
             PersistenceService.organizationScopedKey("projects", userId: "u1", organizationId: "ORG-A"),
             "u1_org-a_projects"
         )
-        XCTAssertNil(PersistenceService.organizationScopedKey("projects", userId: nil, organizationId: "org-a"))
-        XCTAssertNil(PersistenceService.organizationScopedKey("projects", userId: "  ", organizationId: "org-a"))
+        // A store with no person set (bookings) keeps its company copy; it is still that company's only.
+        XCTAssertEqual(PersistenceService.organizationScopedKey("bookings", userId: nil, organizationId: "org-a"), "org-a_bookings")
+        XCTAssertEqual(PersistenceService.organizationScopedKey("bookings", userId: "  ", organizationId: "org-a"), "org-a_bookings")
         XCTAssertNil(PersistenceService.organizationScopedKey("projects", userId: "u1", organizationId: nil))
+        XCTAssertNil(PersistenceService.organizationScopedKey("projects", userId: nil, organizationId: nil))
         XCTAssertNil(PersistenceService.organizationScopedKey("projects", userId: "u1", organizationId: ""))
     }
 
@@ -34,8 +36,20 @@ final class OrganizationScopedCacheTests: XCTestCase {
         for function in ["saveProjectData", "loadProjectData", "saveOperativeData", "loadOperativeData", "saveBookingData", "loadBookingData"] {
             guard let start = source.range(of: "func \(function)(") else { return XCTFail("missing \(function)") }
             let body = source[start.upperBound...].prefix(400)
-            XCTAssertTrue(body.contains("organizationKey("), "\(function) uses the person + organisation key")
+            XCTAssertTrue(body.contains("organizationKey("), "\(function) uses the organisation key")
             XCTAssertFalse(body.contains("getUserSpecificKey("), "\(function) never uses the unscoped key")
         }
+    }
+
+    func testSignOutEmptiesTheJobStoreInsteadOfReloading() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let source = try String(
+            contentsOf: root.appendingPathComponent("Project Planner/Core/ProjectStore.swift"),
+            encoding: .utf8
+        )
+        guard let start = source.range(of: "forName: .userDidSignOut") else { return XCTFail("no sign-out observer") }
+        let body = source[start.upperBound...].prefix(500)
+        XCTAssertTrue(body.contains("discardInMemoryForOrganizationSwitch()"), "sign-out empties the job list")
+        XCTAssertFalse(body.contains("self?.setCurrentUser(nil)"), "sign-out does not reload jobs from disk")
     }
 }
