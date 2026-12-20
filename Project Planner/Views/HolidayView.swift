@@ -49,6 +49,11 @@ struct HolidayView: View {
     @State private var showError = false
     @State private var successMessage: String?
     @State private var showSuccess = false
+    /// RULEBOOK 1.133.0 (P300): the own leave waiting for "Remove this booking?" (main page, and the booked-leave sheet).
+    @State private var pendingOwnRemoval: HolidayBooking?
+    @State private var pendingSheetOwnRemoval: HolidayBooking?
+    /// The `ownLeaveRemoveOutcomeText` line shown inside the booked-leave sheet (the page toast sits under the sheet).
+    @State private var sheetOwnRemovalMessage: String?
     @State private var activeSection: HolidaySection = .calendar
     @State private var leavePage: AnnualLeavePage = .mine
     @State private var selectedHolidayTimeSlot: HolidayTimeSlot = .fullDay
@@ -405,6 +410,7 @@ struct HolidayView: View {
         } message: {
             if let msg = errorMessage { Text(msg) }
         }
+        .ownLeaveRemoveConfirmation(pending: $pendingOwnRemoval) { removeOwnLeave($0) }
         .overlay(alignment: .bottom) {
             if showSuccess, let successMessage {
                 Text(successMessage)
@@ -520,6 +526,15 @@ struct HolidayView: View {
     private var selfServeBookedAnnualLeaveSheet: some View {
         NavigationStack {
             List {
+                if let sheetOwnRemovalMessage {
+                    Section {
+                        Text(sheetOwnRemovalMessage)
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(HolidayChrome.ink)
+                            .accessibilityIdentifier("leave.bookedSheet.removeOutcome")
+                    }
+                    .listRowBackground(PPColor.card)
+                }
                 Section {
                     if selfBookedApprovedHolidayBookings.isEmpty {
                         Text("No booked annual leave.")
@@ -536,21 +551,21 @@ struct HolidayView: View {
                                         .foregroundStyle(HolidayChrome.muted)
                                 }
                                 Spacer(minLength: 8)
-                                Button {
-                                    Task {
-                                        let result = await holidayStore.deleteBooking(booking)
-                                        // Owner decision 5: removing leave plays "removed".
-                                        Feedback.play(result, success: .leaveRemoved)
+                                // RULEBOOK 1.133.0 (P300): offered only where `ownLeaveRowAction` says remove, after
+                                // "Remove this booking?".
+                                if ownLeaveAction(for: booking) == .remove {
+                                    Button {
+                                        pendingSheetOwnRemoval = booking
+                                    } label: {
+                                        Image(systemName: "xmark.circle.fill")
+                                            .font(.title3)
+                                            .symbolRenderingMode(.hierarchical)
+                                            .foregroundStyle(Color.red.opacity(0.85))
                                     }
-                                } label: {
-                                    Image(systemName: "xmark.circle.fill")
-                                        .font(.title3)
-                                        .symbolRenderingMode(.hierarchical)
-                                        .foregroundStyle(Color.red.opacity(0.85))
+                                    .accessibilityIdentifier("leave.row.\(booking.id).removeBooking")
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel("Remove booking")
                                 }
-                                .accessibilityIdentifier("leave.row.\(booking.id).removeBooking")
-                                .buttonStyle(.plain)
-                                .accessibilityLabel("Remove booking")
                             }
                             .listRowBackground(PPColor.card)
                         }
@@ -572,6 +587,8 @@ struct HolidayView: View {
                         .fontWeight(.semibold)
                 }
             }
+            .ownLeaveRemoveConfirmation(pending: $pendingSheetOwnRemoval) { removeOwnLeave($0, inSheet: true) }
+            .onDisappear { sheetOwnRemovalMessage = nil }
         }
     }
 
@@ -2195,20 +2212,63 @@ struct HolidayView: View {
         return (fallback?.isEmpty == false) ? fallback : nil
     }
 
+    /// RULEBOOK 1.133.0 §9 (P300) `ownLeaveRowAction`: a self-booker may remove any of their records that is not
+    /// rejected and has not ended before today (organisation day); anyone else asks to cancel approved leave.
+    private func ownLeaveAction(for booking: HolidayBooking) -> RulebookOwnLeaveRowAction {
+        let requested = booking.cancellationRequestedAt != nil
+            || !(booking.cancellationRequestedByUserId ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return CanonicalBusinessEngine.ownLeaveRowAction(
+            status: booking.status.rawValue,
+            endDayKey: booking.endDayKey,
+            cancellationRequested: requested,
+            selfBooks: canShowSelfServeBookedAnnualLeave,
+            todayDayKey: OrganizationRulebookContext.dayKey(Date())
+        )
+    }
+
     private func leaveRowAction(for booking: HolidayBooking) -> (() -> Void)? {
-        guard booking.status == .approved, booking.cancellationRequestedAt == nil else { return nil }
-        if canShowSelfServeBookedAnnualLeave {
-            return {
-                Task {
-                    let result = await holidayStore.deleteBooking(booking)
-                    successMessage = "Annual leave removed."
+        switch ownLeaveAction(for: booking) {
+        case .remove: return { pendingOwnRemoval = booking }
+        case .requestCancellation: return { requestCancellation(for: booking) }
+        case .none: return nil
+        }
+    }
+
+    /// RULEBOOK 1.133.0 §2 / §9 (P300): removes your own leave after "Remove this booking?". `annual_leave.remove_own`
+    /// is allowed offline: the removal is held by Firestore's queue and the message is the pending one, never
+    /// "removed", until the server confirms it (`ownLeaveRemoveOutcomeText`).
+    private func removeOwnLeave(_ booking: HolidayBooking, inSheet: Bool = false) {
+        guard OfflinePolicy.isEnabled(.annualLeaveRemoveOwn, isOnline: smartCache.isOnline) else {
+            let message = OnlineOnlyActionError(actionId: OfflineAction.annualLeaveRemoveOwn.rawValue).errorDescription
+            if inSheet {
+                sheetOwnRemovalMessage = message
+            } else {
+                errorMessage = message
+                showError = true
+            }
+            return
+        }
+        Task {
+            let result = await holidayStore.deleteBooking(booking)
+            let outcome: RulebookOwnLeaveRemoveOutcome?
+            switch result {
+            case .saved: outcome = .removed
+            case .queued: outcome = .pendingSync
+            case .refused: outcome = .failed
+            case .alreadySaving: outcome = nil
+            }
+            if let outcome {
+                let text = CanonicalBusinessEngine.ownLeaveRemoveOutcomeText(outcome)
+                if inSheet {
+                    sheetOwnRemovalMessage = text
+                } else {
+                    successMessage = text
                     showSuccess = true
-                    // Owner decision 5: removing leave plays "removed".
-                    Feedback.play(result, success: .leaveRemoved)
                 }
             }
+            // Owner decision 5: removing leave plays "removed".
+            Feedback.play(result, success: .leaveRemoved)
         }
-        return { requestCancellation(for: booking) }
     }
 
     private func canRequestCancellation(for booking: HolidayBooking) -> Bool {
@@ -2349,9 +2409,12 @@ struct HolidayRowView: View {
                     .foregroundStyle(statusColor)
                 // RULEBOOK §2: a request made offline shows Pending sync until the server confirms it.
                 PendingSyncIndicator(leave: booking)
-                if booking.status != .pending,
-                   let note = CanonicalBusinessEngine.parseHolidayDecisionNote(booking.decisionNote) {
-                    Text("Note: \(note)")
+                // RULEBOOK 1.133.0 §9 (P159) `leaveDecisionNoteText`: "Manager note: …" on any status when there is one.
+                let noteText = CanonicalBusinessEngine.leaveDecisionNoteText(
+                    CanonicalBusinessEngine.parseHolidayDecisionNote(booking.decisionNote)
+                )
+                if !noteText.isEmpty {
+                    Text(noteText)
                         .font(.caption)
                         .foregroundStyle(AnnualLeavePalette.ink2)
                 }
@@ -2497,4 +2560,37 @@ final class HolidayTeamCache {
     var people: [AnnualLeavePerson]?
     var recordsKey = 0
     var records: [String: [RulebookLeaveReportRecord]]?
+}
+
+
+/// RULEBOOK 1.133.0 (P300): "Remove this booking?" before removing your own leave, in the rulebook's words
+/// (`OWN_LEAVE_REMOVE_COPY`), on every path that removes it.
+private struct OwnLeaveRemoveConfirmation: ViewModifier {
+    @Binding var pending: HolidayBooking?
+    let onConfirm: (HolidayBooking) -> Void
+
+    func body(content: Content) -> some View {
+        let copy = CanonicalBusinessEngine.ownLeaveRemoveCopy
+        content.alert(
+            copy.confirmTitle,
+            isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
+            presenting: pending
+        ) { booking in
+            Button(copy.confirmLabel, role: .destructive) {
+                pending = nil
+                onConfirm(booking)
+            }
+            .accessibilityIdentifier("leave.removeOwn.confirm")
+            Button(copy.keepLabel, role: .cancel) { pending = nil }
+                .accessibilityIdentifier("leave.removeOwn.keep")
+        } message: { booking in
+            Text(AnnualLeaveDateFormat.bookingTitle(booking))
+        }
+    }
+}
+
+private extension View {
+    func ownLeaveRemoveConfirmation(pending: Binding<HolidayBooking?>, onConfirm: @escaping (HolidayBooking) -> Void) -> some View {
+        modifier(OwnLeaveRemoveConfirmation(pending: pending, onConfirm: onConfirm))
+    }
 }

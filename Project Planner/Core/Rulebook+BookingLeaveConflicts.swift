@@ -52,6 +52,26 @@ extension CanonicalBusinessEngine {
         }
     }
 
+    /// RULEBOOK 1.133.0 §5 (P76) `leaveCheckPersonForBooking(storedId, { accounts, operatives })`: the person the
+    /// leave check reads for a booking stored under `storedId` — every id they go by, an Operatives row tied to an
+    /// account by its stored link (`linkedUserId` / `userId` / `uid`) included. Nil when the script did not answer.
+    nonisolated static func leaveCheckPersonForBooking(
+        _ storedId: String,
+        accounts: [[String: Any]],
+        operatives: [[String: Any]]
+    ) -> (id: String, userId: String?, operativeIds: [String], email: String?)? {
+        guard let row = callJSON(
+            "leaveCheckPersonForBooking",
+            arguments: [storedId, ["accounts": accounts, "operatives": operatives]]
+        ) as? [String: Any], let id = row["id"] as? String else { return nil }
+        return (
+            id: id,
+            userId: row["userId"] as? String,
+            operativeIds: (row["operativeIds"] as? [Any])?.compactMap { $0 as? String } ?? [],
+            email: row["email"] as? String
+        )
+    }
+
     /// `BOOKING_CONFLICTS_HEADING`.
     nonisolated static var bookingConflictsHeading: String {
         constant("BOOKING_CONFLICTS_HEADING", as: String.self)
@@ -95,12 +115,49 @@ enum BookingLeaveConflictInputs {
             && !operativeIds.contains(where: { $0.caseInsensitiveCompare(id) == .orderedSame }) {
             operativeIds.append(id)
         }
-        return Person(
+        // RULEBOOK 1.133.0 (P76): the rule's `leaveCheckPersonForBooking` is laid over (a row linked to an account
+        // by its stored link counts as that person).
+        return withLeaveCheckPerson(Person(
             id: stored,
             userId: operative?.linkedUserId ?? user?.id,
             operativeIds: operativeIds,
             email: email.isEmpty ? user?.email : email
-        )
+        ), operatives: operatives, users: users)
+    }
+
+    /// The rulebook's leave-check inputs (`leaveCheckPersonForBooking`): accounts `{ id, email, formerIds, aliasIds }`
+    /// and Operatives rows `{ id, email, linkedUserId }`. Plain strings only.
+    static func leaveCheckInputs(operatives: [Operative], users: [AppUser]) -> (accounts: [[String: Any]], operatives: [[String: Any]]) {
+        let accounts: [[String: Any]] = users.map {
+            ["id": $0.id, "email": $0.email, "formerIds": $0.formerUserIds, "aliasIds": $0.sameEmailUserIds]
+        }
+        let rows: [[String: Any]] = operatives.map { row in
+            var out: [String: Any] = ["id": row.documentId, "email": row.email]
+            if let link = row.linkedUserId?.trimmingCharacters(in: .whitespacesAndNewlines), !link.isEmpty {
+                out["linkedUserId"] = link
+            }
+            return out
+        }
+        return (accounts, rows)
+    }
+
+    /// RULEBOOK 1.133.0 (P76): lays `leaveCheckPersonForBooking` over a person the flow built. Ids are only added
+    /// (never fewer purple rows); `id` (the id the flow books under) never changes. The person as built when the
+    /// script does not answer.
+    static func withLeaveCheckPerson(_ person: Person, operatives: [Operative], users: [AppUser]) -> Person {
+        guard !person.id.isEmpty else { return person }
+        let inputs = leaveCheckInputs(operatives: operatives, users: users)
+        guard let ruled = CanonicalBusinessEngine.leaveCheckPersonForBooking(
+            person.id, accounts: inputs.accounts, operatives: inputs.operatives
+        ) else { return person }
+        var out = person
+        for id in ruled.operativeIds where id.caseInsensitiveCompare(out.id) != .orderedSame
+            && !out.operativeIds.contains(where: { $0.caseInsensitiveCompare(id) == .orderedSame }) {
+            out.operativeIds.append(id)
+        }
+        if (out.userId ?? "").isEmpty, let userId = ruled.userId, !userId.isEmpty { out.userId = userId }
+        if (out.email ?? "").isEmpty, let email = ruled.email, !email.isEmpty { out.email = email }
+        return out
     }
 
     /// A manager / admin booked under their users id (manager site bookings, My Schedule).

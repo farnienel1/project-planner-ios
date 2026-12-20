@@ -1738,14 +1738,10 @@ class UserStore: ObservableObject {
         canOpenPage(.annualLeave)
     }
 
-    /// Shared cross-platform nav label from `organizations/{orgId}.settings.uiLabels.navigationLabels`.
-    /// Returns `fallback` when the key is not configured.
+    /// RULEBOOK 1.133.0 §35 (P155): the menu words come from the rulebook (`menuItemLabel`), the same on every
+    /// platform. A company's stored `settings.uiLabels.navigationLabels` are no longer read.
     func navigationLabel(_ key: String, fallback: String) -> String {
-        guard let org = firebaseBackend?.currentOrganization else {
-            return Self.normalizedScheduleNavigationLabel(key: key, value: fallback)
-        }
-        let value = org.settings.uiLabels.navigationLabel(for: key, fallback: fallback)
-        return Self.normalizedScheduleNavigationLabel(key: key, value: value)
+        Self.normalizedScheduleNavigationLabel(key: key, value: CanonicalBusinessEngine.menuItemLabel(key, fallback: fallback))
     }
 
     /// Legacy orgs may still store "Schedule" for the shared dashboard key.

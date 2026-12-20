@@ -427,33 +427,15 @@ enum MainMenuCatalog {
         }
     }
 
+    /// RULEBOOK 1.133.0 §35 (P155): the row's words from the rulebook (`menuItemLabel`, keyed through
+    /// `mainMenuRowMenuKeys`); stored company labels are not read. "Manage operatives" (an Operatives manager's
+    /// people page) and rows the rulebook does not name keep their own words.
     static func displayTitle(for spec: MainMenuRowSpec, userStore: UserStore) -> String {
-        let baseTitle: String
-        switch spec.id {
-        case "add_user":
-            baseTitle = "Add user"
-        case "manage_users":
-            baseTitle = userStore.canManageUsers() ? "Manage users" : "Manage operatives"
-        default:
-            baseTitle = spec.title
+        if spec.id == "manage_users", !userStore.canManageUsers() {
+            return "Manage operatives"
         }
-
-        switch spec.id {
-        case "projects":
-            return userStore.navigationLabel("dashboard_projects", fallback: baseTitle)
-        case "small_works":
-            return userStore.navigationLabel("dashboard_small_works", fallback: baseTitle)
-        case "operatives":
-            return userStore.navigationLabel("dashboard_operatives", fallback: baseTitle)
-        case "managers":
-            return userStore.navigationLabel("dashboard_managers", fallback: baseTitle)
-        case "site_audit":
-            return userStore.navigationLabel("site_audit", fallback: baseTitle)
-        case "settings":
-            return userStore.navigationLabel("dashboard_settings", fallback: baseTitle)
-        default:
-            return baseTitle
-        }
+        guard let key = CanonicalBusinessEngine.mainMenuRowMenuKeys[spec.id] else { return spec.title }
+        return userStore.navigationLabel(key, fallback: spec.title)
     }
 
     // MARK: - Quick create (same gates as previous QuickMenuSheet)

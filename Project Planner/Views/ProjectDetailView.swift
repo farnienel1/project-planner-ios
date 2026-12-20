@@ -317,16 +317,21 @@ struct ProjectDetailView: View {
                     // RULEBOOK 1.16.0 `bookingLeaveConflicts`: leave on this day for this person and slot.
                     BookingLeaveConflictItems.items(
                         booked: [.init(
-                            person: BookingLeaveConflictItems.person(
-                                operativeIds: request.person.operativeIds,
-                                userIds: request.person.userIds,
-                                // RULEBOOK 1.104.0: leave stored under the person's email is matched too.
-                                email: BookingLeaveConflictItems.email(
+                            // RULEBOOK 1.133.0 (P76): `leaveCheckPersonForBooking` laid over the row's ids.
+                            person: BookingLeaveConflictInputs.withLeaveCheckPerson(
+                                BookingLeaveConflictItems.person(
                                     operativeIds: request.person.operativeIds,
                                     userIds: request.person.userIds,
-                                    operatives: operativeStore.allOperatives,
-                                    users: userStore.organizationUsers
-                                )
+                                    // RULEBOOK 1.104.0: leave stored under the person's email is matched too.
+                                    email: BookingLeaveConflictItems.email(
+                                        operativeIds: request.person.operativeIds,
+                                        userIds: request.person.userIds,
+                                        operatives: operativeStore.allOperatives,
+                                        users: userStore.organizationUsers
+                                    )
+                                ),
+                                operatives: operativeStore.allOperatives,
+                                users: userStore.organizationUsers
                             ),
                             name: request.person.name
                         )],
