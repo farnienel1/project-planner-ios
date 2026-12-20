@@ -4103,7 +4103,7 @@ var ProjectPlannerCanonical = (() => {
     if (!person || !uid || !org || !sameOrg(person.organizationId, org)) {
       return { inSync: true, level: null, membersRole: null, repair: null };
     }
-    if (!input.members || typeof input.members !== "object") return { inSync: true, level: null, membersRole: null, repair: null };
+    if (!input.members || typeof input.members !== "object" || Array.isArray(input.members)) return { inSync: true, level: null, membersRole: null, repair: null };
     const members = input.members;
     const level = permissionLevelOf(person);
     const entryFor = (candidate) => Object.entries(members).find(([key8]) => key8.trim().toLowerCase() === candidate.toLowerCase());

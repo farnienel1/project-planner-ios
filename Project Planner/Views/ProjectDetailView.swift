@@ -3422,9 +3422,16 @@ private struct ProjectVisibilitySettingsView: View {
     
     /// Rulebook 1.132.0 (P31): the tick and the toggle read the rulebook's id test (no case, no `user:` prefix), the same
     /// test `visibleJobs` uses, so the tick always matches what is hidden. Exact ids only when the script did not answer.
+    /// Every id the person goes by (own id first), as `visibleJobs` reads them (review of web #574).
+    private func personIds(_ user: AppUser) -> [String] {
+        var ids = [user.id]
+        for id in user.sameEmailUserIds + user.formerUserIds where !ids.contains(id) { ids.append(id) }
+        return ids
+    }
+
     private func isHidden(_ user: AppUser, in project: Project) -> Bool {
         let list = Array(project.hiddenOperativeUserIds)
-        return CanonicalBusinessEngine.jobHiddenFromPerson(list, personIds: [user.id])
+        return CanonicalBusinessEngine.jobHiddenFromPerson(list, personIds: personIds(user))
             ?? project.hiddenOperativeUserIds.contains(user.id)
     }
 
@@ -3438,7 +3445,7 @@ private struct ProjectVisibilitySettingsView: View {
         let opened = project
         let hide = !isHidden(user, in: project)
         if let next = CanonicalBusinessEngine.hiddenOperativeIdsAfterToggle(
-            Array(project.hiddenOperativeUserIds), personIds: [user.id], hide: hide
+            Array(project.hiddenOperativeUserIds), personIds: personIds(user), hide: hide
         ) {
             project.hiddenOperativeUserIds = Set(next)
         } else if hide {
