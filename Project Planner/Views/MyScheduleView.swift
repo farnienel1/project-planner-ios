@@ -1177,6 +1177,7 @@ struct ManagerScheduleContentView: View {
                         for: updated,
                         personName: personName,
                         holidays: holidayStore.bookings,
+                        operatives: operativeStore.allOperatives,
                         users: userStore.organizationUsers,
                         policy: policy
                     ) : []
@@ -1530,8 +1531,14 @@ struct ManagerScheduleContentView: View {
             // RULEBOOK 1.16.0 §5, §9 `bookingLeaveConflicts`: leave on the chosen days is ticked or dropped first;
             // dropping every day saves nothing.
             let me = self.userStore.currentUser
-            let leavePerson = me.map { BookingLeaveConflictInputs.person(user: $0) }
-                ?? BookingLeaveConflictInputs.Person(id: uid, userId: uid)
+            let leavePerson = me.map {
+                BookingLeaveConflictInputs.person(
+                    user: $0, operatives: self.operativeStore.allOperatives, users: self.userStore.organizationUsers
+                )
+            } ?? BookingLeaveConflictInputs.withLeaveCheckPerson(
+                BookingLeaveConflictInputs.Person(id: uid, userId: uid),
+                operatives: self.operativeStore.allOperatives, users: self.userStore.organizationUsers
+            )
             let probeSlot = normalizedDays.first.map {
                 self.bookingProbe(
                     userId: uid, day: $0, timeSlot: timeSlot, workStart: workStart, workEnd: workEnd,

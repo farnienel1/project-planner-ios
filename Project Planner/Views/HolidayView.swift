@@ -2571,7 +2571,7 @@ private struct OwnLeaveRemoveConfirmation: ViewModifier {
 
     func body(content: Content) -> some View {
         let copy = CanonicalBusinessEngine.ownLeaveRemoveCopy
-        content.alert(
+        return content.alert(
             copy.confirmTitle,
             isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
             presenting: pending

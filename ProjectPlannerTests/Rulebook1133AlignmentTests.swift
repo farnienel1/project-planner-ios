@@ -44,6 +44,29 @@ final class Rulebook1133AlignmentTests: XCTestCase {
         XCTAssertEqual(laid.id, "OP-1")
     }
 
+    // Review of #370 (P76): a stale row link never pulls in someone else's leave — the rule's userId wins over the
+    // raw link, which is used only when the script does not answer.
+    func testStaleRowLinkIsNotTrusted() {
+        let laid = BookingLeaveConflictInputs.withLeaveCheckPerson(
+            BookingLeaveConflictInputs.Person(id: "R"),
+            accounts: [
+                ["id": "U1", "email": "pat@x.com", "formerIds": [String](), "aliasIds": [String]()],
+                ["id": "U2", "email": "sam@x.com", "formerIds": [String](), "aliasIds": [String]()],
+            ],
+            operativeRows: [["id": "R", "email": "pat@x.com", "linkedUserId": "U2"]],
+            rawLinkFallback: "U2"
+        )
+        XCTAssertEqual(laid.userId, "U1")
+        XCTAssertFalse(laid.operativeIds.contains("U2"))
+    }
+
+    // Row 4: the tab bar's words come from the rulebook too.
+    func testTabWordsComeFromTheRulebook() {
+        XCTAssertEqual(CanonicalBusinessEngine.navigationPageLabel(.smallWorks, fallback: "x"), "Small works")
+        XCTAssertEqual(CanonicalBusinessEngine.navigationPageLabel(.operatives, fallback: "x"), "Operatives")
+        XCTAssertEqual(CanonicalBusinessEngine.navigationPageLabel(.help, fallback: "x"), "Help & support")
+    }
+
     // Row 7 (P29 pt 3): the earlier of the start date and the oldest leave record, else today.
     func testLeaveReportFirstDayKey() {
         XCTAssertEqual(CanonicalBusinessEngine.leaveReportFirstDayKey(

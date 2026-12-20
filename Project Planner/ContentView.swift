@@ -35,14 +35,15 @@ private enum TabAccessibility {
         switch title.replacingOccurrences(of: "\n", with: " ") {
         case "Home": return "tab.home"
         case "Projects": return "tab.projects"
-        case "Small Works": return "tab.smallWorks"
-        case "Manage Operatives": return "tab.operatives"
+        // RULEBOOK 1.133.0 (row 4): the tab words come from `NAVIGATION_PAGE_LABELS`; the ids stay as they were.
+        case "Small Works", "Small works": return "tab.smallWorks"
+        case "Manage Operatives", "Operatives": return "tab.operatives"
         case "Annual Leave": return "tab.leave"
         case "Settings": return "tab.settings"
         case "Managers": return "tab.managers"
         case "Wholesalers": return "tab.wholesalers"
-        case "Sub Contractors": return "tab.subcontractors"
-        case "Help": return "tab.help"
+        case "Sub Contractors", "Sub contractors": return "tab.subcontractors"
+        case "Help", "Help & support": return "tab.help"
         default: return "tab.\(AccessibilityID.token(title))"
         }
     }
@@ -1124,11 +1125,11 @@ extension ContentView {
         
         if userStore.canViewProjects() {
             items.append(TabButtonConfig(tag: 1, title: "Projects", icon: "folder.fill", multilineTitle: false, requiresPermission: true))
-            items.append(TabButtonConfig(tag: 2, title: "Small\nWorks", icon: "hammer.fill", multilineTitle: true, requiresPermission: true))
+            items.append(TabButtonConfig(tag: 2, title: CanonicalBusinessEngine.navigationPageLabel(.smallWorks, fallback: "Small works"), icon: "hammer.fill", multilineTitle: true, requiresPermission: true))
         }
         
         if userStore.canViewOperatives() {
-            items.append(TabButtonConfig(tag: 3, title: "Manage\nOperatives", icon: "person.3.fill", multilineTitle: true, requiresPermission: true))
+            items.append(TabButtonConfig(tag: 3, title: CanonicalBusinessEngine.navigationPageLabel(.operatives, fallback: "Operatives"), icon: "person.3.fill", multilineTitle: true, requiresPermission: true))
         }
         
         return items
@@ -1151,12 +1152,12 @@ extension ContentView {
         }
         
         if userStore.canManageSubcontractors() {
-            items.append(TabButtonConfig(tag: 9, title: "Sub Contractors", icon: "person.2.badge.gearshape.fill", multilineTitle: true, requiresPermission: true))
+            items.append(TabButtonConfig(tag: 9, title: CanonicalBusinessEngine.navigationPageLabel(.subContractors, fallback: "Sub contractors"), icon: "person.2.badge.gearshape.fill", multilineTitle: true, requiresPermission: true))
         }
         
         items.append(TabButtonConfig(tag: 5, title: "Settings", icon: "gearshape.fill", multilineTitle: false, requiresPermission: true))
         if userStore.canViewHelp() {
-            items.append(TabButtonConfig(tag: 6, title: "Help", icon: "questionmark.circle.fill", multilineTitle: false, requiresPermission: false))
+            items.append(TabButtonConfig(tag: 6, title: CanonicalBusinessEngine.navigationPageLabel(.help, fallback: "Help & support"), icon: "questionmark.circle.fill", multilineTitle: true, requiresPermission: false))
         }
         return items
     }
