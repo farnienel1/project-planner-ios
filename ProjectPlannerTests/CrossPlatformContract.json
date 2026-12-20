@@ -40839,6 +40839,178 @@
         }
       ],
       "expected": true
+    },
+    {
+      "function": "menuItemLabel",
+      "name": "small works in the iPhone words",
+      "input": null,
+      "args": [
+        "dashboard_small_works",
+        "Small Works"
+      ],
+      "expected": "Small works"
+    },
+    {
+      "function": "menuItemLabel",
+      "name": "help",
+      "input": null,
+      "args": [
+        "dashboard_help",
+        "Help"
+      ],
+      "expected": "Help & support"
+    },
+    {
+      "function": "menuItemLabel",
+      "name": "unknown id keeps the fallback",
+      "input": null,
+      "args": [
+        "dashboard_unknown",
+        "Something"
+      ],
+      "expected": "Something"
+    },
+    {
+      "function": "leaveCheckPersonForBooking",
+      "name": "booking under a linked row",
+      "input": null,
+      "args": [
+        "R",
+        {
+          "accounts": [
+            {
+              "id": "U",
+              "email": "u@y.com"
+            }
+          ],
+          "operatives": [
+            {
+              "id": "R",
+              "email": "r@x.com",
+              "linkedUserId": "u"
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "id": "R",
+        "userId": "U",
+        "operativeIds": [
+          "R",
+          "U"
+        ],
+        "email": "r@x.com"
+      }
+    },
+    {
+      "function": "leaveCheckPersonForBooking",
+      "name": "booking under the account",
+      "input": null,
+      "args": [
+        "U",
+        {
+          "accounts": [
+            {
+              "id": "U",
+              "email": "u@y.com"
+            }
+          ],
+          "operatives": [
+            {
+              "id": "R",
+              "email": "r@x.com",
+              "linkedUserId": "u"
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "id": "U",
+        "userId": "U",
+        "operativeIds": [
+          "U",
+          "R"
+        ],
+        "email": "u@y.com"
+      }
+    },
+    {
+      "function": "leaveReportFirstDayKey",
+      "name": "leave before the start date",
+      "input": {
+        "employmentStartDayKey": "2025-03-01",
+        "records": [
+          {
+            "startDayKey": "2024-06-02"
+          }
+        ],
+        "todayDayKey": "2026-12-20"
+      },
+      "expected": "2024-06-02"
+    },
+    {
+      "function": "leaveReportFirstDayKey",
+      "name": "nothing: today",
+      "input": {
+        "employmentStartDayKey": null,
+        "records": [],
+        "todayDayKey": "2026-12-20"
+      },
+      "expected": "2026-12-20"
+    },
+    {
+      "function": "leaveDecisionNoteText",
+      "name": "manager note",
+      "input": " Crew covered ",
+      "expected": "Manager note: Crew covered"
+    },
+    {
+      "function": "ownLeaveRowAction",
+      "name": "self-booker, rejected: nothing",
+      "input": null,
+      "args": [
+        {
+          "status": "rejected"
+        },
+        {
+          "selfBooks": true
+        }
+      ],
+      "expected": "none"
+    },
+    {
+      "function": "ownLeaveRowAction",
+      "name": "self-booker, past: nothing",
+      "input": null,
+      "args": [
+        {
+          "status": "approved",
+          "endDayKey": "2026-12-19"
+        },
+        {
+          "selfBooks": true,
+          "todayDayKey": "2026-12-20"
+        }
+      ],
+      "expected": "none"
+    },
+    {
+      "function": "ownLeaveRemoveOutcomeText",
+      "name": "queued offline",
+      "input": "pendingSync",
+      "expected": "Saved on this phone. Pending sync — the server has not confirmed it yet."
+    },
+    {
+      "function": "ownLeaveRemoveOutcomeText",
+      "name": "removed",
+      "input": "removed",
+      "expected": "Annual leave removed."
+    },
+    {
+      "function": "offlineAvailability",
+      "name": "removing own leave is allowed offline",
+      "input": "annual_leave.remove_own",
+      "expected": "allowedOffline"
     }
   ],
   "worksCards": [
