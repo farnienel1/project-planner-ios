@@ -37,6 +37,9 @@ nonisolated enum OfflineAction: String, Sendable, CaseIterable {
     case annualLeaveRequest = "annual_leave.request"
     case ownProfileFields = "profile.own_fields"
     case ownNotificationToggles = "notifications.own_toggles"
+    /// RULEBOOK 1.124.0 §2: My Projects / My Small works picks and marking one's own notification read, queued offline.
+    case myWorksList = "works.my_list"
+    case markNotificationRead = "notifications.mark_read"
 
     // Online only: organisation settings
     case companyDetails = "settings.company_details"
@@ -55,6 +58,17 @@ nonisolated enum OfflineAction: String, Sendable, CaseIterable {
     case userExclusions = "users.exclusions"
     case userInactiveFlag = "users.inactive"
     case userInvites = "users.invites"
+
+    // Online only: rows added from rulebook 1.124.0 to 1.131.0 (each its own row of `OFFLINE_ACTIONS`)
+    case annualLeaveCancelRequest = "annual_leave.cancel_request"
+    case annualLeaveChangeSlot = "annual_leave.change_slot"
+    case annualLeaveAdjust = "annual_leave.adjust"
+    case annualLeaveBookForOther = "annual_leave.book_for_other"
+    case createSubcontractorBooking = "booking.create_subcontractor"
+    case createWork = "works.create"
+    case editWork = "works.edit"
+    case saveWholesaler = "wholesalers.save"
+    case deleteWholesaler = "wholesalers.delete"
 
     // Online only: approvals
     case annualLeaveApproval = "approvals.annual_leave"
