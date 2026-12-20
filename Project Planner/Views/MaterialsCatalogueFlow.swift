@@ -1072,7 +1072,7 @@ struct MaterialCatalogueBulkImportView: View {
                     .foregroundStyle(MaterialsOrderingTheme.muted)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
-                Text("Max 5MB · 5,000 items")
+                Text(CanonicalBusinessEngine.materialCatalogueCsvLimitText)
                     .font(.system(size: 10))
                     .foregroundStyle(MaterialsOrderingTheme.muted)
             }

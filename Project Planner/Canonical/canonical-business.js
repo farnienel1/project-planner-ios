@@ -364,6 +364,7 @@ var ProjectPlannerCanonical = (() => {
     MATERIAL_CATALOGUE_CSV_HEADER: () => MATERIAL_CATALOGUE_CSV_HEADER,
     MATERIAL_CATALOGUE_CSV_HEADER_MESSAGE: () => MATERIAL_CATALOGUE_CSV_HEADER_MESSAGE,
     MATERIAL_CATALOGUE_CSV_LEGACY_HEADER: () => MATERIAL_CATALOGUE_CSV_LEGACY_HEADER,
+    MATERIAL_CATALOGUE_CSV_LIMIT_TEXT: () => MATERIAL_CATALOGUE_CSV_LIMIT_TEXT,
     MATERIAL_CATALOGUE_CSV_MAX_BYTES: () => MATERIAL_CATALOGUE_CSV_MAX_BYTES,
     MATERIAL_CATALOGUE_CSV_MAX_ROWS: () => MATERIAL_CATALOGUE_CSV_MAX_ROWS,
     MATERIAL_CATALOGUE_CSV_NOT_CSV_MESSAGE: () => MATERIAL_CATALOGUE_CSV_NOT_CSV_MESSAGE,
@@ -1421,6 +1422,7 @@ var ProjectPlannerCanonical = (() => {
     healthSafetySignatureKey: () => healthSafetySignatureKey,
     healthSafetySignatureRemovalWrites: () => healthSafetySignatureRemovalWrites,
     healthSafetySignatureWriteFields: () => healthSafetySignatureWriteFields,
+    hiddenOperativeIdsAfterToggle: () => hiddenOperativeIdsAfterToggle,
     historyPayRowOnDay: () => historyPayRowOnDay,
     historyRowBasis: () => historyRowBasis,
     holidayCancellationRefusalWriteFields: () => holidayCancellationRefusalWriteFields,
@@ -1553,6 +1555,7 @@ var ProjectPlannerCanonical = (() => {
     jobDurationText: () => jobDurationText,
     jobFormDefaultEndDay: () => jobFormDefaultEndDay,
     jobFormRequiredProgress: () => jobFormRequiredProgress,
+    jobHiddenFromPerson: () => jobHiddenFromPerson,
     jobIdQueryValues: () => jobIdQueryValues,
     jobIdsInBothCollections: () => jobIdsInBothCollections,
     jobKind: () => jobKind,
@@ -1888,6 +1891,7 @@ var ProjectPlannerCanonical = (() => {
     orgDayHours: () => orgDayHours,
     orgLineManagerEditTarget: () => orgLineManagerEditTarget,
     orgMembershipWriteFields: () => orgMembershipWriteFields,
+    organizationAccessBlocked: () => organizationAccessBlocked,
     organizationCreateFields: () => organizationCreateFields,
     organizationCurrencyWriteFields: () => organizationCurrencyWriteFields,
     organizationDayStartMs: () => organizationDayStartMs,
@@ -1899,6 +1903,7 @@ var ProjectPlannerCanonical = (() => {
     organizationEraseDue: () => organizationEraseDue,
     organizationIdFromValue: () => organizationIdFromValue,
     organizationIdsMatch: () => organizationIdsMatch,
+    organizationIsTrial: () => organizationIsTrial,
     organizationLevelFor: () => organizationLevelFor,
     organizationLineManagerFields: () => organizationLineManagerFields,
     organizationMemberActive: () => organizationMemberActive,
@@ -4098,9 +4103,18 @@ var ProjectPlannerCanonical = (() => {
     if (!person || !uid || !org || !sameOrg(person.organizationId, org)) {
       return { inSync: true, level: null, membersRole: null, repair: null };
     }
+    if (!input.members || typeof input.members !== "object" || Array.isArray(input.members)) return { inSync: true, level: null, membersRole: null, repair: null };
+    const members = input.members;
     const level = permissionLevelOf(person);
-    const members = input.members && typeof input.members === "object" ? input.members : {};
-    const rawEntry = Object.entries(members).find(([key8]) => key8.trim().toLowerCase() === uid.toLowerCase())?.[1];
+    const entryFor = (candidate) => Object.entries(members).find(([key8]) => key8.trim().toLowerCase() === candidate.toLowerCase());
+    const sameEmail = Array.isArray(person.sameEmailUserIds) ? person.sameEmailUserIds : [];
+    let found = entryFor(uid);
+    for (const alias of sameEmail) {
+      if (found) break;
+      const id2 = typeof alias === "string" ? alias.trim() : "";
+      if (id2) found = entryFor(id2);
+    }
+    const rawEntry = found?.[1];
     const membersRole = typeof rawEntry === "string" && rawEntry.trim() ? rawEntry.trim().toLowerCase() : null;
     const explicit = (role) => role === "admin" || role === "manager" || role === "operative";
     let inSync = membersRole === "admin" === (level === "admin");
@@ -4420,6 +4434,7 @@ var ProjectPlannerCanonical = (() => {
     return leaveApproverIds(requester, roster).some((id2) => id2.toLowerCase() === me);
   }
   function holidayCancellationRequested(request) {
+    if (request?.cancellationRequested === true) return true;
     const at = request?.cancellationRequestedAt;
     if (at != null && at !== false && !(typeof at === "string" && at.trim() === "")) return true;
     return text(request?.cancellationRequestedByUserId) !== "";
@@ -18999,8 +19014,8 @@ var ProjectPlannerCanonical = (() => {
   // lib/canonical/rulebookStamp.ts
   function rulebookStamp() {
     return {
-      version: true ? "1.131.0" : "",
-      sha256: true ? "c8dfc57a81a4506d38fbf5dd2a60bcf29efec09295cfd7f5edcea51b4bd02a63" : ""
+      version: true ? "1.132.0" : "",
+      sha256: true ? "763082f4c5c700abd1dabdc3b3e8391e323dbc0f247fae87e3b335628f255540" : ""
     };
   }
   function rulebookVersionLabel(version) {
@@ -19116,6 +19131,8 @@ var ProjectPlannerCanonical = (() => {
       decisionNote: parseHolidayDecisionNote(firstText3(row3, HOLIDAY_DOCUMENT_KEYS.decisionNote))
     };
     if (organizationId) parsed.organizationId = organizationId;
+    const cancellationRequestedAt = documentInstantMs(row3.cancellationRequestedAt);
+    if (cancellationRequestedAt != null) parsed.cancellationRequestedAt = cancellationRequestedAt;
     return parsed;
   }
   function parseHolidayDocuments(docs, timeZone) {
@@ -25913,6 +25930,19 @@ var ProjectPlannerCanonical = (() => {
     const list3 = (pickList([...ids || []]) ?? []).slice(-MY_WORKS_PICKS_MAX);
     return kind === "smallWorks" ? { smallWorks: list3, updatedAt } : { projects: list3, updatedAt };
   }
+  function jobHiddenFromPerson(hiddenOperativeUserIds, personIds2) {
+    const ids = new Set((typeof personIds2 === "string" ? [personIds2] : personIds2 || []).map(idKey8).filter(Boolean));
+    return ids.size > 0 && hiddenFrom(hiddenOperativeUserIds, ids);
+  }
+  function hiddenOperativeIdsAfterToggle(hiddenOperativeUserIds, personIds2, hide) {
+    const list3 = (hiddenOperativeUserIds || []).filter((id2) => typeof id2 === "string");
+    const raw = (typeof personIds2 === "string" ? [personIds2] : personIds2 || []).filter((id2) => typeof id2 === "string" && id2.trim());
+    const ids = new Set(raw.map(idKey8).filter(Boolean));
+    if (ids.size === 0) return [...list3];
+    if (!hide) return list3.filter((id2) => !ids.has(idKey8(id2)));
+    if (hiddenFrom(list3, ids)) return [...list3];
+    return [...list3, raw[0].trim()];
+  }
 
   // lib/canonical/timesheetTotals.ts
   function finite5(value) {
@@ -27025,6 +27055,7 @@ var ProjectPlannerCanonical = (() => {
   var MATERIAL_CATALOGUE_CSV_LEGACY_HEADER = "Catalogue ID,Name,Category,Manufacturer/Brand,Product Code,Default Type (Length Drum Box Pallet or Number),Size,Length,Length Unit (M or MM)";
   var MATERIAL_CATALOGUE_CSV_MAX_BYTES = 2 * 1024 * 1024;
   var MATERIAL_CATALOGUE_CSV_MAX_ROWS = 1e4;
+  var MATERIAL_CATALOGUE_CSV_LIMIT_TEXT = "max 2 MB \xB7 10,000 items";
   var MATERIAL_CATALOGUE_CSV_FIELD_MAX = {
     id: 64,
     name: 200,
@@ -39662,6 +39693,15 @@ var ProjectPlannerCanonical = (() => {
     current: "Active",
     subscriptionInactive: "subscription is not active"
   };
+  function organizationIsTrial(data) {
+    if (!data || typeof data !== "object") return false;
+    if (data.isTrial === true) return true;
+    return text73(data.subscriptionStatus).toLowerCase() === "trial" || text73(data.billingStatus).toLowerCase() === "trial";
+  }
+  function organizationAccessBlocked(data) {
+    if (!data || typeof data !== "object") return false;
+    return data.trialAccessBlocked === true || data.accessBlocked === true;
+  }
   function organizationSwitcherRows(input) {
     const uid = text73(input?.userId);
     const open = text73(input?.openOrganizationId).toLowerCase();
@@ -39673,8 +39713,8 @@ var ProjectPlannerCanonical = (() => {
       const members = data.members && typeof data.members === "object" ? data.members : {};
       const membershipRole = org.membership && typeof org.membership === "object" ? text73(org.membership.role) : "";
       const role = text73(members[uid]) || (uid && text73(data.creatorUserId) === uid ? "admin" : "") || membershipRole || "member";
-      const isTrial = data.isTrial === true || text73(data.subscriptionStatus) === "trial" || text73(data.billingStatus) === "trial";
-      const trialAccessBlocked = data.trialAccessBlocked === true || data.accessBlocked === true;
+      const isTrial = organizationIsTrial(data);
+      const trialAccessBlocked = organizationAccessBlocked(data);
       const billing = data.billing && typeof data.billing === "object" ? data.billing : null;
       const subscriptionHasAccess = hasAccess(billing, input?.nowMs ?? Date.now());
       const canEnter = !trialAccessBlocked && subscriptionHasAccess;
@@ -41241,7 +41281,8 @@ var ProjectPlannerCanonical = (() => {
   }
   function addUserDefaultLineManagers(viewer, options) {
     const id2 = text78(viewer?.id);
-    if (!id2 || permissionLevelOf(viewer) !== "manager") return [];
+    const level = viewer ? permissionLevelOf(viewer) : null;
+    if (!id2 || level !== "manager" && level !== "admin") return [];
     return options?.ghost === true || options?.level === "operative" ? [id2] : [];
   }
   function invitePlaceholderUserCreateFields(invitation, options) {

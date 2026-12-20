@@ -555,10 +555,12 @@ extension CanonicalBusinessEngine {
     nonisolated static func accountTypeSyncState(
         person: [String: Any],
         organizationId: String,
-        members: [String: String],
+        members: [String: String]?,
         membershipRole: String? = nil
     ) -> RulebookAccountTypeSyncState? {
-        var input: [String: Any] = ["person": person, "organizationId": organizationId, "members": members]
+        // Rulebook 1.132.0 (row 5): nil members = the organisation stores no `members` map, which flags nobody.
+        var input: [String: Any] = ["person": person, "organizationId": organizationId]
+        if let members { input["members"] = members }
         if let membershipRole { input["membership"] = ["role": membershipRole] }
         guard let row = callJSON("accountTypeSyncState", arguments: [input]) as? [String: Any],
               let inSync = row["inSync"] as? Bool else { return nil }
@@ -588,21 +590,15 @@ extension AppUser {
         guard let snapshot = backend.organizationMembersSnapshot,
               let open = backend.currentOrganization?.firestoreDocumentId,
               organizationIdsMatch(snapshot.organizationId, open) else { return nil }
-        // The `rosterPeople` fold shows one row per email and may keep a same-email document whose id is not the
-        // `members` key (a type change writes every same-email document, so which one is kept can change). The members
-        // entry is then read under the person's id that the map knows; the users document stays the source of the
-        // level. Reported to web: `accountTypeSyncState` reads `members.{person.id}` only.
+        // Rulebook 1.132.0 (row 5): the rulebook reads the members entry under the person's id, else under one of their
+        // same-email account ids, so the subject carries `sameEmailUserIds` (the fold may keep a same-email document
+        // whose id is not the `members` key). Replaces the id swap this app did before 1.132.0.
         var subject = accountTypeSubject
-        func isMemberKey(_ candidate: String) -> Bool {
-            snapshot.members.keys.contains { $0.trimmingCharacters(in: .whitespaces).caseInsensitiveCompare(candidate) == .orderedSame }
-        }
-        if !isMemberKey(id), let memberId = sameEmailUserIds.first(where: isMemberKey) {
-            subject["id"] = memberId
-        }
+        subject["sameEmailUserIds"] = sameEmailUserIds
         return CanonicalBusinessEngine.accountTypeSyncState(
             person: subject,
             organizationId: snapshot.organizationId,
-            members: snapshot.members
+            members: snapshot.hasMap ? snapshot.members : nil
         )
     }
 }

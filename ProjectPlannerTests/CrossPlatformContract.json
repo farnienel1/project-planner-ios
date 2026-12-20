@@ -40677,6 +40677,168 @@
           "detail": "Reason: Long service"
         }
       ]
+    },
+    {
+      "function": "parseHolidayDocument",
+      "name": "cancellation time kept",
+      "input": null,
+      "args": [
+        "H9",
+        {
+          "userId": "OP",
+          "status": "approved",
+          "startDate": "2026-12-08",
+          "endDate": "2026-12-08",
+          "cancellationRequestedAt": "2026-12-01T09:00:00Z"
+        },
+        "Europe/London"
+      ],
+      "expected": {
+        "id": "H9",
+        "userId": "OP",
+        "operativeId": null,
+        "startDayKey": "2026-12-08",
+        "endDayKey": "2026-12-08",
+        "timeSlot": "FULL DAY",
+        "status": "approved",
+        "approved": true,
+        "approvedByUserId": null,
+        "cancellationRequested": true,
+        "cancellationRequestedByUserId": null,
+        "decisionNote": null,
+        "cancellationRequestedAt": 1796115600000
+      }
+    },
+    {
+      "function": "jobHiddenFromPerson",
+      "name": "other case and user: prefix",
+      "input": null,
+      "args": [
+        [
+          "user:OP-1"
+        ],
+        [
+          "op-1"
+        ]
+      ],
+      "expected": true
+    },
+    {
+      "function": "hiddenOperativeIdsAfterToggle",
+      "name": "unhide removes every spelling",
+      "input": null,
+      "args": [
+        [
+          "OP-1",
+          "user:op-1",
+          "X"
+        ],
+        [
+          "op-1"
+        ],
+        false
+      ],
+      "expected": [
+        "X"
+      ]
+    },
+    {
+      "function": "hiddenOperativeIdsAfterToggle",
+      "name": "hide adds the first id once",
+      "input": null,
+      "args": [
+        [
+          "X"
+        ],
+        [
+          " OP-2 ",
+          "op2-old"
+        ],
+        true
+      ],
+      "expected": [
+        "X",
+        "OP-2"
+      ]
+    },
+    {
+      "function": "addUserDefaultLineManagers",
+      "name": "admin adding an operative",
+      "input": null,
+      "args": [
+        {
+          "id": "A",
+          "role": "admin",
+          "adminAccess": true
+        },
+        {
+          "level": "operative"
+        }
+      ],
+      "expected": [
+        "A"
+      ]
+    },
+    {
+      "function": "accountTypeSyncState",
+      "name": "no members map flags nobody",
+      "input": null,
+      "args": [
+        {
+          "person": {
+            "id": "U",
+            "organizationId": "org1",
+            "role": "admin",
+            "adminAccess": true
+          },
+          "organizationId": "org1"
+        }
+      ],
+      "expected": {
+        "inSync": true,
+        "level": null,
+        "membersRole": null,
+        "repair": null
+      }
+    },
+    {
+      "function": "accountTypeSyncState",
+      "name": "same-email entry, out of sync",
+      "input": null,
+      "args": [
+        {
+          "person": {
+            "id": "U",
+            "organizationId": "org1",
+            "role": "manager",
+            "manager": true,
+            "sameEmailUserIds": [
+              "U2"
+            ]
+          },
+          "organizationId": "org1",
+          "members": {
+            "U2": "admin"
+          }
+        }
+      ],
+      "expected": {
+        "inSync": false,
+        "level": "manager",
+        "membersRole": "admin",
+        "repair": "manager"
+      }
+    },
+    {
+      "function": "organizationIsTrial",
+      "name": "status trimmed, any case",
+      "input": null,
+      "args": [
+        {
+          "subscriptionStatus": " Trial "
+        }
+      ],
+      "expected": true
     }
   ],
   "worksCards": [
