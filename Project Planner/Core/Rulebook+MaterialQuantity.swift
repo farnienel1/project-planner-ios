@@ -176,6 +176,11 @@ extension CanonicalBusinessEngine {
 
     // MARK: Catalogue CSV (upload safety, owner request)
 
+    /// Rulebook 1.132.0 (row 3) `MATERIAL_CATALOGUE_CSV_LIMIT_TEXT`: the size and row limit shown beside the upload.
+    nonisolated static var materialCatalogueCsvLimitText: String {
+        constant("MATERIAL_CATALOGUE_CSV_LIMIT_TEXT", as: String.self) ?? "max 2 MB · 10,000 items"
+    }
+
     /// `MATERIAL_CATALOGUE_CSV_ENCODING_MESSAGE`: the file is not UTF-8.
     nonisolated static var materialCatalogueCsvEncodingMessage: String {
         constant("MATERIAL_CATALOGUE_CSV_ENCODING_MESSAGE", as: String.self)

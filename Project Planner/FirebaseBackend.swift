@@ -206,7 +206,9 @@ class FirebaseBackend: ObservableObject {
     /// RULEBOOK 1.12.2 §11: the open organisation's `members` map (uid → role) from the live `organizations/{orgId}`
     /// listener, keyed by that organisation id so another company's map is never read after a switch. Input to
     /// `accountTypeSyncState` in Manage Users and Edit User.
-    @Published var organizationMembersSnapshot: (organizationId: String, members: [String: String])?
+    /// `hasMap` is false when the organisation document stores no `members` map at all (rulebook 1.132.0, row 5: such a
+    /// company flags nobody as partly saved); `members` is then empty.
+    @Published var organizationMembersSnapshot: (organizationId: String, members: [String: String], hasMap: Bool)?
     /// True when the session chooser answered that the signed-in account belongs to no organisation and recovery did
     /// not find one. The root shows "You're not a member of an organisation yet" instead of an empty Home.
     @Published var sessionHasNoOrganization = false
@@ -531,8 +533,9 @@ class FirebaseBackend: ObservableObject {
                         NotificationCenter.default.post(name: .liveWarningInputsDidChange, object: nil)
                     }
                     self.applyOrganizationDocumentBilling(from: data, organizationId: orgId)
-                    let members = (data["members"] as? [String: Any] ?? [:]).compactMapValues { $0 as? String }
-                    self.organizationMembersSnapshot = (organizationId: orgId, members: members)
+                    let storedMembers = data["members"] as? [String: Any]
+                    let members = (storedMembers ?? [:]).compactMapValues { $0 as? String }
+                    self.organizationMembersSnapshot = (organizationId: orgId, members: members, hasMap: storedMembers != nil)
                 }
             }
         LiveListenerClock.shared.markAttached(key: "organization", organizationId: orgId)

@@ -376,4 +376,17 @@ extension CanonicalBusinessEngine {
     nonisolated static func myWorksPicksAfterToggle(_ current: [String], jobId: String, picked: Bool) -> [String] {
         callJSON("myWorksPicksAfterToggle", arguments: [current, jobId, picked]) as? [String] ?? current
     }
+
+    /// Rulebook 1.132.0 (P31) `jobHiddenFromPerson(hiddenOperativeUserIds, personIds)`: whether the job's hide list names
+    /// the person under any id (no case, no `user:` prefix) — the test `visibleJobs` uses. Nil when the script did not
+    /// answer.
+    nonisolated static func jobHiddenFromPerson(_ hiddenOperativeUserIds: [String], personIds: [String]) -> Bool? {
+        callJSON("jobHiddenFromPerson", arguments: [hiddenOperativeUserIds, personIds]) as? Bool
+    }
+
+    /// Rulebook 1.132.0 (P31) `hiddenOperativeIdsAfterToggle(list, personIds, hide)`: unhiding removes every entry that
+    /// is the person; hiding adds their first id only when not already hidden. Nil when the script did not answer.
+    nonisolated static func hiddenOperativeIdsAfterToggle(_ hiddenOperativeUserIds: [String], personIds: [String], hide: Bool) -> [String]? {
+        callJSON("hiddenOperativeIdsAfterToggle", arguments: [hiddenOperativeUserIds, personIds, hide]) as? [String]
+    }
 }

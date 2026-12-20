@@ -112,14 +112,27 @@ enum OrganizationSwitchError: LocalizedError {
 enum OrganizationTrialPolicy {
     static let blockedLoginMessage = "Email info@projectplanner.us to unlock this organisation."
 
-    static func isTrialOrganization(_ data: [String: Any]) -> Bool {
-        if data["isTrial"] as? Bool == true { return true }
-        if (data["subscriptionStatus"] as? String)?.lowercased() == "trial" { return true }
-        if (data["billingStatus"] as? String)?.lowercased() == "trial" { return true }
-        return false
+    /// Only the fields the trial rules read (the organisation document holds Timestamps the script cannot take).
+    private static func trialFields(_ data: [String: Any]) -> [String: Any] {
+        var out: [String: Any] = [:]
+        for key in ["isTrial", "subscriptionStatus", "billingStatus", "trialAccessBlocked", "accessBlocked"] {
+            if let value = data[key] as? Bool { out[key] = value } else if let value = data[key] as? String { out[key] = value }
+        }
+        return out
     }
 
+    /// Rulebook 1.132.0 `organizationIsTrial` (status trimmed, without case); this app's own test only when the script
+    /// did not answer.
+    static func isTrialOrganization(_ data: [String: Any]) -> Bool {
+        if let answer = CanonicalBusinessEngine.callJSON("organizationIsTrial", arguments: [trialFields(data)]) as? Bool { return answer }
+        if data["isTrial"] as? Bool == true { return true }
+        let trimmed: (Any?) -> String = { (($0 as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+        return trimmed(data["subscriptionStatus"]) == "trial" || trimmed(data["billingStatus"]) == "trial"
+    }
+
+    /// Rulebook 1.132.0 `organizationAccessBlocked`; this app's own test only when the script did not answer.
     static func isAccessBlocked(_ data: [String: Any]) -> Bool {
+        if let answer = CanonicalBusinessEngine.callJSON("organizationAccessBlocked", arguments: [trialFields(data)]) as? Bool { return answer }
         if data["trialAccessBlocked"] as? Bool == true { return true }
         if data["accessBlocked"] as? Bool == true { return true }
         return false

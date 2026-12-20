@@ -3420,18 +3420,31 @@ private struct ProjectVisibilitySettingsView: View {
         .sorted { ($0.fullName.isEmpty ? $0.email : $0.fullName) < ($1.fullName.isEmpty ? $1.email : $1.fullName) }
     }
     
+    /// Rulebook 1.132.0 (P31): the tick and the toggle read the rulebook's id test (no case, no `user:` prefix), the same
+    /// test `visibleJobs` uses, so the tick always matches what is hidden. Exact ids only when the script did not answer.
+    private func isHidden(_ user: AppUser, in project: Project) -> Bool {
+        let list = Array(project.hiddenOperativeUserIds)
+        return CanonicalBusinessEngine.jobHiddenFromPerson(list, personIds: [user.id])
+            ?? project.hiddenOperativeUserIds.contains(user.id)
+    }
+
     private func isVisible(_ user: AppUser) -> Bool {
         guard let project else { return false }
-        return !project.hiddenOperativeUserIds.contains(user.id)
+        return !isHidden(user, in: project)
     }
     
     private func toggleVisibility(for user: AppUser) {
         guard var project else { return }
         let opened = project
-        if project.hiddenOperativeUserIds.contains(user.id) {
-            project.hiddenOperativeUserIds.remove(user.id)
-        } else {
+        let hide = !isHidden(user, in: project)
+        if let next = CanonicalBusinessEngine.hiddenOperativeIdsAfterToggle(
+            Array(project.hiddenOperativeUserIds), personIds: [user.id], hide: hide
+        ) {
+            project.hiddenOperativeUserIds = Set(next)
+        } else if hide {
             project.hiddenOperativeUserIds.insert(user.id)
+        } else {
+            project.hiddenOperativeUserIds.remove(user.id)
         }
         Task {
             await projectStore.updateProject(project, editedFrom: opened)
