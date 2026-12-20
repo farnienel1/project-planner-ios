@@ -12539,12 +12539,18 @@ var ProjectPlannerCanonical = (() => {
     let userId = person.accountId;
     let email = person.email;
     const accountByKey = (key8) => input.accounts.find((account) => accountIdKeys(account).includes(key8)) ?? null;
+    const linkAgrees = (row3, account) => {
+      const rowEmail = emailKey2(row3.email);
+      if (!rowEmail) return true;
+      const owners = input.accounts.filter((candidate) => emailKey2(candidate.email) === rowEmail);
+      return owners.length === 0 || owners.includes(account);
+    };
     const linkedAccounts = [];
     for (const row3 of input.operatives) {
       if (!seen.has(idKey5(row3.id))) continue;
       const link = idKey5(storedRowLink(row3));
       const account = link ? accountByKey(link) : null;
-      if (account && !linkedAccounts.includes(account)) linkedAccounts.push(account);
+      if (account && linkAgrees(row3, account) && !linkedAccounts.includes(account)) linkedAccounts.push(account);
     }
     for (const account of linkedAccounts) {
       for (const id2 of bookingIdsForAccount(account, input.operatives)) add(id2);
@@ -12557,7 +12563,9 @@ var ProjectPlannerCanonical = (() => {
     if (userId) accountKeys2.add(idKey5(userId));
     for (const row3 of input.operatives) {
       const link = idKey5(storedRowLink(row3));
-      if (link && accountKeys2.has(link)) add(row3.id);
+      if (!link || !accountKeys2.has(link)) continue;
+      const account = accountByKey(link);
+      if (account && linkAgrees(row3, account)) add(row3.id);
     }
     return { id: first, userId, operativeIds: ids, email };
   }
@@ -19074,7 +19082,7 @@ var ProjectPlannerCanonical = (() => {
   function rulebookStamp() {
     return {
       version: true ? "1.133.0" : "",
-      sha256: true ? "75b76d6ed0a7ee989adcd23e5ad0feadf5a29e49902a11eb0c8e01e0baa692c9" : ""
+      sha256: true ? "0a5efa0ae3c000fbd512ffe05cfa11decdf77b7136fd5d7c4791174eec1146a9" : ""
     };
   }
   function rulebookVersionLabel(version) {
