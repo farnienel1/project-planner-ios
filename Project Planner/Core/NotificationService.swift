@@ -23,6 +23,8 @@ class NotificationService: ObservableObject {
     
     private(set) var firebaseBackend: FirebaseBackend?
     private var userStore: UserStore?
+    /// The signed-in person's profile (RULEBOOK 1.134.0 row 14: other stores name them in notices with `noticeName`).
+    var signedInProfile: AppUser? { userStore?.currentUser }
     private var operativeStore: OperativeStore?
     private var projectStore: ProjectStore?
     private var appSettingsStore: AppSettingsStore?
@@ -1001,13 +1003,19 @@ class NotificationService: ObservableObject {
         guard let recipients = CanonicalBusinessEngine.callJSON(
             "taskCompletedRecipients", arguments: [taskRow, completer, roster]
         ) as? [String] else { return }
+        // RULEBOOK 1.134.0 §13 (row 14, web `taskNotices.ts`): the stored completer name, else `noticePersonName` of the
+        // signed-in person — never "Someone" when there is an email.
+        let trimmedCompletedBy = completedBy.trimmingCharacters(in: .whitespacesAndNewlines)
+        let completedByName = trimmedCompletedBy.isEmpty
+            ? (userStore?.currentUser?.noticeName ?? CanonicalBusinessEngine.noticePersonUnknownName)
+            : completedBy
         for recipient in recipients {
             let notification = AppNotification(
                 id: syntheticNotificationId(from: "taskCompleted|\(task.id.uuidString)|\(recipient)"),
                 organizationId: organizationId,
                 type: .taskCompleted,
                 title: "Task Completed",
-                message: "\(completedBy) completed the task: \(task.title)",
+                message: "\(completedByName) completed the task: \(task.title)",
                 userId: recipient,
                 relatedId: task.id,
                 requiresPermission: nil
@@ -1437,7 +1445,8 @@ class NotificationService: ObservableObject {
             return
         }
         let weekDay = OrganizationRulebookContext.calendar.startOfDay(for: weekStart)
-        let displayName = signedByUser.fullName.isEmpty ? signedByUser.email : signedByUser.fullName
+        // RULEBOOK 1.134.0 §13 (row 14): `noticePersonName`.
+        let displayName = signedByUser.noticeName
         for managerId in recipients {
             // RULEBOOK 1.60.1: one row per signature (`TimesheetSignatureNotices.pendingNoticeId`).
             guard let noticeId = TimesheetSignatureNotices.pendingNoticeId(
@@ -1525,7 +1534,8 @@ class NotificationService: ObservableObject {
             changedByReviewer: changedByReviewer,
             payChanged: payChanged
         )
-        let operativeName = operative.fullName.isEmpty ? operative.email : operative.fullName
+        // RULEBOOK 1.134.0 §13 (row 14): `noticePersonName` (also in the peer notice's de-dupe id, as web).
+        let operativeName = operative.noticeName
         await notifyLineManagerPeerAction(
             actorName: signedByName,
             actionSummary: TimesheetSignatureNotices.peerSummary(operativeName: operativeName, weekTitle: weekTitle),
@@ -1732,7 +1742,8 @@ class NotificationService: ObservableObject {
             operatives: (operativeStore?.allOperatives ?? []).map { ["id": $0.documentId, "email": $0.email] as [String: Any] },
             returned: outcome.returned
         )
-        let personName = person.fullName.isEmpty ? person.email : person.fullName
+        // RULEBOOK 1.134.0 §13 (row 14): `noticePersonName`.
+        let personName = person.noticeName
         for userId in recipients {
             let forPerson = userId == accountId
             guard let notice = CanonicalBusinessEngine.overtimeReopenedMessage(

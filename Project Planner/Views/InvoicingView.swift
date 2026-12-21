@@ -5976,25 +5976,36 @@ struct OperativeTimesheetsView: View {
             let runSheets = stamped.map {
                 (startDayKey: OrganizationWeekSupport.dayKey($0.week.start), endDayKey: OrganizationWeekSupport.dayKey($0.week.end))
             }
-            var runGroups: [(rows: [(operative: AppUser, draft: TimesheetDraft, week: WeekRange)], periodText: String?)] = []
-            if let batches = CanonicalBusinessEngine.timesheetExportEmailBatches(runSheets),
-               batches.reduce(0, { $0 + $1.indexes.count }) == stamped.count {
-                runGroups = batches.map { batch in
-                    (rows: batch.indexes.filter { stamped.indices.contains($0) }.map { stamped[$0] }, periodText: Optional(batch.periodText))
+            typealias StampedRow = (operative: AppUser, draft: TimesheetDraft, week: WeekRange)
+            var runRows: [[StampedRow]] = []
+            var runTitles: [String?] = []
+            let batches = CanonicalBusinessEngine.timesheetExportEmailBatches(runSheets) ?? []
+            let batchedCount = batches.reduce(0) { $0 + $1.indexes.count }
+            if !batches.isEmpty && batchedCount == stamped.count {
+                for batch in batches {
+                    let validIndexes: [Int] = batch.indexes.filter { stamped.indices.contains($0) }
+                    let rowsOfRun: [StampedRow] = validIndexes.map { stamped[$0] }
+                    runRows.append(rowsOfRun)
+                    runTitles.append(batch.periodText)
                 }
             } else {
                 // The script did not answer (or left a sheet out): still one email per run, so no stamped sheet is
                 // left undelivered.
-                let byRun = Dictionary(grouping: stamped, by: { "\(Int64($0.week.start.timeIntervalSince1970))|\(Int64($0.week.end.timeIntervalSince1970))" })
-                runGroups = byRun.keys.sorted().compactMap { key in byRun[key].map { (rows: $0, periodText: String?.none) } }
+                let byRun: [String: [StampedRow]] = Dictionary(grouping: stamped) { row in
+                    "\(Int64(row.week.start.timeIntervalSince1970))|\(Int64(row.week.end.timeIntervalSince1970))"
+                }
+                for key in byRun.keys.sorted() {
+                    guard let rowsOfRun = byRun[key] else { continue }
+                    runRows.append(rowsOfRun)
+                    runTitles.append(nil)
+                }
             }
-            for group in runGroups {
-                let rows = group.rows
+            for (runIndex, rows) in runRows.enumerated() {
                 guard let runWeek = rows.first?.week else { continue }
                 let part = await TimesheetExportHelper.deliver(
                     stamped: rows.map { (operative: $0.operative, draft: $0.draft) },
                     week: runWeek,
-                    periodText: group.periodText,
+                    periodText: runTitles[runIndex],
                     bookingStore: bookingStore,
                     managerScheduleStore: managerScheduleStore,
                     operativeStore: operativeStore,

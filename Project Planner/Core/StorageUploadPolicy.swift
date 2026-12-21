@@ -551,13 +551,17 @@ extension StorageUploadPolicy {
         var canvas: UIImage?
         var canvasEdge = -1
         for attempt in attempts {
-            if attempt.longEdge != canvasEdge {
-                canvas = stampedClaimPhoto(image, longEdge: CGFloat(attempt.longEdge), stamp: stamp)
-                canvasEdge = attempt.longEdge
+            // Each redraw and encode in its own pool, so the up-to-30 attempts never pile up bitmaps in memory.
+            let fit: Data? = autoreleasepool {
+                if attempt.longEdge != canvasEdge {
+                    canvas = stampedClaimPhoto(image, longEdge: CGFloat(attempt.longEdge), stamp: stamp)
+                    canvasEdge = attempt.longEdge
+                }
+                guard let canvas, let data = canvas.jpegData(compressionQuality: CGFloat(attempt.quality)) else { return nil }
+                if smallest == nil || data.count < (smallest?.count ?? Int.max) { smallest = data }
+                return data.count <= target ? data : nil
             }
-            guard let canvas, let data = canvas.jpegData(compressionQuality: CGFloat(attempt.quality)) else { continue }
-            if smallest == nil || data.count < (smallest?.count ?? Int.max) { smallest = data }
-            if data.count <= target { return data }
+            if let fit { return fit }
         }
         guard let best = smallest else { throw failure(encodeFailedMessage, oversize: false) }
         if best.count <= maxBytes { return best }
@@ -581,8 +585,9 @@ extension StorageUploadPolicy {
         format.opaque = true
         return UIGraphicsImageRenderer(size: size, format: format).image { _ in
             base.draw(in: CGRect(origin: .zero, size: size))
+            // Normal blending (web canvas `fillRect`): the photo shows through the 72% bar. `UIRectFill` would copy.
             UIColor(red: 8 / 255, green: 16 / 255, blue: 32 / 255, alpha: 0.72).setFill()
-            UIRectFill(CGRect(x: 0, y: height - bar, width: width, height: bar))
+            UIRectFillUsingBlendMode(CGRect(x: 0, y: height - bar, width: width, height: bar), .normal)
             let attributes: [NSAttributedString.Key: Any] = [
                 .font: UIFont.systemFont(ofSize: fontSize, weight: .semibold),
                 .foregroundColor: UIColor.white,
