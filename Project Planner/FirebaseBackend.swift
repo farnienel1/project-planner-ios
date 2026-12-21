@@ -1934,46 +1934,6 @@ class FirebaseBackend: ObservableObject {
         return settings
     }
 
-    /// Ensures `settings.uiLabels.navigationLabels` has a full default key set. Existing labels are preserved.
-    private func seedOrganizationUILabelsIfNeeded(
-        organizationId: String,
-        orgData: [String: Any]
-    ) async {
-        let settings = orgData["settings"] as? [String: Any] ?? [:]
-        let uiLabels = settings["uiLabels"] as? [String: Any] ?? [:]
-        let existingRaw = uiLabels["navigationLabels"] as? [String: Any] ?? [:]
-
-        var merged = OrganizationUILabels.defaultNavigationLabels
-        for (key, value) in existingRaw {
-            guard let stringValue = value as? String else { continue }
-            let trimmed = stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty {
-                merged[key] = trimmed
-            }
-        }
-
-        let defaultsMissing = OrganizationUILabels.defaultNavigationLabels.keys.contains { key in
-            let existing = (existingRaw[key] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            return existing.isEmpty
-        }
-
-        guard defaultsMissing else { return }
-
-        do {
-            try await db.collection("organizations").document(organizationId).updateData([
-                "settings.uiLabels.navigationLabels": merged,
-                "updatedAt": Timestamp(date: Date())
-            ])
-            if var org = currentOrganization {
-                org.settings.uiLabels = OrganizationUILabels(navigationLabels: merged)
-                currentOrganization = org
-            }
-        } catch {
-            // Non-blocking: label seeding should never interrupt auth/org loading.
-            print("🔥🔥🔥 DEBUG: UI label seed skipped: \(error.localizedDescription)")
-        }
-    }
-
     // Async version for better control
     @MainActor
     func loadUserOrganization(userId: String) async {
@@ -2179,7 +2139,8 @@ class FirebaseBackend: ObservableObject {
             self.currentOrganization = organization
             self.userRole = UserRole(rawValue: userData["role"] as? String ?? UserRole.basic.rawValue) ?? .basic
             self.errorMessage = nil // Clear any previous errors
-            await seedOrganizationUILabelsIfNeeded(organizationId: organizationId, orgData: data)
+            // RULEBOOK 1.133.0 §35 (P155): menu words come from the rulebook (`menuItemLabel`); stored
+            // `settings.uiLabels.navigationLabels` are never read for the menu and never written (rulebook §1).
             
             // Store organization locally for offline access
             storeOrganizationLocally(organization)

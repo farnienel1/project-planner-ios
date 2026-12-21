@@ -63,12 +63,19 @@ struct HolidayReportView: View {
         PPNavyPageTitle(eyebrow: "Annual leave report", title: user.fullName, subtitle: user.email)
     }
 
-    private var joinDate: Date {
-        // The person's own row (`personDedupeKey`): a ghost's row kept under its id, never another no-email row.
-        if let operative = operativeStore.operativeRow(for: user) {
-            return operative.startDate
-        }
-        return user.createdAt
+    /// RULEBOOK 1.133.0 §9 (P29 pt 3) `leaveReportFirstDayKey`: the report's earliest day is the earlier of the
+    /// person's start date (`users/{uid}.employmentStartDate`) and their oldest leave record (every id of the account,
+    /// `leaveRecordsForAccount`); today when neither is known. Before 1.133.0 this was the Operatives row's start date
+    /// or the account's creation day, so older leave could not be reached.
+    private var firstDayKey: String {
+        let today = OrganizationRulebookContext.dayKey(Date())
+        let records = holidayStore.myBookings(account: user, operatives: operativeStore.allOperatives)
+            .map(\.startDayKey)
+        return CanonicalBusinessEngine.leaveReportFirstDayKey(
+            employmentStartDayKey: user.employmentStartDate,
+            recordStartDayKeys: records,
+            todayDayKey: today
+        ) ?? today
     }
 
     /// RULEBOOK 1.54.0 §9 `CanonicalBusinessEngine.annualLeaveReportYearMonths`: the leave year the report counts is
@@ -96,7 +103,7 @@ struct HolidayReportView: View {
     private var availableYears: [RulebookLeaveYear] {
         guard let startMonth = reportYearStartMonth else { return [] }
         return CanonicalBusinessEngine.leaveReportYears(
-            firstDayKey: OrganizationRulebookContext.dayKey(joinDate),
+            firstDayKey: firstDayKey,
             todayDayKey: OrganizationRulebookContext.dayKey(Date()),
             startMonth: startMonth
         ) ?? []

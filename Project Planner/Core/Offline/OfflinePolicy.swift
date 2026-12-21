@@ -35,6 +35,9 @@ nonisolated enum OfflineAction: String, Sendable, CaseIterable {
     /// `offlineReplaceReplayDecision`.
     case replaceBooking = "booking.replace"
     case annualLeaveRequest = "annual_leave.request"
+    /// RULEBOOK 1.133.0 §2 (P300): removing your own leave is queued offline (shows "Pending sync", never "removed",
+    /// until the server confirms it — `ownLeaveRemoveOutcomeText`).
+    case annualLeaveRemoveOwn = "annual_leave.remove_own"
     case ownProfileFields = "profile.own_fields"
     case ownNotificationToggles = "notifications.own_toggles"
     /// RULEBOOK 1.124.0 §2: My Projects / My Small works picks and marking one's own notification read, queued offline.

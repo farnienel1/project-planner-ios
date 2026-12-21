@@ -1329,6 +1329,7 @@ private extension DailyOverviewView {
             for: updated,
             personName: personName,
             holidays: holidayStore.bookings,
+            operatives: operativeStore.allOperatives,
             users: userStore.organizationUsers,
             policy: firebaseBackend.payrollPolicy(for: updated.date)
         ) : []

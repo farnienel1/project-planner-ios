@@ -364,12 +364,13 @@ enum ScheduleBookingConflictEngine {
             .map { Booking.operativeMatchKey(for: $0) }
             .filter { $0 != stored }
             .sorted()
-        let leavePerson = BookingLeaveConflictInputs.Person(
+        // RULEBOOK 1.133.0 (P76, review of #370): the rule's leave-check person is laid over, as on web's wizard.
+        let leavePerson = BookingLeaveConflictInputs.withLeaveCheckPersonFromSnapshots(BookingLeaveConflictInputs.Person(
             id: stored,
             userId: person.userId,
             operativeIds: others,
             email: person.email
-        )
+        ))
         let conflicts = BookingLeaveConflictInputs.conflicts(
             people: [leavePerson],
             dates: sortedDates,

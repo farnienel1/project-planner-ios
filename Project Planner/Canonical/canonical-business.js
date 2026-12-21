@@ -320,6 +320,7 @@ var ProjectPlannerCanonical = (() => {
     LAUNCH_COUNTRY_CODES: () => LAUNCH_COUNTRY_CODES,
     LEAVE_CLASH_WARNING_TITLE: () => LEAVE_CLASH_WARNING_TITLE,
     LEAVE_COVER_WARNING_TITLE: () => LEAVE_COVER_WARNING_TITLE,
+    LEAVE_DECISION_NOTE_LABEL: () => LEAVE_DECISION_NOTE_LABEL,
     LEAVE_REQUEST_DAY_TAKEN_MESSAGE: () => LEAVE_REQUEST_DAY_TAKEN_MESSAGE,
     LEAVE_SUBMIT_LABEL: () => LEAVE_SUBMIT_LABEL,
     LEAVE_SUBMIT_REQUEST_LABEL: () => LEAVE_SUBMIT_REQUEST_LABEL,
@@ -408,6 +409,7 @@ var ProjectPlannerCanonical = (() => {
     MEMBER_NAME_REFUSED_MESSAGE: () => MEMBER_NAME_REFUSED_MESSAGE,
     MEMBER_NAME_REQUIRED_MESSAGE: () => MEMBER_NAME_REQUIRED_MESSAGE,
     MEMBER_NAME_TOO_LONG_MESSAGE: () => MEMBER_NAME_TOO_LONG_MESSAGE,
+    MENU_ITEM_LABELS: () => MENU_ITEM_LABELS,
     MIN_HALF_DAY_MINUTES: () => MIN_HALF_DAY_MINUTES,
     MULTI_PERSON_ALREADY_BOOKED_MESSAGE: () => MULTI_PERSON_ALREADY_BOOKED_MESSAGE,
     MULTI_PERSON_ALREADY_BOOKED_REMOVE_LABEL: () => MULTI_PERSON_ALREADY_BOOKED_REMOVE_LABEL,
@@ -421,6 +423,7 @@ var ProjectPlannerCanonical = (() => {
     MY_WORKS_PICKS_COLLECTION: () => MY_WORKS_PICKS_COLLECTION,
     MY_WORKS_PICKS_MAX: () => MY_WORKS_PICKS_MAX,
     NAVIGATION_PAGE_KEYS: () => NAVIGATION_PAGE_KEYS,
+    NAVIGATION_PAGE_LABELS: () => NAVIGATION_PAGE_LABELS,
     NEW_DOCUMENT_ID_FORM: () => NEW_DOCUMENT_ID_FORM,
     NOTIFICATION_CATALOG: () => NOTIFICATION_CATALOG,
     NOTIFICATION_ICON_BADGE_CLEARS_ON_FOREGROUND: () => NOTIFICATION_ICON_BADGE_CLEARS_ON_FOREGROUND,
@@ -566,6 +569,8 @@ var ProjectPlannerCanonical = (() => {
     OVERTIME_USERS_LABEL: () => OVERTIME_USERS_LABEL,
     OWN_BOOKING_IDS_PER_QUERY: () => OWN_BOOKING_IDS_PER_QUERY,
     OWN_LEAVE_IDS_PER_QUERY: () => OWN_LEAVE_IDS_PER_QUERY,
+    OWN_LEAVE_REMOVE_COPY: () => OWN_LEAVE_REMOVE_COPY,
+    OWN_LEAVE_REMOVE_FAILED_MESSAGE: () => OWN_LEAVE_REMOVE_FAILED_MESSAGE,
     OWN_SELF_MANAGE_MESSAGE: () => OWN_SELF_MANAGE_MESSAGE,
     PASSWORD_MIN_LENGTH: () => PASSWORD_MIN_LENGTH,
     PAYE_ADMIN_LINE_MANAGER_REQUIRED_MESSAGE: () => PAYE_ADMIN_LINE_MANAGER_REQUIRED_MESSAGE,
@@ -1592,12 +1597,14 @@ var ProjectPlannerCanonical = (() => {
     leaveAllowanceForWindow: () => leaveAllowanceForWindow,
     leaveAllowanceWarningText: () => leaveAllowanceWarningText,
     leaveApproverIds: () => leaveApproverIds,
+    leaveCheckPersonForBooking: () => leaveCheckPersonForBooking,
     leaveComparableInterval: () => leaveComparableInterval,
     leaveCoverBookingWindow: () => leaveCoverBookingWindow,
     leaveCoverageRows: () => leaveCoverageRows,
     leaveDayKind: () => leaveDayKind,
     leaveDaysInRange: () => leaveDaysInRange,
     leaveDecisionActions: () => leaveDecisionActions,
+    leaveDecisionNoteText: () => leaveDecisionNoteText,
     leaveDecisionQueue: () => leaveDecisionQueue,
     leaveDecisionRequester: () => leaveDecisionRequester,
     leaveHalfDayLabel: () => leaveHalfDayLabel,
@@ -1611,6 +1618,7 @@ var ProjectPlannerCanonical = (() => {
     leaveRecordsForAccount: () => leaveRecordsForAccount,
     leaveRecordsWithoutPerson: () => leaveRecordsWithoutPerson,
     leaveReportDayCount: () => leaveReportDayCount,
+    leaveReportFirstDayKey: () => leaveReportFirstDayKey,
     leaveReportRows: () => leaveReportRows,
     leaveReportYears: () => leaveReportYears,
     leaveRequestCheck: () => leaveRequestCheck,
@@ -1724,6 +1732,7 @@ var ProjectPlannerCanonical = (() => {
     memberNameValidationError: () => memberNameValidationError,
     memberNameWriteFields: () => memberNameWriteFields,
     memberNameWriterManagesOperative: () => memberNameWriterManagesOperative,
+    menuItemLabel: () => menuItemLabel,
     mergeBookingPaySlice: () => mergeBookingPaySlice,
     mergeHealthSafetyRowCopies: () => mergeHealthSafetyRowCopies,
     mergeJobTypeCatalogues: () => mergeJobTypeCatalogues,
@@ -1991,6 +2000,7 @@ var ProjectPlannerCanonical = (() => {
     overtimeSubmitReady: () => overtimeSubmitReady,
     overtimeTotalText: () => overtimeTotalText,
     overtimeUserSubjects: () => overtimeUserSubjects,
+    ownLeaveRemoveOutcomeText: () => ownLeaveRemoveOutcomeText,
     ownLeaveRowAction: () => ownLeaveRowAction,
     paidHoursForNamedSlot: () => paidHoursForNamedSlot,
     parseAnnualLeaveAdjustmentDocument: () => parseAnnualLeaveAdjustmentDocument,
@@ -12502,6 +12512,63 @@ var ProjectPlannerCanonical = (() => {
     const has2 = (value) => typeof value === "string" && value.trim() !== "" && ids.has(value.trim().toLowerCase());
     return (records || []).filter((record26) => has2(record26?.userId) || has2(record26?.operativeId));
   }
+  function storedRowLink(row3) {
+    for (const value of [row3.linkedUserId, row3.userId, row3.uid]) {
+      const id2 = typeof value === "string" ? value.trim() : "";
+      if (id2) return id2;
+    }
+    return "";
+  }
+  function accountIdKeys(account) {
+    return [account.id, ...account.formerIds || [], ...account.aliasIds || []].map(idKey5).filter(Boolean);
+  }
+  function leaveCheckPersonForBooking(storedId, input) {
+    const first = typeof storedId === "string" ? storedId.trim() : "";
+    if (!first) return { id: first, userId: null, operativeIds: [], email: null };
+    const person = resolveBookingPerson(first, input);
+    const ids = [];
+    const seen = /* @__PURE__ */ new Set();
+    const add = (raw) => {
+      const id2 = typeof raw === "string" ? raw.trim() : "";
+      const key8 = id2.toLowerCase();
+      if (!id2 || seen.has(key8)) return;
+      seen.add(key8);
+      ids.push(id2);
+    };
+    for (const id2 of bookingIdsForPerson(first, input)) add(id2);
+    let userId = person.accountId;
+    let email = person.email;
+    const accountByKey = (key8) => input.accounts.find((account) => accountIdKeys(account).includes(key8)) ?? null;
+    const linkAgrees = (row3, account) => {
+      const rowEmail = emailKey2(row3.email);
+      if (!rowEmail) return true;
+      const owners = input.accounts.filter((candidate) => emailKey2(candidate.email) === rowEmail);
+      return owners.length === 0 || owners.includes(account);
+    };
+    const linkedAccounts = [];
+    for (const row3 of input.operatives) {
+      if (!seen.has(idKey5(row3.id))) continue;
+      const link = idKey5(storedRowLink(row3));
+      const account = link ? accountByKey(link) : null;
+      if (account && linkAgrees(row3, account) && !linkedAccounts.includes(account)) linkedAccounts.push(account);
+    }
+    for (const account of linkedAccounts) {
+      for (const id2 of bookingIdsForAccount(account, input.operatives)) add(id2);
+      if (!userId) userId = account.id;
+      if (!email) email = emailKey2(account.email) || null;
+    }
+    const accountKeys2 = /* @__PURE__ */ new Set();
+    const own = userId ? accountByKey(idKey5(userId)) : null;
+    for (const account of [own, ...linkedAccounts]) if (account) for (const key8 of accountIdKeys(account)) accountKeys2.add(key8);
+    if (userId) accountKeys2.add(idKey5(userId));
+    for (const row3 of input.operatives) {
+      const link = idKey5(storedRowLink(row3));
+      if (!link || !accountKeys2.has(link)) continue;
+      const account = accountByKey(link);
+      if (account && linkAgrees(row3, account)) add(row3.id);
+    }
+    return { id: first, userId, operativeIds: ids, email };
+  }
 
   // lib/canonical/lineManagers.ts
   var NO_LINE_MANAGER_LABEL = "No line manager";
@@ -19014,8 +19081,8 @@ var ProjectPlannerCanonical = (() => {
   // lib/canonical/rulebookStamp.ts
   function rulebookStamp() {
     return {
-      version: true ? "1.132.0" : "",
-      sha256: true ? "763082f4c5c700abd1dabdc3b3e8391e323dbc0f247fae87e3b335628f255540" : ""
+      version: true ? "1.133.0" : "",
+      sha256: true ? "0a5efa0ae3c000fbd512ffe05cfa11decdf77b7136fd5d7c4791174eec1146a9" : ""
     };
   }
   function rulebookVersionLabel(version) {
@@ -20620,6 +20687,9 @@ var ProjectPlannerCanonical = (() => {
     // queued as one item and replayed through `offlineReplaceReplayDecision`. Online only from 1.41.0 to 1.85.
     "booking.replace": "allowedOffline",
     "annual_leave.request": "allowedOffline",
+    // 1.133.0 (P300, owner decision 20 Dec): a self-booker removing their own leave on iOS / Android is queued; the row
+    // shows `OFFLINE_PENDING_SYNC_LABEL`, never "removed", until the server confirms (`ownLeaveRemoveOutcomeText`).
+    "annual_leave.remove_own": "allowedOffline",
     "profile.own_fields": "allowedOffline",
     "notifications.own_toggles": "allowedOffline",
     // 1.96.0 (owner 26 Nov): signing a toolbox talk or RAMS on iOS / Android is queued (`healthSafetySignatureWriteFields`
@@ -26167,6 +26237,13 @@ var ProjectPlannerCanonical = (() => {
       cursor = leaveYearBounds({ startMonth, onDayKey: `${year}${cursor.startDayKey.slice(4)}` });
     }
     return out;
+  }
+  function leaveReportFirstDayKey(input) {
+    const candidates = [
+      String(input.employmentStartDayKey ?? "").trim(),
+      ...(input.records ?? []).map((record26) => String(record26?.startDayKey ?? "").trim())
+    ].filter((key8) => /^\d{4}-\d{2}-\d{2}$/.test(key8));
+    return candidates.length > 0 ? [...candidates].sort()[0] : input.todayDayKey;
   }
 
   // lib/canonical/weeklyReportTimesheetFeed.ts
@@ -41359,9 +41436,32 @@ var ProjectPlannerCanonical = (() => {
   function ownLeaveRowAction(record26, options) {
     if (!record26) return "none";
     const status = normalizeHolidayStatus(record26.status);
-    if (options?.selfBooks) return "remove";
+    if (options?.selfBooks) {
+      if (status === "rejected") return "none";
+      const today = text79(options.todayDayKey);
+      const end = text79(record26.endDayKey);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(today) && /^\d{4}-\d{2}-\d{2}$/.test(end) && end < today) return "none";
+      return "remove";
+    }
     if (status === "approved" && !holidayCancellationRequested(record26)) return "requestCancellation";
     return "none";
+  }
+  var OWN_LEAVE_REMOVE_COPY = Object.freeze({
+    confirmTitle: "Remove this booking?",
+    confirmLabel: "Remove",
+    keepLabel: "Keep it",
+    removed: "Annual leave removed."
+  });
+  function ownLeaveRemoveOutcomeText(outcome) {
+    if (outcome === "removed") return OWN_LEAVE_REMOVE_COPY.removed;
+    if (outcome === "pendingSync") return PENDING_SYNC_MESSAGE;
+    return OWN_LEAVE_REMOVE_FAILED_MESSAGE;
+  }
+  var OWN_LEAVE_REMOVE_FAILED_MESSAGE = "That annual leave could not be removed. Check the connection and try again.";
+  var LEAVE_DECISION_NOTE_LABEL = "Manager note";
+  function leaveDecisionNoteText(note) {
+    const value = text79(note);
+    return value ? `${LEAVE_DECISION_NOTE_LABEL}: ${value}` : "";
   }
   function leaveDecisionActions(viewer, record26, roster) {
     if (!record26) return [];
@@ -41475,6 +41575,58 @@ var ProjectPlannerCanonical = (() => {
       actorEmail: input.actorEmail ?? null,
       roster: input.roster
     }).map((row3) => ({ ...row3, detail: words2.detail }));
+  }
+
+  // lib/canonical/menuLabels.ts
+  var MENU_ITEM_LABELS = Object.freeze({
+    dashboard_home: "Home",
+    dashboard_clients: "Clients",
+    dashboard_projects: "Projects",
+    dashboard_small_works: "Small works",
+    dashboard_operatives: "Operatives",
+    dashboard_managers: "Managers",
+    dashboard_schedule: "My Schedule",
+    dashboard_daily_overview: "Daily overview",
+    dashboard_weekly_report: "Weekly report",
+    dashboard_payrun_snapshot: "Payrun Snapshot",
+    dashboard_warnings: "Warnings",
+    dashboard_tasks: "Tasks",
+    dashboard_annual_leave: "Annual Leave",
+    dashboard_site_map: "Site map",
+    dashboard_site_audit: "Site audit",
+    site_audit: "Site audit",
+    dashboard_timesheets: "Timesheets",
+    dashboard_variations: "Variations",
+    dashboard_qualifications: "Qualifications",
+    dashboard_my_qualifications: "My qualifications",
+    dashboard_job_types: "Job types",
+    dashboard_wholesalers: "Wholesalers",
+    dashboard_materials: "Material catalogue",
+    dashboard_sub_contractors: "Sub contractors",
+    dashboard_ideas: "Feedback",
+    dashboard_add_user: "Add user",
+    dashboard_manage_users: "Manage users",
+    dashboard_change_organisation: "Switch organisation",
+    dashboard_settings: "Settings",
+    dashboard_help: "Help & support",
+    dashboard_privacy: "Privacy & terms",
+    dashboard_reset_password: "Reset password"
+  });
+  var NAVIGATION_PAGE_LABELS = Object.freeze({
+    home: MENU_ITEM_LABELS.dashboard_home,
+    projects: MENU_ITEM_LABELS.dashboard_projects,
+    smallWorks: MENU_ITEM_LABELS.dashboard_small_works,
+    operatives: MENU_ITEM_LABELS.dashboard_operatives,
+    annualLeave: MENU_ITEM_LABELS.dashboard_annual_leave,
+    managers: MENU_ITEM_LABELS.dashboard_managers,
+    wholesalers: MENU_ITEM_LABELS.dashboard_wholesalers,
+    subContractors: MENU_ITEM_LABELS.dashboard_sub_contractors,
+    settings: MENU_ITEM_LABELS.dashboard_settings,
+    help: MENU_ITEM_LABELS.dashboard_help
+  });
+  function menuItemLabel(key8, fallback) {
+    const label = typeof key8 === "string" ? MENU_ITEM_LABELS[key8] : void 0;
+    return typeof label === "string" ? label : fallback;
   }
   return __toCommonJS(bundleEntry_exports);
 })();

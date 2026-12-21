@@ -529,11 +529,16 @@ extension BookingLeaveConflictItems {
         for booking: ManagerSiteBooking,
         personName: String,
         holidays: [HolidayBooking],
+        operatives: [Operative],
         users: [AppUser],
         policy: OrgPayrollTimePolicy
     ) -> [BookingConflictItem] {
-        let person = users.first { $0.id == booking.userId }.map { BookingLeaveConflictInputs.person(user: $0) }
-            ?? BookingLeaveConflictInputs.Person(id: booking.userId, userId: booking.userId)
+        let person = users.first { $0.id == booking.userId }
+            .map { BookingLeaveConflictInputs.person(user: $0, operatives: operatives, users: users) }
+            ?? BookingLeaveConflictInputs.withLeaveCheckPerson(
+                BookingLeaveConflictInputs.Person(id: booking.userId, userId: booking.userId),
+                operatives: operatives, users: users
+            )
         return items(
             booked: [Booked(person: person, name: personName)],
             dates: [booking.date],

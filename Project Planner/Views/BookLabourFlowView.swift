@@ -1974,7 +1974,9 @@ struct BookLabourFlowView: View {
                 leavePerson.userId = leavePerson.userId ?? person.user.id
                 return leavePerson
             }
-            return BookingLeaveConflictInputs.person(user: person.user)
+            return BookingLeaveConflictInputs.person(
+                user: person.user, operatives: operativeStore.allOperatives, users: userStore.organizationUsers
+            )
         }
         let leavePeople = people.map { (candidate: $0, person: leavePersonKey($0)) }
         // RULEBOOK 1.16.0: a time overlap is an orange row in the same list as the purple leave rows (web

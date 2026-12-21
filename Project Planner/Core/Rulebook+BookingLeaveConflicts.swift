@@ -52,6 +52,26 @@ extension CanonicalBusinessEngine {
         }
     }
 
+    /// RULEBOOK 1.133.0 §5 (P76) `leaveCheckPersonForBooking(storedId, { accounts, operatives })`: the person the
+    /// leave check reads for a booking stored under `storedId` — every id they go by, an Operatives row tied to an
+    /// account by its stored link (`linkedUserId` / `userId` / `uid`) included. Nil when the script did not answer.
+    nonisolated static func leaveCheckPersonForBooking(
+        _ storedId: String,
+        accounts: [[String: Any]],
+        operatives: [[String: Any]]
+    ) -> (id: String, userId: String?, operativeIds: [String], email: String?)? {
+        guard let row = callJSON(
+            "leaveCheckPersonForBooking",
+            arguments: [storedId, ["accounts": accounts, "operatives": operatives]]
+        ) as? [String: Any], let id = row["id"] as? String else { return nil }
+        return (
+            id: id,
+            userId: row["userId"] as? String,
+            operativeIds: (row["operativeIds"] as? [Any])?.compactMap { $0 as? String } ?? [],
+            email: row["email"] as? String
+        )
+    }
+
     /// `BOOKING_CONFLICTS_HEADING`.
     nonisolated static var bookingConflictsHeading: String {
         constant("BOOKING_CONFLICTS_HEADING", as: String.self)
@@ -95,17 +115,94 @@ enum BookingLeaveConflictInputs {
             && !operativeIds.contains(where: { $0.caseInsensitiveCompare(id) == .orderedSame }) {
             operativeIds.append(id)
         }
-        return Person(
+        // RULEBOOK 1.133.0 (P76): the rule's `leaveCheckPersonForBooking` is laid over (a row linked to an account
+        // by its stored link counts as that person).
+        // Review of #370: the row's raw link is only a fallback for when the script does not answer; the rule checks
+        // that a link agrees with the row's email, so a stale link never pulls in someone else's leave.
+        return withLeaveCheckPerson(Person(
             id: stored,
-            userId: operative?.linkedUserId ?? user?.id,
+            userId: user?.id,
             operativeIds: operativeIds,
             email: email.isEmpty ? user?.email : email
+        ), operatives: operatives, users: users, rawLinkFallback: operative?.linkedUserId)
+    }
+
+    /// The rulebook's leave-check inputs (`leaveCheckPersonForBooking`): accounts `{ id, email, formerIds, aliasIds }`
+    /// and Operatives rows `{ id, email, linkedUserId }`. Plain strings only.
+    static func leaveCheckInputs(operatives: [Operative], users: [AppUser]) -> (accounts: [[String: Any]], operatives: [[String: Any]]) {
+        let accounts: [[String: Any]] = users.map {
+            ["id": $0.id, "email": $0.email, "formerIds": $0.formerUserIds, "aliasIds": $0.sameEmailUserIds]
+        }
+        let rows: [[String: Any]] = operatives.map { row in
+            var out: [String: Any] = ["id": row.documentId, "email": row.email]
+            if let link = row.linkedUserId?.trimmingCharacters(in: .whitespacesAndNewlines), !link.isEmpty {
+                out["linkedUserId"] = link
+            }
+            return out
+        }
+        return (accounts, rows)
+    }
+
+    /// RULEBOOK 1.133.0 (P76): lays `leaveCheckPersonForBooking` over a person the flow built. Ids are only added
+    /// (never fewer purple rows); `id` (the id the flow books under) never changes. When the rule answers, its `userId`
+    /// wins (it uses a row's link only when the link agrees with the row's email); `rawLinkFallback` is used only when
+    /// the script does not answer.
+    static func withLeaveCheckPerson(
+        _ person: Person, operatives: [Operative], users: [AppUser], rawLinkFallback: String? = nil
+    ) -> Person {
+        let inputs = leaveCheckInputs(operatives: operatives, users: users)
+        return withLeaveCheckPerson(
+            person, accounts: inputs.accounts, operativeRows: inputs.operatives, rawLinkFallback: rawLinkFallback
         )
     }
 
+    /// The same, from the live roster and Operatives snapshots, for flows with no store at hand (Schedule wizard).
+    static func withLeaveCheckPersonFromSnapshots(_ person: Person) -> Person {
+        let accounts: [[String: Any]] = RulebookRosterSnapshot.users.map {
+            ["id": $0.id, "email": $0.email, "formerIds": $0.formerUserIds, "aliasIds": $0.sameEmailUserIds]
+        }
+        let rows: [[String: Any]] = RulebookCatalogueOperativeSnapshot.rows.map { row in
+            var out: [String: Any] = ["id": row["id"] as? String ?? "", "email": row["email"] as? String ?? ""]
+            if let link = (row["linkedUserId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !link.isEmpty {
+                out["linkedUserId"] = link
+            }
+            return out
+        }
+        return withLeaveCheckPerson(person, accounts: accounts, operativeRows: rows)
+    }
+
+    static func withLeaveCheckPerson(
+        _ person: Person, accounts: [[String: Any]], operativeRows: [[String: Any]], rawLinkFallback: String? = nil
+    ) -> Person {
+        guard !person.id.isEmpty else { return person }
+        guard let ruled = CanonicalBusinessEngine.leaveCheckPersonForBooking(
+            person.id, accounts: accounts, operatives: operativeRows
+        ) else {
+            var out = person
+            if (out.userId ?? "").isEmpty,
+               let link = rawLinkFallback?.trimmingCharacters(in: .whitespacesAndNewlines), !link.isEmpty {
+                out.userId = link
+            }
+            return out
+        }
+        var out = person
+        for id in ruled.operativeIds where id.caseInsensitiveCompare(out.id) != .orderedSame
+            && !out.operativeIds.contains(where: { $0.caseInsensitiveCompare(id) == .orderedSame }) {
+            out.operativeIds.append(id)
+        }
+        if let userId = ruled.userId, !userId.isEmpty { out.userId = userId }
+        if (out.email ?? "").isEmpty, let email = ruled.email, !email.isEmpty { out.email = email }
+        return out
+    }
+
     /// A manager / admin booked under their users id (manager site bookings, My Schedule).
-    static func person(user: AppUser) -> Person {
-        Person(id: user.id, userId: user.id, operativeIds: [], email: user.email)
+    /// RULEBOOK 1.133.0 (P76, review of #370): the leave check runs here too (web runs it for manager bookings), so
+    /// leave filed under a row linked to this account gives a purple row.
+    static func person(user: AppUser, operatives: [Operative], users: [AppUser]) -> Person {
+        withLeaveCheckPerson(
+            Person(id: user.id, userId: user.id, operativeIds: [], email: user.email),
+            operatives: operatives, users: users
+        )
     }
 
     /// One leave record as the reader returned it (`labourHolidayInput`: stored ids, organisation-zone day keys),
