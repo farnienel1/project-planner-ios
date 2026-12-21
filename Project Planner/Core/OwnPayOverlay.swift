@@ -167,7 +167,8 @@ struct OwnPayOverlayState: Equatable {
 /// `UserStore`; `platformConfig/app` not read yet always waits.
 @MainActor
 enum PrivatePayOverlayReadiness {
-    static let loadingMessage = "Loading pay details…"
+    /// RULEBOOK 1.134.0 (row 11): `TIMESHEET_EXPORT_PAY_LOADING_MESSAGE` ("Loading pay details…").
+    static let loadingMessage = CanonicalBusinessEngine.timesheetExportPayLoadingMessage
     static let ownFailedMessage = "Your pay details could not be loaded, so pay cannot be worked out. Check your connection and try again."
     /// The hub while the phone is offline and the person's own pay is not known.
     static let ownOfflineMessage = "Connect to the internet to load your pay details."

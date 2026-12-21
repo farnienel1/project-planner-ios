@@ -515,3 +515,112 @@ enum StorageUploadPolicy {
         return ext
     }
 }
+
+// MARK: - Claim evidence photos (RULEBOOK 1.134.0 §26, row 12)
+
+extension StorageUploadPolicy {
+    /// A claim evidence photo (PAYE price work / expenses and timesheet entry evidence) as web
+    /// `lib/claims/prepareClaimEvidencePhoto.ts` makes it: drawn on white (no EXIF / GPS), at most 2560 px, the date and
+    /// time it was added (`claimEvidencePhotoStampText`, organisation zone) in a dark bar along the bottom scaled with the
+    /// photo (`claimEvidencePhotoStampScale`), then encoded as JPEG trying `claimEvidencePhotoEncodeAttempts` in order:
+    /// the first at most `CLAIM_EVIDENCE_PHOTO_SPEC.targetBytes` is used, else the smallest, unless it is over `maxBytes`
+    /// (refused). Every number is the rulebook's. When the script does not answer, the photo is prepared as before
+    /// 1.134.0 (`jpegDataFittingUploadLimit`, no stamp) rather than refused. Site audit photos are not changed.
+    static func claimEvidencePhotoJPEG(
+        _ image: UIImage,
+        maxBytes: Int,
+        at date: Date = Date(),
+        encodeFailedMessage: String,
+        oversizedMessage: String
+    ) throws -> Data {
+        let pixelWidth = Int(max(1, (image.size.width * image.scale).rounded()))
+        let pixelHeight = Int(max(1, (image.size.height * image.scale).rounded()))
+        guard let stamp = CanonicalBusinessEngine.claimEvidencePhotoStampText(at: date),
+              let attempts = CanonicalBusinessEngine.claimEvidencePhotoEncodeAttempts(width: pixelWidth, height: pixelHeight),
+              let specTarget = CanonicalBusinessEngine.claimEvidencePhotoTargetBytes else {
+            return try jpegDataFittingUploadLimit(
+                image,
+                maxBytes: maxBytes,
+                initialQuality: 0.85,
+                encodeFailedMessage: encodeFailedMessage,
+                oversizedMessage: oversizedMessage
+            )
+        }
+        let target = min(maxBytes, specTarget)
+        var smallest: Data?
+        var canvas: UIImage?
+        var canvasEdge = -1
+        for attempt in attempts {
+            // Each redraw and encode in its own pool, so the up-to-30 attempts never pile up bitmaps in memory.
+            let fit: Data? = autoreleasepool {
+                if attempt.longEdge != canvasEdge {
+                    canvas = stampedClaimPhoto(image, longEdge: CGFloat(attempt.longEdge), stamp: stamp)
+                    canvasEdge = attempt.longEdge
+                }
+                guard let canvas, let data = canvas.jpegData(compressionQuality: CGFloat(attempt.quality)) else { return nil }
+                if smallest == nil || data.count < (smallest?.count ?? Int.max) { smallest = data }
+                return data.count <= target ? data : nil
+            }
+            if let fit { return fit }
+        }
+        guard let best = smallest else { throw failure(encodeFailedMessage, oversize: false) }
+        if best.count <= maxBytes { return best }
+        throw failure(oversizedMessage, oversize: true)
+    }
+
+    /// The photo at `longEdge` px on its long edge (never enlarged) with the stamp drawn as web draws it: laid out as on
+    /// a 1280 px photo (`claimStampLayout`, web `auditPhotoStampLayout`), then drawn `claimEvidencePhotoStampScale` times
+    /// larger, white semibold text on rgba(8, 16, 32, 0.72).
+    private static func stampedClaimPhoto(_ image: UIImage, longEdge: CGFloat, stamp: String) -> UIImage {
+        let base = bitmapCopy(image, opaque: true, maxPixelDimension: longEdge)
+        let width = base.size.width * base.scale
+        let height = base.size.height * base.scale
+        let stampScale = CGFloat(CanonicalBusinessEngine.claimEvidencePhotoStampScale(longEdge: Int(max(width, height).rounded())))
+        let layout = claimStampLayout(width: width / stampScale, height: height / stampScale, stamp: stamp)
+        let bar = min(height, layout.bar * stampScale)
+        let fontSize = layout.fontSize * stampScale
+        let size = CGSize(width: width, height: height)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        return UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            base.draw(in: CGRect(origin: .zero, size: size))
+            // Normal blending (web canvas `fillRect`): the photo shows through the 72% bar. `UIRectFill` would copy.
+            UIColor(red: 8 / 255, green: 16 / 255, blue: 32 / 255, alpha: 0.72).setFill()
+            UIRectFillUsingBlendMode(CGRect(x: 0, y: height - bar, width: width, height: bar), .normal)
+            let attributes: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: fontSize, weight: .semibold),
+                .foregroundColor: UIColor.white,
+            ]
+            let font = UIFont.systemFont(ofSize: fontSize, weight: .semibold)
+            for (index, line) in layout.lines.enumerated() {
+                // Web draws each line on its baseline at bar top + 4 + fontSize × (index + 1).
+                let baseline = height - bar + 4 * stampScale + fontSize * CGFloat(index + 1)
+                let origin = CGPoint(x: 8 * stampScale, y: baseline - font.ascender)
+                (line as NSString).draw(at: origin, withAttributes: attributes)
+            }
+        }
+    }
+
+    /// Web `auditPhotoStampLayout` (a drawing helper, not a rule): the stamp on one line when it fits at 8–14 px,
+    /// else date and time on two lines.
+    private static func claimStampLayout(width: CGFloat, height: CGFloat, stamp: String) -> (bar: CGFloat, fontSize: CGFloat, lines: [String]) {
+        let pad: CGFloat = 8
+        let maxText = max(4, width - pad * 2)
+        let datePart = stamp.split(separator: ",", maxSplits: 1).first.map { String($0).trimmingCharacters(in: .whitespaces) } ?? stamp
+        var timePart = String(stamp.dropFirst(datePart.count))
+        if timePart.hasPrefix(",") { timePart.removeFirst() }
+        timePart = timePart.trimmingCharacters(in: .whitespaces)
+        let options: [[String]] = timePart.isEmpty ? [[stamp]] : [[stamp], [datePart, timePart]]
+        for lines in options {
+            let longest = CGFloat(max(lines.map { $0.count }.max() ?? 1, 1))
+            let fitted = floor(maxText / (longest * 0.62))
+            let fontSize = min(14, fitted)
+            if fontSize < 8 { continue }
+            let bar = min(height, max(fontSize * CGFloat(lines.count) + pad, 18))
+            return (bar, fontSize, lines)
+        }
+        let lines = timePart.isEmpty ? [stamp] : [datePart, timePart]
+        return (min(height, 18 * CGFloat(lines.count)), 8, lines)
+    }
+}

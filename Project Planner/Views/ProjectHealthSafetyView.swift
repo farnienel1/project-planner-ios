@@ -1040,13 +1040,13 @@ struct ProjectHealthSafetyView: View {
                     )
                     if let issued { Feedback.saved(issued) }
                     guard vm.errorMessage == nil else { return }
-                    let rawIssuer = userStore.currentUser?.fullName
-                        .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    // RULEBOOK 1.134.0 §13 (row 14): `noticePersonName`.
+                    let rawIssuer = userStore.currentUser?.noticeName ?? ""
                     await notificationService.notifyToolboxTalkIssued(
                         projectId: project.id,
                         siteName: project.siteName,
                         talkTitle: selectedTalk.displayTitle,
-                        issuedByName: rawIssuer.isEmpty ? "Someone" : rawIssuer,
+                        issuedByName: rawIssuer.isEmpty ? CanonicalBusinessEngine.noticePersonUnknownName : rawIssuer,
                         issuedByUserId: userStore.currentUser?.id,
                         recipientUserIds: recipients,
                         issueId: vm.lastIssuedIssueId,
@@ -1315,12 +1315,13 @@ struct ProjectHealthSafetyView: View {
     /// scheduled talk's recipients) get the same `toolbox_talk_issued` as at first issue — only the newly added people
     /// (`toolboxTalkAddedRecipients`), once each, never the person adding them.
     private func notifyToolboxTalkRecipientsAdded(issue: HSToolboxIssue, alreadyIssued: [String], added: [String]) async {
-        let rawIssuer = userStore.currentUser?.fullName.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        // RULEBOOK 1.134.0 §13 (row 14): `noticePersonName`.
+        let rawIssuer = userStore.currentUser?.noticeName ?? ""
         await notificationService.notifyToolboxTalkIssued(
             projectId: project.id,
             siteName: project.siteName,
             talkTitle: vm.issueDisplayTitle(issue),
-            issuedByName: rawIssuer.isEmpty ? "Someone" : rawIssuer,
+            issuedByName: rawIssuer.isEmpty ? CanonicalBusinessEngine.noticePersonUnknownName : rawIssuer,
             issuedByUserId: userStore.currentUser?.id,
             recipientUserIds: added,
             issueId: issue.id,

@@ -119,6 +119,7 @@ var ProjectPlannerCanonical = (() => {
     CLAIM_EVIDENCE_LEGACY_RECEIPT_NOTE: () => CLAIM_EVIDENCE_LEGACY_RECEIPT_NOTE,
     CLAIM_EVIDENCE_NAME_MAX: () => CLAIM_EVIDENCE_NAME_MAX,
     CLAIM_EVIDENCE_NONE_TEXT: () => CLAIM_EVIDENCE_NONE_TEXT,
+    CLAIM_EVIDENCE_PHOTO_SPEC: () => CLAIM_EVIDENCE_PHOTO_SPEC,
     CLAIM_EVIDENCE_SITE_AUDIT_NOTE: () => CLAIM_EVIDENCE_SITE_AUDIT_NOTE,
     CLAIM_EVIDENCE_TAKE_PHOTO_LABEL: () => CLAIM_EVIDENCE_TAKE_PHOTO_LABEL,
     CLIENT_ERRORS_COLLECTION: () => CLIENT_ERRORS_COLLECTION,
@@ -425,6 +426,7 @@ var ProjectPlannerCanonical = (() => {
     NAVIGATION_PAGE_KEYS: () => NAVIGATION_PAGE_KEYS,
     NAVIGATION_PAGE_LABELS: () => NAVIGATION_PAGE_LABELS,
     NEW_DOCUMENT_ID_FORM: () => NEW_DOCUMENT_ID_FORM,
+    NOTICE_PERSON_UNKNOWN_NAME: () => NOTICE_PERSON_UNKNOWN_NAME,
     NOTIFICATION_CATALOG: () => NOTIFICATION_CATALOG,
     NOTIFICATION_ICON_BADGE_CLEARS_ON_FOREGROUND: () => NOTIFICATION_ICON_BADGE_CLEARS_ON_FOREGROUND,
     NOTIFICATION_PREFERENCE_KEYS: () => NOTIFICATION_PREFERENCE_KEYS,
@@ -592,6 +594,7 @@ var ProjectPlannerCanonical = (() => {
     PAYE_CLAIM_EVIDENCE_UNREADABLE_NOTE: () => PAYE_CLAIM_EVIDENCE_UNREADABLE_NOTE,
     PAYE_CLAIM_KINDS: () => PAYE_CLAIM_KINDS,
     PAYE_CLAIM_REPORTS_COLLECTION: () => PAYE_CLAIM_REPORTS_COLLECTION,
+    PAYE_CLAIM_REPORT_PDF_FAILED_MESSAGE: () => PAYE_CLAIM_REPORT_PDF_FAILED_MESSAGE,
     PAYE_CLAIM_REVIEWS_COLLECTION: () => PAYE_CLAIM_REVIEWS_COLLECTION,
     PAYE_CLAIM_REVIEW_DECISIONS: () => PAYE_CLAIM_REVIEW_DECISIONS,
     PAYE_CLAIM_REVIEW_STATES: () => PAYE_CLAIM_REVIEW_STATES,
@@ -816,6 +819,7 @@ var ProjectPlannerCanonical = (() => {
     TIMESHEET_ENTRY_SAVE_CHANGES_LABEL: () => TIMESHEET_ENTRY_SAVE_CHANGES_LABEL,
     TIMESHEET_EXPORTED_EXTRAS_MESSAGE: () => TIMESHEET_EXPORTED_EXTRAS_MESSAGE,
     TIMESHEET_EXPORT_OWN_SHEET_NOTICE: () => TIMESHEET_EXPORT_OWN_SHEET_NOTICE,
+    TIMESHEET_EXPORT_PAY_LOADING_MESSAGE: () => TIMESHEET_EXPORT_PAY_LOADING_MESSAGE,
     TIMESHEET_EXPORT_STORAGE_FOLDER: () => TIMESHEET_EXPORT_STORAGE_FOLDER,
     TIMESHEET_GENERATED_TITLE: () => TIMESHEET_GENERATED_TITLE,
     TIMESHEET_GENERATE_INVOICE_PROMPT: () => TIMESHEET_GENERATE_INVOICE_PROMPT,
@@ -1236,6 +1240,9 @@ var ProjectPlannerCanonical = (() => {
     chooseSessionOrganization: () => chooseSessionOrganization,
     claimEvidenceCountText: () => claimEvidenceCountText,
     claimEvidenceListError: () => claimEvidenceListError,
+    claimEvidencePhotoEncodeAttempts: () => claimEvidencePhotoEncodeAttempts,
+    claimEvidencePhotoStampScale: () => claimEvidencePhotoStampScale,
+    claimEvidencePhotoStampText: () => claimEvidencePhotoStampText,
     claimEvidenceRemoved: () => claimEvidenceRemoved,
     claimEvidenceSameList: () => claimEvidenceSameList,
     clampMonthDayInZone: () => clampMonthDayInZone,
@@ -1805,6 +1812,7 @@ var ProjectPlannerCanonical = (() => {
     normalizeVariationMaterialUnit: () => normalizeVariationMaterialUnit,
     normalizeVariationNumberInput: () => normalizeVariationNumberInput,
     normalizeVariationStatus: () => normalizeVariationStatus,
+    noticePersonName: () => noticePersonName,
     notificationCatalogRow: () => notificationCatalogRow,
     notificationCreateDocument: () => notificationCreateDocument,
     notificationCreateFields: () => notificationCreateFields,
@@ -2159,6 +2167,7 @@ var ProjectPlannerCanonical = (() => {
     paymentRunLabel: () => paymentRunLabel,
     paymentRunMonthDay: () => paymentRunMonthDay,
     paymentRunPayDate: () => paymentRunPayDate,
+    paymentRunPeriodText: () => paymentRunPeriodText,
     paymentRunRangeToFirestore: () => paymentRunRangeToFirestore,
     paymentRunShowsMonthCoverage: () => paymentRunShowsMonthCoverage,
     paymentWeekdayAfterPeriodEnd: () => paymentWeekdayAfterPeriodEnd,
@@ -2484,7 +2493,9 @@ var ProjectPlannerCanonical = (() => {
     timesheetEntryReviewsAfterWrite: () => timesheetEntryReviewsAfterWrite,
     timesheetEvidenceOwnerIds: () => timesheetEvidenceOwnerIds,
     timesheetEvidencePages: () => timesheetEvidencePages,
+    timesheetExportEmailBatches: () => timesheetExportEmailBatches,
     timesheetExportOwnSheetNotice: () => timesheetExportOwnSheetNotice,
+    timesheetExportPayWait: () => timesheetExportPayWait,
     timesheetExportStoragePath: () => timesheetExportStoragePath,
     timesheetExportWriteFields: () => timesheetExportWriteFields,
     timesheetExportedFieldSet: () => timesheetExportedFieldSet,
@@ -13760,6 +13771,38 @@ var ProjectPlannerCanonical = (() => {
     }
     return null;
   }
+  var CLAIM_EVIDENCE_PHOTO_SPEC = {
+    maxLongEdge: 2560,
+    targetBytes: 2621440,
+    firstQuality: 0.85,
+    lowerQualities: [0.6, 0.45, 0.3, 0.2, 0.12],
+    firstShrinkFactor: 0.75,
+    shrinkFactor: 0.7,
+    shrinkSteps: 6,
+    minLongEdge: 480,
+    stampReferenceLongEdge: 1280
+  };
+  function claimEvidencePhotoStampText(atMs, timeZone) {
+    return englishInstantStampText(new Date(Number(atMs)), timeZone);
+  }
+  function claimEvidencePhotoEncodeAttempts(width, height) {
+    const spec = CLAIM_EVIDENCE_PHOTO_SPEC;
+    const longest = Math.max(1, Math.round(Number(width) || 0), Math.round(Number(height) || 0));
+    const first = Math.min(longest, spec.maxLongEdge);
+    const qualities = [spec.firstQuality, ...spec.lowerQualities];
+    const attempts = qualities.map((quality) => ({ longEdge: first, quality }));
+    let dimension = first * spec.firstShrinkFactor;
+    for (let step = 0; step < spec.shrinkSteps; step += 1) {
+      if (dimension < spec.minLongEdge) break;
+      const longEdge = Math.round(dimension);
+      for (const quality of qualities) attempts.push({ longEdge, quality });
+      dimension *= spec.shrinkFactor;
+    }
+    return attempts;
+  }
+  function claimEvidencePhotoStampScale(longEdge) {
+    return Math.max(1, (Number(longEdge) || 0) / CLAIM_EVIDENCE_PHOTO_SPEC.stampReferenceLongEdge);
+  }
 
   // lib/canonical/workDocumentReaders.ts
   function text14(value) {
@@ -15781,6 +15824,12 @@ var ProjectPlannerCanonical = (() => {
   function notificationCatalogRow(type) {
     const key8 = idText(type);
     return NOTIFICATION_CATALOG.find((entry) => entry.type === key8) ?? null;
+  }
+  var NOTICE_PERSON_UNKNOWN_NAME = "Someone";
+  function noticePersonName(person) {
+    const part = (value) => value == null ? "" : String(value).trim();
+    const full = [part(person?.firstName), part(person?.surname) || part(person?.lastName)].filter(Boolean).join(" ");
+    return full || part(person?.displayName) || part(person?.name) || part(person?.email) || NOTICE_PERSON_UNKNOWN_NAME;
   }
 
   // lib/canonical/paymentRuns.ts
@@ -19081,8 +19130,8 @@ var ProjectPlannerCanonical = (() => {
   // lib/canonical/rulebookStamp.ts
   function rulebookStamp() {
     return {
-      version: true ? "1.133.0" : "",
-      sha256: true ? "0a5efa0ae3c000fbd512ffe05cfa11decdf77b7136fd5d7c4791174eec1146a9" : ""
+      version: true ? "1.134.0" : "",
+      sha256: true ? "0e93b88d114cb84c33dbb9816344617faabfab85be4e68177186682e15911610" : ""
     };
   }
   function rulebookVersionLabel(version) {
@@ -28644,6 +28693,7 @@ var ProjectPlannerCanonical = (() => {
   function payeClaimReportsOfKind(reports, kind) {
     return (reports || []).filter((row3) => row3.kind === kind).sort((a, b) => (b.generatedAtMs ?? 0) - (a.generatedAtMs ?? 0) || b.rangeEnd.localeCompare(a.rangeEnd));
   }
+  var PAYE_CLAIM_REPORT_PDF_FAILED_MESSAGE = "The report was saved but the PDF could not be made.";
 
   // lib/canonical/timesheetEntryEvidence.ts
   function text46(value) {
@@ -41627,6 +41677,37 @@ var ProjectPlannerCanonical = (() => {
   function menuItemLabel(key8, fallback) {
     const label = typeof key8 === "string" ? MENU_ITEM_LABELS[key8] : void 0;
     return typeof label === "string" ? label : fallback;
+  }
+
+  // lib/canonical/timesheetExportDelivery.ts
+  function paymentRunPeriodText(startDayKey, endDayKey) {
+    const start = calendarDayOfDayKey(startDayKey);
+    const end = calendarDayOfDayKey(endDayKey);
+    if (!start || !end) return "";
+    if (start.y === end.y && start.m === end.m) return `${start.d} \u2013 ${end.d} ${ENGLISH_MONTH_NAMES[end.m - 1]} ${end.y}`;
+    if (start.y === end.y) return `${start.d} ${ENGLISH_MONTH_NAMES[start.m - 1]} \u2013 ${end.d} ${ENGLISH_MONTH_NAMES[end.m - 1]} ${end.y}`;
+    return `${englishDayKeyText(startDayKey, "dayMonthYear")} \u2013 ${englishDayKeyText(endDayKey, "dayMonthYear")}`;
+  }
+  function timesheetExportEmailBatches(sheets) {
+    const batches = /* @__PURE__ */ new Map();
+    (sheets ?? []).forEach((sheet, index) => {
+      const startDayKey = String(sheet?.startDayKey ?? "").trim();
+      const endDayKey = String(sheet?.endDayKey ?? "").trim();
+      const periodText = paymentRunPeriodText(startDayKey, endDayKey);
+      if (!periodText) return;
+      const key8 = `${startDayKey}|${endDayKey}`;
+      const batch = batches.get(key8) ?? { startDayKey, endDayKey, periodText, indexes: [] };
+      batch.indexes.push(index);
+      batches.set(key8, batch);
+    });
+    return Array.from(batches.values()).sort(
+      (a, b) => a.startDayKey === b.startDayKey ? a.endDayKey.localeCompare(b.endDayKey) : a.startDayKey.localeCompare(b.startDayKey)
+    );
+  }
+  var TIMESHEET_EXPORT_PAY_LOADING_MESSAGE = "Loading pay details\u2026";
+  function timesheetExportPayWait(statuses) {
+    const wait = (statuses ?? []).some((status) => status === "loading");
+    return { wait, message: wait ? TIMESHEET_EXPORT_PAY_LOADING_MESSAGE : null };
   }
   return __toCommonJS(bundleEntry_exports);
 })();

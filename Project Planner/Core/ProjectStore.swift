@@ -186,12 +186,14 @@ class ProjectStore: ObservableObject {
     }
     
     private func creatorDisplayNameForNotifications() -> String {
-        guard let fb = firebaseBackend else { return "Someone" }
+        // RULEBOOK 1.134.0 §13 (row 14): the signed-in profile's `noticePersonName` (name, else email).
+        if let me = notificationService?.signedInProfile { return me.noticeName }
+        guard let fb = firebaseBackend else { return CanonicalBusinessEngine.noticePersonUnknownName }
         if let name = fb.currentUser?.displayName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
             return name
         }
         if let email = fb.currentUser?.email, !email.isEmpty { return email }
-        return "Someone"
+        return CanonicalBusinessEngine.noticePersonUnknownName
     }
     
     // MARK: - Data Loading
