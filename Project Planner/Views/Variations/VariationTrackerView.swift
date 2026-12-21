@@ -342,7 +342,7 @@ struct VariationTrackerView: View {
                 ),
                 tone: result.copiesFailed ? .warn : .ok
             )
-            let actorName = (userStore.currentUser?.fullName).flatMap { $0.isEmpty ? nil : $0 } ?? "Someone"
+            let actorName = userStore.currentUser?.noticeName ?? CanonicalBusinessEngine.noticePersonUnknownName
             let storedParentName = store.variations.first(where: { !$0.parentName.isEmpty })?.parentName ?? ""
             Task {
                 await notificationService.notifyVariationRenumbered(
@@ -409,7 +409,7 @@ struct VariationTrackerView: View {
                 tone: result.copiesFailed.isEmpty ? .ok : .warn
             )
             if !result.changed.isEmpty {
-                let actorName = (userStore.currentUser?.fullName).flatMap { $0.isEmpty ? nil : $0 } ?? "Someone"
+                let actorName = userStore.currentUser?.noticeName ?? CanonicalBusinessEngine.noticePersonUnknownName
                 // Web: the job name stored on the variations (`baseRows[0].parentName`), else "this job".
                 let storedParentName = snapshot.first(where: { !$0.parentName.isEmpty })?.parentName ?? ""
                 Task {

@@ -41011,6 +41011,273 @@
       "name": "removing own leave is allowed offline",
       "input": "annual_leave.remove_own",
       "expected": "allowedOffline"
+    },
+    {
+      "function": "paymentRunPeriodText",
+      "name": "same month",
+      "input": null,
+      "args": [
+        "2026-12-01",
+        "2026-12-15"
+      ],
+      "expected": "1 – 15 December 2026"
+    },
+    {
+      "function": "paymentRunPeriodText",
+      "name": "two months",
+      "input": null,
+      "args": [
+        "2026-11-16",
+        "2026-12-15"
+      ],
+      "expected": "16 November – 15 December 2026"
+    },
+    {
+      "function": "paymentRunPeriodText",
+      "name": "two years",
+      "input": null,
+      "args": [
+        "2026-12-16",
+        "2027-01-15"
+      ],
+      "expected": "16 December 2026 – 15 January 2027"
+    },
+    {
+      "function": "timesheetExportEmailBatches",
+      "name": "two runs: one email each, oldest first",
+      "input": [
+        {
+          "startDayKey": "2026-12-16",
+          "endDayKey": "2026-12-31"
+        },
+        {
+          "startDayKey": "2026-12-01",
+          "endDayKey": "2026-12-15"
+        },
+        {
+          "startDayKey": "2026-12-16",
+          "endDayKey": "2026-12-31"
+        }
+      ],
+      "expected": [
+        {
+          "startDayKey": "2026-12-01",
+          "endDayKey": "2026-12-15",
+          "periodText": "1 – 15 December 2026",
+          "indexes": [
+            1
+          ]
+        },
+        {
+          "startDayKey": "2026-12-16",
+          "endDayKey": "2026-12-31",
+          "periodText": "16 – 31 December 2026",
+          "indexes": [
+            0,
+            2
+          ]
+        }
+      ]
+    },
+    {
+      "function": "timesheetExportPayWait",
+      "name": "one person loading: nobody exported",
+      "input": [
+        "ready",
+        "loading"
+      ],
+      "expected": {
+        "wait": true,
+        "message": "Loading pay details…"
+      }
+    },
+    {
+      "function": "timesheetExportPayWait",
+      "name": "one failed read does not hold the others",
+      "input": [
+        "ready",
+        "failed"
+      ],
+      "expected": {
+        "wait": false,
+        "message": null
+      }
+    },
+    {
+      "function": "claimEvidencePhotoEncodeAttempts",
+      "name": "4032 x 3024 phone photo",
+      "input": null,
+      "args": [
+        4032,
+        3024
+      ],
+      "expected": [
+        {
+          "longEdge": 2560,
+          "quality": 0.85
+        },
+        {
+          "longEdge": 2560,
+          "quality": 0.6
+        },
+        {
+          "longEdge": 2560,
+          "quality": 0.45
+        },
+        {
+          "longEdge": 2560,
+          "quality": 0.3
+        },
+        {
+          "longEdge": 2560,
+          "quality": 0.2
+        },
+        {
+          "longEdge": 2560,
+          "quality": 0.12
+        },
+        {
+          "longEdge": 1920,
+          "quality": 0.85
+        },
+        {
+          "longEdge": 1920,
+          "quality": 0.6
+        },
+        {
+          "longEdge": 1920,
+          "quality": 0.45
+        },
+        {
+          "longEdge": 1920,
+          "quality": 0.3
+        },
+        {
+          "longEdge": 1920,
+          "quality": 0.2
+        },
+        {
+          "longEdge": 1920,
+          "quality": 0.12
+        },
+        {
+          "longEdge": 1344,
+          "quality": 0.85
+        },
+        {
+          "longEdge": 1344,
+          "quality": 0.6
+        },
+        {
+          "longEdge": 1344,
+          "quality": 0.45
+        },
+        {
+          "longEdge": 1344,
+          "quality": 0.3
+        },
+        {
+          "longEdge": 1344,
+          "quality": 0.2
+        },
+        {
+          "longEdge": 1344,
+          "quality": 0.12
+        },
+        {
+          "longEdge": 941,
+          "quality": 0.85
+        },
+        {
+          "longEdge": 941,
+          "quality": 0.6
+        },
+        {
+          "longEdge": 941,
+          "quality": 0.45
+        },
+        {
+          "longEdge": 941,
+          "quality": 0.3
+        },
+        {
+          "longEdge": 941,
+          "quality": 0.2
+        },
+        {
+          "longEdge": 941,
+          "quality": 0.12
+        },
+        {
+          "longEdge": 659,
+          "quality": 0.85
+        },
+        {
+          "longEdge": 659,
+          "quality": 0.6
+        },
+        {
+          "longEdge": 659,
+          "quality": 0.45
+        },
+        {
+          "longEdge": 659,
+          "quality": 0.3
+        },
+        {
+          "longEdge": 659,
+          "quality": 0.2
+        },
+        {
+          "longEdge": 659,
+          "quality": 0.12
+        }
+      ]
+    },
+    {
+      "function": "claimEvidencePhotoStampText",
+      "name": "London, winter",
+      "input": null,
+      "args": [
+        1797861900000,
+        "Europe/London"
+      ],
+      "expected": "21 Dec 2026, 14:05"
+    },
+    {
+      "function": "claimEvidencePhotoStampText",
+      "name": "New Zealand: next day",
+      "input": null,
+      "args": [
+        1797861900000,
+        "Pacific/Auckland"
+      ],
+      "expected": "22 Dec 2026, 03:05"
+    },
+    {
+      "function": "claimEvidencePhotoStampScale",
+      "name": "2560 px photo",
+      "input": null,
+      "args": [
+        2560
+      ],
+      "expected": 2
+    },
+    {
+      "function": "noticePersonName",
+      "name": "no name: the email",
+      "input": {
+        "firstName": "",
+        "surname": "",
+        "email": "jo@x.com"
+      },
+      "expected": "jo@x.com"
+    },
+    {
+      "function": "noticePersonName",
+      "name": "nothing at all",
+      "input": {},
+      "expected": "Someone"
     }
   ],
   "worksCards": [

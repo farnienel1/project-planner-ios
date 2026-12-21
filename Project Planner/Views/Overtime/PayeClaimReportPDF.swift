@@ -336,7 +336,8 @@ enum PayeClaimReportPDF {
     }
 
     static func notice(_ made: Made) -> String {
-        guard made.url != nil else { return "The report was saved but the PDF could not be made." }
+        // RULEBOOK 1.134.0 (row 13): `PAYE_CLAIM_REPORT_PDF_FAILED_MESSAGE`, the same sentence as web.
+        guard made.url != nil else { return CanonicalBusinessEngine.payeClaimReportPDFFailedMessage }
         return made.notDrawn > 0
             ? "Report ready. \(made.notDrawn) piece(s) of evidence could not be shown in the PDF and are listed instead."
             : "Report ready. Send it to payroll yourself."

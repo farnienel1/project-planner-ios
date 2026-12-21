@@ -5781,6 +5781,23 @@ struct OperativeTimesheetsView: View {
         var skippedPay: [String] = []
         /// RULEBOOK 1.54.0 §8: sheets left out because late extras wait for the line manager.
         var skippedLateExtras: [String] = []
+        // RULEBOOK 1.134.0 §8 (row 11, `timesheetExportPayWait`): while anyone listed still has their pay details loading,
+        // nobody is exported and the button reads "Loading pay details…". A person whose pay could not be read (`failed`)
+        // does not hold the others: they are named and skipped below, as before.
+        let payStatuses: [String] = targets.map { target in
+            guard let blocked = PrivatePayOverlayReadiness.blockMessage(scope: .forPerson(live(target.user))) else { return "ready" }
+            return blocked == PrivatePayOverlayReadiness.loadingMessage ? "loading" : "failed"
+        }
+        if let payWait = CanonicalBusinessEngine.timesheetExportPayWait(payStatuses) {
+            if payWait.wait {
+                exportMessage = payWait.message ?? PrivatePayOverlayReadiness.loadingMessage
+                return
+            }
+        } else if payStatuses.contains("loading") {
+            // The script did not answer: never export while pay is still loading.
+            exportMessage = PrivatePayOverlayReadiness.loadingMessage
+            return
+        }
         for target in targets {
             // RULEBOOK §8 (review of #240): the person as the roster holds them now, pay laid over.
             let op = live(target.user)
@@ -5953,15 +5970,31 @@ struct OperativeTimesheetsView: View {
                     taxIdsByUserId[row.operative.id] = ids
                 }
             }
-            // RULEBOOK 1.66.0 §8: one delivery (PDFs, backup and one email) per pay run, oldest first — the export
-            // pipeline is built around one pay run.
-            // Grouped by the pay run's start and end, so two runs that share a start day never share an email.
-            let byRun = Dictionary(grouping: stamped, by: { "\(Int64($0.week.start.timeIntervalSince1970))|\(Int64($0.week.end.timeIntervalSince1970))" })
-            for runKey in byRun.keys.sorted() {
-                guard let rows = byRun[runKey], let runWeek = rows.first?.week else { continue }
+            // RULEBOOK 1.66.0 §8 / 1.134.0 (row 10, `timesheetExportEmailBatches`): one delivery (PDFs, backup and one
+            // email) per pay run, oldest first, grouped by the run's organisation-zone start and end days; each email's
+            // title is the run's `paymentRunPeriodText`.
+            let runSheets = stamped.map {
+                (startDayKey: OrganizationWeekSupport.dayKey($0.week.start), endDayKey: OrganizationWeekSupport.dayKey($0.week.end))
+            }
+            var runGroups: [(rows: [(operative: AppUser, draft: TimesheetDraft, week: WeekRange)], periodText: String?)] = []
+            if let batches = CanonicalBusinessEngine.timesheetExportEmailBatches(runSheets),
+               batches.reduce(0, { $0 + $1.indexes.count }) == stamped.count {
+                runGroups = batches.map { batch in
+                    (rows: batch.indexes.filter { stamped.indices.contains($0) }.map { stamped[$0] }, periodText: Optional(batch.periodText))
+                }
+            } else {
+                // The script did not answer (or left a sheet out): still one email per run, so no stamped sheet is
+                // left undelivered.
+                let byRun = Dictionary(grouping: stamped, by: { "\(Int64($0.week.start.timeIntervalSince1970))|\(Int64($0.week.end.timeIntervalSince1970))" })
+                runGroups = byRun.keys.sorted().compactMap { key in byRun[key].map { (rows: $0, periodText: String?.none) } }
+            }
+            for group in runGroups {
+                let rows = group.rows
+                guard let runWeek = rows.first?.week else { continue }
                 let part = await TimesheetExportHelper.deliver(
                     stamped: rows.map { (operative: $0.operative, draft: $0.draft) },
                     week: runWeek,
+                    periodText: group.periodText,
                     bookingStore: bookingStore,
                     managerScheduleStore: managerScheduleStore,
                     operativeStore: operativeStore,
@@ -8847,7 +8880,9 @@ private struct OperativeTimesheetReviewSheetsModifier: ViewModifier {
                         operative: operative,
                         signedByName: signer,
                         weekStart: week.start,
-                        weekTitle: week.title,
+                        // RULEBOOK 1.134.0 (row 15): the run's dates as `paymentRunPeriodText` (organisation zone), so the
+                        // peer notice's text and de-dupe id match web's.
+                        weekTitle: CanonicalBusinessEngine.paymentRunPeriodText(start: week.start, end: week.end) ?? week.title,
                         signature: counterSignature,
                         changedByReviewer: changedByReviewer,
                         payChanged: payChanged && !changedByReviewer
@@ -10782,6 +10817,8 @@ private enum TimesheetExportHelper {
     static func deliver(
         stamped: [(operative: AppUser, draft: TimesheetDraft)],
         week: WeekRange,
+        /// RULEBOOK 1.134.0 (rows 10, 15): the email's title line, `paymentRunPeriodText` of the run. Nil: worked out here.
+        periodText: String? = nil,
         bookingStore: BookingStore,
         managerScheduleStore: ManagerScheduleStore,
         operativeStore: OperativeStore,
@@ -10863,8 +10900,12 @@ private enum TimesheetExportHelper {
             delivery.emailProblem = "the timesheet PDFs are larger than the 10 MB email limit; download them from the backup links instead"
             return delivery
         }
+        // RULEBOOK 1.134.0 (row 15): the run's dates in the organisation zone ("1 – 15 December 2026"), never the phone's.
+        let emailTitle = periodText
+            ?? CanonicalBusinessEngine.paymentRunPeriodText(start: week.start, end: week.end)
+            ?? week.title
         let data = AppEmailPayload.timesheetExportData(
-            weekTitle: week.title,
+            weekTitle: emailTitle,
             paymentRunStamp: paymentRunStamp,
             timesheetCount: attachments.count,
             downloadLinks: downloadLinks

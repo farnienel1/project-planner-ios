@@ -1631,7 +1631,8 @@ class NotificationService: ObservableObject {
             roster: recipientRoster
         ) else { return }
         guard let notice = CanonicalBusinessEngine.overtimeRequestSubmittedMessage(
-            requesterName: requester.fullName,
+            // RULEBOOK 1.134.0 §13 (row 14): `noticePersonName` — the email when no name is saved, never "Someone".
+            requesterName: requester.noticeName,
             rangeStart: rangeStart,
             rangeEnd: rangeEnd
         ) else { return }
@@ -1665,7 +1666,8 @@ class NotificationService: ObservableObject {
         let deciderIsLineManager = requester.map {
             CanonicalBusinessEngine.overtimeDeciderIsLineManager(decider: actorPerson, requester: RulebookPeople.person($0), roster: recipientRoster)
         } ?? false
-        let deciderName = userStore?.currentUser?.fullName
+        // RULEBOOK 1.134.0 §13 (row 14): `noticePersonName`.
+        let deciderName = userStore?.currentUser?.noticeName
         guard let notice = CanonicalBusinessEngine.overtimeReturnedMessage(
             deciderName: deciderName,
             deciderIsLineManager: deciderIsLineManager
@@ -1764,7 +1766,8 @@ class NotificationService: ObservableObject {
             jobManagerIds: jobManagerIds,
             roster: recipientRoster
         ) else { return }
-        let name = owner.fullName.isEmpty ? "Someone" : owner.fullName
+        // RULEBOOK 1.134.0 §13 (row 14): `noticePersonName` — "Someone" only with no name and no email.
+        let name = owner.noticeName
         let job = booking.jobNumber.isEmpty ? "" : " (\(booking.jobNumber))"
         for userId in recipients {
             let notification = AppNotification(

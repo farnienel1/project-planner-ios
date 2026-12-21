@@ -137,7 +137,7 @@ struct ClaimEvidenceEditor: View {
         }
     }
 
-    /// Every photo becomes a JPEG (`jpegDataFittingUploadLimit`) so the report and invoice can draw it full size.
+    /// Every photo becomes a stamped JPEG (`claimEvidencePhotoJPEG`) so the report and invoice can draw it full size.
     private func addPhoto(_ image: UIImage) {
         // RULEBOOK 1.50.0 §24: a photo over 50 megapixels is refused (`photoPrepareRefusal`).
         if let refusal = StorageUploadPolicy.photoPrepareRefusal(image: image) {
@@ -145,10 +145,11 @@ struct ClaimEvidenceEditor: View {
             return
         }
         do {
-            let data = try StorageUploadPolicy.jpegDataFittingUploadLimit(
+            // RULEBOOK 1.134.0 §26 (row 12): 2560 px, about 2.5 MB, with the date and time stamped on it in the
+            // organisation zone (`claimEvidencePhotoStampText`), as web.
+            let data = try StorageUploadPolicy.claimEvidencePhotoJPEG(
                 image,
                 maxBytes: StorageUploadPolicy.standardMaxBytes,
-                initialQuality: 0.85,
                 encodeFailedMessage: "This photo could not be read.",
                 oversizedMessage: "This photo is too large to upload."
             )
