@@ -483,6 +483,7 @@ class BookingStore: ObservableObject {
         // RULEBOOK §1: stored at organisation-zone midnight of its day (`BookingDay`), whatever picker made it.
         var booking = booking
         booking.date = BookingDay.organizationMidnight(for: booking.date)
+        booking.bookedByUserId = firebaseBackend?.currentUser?.uid
         // RULEBOOK 1.101.0 §11: filed under the person's login account when the chosen id is their Operatives row.
         booking = BookingPersonFiling.forCreate(booking, context: personFilingContext())
         if let refusal = writeRefusal([booking]) ?? BookingPersonResolution.refusal([booking]) {
@@ -517,6 +518,7 @@ class BookingStore: ObservableObject {
     func addBookingReplacing(_ booking: Booking, replacing targets: [BookingReplaceTarget]) async -> String? {
         var booking = booking
         booking.date = BookingDay.organizationMidnight(for: booking.date)
+        booking.bookedByUserId = firebaseBackend?.currentUser?.uid
         // RULEBOOK 1.101.0 §11: resolved here, so a queued Replace already carries the account id.
         booking = BookingPersonFiling.forCreate(booking, context: personFilingContext())
         if let refusal = writeRefusal([booking]) ?? BookingPersonResolution.refusal([booking]) {
@@ -593,9 +595,12 @@ class BookingStore: ObservableObject {
         // RULEBOOK §1: organisation-zone midnight of each booking's day (`BookingDay`).
         // RULEBOOK 1.101.0 §11: each filed under the person's login account (`bookingPersonIdForWrite`), once, here.
         let filingContext = personFilingContext(capturedOrganizationId)
+        // RULEBOOK 1.138.0 §1: who made them (`bookedByUserId`), stored on a create only.
+        let bookerUid = firebaseBackend?.currentUser?.uid
         let newBookings = newBookings.map { booking -> Booking in
             var booking = booking
             booking.date = BookingDay.organizationMidnight(for: booking.date)
+            booking.bookedByUserId = bookerUid
             return BookingPersonFiling.forCreate(booking, context: filingContext)
         }
         if let refusal = writeRefusal(newBookings) ?? BookingPersonResolution.refusal(newBookings) {
@@ -631,6 +636,8 @@ class BookingStore: ObservableObject {
         var booking = booking
         booking.date = BookingDay.organizationMidnight(for: booking.date)
         if let index = bookings.firstIndex(where: { $0.id == booking.id }) {
+            // RULEBOOK 1.138.0 §1: an edit keeps the stored booker (a queued create edited offline still carries it).
+            booking.bookedByUserId = bookings[index].bookedByUserId
             // RULEBOOK 1.101.0 §11 `bookingPersonIdForEdit`: an edit that carries a person keeps the stored id unless
             // the person changed — an existing booking's person id is never rewritten to the same person's other id.
             if BookingWritePatch.changedLabourFields(from: bookings[index], to: booking).contains("operativeId") {

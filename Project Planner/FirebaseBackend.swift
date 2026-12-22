@@ -8770,6 +8770,7 @@ class FirebaseBackend: ObservableObject {
         booking.documentId = row.id == booking.id.uuidString ? nil : row.id
         // RULEBOOK 1.98.0 §8: the re-created booking's marker (`restoredFrom`).
         booking.restoredFrom = row.restoredFrom
+        booking.bookedByUserId = row.bookedByUserId
         return booking
     }
 
@@ -8807,6 +8808,7 @@ class FirebaseBackend: ObservableObject {
             booking.otMultiplierOverride = overtimeRates[row.id]
             // RULEBOOK 1.98.0 §8: the re-created booking's marker (`restoredFrom`).
             booking.restoredFrom = row.restoredFrom
+            booking.bookedByUserId = row.bookedByUserId
             return booking
         }
     }
@@ -8864,6 +8866,7 @@ class FirebaseBackend: ObservableObject {
             booking.operativeKey = operativeIdString
             booking.projectKey = projectIdString
             booking.documentId = doc.documentID == booking.id.uuidString ? nil : doc.documentID
+            booking.bookedByUserId = data["bookedByUserId"] as? String
             return booking
     }
 
@@ -9104,6 +9107,7 @@ class FirebaseBackend: ObservableObject {
             updatedAt: updatedAt
         )
         booking.documentId = doc.documentID == id.uuidString ? nil : doc.documentID
+        booking.bookedByUserId = data["bookedByUserId"] as? String
         booking.locationKey = locationKey?.isEmpty == false ? locationKey : nil
         return booking
     }
