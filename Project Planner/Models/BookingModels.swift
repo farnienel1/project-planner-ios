@@ -40,7 +40,7 @@ struct Booking: Identifiable, Codable, Hashable {
     /// RULEBOOK 1.98.0 §8 `BOOKING_RESTORED_FROM_FIELD`: the booking a reviewer's Cancel changes re-created this one
     /// from (`restoredFrom`, as `parseBookingDocument` reads it); nil on every other booking. Read only.
     var restoredFrom: String? = nil
-    /// RULEBOOK 1.138.0 §1, §13: the signed-in account that made the booking (`bookedBy` is a name). Set once when it is
+    /// RULEBOOK 1.138.1 §1, §13: the signed-in account that made the booking (`bookedBy` is a name). Set once when it is
     /// created, never on an edit; nil on a booking stored before it. `bookingCancelledNotices` finds the booker by it.
     var bookedByUserId: String? = nil
 

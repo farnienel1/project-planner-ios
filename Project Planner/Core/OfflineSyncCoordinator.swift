@@ -495,7 +495,7 @@ enum OfflineSyncCoordinator {
         switch decision {
         case "apply":
             // RULEBOOK 1.33.0 §25 reopen: the queued delete was written now (best effort, after the write).
-            // RULEBOOK 1.138.0 §13: "Booking cancelled" too, unless the delete was queued as no cancellation.
+            // RULEBOOK 1.138.1 §13: "Booking cancelled" too, unless the delete was queued as no cancellation.
             let told = payload.sendsCancelledNotice != false
             if let booking = payload.labourBooking {
                 OvertimeReopenNotice.labour(before: booking, after: nil, organizationId: entry.organizationId)

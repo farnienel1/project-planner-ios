@@ -1567,7 +1567,7 @@ struct ManagerScheduleContentView: View {
                 var results: [BookingSaveResult] = []
                 if let rid = replaceBookingId,
                    let existing = self.managerScheduleStore.managerSiteBookings.first(where: { $0.id == rid }) {
-                    // RULEBOOK 1.138.0 §13: an edit (deleted here and saved again below) is not a cancellation.
+                    // RULEBOOK 1.138.1 §13: an edit (deleted here and saved again below) is not a cancellation.
                     BookingCancelledNotice.silence(collection: "managerSiteBookings", documentId: existing.documentKey)
                     await self.managerScheduleStore.deleteBooking(existing)
                     BookingCancelledNotice.endSilence(

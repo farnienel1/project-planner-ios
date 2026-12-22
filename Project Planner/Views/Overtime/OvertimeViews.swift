@@ -1258,7 +1258,7 @@ struct OvertimeLinesView: View {
                     removed: plan.bookingDelete != nil
                 )
             }
-            // RULEBOOK 1.138.0 §13: the booking was deleted; whoever "Hours changed" told is not told twice.
+            // RULEBOOK 1.138.1 §13: the booking was deleted; whoever "Hours changed" told is not told twice.
             if plan.bookingDelete != nil {
                 BookingCancelledNotice.send(CancelledBookingInput(booking), organizationId: writtenOrganizationId, alreadyNotified: told)
             }
@@ -1331,7 +1331,7 @@ struct OvertimeLinesView: View {
             )
             deciderChoices = [:]
             let requesterId = result.requesterUserId.isEmpty ? request.userId : result.requesterUserId
-            // RULEBOOK 1.138.0 §13: each booking this Return deleted; the requester hears "… has returned" below.
+            // RULEBOOK 1.138.1 §13: each booking this Return deleted; the requester hears "… has returned" below.
             for deleted in result.deletedBookings {
                 BookingCancelledNotice.send(
                     CancelledBookingInput(deleted), organizationId: writtenOrganizationId, alreadyNotified: [requesterId]

@@ -1771,7 +1771,7 @@ class NotificationService: ObservableObject {
     /// the job's managers and the person's line managers, never the person.
     /// 1.33.0: `removed` when a red X deleted an all-overtime booking (web wording "removed their booking … (overtime not
     /// worked)").
-    /// Returns the users ids told (RULEBOOK 1.138.0 `alreadyNotifiedUserIds`).
+    /// Returns the users ids told (RULEBOOK 1.138.1 `alreadyNotifiedUserIds`).
     @discardableResult
     func notifyBookingHoursChangedByOwner(owner: AppUser, booking: OvertimeBookingInput, jobManagerIds: [String], removed: Bool = false) async -> [String] {
         guard let organizationId = firebaseBackend?.currentOrganization?.firestoreDocumentId else { return [] }
@@ -1818,7 +1818,7 @@ class NotificationService: ObservableObject {
         return fields
     }
 
-    /// RULEBOOK 1.138.0 §13 `booking_cancelled`: after a booking has really been deleted, one row per recipient of
+    /// RULEBOOK 1.138.1 §13 `booking_cancelled`: after a booking has really been deleted, one row per recipient of
     /// `bookingCancelledNotices`, written once at the rule's id. `job` as captured at the delete. Nothing is sent when the
     /// script does not answer, or once another company is open (its roster is not the booking's).
     func notifyBookingCancelled(
@@ -1827,15 +1827,19 @@ class NotificationService: ObservableObject {
         organizationId writtenOrganizationId: String?,
         alreadyNotified: [String]
     ) async {
-        // A replay at launch can run before the roster, the jobs or the Operatives rows have loaded: wait, bounded.
+        // RULEBOOK 1.138.1: the people, Operatives and Managers lists are loaded before the rule is asked. They load when
+        // the company opens, so this waits only for a replay at launch; a list still missing after 5 seconds is asked for
+        // once. Bounded, and the booking is already deleted: a list that fails leaves the notice to the people known.
         var job = capturedJob
-        for _ in 0..<20 {
+        for second in 0..<20 {
             if job == nil { job = cancelledBookingJob(booking) }
-            let users = userStore?.organizationUsers ?? []
-            let rowsReady = booking.collection != "bookings"
-                || !(operativeStore?.allOperatives ?? []).isEmpty
-                || users.contains { $0.id.caseInsensitiveCompare(booking.personId) == .orderedSame }
-            if !users.isEmpty, rowsReady, job != nil || booking.jobId == nil { break }
+            let peopleLoaded = userStore?.rosterDocumentsLoadedForOpenOrganization ?? true
+            let rowsLoaded = operativeStore?.rosterLoaded ?? true
+            if peopleLoaded, rowsLoaded, job != nil || booking.jobId == nil { break }
+            if second == 5 {
+                if !peopleLoaded, let userStore { Task { await userStore.loadOrganizationUsers(forceRefresh: true) } }
+                if !rowsLoaded { operativeStore?.loadData() }
+            }
             try? await Task.sleep(nanoseconds: 1_000_000_000)
         }
         guard let openOrganizationId = firebaseBackend?.currentOrganization?.firestoreDocumentId,
@@ -1877,7 +1881,8 @@ class NotificationService: ObservableObject {
             booking: booking,
             job: job,
             actor: actor,
-            roster: (userStore?.organizationUsers ?? []).map { named($0, RulebookPeople.person($0)) },
+            // Every users document, never the list folded to one per email (1.138.1).
+            roster: userStore?.unfoldedRosterRows ?? [],
             operatives: operatives,
             managers: JobAccessContext.managers,
             todayDayKey: OrganizationRulebookContext.dayKey(Date()),

@@ -2,7 +2,7 @@
 //  BookingCancelledNotice.swift
 //  Project Planner
 //
-//  RULEBOOK 1.138.0 §13 `booking_cancelled` ("Booking cancelled"), the iOS counterpart of web
+//  RULEBOOK 1.138.1 §13 `booking_cancelled` ("Booking cancelled"), the iOS counterpart of web
 //  `lib/notifications/bookingCancelledNotices.ts`: once a labour or manager schedule booking has really been deleted, the
 //  person who booked it and the job's managers are told. Who, the words and the row ids are the packed
 //  `bookingCancelledNotices`; this file only turns the deleted booking into its input and hands it to

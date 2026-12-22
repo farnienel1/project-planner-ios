@@ -20054,8 +20054,8 @@ var ProjectPlannerCanonical = (() => {
   // lib/canonical/rulebookStamp.ts
   function rulebookStamp() {
     return {
-      version: true ? "1.138.0" : "",
-      sha256: true ? "5100f1f56eab258d17435113f74ff94be3d2e92f74acbd89646b860622ba3d95" : ""
+      version: true ? "1.138.1" : "",
+      sha256: true ? "b1ff6b9dbe4b64fd970349b2d0fc81124eb3cd739f1e5259781e9046dbc4ef40" : ""
     };
   }
   function rulebookVersionLabel(version) {
@@ -29165,7 +29165,7 @@ var ProjectPlannerCanonical = (() => {
     const reviews = (input.reviews || []).map((row3) => parseOvertimeReviewDocument(row3.id, row3.data));
     const bookings = new Map((input.bookings || []).filter(Boolean).map((booking) => [idKey(booking.id), booking]));
     problems.push(...headerProblems(report, input));
-    const personKeys2 = input.personIds && input.personIds.length ? new Set(input.personIds.map(idKey).filter(Boolean)) : null;
+    const personKeys3 = input.personIds && input.personIds.length ? new Set(input.personIds.map(idKey).filter(Boolean)) : null;
     const names = new Map(Object.entries(input.reviewerNames || {}).map(([uid, name]) => [idKey(uid), text48(name)]));
     const seen = /* @__PURE__ */ new Set();
     const rangeStart = text48(report.rangeStart);
@@ -29210,7 +29210,7 @@ var ProjectPlannerCanonical = (() => {
       const review = reviews.find((row3) => idKey(row3.bookingId) === key8 && idKey(row3.userId) === idKey(report.userId));
       const selfReviewed = review != null && review.reviewedBy != null && idKey(review.reviewedBy) === idKey(report.userId);
       const live = bookings.get(key8);
-      if (live && personKeys2 && !personKeys2.has(idKey(live.personId))) {
+      if (live && personKeys3 && !personKeys3.has(idKey(live.personId))) {
         problems.push({
           code: "not_their_booking",
           recordId: id2,
@@ -37224,21 +37224,21 @@ var ProjectPlannerCanonical = (() => {
     if (!k) return "";
     return keys && keys[k] || `id:${k}`;
   }
-  function taskCreatorKey(task, personKeys2) {
+  function taskCreatorKey(task, personKeys3) {
     if (!task) return "";
     const id2 = text67(task.createdByUserId);
-    if (id2) return personKeyOf(personKeys2, id2);
+    if (id2) return personKeyOf(personKeys3, id2);
     const name = lower2(task.createdBy);
     return name ? `name:${name.replace(/\s+/g, " ")}` : "";
   }
-  function assigneeKeys(task, personKeys2) {
+  function assigneeKeys(task, personKeys3) {
     const ids = [
       ...task.assignedManagerIds || [],
       task.assignedManagerId,
       ...task.assignedOperativeIds || [],
       task.assignedOperativeId
     ];
-    return [...new Set(ids.map((id2) => personKeyOf(personKeys2, id2)).filter(Boolean))];
+    return [...new Set(ids.map((id2) => personKeyOf(personKeys3, id2)).filter(Boolean))];
   }
   function locationMap(locations) {
     const map = /* @__PURE__ */ new Map();
@@ -42937,8 +42937,21 @@ Add: ${secondBookingTimeLabel(request)}?`
     }
     return rows3;
   }
+  function exactAccount(id2, members) {
+    const key8 = idKey(id2);
+    const member = members.find((row3) => idKey(row3.id) === key8);
+    if (!member || !rosterMemberActive(member) || isGhostUser(member)) return null;
+    const replaced = members.some(
+      (row3) => idKey(row3.id) !== key8 && [...row3.formerUserIds ?? [], ...row3.formerIds ?? []].some((alias) => idKey(alias) === key8)
+    );
+    return replaced ? null : member;
+  }
+  function personKeys2(id2, members) {
+    const member = members.find((row3) => idKey(row3.id) === idKey(id2));
+    return /* @__PURE__ */ new Set([idKey(id2), ...personIdSet(member ?? { id: id2 }, members).map(idKey)]);
+  }
   function bookerAccountId(booking, members, catalogue) {
-    const account = (id2) => notificationRecipientAccountId(id2, members, catalogue) || "";
+    const account = (id2) => idText(exactAccount(id2, members)?.id) || notificationRecipientAccountId(id2, members, catalogue) || "";
     const stored = text82(booking.bookedByUserId);
     if (stored) return account(stored);
     const bookedBy = text82(booking.bookedBy);
@@ -42947,27 +42960,44 @@ Add: ${secondBookingTimeLabel(request)}?`
     if (byId) return byId;
     const key8 = nameKey(bookedBy);
     const matches = members.filter((member) => {
-      if (!rosterMemberActive(member)) return false;
+      if (isGhostUser(member)) return false;
       if (key8.includes("@")) return nameKey(member.email) === key8;
       const full = [text82(member.firstName), text82(member.surname) || text82(member.lastName)].filter(Boolean).join(" ");
       return [full, member.displayName, member.name].some((name) => nameKey(name) === key8);
     });
-    const accounts = new Set(matches.map((member) => account(member.id)));
-    if (accounts.size !== 1) return "";
-    return [...accounts][0];
+    if (matches.length === 0) return "";
+    const person = personKeys2(matches[0].id, members);
+    if (matches.some((member) => !person.has(idKey(member.id)))) return "";
+    return notificationRecipientAccountId(matches[0].id, members, catalogue) || "";
+  }
+  function managerAccountIds(job, members, catalogue) {
+    const bare = (id2) => id2.replace(/^user:/i, "");
+    const stored = (Array.isArray(job?.managerUserIds) ? job.managerUserIds : []).filter((id2) => typeof id2 === "string");
+    const accounts = stored.map((id2) => exactAccount(bare(id2), members)).filter((member) => member != null && member.passwordSet !== false).map((member) => idText(member.id));
+    return jobManagerIds(job).map((id2) => {
+      if (accounts.some((account) => idKey(account) === idKey(bare(id2)))) return idText(exactAccount(bare(id2), members)?.id);
+      const resolved = notificationRecipientAccountId(bare(id2), members, catalogue);
+      if (!resolved) return "";
+      const person = personKeys2(resolved, members);
+      return accounts.find((account) => person.has(idKey(account))) ?? resolved;
+    }).filter((id2) => id2 !== "" && !rosterMemberIsOperativeLevel(members.find((member) => idKey(member.id) === idKey(id2))));
   }
   function bookingCancelledRecipients(input) {
     const members = membersOf(input);
     if (members.length === 0 || !input?.booking) return [];
     const catalogue = catalogueOf(input);
-    const managers = jobManagerIds(input.job).map((id2) => notificationRecipientAccountId(id2.replace(/^user:/i, ""), members, catalogue)).filter((id2) => {
-      if (!id2) return false;
-      return !rosterMemberIsOperativeLevel(members.find((member) => idKey(member.id) === idKey(id2)));
-    });
-    const told = new Set(excludeActor(input.alreadyNotifiedUserIds, null, members, catalogue).map(idKey));
-    return excludeActor([bookerAccountId(input.booking, members, catalogue), ...managers], input.actor, members, catalogue).filter(
-      (id2) => !told.has(idKey(id2))
-    );
+    const actor = input.actor && members.find((member) => idKey(member.id) === idKey(input.actor?.id));
+    const skip = new Set([...personIdSet(input.actor, members), ...personIdSet(actor || null, members)].map(idKey));
+    for (const id2 of input.alreadyNotifiedUserIds || []) {
+      if (idText(id2)) for (const key8 of personKeys2(idText(id2), members)) skip.add(key8);
+    }
+    const out = [];
+    for (const id2 of [bookerAccountId(input.booking, members, catalogue), ...managerAccountIds(input.job, members, catalogue)]) {
+      if (!id2 || skip.has(idKey(id2))) continue;
+      out.push(id2);
+      for (const key8 of personKeys2(id2, members)) skip.add(key8);
+    }
+    return out;
   }
   function bookedPerson(input, members) {
     const personId2 = text82(input.booking.personId);

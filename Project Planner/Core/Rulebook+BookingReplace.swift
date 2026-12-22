@@ -280,7 +280,7 @@ enum BookingReplaceNotices {
     }
 
     /// RULEBOOK 1.33.0 §25 reopen: each replaced booking's PAYE overtime line, as after a normal delete.
-    /// RULEBOOK 1.138.0 §13: and "Booking cancelled" for each one (the Replace is only ever applied whole).
+    /// RULEBOOK 1.138.1 §13: and "Booking cancelled" for each one (the Replace is only ever applied whole).
     @MainActor
     static func reopenOvertime(_ targets: [BookingReplaceTarget], organizationId: String) {
         for target in targets {

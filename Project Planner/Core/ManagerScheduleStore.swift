@@ -451,7 +451,7 @@ class ManagerScheduleStore: ObservableObject {
         // RULEBOOK §1 partial writes: an edit writes only what changed against this device's copy;
         // a new booking writes every field.
         let previous = managerSiteBookings.first(where: { $0.id == normalizedBooking.id })
-        // RULEBOOK 1.138.0 §1: who made it, set when it is created and kept by an edit.
+        // RULEBOOK 1.138.1 §1: who made it, set when it is created and kept by an edit.
         normalizedBooking.bookedByUserId = previous == nil ? fb.currentUser?.uid : previous?.bookedByUserId
         let changedFields: Set<String>? = previous.map { BookingWritePatch.changedManagerFields(from: $0, to: normalizedBooking) }
         if let changedFields, changedFields.isEmpty { return .saved }
@@ -601,7 +601,7 @@ class ManagerScheduleStore: ObservableObject {
             }
             // RULEBOOK 1.33.0 §25 reopen (best effort, after the delete).
             OvertimeReopenNotice.managerSite(before: booking, after: nil, organizationId: orgId)
-            // RULEBOOK 1.138.0 §13: the booker and the job's managers, only when this call deleted it.
+            // RULEBOOK 1.138.1 §13: the booker and the job's managers, only when this call deleted it.
             if applied.value { BookingCancelledNotice.managerSite(booking, organizationId: orgId) }
             loadData(force: true)
         } catch {

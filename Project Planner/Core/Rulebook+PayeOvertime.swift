@@ -149,7 +149,7 @@ nonisolated struct OvertimeBookingInput: Hashable, Sendable, Identifiable {
     var jobId: String?
     var jobNumber: String = ""
     var jobName: String = ""
-    /// RULEBOOK 1.138.0: read only by the "Booking cancelled" notice (`CancelledBookingInput`); never sent to a rule here.
+    /// RULEBOOK 1.138.1: read only by the "Booking cancelled" notice (`CancelledBookingInput`); never sent to a rule here.
     var bookedBy: String? = nil
     var bookedByUserId: String? = nil
     var locationType: String? = nil

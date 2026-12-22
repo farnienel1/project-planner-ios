@@ -34,7 +34,7 @@ nonisolated struct OvertimeReturnResult: Sendable {
     var message: String
     var requesterUserId: String
     var rangeStart: String
-    /// RULEBOOK 1.138.0 §13: each deleted booking as the transaction read it, for "Booking cancelled".
+    /// RULEBOOK 1.138.1 §13: each deleted booking as the transaction read it, for "Booking cancelled".
     var deletedBookings: [OvertimeBookingInput] = []
 }
 

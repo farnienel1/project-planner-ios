@@ -44365,6 +44365,235 @@
       ]
     },
     {
+      "function": "bookingCancelledNotices",
+      "name": "a leftover document on the booker's email: the stored account wins",
+      "input": {
+        "booking": {
+          "id": "b-1",
+          "collection": "bookings",
+          "personId": "OP-SAM",
+          "dayKey": "2026-12-22",
+          "status": "Confirmed",
+          "bookedBy": "Ada Boss",
+          "bookedByUserId": "UID-ADA"
+        },
+        "job": {
+          "id": "job-1",
+          "jobNumber": "C123",
+          "siteName": "Station Rd",
+          "collection": "projects",
+          "managerIds": [
+            "UID-MO"
+          ]
+        },
+        "actor": {
+          "id": "UID-PAT",
+          "email": "pat@site.test",
+          "firstName": "Pat",
+          "surname": "Lee"
+        },
+        "roster": [
+          {
+            "id": "UID-ADA-OLD",
+            "email": "ada@site.test",
+            "firstName": "Ada",
+            "surname": "Boss",
+            "isActive": true,
+            "passwordSet": true,
+            "role": {
+              "isAdmin": true,
+              "isSuperAdmin": false,
+              "isManager": false,
+              "isOperativeMode": false
+            }
+          },
+          {
+            "id": "UID-PAT",
+            "email": "pat@site.test",
+            "firstName": "Pat",
+            "surname": "Lee",
+            "isActive": true,
+            "passwordSet": true,
+            "role": {
+              "isAdmin": true,
+              "isSuperAdmin": false,
+              "isManager": false,
+              "isOperativeMode": false
+            }
+          },
+          {
+            "id": "UID-MO",
+            "email": "mo@site.test",
+            "firstName": "Mo",
+            "surname": "Khan",
+            "isActive": true,
+            "passwordSet": true,
+            "role": {
+              "isAdmin": false,
+              "isSuperAdmin": false,
+              "isManager": true,
+              "isOperativeMode": false
+            }
+          },
+          {
+            "id": "UID-ADA",
+            "email": "ada@site.test",
+            "firstName": "Ada",
+            "surname": "Boss",
+            "isActive": true,
+            "passwordSet": true,
+            "role": {
+              "isAdmin": true,
+              "isSuperAdmin": false,
+              "isManager": false,
+              "isOperativeMode": false
+            }
+          }
+        ],
+        "operatives": [
+          {
+            "id": "OP-SAM",
+            "email": "",
+            "firstName": "Sam",
+            "lastName": "Smith"
+          }
+        ],
+        "managers": [],
+        "todayDayKey": "2026-12-21"
+      },
+      "expected": [
+        {
+          "recipientUserId": "UID-ADA",
+          "id": "481AB3D1-40A1-4E7F-A42E-4297E64E37CE",
+          "type": "booking_cancelled",
+          "title": "Booking cancelled",
+          "message": "Pat Lee has cancelled Sam Smith's booking for C123 Station Rd on 22 Dec 2026.",
+          "dayKey": "2026-12-22",
+          "relatedId": "job-1",
+          "catalogue": "projects"
+        },
+        {
+          "recipientUserId": "UID-MO",
+          "id": "08D64DDA-7E23-4588-9A7D-D5434D28DE1D",
+          "type": "booking_cancelled",
+          "title": "Booking cancelled",
+          "message": "Pat Lee has cancelled Sam Smith's booking for C123 Station Rd on 22 Dec 2026.",
+          "dayKey": "2026-12-22",
+          "relatedId": "job-1",
+          "catalogue": "projects"
+        }
+      ]
+    },
+    {
+      "function": "bookingCancelledNotices",
+      "name": "an inactive person with the booker's name: only the job manager",
+      "input": {
+        "booking": {
+          "id": "b-1",
+          "collection": "bookings",
+          "personId": "OP-SAM",
+          "dayKey": "2026-12-22",
+          "status": "Confirmed",
+          "bookedBy": "Ada Boss"
+        },
+        "job": {
+          "id": "job-1",
+          "jobNumber": "C123",
+          "siteName": "Station Rd",
+          "collection": "projects",
+          "managerIds": [
+            "UID-MO"
+          ]
+        },
+        "actor": {
+          "id": "UID-PAT",
+          "email": "pat@site.test",
+          "firstName": "Pat",
+          "surname": "Lee"
+        },
+        "roster": [
+          {
+            "id": "UID-PAT",
+            "email": "pat@site.test",
+            "firstName": "Pat",
+            "surname": "Lee",
+            "isActive": true,
+            "passwordSet": true,
+            "role": {
+              "isAdmin": true,
+              "isSuperAdmin": false,
+              "isManager": false,
+              "isOperativeMode": false
+            }
+          },
+          {
+            "id": "UID-MO",
+            "email": "mo@site.test",
+            "firstName": "Mo",
+            "surname": "Khan",
+            "isActive": true,
+            "passwordSet": true,
+            "role": {
+              "isAdmin": false,
+              "isSuperAdmin": false,
+              "isManager": true,
+              "isOperativeMode": false
+            }
+          },
+          {
+            "id": "UID-ADA",
+            "email": "ada@site.test",
+            "firstName": "Ada",
+            "surname": "Boss",
+            "isActive": true,
+            "passwordSet": true,
+            "role": {
+              "isAdmin": true,
+              "isSuperAdmin": false,
+              "isManager": false,
+              "isOperativeMode": false
+            }
+          },
+          {
+            "id": "UID-ADA-2",
+            "email": "ada2@site.test",
+            "firstName": "Ada",
+            "surname": "Boss",
+            "isActive": false,
+            "passwordSet": true,
+            "role": {
+              "isAdmin": true,
+              "isSuperAdmin": false,
+              "isManager": false,
+              "isOperativeMode": false
+            }
+          }
+        ],
+        "operatives": [
+          {
+            "id": "OP-SAM",
+            "email": "",
+            "firstName": "Sam",
+            "lastName": "Smith"
+          }
+        ],
+        "managers": [],
+        "todayDayKey": "2026-12-21"
+      },
+      "expected": [
+        {
+          "recipientUserId": "UID-MO",
+          "id": "08D64DDA-7E23-4588-9A7D-D5434D28DE1D",
+          "type": "booking_cancelled",
+          "title": "Booking cancelled",
+          "message": "Pat Lee has cancelled Sam Smith's booking for C123 Station Rd on 22 Dec 2026.",
+          "dayKey": "2026-12-22",
+          "relatedId": "job-1",
+          "catalogue": "projects"
+        }
+      ]
+    },
+    {
       "function": "managerSiteBookingCreateDocument",
       "name": "1.138.0: who booked it",
       "input": {

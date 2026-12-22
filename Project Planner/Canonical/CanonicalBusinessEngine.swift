@@ -1324,7 +1324,7 @@ nonisolated enum CanonicalBusinessEngine {
         var updatedAtMs: Double?
         /// RULEBOOK 1.98.0 `restoredFrom` (only on a booking a reviewer's Cancel changes re-created).
         var restoredFrom: String? = nil
-        /// RULEBOOK 1.138.0 `bookedByUserId`: the account that made the booking.
+        /// RULEBOOK 1.138.1 `bookedByUserId`: the account that made the booking.
         var bookedByUserId: String? = nil
     }
 
@@ -1345,7 +1345,7 @@ nonisolated enum CanonicalBusinessEngine {
         var updatedAtMs: Double?
         /// RULEBOOK 1.98.0 `restoredFrom` (only on a booking a reviewer's Cancel changes re-created).
         var restoredFrom: String? = nil
-        /// RULEBOOK 1.138.0 `bookedByUserId`: the account that made the booking.
+        /// RULEBOOK 1.138.1 `bookedByUserId`: the account that made the booking.
         var bookedByUserId: String? = nil
     }
 

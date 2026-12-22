@@ -8924,7 +8924,7 @@ class FirebaseBackend: ObservableObject {
         }
     }
     
-    /// True when this call deleted it; false when it was already gone (RULEBOOK 1.138.0: only a real delete is told).
+    /// True when this call deleted it; false when it was already gone (RULEBOOK 1.138.1: only a real delete is told).
     @discardableResult
     func deleteBooking(_ booking: Booking, organizationId: String) async throws -> Bool {
         let orgId = try await resolveWritableOrganizationId(preferred: organizationId)

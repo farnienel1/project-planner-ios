@@ -2,11 +2,11 @@ import XCTest
 import FirebaseFirestore
 @testable import Project_Planner
 
-/// RULEBOOK 1.138.0 §13 `booking_cancelled` on iOS: `bookingCancelledNotices` through `CanonicalBusinessEngine`, the type,
+/// RULEBOOK 1.138.1 §13 `booking_cancelled` on iOS: `bookingCancelledNotices` through `CanonicalBusinessEngine`, the type,
 /// the "Booking cancelled" switch, `bookedByUserId` on creates only, and which deletes are told. Expected values were
-/// checked in node against the packed `canonical-business.js` 1.138.0.
+/// checked in node against the packed `canonical-business.js` 1.138.1.
 @MainActor
-final class Rulebook1380Tests: XCTestCase {
+final class Rulebook1381Tests: XCTestCase {
     override func setUp() async throws {
         OfflineOutboxStore.shared.clearAll()
     }
@@ -58,6 +58,25 @@ final class Rulebook1380Tests: XCTestCase {
     func testAPastDayAndSomeoneAlreadyToldGetNothing() throws {
         XCTAssertEqual(try XCTUnwrap(notices(today: "2026-12-23")), [])
         XCTAssertEqual(try XCTUnwrap(notices(alreadyNotified: ["m1"])).map(\.recipientUserId), ["m2"])
+    }
+
+    /// 1.138.1: every users document is passed, so the account that booked is told, not a leftover on the same email.
+    func testTheAccountThatBookedWinsOverALeftoverOnTheSameEmail() throws {
+        let rows = try XCTUnwrap(CanonicalBusinessEngine.bookingCancelledNotices(
+            booking: cancelled,
+            job: ["id": "J1", "jobNumber": "C1", "siteName": "Site", "collection": "projects", "managerIds": ["old-m2"]],
+            actor: ["id": "a", "email": "a@x"],
+            roster: [
+                ["id": "a", "email": "a@x", "isActive": true, "role": "admin"],
+                ["id": "old-m2", "email": "m2@x", "isActive": true, "role": "admin"],
+                ["id": "m2", "email": "m2@x", "isActive": true, "role": "manager"],
+            ],
+            operatives: [],
+            managers: [],
+            todayDayKey: "2026-12-22",
+            alreadyNotifiedUserIds: []
+        ))
+        XCTAssertEqual(rows.map(\.recipientUserId), ["m2"])
     }
 
     // MARK: The booking handed to the rule

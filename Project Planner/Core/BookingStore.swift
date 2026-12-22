@@ -595,7 +595,7 @@ class BookingStore: ObservableObject {
         // RULEBOOK §1: organisation-zone midnight of each booking's day (`BookingDay`).
         // RULEBOOK 1.101.0 §11: each filed under the person's login account (`bookingPersonIdForWrite`), once, here.
         let filingContext = personFilingContext(capturedOrganizationId)
-        // RULEBOOK 1.138.0 §1: who made them (`bookedByUserId`), stored on a create only.
+        // RULEBOOK 1.138.1 §1: who made them (`bookedByUserId`), stored on a create only.
         let bookerUid = firebaseBackend?.currentUser?.uid
         let newBookings = newBookings.map { booking -> Booking in
             var booking = booking
@@ -636,7 +636,7 @@ class BookingStore: ObservableObject {
         var booking = booking
         booking.date = BookingDay.organizationMidnight(for: booking.date)
         if let index = bookings.firstIndex(where: { $0.id == booking.id }) {
-            // RULEBOOK 1.138.0 §1: an edit keeps the stored booker (a queued create edited offline still carries it).
+            // RULEBOOK 1.138.1 §1: an edit keeps the stored booker (a queued create edited offline still carries it).
             booking.bookedByUserId = bookings[index].bookedByUserId
             // RULEBOOK 1.101.0 §11 `bookingPersonIdForEdit`: an edit that carries a person keeps the stored id unless
             // the person changed — an existing booking's person id is never rewritten to the same person's other id.
@@ -925,7 +925,7 @@ class BookingStore: ObservableObject {
             }
             // RULEBOOK 1.33.0 §25 reopen: the PAYE overtime line this booking carried (best effort, after the delete).
             OvertimeReopenNotice.labour(before: booking, after: nil, organizationId: orgId)
-            // RULEBOOK 1.138.0 §13: the booker and the job's managers, only when this call deleted it.
+            // RULEBOOK 1.138.1 §13: the booker and the job's managers, only when this call deleted it.
             if applied.value { BookingCancelledNotice.labour(booking, organizationId: orgId) }
         } catch {
             if OfflineWriteSupport.shouldQueue(error: error, isOnline: smartCache?.isOnline ?? true),

@@ -39,7 +39,7 @@ struct OfflineDeleteBookingPayload: Codable {
     /// The booking as it was, put back on Undo or when the replay is refused.
     var labourBooking: Booking? = nil
     var managerBooking: ManagerSiteBooking? = nil
-    /// RULEBOOK 1.138.0 §13: false when this delete is not a cancellation (`BookingCancelledNotice.silence`). Nil (every
+    /// RULEBOOK 1.138.1 §13: false when this delete is not a cancellation (`BookingCancelledNotice.silence`). Nil (every
     /// other item, older ones included): "Booking cancelled" is sent once the replay deletes it.
     var sendsCancelledNotice: Bool? = nil
 }

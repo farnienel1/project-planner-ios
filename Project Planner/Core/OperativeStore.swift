@@ -841,7 +841,7 @@ class OperativeStore: ObservableObject {
             print("🔥🔥🔥 DEBUG: Deleting \(bookingsToDelete.count) bookings for operative \(operativeName)")
             
             for booking in bookingsToDelete {
-                // RULEBOOK 1.138.0 §13: a person delete tells nobody "Booking cancelled".
+                // RULEBOOK 1.138.1 §13: a person delete tells nobody "Booking cancelled".
                 BookingCancelledNotice.silence(collection: "bookings", documentId: booking.documentKey)
                 await bookingStore.deleteBooking(booking)
                 BookingCancelledNotice.endSilence(
