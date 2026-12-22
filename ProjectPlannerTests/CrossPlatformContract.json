@@ -43893,6 +43893,555 @@
       "name": "removing someone else's leave is online only",
       "input": "annual_leave.remove_for_other",
       "expected": "onlineOnly"
+    },
+    {
+      "function": "bookingCancelledNotices",
+      "name": "booker by name and the job manager",
+      "input": {
+        "booking": {
+          "id": "b-1",
+          "collection": "bookings",
+          "personId": "OP-SAM",
+          "dayKey": "2026-12-22",
+          "status": "Confirmed",
+          "bookedBy": "Ada Boss"
+        },
+        "job": {
+          "id": "job-1",
+          "jobNumber": "C123",
+          "siteName": "Station Rd",
+          "collection": "projects",
+          "managerIds": [
+            "UID-MO"
+          ]
+        },
+        "actor": {
+          "id": "UID-PAT",
+          "email": "pat@site.test",
+          "firstName": "Pat",
+          "surname": "Lee"
+        },
+        "roster": [
+          {
+            "id": "UID-PAT",
+            "email": "pat@site.test",
+            "firstName": "Pat",
+            "surname": "Lee",
+            "isActive": true,
+            "passwordSet": true,
+            "role": {
+              "isAdmin": true,
+              "isSuperAdmin": false,
+              "isManager": false,
+              "isOperativeMode": false
+            }
+          },
+          {
+            "id": "UID-MO",
+            "email": "mo@site.test",
+            "firstName": "Mo",
+            "surname": "Khan",
+            "isActive": true,
+            "passwordSet": true,
+            "role": {
+              "isAdmin": false,
+              "isSuperAdmin": false,
+              "isManager": true,
+              "isOperativeMode": false
+            }
+          },
+          {
+            "id": "UID-ADA",
+            "email": "ada@site.test",
+            "firstName": "Ada",
+            "surname": "Boss",
+            "isActive": true,
+            "passwordSet": true,
+            "role": {
+              "isAdmin": true,
+              "isSuperAdmin": false,
+              "isManager": false,
+              "isOperativeMode": false
+            }
+          }
+        ],
+        "operatives": [
+          {
+            "id": "OP-SAM",
+            "email": "",
+            "firstName": "Sam",
+            "lastName": "Smith"
+          }
+        ],
+        "managers": [],
+        "todayDayKey": "2026-12-21"
+      },
+      "expected": [
+        {
+          "recipientUserId": "UID-ADA",
+          "id": "481AB3D1-40A1-4E7F-A42E-4297E64E37CE",
+          "type": "booking_cancelled",
+          "title": "Booking cancelled",
+          "message": "Pat Lee has cancelled Sam Smith's booking for C123 Station Rd on 22 Dec 2026.",
+          "dayKey": "2026-12-22",
+          "relatedId": "job-1",
+          "catalogue": "projects"
+        },
+        {
+          "recipientUserId": "UID-MO",
+          "id": "08D64DDA-7E23-4588-9A7D-D5434D28DE1D",
+          "type": "booking_cancelled",
+          "title": "Booking cancelled",
+          "message": "Pat Lee has cancelled Sam Smith's booking for C123 Station Rd on 22 Dec 2026.",
+          "dayKey": "2026-12-22",
+          "relatedId": "job-1",
+          "catalogue": "projects"
+        }
+      ]
+    },
+    {
+      "function": "bookingCancelledNotices",
+      "name": "own booking; the booker also manages the job: one row",
+      "input": {
+        "booking": {
+          "id": "b-1",
+          "collection": "bookings",
+          "personId": "uid-pat",
+          "dayKey": "2026-12-22",
+          "status": "Confirmed",
+          "bookedBy": "Ada Boss",
+          "bookedByUserId": "UID-MO"
+        },
+        "job": {
+          "id": "job-1",
+          "jobNumber": "C123",
+          "siteName": "Station Rd",
+          "collection": "projects",
+          "managerIds": [
+            "UID-MO"
+          ]
+        },
+        "actor": {
+          "id": "UID-PAT",
+          "email": "pat@site.test",
+          "firstName": "Pat",
+          "surname": "Lee"
+        },
+        "roster": [
+          {
+            "id": "UID-PAT",
+            "email": "pat@site.test",
+            "firstName": "Pat",
+            "surname": "Lee",
+            "isActive": true,
+            "passwordSet": true,
+            "role": {
+              "isAdmin": true,
+              "isSuperAdmin": false,
+              "isManager": false,
+              "isOperativeMode": false
+            }
+          },
+          {
+            "id": "UID-MO",
+            "email": "mo@site.test",
+            "firstName": "Mo",
+            "surname": "Khan",
+            "isActive": true,
+            "passwordSet": true,
+            "role": {
+              "isAdmin": false,
+              "isSuperAdmin": false,
+              "isManager": true,
+              "isOperativeMode": false
+            }
+          },
+          {
+            "id": "UID-ADA",
+            "email": "ada@site.test",
+            "firstName": "Ada",
+            "surname": "Boss",
+            "isActive": true,
+            "passwordSet": true,
+            "role": {
+              "isAdmin": true,
+              "isSuperAdmin": false,
+              "isManager": false,
+              "isOperativeMode": false
+            }
+          }
+        ],
+        "operatives": [
+          {
+            "id": "OP-SAM",
+            "email": "",
+            "firstName": "Sam",
+            "lastName": "Smith"
+          }
+        ],
+        "managers": [],
+        "todayDayKey": "2026-12-21"
+      },
+      "expected": [
+        {
+          "recipientUserId": "UID-MO",
+          "id": "08D64DDA-7E23-4588-9A7D-D5434D28DE1D",
+          "type": "booking_cancelled",
+          "title": "Booking cancelled",
+          "message": "Pat Lee has cancelled their booking for C123 Station Rd on 22 Dec 2026.",
+          "dayKey": "2026-12-22",
+          "relatedId": "job-1",
+          "catalogue": "projects"
+        }
+      ]
+    },
+    {
+      "function": "bookingCancelledNotices",
+      "name": "working from home: the booker only",
+      "input": {
+        "booking": {
+          "id": "M-1",
+          "collection": "managerSiteBookings",
+          "personId": "UID-MO",
+          "dayKey": "2026-12-22",
+          "locationType": "working_from_home",
+          "bookedByUserId": "UID-ADA"
+        },
+        "job": null,
+        "actor": {
+          "id": "UID-PAT",
+          "email": "pat@site.test",
+          "firstName": "Pat",
+          "surname": "Lee"
+        },
+        "roster": [
+          {
+            "id": "UID-PAT",
+            "email": "pat@site.test",
+            "firstName": "Pat",
+            "surname": "Lee",
+            "isActive": true,
+            "passwordSet": true,
+            "role": {
+              "isAdmin": true,
+              "isSuperAdmin": false,
+              "isManager": false,
+              "isOperativeMode": false
+            }
+          },
+          {
+            "id": "UID-MO",
+            "email": "mo@site.test",
+            "firstName": "Mo",
+            "surname": "Khan",
+            "isActive": true,
+            "passwordSet": true,
+            "role": {
+              "isAdmin": false,
+              "isSuperAdmin": false,
+              "isManager": true,
+              "isOperativeMode": false
+            }
+          },
+          {
+            "id": "UID-ADA",
+            "email": "ada@site.test",
+            "firstName": "Ada",
+            "surname": "Boss",
+            "isActive": true,
+            "passwordSet": true,
+            "role": {
+              "isAdmin": true,
+              "isSuperAdmin": false,
+              "isManager": false,
+              "isOperativeMode": false
+            }
+          }
+        ],
+        "operatives": [
+          {
+            "id": "OP-SAM",
+            "email": "",
+            "firstName": "Sam",
+            "lastName": "Smith"
+          }
+        ],
+        "managers": [],
+        "todayDayKey": "2026-12-21"
+      },
+      "expected": [
+        {
+          "recipientUserId": "UID-ADA",
+          "id": "D4F39CF0-BD0F-45F8-9BE6-B579D1CD6E96",
+          "type": "booking_cancelled",
+          "title": "Booking cancelled",
+          "message": "Pat Lee has cancelled Mo Khan's booking for Working from home on 22 Dec 2026.",
+          "dayKey": "2026-12-22",
+          "relatedId": null,
+          "catalogue": null
+        }
+      ]
+    },
+    {
+      "function": "bookingCancelledNotices",
+      "name": "a past day: nobody",
+      "input": {
+        "booking": {
+          "id": "b-1",
+          "collection": "bookings",
+          "personId": "OP-SAM",
+          "dayKey": "2026-12-22",
+          "status": "Confirmed",
+          "bookedBy": "Ada Boss"
+        },
+        "job": {
+          "id": "job-1",
+          "jobNumber": "C123",
+          "siteName": "Station Rd",
+          "collection": "projects",
+          "managerIds": [
+            "UID-MO"
+          ]
+        },
+        "actor": {
+          "id": "UID-PAT",
+          "email": "pat@site.test",
+          "firstName": "Pat",
+          "surname": "Lee"
+        },
+        "roster": [
+          {
+            "id": "UID-PAT",
+            "email": "pat@site.test",
+            "firstName": "Pat",
+            "surname": "Lee",
+            "isActive": true,
+            "passwordSet": true,
+            "role": {
+              "isAdmin": true,
+              "isSuperAdmin": false,
+              "isManager": false,
+              "isOperativeMode": false
+            }
+          },
+          {
+            "id": "UID-MO",
+            "email": "mo@site.test",
+            "firstName": "Mo",
+            "surname": "Khan",
+            "isActive": true,
+            "passwordSet": true,
+            "role": {
+              "isAdmin": false,
+              "isSuperAdmin": false,
+              "isManager": true,
+              "isOperativeMode": false
+            }
+          },
+          {
+            "id": "UID-ADA",
+            "email": "ada@site.test",
+            "firstName": "Ada",
+            "surname": "Boss",
+            "isActive": true,
+            "passwordSet": true,
+            "role": {
+              "isAdmin": true,
+              "isSuperAdmin": false,
+              "isManager": false,
+              "isOperativeMode": false
+            }
+          }
+        ],
+        "operatives": [
+          {
+            "id": "OP-SAM",
+            "email": "",
+            "firstName": "Sam",
+            "lastName": "Smith"
+          }
+        ],
+        "managers": [],
+        "todayDayKey": "2026-12-23"
+      },
+      "expected": []
+    },
+    {
+      "function": "bookingCancelledNotices",
+      "name": "an overtime Return already told the booker",
+      "input": {
+        "booking": {
+          "id": "b-1",
+          "collection": "bookings",
+          "personId": "OP-SAM",
+          "dayKey": "2026-12-22",
+          "status": "Confirmed",
+          "bookedBy": "Ada Boss"
+        },
+        "job": {
+          "id": "job-1",
+          "jobNumber": "C123",
+          "siteName": "Station Rd",
+          "collection": "projects",
+          "managerIds": [
+            "UID-MO"
+          ]
+        },
+        "actor": {
+          "id": "UID-PAT",
+          "email": "pat@site.test",
+          "firstName": "Pat",
+          "surname": "Lee"
+        },
+        "roster": [
+          {
+            "id": "UID-PAT",
+            "email": "pat@site.test",
+            "firstName": "Pat",
+            "surname": "Lee",
+            "isActive": true,
+            "passwordSet": true,
+            "role": {
+              "isAdmin": true,
+              "isSuperAdmin": false,
+              "isManager": false,
+              "isOperativeMode": false
+            }
+          },
+          {
+            "id": "UID-MO",
+            "email": "mo@site.test",
+            "firstName": "Mo",
+            "surname": "Khan",
+            "isActive": true,
+            "passwordSet": true,
+            "role": {
+              "isAdmin": false,
+              "isSuperAdmin": false,
+              "isManager": true,
+              "isOperativeMode": false
+            }
+          },
+          {
+            "id": "UID-ADA",
+            "email": "ada@site.test",
+            "firstName": "Ada",
+            "surname": "Boss",
+            "isActive": true,
+            "passwordSet": true,
+            "role": {
+              "isAdmin": true,
+              "isSuperAdmin": false,
+              "isManager": false,
+              "isOperativeMode": false
+            }
+          }
+        ],
+        "operatives": [
+          {
+            "id": "OP-SAM",
+            "email": "",
+            "firstName": "Sam",
+            "lastName": "Smith"
+          }
+        ],
+        "managers": [],
+        "todayDayKey": "2026-12-21",
+        "alreadyNotifiedUserIds": [
+          "UID-ADA"
+        ]
+      },
+      "expected": [
+        {
+          "recipientUserId": "UID-MO",
+          "id": "08D64DDA-7E23-4588-9A7D-D5434D28DE1D",
+          "type": "booking_cancelled",
+          "title": "Booking cancelled",
+          "message": "Pat Lee has cancelled Sam Smith's booking for C123 Station Rd on 22 Dec 2026.",
+          "dayKey": "2026-12-22",
+          "relatedId": "job-1",
+          "catalogue": "projects"
+        }
+      ]
+    },
+    {
+      "function": "managerSiteBookingCreateDocument",
+      "name": "1.138.0: who booked it",
+      "input": {
+        "id": "M-2",
+        "organizationId": "ORG",
+        "userId": "U-1",
+        "dateMs": 1766361600000,
+        "createdAtMs": 1766300000000,
+        "timeSlot": "AM",
+        "locationType": "office",
+        "bookedByUserId": "UID-PAT"
+      },
+      "expected": {
+        "ok": true,
+        "documentId": "M-2",
+        "set": {
+          "id": "M-2",
+          "organizationId": "ORG",
+          "userId": "U-1",
+          "date": 1766361600000,
+          "createdAt": 1766300000000,
+          "timeSlot": "AM",
+          "locationType": "office",
+          "isBreakRemoved": false,
+          "bookedByUserId": "UID-PAT"
+        },
+        "timestampFields": [
+          "date",
+          "createdAt"
+        ],
+        "serverTimeFields": [
+          "updatedAt"
+        ],
+        "withWriteMetadata": true
+      }
+    },
+    {
+      "function": "bookingCreateDocument",
+      "name": "1.138.0: who booked it",
+      "input": {
+        "id": "B-2",
+        "operativeId": "U-1",
+        "projectId": "job-1",
+        "dateMs": 1766361600000,
+        "timeSlot": "AM",
+        "status": "Confirmed",
+        "bookedBy": "Pat Lee",
+        "bookedByUserId": "UID-PAT",
+        "jobCollection": "projects",
+        "createdAtMs": 1766300000000
+      },
+      "expected": {
+        "ok": true,
+        "documentId": "B-2",
+        "set": {
+          "id": "B-2",
+          "operativeId": "U-1",
+          "projectId": "job-1",
+          "date": 1766361600000,
+          "timeSlot": "AM",
+          "bookedBy": "Pat Lee",
+          "notes": "",
+          "status": "Confirmed",
+          "isBreakRemoved": false,
+          "createdAt": 1766300000000,
+          "bookedByUserId": "UID-PAT",
+          "jobCollection": "projects"
+        },
+        "timestampFields": [
+          "date",
+          "createdAt"
+        ],
+        "serverTimeFields": [
+          "updatedAt"
+        ],
+        "withWriteMetadata": true
+      }
     }
   ],
   "worksCards": [
