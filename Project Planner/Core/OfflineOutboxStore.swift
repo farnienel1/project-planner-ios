@@ -39,6 +39,9 @@ struct OfflineDeleteBookingPayload: Codable {
     /// The booking as it was, put back on Undo or when the replay is refused.
     var labourBooking: Booking? = nil
     var managerBooking: ManagerSiteBooking? = nil
+    /// RULEBOOK 1.138.0 §13: false when this delete is not a cancellation (`BookingCancelledNotice.silence`). Nil (every
+    /// other item, older ones included): "Booking cancelled" is sent once the replay deletes it.
+    var sendsCancelledNotice: Bool? = nil
 }
 
 /// RULEBOOK 1.86.0 §2 / §5: one booking a queued offline Replace removes.
@@ -759,7 +762,8 @@ final class OfflineOutboxStore: ObservableObject {
             documentId: booking.documentKey,
             collection: "bookings",
             fingerprint: baseline,
-            labourBooking: booking
+            labourBooking: booking,
+            sendsCancelledNotice: BookingCancelledNotice.isSilenced(collection: "bookings", documentId: booking.documentKey) ? false : nil
         )
         guard let payload = try? encoder.encode(model) else { return .queued }
         removePending(forEntityId: entityId)
@@ -792,7 +796,10 @@ final class OfflineOutboxStore: ObservableObject {
             documentId: booking.documentKey,
             collection: "managerSiteBookings",
             fingerprint: baseline,
-            managerBooking: booking
+            managerBooking: booking,
+            sendsCancelledNotice: BookingCancelledNotice.isSilenced(
+                collection: "managerSiteBookings", documentId: booking.documentKey
+            ) ? false : nil
         )
         guard let payload = try? encoder.encode(model) else { return .queued }
         removePending(forEntityId: entityId)

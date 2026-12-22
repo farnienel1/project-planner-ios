@@ -569,6 +569,7 @@ class ManagerScheduleStore: ObservableObject {
             break
         }
 
+        let applied = FirebaseBackend.BookingDeleteApplied()
         do {
             // Deletes and writes the `deletedBookings` tombstone in one batch (RULEBOOK §2).
             if pendingInFirestore {
@@ -584,10 +585,11 @@ class ManagerScheduleStore: ObservableObject {
                             } else {
                                 // #209 review item 2: a delete Firestore held is announced only once the server has it.
                                 OvertimeReopenNotice.managerSite(before: booking, after: nil, organizationId: orgId)
+                                if applied.value { BookingCancelledNotice.managerSite(booking, organizationId: orgId) }
                             }
                         }
                     ) {
-                        try await fb.deleteManagerSiteBooking(booking, organizationId: orgId)
+                        applied.value = try await fb.deleteManagerSiteBooking(booking, organizationId: orgId)
                     }
                 } catch is FirestoreWriteAck.TimedOut {
                     print("🔥🔥🔥 DEBUG: Manager schedule delete of \(booking.documentKey) is with Firestore, pending sync")
@@ -595,10 +597,12 @@ class ManagerScheduleStore: ObservableObject {
                     return
                 }
             } else {
-                try await fb.deleteManagerSiteBooking(booking, organizationId: orgId)
+                applied.value = try await fb.deleteManagerSiteBooking(booking, organizationId: orgId)
             }
             // RULEBOOK 1.33.0 §25 reopen (best effort, after the delete).
             OvertimeReopenNotice.managerSite(before: booking, after: nil, organizationId: orgId)
+            // RULEBOOK 1.138.0 §13: the booker and the job's managers, only when this call deleted it.
+            if applied.value { BookingCancelledNotice.managerSite(booking, organizationId: orgId) }
             loadData(force: true)
         } catch {
             if OfflineWriteSupport.shouldQueue(error: error, isOnline: smartCache?.isOnline ?? true),

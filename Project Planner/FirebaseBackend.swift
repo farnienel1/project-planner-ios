@@ -8924,10 +8924,12 @@ class FirebaseBackend: ObservableObject {
         }
     }
     
-    func deleteBooking(_ booking: Booking, organizationId: String) async throws {
+    /// True when this call deleted it; false when it was already gone (RULEBOOK 1.138.0: only a real delete is told).
+    @discardableResult
+    func deleteBooking(_ booking: Booking, organizationId: String) async throws -> Bool {
         let orgId = try await resolveWritableOrganizationId(preferred: organizationId)
         do {
-            try await deleteBookingWithTombstone(
+            return try await deleteBookingWithTombstone(
                 collection: "bookings",
                 bookingId: booking.documentKey,
                 organizationId: orgId
@@ -8952,7 +8954,9 @@ class FirebaseBackend: ObservableObject {
     /// RULEBOOK §2 / §16: deletes `organizations/{orgId}/{collection}/{bookingId}` and writes the tombstone
     /// `bookingTombstonePath` with `bookingTombstoneWriteFields` plus the server `deletedAt`, in ONE batch.
     /// The tombstone carries only its own fields (the rule allows nothing else; no write metadata).
-    private func deleteBookingWithTombstone(collection: String, bookingId: String, organizationId orgId: String) async throws {
+    /// True when this call deleted it, false when it was already deleted (its tombstone is there).
+    @discardableResult
+    private func deleteBookingWithTombstone(collection: String, bookingId: String, organizationId orgId: String) async throws -> Bool {
         guard let uid = currentUser?.uid,
               let path = CanonicalBusinessEngine.bookingTombstonePath(organizationId: orgId, bookingId: bookingId),
               var tombstone = CanonicalBusinessEngine.bookingTombstoneWriteFields(
@@ -8980,10 +8984,16 @@ class FirebaseBackend: ObservableObject {
             if nsError.domain == "FIRFirestoreErrorDomain" && nsError.code == 7,
                let existing = try? await db.document(path).getDocument(source: .server),
                existing.exists {
-                return
+                return false
             }
             throw error
         }
+        return true
+    }
+
+    /// Whether a delete run inside `FirestoreWriteAck` really deleted the booking (read after it settles).
+    final class BookingDeleteApplied {
+        var value = false
     }
 
     // MARK: - Manager / Admin site bookings (where I'm working – AM, PM, Full Day, Office)
@@ -9164,9 +9174,10 @@ class FirebaseBackend: ObservableObject {
         }
     }
 
-    func deleteManagerSiteBooking(_ booking: ManagerSiteBooking, organizationId: String) async throws {
+    @discardableResult
+    func deleteManagerSiteBooking(_ booking: ManagerSiteBooking, organizationId: String) async throws -> Bool {
         // Delete + `deletedBookings` tombstone in one batch (any member may write a managerSiteBookings tombstone).
-        try await deleteBookingWithTombstone(
+        return try await deleteBookingWithTombstone(
             collection: "managerSiteBookings",
             bookingId: booking.documentKey,
             organizationId: organizationId

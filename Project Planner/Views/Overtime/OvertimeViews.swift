@@ -1237,6 +1237,7 @@ struct OvertimeLinesView: View {
     /// A direct change (`overtimeDirectWrites`); `booking_hours_changed_by_owner` when the booking changed or was deleted.
     private func direct(_ booking: OvertimeBookingInput, action: OvertimeAction, organization: [String: Any]) async {
         guard let subject else { return }
+        let writtenOrganizationId = firebaseBackend.currentOrganization?.firestoreDocumentId
         let ran = await run {
             guard let plan = try await firebaseBackend.applyDirectOvertime(
                 booking: booking,
@@ -1247,14 +1248,19 @@ struct OvertimeLinesView: View {
                 message = "That change is not allowed on this booking."
                 return
             }
+            var told: [String] = []
             if plan.hoursChanged {
                 let job = booking.jobId.flatMap { JobAccessContext.jobFieldsById[$0.lowercased()] }
-                await notificationService.notifyBookingHoursChangedByOwner(
+                told = await notificationService.notifyBookingHoursChangedByOwner(
                     owner: subject,
                     booking: booking,
                     jobManagerIds: CanonicalBusinessEngine.overtimeJobManagerIds(job),
                     removed: plan.bookingDelete != nil
                 )
+            }
+            // RULEBOOK 1.138.0 §13: the booking was deleted; whoever "Hours changed" told is not told twice.
+            if plan.bookingDelete != nil {
+                BookingCancelledNotice.send(CancelledBookingInput(booking), organizationId: writtenOrganizationId, alreadyNotified: told)
             }
         }
         // `run` clears `message`; a refused plan ("not allowed") sets it without throwing.
@@ -1314,6 +1320,7 @@ struct OvertimeLinesView: View {
     ) async {
         guard let viewer = viewerUser else { return }
         Feedback.prepare()
+        let writtenOrganizationId = firebaseBackend.currentOrganization?.firestoreDocumentId
         let returned = await run {
             let result = try await firebaseBackend.returnOvertimeRequest(
                 requestId: request.id,
@@ -1323,8 +1330,15 @@ struct OvertimeLinesView: View {
                 requesterIds: requesterIds
             )
             deciderChoices = [:]
+            let requesterId = result.requesterUserId.isEmpty ? request.userId : result.requesterUserId
+            // RULEBOOK 1.138.0 §13: each booking this Return deleted; the requester hears "… has returned" below.
+            for deleted in result.deletedBookings {
+                BookingCancelledNotice.send(
+                    CancelledBookingInput(deleted), organizationId: writtenOrganizationId, alreadyNotified: [requesterId]
+                )
+            }
             await notificationService.notifyOvertimeReturned(
-                requesterId: result.requesterUserId.isEmpty ? request.userId : result.requesterUserId,
+                requesterId: requesterId,
                 requestId: request.id,
                 rangeStart: result.rangeStart.isEmpty ? request.rangeStart : result.rangeStart
             )
