@@ -116,7 +116,7 @@ final class Rulebook1381Tests: XCTestCase {
     // MARK: Type, switch and destination
 
     func testTheTypeDecodesAndOpensAsBookingCreated() throws {
-        XCTAssertEqual(NotificationType(rawValue: "booking_cancelled"), .bookingCancelled)
+        XCTAssertEqual(AppNotification.NotificationType(rawValue: "booking_cancelled"), .bookingCancelled)
         let opened = ["booking_cancelled", "booking_created"].map { type in
             CanonicalBusinessEngine.notificationDestination(
                 type: type, relatedId: "J1", dayKey: "2026-12-22", catalogue: "projects", role: "manager", deepLinkUserId: nil
