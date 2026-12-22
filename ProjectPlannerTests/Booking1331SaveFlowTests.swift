@@ -324,7 +324,7 @@ final class Booking1331SaveFlowTests: XCTestCase {
         XCTAssertTrue(OfflineOutboxStore.shared.entries.isEmpty, "no queued create for a delete to drop")
 
         let store = try source("Core/BookingStore.swift")
-        let delete = try body(of: "    func deleteBooking(_ booking: Booking) async {", in: store)
+        let delete = try body(of: "    func deleteBooking(_ booking: Booking, cancelledNotice: BookingCancelledNoticeHold? = nil) async {", in: store)
         XCTAssertTrue(delete.contains("Self.deleteRoute("))
         XCTAssertTrue(delete.contains("try await fb.deleteBooking(booking, organizationId: orgId)"))
         let backend = try source("FirebaseBackend.swift")
@@ -866,11 +866,11 @@ final class Booking1331SaveFlowTests: XCTestCase {
         XCTAssertFalse(outbox.hasPendingSync(bookingId: created.id))
 
         let store = try source("Core/BookingStore.swift")
-        let delete = try body(of: "    func deleteBooking(_ booking: Booking) async {", in: store)
+        let delete = try body(of: "    func deleteBooking(_ booking: Booking, cancelledNotice: BookingCancelledNoticeHold? = nil) async {", in: store)
         XCTAssertTrue(delete.contains("outbox.takeQueuedBookingSaves(bookingId: booking.id)"))
         XCTAssertTrue(delete.contains("fingerprint: queuedFingerprint"))
         let managerStore = try source("Core/ManagerScheduleStore.swift")
-        let managerDelete = try body(of: "    func deleteBooking(_ booking: ManagerSiteBooking) async {", in: managerStore)
+        let managerDelete = try body(of: "    func deleteBooking(_ booking: ManagerSiteBooking, cancelledNotice: BookingCancelledNoticeHold? = nil) async {", in: managerStore)
         XCTAssertTrue(managerDelete.contains("outbox.takeQueuedBookingSaves(bookingId: booking.id)"))
     }
 
@@ -933,8 +933,8 @@ final class Booking1331SaveFlowTests: XCTestCase {
 
         // Both stores: taken before the write, put back in the refusal branch, never discarded up front.
         for (file, marker) in [
-            ("Core/BookingStore.swift", "    func deleteBooking(_ booking: Booking) async {"),
-            ("Core/ManagerScheduleStore.swift", "    func deleteBooking(_ booking: ManagerSiteBooking) async {"),
+            ("Core/BookingStore.swift", "    func deleteBooking(_ booking: Booking, cancelledNotice: BookingCancelledNoticeHold? = nil) async {"),
+            ("Core/ManagerScheduleStore.swift", "    func deleteBooking(_ booking: ManagerSiteBooking, cancelledNotice: BookingCancelledNoticeHold? = nil) async {"),
         ] {
             let delete = try body(of: marker, in: try source(file))
             XCTAssertFalse(delete.contains("discardQueuedBookingSaves"), file)
@@ -1077,8 +1077,8 @@ final class Booking1331SaveFlowTests: XCTestCase {
         XCTAssertLessThan(mark.lowerBound, execute.lowerBound)
         XCTAssertTrue(process.contains("defer { outbox.clearInFlight(entityId: entry.entityId) }"))
         for (file, marker) in [
-            ("Core/BookingStore.swift", "    func deleteBooking(_ booking: Booking) async {"),
-            ("Core/ManagerScheduleStore.swift", "    func deleteBooking(_ booking: ManagerSiteBooking) async {"),
+            ("Core/BookingStore.swift", "    func deleteBooking(_ booking: Booking, cancelledNotice: BookingCancelledNoticeHold? = nil) async {"),
+            ("Core/ManagerScheduleStore.swift", "    func deleteBooking(_ booking: ManagerSiteBooking, cancelledNotice: BookingCancelledNoticeHold? = nil) async {"),
         ] {
             let delete = try body(of: marker, in: try source(file))
             XCTAssertTrue(delete.contains("let replayInFlight = outbox.isInFlight(bookingId: booking.id)"), file)
