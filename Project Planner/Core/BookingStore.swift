@@ -7,6 +7,7 @@
 
 import Foundation
 import Combine
+import FirebaseAuth
 
 /// RULEBOOK 1.43.0 §8 (review r318): a live booking listener's last report — its organisation and window, and whether
 /// its whole query is a server answer with no pending local writes.
