@@ -667,7 +667,8 @@
           "pairKey": "m-MB-1|o-OB-1",
           "bookingAId": "MB-1",
           "bookingBId": "OB-1",
-          "resolutionKey": "mgr-clash-463952DE-0375-435D-8AB3-67570C902C56-2026-10-22-0"
+          "resolutionKey": "mgr-clash-463952DE-0375-435D-8AB3-67570C902C56-2026-10-22-0",
+          "severity": "medium"
         }
       ]
     },
@@ -1133,7 +1134,8 @@
               "clashPairKey": "B|C",
               "clashResolutionKey": "B|C"
             }
-          ]
+          ],
+          "severity": "high"
         }
       ]
     },
@@ -11311,7 +11313,8 @@
           "personKey": "Abcd-Admin",
           "dayKey": "2026-11-10",
           "missingHours": 8,
-          "message": "Boss Admin is missing 8h on Tuesday 10 November."
+          "message": "Boss Admin is missing 8h on Tuesday 10 November.",
+          "severity": "high"
         }
       ]
     },
@@ -12717,7 +12720,8 @@
           "personKey": "u1",
           "dayKey": "2026-11-07",
           "missingHours": 2,
-          "message": "Op One is missing 2h on Saturday 7 November."
+          "message": "Op One is missing 2h on Saturday 7 November.",
+          "severity": "high"
         },
         {
           "id": "unbooked-2026-11-08-u1",
@@ -12727,7 +12731,8 @@
           "personKey": "u1",
           "dayKey": "2026-11-08",
           "missingHours": 4.5,
-          "message": "Op One is missing 4.5h on Sunday 8 November."
+          "message": "Op One is missing 4.5h on Sunday 8 November.",
+          "severity": "high"
         }
       ]
     },
@@ -12805,7 +12810,8 @@
           "personKey": "u1",
           "dayKey": "2026-11-07",
           "missingHours": 6,
-          "message": "Op One is missing 6h on Saturday 7 November."
+          "message": "Op One is missing 6h on Saturday 7 November.",
+          "severity": "high"
         }
       ]
     },
