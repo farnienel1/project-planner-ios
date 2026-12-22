@@ -10,6 +10,9 @@ import Foundation
 struct AppNotification: Identifiable, Codable, Hashable {
     nonisolated enum NotificationType: String, Codable, Sendable {
         case bookingCreated = "booking_created"
+        /// RULEBOOK 1.138.0 §13: a booking was cancelled (deleted). To the person who booked it and the job's managers
+        /// (`bookingCancelledNotices`). Push, toggle `bookingCancelled`; opens the booking's day like `booking_created`.
+        case bookingCancelled = "booking_cancelled"
         case operativeCreated = "operative_created"
         /// RULEBOOK 1.31.0 §13: an operative was deleted (company activity, `companyActivityRecipients`).
         case operativeDeleted = "operative_deleted"

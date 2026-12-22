@@ -162,6 +162,7 @@ struct NotificationRowView: View {
     private func iconForType(_ type: AppNotification.NotificationType) -> String {
         switch type {
         case .bookingCreated: return "calendar.badge.plus"
+        case .bookingCancelled: return "calendar.badge.minus"
         case .operativeCreated: return "person.badge.plus"
         case .operativeDeleted: return "person.badge.minus"
         case .jobManagerRemoved: return "person.crop.circle.badge.xmark"
@@ -203,7 +204,7 @@ struct NotificationRowView: View {
     /// Icon-tile colour family for each type (Home's families; red only for warnings and declines).
     private func familyForType(_ type: AppNotification.NotificationType) -> PPFamily {
         switch type {
-        case .bookingCreated: return .plan
+        case .bookingCreated, .bookingCancelled: return .plan
         case .operativeCreated: return .people
         case .operativeDeleted, .jobManagerRemoved: return .people
         case .annualLeaveAdjusted: return .people
