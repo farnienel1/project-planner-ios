@@ -157,47 +157,103 @@ enum BookingCancelledNotice {
     /// The app's notification service (set by `NotificationService.setUserStore`).
     static weak var service: NotificationService?
 
-    /// Bookings being deleted for another reason than a cancellation (`silence`), by `key`.
-    private static var silenced: Set<String> = []
-
-    private static func key(_ collection: String, _ documentId: String) -> String {
-        "\(collection)/\(documentId.lowercased())"
-    }
-
-    /// The next delete of this booking is not a cancellation: My Schedule's edit deletes and re-adds it, and deleting an
-    /// operative removes their bookings (§13 "never"). `endSilence` ends it when the delete was refused.
-    static func silence(collection: String, documentId: String) {
-        silenced.insert(key(collection, documentId))
-    }
-
-    /// The booking is still there (its delete was refused): a later delete is a cancellation again. A deleted id never
-    /// comes back (its tombstone), so a gone one stays silenced for a delete Firestore still holds.
-    static func endSilence(collection: String, documentId: String, stillThere: Bool) {
-        if stillThere { silenced.remove(key(collection, documentId)) }
-    }
-
-    static func isSilenced(collection: String, documentId: String) -> Bool {
-        silenced.contains(key(collection, documentId))
-    }
+    #if DEBUG
+    /// Unit tests: every notice that would be sent.
+    static var sentForTesting: (@MainActor (CancelledBookingInput) -> Void)?
+    #endif
 
     /// A labour booking has been deleted. `organizationId`: the company the delete went to.
-    static func labour(_ booking: Booking, organizationId: String?) {
-        send(CancelledBookingInput(booking), organizationId: organizationId)
+    static func labour(_ booking: Booking, organizationId: String?, hold: BookingCancelledNoticeHold? = nil) {
+        deleted(CancelledBookingInput(booking), organizationId: organizationId, hold: hold)
     }
 
     /// A manager schedule booking has been deleted.
-    static func managerSite(_ booking: ManagerSiteBooking, organizationId: String?) {
-        send(CancelledBookingInput(booking), organizationId: organizationId)
+    static func managerSite(_ booking: ManagerSiteBooking, organizationId: String?, hold: BookingCancelledNoticeHold? = nil) {
+        deleted(CancelledBookingInput(booking), organizationId: organizationId, hold: hold)
+    }
+
+    private static func deleted(_ booking: CancelledBookingInput, organizationId: String?, hold: BookingCancelledNoticeHold?) {
+        if let hold {
+            hold.deleted(booking, organizationId: organizationId)
+        } else {
+            send(booking, organizationId: organizationId)
+        }
+    }
+
+    /// A queued offline delete has been decided (`offlineDeleteReplayDecision`): told only when it was applied, and not
+    /// when it was queued as no cancellation.
+    static func deleteReplayed(decision: String, payload: OfflineDeleteBookingPayload, organizationId: String?) {
+        guard decision == "apply", payload.sendsCancelledNotice != false else { return }
+        if let booking = payload.labourBooking {
+            labour(booking, organizationId: organizationId)
+        } else if let booking = payload.managerBooking {
+            managerSite(booking, organizationId: organizationId)
+        }
     }
 
     /// `alreadyNotified`: users ids another notice already told about this same delete.
     static func send(_ booking: CancelledBookingInput, organizationId: String?, alreadyNotified: [String] = []) {
-        guard !isSilenced(collection: booking.collection, documentId: booking.id), let service else { return }
+        #if DEBUG
+        sentForTesting?(booking)
+        #endif
+        guard let service else { return }
+        // Read now, when the delete is confirmed: the lists may take seconds to load, and by then someone else may be
+        // signed in or another company open.
         let job = service.cancelledBookingJob(booking)
+        let session = service.cancelledNoticeSession
         Task { @MainActor in
             await service.notifyBookingCancelled(
-                booking, job: job, organizationId: organizationId, alreadyNotified: alreadyNotified
+                booking, job: job, session: session, organizationId: organizationId, alreadyNotified: alreadyNotified
             )
         }
+    }
+}
+
+/// Who was signed in, and which company was open, when a delete was confirmed.
+struct CancelledNoticeSession: Equatable {
+    var userId: String
+    /// Nil while the company is still opening (a replay at launch).
+    var organizationId: String?
+
+    /// The notice is dropped when the person or the company changed while the lists loaded.
+    func isStill(_ now: CancelledNoticeSession) -> Bool {
+        guard !userId.isEmpty, userId == now.userId else { return false }
+        guard let organizationId else { return true }
+        return organizationIdsMatch(organizationId, now.organizationId)
+    }
+}
+
+/// RULEBOOK 1.138.1 §13: one delete that is not a cancellation — My Schedule's edit, which deletes the booking and saves it
+/// again, or an operative being deleted. It belongs to that one delete, so it cannot silence a later delete of the same
+/// booking after an Undo or a refused replay. `release` turns the delete into a cancellation (the re-save was refused).
+@MainActor
+final class BookingCancelledNoticeHold {
+    private(set) var isReleased = false
+    private var held: (booking: CancelledBookingInput, organizationId: String?)?
+
+    /// The delete has really been applied (also late, once Firestore confirms it).
+    func deleted(_ booking: CancelledBookingInput, organizationId: String?) {
+        if isReleased {
+            BookingCancelledNotice.send(booking, organizationId: organizationId)
+        } else {
+            held = (booking, organizationId)
+        }
+    }
+
+    /// The booking is gone and nothing replaces it: told now, or once the delete is applied, queued ones included.
+    func release(bookingId: UUID) {
+        guard !isReleased else { return }
+        isReleased = true
+        if let held {
+            self.held = nil
+            BookingCancelledNotice.send(held.booking, organizationId: held.organizationId)
+        }
+        OfflineOutboxStore.shared.tellQueuedDelete(bookingId: bookingId)
+    }
+
+    /// After an edit: every new save was refused, so nothing replaced the deleted booking.
+    func releaseUnlessReplaced(bookingId: UUID, saves: [BookingSaveResult]) {
+        guard !saves.contains(where: { $0.keepsBooking }) else { return }
+        release(bookingId: bookingId)
     }
 }

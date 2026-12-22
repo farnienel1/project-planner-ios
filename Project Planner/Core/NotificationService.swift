@@ -1818,12 +1818,21 @@ class NotificationService: ObservableObject {
         return fields
     }
 
+    /// Who is signed in and which company is open now (`CancelledNoticeSession`).
+    var cancelledNoticeSession: CancelledNoticeSession {
+        CancelledNoticeSession(
+            userId: Auth.auth().currentUser?.uid ?? "",
+            organizationId: firebaseBackend?.currentOrganization?.firestoreDocumentId
+        )
+    }
+
     /// RULEBOOK 1.138.1 §13 `booking_cancelled`: after a booking has really been deleted, one row per recipient of
     /// `bookingCancelledNotices`, written once at the rule's id. `job` as captured at the delete. Nothing is sent when the
     /// script does not answer, or once another company is open (its roster is not the booking's).
     func notifyBookingCancelled(
         _ booking: CancelledBookingInput,
         job capturedJob: [String: Any]?,
+        session: CancelledNoticeSession,
         organizationId writtenOrganizationId: String?,
         alreadyNotified: [String]
     ) async {
@@ -1840,13 +1849,16 @@ class NotificationService: ObservableObject {
                 if !peopleLoaded, let userStore { Task { await userStore.loadOrganizationUsers(forceRefresh: true) } }
                 if !rowsLoaded { operativeStore?.loadData() }
             }
+            guard session.isStill(cancelledNoticeSession) else { break }
             try? await Task.sleep(nanoseconds: 1_000_000_000)
         }
-        guard let openOrganizationId = firebaseBackend?.currentOrganization?.firestoreDocumentId,
+        // The same person and company as when the delete was confirmed (the actor below is read from them).
+        guard session.isStill(cancelledNoticeSession),
+              let openOrganizationId = firebaseBackend?.currentOrganization?.firestoreDocumentId,
               OvertimeReopenNotice.noticeMayBeSent(
                 writtenOrganizationId: writtenOrganizationId, openOrganizationId: openOrganizationId
               ) else {
-            print("🔥🔥🔥 DEBUG: BOOKING_CANCELLED_NOTICE_SKIPPED — another company is open (booking \(booking.id))")
+            print("🔥🔥🔥 DEBUG: BOOKING_CANCELLED_NOTICE_SKIPPED — another person or company is open (booking \(booking.id))")
             return
         }
         if job == nil, let jobId = booking.jobId {

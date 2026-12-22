@@ -492,17 +492,15 @@ enum OfflineSyncCoordinator {
             default: throw error
             }
         }
+        // RULEBOOK 1.138.1 §13: "Booking cancelled", only for a delete applied now that was queued as a cancellation.
+        BookingCancelledNotice.deleteReplayed(decision: decision, payload: payload, organizationId: entry.organizationId)
         switch decision {
         case "apply":
             // RULEBOOK 1.33.0 §25 reopen: the queued delete was written now (best effort, after the write).
-            // RULEBOOK 1.138.1 §13: "Booking cancelled" too, unless the delete was queued as no cancellation.
-            let told = payload.sendsCancelledNotice != false
             if let booking = payload.labourBooking {
                 OvertimeReopenNotice.labour(before: booking, after: nil, organizationId: entry.organizationId)
-                if told { BookingCancelledNotice.labour(booking, organizationId: entry.organizationId) }
             } else if let booking = payload.managerBooking {
                 OvertimeReopenNotice.managerSite(before: booking, after: nil, organizationId: entry.organizationId)
-                if told { BookingCancelledNotice.managerSite(booking, organizationId: entry.organizationId) }
             }
             return
         case "alreadyGone", "dropLocal":

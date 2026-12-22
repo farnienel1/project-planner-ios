@@ -842,12 +842,7 @@ class OperativeStore: ObservableObject {
             
             for booking in bookingsToDelete {
                 // RULEBOOK 1.138.1 §13: a person delete tells nobody "Booking cancelled".
-                BookingCancelledNotice.silence(collection: "bookings", documentId: booking.documentKey)
-                await bookingStore.deleteBooking(booking)
-                BookingCancelledNotice.endSilence(
-                    collection: "bookings", documentId: booking.documentKey,
-                    stillThere: bookingStore.bookings.contains { $0.id == booking.id }
-                )
+                await bookingStore.deleteBooking(booking, cancelledNotice: BookingCancelledNoticeHold())
             }
             
             if !bookingsToDelete.isEmpty {

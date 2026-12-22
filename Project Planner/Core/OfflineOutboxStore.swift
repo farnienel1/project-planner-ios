@@ -39,7 +39,7 @@ struct OfflineDeleteBookingPayload: Codable {
     /// The booking as it was, put back on Undo or when the replay is refused.
     var labourBooking: Booking? = nil
     var managerBooking: ManagerSiteBooking? = nil
-    /// RULEBOOK 1.138.1 §13: false when this delete is not a cancellation (`BookingCancelledNotice.silence`). Nil (every
+    /// RULEBOOK 1.138.1 §13: false when this delete is not a cancellation (`BookingCancelledNoticeHold`). Nil (every
     /// other item, older ones included): "Booking cancelled" is sent once the replay deletes it.
     var sendsCancelledNotice: Bool? = nil
 }
@@ -743,7 +743,9 @@ final class OfflineOutboxStore: ObservableObject {
     /// instead (created and deleted offline sends nothing); a queued edit is replaced, and its baseline (the copy
     /// last synced) is the fingerprint kept.
     @discardableResult
-    func enqueueDeleteBooking(_ booking: Booking, fingerprint: String, organizationId: String) -> OfflineDeleteQueueResult {
+    func enqueueDeleteBooking(
+        _ booking: Booking, fingerprint: String, organizationId: String, sendsCancelledNotice: Bool = true
+    ) -> OfflineDeleteQueueResult {
         // RULEBOOK 1.86.0 `dropLocal`: the new booking of a queued Replace, deleted before it was sent.
         if dropQueuedReplace(newBookingId: booking.id) { return .droppedLocal }
         let entityId = booking.id.uuidString
@@ -763,7 +765,7 @@ final class OfflineOutboxStore: ObservableObject {
             collection: "bookings",
             fingerprint: baseline,
             labourBooking: booking,
-            sendsCancelledNotice: BookingCancelledNotice.isSilenced(collection: "bookings", documentId: booking.documentKey) ? false : nil
+            sendsCancelledNotice: sendsCancelledNotice ? nil : false
         )
         guard let payload = try? encoder.encode(model) else { return .queued }
         removePending(forEntityId: entityId)
@@ -774,10 +776,36 @@ final class OfflineOutboxStore: ObservableObject {
         return .queued
     }
 
+    /// RULEBOOK 1.138.1 §13: a delete queued as part of an edit turned out to be a cancellation (the new save was refused).
+    func tellQueuedDelete(bookingId: UUID) {
+        guard let index = entries.firstIndex(where: {
+            ($0.operation == .deleteBooking || $0.operation == .deleteManagerSiteBooking)
+                && $0.entityId.caseInsensitiveCompare(bookingId.uuidString) == .orderedSame
+        }), var model = try? decoder.decode(OfflineDeleteBookingPayload.self, from: entries[index].payload),
+              model.sendsCancelledNotice == false else { return }
+        model.sendsCancelledNotice = nil
+        guard let payload = try? encoder.encode(model) else { return }
+        let old = entries[index]
+        entries[index] = OfflineOutboxEntry(
+            id: old.id,
+            organizationId: old.organizationId,
+            operation: old.operation,
+            entityId: old.entityId,
+            payload: payload,
+            createdAt: old.createdAt,
+            attemptCount: old.attemptCount,
+            lastError: old.lastError,
+            userId: old.userId
+        )
+        persistToDisk()
+    }
+
     /// As `enqueueDeleteBooking` for a manager schedule booking. The document id is kept as stored, so a lower-case
     /// id written by web is deleted under its own spelling (1.33.0: the lower-case schedule id fix).
     @discardableResult
-    func enqueueDeleteManagerSiteBooking(_ booking: ManagerSiteBooking, fingerprint: String, organizationId: String) -> OfflineDeleteQueueResult {
+    func enqueueDeleteManagerSiteBooking(
+        _ booking: ManagerSiteBooking, fingerprint: String, organizationId: String, sendsCancelledNotice: Bool = true
+    ) -> OfflineDeleteQueueResult {
         // RULEBOOK 1.86.0 `dropLocal`: the new booking of a queued Replace, deleted before it was sent.
         if dropQueuedReplace(newBookingId: booking.id) { return .droppedLocal }
         let entityId = booking.id.uuidString
@@ -797,9 +825,7 @@ final class OfflineOutboxStore: ObservableObject {
             collection: "managerSiteBookings",
             fingerprint: baseline,
             managerBooking: booking,
-            sendsCancelledNotice: BookingCancelledNotice.isSilenced(
-                collection: "managerSiteBookings", documentId: booking.documentKey
-            ) ? false : nil
+            sendsCancelledNotice: sendsCancelledNotice ? nil : false
         )
         guard let payload = try? encoder.encode(model) else { return .queued }
         removePending(forEntityId: entityId)

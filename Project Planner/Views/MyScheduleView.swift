@@ -1565,20 +1565,20 @@ struct ManagerScheduleContentView: View {
                 Feedback.prepare()
                 /// Feedback guide §4: the replaced booking's delete and each day's save, one sound for the action.
                 var results: [BookingSaveResult] = []
-                if let rid = replaceBookingId,
-                   let existing = self.managerScheduleStore.managerSiteBookings.first(where: { $0.id == rid }) {
-                    // RULEBOOK 1.138.1 §13: an edit (deleted here and saved again below) is not a cancellation.
-                    BookingCancelledNotice.silence(collection: "managerSiteBookings", documentId: existing.documentKey)
-                    await self.managerScheduleStore.deleteBooking(existing)
-                    BookingCancelledNotice.endSilence(
-                        collection: "managerSiteBookings", documentId: existing.documentKey,
-                        stillThere: self.managerScheduleStore.managerSiteBookings.contains { $0.id == existing.id }
-                    )
+                // RULEBOOK 1.138.1 §13: an edit (deleted here and saved again below) is not a cancellation, unless every
+                // new save is refused: then the booking is really gone.
+                let cancelledNotice = BookingCancelledNoticeHold()
+                let edited = replaceBookingId.flatMap { rid in
+                    self.managerScheduleStore.managerSiteBookings.first { $0.id == rid }
+                }
+                if let existing = edited {
+                    await self.managerScheduleStore.deleteBooking(existing, cancelledNotice: cancelledNotice)
                     let deleted = self.managerScheduleStore.deleteOutcome(of: existing)
                     if case .refused = deleted { results.append(deleted) }
                 }
                 // Each day saves on its own task, started here exactly as before; the sound waits for them all.
                 var saves: [Task<BookingSaveResult, Never>] = []
+                var saveResults: [BookingSaveResult] = []
                 for day in keptDays {
                     if let save = self.saveBooking(
                         date: day,
@@ -1589,7 +1589,8 @@ struct ManagerScheduleContentView: View {
                         workStartTime: workStart,
                         workEndTime: workEnd,
                         isBreakRemoved: breakRemoved,
-                        overtimeRate: overtimeRate
+                        overtimeRate: overtimeRate,
+                        replacing: edited
                     ) {
                         saves.append(save)
                     }
@@ -1597,7 +1598,9 @@ struct ManagerScheduleContentView: View {
                 for save in saves {
                     let result = await save.value
                     results.append(result)
+                    saveResults.append(result)
                 }
+                if let edited { cancelledNotice.releaseUnlessReplaced(bookingId: edited.id, saves: saveResults) }
                 Feedback.play(results: results, success: .bookingSaved)
             }
             }
@@ -2136,7 +2139,8 @@ struct ManagerScheduleContentView: View {
         workStartTime: String? = nil,
         workEndTime: String? = nil,
         isBreakRemoved: Bool = false,
-        overtimeRate: Double? = nil
+        overtimeRate: Double? = nil,
+        replacing: ManagerSiteBooking? = nil
     ) -> Task<BookingSaveResult, Never>? {
         guard let uid = firebaseBackend.currentUser?.uid else { return nil }
         let b = ManagerSiteBooking(
@@ -2156,7 +2160,7 @@ struct ManagerScheduleContentView: View {
                 : nil
         )
         return Task {
-            await managerScheduleStore.saveBooking(b)
+            await managerScheduleStore.saveBooking(b, replacing: replacing)
         }
     }
 

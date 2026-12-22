@@ -12,6 +12,7 @@ final class Rulebook1381Tests: XCTestCase {
     }
 
     override func tearDown() async throws {
+        BookingCancelledNotice.sentForTesting = nil
         OfflineOutboxStore.shared.clearAll()
     }
 
@@ -176,39 +177,126 @@ final class Rulebook1381Tests: XCTestCase {
 
     // MARK: Which deletes are told
 
-    private func queuedDelete() throws -> OfflineDeleteBookingPayload {
-        let entry = try XCTUnwrap(OfflineOutboxStore.shared.entries.first { $0.operation == .deleteBooking })
+    private func queuedDelete(_ operation: OfflineOutboxEntry.Operation = .deleteBooking) throws -> OfflineDeleteBookingPayload {
+        let entry = try XCTUnwrap(OfflineOutboxStore.shared.entries.first { $0.operation == operation })
         return try JSONDecoder().decode(OfflineDeleteBookingPayload.self, from: entry.payload)
     }
 
-    func testAnOfflineDeleteIsToldUnlessItIsNoCancellation() throws {
-        let booking = LogicFixtures.booking(on: Date())
-        OfflineOutboxStore.shared.enqueueDeleteBooking(booking, fingerprint: "f", organizationId: "TEST-ORG")
-        XCTAssertNil(try queuedDelete().sendsCancelledNotice)
-        OfflineOutboxStore.shared.clearAll()
+    private var told: [String] = []
 
-        let moved = LogicFixtures.booking(on: Date())
-        BookingCancelledNotice.silence(collection: "bookings", documentId: moved.documentKey.lowercased())
-        OfflineOutboxStore.shared.enqueueDeleteBooking(moved, fingerprint: "f", organizationId: "TEST-ORG")
-        XCTAssertEqual(try queuedDelete().sendsCancelledNotice, false)
-        BookingCancelledNotice.endSilence(collection: "bookings", documentId: moved.documentKey, stillThere: false)
-        XCTAssertTrue(BookingCancelledNotice.isSilenced(collection: "bookings", documentId: moved.documentKey))
-        BookingCancelledNotice.endSilence(collection: "bookings", documentId: moved.documentKey, stillThere: true)
-        XCTAssertFalse(BookingCancelledNotice.isSilenced(collection: "bookings", documentId: moved.documentKey))
+    private func recordTold() {
+        told = []
+        BookingCancelledNotice.sentForTesting = { [weak self] in self?.told.append($0.id) }
     }
 
-    /// The replay sends the notice in the `apply` branch only: nothing after `alreadyGone`, `dropLocal` or a refusal.
-    func testTheReplayTellsOnlyAnAppliedDelete() throws {
-        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Project Planner/Core/OfflineSyncCoordinator.swift")
-        let source = try String(contentsOf: file, encoding: .utf8)
-        let start = try XCTUnwrap(source.range(of: "private static func replayDelete("))
-        let end = try XCTUnwrap(source.range(of: "private static func replayReplace("))
-        let body = source[start.lowerBound..<end.lowerBound]
-        let apply = try XCTUnwrap(body.range(of: "case \"apply\":"))
-        let gone = try XCTUnwrap(body.range(of: "case \"alreadyGone\", \"dropLocal\":"))
-        XCTAssertTrue(body[apply.upperBound..<gone.lowerBound].contains("BookingCancelledNotice.labour("))
-        XCTAssertFalse(body[..<apply.lowerBound].contains("BookingCancelledNotice."))
-        XCTAssertFalse(body[gone.lowerBound...].contains("BookingCancelledNotice."))
+    private func managerBooking(bookedBy: String? = nil) -> ManagerSiteBooking {
+        var booking = ManagerSiteBooking(userId: "user-1", date: Date(), timeSlot: .fullDay, locationType: .office)
+        booking.bookedByUserId = bookedBy
+        return booking
+    }
+
+    /// `offlineDeleteReplayDecision` for the queued delete, then what the replay tells.
+    private func replay(
+        _ payload: OfflineDeleteBookingPayload, live: [String: Any]?, tombstoned: Bool = false, mayDelete: Bool = true
+    ) -> String {
+        let decision = CanonicalBusinessEngine.offlineDeleteReplayDecision(
+            bookingId: payload.documentId ?? "", collection: "bookings", fingerprint: payload.fingerprint ?? "",
+            createdOffline: false, live: live, tombstoned: tombstoned, mayDelete: mayDelete, timeZone: "Europe/London"
+        )
+        BookingCancelledNotice.deleteReplayed(decision: decision, payload: payload, organizationId: "TEST-ORG")
+        return decision
+    }
+
+    func testAReplayTellsOnlyAnAppliedDelete() throws {
+        recordTold()
+        let booking = LogicFixtures.booking(on: Date())
+        OfflineOutboxStore.shared.enqueueDeleteBooking(booking, fingerprint: "not-the-live-one", organizationId: "TEST-ORG")
+        let queued = try queuedDelete()
+        XCTAssertNil(queued.sendsCancelledNotice)
+        let live: [String: Any] = ["operativeId": "op1", "projectId": "J1", "timeSlot": "AM", "status": "Confirmed"]
+        XCTAssertEqual(replay(queued, live: live), "refuseChanged")
+        XCTAssertEqual(replay(queued, live: live, mayDelete: false), "refusePermission")
+        XCTAssertEqual(replay(queued, live: nil), "alreadyGone")
+        XCTAssertEqual(told, [])
+        BookingCancelledNotice.deleteReplayed(decision: "apply", payload: queued, organizationId: "TEST-ORG")
+        XCTAssertEqual(told, [booking.documentKey])
+    }
+
+    func testAMyScheduleEditIsSilentOnlineAndOffline() throws {
+        recordTold()
+        let booking = managerBooking()
+        let hold = BookingCancelledNoticeHold()
+        BookingCancelledNotice.managerSite(booking, organizationId: "TEST-ORG", hold: hold)
+        hold.releaseUnlessReplaced(bookingId: booking.id, saves: [.refused("no"), .queued("Pending sync")])
+        XCTAssertEqual(told, [])
+
+        OfflineOutboxStore.shared.enqueueDeleteManagerSiteBooking(
+            booking, fingerprint: "f", organizationId: "TEST-ORG", sendsCancelledNotice: false
+        )
+        XCTAssertEqual(try queuedDelete(.deleteManagerSiteBooking).sendsCancelledNotice, false)
+        BookingCancelledNotice.deleteReplayed(
+            decision: "apply", payload: try queuedDelete(.deleteManagerSiteBooking), organizationId: "TEST-ORG"
+        )
+        XCTAssertEqual(told, [])
+    }
+
+    /// The old booking was deleted and every new save refused: it is really gone, so it is told once.
+    func testAnEditWhoseSaveIsRefusedIsACancellation() throws {
+        recordTold()
+        let booking = managerBooking()
+        let hold = BookingCancelledNoticeHold()
+        BookingCancelledNotice.managerSite(booking, organizationId: "TEST-ORG", hold: hold)
+        hold.releaseUnlessReplaced(bookingId: booking.id, saves: [.refused("no")])
+        hold.releaseUnlessReplaced(bookingId: booking.id, saves: [.refused("no")])
+        XCTAssertEqual(told, [booking.documentKey])
+
+        // The delete itself is still queued: the replay tells it.
+        let offline = managerBooking()
+        OfflineOutboxStore.shared.enqueueDeleteManagerSiteBooking(
+            offline, fingerprint: "f", organizationId: "TEST-ORG", sendsCancelledNotice: false
+        )
+        BookingCancelledNoticeHold().releaseUnlessReplaced(bookingId: offline.id, saves: [.refused("no")])
+        XCTAssertNil(try queuedDelete(.deleteManagerSiteBooking).sendsCancelledNotice)
+
+        // Firestore still held the delete: told when it lands.
+        let late = managerBooking()
+        let lateHold = BookingCancelledNoticeHold()
+        lateHold.releaseUnlessReplaced(bookingId: late.id, saves: [])
+        XCTAssertEqual(told, [booking.documentKey])
+        BookingCancelledNotice.managerSite(late, organizationId: "TEST-ORG", hold: lateHold)
+        XCTAssertEqual(told, [booking.documentKey, late.documentKey])
+    }
+
+    /// Undo or a refused replay brings the booking back: deleting it again is a cancellation.
+    func testALaterDeleteOfARestoredBookingIsTold() throws {
+        recordTold()
+        let booking = LogicFixtures.booking(on: Date())
+        let outbox = OfflineOutboxStore.shared
+        outbox.enqueueDeleteBooking(booking, fingerprint: "f", organizationId: "TEST-ORG", sendsCancelledNotice: false)
+        XCTAssertEqual(try queuedDelete().sendsCancelledNotice, false)
+        outbox.clearAll()
+        outbox.enqueueDeleteBooking(booking, fingerprint: "f", organizationId: "TEST-ORG")
+        XCTAssertNil(try queuedDelete().sendsCancelledNotice)
+        BookingCancelledNotice.labour(booking, organizationId: "TEST-ORG")
+        XCTAssertEqual(told, [booking.documentKey])
+    }
+
+    func testAnEditKeepsWhoBookedIt() {
+        let old = managerBooking(bookedBy: "uid-pat")
+        XCTAssertEqual(ManagerScheduleStore.bookerToStore(previous: nil, replacing: old, signedInUserId: "me"), "uid-pat")
+        XCTAssertNil(ManagerScheduleStore.bookerToStore(previous: nil, replacing: managerBooking(), signedInUserId: "me"))
+        XCTAssertEqual(ManagerScheduleStore.bookerToStore(previous: old, replacing: nil, signedInUserId: "me"), "uid-pat")
+        XCTAssertEqual(ManagerScheduleStore.bookerToStore(previous: nil, replacing: nil, signedInUserId: "me"), "me")
+    }
+
+    func testTheNoticeIsDroppedWhenThePersonOrCompanyChanged() {
+        let then = CancelledNoticeSession(userId: "u1", organizationId: "ORG-1")
+        XCTAssertTrue(then.isStill(then))
+        XCTAssertFalse(then.isStill(CancelledNoticeSession(userId: "u2", organizationId: "ORG-1")))
+        XCTAssertFalse(then.isStill(CancelledNoticeSession(userId: "u1", organizationId: "ORG-2")))
+        XCTAssertFalse(then.isStill(CancelledNoticeSession(userId: "u1", organizationId: nil)))
+        // A replay at launch, before the company has opened.
+        XCTAssertTrue(CancelledNoticeSession(userId: "u1", organizationId: nil).isStill(then))
+        XCTAssertFalse(CancelledNoticeSession(userId: "", organizationId: nil).isStill(CancelledNoticeSession(userId: "", organizationId: nil)))
     }
 }

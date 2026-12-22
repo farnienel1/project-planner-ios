@@ -829,7 +829,8 @@ class BookingStore: ObservableObject {
     /// Offline (or when the connection drops) the delete is queued with `bookingDeleteFingerprint` of this device's
     /// copy and shows "Pending sync"; a booking created offline and deleted before it synced sends nothing. A day on a
     /// signed timesheet warns but the delete goes ahead (`bookingDeleteSignedTimesheetWarning`).
-    func deleteBooking(_ booking: Booking) async {
+    /// `cancelledNotice`: set when this delete is not a cancellation (RULEBOOK 1.138.1 §13, `BookingCancelledNoticeHold`).
+    func deleteBooking(_ booking: Booking, cancelledNotice: BookingCancelledNoticeHold? = nil) async {
         let action = OfflinePolicy.deleteAction(collection: "bookings")
         guard OfflinePolicy.isEnabled(action, isOnline: smartCache?.isOnline ?? true) else {
             errorMessage = OfflinePolicy.onlineOnlyMessage
@@ -868,7 +869,9 @@ class BookingStore: ObservableObject {
             queuesWhileOffline: OfflinePolicy.queuesWhileOffline(action, isOnline: smartCache?.isOnline ?? true),
             pendingInFirestore: pendingInFirestore
         ) == .outbox {
-            outbox.enqueueDeleteBooking(booking, fingerprint: fingerprint, organizationId: orgId)
+            outbox.enqueueDeleteBooking(
+                booking, fingerprint: fingerprint, organizationId: orgId, sendsCancelledNotice: cancelledNotice?.isReleased ?? true
+            )
             return
         }
         if replayInFlight {
@@ -910,7 +913,7 @@ class BookingStore: ObservableObject {
                             } else {
                                 // #209 review item 2: a delete Firestore held is announced only once the server has it.
                                 OvertimeReopenNotice.labour(before: booking, after: nil, organizationId: orgId)
-                                if applied.value { BookingCancelledNotice.labour(booking, organizationId: orgId) }
+                                if applied.value { BookingCancelledNotice.labour(booking, organizationId: orgId, hold: cancelledNotice) }
                             }
                         }
                     ) {
@@ -926,13 +929,16 @@ class BookingStore: ObservableObject {
             // RULEBOOK 1.33.0 §25 reopen: the PAYE overtime line this booking carried (best effort, after the delete).
             OvertimeReopenNotice.labour(before: booking, after: nil, organizationId: orgId)
             // RULEBOOK 1.138.1 §13: the booker and the job's managers, only when this call deleted it.
-            if applied.value { BookingCancelledNotice.labour(booking, organizationId: orgId) }
+            if applied.value { BookingCancelledNotice.labour(booking, organizationId: orgId, hold: cancelledNotice) }
         } catch {
             if OfflineWriteSupport.shouldQueue(error: error, isOnline: smartCache?.isOnline ?? true),
                OfflinePolicy.availability(action) == .allowedOffline {
                 // The connection dropped: the delete waits in the outbox with its tombstone (§2); it replaces the
                 // queued edit, as an offline delete always does.
-                outbox.enqueueDeleteBooking(booking, fingerprint: queuedFingerprint, organizationId: orgId)
+                outbox.enqueueDeleteBooking(
+                    booking, fingerprint: queuedFingerprint, organizationId: orgId,
+                    sendsCancelledNotice: cancelledNotice?.isReleased ?? true
+                )
                 return
             }
             // Refused (only an admin or the job's manager may delete it): it is still on the server; put it back, with
