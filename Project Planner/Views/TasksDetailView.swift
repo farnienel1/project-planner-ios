@@ -45,6 +45,8 @@ struct TasksDetailView: View {
     @State private var filters: TaskFilterSet = .none
     @State private var sortChoice: TaskSortChoice = .overdueFirst
     @State private var showingFilters = false
+    /// Accepting a leave cancellation was refused: the message, in an alert.
+    @State private var leaveRemovalError: String?
     @State private var rememberedLoadedFor: String? = nil
     /// Review of #305: the scoped / filtered lists and the filter options, built once per store change.
     @State private var hubMemo = TaskHubMemo()
@@ -235,6 +237,7 @@ struct TasksDetailView: View {
             }
             .background(PPColor.page.ignoresSafeArea())
             .navigationTitle("Tasks")
+            .leaveRemovalErrorAlert($leaveRemovalError)
             .navigationBarTitleDisplayMode(.inline)
             .ppNavyNavigationBar()
             .toolbar {
@@ -551,6 +554,11 @@ struct TasksDetailView: View {
                 let removed = await holidayStore.deleteBooking(request)
                 // Owner decision 5: accepting a cancellation removes the leave ("removed").
                 Feedback.play(removed, success: .leaveRemoved)
+                // Refused (offline, or by the server): the leave is still booked, so nobody is told it was removed.
+                if case .refused(let message) = removed {
+                    leaveRemovalError = message
+                    return
+                }
                 if let ownerId = request.userId {
                     await notificationService.notifyAnnualLeaveCancelledByManager(
                         userId: ownerId,

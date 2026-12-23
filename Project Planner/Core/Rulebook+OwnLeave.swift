@@ -34,7 +34,32 @@ nonisolated struct RulebookOwnLeaveRemoveCopy: Decodable, Equatable, Sendable {
     )
 }
 
+/// `OTHER_LEAVE_REMOVE_COPY` (RULEBOOK 1.137.0 §9, P411): the words of removing someone else's approved leave.
+nonisolated struct RulebookOtherLeaveRemoveCopy: Decodable, Equatable, Sendable {
+    var buttonLabel: String
+    var confirmTitle: String
+    var confirmMessage: String
+    var confirmLabel: String
+    var keepLabel: String
+    var removed: String
+    var successTitle: String
+
+    static let fallback = RulebookOtherLeaveRemoveCopy(
+        buttonLabel: "Remove this annual leave day",
+        confirmTitle: "Remove annual leave?",
+        confirmMessage: "Are you sure you want to remove this user's annual leave booking? It has already been approved and booked in.",
+        confirmLabel: "Remove",
+        keepLabel: "Keep it",
+        removed: "Annual leave deleted.",
+        successTitle: "Success"
+    )
+}
+
 extension CanonicalBusinessEngine {
+    /// `OTHER_LEAVE_REMOVE_COPY`. Read once.
+    nonisolated static let otherLeaveRemoveCopy: RulebookOtherLeaveRemoveCopy =
+        constant("OTHER_LEAVE_REMOVE_COPY", as: RulebookOtherLeaveRemoveCopy.self) ?? .fallback
+
     /// RULEBOOK 1.133.0 §9 (P300) `ownLeaveRowAction(record, { selfBooks, todayDayKey })`: a self-booker gets Remove
     /// on any record that is not rejected and has not ended before today (organisation day); anyone else
     /// "Request cancellation" on approved leave with no request yet. `none` when the script did not answer, so a

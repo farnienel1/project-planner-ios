@@ -2059,6 +2059,12 @@ struct HolidayView: View {
                 let removed = await holidayStore.deleteBooking(request)
                 // Owner decision 5: accepting a cancellation removes the leave ("removed").
                 Feedback.play(removed, success: .leaveRemoved)
+                // Refused (offline, or by the server): the leave is still booked, so nobody is told it was removed.
+                if case .refused(let message) = removed {
+                    errorMessage = message
+                    showError = true
+                    return
+                }
                 let approverName = userStore.currentUser?.fullName ?? userStore.currentUser?.email ?? "Manager"
                 if let ownerId = request.userId {
                     await notificationService.notifyAnnualLeaveCancelledByManager(
@@ -2249,7 +2255,7 @@ struct HolidayView: View {
             return
         }
         Task {
-            let result = await holidayStore.deleteBooking(booking)
+            let result = await holidayStore.deleteBooking(booking, action: .annualLeaveRemoveOwn)
             let outcome: RulebookOwnLeaveRemoveOutcome?
             switch result {
             case .saved: outcome = .removed

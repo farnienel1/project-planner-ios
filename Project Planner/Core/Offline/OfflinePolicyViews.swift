@@ -58,6 +58,22 @@ extension View {
     }
 }
 
+/// "Connect to the internet to change this" once above a list whose row buttons are online only (each button takes
+/// `offlinePolicy(…, showsMessage: false)`). Shows nothing online, or for an action allowed offline.
+struct OnlineOnlyNotice: View {
+    let action: OfflineAction
+    let isOnline: Bool
+
+    var body: some View {
+        if !isOnline, OfflinePolicy.availability(action) == .onlineOnly {
+            Label(OfflinePolicy.onlineOnlyMessage, systemImage: "wifi.slash")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier("offlinePolicy.onlineOnlyMessage")
+        }
+    }
+}
+
 /// "Pending sync" chip for a row whose change is still in the outbox.
 struct PendingSyncBadge: View {
     var body: some View {
