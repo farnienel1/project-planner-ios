@@ -841,7 +841,8 @@ class OperativeStore: ObservableObject {
             print("🔥🔥🔥 DEBUG: Deleting \(bookingsToDelete.count) bookings for operative \(operativeName)")
             
             for booking in bookingsToDelete {
-                await bookingStore.deleteBooking(booking)
+                // RULEBOOK 1.138.1 §13: a person delete tells nobody "Booking cancelled".
+                await bookingStore.deleteBooking(booking, cancelledNotice: BookingCancelledNoticeHold())
             }
             
             if !bookingsToDelete.isEmpty {

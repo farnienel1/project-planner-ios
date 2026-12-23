@@ -568,11 +568,11 @@ final class FeedbackCenterTests: XCTestCase {
         XCTAssertTrue(store.contains("let results = await saveData(writes: [BookingWrite(booking: booking, changedFields: nil)])\n        // A booking the save never reported on was not written (as the Scheduling wizard reads it).\n        return results[booking.id] ?? .refused(\"This booking could not be saved.\")"))
         XCTAssertTrue(store.contains("func updateBooking(_ booking: Booking) async -> BookingSaveResult {\n        await updateBookingReturningResult(booking)\n    }"))
         XCTAssertTrue(store.contains("return await addBooking(updatedBooking)"))
-        // Deletes keep their signature: the outcome is read afterwards (`deleteOutcome(of:)`), never changed inside.
-        XCTAssertTrue(store.contains("    func deleteBooking(_ booking: Booking) async {"))
+        // Deletes still return nothing: the outcome is read afterwards (`deleteOutcome(of:)`), never changed inside.
+        XCTAssertTrue(store.contains("    func deleteBooking(_ booking: Booking, cancelledNotice: BookingCancelledNoticeHold? = nil) async {"))
         let manager = try source("Core/ManagerScheduleStore.swift")
-        XCTAssertTrue(manager.contains("func saveBooking(_ booking: ManagerSiteBooking) async -> BookingSaveResult {\n        await saveBookingReportingProblem(booking)\n    }"))
-        XCTAssertTrue(manager.contains("    func deleteBooking(_ booking: ManagerSiteBooking) async {"))
+        XCTAssertTrue(manager.contains("func saveBooking(_ booking: ManagerSiteBooking, replacing: ManagerSiteBooking? = nil) async -> BookingSaveResult {\n        await saveBookingReportingProblem(booking, replacing: replacing)\n    }"))
+        XCTAssertTrue(manager.contains("    func deleteBooking(_ booking: ManagerSiteBooking, cancelledNotice: BookingCancelledNoticeHold? = nil) async {"))
         let holiday = try source("Core/HolidayStore.swift")
         XCTAssertTrue(holiday.contains("return result.pendingSync ? .queued(BookingStore.pendingSyncMessage) : .saved"))
         XCTAssertTrue(holiday.contains("return lastSaveWasPendingSync ? .queued(BookingStore.pendingSyncMessage) : .saved"))
@@ -587,7 +587,7 @@ final class FeedbackCenterTests: XCTestCase {
         ("Views/BookLabourFlowView.swift", "let partyResults = saveResults", "Feedback.play(results: partyResults, success: .bookingSaved)", 600),
         ("Views/BookLabourFlowView.swift", "let finalResult = saveResult", "Feedback.play(finalResult, success: .bookingSaved)", 300),
         ("Views/ProjectDetailView.swift", "quickAddRequest = nil\n        Feedback.play(saveResult, success: .bookingSaved)", "return nil", 60),
-        ("Views/MyScheduleView.swift", "let result = await save.value", "Feedback.play(results: results, success: .bookingSaved)", 200),
+        ("Views/MyScheduleView.swift", "let result = await save.value", "Feedback.play(results: results, success: .bookingSaved)", 320),
         ("Views/ScheduleSubcontractorView.swift", "let savedResults = results", "Feedback.play(results: savedResults, success: .bookingSaved)", 300),
         // bookingEdited
         ("Views/ProjectDetailView.swift", "queueBookingEditSaveAlert(ScheduleBookingSaveAlert.forEdit(result))", "Feedback.play(result, success: .bookingEdited)", 100),

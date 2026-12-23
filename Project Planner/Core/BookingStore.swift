@@ -7,6 +7,7 @@
 
 import Foundation
 import Combine
+import FirebaseAuth
 
 /// RULEBOOK 1.43.0 §8 (review r318): a live booking listener's last report — its organisation and window, and whether
 /// its whole query is a server answer with no pending local writes.
@@ -483,6 +484,7 @@ class BookingStore: ObservableObject {
         // RULEBOOK §1: stored at organisation-zone midnight of its day (`BookingDay`), whatever picker made it.
         var booking = booking
         booking.date = BookingDay.organizationMidnight(for: booking.date)
+        booking.bookedByUserId = firebaseBackend?.currentUser?.uid
         // RULEBOOK 1.101.0 §11: filed under the person's login account when the chosen id is their Operatives row.
         booking = BookingPersonFiling.forCreate(booking, context: personFilingContext())
         if let refusal = writeRefusal([booking]) ?? BookingPersonResolution.refusal([booking]) {
@@ -517,6 +519,7 @@ class BookingStore: ObservableObject {
     func addBookingReplacing(_ booking: Booking, replacing targets: [BookingReplaceTarget]) async -> String? {
         var booking = booking
         booking.date = BookingDay.organizationMidnight(for: booking.date)
+        booking.bookedByUserId = firebaseBackend?.currentUser?.uid
         // RULEBOOK 1.101.0 §11: resolved here, so a queued Replace already carries the account id.
         booking = BookingPersonFiling.forCreate(booking, context: personFilingContext())
         if let refusal = writeRefusal([booking]) ?? BookingPersonResolution.refusal([booking]) {
@@ -593,9 +596,12 @@ class BookingStore: ObservableObject {
         // RULEBOOK §1: organisation-zone midnight of each booking's day (`BookingDay`).
         // RULEBOOK 1.101.0 §11: each filed under the person's login account (`bookingPersonIdForWrite`), once, here.
         let filingContext = personFilingContext(capturedOrganizationId)
+        // RULEBOOK 1.138.1 §1: who made them (`bookedByUserId`), stored on a create only.
+        let bookerUid = firebaseBackend?.currentUser?.uid
         let newBookings = newBookings.map { booking -> Booking in
             var booking = booking
             booking.date = BookingDay.organizationMidnight(for: booking.date)
+            booking.bookedByUserId = bookerUid
             return BookingPersonFiling.forCreate(booking, context: filingContext)
         }
         if let refusal = writeRefusal(newBookings) ?? BookingPersonResolution.refusal(newBookings) {
@@ -631,6 +637,8 @@ class BookingStore: ObservableObject {
         var booking = booking
         booking.date = BookingDay.organizationMidnight(for: booking.date)
         if let index = bookings.firstIndex(where: { $0.id == booking.id }) {
+            // RULEBOOK 1.138.1 §1: an edit keeps the stored booker (a queued create edited offline still carries it).
+            booking.bookedByUserId = bookings[index].bookedByUserId
             // RULEBOOK 1.101.0 §11 `bookingPersonIdForEdit`: an edit that carries a person keeps the stored id unless
             // the person changed — an existing booking's person id is never rewritten to the same person's other id.
             if BookingWritePatch.changedLabourFields(from: bookings[index], to: booking).contains("operativeId") {
@@ -822,7 +830,8 @@ class BookingStore: ObservableObject {
     /// Offline (or when the connection drops) the delete is queued with `bookingDeleteFingerprint` of this device's
     /// copy and shows "Pending sync"; a booking created offline and deleted before it synced sends nothing. A day on a
     /// signed timesheet warns but the delete goes ahead (`bookingDeleteSignedTimesheetWarning`).
-    func deleteBooking(_ booking: Booking) async {
+    /// `cancelledNotice`: set when this delete is not a cancellation (RULEBOOK 1.138.1 §13, `BookingCancelledNoticeHold`).
+    func deleteBooking(_ booking: Booking, cancelledNotice: BookingCancelledNoticeHold? = nil) async {
         let action = OfflinePolicy.deleteAction(collection: "bookings")
         guard OfflinePolicy.isEnabled(action, isOnline: smartCache?.isOnline ?? true) else {
             errorMessage = OfflinePolicy.onlineOnlyMessage
@@ -861,7 +870,9 @@ class BookingStore: ObservableObject {
             queuesWhileOffline: OfflinePolicy.queuesWhileOffline(action, isOnline: smartCache?.isOnline ?? true),
             pendingInFirestore: pendingInFirestore
         ) == .outbox {
-            outbox.enqueueDeleteBooking(booking, fingerprint: fingerprint, organizationId: orgId)
+            outbox.enqueueDeleteBooking(
+                booking, fingerprint: fingerprint, organizationId: orgId, sendsCancelledNotice: cancelledNotice?.isReleased ?? true
+            )
             return
         }
         if replayInFlight {
@@ -885,6 +896,7 @@ class BookingStore: ObservableObject {
             break
         }
 
+        let applied = FirebaseBackend.BookingDeleteApplied()
         do {
             // Deletes and writes the `deletedBookings` tombstone in one batch (RULEBOOK §2).
             if pendingInFirestore {
@@ -902,26 +914,32 @@ class BookingStore: ObservableObject {
                             } else {
                                 // #209 review item 2: a delete Firestore held is announced only once the server has it.
                                 OvertimeReopenNotice.labour(before: booking, after: nil, organizationId: orgId)
+                                if applied.value { BookingCancelledNotice.labour(booking, organizationId: orgId, hold: cancelledNotice) }
                             }
                         }
                     ) {
-                        try await fb.deleteBooking(booking, organizationId: orgId)
+                        applied.value = try await fb.deleteBooking(booking, organizationId: orgId)
                     }
                 } catch is FirestoreWriteAck.TimedOut {
                     print("🔥🔥🔥 DEBUG: Delete of \(booking.documentKey) is with Firestore, pending sync")
                     return
                 }
             } else {
-                try await fb.deleteBooking(booking, organizationId: orgId)
+                applied.value = try await fb.deleteBooking(booking, organizationId: orgId)
             }
             // RULEBOOK 1.33.0 §25 reopen: the PAYE overtime line this booking carried (best effort, after the delete).
             OvertimeReopenNotice.labour(before: booking, after: nil, organizationId: orgId)
+            // RULEBOOK 1.138.1 §13: the booker and the job's managers, only when this call deleted it.
+            if applied.value { BookingCancelledNotice.labour(booking, organizationId: orgId, hold: cancelledNotice) }
         } catch {
             if OfflineWriteSupport.shouldQueue(error: error, isOnline: smartCache?.isOnline ?? true),
                OfflinePolicy.availability(action) == .allowedOffline {
                 // The connection dropped: the delete waits in the outbox with its tombstone (§2); it replaces the
                 // queued edit, as an offline delete always does.
-                outbox.enqueueDeleteBooking(booking, fingerprint: queuedFingerprint, organizationId: orgId)
+                outbox.enqueueDeleteBooking(
+                    booking, fingerprint: queuedFingerprint, organizationId: orgId,
+                    sendsCancelledNotice: cancelledNotice?.isReleased ?? true
+                )
                 return
             }
             // Refused (only an admin or the job's manager may delete it): it is still on the server; put it back, with

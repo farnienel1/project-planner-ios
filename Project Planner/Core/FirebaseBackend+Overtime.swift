@@ -34,6 +34,8 @@ nonisolated struct OvertimeReturnResult: Sendable {
     var message: String
     var requesterUserId: String
     var rangeStart: String
+    /// RULEBOOK 1.138.1 §13: each deleted booking as the transaction read it, for "Booking cancelled".
+    var deletedBookings: [OvertimeBookingInput] = []
 }
 
 /// The person's booking rows per query, joined on every snapshot.
@@ -360,10 +362,15 @@ extension FirebaseBackend {
                 var requestUpdate = plan.requestFields
                 requestUpdate["decidedAt"] = FieldValue.serverTimestamp()
                 transaction.updateData(WriteMetadata.stamped(requestUpdate, userId: uid), forDocument: requestRef)
+                let deletedBookings: [OvertimeBookingInput] = plan.bookingDeletes.compactMap { delete in
+                    let key = "\(delete.collection)/\(delete.bookingId.lowercased())"
+                    return live.values.first { $0.lookupKey == key }
+                }
                 return [
                     "applied": plan.appliedBookingIds,
                     "stale": plan.staleBookingIds,
                     "deleted": plan.deletedBookingIds,
+                    "deletedBookings": deletedBookings,
                     "dropped": plan.droppedBookingIds,
                     "message": plan.message,
                     "userId": request.userId,
@@ -382,7 +389,8 @@ extension FirebaseBackend {
             droppedBookingIds: row["dropped"] as? [String] ?? [],
             message: row["message"] as? String ?? "",
             requesterUserId: row["userId"] as? String ?? "",
-            rangeStart: row["rangeStart"] as? String ?? ""
+            rangeStart: row["rangeStart"] as? String ?? "",
+            deletedBookings: row["deletedBookings"] as? [OvertimeBookingInput] ?? []
         )
     }
 

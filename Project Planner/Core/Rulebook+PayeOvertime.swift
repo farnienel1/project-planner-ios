@@ -149,6 +149,11 @@ nonisolated struct OvertimeBookingInput: Hashable, Sendable, Identifiable {
     var jobId: String?
     var jobNumber: String = ""
     var jobName: String = ""
+    /// RULEBOOK 1.138.1: read only by the "Booking cancelled" notice (`CancelledBookingInput`); never sent to a rule here.
+    var bookedBy: String? = nil
+    var bookedByUserId: String? = nil
+    var locationType: String? = nil
+    var customLocationName: String? = nil
 
     /// The script argument (every key present; missing values are JSON null).
     var json: [String: Any] {
@@ -1424,7 +1429,9 @@ nonisolated enum OvertimeBookingInputs {
             isBreakRemoved: row.isBreakRemoved,
             otMultiplierOverride: row.otMultiplierOverride,
             status: row.status,
-            jobId: row.projectId
+            jobId: row.projectId,
+            bookedBy: row.bookedBy,
+            bookedByUserId: row.bookedByUserId
         )
     }
 
@@ -1451,7 +1458,10 @@ nonisolated enum OvertimeBookingInputs {
                     isBreakRemoved: booking["isBreakRemoved"] as? Bool ?? false,
                     otMultiplierOverride: (booking["otMultiplierOverride"] as? NSNumber)?.doubleValue,
                     status: nil,
-                    jobId: booking["locationId"] as? String
+                    jobId: booking["locationId"] as? String,
+                    bookedByUserId: booking["bookedByUserId"] as? String,
+                    locationType: booking["locationType"] as? String,
+                    customLocationName: booking["customLocationName"] as? String
                 )
             )
         }
@@ -1481,7 +1491,9 @@ nonisolated enum OvertimeBookingInputs {
             isBreakRemoved: booking.isBreakRemoved,
             otMultiplierOverride: booking.otMultiplierOverride,
             status: booking.status.rawValue,
-            jobId: booking.storedProjectId
+            jobId: booking.storedProjectId,
+            bookedBy: booking.bookedBy,
+            bookedByUserId: booking.bookedByUserId
         )
     }
 
@@ -1498,7 +1510,10 @@ nonisolated enum OvertimeBookingInputs {
             isBreakRemoved: booking.isBreakRemoved,
             otMultiplierOverride: booking.otMultiplierOverride,
             status: nil,
-            jobId: booking.storedLocationId
+            jobId: booking.storedLocationId,
+            bookedByUserId: booking.bookedByUserId,
+            locationType: booking.locationType.rawValue,
+            customLocationName: booking.customLocationName
         )
     }
 

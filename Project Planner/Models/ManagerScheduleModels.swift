@@ -39,6 +39,9 @@ struct ManagerSiteBooking: Identifiable, Codable, Hashable {
     /// RULEBOOK 1.98.0 §8 `BOOKING_RESTORED_FROM_FIELD`: the booking a reviewer's Cancel changes re-created this one
     /// from (`restoredFrom`, as `parseBookingDocument` reads it); nil on every other booking. Read only.
     var restoredFrom: String? = nil
+    /// RULEBOOK 1.138.1 §1, §13: the signed-in account that made the booking (`bookedBy` is a name). Set once when it is
+    /// created, never on an edit; nil on a booking stored before it. `bookingCancelledNotices` finds the booker by it.
+    var bookedByUserId: String? = nil
 
     /// The document id under `organizations/{orgId}/managerSiteBookings`.
     var documentKey: String { documentId ?? id.uuidString }

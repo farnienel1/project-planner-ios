@@ -210,6 +210,8 @@ struct TimesheetReviewRemoval: Identifiable {
     /// RULEBOOK 1.74.0: what the confirmed write records on the sheet in the same batch (`timesheetReviewerBookingEditRecord`,
     /// built from the booking read fresh); nil when nothing can be recorded (the 1.47.0 rule then applies).
     var sheetRecord: TimesheetReviewerEditSheetRecord? = nil
+    /// RULEBOOK 1.138.1 §13: the booking a confirmed `.delete` removes, for "Booking cancelled" (nil for a trim).
+    var cancelledBooking: CancelledBookingInput? = nil
     /// The confirm's text: what is changed, the rulebook's message, the overtime note, and (for a delete) the undo note.
     var messageText: String {
         var parts = [warning.summary, warning.message]

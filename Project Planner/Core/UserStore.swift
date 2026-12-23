@@ -1602,6 +1602,13 @@ class UserStore: ObservableObject {
         return rows
     }
 
+    /// The roster read of the open organisation has finished (read or failed), so `unfoldedOrganizationUsers` is all this
+    /// phone will have until the next load.
+    var rosterDocumentsLoadedForOpenOrganization: Bool {
+        guard let open = firebaseBackend?.currentOrganization?.firestoreDocumentId else { return false }
+        return organizationIdsMatch(organizationUsersFinishedLoadOrganizationId, open)
+    }
+
     #if DEBUG
     /// Unit tests: the unfolded documents a roster load of `organizationId` would set.
     func applyRosterDocumentsForTesting(_ documents: [AppUser], organizationId: String) {

@@ -342,6 +342,7 @@ class ManagerScheduleStore: ObservableObject {
         }
         var normalized = booking
         normalized.date = BookingDay.organizationMidnight(for: booking.date)
+        normalized.bookedByUserId = fb.currentUser?.uid
         normalized.updatedAt = Date()
         if OfflinePolicy.queuesWhileOffline(.replaceBooking, isOnline: smartCache?.isOnline != false) {
             // RULEBOOK 1.86.0 §2 / §5: one queued item; the new booking shows "Pending sync", the replaced ones leave.
@@ -383,8 +384,17 @@ class ManagerScheduleStore: ObservableObject {
 
     /// Returns this save's own outcome (`saveBookingReportingProblem`) for the feedback sound; unchanged writes.
     @discardableResult
-    func saveBooking(_ booking: ManagerSiteBooking) async -> BookingSaveResult {
-        await saveBookingReportingProblem(booking)
+    func saveBooking(_ booking: ManagerSiteBooking, replacing: ManagerSiteBooking? = nil) async -> BookingSaveResult {
+        await saveBookingReportingProblem(booking, replacing: replacing)
+    }
+
+    /// RULEBOOK 1.138.1 §1 `bookedByUserId`: the signed-in person on a new booking; kept by an edit, also by one saved as a
+    /// new document (`replacing`). A booking that stored nobody still stores nobody.
+    static func bookerToStore(
+        previous: ManagerSiteBooking?, replacing: ManagerSiteBooking?, signedInUserId: String?
+    ) -> String? {
+        if let kept = previous ?? replacing { return kept.bookedByUserId }
+        return signedInUserId
     }
 
     /// Feedback (guide §4), read right after `deleteBooking` from what the store shows — writes nothing: still on this
@@ -405,7 +415,8 @@ class ManagerScheduleStore: ObservableObject {
     func saveBookingReportingProblem(
         _ booking: ManagerSiteBooking,
         organizationId capturedOrganizationId: String? = nil,
-        session: BookingWriteSession? = nil
+        session: BookingWriteSession? = nil,
+        replacing: ManagerSiteBooking? = nil
     ) async -> BookingSaveResult {
         let notSaved = "This booking could not be saved."
         guard let fb = firebaseBackend else { return .refused(notSaved) }
@@ -450,6 +461,10 @@ class ManagerScheduleStore: ObservableObject {
         // RULEBOOK §1 partial writes: an edit writes only what changed against this device's copy;
         // a new booking writes every field.
         let previous = managerSiteBookings.first(where: { $0.id == normalizedBooking.id })
+        // RULEBOOK 1.138.1 §1: who made it, set when it is created and kept by an edit.
+        normalizedBooking.bookedByUserId = Self.bookerToStore(
+            previous: previous, replacing: replacing, signedInUserId: fb.currentUser?.uid
+        )
         let changedFields: Set<String>? = previous.map { BookingWritePatch.changedManagerFields(from: $0, to: normalizedBooking) }
         if let changedFields, changedFields.isEmpty { return .saved }
         // RULEBOOK 1.33.0: the copy before this edit, kept with a queued edit for a later offline delete.
@@ -512,7 +527,8 @@ class ManagerScheduleStore: ObservableObject {
     /// RULEBOOK 1.33.0 §2 (owner decision 4 Nov "Offline delete on iOS"): deletes a manager schedule booking with its
     /// tombstone; offline it is queued with `bookingDeleteFingerprint` (under the stored document id, so a lower-case id
     /// web wrote is deleted under its own spelling) and shows "Pending sync". Created and deleted offline sends nothing.
-    func deleteBooking(_ booking: ManagerSiteBooking) async {
+    /// `cancelledNotice`: set when this delete is not a cancellation (RULEBOOK 1.138.1 §13, `BookingCancelledNoticeHold`).
+    func deleteBooking(_ booking: ManagerSiteBooking, cancelledNotice: BookingCancelledNoticeHold? = nil) async {
         let action = OfflinePolicy.deleteAction(collection: "managerSiteBookings")
         guard OfflinePolicy.isEnabled(action, isOnline: smartCache?.isOnline ?? true) else {
             errorMessage = OfflinePolicy.onlineOnlyMessage
@@ -545,7 +561,9 @@ class ManagerScheduleStore: ObservableObject {
             queuesWhileOffline: OfflinePolicy.queuesWhileOffline(action, isOnline: smartCache?.isOnline ?? true),
             pendingInFirestore: pendingInFirestore
         ) == .outbox {
-            outbox.enqueueDeleteManagerSiteBooking(booking, fingerprint: fingerprint, organizationId: orgId)
+            outbox.enqueueDeleteManagerSiteBooking(
+                booking, fingerprint: fingerprint, organizationId: orgId, sendsCancelledNotice: cancelledNotice?.isReleased ?? true
+            )
             return
         }
         if replayInFlight {
@@ -566,6 +584,7 @@ class ManagerScheduleStore: ObservableObject {
             break
         }
 
+        let applied = FirebaseBackend.BookingDeleteApplied()
         do {
             // Deletes and writes the `deletedBookings` tombstone in one batch (RULEBOOK §2).
             if pendingInFirestore {
@@ -581,10 +600,11 @@ class ManagerScheduleStore: ObservableObject {
                             } else {
                                 // #209 review item 2: a delete Firestore held is announced only once the server has it.
                                 OvertimeReopenNotice.managerSite(before: booking, after: nil, organizationId: orgId)
+                                if applied.value { BookingCancelledNotice.managerSite(booking, organizationId: orgId, hold: cancelledNotice) }
                             }
                         }
                     ) {
-                        try await fb.deleteManagerSiteBooking(booking, organizationId: orgId)
+                        applied.value = try await fb.deleteManagerSiteBooking(booking, organizationId: orgId)
                     }
                 } catch is FirestoreWriteAck.TimedOut {
                     print("🔥🔥🔥 DEBUG: Manager schedule delete of \(booking.documentKey) is with Firestore, pending sync")
@@ -592,16 +612,21 @@ class ManagerScheduleStore: ObservableObject {
                     return
                 }
             } else {
-                try await fb.deleteManagerSiteBooking(booking, organizationId: orgId)
+                applied.value = try await fb.deleteManagerSiteBooking(booking, organizationId: orgId)
             }
             // RULEBOOK 1.33.0 §25 reopen (best effort, after the delete).
             OvertimeReopenNotice.managerSite(before: booking, after: nil, organizationId: orgId)
+            // RULEBOOK 1.138.1 §13: the booker and the job's managers, only when this call deleted it.
+            if applied.value { BookingCancelledNotice.managerSite(booking, organizationId: orgId, hold: cancelledNotice) }
             loadData(force: true)
         } catch {
             if OfflineWriteSupport.shouldQueue(error: error, isOnline: smartCache?.isOnline ?? true),
                OfflinePolicy.availability(action) == .allowedOffline {
                 // The connection dropped: the delete waits in the outbox with its tombstone (§2).
-                outbox.enqueueDeleteManagerSiteBooking(booking, fingerprint: queuedFingerprint, organizationId: orgId)
+                outbox.enqueueDeleteManagerSiteBooking(
+                    booking, fingerprint: queuedFingerprint, organizationId: orgId,
+                    sendsCancelledNotice: cancelledNotice?.isReleased ?? true
+                )
                 return
             }
             // Refused: the server still has it, so put it back on screen, with its queued edit (review fix 1).

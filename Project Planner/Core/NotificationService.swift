@@ -105,6 +105,7 @@ class NotificationService: ObservableObject {
         store.notificationService = self
         // RULEBOOK 1.33.0: booking edits on this phone send the overtime reopen notice through this service.
         OvertimeReopenNotice.service = self
+        BookingCancelledNotice.service = self
     }
     
     func setOperativeStore(_ store: OperativeStore) {
@@ -1770,13 +1771,15 @@ class NotificationService: ObservableObject {
     /// the job's managers and the person's line managers, never the person.
     /// 1.33.0: `removed` when a red X deleted an all-overtime booking (web wording "removed their booking … (overtime not
     /// worked)").
-    func notifyBookingHoursChangedByOwner(owner: AppUser, booking: OvertimeBookingInput, jobManagerIds: [String], removed: Bool = false) async {
-        guard let organizationId = firebaseBackend?.currentOrganization?.firestoreDocumentId else { return }
+    /// Returns the users ids told (RULEBOOK 1.138.1 `alreadyNotifiedUserIds`).
+    @discardableResult
+    func notifyBookingHoursChangedByOwner(owner: AppUser, booking: OvertimeBookingInput, jobManagerIds: [String], removed: Bool = false) async -> [String] {
+        guard let organizationId = firebaseBackend?.currentOrganization?.firestoreDocumentId else { return [] }
         guard let recipients = CanonicalBusinessEngine.bookingHoursChangedRecipients(
             owner: RulebookPeople.person(owner),
             jobManagerIds: jobManagerIds,
             roster: recipientRoster
-        ) else { return }
+        ) else { return [] }
         // RULEBOOK 1.134.0 §13 (row 14): `noticePersonName` — "Someone" only with no name and no email.
         let name = owner.noticeName
         let job = booking.jobNumber.isEmpty ? "" : " (\(booking.jobNumber))"
@@ -1793,6 +1796,133 @@ class NotificationService: ObservableObject {
                 dayKey: booking.dayKey
             )
             await saveNotification(notification)
+        }
+        return recipients
+    }
+
+    /// The job of a deleted booking as `bookingCancelledNotices` reads it, from the loaded jobs. Nil when it is not on a
+    /// job or the job is not loaded on this phone.
+    func cancelledBookingJob(_ booking: CancelledBookingInput) -> [String: Any]? {
+        guard let jobId = booking.jobId?.lowercased() else { return nil }
+        let projects = projectStore?.projects ?? []
+        let smallWorks = projectStore?.smallWorks ?? []
+        let jobs = booking.locationType == "small_work" ? smallWorks + projects : projects + smallWorks
+        guard let job = jobs.first(where: { $0.documentId.lowercased() == jobId || $0.id.uuidString.lowercased() == jobId }) else {
+            return nil
+        }
+        var fields = job.jobAccessFields
+        fields["id"] = job.documentId
+        fields["jobNumber"] = job.jobNumber
+        fields["siteName"] = job.siteName
+        fields["collection"] = job.jobKind.rawValue
+        return fields
+    }
+
+    /// Who is signed in and which company is open now (`CancelledNoticeSession`).
+    var cancelledNoticeSession: CancelledNoticeSession {
+        CancelledNoticeSession(
+            userId: Auth.auth().currentUser?.uid ?? "",
+            organizationId: firebaseBackend?.currentOrganization?.firestoreDocumentId
+        )
+    }
+
+    /// RULEBOOK 1.138.1 §13 `booking_cancelled`: after a booking has really been deleted, one row per recipient of
+    /// `bookingCancelledNotices`, written once at the rule's id. `job` as captured at the delete. Nothing is sent when the
+    /// script does not answer, or once another company is open (its roster is not the booking's).
+    func notifyBookingCancelled(
+        _ booking: CancelledBookingInput,
+        job capturedJob: [String: Any]?,
+        session: CancelledNoticeSession,
+        organizationId writtenOrganizationId: String?,
+        alreadyNotified: [String]
+    ) async {
+        // RULEBOOK 1.138.1: the people, Operatives and Managers lists are loaded before the rule is asked. They load when
+        // the company opens, so this waits only for a replay at launch; a list still missing after 5 seconds is asked for
+        // once. Bounded, and the booking is already deleted: a list that fails leaves the notice to the people known.
+        var job = capturedJob
+        for second in 0..<20 {
+            if job == nil { job = cancelledBookingJob(booking) }
+            let peopleLoaded = userStore?.rosterDocumentsLoadedForOpenOrganization ?? true
+            let rowsLoaded = operativeStore?.rosterLoaded ?? true
+            if peopleLoaded, rowsLoaded, job != nil || booking.jobId == nil { break }
+            if second == 5 {
+                if !peopleLoaded, let userStore { Task { await userStore.loadOrganizationUsers(forceRefresh: true) } }
+                if !rowsLoaded { operativeStore?.loadData() }
+            }
+            guard session.isStill(cancelledNoticeSession) else { break }
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+        }
+        // The same person and company as when the delete was confirmed (the actor below is read from them).
+        guard session.isStill(cancelledNoticeSession),
+              let openOrganizationId = firebaseBackend?.currentOrganization?.firestoreDocumentId,
+              OvertimeReopenNotice.noticeMayBeSent(
+                writtenOrganizationId: writtenOrganizationId, openOrganizationId: openOrganizationId
+              ) else {
+            print("🔥🔥🔥 DEBUG: BOOKING_CANCELLED_NOTICE_SKIPPED — another person or company is open (booking \(booking.id))")
+            return
+        }
+        if job == nil, let jobId = booking.jobId {
+            // Not loaded: named by its id and collection only (as web when it cannot read the job).
+            var fields: [String: Any] = ["id": jobId]
+            if let collection = BookingJobCollectionContext.jobCollection(forJobId: jobId) { fields["collection"] = collection }
+            job = fields
+        }
+        let named: (AppUser, [String: Any]) -> [String: Any] = { user, row in
+            var row = row
+            row["firstName"] = user.firstName
+            row["surname"] = user.surname
+            return row
+        }
+        let actor: [String: Any]?
+        if let person = actorPerson as? [String: Any] {
+            actor = userStore?.currentUser.map { named($0, person) } ?? person
+        } else if let uid = actorPerson as? String, !uid.isEmpty {
+            actor = ["id": uid]
+        } else {
+            actor = nil
+        }
+        let operatives = (operativeStore?.allOperatives ?? []).map { row -> [String: Any] in
+            var fields: [String: Any] = [
+                "id": row.documentId, "email": row.email, "firstName": row.firstName,
+                "lastName": row.lastName, "isActive": row.isActive,
+            ]
+            if let linked = row.linkedUserId { fields["linkedUserId"] = linked }
+            return fields
+        }
+        guard let rows = CanonicalBusinessEngine.bookingCancelledNotices(
+            booking: booking,
+            job: job,
+            actor: actor,
+            // Every users document, never the list folded to one per email (1.138.1).
+            roster: userStore?.unfoldedRosterRows ?? [],
+            operatives: operatives,
+            managers: JobAccessContext.managers,
+            todayDayKey: OrganizationRulebookContext.dayKey(Date()),
+            alreadyNotifiedUserIds: alreadyNotified
+        ) else {
+            print("🔥🔥🔥 DEBUG: BOOKING_CANCELLED_NOTICE_SKIPPED — bookingCancelledNotices did not answer (booking \(booking.id))")
+            return
+        }
+        for row in rows {
+            guard let id = UUID(uuidString: row.id) else {
+                print("🔥🔥🔥 DEBUG: BOOKING_CANCELLED_NOTICE_SKIPPED — unusable row id \(row.id)")
+                continue
+            }
+            await saveNotification(
+                AppNotification(
+                    id: id,
+                    organizationId: openOrganizationId,
+                    type: .bookingCancelled,
+                    title: row.title,
+                    message: row.message,
+                    userId: row.recipientUserId,
+                    relatedKey: row.relatedId,
+                    dayKey: row.dayKey,
+                    catalogue: row.catalogue
+                ),
+                onlyIfMissing: true,
+                organizationId: openOrganizationId
+            )
         }
     }
 

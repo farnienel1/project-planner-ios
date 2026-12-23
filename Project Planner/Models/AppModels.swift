@@ -2205,6 +2205,8 @@ nonisolated enum UserNotificationToggle: String, CaseIterable, Identifiable, Sen
     static func preference(for type: AppNotification.NotificationType) -> UserNotificationToggle? {
         switch type {
         case .bookingCreated: return .bookingCreated
+        // RULEBOOK 1.138.1: the `bookingCancelled` toggle (CanonicalBusinessEngine.notificationPreferenceAllowsDelivery), not a legacy toggle.
+        case .bookingCancelled: return nil
         case .operativeCreated: return .operativeCreated
         // RULEBOOK 1.31.0: company activity (`companyActivity` toggle, read by the script).
         case .operativeDeleted, .jobManagerRemoved, .annualLeaveAdjusted: return nil

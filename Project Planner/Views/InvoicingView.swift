@@ -8201,6 +8201,10 @@ private struct OperativeTimesheetReviewView: View {
                         booking: booking,
                         write: nil,
                         editedBy: uid
+                    ),
+                    // RULEBOOK 1.138.1 §13: the booking as just read, before it goes.
+                    cancelledBooking: CancelledBookingInput(
+                        collection: plan.collection, documentId: plan.bookingId, document: booking
                     )
                 )
             } catch {
@@ -8248,7 +8252,12 @@ private struct OperativeTimesheetReviewView: View {
             do {
                 switch pending.action {
                 case .delete(let plan):
+                    let writtenOrganizationId = firebaseBackend.currentOrganization?.firestoreDocumentId
                     try await firebaseBackend.deleteTimesheetReviewBooking(plan, sheetRecord: pending.sheetRecord)
+                    // RULEBOOK 1.138.1 §13: the booker and the job's managers (the reviewer is never told).
+                    if let cancelled = pending.cancelledBooking {
+                        BookingCancelledNotice.send(cancelled, organizationId: writtenOrganizationId)
+                    }
                 case .trim(let collection, let bookingId, let set, let remove):
                     try await firebaseBackend.applyTimesheetReviewBookingUpdate(
                         collection: collection,

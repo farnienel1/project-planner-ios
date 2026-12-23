@@ -50,6 +50,8 @@ enum BookingWritePatch {
         for (key, value) in BookingJobCollectionContext.fields(collection: "bookings", jobId: booking.storedProjectId) {
             data[key] = value
         }
+        // RULEBOOK 1.138.1 §1: who made it, on a create only (an edit never sends it; no fingerprint reads it).
+        if !deletesClearedFields, let uid = nonEmpty(booking.bookedByUserId) { data["bookedByUserId"] = uid }
         return data
     }
 
@@ -108,6 +110,8 @@ enum BookingWritePatch {
         ) {
             data[key] = value
         }
+        // RULEBOOK 1.138.1 §1: who made it, on a create only (an edit never sends it; no fingerprint reads it).
+        if !deletesClearedFields, let uid = nonEmpty(booking.bookedByUserId) { data["bookedByUserId"] = uid }
         return data
     }
 

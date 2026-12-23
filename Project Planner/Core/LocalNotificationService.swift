@@ -70,6 +70,9 @@ class LocalNotificationService {
         case .bookingCreated:
             content.title = "New Booking Created"
             content.body = details.isEmpty ? "A new booking has been created for Project XYZ on December 1, 2025." : details
+        case .bookingCancelled:
+            content.title = "Booking cancelled"
+            content.body = details.isEmpty ? "A booking was cancelled." : details
         case .taskCreated:
             content.title = "New Task Created"
             content.body = details.isEmpty ? "A new task has been assigned: Complete site inspection." : details
