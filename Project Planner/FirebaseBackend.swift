@@ -9502,6 +9502,30 @@ class FirebaseBackend: ObservableObject {
         }
     }
 
+    /// RULEBOOK 1.137.0 §2 `annual_leave.remove_for_other` (P411): deletes someone else's leave in a transaction, which
+    /// the server must answer — Firestore never keeps it for later, even when the phone wrongly believes it is online.
+    /// Same document and same delete as `deleteHolidayBooking`. A refusal or no answer is thrown.
+    func deleteHolidayBookingOnline(
+        _ booking: HolidayBooking,
+        organizationId: String,
+        session: BookingWriteSession? = nil
+    ) async throws {
+        let orgId = try await resolveWritableOrganizationId(preferred: organizationId, session: session)
+        let ref = db.collection("organizations").document(orgId).collection("holidayBookings").document(booking.documentId)
+        let database = db
+        try await FirestoreWriteAck.run(timeoutError: FirestoreWriteAck.ReadTimedOut()) {
+            try await FirebaseBackend.runOnlineLeaveDelete(db: database, ref: ref)
+        }
+    }
+
+    /// `nonisolated` so the transaction block never runs on the main actor.
+    nonisolated private static func runOnlineLeaveDelete(db: Firestore, ref: DocumentReference) async throws {
+        _ = try await db.runTransaction { transaction, _ -> Any? in
+            transaction.deleteDocument(ref)
+            return nil
+        }
+    }
+
     func recordOperativeDayRateChange(
         organizationId: String,
         userId: String?,

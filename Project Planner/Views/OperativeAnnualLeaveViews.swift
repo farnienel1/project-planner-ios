@@ -241,7 +241,9 @@ private struct OperativeAnnualLeaveApprovedListView: View {
     @EnvironmentObject var holidayStore: HolidayStore
     @EnvironmentObject var userStore: UserStore
     @EnvironmentObject var operativeStore: OperativeStore
+    @EnvironmentObject private var smartCache: SmartCacheService
     @State private var bookingPendingRemoval: HolidayBooking?
+    @State private var leaveRemovalError: String?
 
     private var people: [AnnualLeavePerson] {
         // RULEBOOK 1.40.0 `annualLeaveTeamPeople`: this viewer's Team list (admins everyone, managers their reports).
@@ -287,6 +289,10 @@ private struct OperativeAnnualLeaveApprovedListView: View {
                     .foregroundStyle(.secondary)
                     .listRowBackground(PPColor.card)
             } else {
+                if !smartCache.isOnline, approvedBookings.contains(where: { canRemove($0) }) {
+                    OnlineOnlyNotice(action: .annualLeaveRemoveForOther, isOnline: smartCache.isOnline)
+                        .listRowBackground(PPColor.card)
+                }
                 ForEach(approvedBookings) { booking in
                     HStack(alignment: .center, spacing: 13) {
                         PPIconTile(symbol: "sun.max.fill", family: .sites, size: PPMetrics.menuIcon)
@@ -314,6 +320,8 @@ private struct OperativeAnnualLeaveApprovedListView: View {
                             .accessibilityIdentifier("operativeAnnualLeaveApprovedList.row.\(booking.id).removeAnnualLeaveBooking")
                             .buttonStyle(.plain)
                             .accessibilityLabel("Remove annual leave booking")
+                            // RULEBOOK §2 `annual_leave.remove_for_other`: online only.
+                            .offlinePolicy(.annualLeaveRemoveForOther, isOnline: smartCache.isOnline, showsMessage: false)
                         }
                     }
                     .padding(.vertical, 4)
@@ -338,6 +346,7 @@ private struct OperativeAnnualLeaveApprovedListView: View {
                                 let result = await holidayStore.deleteBooking(booking)
                                 // Owner decision 5: removing leave plays "removed".
                                 Feedback.play(result, success: .leaveRemoved)
+                                if case .refused(let message) = result { leaveRemovalError = message }
                             }
                         },
                         onNo: { bookingPendingRemoval = nil }
@@ -346,6 +355,7 @@ private struct OperativeAnnualLeaveApprovedListView: View {
                 }
             }
         }
+        .leaveRemovalErrorAlert($leaveRemovalError)
     }
 
     private func dateRangeLabel(_ booking: HolidayBooking) -> String {
@@ -366,6 +376,7 @@ private struct OperativeAnnualLeaveRequestsListView: View {
     @EnvironmentObject var operativeStore: OperativeStore
     @EnvironmentObject var firebaseBackend: FirebaseBackend
     @EnvironmentObject var notificationService: NotificationService
+    @State private var leaveRemovalError: String?
 
     private var people: [AnnualLeavePerson] {
         // RULEBOOK 1.40.0 `annualLeaveTeamPeople`: this viewer's Team list (admins everyone, managers their reports).
@@ -433,6 +444,7 @@ private struct OperativeAnnualLeaveRequestsListView: View {
         }
         .scrollContentBackground(.hidden)
         .background(PPColor.page)
+        .leaveRemovalErrorAlert($leaveRemovalError)
     }
 
     private func approve(_ request: HolidayBooking) {
@@ -442,6 +454,11 @@ private struct OperativeAnnualLeaveRequestsListView: View {
                 let removed = await holidayStore.deleteBooking(request)
                 // Owner decision 5: accepting a cancellation removes the leave ("removed").
                 Feedback.play(removed, success: .leaveRemoved)
+                // Refused (offline, or by the server): the leave is still booked, so nobody is told it was removed.
+                if case .refused(let message) = removed {
+                    leaveRemovalError = message
+                    return
+                }
                 let approverName = userStore.currentUser?.fullName ?? userStore.currentUser?.email ?? "Manager"
                 if let ownerId = request.userId {
                     await notificationService.notifyAnnualLeaveCancelledByManager(
@@ -567,7 +584,6 @@ struct OperativeAnnualLeaveCalendarView: View {
     @State private var showError = false
     @State private var successMessage: String?
     @State private var showSuccess = false
-    @State private var bookingPendingDelete: HolidayBooking?
     @ObservedObject private var bankHolidayService = BankHolidayService.shared
     @State private var bankHolidayTooltip: String?
     @State private var bankHolidayAlertTitle = "Annual leave calendar"
@@ -784,24 +800,6 @@ struct OperativeAnnualLeaveCalendarView: View {
         } message: {
             if let successMessage { Text(successMessage) }
         }
-        .alert("Cancel and delete annual leave", isPresented: Binding(
-            get: { bookingPendingDelete != nil },
-            set: { if !$0 { bookingPendingDelete = nil } }
-        )) {
-            Button("Cancel", role: .cancel) { bookingPendingDelete = nil }
-                .accessibilityIdentifier("operativeAnnualLeaveCalendar.cancel3")
-            Button("Delete annual leave", role: .destructive) {
-                let booking = bookingPendingDelete
-                bookingPendingDelete = nil
-                guard let booking else { return }
-                Task { await removeApprovedBooking(booking) }
-            }
-                .accessibilityIdentifier("operativeAnnualLeaveCalendar.deleteAnnualLeave")
-        } message: {
-            if let booking = bookingPendingDelete {
-                Text("Delete \(person.displayName)'s approved annual leave on \(booking.startDate.formatted(date: .abbreviated, time: .omitted))?")
-            }
-        }
         .alert(bankHolidayAlertTitle, isPresented: Binding(
             get: { bankHolidayTooltip != nil },
             set: { if !$0 { bankHolidayTooltip = nil } }
@@ -921,7 +919,7 @@ struct OperativeAnnualLeaveCalendarView: View {
                             .font(.title3)
                             .symbolRenderingMode(.hierarchical)
                             .foregroundStyle(HolidayChrome.pending)
-                        Text("Remove this annual leave day")
+                        Text(CanonicalBusinessEngine.otherLeaveRemoveCopy.buttonLabel)
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(HolidayChrome.pending)
                     }
@@ -933,6 +931,8 @@ struct OperativeAnnualLeaveCalendarView: View {
                 .accessibilityIdentifier("operativeAnnualLeaveCalendar.clear")
                 .buttonStyle(.plain)
                 .disabled(isSaving)
+                // RULEBOOK §2 `annual_leave.remove_for_other`: online only.
+                .offlinePolicy(.annualLeaveRemoveForOther, isOnline: smartCache.isOnline)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1144,6 +1144,9 @@ struct OperativeAnnualLeaveCalendarView: View {
                     .font(.caption)
                     .foregroundStyle(HolidayChrome.muted)
             } else {
+                if allowsRemove, !smartCache.isOnline, bookings.contains(where: { canDecide($0) }) {
+                    OnlineOnlyNotice(action: .annualLeaveRemoveForOther, isOnline: smartCache.isOnline)
+                }
                 ForEach(bookings) { booking in
                     HStack(alignment: .top, spacing: 10) {
                         Circle()
@@ -1171,6 +1174,8 @@ struct OperativeAnnualLeaveCalendarView: View {
                             .accessibilityIdentifier("operativeAnnualLeaveCalendar.row.\(booking.id).removeAnnualLeaveBooking")
                             .buttonStyle(.plain)
                             .accessibilityLabel("Remove annual leave booking")
+                            // RULEBOOK §2 `annual_leave.remove_for_other`: online only.
+                            .offlinePolicy(.annualLeaveRemoveForOther, isOnline: smartCache.isOnline, showsMessage: false)
                         }
                     }
                 }
@@ -1305,6 +1310,9 @@ struct OperativeAnnualLeaveCalendarView: View {
                     .font(.caption)
                     .foregroundStyle(HolidayChrome.muted)
             } else {
+                if !smartCache.isOnline, futureApprovedBookings.contains(where: { canDecide($0) }) {
+                    OnlineOnlyNotice(action: .annualLeaveRemoveForOther, isOnline: smartCache.isOnline)
+                }
                 ForEach(futureApprovedBookings) { booking in
                     HStack(alignment: .center, spacing: 12) {
                         VStack(alignment: .leading, spacing: 4) {
@@ -1327,6 +1335,8 @@ struct OperativeAnnualLeaveCalendarView: View {
                             .accessibilityIdentifier("operativeAnnualLeaveCalendar.row.\(booking.id).deleteAnnualLeave")
                             .buttonStyle(.plain)
                             .accessibilityLabel("Delete annual leave")
+                            // RULEBOOK §2 `annual_leave.remove_for_other`: online only.
+                            .offlinePolicy(.annualLeaveRemoveForOther, isOnline: smartCache.isOnline, showsMessage: false)
                         }
                     }
                     .padding(12)
@@ -1634,8 +1644,8 @@ struct OperativeAnnualLeaveCalendarView: View {
         let removed = await holidayStore.deleteBooking(booking)
         // Owner decision 5: removing leave plays "removed".
         Feedback.play(removed, success: .leaveRemoved)
-        if let err = holidayStore.errorMessage, !err.isEmpty {
-            errorMessage = err
+        if case .refused(let message) = removed {
+            errorMessage = message
             showError = true
             return
         }
@@ -1651,15 +1661,8 @@ struct OperativeAnnualLeaveCalendarView: View {
         if let selected = selectedDay, LeaveRecordDays.covers(booking, day: selected) {
             selectedDay = nil
         }
-        successMessage = "Annual leave deleted."
+        successMessage = CanonicalBusinessEngine.otherLeaveRemoveCopy.removed
         showSuccess = true
-    }
-
-    @MainActor
-    private func deletePendingBooking() async {
-        guard let booking = bookingPendingDelete else { return }
-        bookingPendingDelete = nil
-        await removeApprovedBooking(booking)
     }
 
     /// D6: admins decide any request; anyone else only where `leaveApproverIds` names them. Never their own.

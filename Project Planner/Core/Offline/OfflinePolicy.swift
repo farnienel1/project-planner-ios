@@ -67,6 +67,9 @@ nonisolated enum OfflineAction: String, Sendable, CaseIterable {
     case annualLeaveChangeSlot = "annual_leave.change_slot"
     case annualLeaveAdjust = "annual_leave.adjust"
     case annualLeaveBookForOther = "annual_leave.book_for_other"
+    /// RULEBOOK 1.137.0 §2 (owner decision 21 Dec, P411): removing someone else's leave (never queued; the person's own
+    /// is `annualLeaveRemoveOwn`).
+    case annualLeaveRemoveForOther = "annual_leave.remove_for_other"
     case createSubcontractorBooking = "booking.create_subcontractor"
     case createWork = "works.create"
     case editWork = "works.edit"

@@ -708,14 +708,31 @@ class HolidayStore: ObservableObject {
         return fields
     }
 
-    /// Returns what happened (saved, Pending sync, or refused) for the feedback sound (guide §4); what is written is
-    /// unchanged. Without a backend nothing is written: refused.
+    /// Returns what happened (saved, Pending sync, or refused) for the feedback sound (guide §4). Without a backend
+    /// nothing is written: refused.
+    /// RULEBOOK §2: `action` says whose leave it is. Someone else's (`annual_leave.remove_for_other`, the default, so a
+    /// caller that says nothing never queues; accepting a cancellation request included) is online only: refused offline
+    /// with the online-only message and never held for later. My leave passes `annualLeaveRemoveOwn`, which is queued.
+    /// Removals an older build already queued are in Firestore's own queue and are sent by it as before.
     @discardableResult
-    func deleteBooking(_ booking: HolidayBooking) async -> BookingSaveResult {
+    func deleteBooking(
+        _ booking: HolidayBooking,
+        action: OfflineAction = .annualLeaveRemoveForOther
+    ) async -> BookingSaveResult {
+        guard OfflinePolicy.isEnabled(action, isOnline: !isOffline) else {
+            let message = OnlineOnlyActionError(actionId: action.rawValue).localizedDescription
+            errorMessage = message
+            return .refused(message)
+        }
         guard let fb = firebaseBackend else { return .refused(Self.notSavedMessage) }
         do {
             let orgId = try await resolveOrganizationId()
-            lastSaveWasPendingSync = try await fb.deleteHolidayBooking(booking, organizationId: orgId, session: writeSession(orgId))
+            if OfflinePolicy.availability(action) == .allowedOffline {
+                lastSaveWasPendingSync = try await fb.deleteHolidayBooking(booking, organizationId: orgId, session: writeSession(orgId))
+            } else {
+                try await fb.deleteHolidayBookingOnline(booking, organizationId: orgId, session: writeSession(orgId))
+                lastSaveWasPendingSync = false
+            }
             bookings.removeAll { $0.id == booking.id }
             return lastSaveWasPendingSync ? .queued(BookingStore.pendingSyncMessage) : .saved
         } catch {
