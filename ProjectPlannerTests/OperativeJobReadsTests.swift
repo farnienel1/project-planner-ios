@@ -1,0 +1,101 @@
+import XCTest
+@testable import Project_Planner
+
+/// RULEBOOK §17, §21 (owner decision 20 Dec): with `enforcedReads` on, the job documents an operative reads are the jobs of
+/// their bookings, tasks and deadlines and of job-linked manager site bookings (`JobAccessContext.jobDocumentIds`). While it
+/// is off they are the jobs of their bookings, exactly as before. Checked in node against the packed `operativeJobIds` and
+/// `jobQueryPlan` with the same inputs.
+@MainActor
+final class OperativeJobReadsTests: XCTestCase {
+    private let uid = "AAAAAAAA-0000-4000-8000-000000000001"
+    private let bookedJob = "11111111-1111-4111-8111-111111111111"
+    private let taskJob = "22222222-2222-4222-8222-222222222222"
+    private let deadlineJob = "33333333-3333-4333-8333-333333333333"
+    private let otherJob = "44444444-4444-4444-8444-444444444444"
+    private let siteJob = "55555555-5555-4555-8555-555555555555"
+    private var savedViewer: JobAccessViewer?
+
+    override func setUp() {
+        super.setUp()
+        savedViewer = JobAccessContext.readViewer
+        JobAccessContext.resetForOrganizationSwitch()
+    }
+
+    override func tearDown() {
+        JobAccessContext.resetForOrganizationSwitch()
+        JobAccessContext.updateViewer(savedViewer)
+        super.tearDown()
+    }
+
+    private func viewer(manager: Bool = false, operative: Bool = false) -> JobAccessViewer {
+        JobAccessViewer(
+            role: CanonicalBusinessEngine.CanonicalStaffAccountRole(isSuperAdmin: false, isAdmin: false, isManager: manager, isOperativeMode: operative),
+            projectsToggle: false, smallWorksToggle: false, uid: uid, ids: [uid], email: "op@test.invalid"
+        )
+    }
+
+    private func id(_ value: String) throws -> UUID { try XCTUnwrap(UUID(uuidString: value)) }
+
+    /// A booked job, a task of the operative's, a colleague's task, a deadline and a manager site booking on a job.
+    private func loadEverything() throws {
+        JobAccessContext.updateOperativeJobIds([bookedJob])
+        JobAccessContext.updateOperativeJobIds(tasks: [
+            ProjectTask(projectId: try id(taskJob), title: "TEST-mine", createdBy: "TEST", assignedOperativeIds: [try id(uid)]),
+            ProjectTask(projectId: try id(otherJob), title: "TEST-colleague", createdBy: "TEST", assignedOperativeIds: [UUID()]),
+        ])
+        JobAccessContext.updateOperativeJobIds(deadlineJobIds: [deadlineJob])
+        JobAccessContext.updateOperativeJobIds(managerBookings: [
+            ManagerSiteBooking(userId: uid, date: Date(), timeSlot: .fullDay, locationType: .project, locationId: try id(siteJob)),
+            ManagerSiteBooking(userId: uid, date: Date(), timeSlot: .fullDay, locationType: .office),
+        ])
+    }
+
+    private func plannedIds(_ viewer: JobAccessViewer, enforced: Bool) throws -> [String] {
+        let plan = try XCTUnwrap(CanonicalBusinessEngine.jobQueryPlan(
+            viewer, documentIds: JobAccessContext.jobDocumentIds(enforced: enforced), enforced: enforced
+        ))
+        let queries = try XCTUnwrap(plan["queries"] as? [[String: Any]])
+        XCTAssertEqual(queries.map { $0["kind"] as? String }, ["documents", "documents"])
+        return try XCTUnwrap(queries.first?["ids"] as? [String])
+    }
+
+    func testWithTheSwitchOffAnOperativeStillReadsOnlyTheJobsOfTheirBookings() throws {
+        JobAccessContext.updateViewer(viewer(operative: true))
+        try loadEverything()
+        XCTAssertEqual(try plannedIds(viewer(operative: true), enforced: false), [bookedJob])
+    }
+
+    func testWithTheSwitchOnTheyAlsoReadTheJobsOfTheirTasksDeadlinesAndSiteBookings() throws {
+        JobAccessContext.updateViewer(viewer(operative: true))
+        try loadEverything()
+        XCTAssertEqual(
+            try plannedIds(viewer(operative: true), enforced: true),
+            [bookedJob, taskJob, deadlineJob, siteJob], "never the colleague's task"
+        )
+    }
+
+    func testTheProfileArrivingLastStillNamesThoseJobs() throws {
+        JobAccessContext.updateViewer(nil)
+        try loadEverything()
+        XCTAssertEqual(JobAccessContext.jobDocumentIds(enforced: true), [bookedJob], "nobody is the viewer yet")
+        JobAccessContext.updateViewer(viewer(operative: true))
+        JobAccessContext.refreshOperativeJobIds()
+        XCTAssertEqual(JobAccessContext.jobDocumentIds(enforced: true), [bookedJob, taskJob, deadlineJob, siteJob])
+    }
+
+    func testAManagerStillReadsWholeCollectionsAndASwitchForgetsTheOldCompanysJobs() throws {
+        JobAccessContext.updateViewer(viewer(manager: true))
+        try loadEverything()
+        for enforced in [false, true] {
+            let plan = try XCTUnwrap(CanonicalBusinessEngine.jobQueryPlan(
+                viewer(manager: true), documentIds: JobAccessContext.jobDocumentIds(enforced: enforced), enforced: enforced
+            ))
+            XCTAssertEqual((plan["queries"] as? [[String: Any]])?.map { $0["kind"] as? String }, ["all", "all"])
+        }
+
+        JobAccessContext.updateViewer(viewer(operative: true))
+        JobAccessContext.resetForOrganizationSwitch()
+        JobAccessContext.refreshOperativeJobIds()
+        XCTAssertEqual(JobAccessContext.jobDocumentIds(enforced: true), [])
+    }
+}

@@ -383,6 +383,22 @@ extension CanonicalBusinessEngine {
         return (callJSON("variationNumberTaken", arguments: [rows, voNumber, exceptId.map { $0 as Any } ?? NSNull()]) as? NSNumber)?.boolValue
     }
 
+    /// RULEBOOK 1.146.0 §22 `newVariationNumberChoice(typed, existing)`: the number a new variation is saved with, trimmed,
+    /// and why it is refused. Nil when the script did not answer.
+    nonisolated static func newVariationNumberChoice(
+        _ typed: String,
+        existing: [(id: String, voNumber: String, formerNumbers: [String])]
+    ) -> (voNumber: String, error: String?)? {
+        let rows: [[String: Any]] = existing.map { row in
+            var out = variationIssuedNumberRow(voNumber: row.voNumber, formerNumbers: row.formerNumbers)
+            out["id"] = row.id
+            return out
+        }
+        guard let answer = callJSON("newVariationNumberChoice", arguments: [typed, rows]) as? [String: Any],
+              let voNumber = answer["voNumber"] as? String else { return nil }
+        return (voNumber, answer["error"] as? String)
+    }
+
     /// RULEBOOK 1.96.0 `VariationIssuedNumberRow`: `{ voNumber, numberHistory: [{ from }] }`.
     nonisolated static func variationIssuedNumberRow(voNumber: String, formerNumbers: [String]) -> [String: Any] {
         ["voNumber": voNumber, "numberHistory": formerNumbers.map { ["from": $0] }]

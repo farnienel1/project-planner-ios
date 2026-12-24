@@ -122,4 +122,22 @@ final class MaterialRequestSendRetryTests: XCTestCase {
         XCTAssertEqual(MaterialRequestSendRetry.action(after: MaterialRequestEmailError.unconfirmed, isOnline: true, retriesSoFar: 0), .retry(after: 0.5))
         XCTAssertEqual(MaterialRequestSendRetry.action(after: MaterialRequestEmailError.unconfirmed, isOnline: true, retriesSoFar: 1), .fail)
     }
+
+    /// RULEBOOK 1.147.0 §16: the kind of failure goes to `materialSendRetryStep`; the words come from the script.
+    func testTheRulebookIsAskedWithTheKindOfFailure() throws {
+        XCTAssertEqual(MaterialRequestSendRetry.failureKind(MaterialRequestEmailError.stillSending), "stillSending")
+        XCTAssertEqual(MaterialRequestSendRetry.failureKind(MaterialRequestEmailError.unconfirmed), "unconfirmed")
+        XCTAssertEqual(MaterialRequestSendRetry.failureKind(lost), "connection")
+        XCTAssertEqual(MaterialRequestSendRetry.failureKind(MaterialRequestEmailError.notSignedIn), "refused")
+        let stopped = try XCTUnwrap(CanonicalBusinessEngine.materialSendRetryStep(
+            failure: "connection", isOnline: true, retriesSoFar: 2, hasRequestId: true
+        ))
+        XCTAssertNil(stopped.afterSeconds)
+        XCTAssertEqual(stopped.reason, "offline")
+        XCTAssertEqual(
+            CanonicalBusinessEngine.materialSendFailureMessage("Missing or insufficient permissions."),
+            "Could not send this list. Check you are signed in to this organisation and try again."
+        )
+        XCTAssertEqual(CanonicalBusinessEngine.materialSendFailureMessage("The job was removed."), "The job was removed.")
+    }
 }

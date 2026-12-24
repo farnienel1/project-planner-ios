@@ -191,4 +191,30 @@ final class ClientsRulebookTests: XCTestCase {
         XCTAssertFalse(screen.contains("ForEach(projectStore.clients)"))
         XCTAssertTrue(screen.contains("EditClientView(client: projectStore.clients.first(where: { $0.id == client.id }) ?? client)"))
     }
+
+    // MARK: New client, and a variation's job name
+
+    /// `clientCreateDocument`: the same eight fields the iPhone stored before, an empty box as ''.
+    func testANewClientKeepsItsStoredFields() throws {
+        let acme = Client(id: UUID(), name: "Acme", contactPerson: nil, email: "a@example.com", phone: nil, address: "1 High St")
+        let fields = try XCTUnwrap(CanonicalBusinessEngine.clientCreateFields(acme, organizationId: "TEST-ORG"))
+        XCTAssertEqual(
+            Set(fields.keys),
+            ["id", "name", "contactPerson", "email", "phone", "address", "organizationId", "createdAt"]
+        )
+        XCTAssertEqual(fields["id"] as? String, acme.documentId)
+        XCTAssertEqual(fields["name"] as? String, "Acme")
+        XCTAssertEqual(fields["contactPerson"] as? String, "")
+        XCTAssertEqual(fields["phone"] as? String, "")
+        XCTAssertEqual(fields["address"] as? String, "1 High St")
+        XCTAssertEqual(fields["organizationId"] as? String, "TEST-ORG")
+    }
+
+    /// `variationParentName`. The blank for a job with neither a number nor a name is the owner's open question.
+    func testAVariationsJobNameIsAsBefore() {
+        XCTAssertEqual(VariationNumbering.parentName(jobNumber: " J-1 ", siteName: "Station Road"), "J-1 · Station Road")
+        XCTAssertEqual(VariationNumbering.parentName(jobNumber: "", siteName: "Station Road"), "Station Road")
+        XCTAssertEqual(VariationNumbering.parentName(jobNumber: "J-1", siteName: " "), "J-1")
+        XCTAssertEqual(VariationNumbering.parentName(jobNumber: " ", siteName: ""), "")
+    }
 }

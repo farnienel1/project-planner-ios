@@ -113,12 +113,7 @@ enum MaterialOfflineService {
 
     /// Shown only when the wholesaler email did not go. A permission failure after a successful send is not this path.
     static func sendFailureMessage(_ error: Error) -> String {
-        let message = error.localizedDescription
-        let lowered = message.lowercased()
-        if lowered.contains("insufficient permissions") || lowered.contains("permission-denied") {
-            return "Could not send this list. Check you are signed in to this organisation and try again."
-        }
-        return message
+        CanonicalBusinessEngine.materialSendFailureMessage(error.localizedDescription)
     }
 }
 
@@ -126,7 +121,9 @@ enum MaterialOfflineService {
 /// email (`MaterialRequestRetryIds`), so pressing Send again is answered from the first send and never emails the
 /// wholesaler twice.
 struct MaterialSendUnconfirmedError: LocalizedError {
-    static let message = "The email service did not confirm this send, so it may already have been sent — check your sent items. Pressing Send again is safe: the same email is never sent twice."
+    /// `MATERIAL_SEND_UNCONFIRMED_SAFE_MESSAGE` (this app keeps the request id).
+    static let message = CanonicalBusinessEngine.constant("MATERIAL_SEND_UNCONFIRMED_SAFE_MESSAGE", as: String.self)
+        ?? "The email service did not confirm this send, so it may already have been sent — check your sent items. Pressing Send again is safe: the same email is never sent twice."
     var errorDescription: String? { Self.message }
 }
 
@@ -134,7 +131,7 @@ struct MaterialSendUnconfirmedError: LocalizedError {
 ///
 /// Before, any error whose text mentioned "network", "offline" or "internet" queued the email at once, even with a
 /// working connection, and it then waited for the next sync. Now a dropped connection or a timeout is retried
-/// straight away (up to `maxQuickRetries`, a timeout once) with the same `requestId` — the `sendEmail` function never
+/// straight away (`materialSendRetryStep`: twice, a timeout once) with the same `requestId` — the `sendEmail` function never
 /// sends one request id twice (web functions/email/requestDedupe.js), so a retry after a send that did go through is
 /// answered from that send. Only then is it queued; a refusal (wrong job number, not allowed) still fails at once.
 enum MaterialRequestSendRetry {
@@ -148,11 +145,6 @@ enum MaterialRequestSendRetry {
         case sent
         case queue
     }
-
-    static let maxQuickRetries = 2
-    /// A timeout already waited `MaterialRequestEmailPayload.requestTimeout`; retry it once only.
-    static let maxTimeoutRetries = 1
-    static let delays: [TimeInterval] = [0.5, 1.5]
 
     private static let transientURLCodes: Set<URLError.Code> = [
         .networkConnectionLost, .notConnectedToInternet, .timedOut, .cannotConnectToHost,
@@ -184,19 +176,24 @@ enum MaterialRequestSendRetry {
     /// `retriesSoFar` is how many quick retries have already been made for this press.
     /// `canRetry` is false for a request without a `requestId`: it is never sent again straight away (the old
     /// queue-or-fail answer applies), because the function could not tell the retry from a new send.
+    ///
+    /// RULEBOOK 1.147.0 §16 `materialSendRetryStep` decides from the kind of failure. `.queue` is the connection and the
+    /// "still sending" answers (`MaterialOfflineService.sendMaterialRequest` says which); `.fail` is the error itself: a
+    /// refusal, or a timeout, which may have been sent.
     static func action(after error: Error, isOnline: Bool, retriesSoFar: Int, canRetry: Bool = true) -> Action {
-        if (error as? MaterialRequestEmailError) == .stillSending { return .queue }
-        if !isOnline { return .queue }
-        if canRetry, isTransient(error) {
-            let limit = isTimeout(error) ? maxTimeoutRetries : maxQuickRetries
-            if retriesSoFar < limit {
-                return .retry(after: delays[min(retriesSoFar, delays.count - 1)])
-            }
-            // The connection is still failing after the quick retries: queue it (the next sync sends it with the same
-            // request id). A timeout keeps its old answer below ("did not answer in time"): it may have been sent.
-            if !isTimeout(error) { return .queue }
-        }
-        return OfflineWriteSupport.shouldQueue(error: error, isOnline: isOnline) ? .queue : .fail
+        let kind = failureKind(error)
+        let step = CanonicalBusinessEngine.materialSendRetryStep(
+            failure: kind, isOnline: isOnline, retriesSoFar: retriesSoFar, hasRequestId: canRetry
+        )
+        if let seconds = step?.afterSeconds { return .retry(after: seconds) }
+        return kind == "connection" || kind == "stillSending" ? .queue : .fail
+    }
+
+    /// `MaterialSendFailure`: how the send failed, as the app read it.
+    static func failureKind(_ error: Error) -> String {
+        if (error as? MaterialRequestEmailError) == .stillSending { return "stillSending" }
+        if isTimeout(error) { return "unconfirmed" }
+        return isTransient(error) ? "connection" : "refused"
     }
 
     /// Runs `operation`, retrying it as `action` says. Throws the last error when the answer is `.fail`.

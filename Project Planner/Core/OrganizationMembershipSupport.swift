@@ -118,6 +118,9 @@ enum OrganizationTrialPolicy {
         for key in ["isTrial", "subscriptionStatus", "billingStatus", "trialAccessBlocked", "accessBlocked"] {
             if let value = data[key] as? Bool { out[key] = value } else if let value = data[key] as? String { out[key] = value }
         }
+        for key in ["trialAccessBlockedMessage", "accessBlockedMessage"] {
+            if let value = data[key] as? String { out[key] = value }
+        }
         return out
     }
 
@@ -138,21 +141,14 @@ enum OrganizationTrialPolicy {
         return false
     }
 
+    /// Rulebook 1.155.0 `trialAccessBlocked`: the locked company's own message, else the standard one.
     static func blockedMessage(from data: [String: Any]) -> String {
-        if let custom = (data["trialAccessBlockedMessage"] as? String)?
-            .trimmingCharacters(in: .whitespacesAndNewlines),
-           !custom.isEmpty {
-            return custom
-        }
-        if let custom = (data["accessBlockedMessage"] as? String)?
-            .trimmingCharacters(in: .whitespacesAndNewlines),
-           !custom.isEmpty {
-            return custom
-        }
-        return blockedLoginMessage
+        let answer = CanonicalBusinessEngine.callJSON("trialAccessBlocked", arguments: [trialFields(data)]) as? [String: Any]
+        return answer?["message"] as? String ?? blockedLoginMessage
     }
 
-    /// Blocks access when the org is explicitly locked, or when this trial org is not the user's first trial membership.
+    /// Blocks access when the org is explicitly locked, or when this trial org is not the user's first trial membership
+    /// (rulebook 1.155.0 `trialLoginBlockMessage`). The lock is asked first, so it holds even when the script did not answer.
     static func loginBlockMessage(
         organizationId: String,
         orgData: [String: Any],
@@ -162,17 +158,17 @@ enum OrganizationTrialPolicy {
             return blockedMessage(from: orgData)
         }
 
-        let trialMemberships = memberships.filter(\.isTrial)
-        guard trialMemberships.count > 1, isTrialOrganization(orgData) else { return nil }
-
-        let sorted = trialMemberships.sorted { lhs, rhs in
-            let l = lhs.createdAt ?? .distantFuture
-            let r = rhs.createdAt ?? .distantFuture
-            if l != r { return l < r }
-            return lhs.id < rhs.id
+        let rows: [[String: Any]] = memberships.map { row in
+            [
+                "organizationId": row.id,
+                "isTrial": row.isTrial,
+                "createdAt": RulebookJSON.orNull(row.createdAt.map { Int64(($0.timeIntervalSince1970 * 1000).rounded()) }),
+            ]
         }
-        guard let firstTrial = sorted.first, firstTrial.id != organizationId else { return nil }
-        return blockedLoginMessage
+        let input: [String: Any] = [
+            "organizationId": organizationId, "orgData": trialFields(orgData), "memberships": rows,
+        ]
+        return CanonicalBusinessEngine.callJSON("trialLoginBlockMessage", arguments: [input]) as? String
     }
 
     static func membershipSummary(

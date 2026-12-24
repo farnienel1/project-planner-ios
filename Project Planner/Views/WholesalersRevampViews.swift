@@ -759,7 +759,7 @@ struct WholesalerSendHistoryView: View {
     }
 
     private var filteredRecords: [MaterialSendRecord] {
-        let calendar = Calendar.current
+        let pickedDayKey = OrganizationRulebookContext.dayKey(dateFilter)
         return wholesalerRecords
             .filter { record in
                 switch selectedTab {
@@ -777,7 +777,12 @@ struct WholesalerSendHistoryView: View {
             }
             .filter { record in
                 guard useDateFilter else { return true }
-                return calendar.isDate(record.historyDay(calendar: calendar), inSameDayAs: calendar.startOfDay(for: dateFilter))
+                return CanonicalBusinessEngine.wholesalerSendIsOnDay(
+                    requestType: record.requestType.rawValue,
+                    sentAt: record.sentAt,
+                    materialsDate: record.materialsDate,
+                    dayKey: pickedDayKey
+                )
             }
             .filter { record in
                 let q = materialSearch.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -894,6 +899,7 @@ struct WholesalerSendHistoryView: View {
                 if useDateFilter {
                     DatePicker("", selection: $dateFilter, displayedComponents: .date)
                         .closesCalendarOnDayPick(dateFilter)
+                        .environment(\.timeZone, OrganizationRulebookContext.timeZone)
                         .accessibilityIdentifier("wholesalerSendHistory.datePicker")
                         .labelsHidden()
                 }
@@ -951,7 +957,7 @@ struct WholesalerSendHistoryView: View {
                             .font(.system(size: 13, weight: .bold))
                             .foregroundStyle(WholesalersTheme.ink)
                     }
-                    Text("Materials day: \(record.historyDay().formatted(date: .abbreviated, time: .omitted)) · by \(record.sentBy)")
+                    Text("Materials day: \(record.historyDay().formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, timeZone: OrganizationRulebookContext.timeZone))) · by \(record.sentBy)")
                         .font(.system(size: 12))
                         .foregroundStyle(WholesalersTheme.inkMut)
                     if let required = record.requiredDeliverySummary {

@@ -12,7 +12,10 @@ import FirebaseAuth
 @MainActor
 class ManagerScheduleStore: ObservableObject {
     @Published var managerSiteBookings: [ManagerSiteBooking] = [] {
-        didSet { revision &+= 1 }
+        didSet {
+            JobAccessContext.updateOperativeJobIds(managerBookings: managerSiteBookings)
+            revision &+= 1
+        }
     }
     /// Bumped on every change to `managerSiteBookings`, so booking-flow conflict checks can be memoised per data version.
     private(set) var revision = 0

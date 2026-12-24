@@ -233,7 +233,7 @@ struct ProjectDeadlinesView: View {
         guard OfflinePolicy.isEnabled(.saveDeadlines, isOnline: smartCache.isOnline) else {
             ownEdits.notSaved(edit)
             store.replaceAll(DeadlineScreenMerge.screenAfterSave(sent: items, saved: serverBaseItems, onScreen: store.items))
-            errorMessage = OnlineOnlyActionError(actionId: UnlistedOfflineAction.saveDeadlines.rawValue).localizedDescription
+            errorMessage = OnlineOnlyActionError(actionId: OfflineAction.saveDeadlines.rawValue).localizedDescription
             Feedback.saved(false)
             return
         }
@@ -288,7 +288,7 @@ struct ProjectDeadlinesView: View {
         }
         // RULEBOOK §2: deadlines are online only (not in `OFFLINE_ACTIONS`); nothing is saved on the device.
         guard OfflinePolicy.isEnabled(.saveDeadlines, isOnline: smartCache.isOnline) else {
-            errorMessage = OnlineOnlyActionError(actionId: UnlistedOfflineAction.saveDeadlines.rawValue).localizedDescription
+            errorMessage = OnlineOnlyActionError(actionId: OfflineAction.saveDeadlines.rawValue).localizedDescription
             Feedback.saved(false)
             return
         }

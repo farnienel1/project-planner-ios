@@ -4521,10 +4521,13 @@ struct EditUserView: View {
         let origP = subjectUser.tradeTypePreset?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let origC = subjectUser.tradeTypeCustom?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let tradeDirty = dayRateEligible && (trimmedP != origP || trimmedC != origC)
-        if canEditPermissionsMatrix && tradeDirty && !StaffTradeTypeFormSection.isValid(presetRaw: tradePresetRaw, customText: tradeCustomText) {
+        if canEditPermissionsMatrix && tradeDirty, let tradeError = CanonicalBusinessEngine.editUserTradeError(
+            before: (subjectUser.tradeTypePreset, subjectUser.tradeTypeCustom),
+            after: (tradePresetRaw, tradeCustomText)
+        ) {
             await MainActor.run {
                 isUpdating = false
-                saveErrorMessage = "Please choose a trade type. If you select Other, enter the trade name."
+                saveErrorMessage = tradeError
             }
             return
         }

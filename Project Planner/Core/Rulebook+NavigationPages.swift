@@ -23,4 +23,25 @@ extension CanonicalBusinessEngine {
         }
         return raw.compactMap(RulebookNavigationPage.init(rawValue:))
     }
+
+    /// RULEBOOK 1.141.0 §35 `canOpenClients(user)`: everyone above operative level, and yes before the profile is read.
+    nonisolated static func canOpenClients(_ subject: [String: Any]?) -> Bool? {
+        callJSON("canOpenClients", arguments: [subject.map { $0 as Any } ?? NSNull()]) as? Bool
+    }
+
+    /// RULEBOOK 1.141.0 §35 `canOpenJobTypes(user)`: the Job types page, admins and super admins. Not the gate of a job
+    /// form's own "Manage job types".
+    nonisolated static func canOpenJobTypes(_ subject: [String: Any]?) -> Bool? {
+        callJSON("canOpenJobTypes", arguments: [subject.map { $0 as Any } ?? NSNull()]) as? Bool
+    }
+
+    /// RULEBOOK 1.141.0 §38 `homeQuickActionOrderStorageKey(uid)`: the device key of the saved Home tile order.
+    nonisolated static func homeQuickActionOrderStorageKey(_ uid: String) -> String {
+        callJSON("homeQuickActionOrderStorageKey", arguments: [uid]) as? String ?? "homeQuickActionOrder.\(uid)"
+    }
+
+    /// RULEBOOK 1.141.0 §38 `homeQuickActionHintStorageKey(uid)`: the device key that says the tile hint was shown.
+    nonisolated static func homeQuickActionHintStorageKey(_ uid: String) -> String {
+        callJSON("homeQuickActionHintStorageKey", arguments: [uid]) as? String ?? "homeQuickActionCustomizeHint.\(uid)"
+    }
 }

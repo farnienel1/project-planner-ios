@@ -58,13 +58,13 @@ enum VariationWorkbookBuilder {
         return url
     }
 
-    /// "15 Nov 2026, 14:05" in the organisation zone (display only).
+    /// "15 Nov 2026, 14:05" in the organisation zone: the Generated line of RULEBOOK 1.157.0 §22 `variationWorkbookText`
+    /// ("15 Sept 2026": owner 8 Dec, "Sept" on every platform).
     static func generatedAtText(timeZone: String, now: Date = Date()) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_GB")
-        formatter.timeZone = TimeZone(identifier: timeZone) ?? OrganizationRulebookContext.timeZone
-        formatter.dateFormat = "d MMM yyyy, HH:mm"
-        return formatter.string(from: now)
+        CanonicalBusinessEngine.variationWorkbookGeneratedAtText(
+            timeZone: TimeZone(identifier: timeZone) == nil ? OrganizationRulebookContext.timeZoneIdentifier : timeZone,
+            now: now
+        )
     }
 
     // MARK: - Parts

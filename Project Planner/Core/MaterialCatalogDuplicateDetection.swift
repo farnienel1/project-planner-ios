@@ -57,32 +57,18 @@ enum MaterialCatalogDuplicateDetection {
         "\(normalizeName(name))|\(normalizeCode(productCode))"
     }
 
-    /// Duplicate when normalised material name and product code both match (manufacturer/brand is ignored).
-    static func isDuplicate(
-        name: String,
-        productCode: String?,
-        comparedTo existingName: String,
-        existingProductCode: String?
-    ) -> Bool {
-        let n1 = normalizeName(name)
-        let n2 = normalizeName(existingName)
-        guard !n1.isEmpty, !n2.isEmpty, n1 == n2 else { return false }
-        return normalizeCode(productCode) == normalizeCode(existingProductCode)
-    }
-
+    /// Duplicate when material name and product code both match (`materialCatalogueDuplicate`; manufacturer/brand is ignored).
     static func findCatalogueMatch(
         name: String,
         productCode: String?,
         in catalogue: [MaterialCatalogItem]
     ) -> MaterialCatalogItem? {
-        catalogue.first { item in
-            isDuplicate(
-                name: name,
-                productCode: productCode,
-                comparedTo: item.name,
-                existingProductCode: item.productCode
-            )
-        }
+        guard let id = CanonicalBusinessEngine.materialCatalogueDuplicateId(
+            name: name,
+            productCode: productCode,
+            catalogue: catalogue.map { (id: $0.id.uuidString, name: $0.name, productCode: $0.productCode) }
+        ) else { return nil }
+        return catalogue.first { $0.id.uuidString == id }
     }
 
     static func buildBatchDuplicateReview(

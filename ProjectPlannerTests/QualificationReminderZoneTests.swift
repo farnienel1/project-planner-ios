@@ -61,6 +61,11 @@ final class QualificationReminderZoneTests: XCTestCase {
         let london = NotificationService.qualificationExpiryDateText(expiry, timeZoneIdentifier: "Europe/London")
         let newYork = NotificationService.qualificationExpiryDateText(expiry, timeZoneIdentifier: "America/New_York")
         XCTAssertNotEqual(london, newYork, "1 Jul in London is 30 Jun in New York")
+        XCTAssertEqual(london, "1 Jul 2027")
+        XCTAssertEqual(
+            NotificationService.qualificationExpiryDateText(instant("2026-09-30T11:00:00Z"), timeZoneIdentifier: "Europe/London"),
+            "30 Sept 2026", "the rulebook's short month (owner 8 Dec), whatever the phone's language"
+        )
         // The actual day: the same text as midday on 1 Jul (London) and on 30 Jun (New York).
         XCTAssertEqual(london, NotificationService.qualificationExpiryDateText(instant("2027-07-01T12:00:00Z"), timeZoneIdentifier: "Europe/London"))
         XCTAssertEqual(newYork, NotificationService.qualificationExpiryDateText(instant("2027-06-30T16:00:00Z"), timeZoneIdentifier: "America/New_York"))

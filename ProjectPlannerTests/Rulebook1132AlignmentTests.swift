@@ -41,4 +41,27 @@ final class Rulebook1132AlignmentTests: XCTestCase {
         XCTAssertFalse(OrganizationTrialPolicy.isTrialOrganization(["subscriptionStatus": "active"]))
         XCTAssertTrue(OrganizationTrialPolicy.isAccessBlocked(["accessBlocked": true]))
     }
+
+    // Rulebook 1.155.0 `trialAccessBlocked` / `trialLoginBlockMessage`: the same answers as before.
+    @MainActor
+    func testTrialRefusalUsesTheRulebook() {
+        func company(_ id: String, trial: Bool, created: TimeInterval?) -> OrgMembershipSummary {
+            OrgMembershipSummary(
+                id: id, name: id, roleInOrg: "admin", isTrial: trial, trialAccessBlocked: false,
+                subscriptionHasAccess: true, createdAt: created.map { Date(timeIntervalSince1970: $0) }
+            )
+        }
+        let standard = OrganizationTrialPolicy.blockedLoginMessage
+        let trial: [String: Any] = ["subscriptionStatus": "trial", "createdAt": Date()]
+        let both = [company("LATER", trial: true, created: 200), company("FIRST", trial: true, created: 100)]
+        func refusal(_ id: String, _ data: [String: Any], _ rows: [OrgMembershipSummary]) -> String? {
+            OrganizationTrialPolicy.loginBlockMessage(organizationId: id, orgData: data, memberships: rows)
+        }
+        XCTAssertEqual(refusal("LATER", trial, both), standard, "the second trial does not open")
+        XCTAssertNil(refusal("FIRST", trial, both))
+        XCTAssertNil(refusal("LATER", ["subscriptionStatus": "active"], both), "a paying company opens")
+        XCTAssertNil(refusal("LATER", trial, [both[0], company("PAID", trial: false, created: 50)]))
+        XCTAssertEqual(refusal("X", ["accessBlocked": true, "accessBlockedMessage": " Call us "], []), "Call us")
+        XCTAssertEqual(OrganizationTrialPolicy.blockedMessage(from: ["trialAccessBlocked": true]), standard)
+    }
 }

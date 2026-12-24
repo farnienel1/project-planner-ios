@@ -104,5 +104,11 @@ final class OfflineBookingTombstoneTests: XCTestCase {
         }
         // Every action has a row (the switch is exhaustive); the raw ids are unique for the Android port.
         XCTAssertEqual(Set(OfflineAction.allCases.map(\.rawValue)).count, OfflineAction.allCases.count)
+        // Both ways (web `canonical.test.ts` compares the same lists): every row has an id here, except the toolbox
+        // talk signature, which keeps its own offline path (`UnlistedOfflineAction`).
+        let named = Set(OfflineAction.allCases.map(\.rawValue))
+        let rows = CanonicalBusinessEngine.constant("OFFLINE_ACTIONS", as: [String: String].self) ?? [:]
+        XCTAssertEqual(Set(rows.keys).subtracting(named), [UnlistedOfflineAction.signToolboxTalk.rawValue])
+        XCTAssertEqual(OfflinePolicy.availability(OfflineAction.saveDeadlines), .onlineOnly)
     }
 }

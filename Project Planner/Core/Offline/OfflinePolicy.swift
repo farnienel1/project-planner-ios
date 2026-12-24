@@ -76,6 +76,42 @@ nonisolated enum OfflineAction: String, Sendable, CaseIterable {
     case saveWholesaler = "wholesalers.save"
     case deleteWholesaler = "wholesalers.delete"
 
+    // Rows added from rulebook 1.154.0 to 1.158.0: the ids only. Naming one here changes nothing on a screen: a control
+    // follows its row only where it asks `isEnabled` / `requireAvailable`, and new checks wait for the owner (F-Q8).
+    case overtimeSend = "overtime.send"
+    case overtimeWithdraw = "overtime.withdraw"
+    case overtimeDecide = "overtime.decide"
+    case overtimeReport = "overtime.report"
+    case payeClaimSave = "paye_claims.save"
+    case payeClaimReview = "paye_claims.review"
+    case payeClaimReport = "paye_claims.report"
+    case timesheetSave = "timesheets.save"
+    case timesheetExport = "timesheets.export"
+    case timesheetRevision = "timesheets.revision"
+    case weeklyReportGenerate = "weekly_report.generate"
+    /// Asked on a job's Deadlines page (it was an unlisted id before 1.155.0, online only then too).
+    case saveDeadlines = "deadlines.save"
+    case saveTask = "tasks.save"
+    case deleteTask = "tasks.delete"
+    case jobVisibility = "jobs.visibility"
+    case saveJobTypes = "settings.job_types"
+    case saveClient = "clients.save"
+    case deleteClient = "clients.delete"
+    case saveSubcontractor = "subcontractors.save"
+    case subcontractorDocuments = "subcontractors.documents"
+    case saveQualification = "qualifications.save"
+    case qualificationLibrary = "qualifications.library"
+    case saveComplianceDocument = "compliance.save"
+    case shareComplianceDocument = "compliance.share"
+    case complianceZip = "compliance.zip"
+    case annualLeaveDefaults = "settings.annual_leave"
+    case editUserProfile = "users.edit_profile"
+    case createGhost = "users.ghost_create"
+    case deleteUser = "users.delete"
+    case userSuperAdmin = "users.super_admin"
+    /// RULEBOOK 1.157.0 §2: allowed offline, through its own queue (`SiteAuditOfflineStore`), which never asks this table.
+    case submitSiteAudit = "site_audit.submit"
+
     // Online only: approvals
     case annualLeaveApproval = "approvals.annual_leave"
     case timesheetSigning = "approvals.timesheet_signing"
@@ -100,7 +136,6 @@ nonisolated enum UnlistedOfflineAction: String, Sendable, CaseIterable {
     case saveMaterialLine = "materials.save_line"
     case deleteMaterialLine = "materials.delete_line"
     case sendMaterialRequest = "materials.send_request"
-    case saveDeadlines = "deadlines.save"
     /// The VO tracker's reorder (RULEBOOK §22): not in `OFFLINE_ACTIONS`, so online only.
     case renumberVariations = "variations.renumber"
     /// Signing a toolbox talk or RAMS (RULEBOOK §1 `healthSafetySignatureWriteFields`): `allowedOffline` in

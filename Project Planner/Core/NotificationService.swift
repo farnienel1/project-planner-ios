@@ -485,8 +485,14 @@ class NotificationService: ObservableObject {
         }
     }
 
-    /// The expiry date as the reminder text shows it, on the organisation's day (never the phone's).
+    /// The expiry date as the reminder text shows it, on the organisation's day (never the phone's): "30 Sept 2026" on
+    /// every phone (`englishDayKeyText`, RULEBOOK §1; owner 8 Dec: "Sept").
     static func qualificationExpiryDateText(_ expiry: Date, timeZoneIdentifier: String) -> String {
+        if let key = CanonicalBusinessEngine.dayKeyInOrganizationZone(expiry, timeZone: timeZoneIdentifier),
+           let text = CanonicalBusinessEngine.callJSON("englishDayKeyText", arguments: [key, "dayShortMonthYear"]) as? String,
+           !text.isEmpty {
+            return text
+        }
         let zone = TimeZone(identifier: timeZoneIdentifier) ?? OrganizationRulebookContext.timeZone
         return expiry.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, timeZone: zone))
     }
@@ -987,31 +993,32 @@ class NotificationService: ObservableObject {
             roster[index]["firstName"] = user.firstName
             roster[index]["surname"] = user.surname
         }
-        let taskRow: [String: Any] = [
-            "createdByUserId": task.createdByUserId ?? NSNull(),
-            "createdBy": task.createdBy,
-        ]
-        guard let recipients = CanonicalBusinessEngine.callJSON(
-            "taskCompletedRecipients", arguments: [taskRow, completer, roster]
-        ) as? [String] else { return }
         // RULEBOOK 1.134.0 §13 (row 14, web `taskNotices.ts`): the stored completer name, else `noticePersonName` of the
         // signed-in person — never "Someone" when there is an email.
         let trimmedCompletedBy = completedBy.trimmingCharacters(in: .whitespacesAndNewlines)
         let completedByName = trimmedCompletedBy.isEmpty
             ? (userStore?.currentUser?.noticeName ?? CanonicalBusinessEngine.noticePersonUnknownName)
             : completedBy
-        for recipient in recipients {
-            let notification = AppNotification(
-                id: syntheticNotificationId(from: "taskCompleted|\(task.id.uuidString)|\(recipient)"),
+        let rows = CanonicalBusinessEngine.taskCompletedNotices(
+            taskId: task.id.uuidString,
+            title: task.title,
+            createdBy: task.createdBy,
+            createdByUserId: task.createdByUserId,
+            completedBy: completedByName,
+            actor: completer,
+            roster: roster
+        )
+        for row in rows {
+            await saveNotification(AppNotification(
+                id: row.id,
                 organizationId: organizationId,
                 type: .taskCompleted,
-                title: "Task Completed",
-                message: "\(completedByName) completed the task: \(task.title)",
-                userId: recipient,
+                title: row.title,
+                message: row.message,
+                userId: row.recipientUserId,
                 relatedId: task.id,
                 requiresPermission: nil
-            )
-            await saveNotification(notification)
+            ))
         }
     }
     
@@ -1028,6 +1035,7 @@ class NotificationService: ObservableObject {
             // Get operatives from operativeStore to match by ID
             let operatives = operativeStore.allOperatives
             
+            var assignedAccountIds: [String] = []
             for operativeId in assignedOperativeIds {
                 // Find the operative by ID
                 if let operative = operatives.first(where: { $0.id == operativeId }) {
@@ -1035,22 +1043,7 @@ class NotificationService: ObservableObject {
                     if let operativeUser = userStore.organizationUsers.first(where: { user in
                         user.email.lowercased() == operative.email.lowercased() && user.permissions.operativeMode
                     }) {
-                        // Catalog `task_created`: `excludeActor` (the assignees without the creator; the account resolved
-                        // inside the rule, RULEBOOK 1.16.0).
-                        guard let canonicalUserId = idsWithoutActor([operativeUser.id]).first else { continue }
-                        let dedupeId = syntheticNotificationId(from: "taskCreated|\(taskId.uuidString)|\(canonicalUserId)")
-                        // Create notification for this specific operative
-                        let notification = AppNotification(
-                            id: dedupeId,
-                            organizationId: organizationId,
-                            type: .taskCreated,
-                            title: "New Task Assigned",
-                            message: "\(createdBy) assigned you a new task: \(taskTitle)",
-                            userId: canonicalUserId,
-                            relatedId: taskId,
-                            requiresPermission: nil // No permission check needed since it's user-specific
-                        )
-                        await saveNotification(notification)
+                        assignedAccountIds.append(operativeUser.id)
                     }
                 }
             }
@@ -1061,20 +1054,32 @@ class NotificationService: ObservableObject {
                 if let managerUser = userStore.organizationUsers.first(where: { user in
                     user.email.lowercased() == manager.email.lowercased() && !user.permissions.operativeMode
                 }) {
-                    guard let canonicalUserId = idsWithoutActor([managerUser.id]).first else { continue }
-                    let dedupeId = syntheticNotificationId(from: "taskCreated|\(taskId.uuidString)|\(canonicalUserId)")
-                    let notification = AppNotification(
-                        id: dedupeId,
-                        organizationId: organizationId,
-                        type: .taskCreated,
-                        title: "New Task Assigned",
-                        message: "\(createdBy) assigned you a new task: \(taskTitle)",
-                        userId: canonicalUserId,
-                        relatedId: taskId,
-                        requiresPermission: nil
-                    )
-                    await saveNotification(notification)
+                    assignedAccountIds.append(managerUser.id)
                 }
+            }
+
+            // Who is told is as before: these accounts, each resolved to the person's signed-in account, without the
+            // creator (`excludeActor`). The rows are `taskCreatedNotices`. Web also matches people this lookup misses:
+            // a question for the owner, not changed here.
+            let rows = CanonicalBusinessEngine.taskCreatedNotices(
+                taskId: taskId.uuidString,
+                title: taskTitle,
+                createdBy: createdBy,
+                accountIds: idsWithoutActor(assignedAccountIds),
+                actor: actorPerson,
+                roster: recipientRoster
+            )
+            for row in rows {
+                await saveNotification(AppNotification(
+                    id: row.id,
+                    organizationId: organizationId,
+                    type: .taskCreated,
+                    title: row.title,
+                    message: row.message,
+                    userId: row.recipientUserId,
+                    relatedId: taskId,
+                    requiresPermission: nil // No permission check needed since it's user-specific
+                ))
             }
         }
     }
@@ -1088,29 +1093,29 @@ class NotificationService: ObservableObject {
     ) async {
         guard let firebaseBackend = firebaseBackend,
               let organizationId = firebaseBackend.currentOrganization?.firestoreDocumentId else { return }
-        // `deadlineAssignedRecipients`: the added assignees without the person who assigned them (each id resolved to
-        // the person's account inside the rule, RULEBOOK 1.16.0).
-        let recipients = CanonicalBusinessEngine.deadlineAssignedRecipients(
-            addedIds: assignedUserIds,
+        // `deadlineAssignedNotices`: one row for each added assignee without the person who assigned them (each id
+        // resolved to the person's account inside the rule, RULEBOOK 1.16.0). The deadline id in its stored case
+        // (`WorkDocumentKeys.storedId`), so a web-created lower-case deadline gives both apps one row id.
+        let rows = CanonicalBusinessEngine.deadlineAssignedNotices(
+            deadlineId: WorkDocumentKeys.storedId(for: deadlineId),
+            title: title,
+            addedAssigneeIds: assignedUserIds,
+            projectName: projectName,
+            createdBy: createdBy,
             actor: actorPerson,
             roster: recipientRoster
-        ) ?? []
-        let storedDeadlineId = WorkDocumentKeys.storedId(for: deadlineId)
-        for canonicalUserId in recipients {
-            // Same key as web (`deadlineAssigned|{stored deadline id}|{userId}`): the deadline id in its stored case
-            // (`WorkDocumentKeys.storedId`), so a web-created lower-case deadline gives both apps one row id.
-            let dedupeId = syntheticNotificationId(from: "deadlineAssigned|\(storedDeadlineId)|\(canonicalUserId)")
-            let notification = AppNotification(
-                id: dedupeId,
+        )
+        for row in rows {
+            await saveNotification(AppNotification(
+                id: row.id,
                 organizationId: organizationId,
                 type: .deadlineAssigned,
-                title: "Deadline assigned",
-                message: "\(createdBy) assigned you a deadline on \(projectName): \(title)",
-                userId: canonicalUserId,
+                title: row.title,
+                message: row.message,
+                userId: row.recipientUserId,
                 relatedId: deadlineId,
                 requiresPermission: nil
-            )
-            await saveNotification(notification)
+            ))
         }
     }
 
@@ -1122,6 +1127,8 @@ class NotificationService: ObservableObject {
 
         for item in items {
             guard item.status != .complete else { continue }
+            // When they fire and in what words: `deadlineReminderNotices` (RULEBOOK §13), the organisation's day.
+            let notices = DeadlineLocalNotifications.notices(for: item, projectName: projectName)
             for rawId in item.assigneeUserIds {
                 // Scheduled notice (nobody caused it): `notificationRecipientAccountId` — the assignee's signed-in
                 // account; an id the roster cannot resolve is dropped (RULEBOOK 1.16.0 §13).
@@ -1131,31 +1138,17 @@ class NotificationService: ObservableObject {
                     catalogue: recipientCatalogue
                 ) else { continue }
 
-                if let fireAt = DeadlineLocalNotifications.reminderFireDate(for: item) {
+                for notice in notices {
+                    let kind = notice.isDue ? "deadlineDue" : "deadlineReminder"
                     let notification = AppNotification(
-                        id: syntheticNotificationId(from: "deadlineReminder|\(item.id.uuidString)|\(canonicalUserId)"),
+                        id: syntheticNotificationId(from: "\(kind)|\(item.id.uuidString)|\(canonicalUserId)"),
                         organizationId: organizationId,
-                        type: .deadlineReminder,
-                        title: DeadlineNotificationCopy.reminderTitle(),
-                        message: DeadlineNotificationCopy.reminderBody(projectName: projectName, item: item),
+                        type: notice.isDue ? .deadlineDue : .deadlineReminder,
+                        title: notice.title,
+                        message: notice.message,
                         userId: canonicalUserId,
                         relatedId: item.id,
-                        createdAt: fireAt,
-                        requiresPermission: nil
-                    )
-                    await saveNotification(notification, deliverLocalPush: false, preserveExistingReadState: true, stampsActor: false)
-                }
-
-                if let dueMorning = DeadlineLocalNotifications.dueFireDate(for: item) {
-                    let notification = AppNotification(
-                        id: syntheticNotificationId(from: "deadlineDue|\(item.id.uuidString)|\(canonicalUserId)"),
-                        organizationId: organizationId,
-                        type: .deadlineDue,
-                        title: DeadlineNotificationCopy.dueTitle(),
-                        message: DeadlineNotificationCopy.dueBody(projectName: projectName, item: item),
-                        userId: canonicalUserId,
-                        relatedId: item.id,
-                        createdAt: dueMorning,
+                        createdAt: notice.fireAt,
                         requiresPermission: nil
                     )
                     await saveNotification(notification, deliverLocalPush: false, preserveExistingReadState: true, stampsActor: false)
@@ -1937,8 +1930,9 @@ class NotificationService: ObservableObject {
         let notification = AppNotification(
             organizationId: organizationId,
             type: .pushTest,
-            title: "Test notification",
-            message: "If you can read this on your phone, notifications are working.",
+            title: CanonicalBusinessEngine.constant("PUSH_TEST_NOTICE_TITLE", as: String.self) ?? "Test notification",
+            message: CanonicalBusinessEngine.constant("PUSH_TEST_NOTICE_MESSAGE", as: String.self)
+                ?? "If you can read this on your phone, notifications are working.",
             userId: targetId,
             // `push_test` carries no relatedId (`NOTIFICATION_RELATED_ID`); never a random id.
             relatedId: nil,

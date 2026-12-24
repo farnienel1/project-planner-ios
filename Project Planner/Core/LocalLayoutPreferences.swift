@@ -18,7 +18,7 @@ enum LocalLayoutPreferences {
     }
 
     static func quickActionOrderKey(userId: String) -> String {
-        "homeQuickActionOrder.\(userId)"
+        CanonicalBusinessEngine.homeQuickActionOrderStorageKey(userId)
     }
 
     static func tabOrderKey(userId: String) -> String {

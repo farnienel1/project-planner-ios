@@ -1379,7 +1379,7 @@ struct AddUserView: View {
     }
     
     private var tradeRequiredAndValid: Bool {
-        guard mode == .managerAddingOperative || invitedAccountType == .operative || invitedAccountType == .manager else {
+        guard CanonicalBusinessEngine.inviteNeedsTrade(RulebookPermissionLevel(rawValue: invitedAccountType.rawValue) ?? .manager) else {
             return true
         }
         return StaffTradeTypeFormSection.isValid(presetRaw: tradePresetRaw, customText: tradeCustomText)
@@ -1639,12 +1639,13 @@ struct AddUserView: View {
                 return
             }
             let parsedDayRate = parseDayRate(from: selectedDayRateTextForReview)
-            let needsTrade = mode == .managerAddingOperative || permissions.operativeMode || permissions.manager
-            let tCustom: String? = {
-                guard tradePresetRaw == StaffTradeType.other.rawValue else { return nil }
-                let t = tradeCustomText.trimmingCharacters(in: .whitespacesAndNewlines)
-                return t.isEmpty ? nil : t
-            }()
+            // Owner 23 Dec: no trade for an admin (`inviteTradeFields`). The level is the one picked: an admin's draft also
+            // carries the manager toggle, which used to save the trade the form never showed.
+            let trade = CanonicalBusinessEngine.inviteTradeFields(
+                RulebookPermissionLevel(rawValue: invitedAccountType.rawValue) ?? .manager,
+                preset: tradePresetRaw,
+                custom: tradeCustomText
+            )
             let managerIds = hasNoLineManager ? [] : Array(selectedLineManagerUserIds)
             let success = await userStore.inviteUser(
                 firstName: firstName,
@@ -1658,8 +1659,8 @@ struct AddUserView: View {
                 hasNoLineManager: hasNoLineManager,
                 invitedOperativeDayRate: permissions.operativeMode ? parsedDayRate : nil,
                 invitedManagerDayRate: permissions.manager ? parsedDayRate : nil,
-                invitedTradeTypePreset: needsTrade ? tradePresetRaw : nil,
-                invitedTradeTypeCustom: needsTrade ? tCustom : nil,
+                invitedTradeTypePreset: trade.preset,
+                invitedTradeTypeCustom: trade.custom,
                 annualLeaveDaysPerYear: parseAnnualLeaveDaysForInvite(),
                 annualLeaveYearStartMonth: annualLeaveStartMonth,
                 annualLeaveYearEndMonth: annualLeaveEndMonth,
