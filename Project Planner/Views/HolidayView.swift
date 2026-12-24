@@ -2007,7 +2007,9 @@ struct HolidayView: View {
 
     private var currentOperative: Operative? {
         guard let email = userStore.currentUser?.email else { return nil }
-        return operativeStore.allOperatives.first { $0.email.lowercased() == email.lowercased() }
+        return CanonicalBusinessEngine.preferredOperativeRow(
+            operativeStore.allOperatives.filter { $0.email.lowercased() == email.lowercased() }
+        )
     }
 
     /// D6: admins and super admins see every pending request in the organisation; anyone else only the

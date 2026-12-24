@@ -126,7 +126,7 @@ enum WorkAccess {
         _ = surname
         let needle = normalizedEmail(email)
         guard !needle.isEmpty else { return nil }
-        return operatives.first(where: { normalizedEmail($0.email) == needle })
+        return CanonicalBusinessEngine.preferredOperativeRow(operatives.filter { normalizedEmail($0.email) == needle })
     }
 
     /// Every operative profile for this email. Bookings are stored on one profile;

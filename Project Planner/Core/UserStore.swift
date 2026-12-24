@@ -4358,10 +4358,7 @@ class UserStore: ObservableObject {
         let email = user.email.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
         guard !email.isEmpty else { return }
         if user.permissions.operativeMode || user.role == .operative,
-           let idx = operativeStore.operatives.firstIndex(where: {
-               $0.email.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) == email
-           }) {
-            var op = operativeStore.operatives[idx]
+           var op = Self.syncTargetOperativeRow(for: user, in: operativeStore.operatives) {
             guard op.tradeTypePreset != user.tradeTypePreset || op.tradeTypeCustom != user.tradeTypeCustom else { return }
             op.tradeTypePreset = user.tradeTypePreset
             op.tradeTypeCustom = user.tradeTypeCustom

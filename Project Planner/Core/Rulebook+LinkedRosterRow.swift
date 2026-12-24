@@ -147,6 +147,24 @@ extension CanonicalBusinessEngine {
     }
 }
 
+extension CanonicalBusinessEngine {
+    /// `preferredOperativeRow(a, b)` (1.161.0 §11) over every row of one person: the active row, then the most
+    /// qualifications, then the newest, then the lowest id. The first row when the script did not answer.
+    @MainActor static func preferredOperativeRow(_ rows: [Operative]) -> Operative? {
+        func input(_ operative: Operative) -> [String: Any] {
+            var row = operative.rulebookQualificationOperativeRow
+            row["updatedAt"] = epochMilliseconds(operative.updatedAt)
+            return row
+        }
+        guard var preferred = rows.first else { return nil }
+        for row in rows.dropFirst() {
+            let answer = callJSON("preferredOperativeRow", arguments: [input(preferred), input(row)]) as? [String: Any]
+            if let id = answer?["id"] as? String, id != preferred.documentId, id == row.documentId { preferred = row }
+        }
+        return preferred
+    }
+}
+
 /// The inputs the 1.113 linked-row rules read, built from what this phone holds. App plumbing, not a rule.
 enum LinkedRosterRowContext {
     /// A users document as `linkedRosterRowFor` / `linkedRosterRowProfileFields` read it: the `BookingPersonIdContext`

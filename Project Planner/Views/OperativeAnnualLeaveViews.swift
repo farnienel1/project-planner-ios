@@ -1800,10 +1800,8 @@ enum AnnualLeavePersonBuilder {
     static func candidateRows(users: [AppUser], operatives: [Operative]) -> (candidates: [[String: Any]], rows: [String: AnnualLeavePerson]) {
         var candidates: [[String: Any]] = []
         var rows: [String: AnnualLeavePerson] = [:]
-        let operativesByEmail = Dictionary(
-            operatives.filter { !$0.email.isEmpty }.map { ($0.email.lowercased(), $0) },
-            uniquingKeysWith: { first, _ in first }
-        )
+        let operativesByEmail = Dictionary(grouping: operatives.filter { !$0.email.isEmpty }, by: { $0.email.lowercased() })
+            .compactMapValues { CanonicalBusinessEngine.preferredOperativeRow($0) }
         for user in users {
             let email = user.email.lowercased()
             // A converted ghost's row keeps the ghost's id and has no email.

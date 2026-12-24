@@ -1141,11 +1141,13 @@ extension OperativeStore {
         // row on that email, and a ghost the row kept under its own id (email cleared), never another no-email row.
         let key = GhostRulebook.dedupeKey(id: user.id, email: user.email)
         guard !key.isEmpty else { return nil }
-        if let row = rows.first(where: { GhostRulebook.dedupeKey(id: $0.documentId, email: $0.email) == key }) {
-            return row
-        }
+        // RULEBOOK 1.161.0 §11: of several rows, `preferredOperativeRow`, never a row switched off on the website first.
+        let own = rows.filter { GhostRulebook.dedupeKey(id: $0.documentId, email: $0.email) == key }
+        if let row = CanonicalBusinessEngine.preferredOperativeRow(own) { return row }
         guard user.email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-        return rows.first { $0.linkedUserId?.caseInsensitiveCompare(user.id) == .orderedSame }
+        return CanonicalBusinessEngine.preferredOperativeRow(
+            rows.filter { $0.linkedUserId?.caseInsensitiveCompare(user.id) == .orderedSame }
+        )
     }
 
 }
