@@ -1254,10 +1254,13 @@ class ProjectStore: ObservableObject {
         guard let edit = CanonicalBusinessEngine.clientEditFields(opened: opened, form: client) else {
             return CanonicalWriteUnavailableError(function: "clientEditFields").localizedDescription
         }
-        errorMessage = nil
-        let result = await saveDataWithRetry(.updateClient(client, openedAs: opened), description: "updating client \(client.name)")
-        if let errorMessage { return errorMessage }
-        if case .failure(let error) = result { return error.localizedDescription }
+        // This save's own answer, never the shared `errorMessage`: a load that failed meanwhile sets that too.
+        switch await saveDataWithRetry(.updateClient(client, openedAs: opened), description: "updating client \(client.name)") {
+        case .success(let refusal):
+            if let refusal { return refusal }
+        case .failure(let error):
+            return error.localizedDescription
+        }
         // Over the client as it is now in the list, never over the older copy the form opened.
         if edit.changed, let index = clients.firstIndex(where: { $0.id == client.id }) {
             clients[index] = edit.applied(to: clients[index])
@@ -1358,8 +1361,8 @@ class ProjectStore: ObservableObject {
     
     // MARK: - Persistence
     
-    /// Save data with retry logic - ensures data is never lost
-    private func saveDataWithRetry(_ changes: ProjectStoreChangeSet, description: String = "saving project data") async -> Result<Void, Error> {
+    /// Save data with retry logic - ensures data is never lost. Success carries `saveDataInternal`'s answer.
+    private func saveDataWithRetry(_ changes: ProjectStoreChangeSet, description: String = "saving project data") async -> Result<String?, Error> {
         return await DataPersistenceManager.shared.saveWithRetry(
             operation: {
                 try await self.saveDataInternal(changes)
@@ -1383,13 +1386,14 @@ class ProjectStore: ObservableObject {
     
     /// Writes the local cache, then only the records `changes` names (RULEBOOK §1 partial writes). The rest of
     /// the in-memory list is never re-saved: it may be a stale copy of what web has since edited or deleted.
-    private func saveDataInternal(_ changes: ProjectStoreChangeSet) async throws {
+    /// Nil when it was saved, else why a record was not.
+    private func saveDataInternal(_ changes: ProjectStoreChangeSet) async throws -> String? {
         print("🔥🔥🔥 DEBUG: ProjectStore.saveData() — \(changes.works.count) job(s), \(changes.clients.count) client(s) changed")
 
         do {
             // Save to local storage
             try await persistenceService.saveProjectData(projects: projects, clients: clients)
-            guard !changes.isEmpty else { return }
+            guard !changes.isEmpty else { return nil }
 
             // CRITICAL: Wait for organization to load before saving to Firebase
             let organizationId = await DataPersistenceManager.shared.waitForOrganization(
@@ -1399,10 +1403,8 @@ class ProjectStore: ObservableObject {
 
             guard let organizationId, let firebaseBackend else {
                 print("🔥🔥🔥 DEBUG: ⚠️ Saved locally only (Firebase not available or organisation not loaded)")
-                if changes.clients.contains(where: { $0.mode == .update }) {
-                    errorMessage = "Not saved: your company has not loaded yet. Please try again."
-                }
-                return
+                return changes.clients.contains(where: { $0.mode == .update })
+                    ? "Not saved: your company has not loaded yet. Please try again." : nil
             }
 
             // Verify and fix user document organizationId before saving
@@ -1454,14 +1456,20 @@ class ProjectStore: ObservableObject {
             // (RULEBOOK §16); they are written only when Job Types Management edits them (`saveJobTypesCatalogue`).
 
             if deletedElsewhere {
-                errorMessage = RecordDeletedElsewhereError.message
+                let refusal = RecordDeletedElsewhereError.message
+                errorMessage = refusal
                 try? await persistenceService.saveProjectData(projects: projects, clients: clients)
-            } else if !saveErrors.isEmpty {
+                return refusal
+            }
+            if !saveErrors.isEmpty {
                 print("🔥🔥🔥 DEBUG: Some Firebase saves failed: \(saveErrors.joined(separator: "; "))")
                 // Keep local state without forcing retry storms on partial/permission failures.
                 // Said, never silent: the next server snapshot replaces the local edit (launch data audit #10).
-                self.errorMessage = "Not saved: \(saveErrors.joined(separator: "; ")). Check your connection and try again."
+                let refusal = "Not saved: \(saveErrors.joined(separator: "; ")). Check your connection and try again."
+                errorMessage = refusal
+                return refusal
             }
+            return nil
         } catch {
             errorMessage = "Failed to save data: \(error.localizedDescription)"
             // Re-throw so retry logic can handle it
