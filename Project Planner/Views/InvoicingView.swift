@@ -3954,7 +3954,7 @@ struct MyTimesheetView: View {
                     return
                 }
                 guard signedSheetFullyApproved else {
-                    // Their line manager has not signed: the entry's own save takes the signature off (RULEBOOK 1.151.0).
+                    // Not signed off in full: the entry's own save takes the signature off (RULEBOOK 1.151.0).
                     openPendingExtraSheet()
                     return
                 }
@@ -4038,7 +4038,7 @@ struct MyTimesheetView: View {
             .accessibilityIdentifier("timesheets.entry.deleteConfirm")
             Button("Cancel", role: .cancel) { deletingEntry = nil }
         } message: {
-            Text(entryEditClearsSignatures
+            Text(entryEditClearsSignatures || entryChangeTakesSignatureOff
                 ? "\(CanonicalBusinessEngine.timesheetEntryDeleteConfirmMessage)\n\n\(postSignWarningMessage)"
                 : CanonicalBusinessEngine.timesheetEntryDeleteConfirmMessage)
         }
@@ -4351,11 +4351,11 @@ struct MyTimesheetView: View {
         return TimesheetApprovalPolicy.isTimesheetFullyApproved(draft: draft, user: user)
     }
 
-    /// The person has signed and `timesheetEntryChangeWarning(sheet, { selfSigned })` has something to say.
+    /// Changing an entry would take a signature off: the person's or, on a self-signed person's older sheet, only the
+    /// earlier line manager's.
     private var entryChangeTakesSignatureOff: Bool {
-        guard draft.operativeSignedAt != nil else { return false }
         let selfSigned = userStore.displayUser.map { !TimesheetApprovalPolicy.requiresLineManagerCounterSign(for: $0) } ?? false
-        return CanonicalBusinessEngine.timesheetEntryChangeWarning(sheet: TimesheetOwnerChange.sheet(draft), selfSigned: selfSigned) != nil
+        return TimesheetOwnerChange.takesSignatureOff(draft, selfSigned: selfSigned)
     }
 
     /// Edit on one of the person's entries: on a signed sheet the same warning as for adding comes first.

@@ -140,6 +140,14 @@ enum TimesheetOwnerChange {
         return sheet
     }
 
+    /// Whether the person's next price work or expense change takes a signature off this sheet, so the screen asks first
+    /// (`timesheetEntryChangeWarning`).
+    static func takesSignatureOff(_ draft: TimesheetDraft, selfSigned: Bool) -> Bool {
+        // No signature on it, so none to take off: the script is not called each time the screen redraws.
+        guard draft.operativeSignedAt != nil || draft.managerSignedAt != nil || draft.approvedAt != nil else { return false }
+        return CanonicalBusinessEngine.timesheetEntryChangeWarning(sheet: sheet(draft), selfSigned: selfSigned) != nil
+    }
+
     /// The draft with the signature fields named in `keys` (as stored) blank. Nothing else on it changes.
     static func clearing(_ keys: Set<String>, in draft: TimesheetDraft) -> TimesheetDraft {
         var out = draft

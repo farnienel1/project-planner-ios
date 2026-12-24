@@ -140,12 +140,19 @@ final class Rulebook1151EntryChangeTests: XCTestCase {
 
     func testTheScreenSaysSoFirstOnlyWhenASignatureWouldGo() {
         func warns(_ draft: TimesheetDraft, selfSigned: Bool) -> Bool {
-            CanonicalBusinessEngine.timesheetEntryChangeWarning(sheet: TimesheetOwnerChange.sheet(draft), selfSigned: selfSigned) != nil
+            TimesheetOwnerChange.takesSignatureOff(draft, selfSigned: selfSigned)
         }
         XCTAssertTrue(warns(signedDraft(), selfSigned: false))
         XCTAssertTrue(warns(signedDraft(lineManager: true), selfSigned: true), "an older sign-off")
         XCTAssertFalse(warns(signedDraft(lineManager: true), selfSigned: false), "closed: late extras are separate")
         XCTAssertFalse(warns(TimesheetDraft(), selfSigned: false))
+        // Only the earlier line manager's signature is left on it.
+        var onlyManager = signedDraft(lineManager: true)
+        onlyManager.operativeSignedAt = nil
+        onlyManager.operativeSignedByName = nil
+        onlyManager.operativeSignatureImageBase64 = nil
+        XCTAssertTrue(warns(onlyManager, selfSigned: true))
+        XCTAssertFalse(warns(onlyManager, selfSigned: false), "their line manager signs: closed")
         var exported = signedDraft()
         exported.exportedAt = managerAt
         XCTAssertFalse(warns(exported, selfSigned: true))
