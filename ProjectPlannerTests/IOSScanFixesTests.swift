@@ -410,7 +410,7 @@ final class IOSScanFixesTests: XCTestCase {
         XCTAssertFalse(screen.contains("data.talks += "))
     }
 
-    /// The Issue screen opens on the first talk listed. A built-in talk is dated when this phone reads the library, so by
+    /// The Issue screen opens with a talk already chosen: the newest upload. A built-in talk is dated when this phone reads the library, so by
     /// date alone it would beat a manager's upload, and the wrong talk would be the one already chosen.
     func testUploadsAreListedFirstAndAnIssuedTalkKeepsItsPlace() throws {
         let builtIn = ToolboxTalkLibrary.bundledTalks()
@@ -427,8 +427,7 @@ final class IOSScanFixesTests: XCTestCase {
         XCTAssertEqual(ToolboxTalkLibrary.uploadsFirst(listed).map(\.id), ["NEW", "OLD"] + builtIn.map(\.id))
 
         let screen = try source("Project Planner/Views/ProjectHealthSafetyView.swift")
-        XCTAssertTrue(screen.contains("ToolboxTalkLibrary.uploadsFirst(vm.libraryTalks.filter"))
-        XCTAssertTrue(screen.contains("ToolboxTalkLibrary.uploadsFirst(talks.filter"))
+        XCTAssertTrue(screen.contains("selectedTalkId = preselectedTalkId ?? ToolboxTalkLibrary.uploadsFirst(talks).first?.id"))
     }
 
     // MARK: 6. "Assigned to me" is the rulebook's `tasksAssignedToViewer`

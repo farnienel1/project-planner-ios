@@ -12081,7 +12081,8 @@ extension FirebaseBackend {
     /// `payload` is what changed (dotted `extraEntryReviews.{id}` keys allowed). An existing document
     /// gets `updateData`; a new one gets `setData(merge:)` with dotted keys nested, never dotted.
     /// `storedDocument` is the server copy the caller just read (period fields are written only when
-    /// they differ from it); `documentExists` nil reads the document first.
+    /// they differ from it); `documentExists` nil reads the document first. `counterSign`: the payload puts a line manager's
+    /// signature on the sheet, checked on the stored sheet in the same transaction (`TimesheetCounterSignRefused`).
     func saveTimesheetState(
         organizationId: String,
         userId: String,
@@ -12089,7 +12090,8 @@ extension FirebaseBackend {
         weekEnd: Date,
         payload: [String: Any],
         storedDocument: [String: Any]? = nil,
-        documentExists: Bool? = nil
+        documentExists: Bool? = nil,
+        counterSign: TimesheetCounterSign? = nil
     ) async throws {
         guard let startDayKey = CanonicalBusinessEngine.dayKeyInOrganizationZone(weekStart),
               let endDayKey = CanonicalBusinessEngine.dayKeyInOrganizationZone(weekEnd),
@@ -12172,7 +12174,12 @@ extension FirebaseBackend {
             throw NSError(domain: "FirebaseBackend", code: 409, userInfo: [NSLocalizedDescriptionKey: Self.exportedTimesheetLockedMessage])
         }
         let stamped = WriteMetadata.stamped(data, userId: Auth.auth().currentUser?.uid)
-        if exists {
+        if exists, let counterSign {
+            let refusal = try await Self.runTimesheetCounterSign(
+                db: db, ref: ref, fields: RulebookJSONBox(object: stamped), counterSign: counterSign
+            )
+            if let refusal { throw TimesheetCounterSignRefused(message: refusal) }
+        } else if exists {
             try await ref.updateData(stamped)
         } else {
             // A new document: nest any dotted key (`extraEntryReviews.{id}`) so setData never sees one.
@@ -12189,6 +12196,33 @@ extension FirebaseBackend {
             }
             try await ref.setData(nested, merge: true)
         }
+    }
+
+    /// The write of a line manager's signature: one transaction re-reads the stored sheet and writes the same fields as
+    /// `updateData` would, or nothing when the signature is refused. Answers why it was refused, else nil.
+    nonisolated private static func runTimesheetCounterSign(
+        db: Firestore,
+        ref: DocumentReference,
+        fields: RulebookJSONBox,
+        counterSign: TimesheetCounterSign
+    ) async throws -> String? {
+        let answer = try await db.runTransaction { transaction, errorPointer -> Any? in
+            let snapshot: DocumentSnapshot
+            do {
+                snapshot = try transaction.getDocument(ref)
+            } catch {
+                errorPointer?.pointee = error as NSError
+                return nil
+            }
+            if let stored = snapshot.data(),
+               let refusal = counterSign.refusal(stored: stored, documentId: snapshot.documentID) {
+                return "refused|" + refusal
+            }
+            transaction.updateData(fields.object, forDocument: ref)
+            return "saved"
+        }
+        guard let text = answer as? String, text.hasPrefix("refused|") else { return nil }
+        return String(text.dropFirst("refused|".count))
     }
 
     /// RULEBOOK 1.54.0 (third review of #337, web `stampTimesheetExport`): Export's stamp. In one transaction it re-reads
