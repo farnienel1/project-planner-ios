@@ -185,4 +185,39 @@ extension CanonicalBusinessEngine {
     nonisolated static func materialSendFailureMessage(_ message: String) -> String {
         callJSON("materialSendFailureMessage", arguments: [message]) as? String ?? message
     }
+
+    /// RULEBOOK 1.156.0 §16 `canManageMaterialLine(viewer, line)` for an operative: the lines they added
+    /// (`addedByUserId`), and an older line without one when its `addedBy` is their name or email. `fullName` is the name
+    /// this app writes as `addedBy`. No answer: false.
+    nonisolated static func operativeCanManageMaterialLine(
+        userId: String,
+        fullName: String,
+        email: String,
+        accountName: String?,
+        accountEmail: String?,
+        addedByUserId: String?,
+        addedBy: String
+    ) -> Bool {
+        let person: [String: Any] = ["operativeMode": true, "firstName": fullName, "surname": "", "email": email]
+        let viewer: [String: Any] = [
+            "userId": userId, "person": person,
+            "accountName": RulebookJSON.orNull(accountName), "accountEmail": RulebookJSON.orNull(accountEmail),
+        ]
+        let line: [String: Any] = ["addedByUserId": RulebookJSON.orNull(addedByUserId), "addedBy": addedBy]
+        return callJSON("canManageMaterialLine", arguments: [viewer, line]) as? Bool ?? false
+    }
+
+    /// RULEBOOK 1.156.0 §28 `materialCatalogueDuplicate(item, catalogue)`: the catalogue item that is already this
+    /// material (same name and product code, ignoring case and extra spaces; the brand is not compared).
+    nonisolated static func materialCatalogueDuplicateId(
+        name: String,
+        productCode: String?,
+        catalogue: [(id: String, name: String, productCode: String?)]
+    ) -> String? {
+        let item: [String: Any] = ["name": name, "productCode": RulebookJSON.orNull(productCode)]
+        let rows: [[String: Any]] = catalogue.map { row in
+            ["id": row.id, "name": row.name, "productCode": RulebookJSON.orNull(row.productCode)]
+        }
+        return (callJSON("materialCatalogueDuplicate", arguments: [item, rows]) as? [String: Any])?["id"] as? String
+    }
 }

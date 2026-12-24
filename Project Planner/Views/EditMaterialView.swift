@@ -34,13 +34,16 @@ struct EditMaterialView: View {
         if !userStore.isOperativeMode() {
             return true
         }
-        if let ownerUserId = material.addedByUserId, !ownerUserId.isEmpty {
-            return ownerUserId == currentUser.uid
-        }
-        let normalizedAddedBy = material.addedBy.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let displayName = (userStore.currentUser?.fullName ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let email = (userStore.currentUser?.email ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return normalizedAddedBy == displayName || normalizedAddedBy == email
+        // As before, this screen does not match the signed-in account's own name and email (the list does).
+        return CanonicalBusinessEngine.operativeCanManageMaterialLine(
+            userId: currentUser.uid,
+            fullName: userStore.currentUser?.fullName ?? "",
+            email: userStore.currentUser?.email ?? "",
+            accountName: nil,
+            accountEmail: nil,
+            addedByUserId: material.addedByUserId,
+            addedBy: material.addedBy
+        )
     }
     
     init(material: MaterialItem, isPresented: Binding<Bool>) {
