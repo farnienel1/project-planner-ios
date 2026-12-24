@@ -520,30 +520,11 @@ extension UserStore {
 // MARK: - Leave cover under each day's hours (§5, §9)
 
 extension CanonicalBusinessEngine {
-    /// RULEBOOK 1.23.0 `leaveCoverageRows(input)` with `day` = the working-hours state (`standardDayOn`), so each day of
-    /// the window is read under the hours in effect on it. `day` nil keeps the input's own standard day. Nil when the
-    /// script did not answer.
-    /// RULEBOOK 1.53.0 (A3): `aliasUserIds` — per `personKey`, every other users id the person goes by (`formerUserIds`,
-    /// `sameEmailUserIds`); a labour booking or leave filed under any of them covers the person.
-    nonisolated static func leaveCoverageRows(
-        _ input: CanonicalLeaveCoverageInput,
-        day: Any?,
-        aliasUserIds: [String: [String]] = [:]
-    ) -> [CanonicalLeaveCoverageRow]? {
-        guard day != nil || !aliasUserIds.isEmpty else { return leaveCoverageRows(input) }
-        guard let data = try? JSONEncoder().encode(input),
-              var object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
-        if let day { object["day"] = day }
-        if !aliasUserIds.isEmpty, let people = object["people"] as? [[String: Any]] {
-            object["people"] = people.map { person -> [String: Any] in
-                var row = person
-                if let key = person["personKey"] as? String, let aliases = aliasUserIds[key], !aliases.isEmpty {
-                    row["aliasUserIds"] = aliases
-                }
-                return row
-            }
-        }
-        guard let answer = callJSON("leaveCoverageRows", arguments: [object]),
+    /// RULEBOOK 1.148.0 §5, §9 `leaveCoverageRowsForDays(input)`: annual leave against bookings over a range of
+    /// organisation days, from the people, jobs, bookings and leave lists. A clash names the job, then its time ("C123
+    /// Station Rd 07:30–16:00"; owner 23 Dec, A-Q1). Nil when the script did not answer.
+    nonisolated static func leaveCoverageRowsForDays(_ input: [String: Any]) -> [CanonicalLeaveCoverageRow]? {
+        guard let answer = callJSON("leaveCoverageRowsForDays", arguments: [input]),
               JSONSerialization.isValidJSONObject(answer),
               let rows = try? JSONSerialization.data(withJSONObject: answer) else { return nil }
         return try? JSONDecoder().decode([CanonicalLeaveCoverageRow].self, from: rows)
