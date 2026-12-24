@@ -322,32 +322,13 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
         id.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     }
 
-    /// `reminded`: the people reminded (0: nothing written). `saved`: every reminder stamp was stored.
+    /// `reminded`: the people still to sign (0: nothing written). `saved`: the reminder was stored; only then is anyone
+    /// told. RULEBOOK 1.152.0 §39 `toolboxTalkReminder`: the stamp never touches a person's signature, so somebody who
+    /// signed since this screen loaded stays signed.
     func sendReminder(issueId: String, firebaseBackend: FirebaseBackend, userStore: UserStore) async -> (reminded: Int, saved: Bool) {
         guard let issue = data.issues.first(where: { $0.id == issueId }) else { return (0, false) }
-        let pendingUserIds = data.signatures
-            .filter { $0.issueId == issueId && $0.status == .pending }
-            .map(\.userId)
-        guard !pendingUserIds.isEmpty else { return (0, false) }
-        for idx in data.signatures.indices where data.signatures[idx].issueId == issueId && data.signatures[idx].status == .pending {
-            data.signatures[idx].reminderSentAt = Date()
-        }
-        guard let orgId = organizationId(firebaseBackend: firebaseBackend, userStore: userStore) else { return (pendingUserIds.count, false) }
-        // RULEBOOK 1.8.0 §1: each reminder stamp is that signer's own entry (`healthSafetySignatureWriteFields`).
-        var stampsSaved = true
-        for signature in data.signatures where signature.issueId == issueId && signature.status == .pending {
-            do {
-                try await firebaseBackend.saveHealthSafetySignature(signature, project: project, organizationId: orgId)
-            } catch {
-                errorMessage = error.localizedDescription
-                stampsSaved = false
-            }
-        }
-        let talkTitle = libraryTalks.first(where: { $0.id == issue.talkId })?.title
-            ?? data.ramsDocuments.first(where: { $0.id == issue.ramsDocumentId })?.title
-            ?? "H&S sign-off"
-        // RULEBOOK §13 catalog `hs_toolbox_reminder`: `toolboxTalkRecipients` (the unsigned people without the
-        // signed-in sender), each row stamped with `actorUserId`.
+        let now = Date()
+        // RULEBOOK §13 catalog `hs_toolbox_reminder`: never the signed-in sender; each row stamped with `actorUserId`.
         let senderUid = Auth.auth().currentUser?.uid
         let sender: Any
         if let me = userStore.currentUser {
@@ -355,32 +336,62 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
         } else {
             sender = senderUid ?? ""
         }
-        let recipients = CanonicalBusinessEngine.toolboxTalkRecipients(
-            ids: pendingUserIds,
-            issuer: sender,
-            roster: RulebookPeople.roster(userStore.organizationUsers)
-        ) ?? []
-        for userId in recipients {
+        let title = CanonicalBusinessEngine.toolboxReminderTalkTitle(
+            talkId: issue.talkId,
+            ramsDocumentId: issue.ramsDocumentId,
+            talks: libraryTalks.filter { $0.id == issue.talkId }.map { (id: $0.id, title: $0.title) },
+            ramsDocuments: data.ramsDocuments.map { (id: $0.id, title: $0.title) }
+        )
+        guard let title, let reminder = CanonicalBusinessEngine.toolboxTalkReminder(
+            issueId: issue.id,
+            publishAt: issue.publishAt,
+            signatures: data.signatures
+                .filter { $0.issueId == issueId }
+                .map { (id: $0.id, issueId: $0.issueId, userId: $0.userId, status: $0.status.rawValue) },
+            talkTitle: title,
+            sender: sender,
+            roster: RulebookPeople.roster(userStore.organizationUsers),
+            jobId: project.documentId,
+            isSmallWorks: project.isSmallWorksDocument,
+            now: now
+        ) else {
+            errorMessage = CanonicalWriteUnavailableError(function: "toolboxTalkReminder").localizedDescription
+            return (0, false)
+        }
+        let pending = reminder.pendingUserIds
+        guard !pending.isEmpty else { return (0, false) }
+        guard let orgId = organizationId(firebaseBackend: firebaseBackend, userStore: userStore) else {
+            errorMessage = "Cannot save without organization."
+            return (pending.count, false)
+        }
+        do {
+            try await firebaseBackend.saveToolboxReminder(reminder, project: project, organizationId: orgId)
+        } catch {
+            errorMessage = "The reminder was not sent. \(error.localizedDescription) Try again."
+            return (pending.count, false)
+        }
+        for idx in data.signatures.indices where data.signatures[idx].issueId == issueId
+            && data.signatures[idx].status == .pending && pending.contains(data.signatures[idx].userId) {
+            data.signatures[idx].reminderSentAt = now
+        }
+        for notice in reminder.notices {
             let notification = AppNotification(
                 organizationId: orgId,
                 type: .hsToolboxReminder,
-                title: "Toolbox Talk Reminder",
-                message: "\(talkTitle) is still awaiting your signature.",
-                userId: userId,
+                title: notice.title,
+                message: notice.message,
+                userId: notice.userId,
                 // RULEBOOK 1.79.0 `notificationRelatedId`: `hs_toolbox_reminder` names the job the talk is on (its stored
                 // id) with the job's collection, so the reminder opens that job's Health & safety.
-                relatedKey: CanonicalBusinessEngine.callJSON(
-                    "notificationRelatedIdFor",
-                    arguments: ["hs_toolbox_reminder", project.documentId]
-                ) as? String ?? project.documentId,
+                relatedKey: notice.relatedId ?? project.documentId,
                 isRead: false,
-                createdAt: Date(),
+                createdAt: now,
                 requiresPermission: nil,
                 catalogue: project.isSmallWorksDocument ? "smallWorks" : "projects"
             )
             try? await firebaseBackend.saveNotification(notification, organizationId: orgId, actorUserId: senderUid)
         }
-        return (pendingUserIds.count, stampsSaved)
+        return (pending.count, true)
     }
 
     /// Returns whether the removal was saved.
@@ -1062,7 +1073,11 @@ struct ProjectHealthSafetyView: View {
                     let reminder = await vm.sendReminder(issueId: issue.id, firebaseBackend: firebaseBackend, userStore: userStore)
                     let reminded = reminder.reminded
                     await MainActor.run {
-                        reminderSuccessMessage = reminded > 0 ? "Toolbox Reminder Sent." : "No pending recipients to remind."
+                        if reminded == 0 {
+                            reminderSuccessMessage = "No pending recipients to remind."
+                        } else if reminder.saved {
+                            reminderSuccessMessage = "Toolbox Reminder Sent."
+                        }
                         if reminded > 0 { Feedback.saved(reminder.saved) }
                     }
                 }

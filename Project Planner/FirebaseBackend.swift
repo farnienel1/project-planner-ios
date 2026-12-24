@@ -12794,7 +12794,7 @@ extension FirebaseBackend {
         }
     }
 
-    /// RULEBOOK 1.8.0 §1: one person signing (or being reminded on) one issue — `healthSafetySignatureWriteFields`, a
+    /// RULEBOOK 1.8.0 §1: one person signing one issue — `healthSafetySignatureWriteFields`, a
     /// field-path update of `signatureRecords.{key}` plus an `arrayUnion` of the row onto `signatures` (older builds
     /// read the array), in one `update`. Two signers write different keys, so neither signature is lost.
     func saveHealthSafetySignature(_ signature: HSToolboxSignature, project: Project, organizationId: String) async throws {
@@ -12828,6 +12828,38 @@ extension FirebaseBackend {
                 "signatures": FieldValue.arrayUnion([arrayRow]),
             ], userId: currentUser?.uid), merge: true)
         }
+    }
+
+    /// RULEBOOK 1.152.0 §39 `toolboxTalkReminder`: every reminder stamp in one `update`, each value at its own field path
+    /// inside the person's entry. Never `saveHealthSafetySignature`, which writes the whole entry as pending: somebody
+    /// who had signed since the sender's copy was read could lose their signature.
+    func saveToolboxReminder(_ reminder: RulebookToolboxReminder, project: Project, organizationId: String) async throws {
+        let resolved = await resolveOrganizationIdForFirebaseWrites(preferredFallback: organizationId)
+            ?? normalizedOrganizationId(organizationId)
+        let orgId = try await ensureReadableOrganization(resolved)
+        let ref = hsStateDocumentRef(organizationId: orgId, project: project)
+        do {
+            try await ref.updateData(Self.toolboxReminderUpdate(reminder, userId: currentUser?.uid))
+        } catch {
+            let nsError = error as NSError
+            guard nsError.domain == "FIRFirestoreErrorDomain", nsError.code == 5 else { throw error }
+            // The talk is still in an older document only: create the shared one, as `saveHealthSafetySignature` does,
+            // with the stamps as nested maps (never a dotted key).
+            var entries: [String: [String: Any]] = [:]
+            for write in reminder.fieldWrites { entries[write.path[1], default: [:]][write.path[2]] = write.value }
+            try await ref.setData(WriteMetadata.stamped([
+                "signatureRecords": entries,
+                "signatures": FieldValue.arrayUnion(reminder.arrayRows),
+            ], userId: currentUser?.uid), merge: true)
+        }
+    }
+
+    /// The `updateData` map of a reminder: each value at its field path, the rows unioned once, metadata.
+    nonisolated static func toolboxReminderUpdate(_ reminder: RulebookToolboxReminder, userId: String?) -> [AnyHashable: Any] {
+        var update: [AnyHashable: Any] = ["signatures": FieldValue.arrayUnion(reminder.arrayRows)]
+        for write in reminder.fieldWrites { update[FieldPath(write.path)] = write.value }
+        for (key, value) in WriteMetadata.fields(userId: userId) { update[key] = value }
+        return update
     }
 
     /// The same signature write as `saveHealthSafetySignature`, handed to Firestore's own write queue WITHOUT waiting
