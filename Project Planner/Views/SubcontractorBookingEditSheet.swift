@@ -9,24 +9,6 @@ import SwiftUI
 /// no unpaid break. Every save wrote custom hours, so an untouched Full day went from 1.00 to 1.06 days on the Weekly
 /// report and an AM from 0.5 to 1.06.
 enum SubcontractorBookingHoursEdit {
-    /// What the sheet opens on (`editSlotChoices`): a stored AM or PM on its own half.
-    static func openedChoice(_ booking: SubcontractorBooking, policy callerPolicy: OrgPayrollTimePolicy) -> OperativeDayBookingChoice {
-        let opened = CanonicalBusinessEngine.editSlotOpenedTimes(
-            storedTimeSlot: booking.timeSlot.rawValue,
-            workStartTime: booking.workStartTime,
-            workEndTime: booking.workEndTime,
-            on: booking.date,
-            policy: CanonicalBusinessEngine.payrollPolicyInEffect(on: booking.date, fallback: callerPolicy)
-        )
-        return OperativeDayBookingChoice(
-            timeSlot: booking.timeSlot,
-            workStartTime: opened?.start ?? booking.workStartTime,
-            workEndTime: opened?.end ?? booking.workEndTime,
-            isBreakRemoved: true,
-            otMultiplierOverride: nil
-        )
-    }
-
     /// `booking` with the hours on Save (`editHoursOnlySave`): untouched wheels keep its slot, times and break.
     static func edited(
         _ booking: SubcontractorBooking,
@@ -74,7 +56,7 @@ struct SubcontractorBookingEditSheet: View {
     let onDismiss: () -> Void
 
     @State private var isSaving = false
-    /// Why the save did not happen; the sheet stays open.
+    /// Why the save did not happen, shown before the sheet closes.
     @State private var saveRefusalMessage: String?
     @State private var selectedContactIds: Set<UUID>
 
@@ -105,13 +87,18 @@ struct SubcontractorBookingEditSheet: View {
         subcontractor?.name ?? "Subcontractor"
     }
 
-    var body: some View {
-        let openedChoice = SubcontractorBookingHoursEdit.openedChoice(booking, policy: payrollTimePolicy)
-        let openedTimes = OperativeCustomHoursSheet.openingTimes(
-            policy: payrollTimePolicy,
-            referenceDay: booking.date,
-            initialChoice: openedChoice
+    /// What the sheet opens on.
+    private var initialChoice: OperativeDayBookingChoice {
+        OperativeDayBookingChoice(
+            timeSlot: booking.timeSlot,
+            workStartTime: booking.workStartTime,
+            workEndTime: booking.workEndTime,
+            isBreakRemoved: true,
+            otMultiplierOverride: nil
         )
+    }
+
+    var body: some View {
         VStack(spacing: 0) {
             if let subcontractor, !subcontractor.contacts.isEmpty {
                 bookedOperativesSection(subcontractor: subcontractor)
@@ -119,7 +106,6 @@ struct SubcontractorBookingEditSheet: View {
             }
             OperativeCustomHoursSheet(
                 policy: payrollTimePolicy,
-                referenceDay: booking.date,
                 title: "Edit booking",
                 subtitle: booking.date.formatted(date: .abbreviated, time: .omitted),
                 headerName: subName,
@@ -129,9 +115,9 @@ struct SubcontractorBookingEditSheet: View {
                 showsBreakdown: false,
                 showsFooterNote: false,
                 forceSolidBlueTimeline: true,
-                initialChoice: openedChoice,
+                initialChoice: initialChoice,
                 onSave: { start, end, _, _ in
-                    saveBooking(start: start, end: end, openedTimes: openedTimes)
+                    saveBooking(start: start, end: end)
                 },
                 onCancel: onDismiss,
                 onDelete: removeAction,
@@ -140,6 +126,10 @@ struct SubcontractorBookingEditSheet: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .bookingNotSavedAlert($saveRefusalMessage)
+        // The sheet closes after a refused save, as before, once the message is read.
+        .onChange(of: saveRefusalMessage) { old, new in
+            if old != nil, new == nil { onDismiss() }
+        }
     }
 
     @ViewBuilder
@@ -189,9 +179,15 @@ struct SubcontractorBookingEditSheet: View {
         .background(Color(.systemGroupedBackground))
     }
 
-    private func saveBooking(start: String, end: String, openedTimes: (start: String, end: String)) {
+    private func saveBooking(start: String, end: String) {
         if isSaving { return }
         isSaving = true
+        // The sheet is given no day, so it opens on today's working hours (its own default).
+        let openedTimes = OperativeCustomHoursSheet.openingTimes(
+            policy: payrollTimePolicy,
+            referenceDay: Date(),
+            initialChoice: initialChoice
+        )
         var updated = SubcontractorBookingHoursEdit.edited(booking, start: start, end: end, openedTimes: openedTimes)
         updated.bookedContactIds = Array(selectedContactIds)
         updated.updatedAt = Date()

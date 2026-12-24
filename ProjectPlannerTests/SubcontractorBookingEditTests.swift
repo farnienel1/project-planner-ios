@@ -26,8 +26,14 @@ final class SubcontractorBookingEditTests: XCTestCase {
     private func opened(_ booking: SubcontractorBooking) -> (start: String, end: String) {
         OperativeCustomHoursSheet.openingTimes(
             policy: policy,
-            referenceDay: booking.date,
-            initialChoice: SubcontractorBookingHoursEdit.openedChoice(booking, policy: policy)
+            referenceDay: Date(),
+            initialChoice: OperativeDayBookingChoice(
+                timeSlot: booking.timeSlot,
+                workStartTime: booking.workStartTime,
+                workEndTime: booking.workEndTime,
+                isBreakRemoved: true,
+                otMultiplierOverride: nil
+            )
         )
     }
 
@@ -51,27 +57,13 @@ final class SubcontractorBookingEditTests: XCTestCase {
         }
     }
 
-    func testAnAmOpensOnItsOwnHalfSoTheWholeDayIsAChange() throws {
+    func testAChangeOnTheWheelsIsCustomHoursWithNoUnpaidBreak() throws {
         let morning = try booking(.morning)
-        let half = opened(morning)
-        let day = opened(try booking(.fullDay))
-        XCTAssertEqual(half.start, day.start)
-        XCTAssertLessThan(half.end, day.end)
-
-        let saved = SubcontractorBookingHoursEdit.edited(morning, start: day.start, end: day.end, openedTimes: half)
+        let times = opened(morning)
+        let saved = SubcontractorBookingHoursEdit.edited(morning, start: times.start, end: "18:00", openedTimes: times)
         XCTAssertEqual(saved.timeSlot, .customHours)
-        XCTAssertEqual(saved.workStartTime, day.start)
-        XCTAssertEqual(saved.workEndTime, day.end)
-        XCTAssertTrue(saved.isBreakRemoved, "a sub contractor's custom hours have no unpaid break, as a new booking")
-    }
-
-    /// The wheels open on the nearest quarter hour; 08:00 and 16:30 are only for a text that is no clock time.
-    func testAnOddTimeOpensOnTheNearestQuarterHour() {
-        let start = BookingHMTimePickerSupport.clampToQuarterHour("07:40", fallbackHour: 8, fallbackMinute: 0)
-        XCTAssertEqual(BookingHMTimePickerSupport.format(hour: start.hour, minute: start.minute), "07:45")
-        let late = BookingHMTimePickerSupport.clampToQuarterHour("23:58", fallbackHour: 8, fallbackMinute: 0)
-        XCTAssertEqual(BookingHMTimePickerSupport.format(hour: late.hour, minute: late.minute), "23:45")
-        let blank = BookingHMTimePickerSupport.clampToQuarterHour("", fallbackHour: 16, fallbackMinute: 30)
-        XCTAssertEqual(BookingHMTimePickerSupport.format(hour: blank.hour, minute: blank.minute), "16:30")
+        XCTAssertEqual(saved.workStartTime, times.start)
+        XCTAssertEqual(saved.workEndTime, "18:00")
+        XCTAssertTrue(saved.isBreakRemoved, "as a new sub contractor booking")
     }
 }

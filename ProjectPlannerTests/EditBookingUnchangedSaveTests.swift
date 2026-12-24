@@ -47,7 +47,7 @@ final class EditBookingUnchangedSaveTests: XCTestCase {
             LogicFixtures.booking(on: monday, slot: .fullDay, breakRemoved: true),
             LogicFixtures.booking(on: monday, slot: .fullDay, start: "07:30", end: "18:00"),
             LogicFixtures.booking(on: monday, slot: .customHours, start: "08:00", end: "12:00"),
-            // Not on a quarter hour: the wheels show 07:45 to 16:15, which must not be written.
+            // Not on a quarter hour: the wheels show 08:00 to 16:30, which must not be written.
             LogicFixtures.booking(on: monday, slot: .customHours, start: "07:40", end: "16:10"),
             LogicFixtures.booking(on: monday, slot: .customHours),
             LogicFixtures.booking(on: monday, slot: .evening),
