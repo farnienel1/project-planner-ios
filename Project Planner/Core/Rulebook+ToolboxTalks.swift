@@ -134,6 +134,55 @@ extension CanonicalBusinessEngine {
         return order
     }
 
+    /// `toolboxTalksToSign`: how many talks one person still has to sign on a job (`bannerCount`), and the id of their
+    /// signature on each issued talk by issue id, the signed one when they are on it under two of their ids. Nil when the
+    /// script did not answer.
+    nonisolated static func toolboxTalksToSign(
+        issues: [(id: String, publishAt: Date?, issuedAt: Date)],
+        signatures: [(id: String, issueId: String, userId: String, status: String)],
+        personIds: [String],
+        now: Date,
+        timeZone: String
+    ) -> (count: Int, signatureIds: [String: String])? {
+        let issueRows = issues.map { issue -> [String: Any] in
+            [
+                "id": issue.id,
+                "publishAtMs": issue.publishAt.map { ($0.timeIntervalSince1970 * 1000).rounded() as Any } ?? NSNull(),
+                "issuedAtMs": (issue.issuedAt.timeIntervalSince1970 * 1000).rounded(),
+            ]
+        }
+        let input: [String: Any] = [
+            "issues": issueRows,
+            "signatures": toolboxSignatureRows(signatures),
+            "personIds": personIds,
+            "nowMs": (now.timeIntervalSince1970 * 1000).rounded(),
+            "timeZone": timeZone,
+        ]
+        guard let answer = callJSON("toolboxTalksToSign", arguments: [input]) as? [String: Any],
+              let count = (answer["bannerCount"] as? NSNumber)?.intValue,
+              let rows = answer["assigned"] as? [[String: Any]] else { return nil }
+        var signatureIds: [String: String] = [:]
+        for row in rows {
+            if let issueId = row["issueId"] as? String { signatureIds[issueId] = row["signatureId"] as? String }
+        }
+        return (count: count, signatureIds: signatureIds)
+    }
+
+    /// `toolboxRowsStillToSign`: how many signatures are still waited for. Somebody who signed a talk under another of
+    /// their ids is not one. Nil when the script did not answer.
+    nonisolated static func toolboxStillToSignCount(
+        signatures: [(id: String, issueId: String, userId: String, status: String)],
+        roster: [[String: Any]]
+    ) -> Int? {
+        (callJSON("toolboxRowsStillToSign", arguments: [toolboxSignatureRows(signatures), roster]) as? [Any])?.count
+    }
+
+    nonisolated private static func toolboxSignatureRows(
+        _ signatures: [(id: String, issueId: String, userId: String, status: String)]
+    ) -> [[String: Any]] {
+        signatures.map { ["id": $0.id, "issueId": $0.issueId, "userId": $0.userId, "status": $0.status] }
+    }
+
     /// What one press writes, from the job's Health & Safety document as it is stored now (nil: none yet). Nil when the
     /// script did not answer: write nothing.
     nonisolated static func toolboxTalkWrite(_ change: RulebookToolboxChange, stored: [String: Any]?) -> RulebookToolboxWrite? {
@@ -208,7 +257,7 @@ extension CanonicalBusinessEngine {
         ]
         let input: [String: Any] = [
             "issue": issue,
-            "signatures": signatures.map { ["id": $0.id, "issueId": $0.issueId, "userId": $0.userId, "status": $0.status] },
+            "signatures": toolboxSignatureRows(signatures),
             "talkTitle": talkTitle,
             "sender": sender,
             "roster": roster,
@@ -250,9 +299,24 @@ extension CanonicalBusinessEngine {
     }
 }
 
-/// Who can be sent a toolbox talk. Not a rule: the rulebook answers.
+/// The rulebook's answers about the people a toolbox talk goes to, kept so a redraw does not ask again. Not a rule.
 enum ToolboxRecipients {
     private static let memo = RulebookAnswerMemo<String, Bool>(limit: 2048)
+    private static let stillToSignMemo = RulebookAnswerMemo<[String], Int>(limit: 16)
+
+    /// `toolboxRowsStillToSign`: how many of `signatures` are still waited for.
+    static func stillToSign(_ signatures: [HSToolboxSignature], users: [AppUser]) -> Int {
+        let unsigned = signatures.filter { $0.status == .pending }.count
+        guard unsigned > 0, unsigned < signatures.count else { return unsigned }
+        let key: [String] = signatures.map { "\($0.issueId)|\($0.userId)|\($0.status.rawValue)" }
+            + users.map { ([$0.id, $0.email] + $0.formerUserIds + $0.sameEmailUserIds).joined(separator: "|") }
+        return stillToSignMemo.value(for: key) {
+            CanonicalBusinessEngine.toolboxStillToSignCount(
+                signatures: signatures.map { (id: $0.id, issueId: $0.issueId, userId: $0.userId, status: $0.status.rawValue) },
+                roster: RulebookPeople.roster(users)
+            )
+        } ?? unsigned
+    }
 
     /// `toolboxTalkRecipientEligible`: never somebody who has not finished signing up (owner, 24 Dec) or has no app login
     /// (owner, 7 Nov); neither could sign. Listed when the script does not answer.

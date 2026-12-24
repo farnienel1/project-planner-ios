@@ -1012,8 +1012,28 @@ struct ProjectHealthSafetyView: View {
         project.isSmallWorksDocument ? "Small Work" : "Project"
     }
 
+    /// Everyone's unsigned rows, a scheduled talk's included as before (Q8, 23 Dec, is open). Somebody who signed under
+    /// another of their ids is not waited for (RULEBOOK §1, 1.157.0).
     private var pendingSignatureCount: Int {
-        vm.data.signatures.filter { $0.status == .pending }.count
+        ToolboxRecipients.stillToSign(vm.data.signatures, users: userStore.organizationUsers)
+    }
+
+    /// What the signed-in person is asked to sign here (RULEBOOK 1.152.0 §39): one talk sent to two of their ids is one,
+    /// and signed once it is signed under either.
+    private func talksToSign(_ mine: Set<String>) -> (count: Int, signatureIds: [String: String])? {
+        CanonicalBusinessEngine.toolboxTalksToSign(
+            issues: vm.data.issues.map { (id: $0.id, publishAt: $0.publishAt, issuedAt: $0.issuedAt) },
+            signatures: vm.data.signatures.map { (id: $0.id, issueId: $0.issueId, userId: $0.userId, status: $0.status.rawValue) },
+            personIds: Array(mine),
+            now: Date(),
+            timeZone: OrganizationRulebookContext.timeZoneIdentifier
+        )
+    }
+
+    /// The signed-in person's signature row on a talk: the one `talksToSign` names, else their first.
+    private func mySignature(on issueId: String, mine: Set<String>, signatureIds: [String: String]) -> HSToolboxSignature? {
+        let rows = vm.signatures(for: issueId).filter { mine.contains(ProjectHealthSafetyViewModel.idKey($0.userId)) }
+        return rows.first(where: { $0.id == signatureIds[issueId] }) ?? rows.first
     }
 
     /// Navy header context (same site name, job number and kind the old blue hero card showed).
@@ -1235,14 +1255,13 @@ struct ProjectHealthSafetyView: View {
         }
         .sheet(item: $selectedIssueToView) { issue in
             let mine = myIdKeys
+            let signature = mySignature(on: issue.id, mine: mine, signatureIds: talksToSign(mine)?.signatureIds ?? [:])
             HSSignedTalkView(
                 issue: issue,
                 talk: vm.libraryTalks.first(where: { $0.id == issue.talkId }),
                 rams: vm.data.ramsDocuments.first(where: { $0.id == issue.ramsDocumentId }),
-                signature: vm.signatures(for: issue.id).first(where: { mine.contains(ProjectHealthSafetyViewModel.idKey($0.userId)) }),
-                isPendingSync: vm.signatures(for: issue.id)
-                    .first(where: { mine.contains(ProjectHealthSafetyViewModel.idKey($0.userId)) })
-                    .map(vm.isPendingSync) ?? false
+                signature: signature,
+                isPendingSync: signature.map(vm.isPendingSync) ?? false
             )
         }
         .sheet(item: $selectedTalkForPreview) { talk in
@@ -1401,8 +1420,7 @@ struct ProjectHealthSafetyView: View {
     }
 
     private var operativeSegments: [HSSegmented<HSOperativeTab>.Item] {
-        let mine = myIdKeys
-        let pendingMine = vm.data.signatures.filter { mine.contains(ProjectHealthSafetyViewModel.idKey($0.userId)) && $0.status == .pending }.count
+        let pendingMine = talksToSign(myIdKeys)?.count ?? 0
         return [
             .init(id: .toolbox, title: "Toolbox", icon: "checkmark.seal.fill", count: pendingMine),
             .init(id: .rams, title: "RAMS", icon: "doc.richtext.fill", count: vm.data.ramsDocuments.count),
@@ -1491,8 +1509,9 @@ struct ProjectHealthSafetyView: View {
         let myUserId = userStore.currentUser?.id ?? ""
         guard !myUserId.isEmpty else { return [] }
         let mine = myIdKeys
+        let signatureIds = talksToSign(mine)?.signatureIds ?? [:]
         return vm.visibleIssues().compactMap { issue in
-            guard let signature = vm.signatures(for: issue.id).first(where: { mine.contains(ProjectHealthSafetyViewModel.idKey($0.userId)) }) else { return nil }
+            guard let signature = mySignature(on: issue.id, mine: mine, signatureIds: signatureIds) else { return nil }
             return (issue, signature)
         }
         .sorted { $0.issue.issuedAt > $1.issue.issuedAt }
@@ -1988,8 +2007,7 @@ struct ProjectHealthSafetyView: View {
 
     private var operativeContent: some View {
         VStack(alignment: .leading, spacing: 0) {
-            let mine = myIdKeys
-            let pendingCount = vm.data.signatures.filter { mine.contains(ProjectHealthSafetyViewModel.idKey($0.userId)) && $0.status == .pending }.count
+            let pendingCount = talksToSign(myIdKeys)?.count ?? 0
             if pendingCount > 0 {
                 HStack(spacing: 10) {
                     Image(systemName: "exclamationmark.circle.fill")
@@ -2030,6 +2048,7 @@ struct ProjectHealthSafetyView: View {
             }
 
             let mine = myIdKeys
+            let signatureIds = talksToSign(mine)?.signatureIds ?? [:]
             let filteredIssues = vm.visibleIssues().filter { issue in
                 let assigned = vm.signatures(for: issue.id).contains(where: { mine.contains(ProjectHealthSafetyViewModel.idKey($0.userId)) })
                 guard assigned else { return false }
@@ -2049,8 +2068,7 @@ struct ProjectHealthSafetyView: View {
                 VStack(spacing: HSMetric.rowGap) {
                     ForEach(filteredIssues, id: \.id) { issue in
                         let talk = vm.libraryTalks.first(where: { $0.id == issue.talkId })
-                        let mySignature = vm.signatures(for: issue.id).first(where: { mine.contains(ProjectHealthSafetyViewModel.idKey($0.userId)) })
-                        let isPending = mySignature?.status != .signed
+                        let isPending = mySignature(on: issue.id, mine: mine, signatureIds: signatureIds)?.status != .signed
                         let overdue = isPending && isIssueOverdue(issue)
                         HSTalkCard(
                             title: vm.issueDisplayTitle(issue),
