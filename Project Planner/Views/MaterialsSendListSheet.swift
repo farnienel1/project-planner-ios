@@ -419,7 +419,7 @@ struct MaterialsSendListSheet: View {
                     .textInputAutocapitalization(.never)
                 if oneOffNeedsName {
                     // Web parity: an email without a name is not sent until it has one.
-                    Text("Add a name to include this email.")
+                    Text(CanonicalBusinessEngine.materialOneOffNeedsNameMessage)
                         .font(.system(size: 11))
                         .foregroundStyle(.orange)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -433,13 +433,18 @@ struct MaterialsSendListSheet: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 Button("Add") {
-                    guard let parsed = pendingOneOff else { return }
-                    oneOffRecipients.append(parsed)
+                    guard typedOneOff != nil else { return }
+                    let added = oneOffAdded
+                    if let message = added.message {
+                        sendErrorMessage = message
+                        return
+                    }
+                    oneOffRecipients = added.rows
                     newRecipientName = ""
                     newEmail = ""
                 }
                 .accessibilityIdentifier("materialsSendList.add")
-                .disabled(pendingOneOff == nil)
+                .disabled(typedOneOff == nil)
                 .frame(maxWidth: .infinity, alignment: .trailing)
                 .id(Self.oneOffAddAnchor)
             }
@@ -559,26 +564,35 @@ struct MaterialsSendListSheet: View {
         return CanonicalBusinessEngine.canSendMaterialOrders(UserStore.staffAccountRole(for: user))
     }
 
-    /// A filled-in one-off row (name + email) counts without pressing Add (web parity), while there is room under
-    /// `MATERIAL_ORDER_TYPED_RECIPIENTS_MAX` and it is not already listed.
-    private var pendingOneOff: OneOffRecipient? {
-        let name = newRecipientName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let email = newEmail.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty, email.contains("@") else { return nil }
-        guard !oneOffRecipients.contains(where: { $0.email.caseInsensitiveCompare(email) == .orderedSame }) else { return nil }
-        guard oneOffRecipients.count < CanonicalBusinessEngine.materialOrderTypedRecipientsMax else { return nil }
-        return OneOffRecipient(name: name, email: email)
+    /// A filled-in one-off row (name + email, `materialOneOffRecipient`): counts without pressing Add (web parity).
+    private var typedOneOff: OneOffRecipient? {
+        CanonicalBusinessEngine.materialOneOffRecipient(name: newRecipientName, email: newEmail)
+            .map { OneOffRecipient(name: $0.name, email: $0.email) }
+    }
+
+    /// RULEBOOK 1.160.0 §28 (owner 23 Dec) `materialOneOffRecipientsWith`: the one-off rows with the typed one, for Add and
+    /// for the send. An address already listed is replaced, so a wrong name can be corrected; a fourth typed address is
+    /// refused with `message`, and nothing is added or sent.
+    private var oneOffAdded: (rows: [OneOffRecipient], message: String?) {
+        guard let typed = typedOneOff else { return (oneOffRecipients, nil) }
+        let all = oneOffRecipients + [typed]
+        guard let answer = CanonicalBusinessEngine.materialOneOffRecipientsWith(
+            listed: oneOffRecipients.map(\.email),
+            typed: typed.email,
+            savedContactEmails: wholesalers.flatMap(\.contacts).map(\.email),
+            senderEmail: userStore.currentUser?.email
+        ) else { return (all, nil) }
+        return (answer.order.map { all[$0] }, answer.message)
     }
 
     /// One-off recipients the send uses: the added rows plus a filled-in row not yet added.
     private var effectiveOneOffRecipients: [OneOffRecipient] {
-        pendingOneOff.map { oneOffRecipients + [$0] } ?? oneOffRecipients
+        oneOffAdded.rows
     }
 
-    /// An email typed without a name: shown as a hint, not sent.
+    /// An email typed without a name: shown as a hint, not sent (`materialOneOffNeedsName`).
     private var oneOffNeedsName: Bool {
-        newEmail.trimmingCharacters(in: .whitespacesAndNewlines).contains("@")
-            && newRecipientName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        CanonicalBusinessEngine.materialOneOffNeedsName(name: newRecipientName, email: newEmail)
     }
 
     private var recipientCount: Int {
@@ -604,6 +618,11 @@ struct MaterialsSendListSheet: View {
         guard !selectedMaterialIds.isEmpty, recipientCount > 0 else { return }
         guard canSendOrders else {
             sendErrorMessage = "Only admins and managers can send quotes and orders."
+            return
+        }
+        // RULEBOOK 1.160.0 §28: a fourth typed address is said, and nothing is sent; never to the first three alone.
+        if let message = oneOffAdded.message {
+            sendErrorMessage = message
             return
         }
         // RULEBOOK 1.15.0 §16 `materialOrderRecipientCheck`: saved wholesaler contacts, the sender's copy, at most 3
@@ -671,10 +690,6 @@ struct MaterialsSendListSheet: View {
         let userPhone = userStore.currentUser?.mobileNumber?.trimmingCharacters(in: .whitespacesAndNewlines)
         let userEmail = userStore.currentUser?.email ?? ""
         let orgName = firebaseBackend.currentOrganization?.name ?? ""
-        var senderSignature = userName
-        if let phone = userPhone, !phone.isEmpty { senderSignature += "\n\(phone)" }
-        if !userEmail.isEmpty { senderSignature += "\n\(userEmail)" }
-        if !orgName.isEmpty { senderSignature += "\n\(orgName)" }
 
         var request = MaterialOrderRequest(
             projectId: project.id,
@@ -683,7 +698,8 @@ struct MaterialsSendListSheet: View {
             siteAddress: project.siteAddress,
             materials: items,
             requestType: type,
-            sentBy: senderSignature,
+            // Owner 23 Dec: the sender's name only, never their phone, email or company.
+            sentBy: userName,
             recipientContacts: contacts,
             senderName: userName,
             senderEmail: userEmail,

@@ -73,4 +73,42 @@ extension CanonicalBusinessEngine {
             typed: (row["typed"] as? [Any])?.compactMap { $0 as? String } ?? []
         )
     }
+
+    /// RULEBOOK 1.147.0 §28 `materialOneOffRecipient(name, email)`: a typed recipient, trimmed; nil until there is a name
+    /// and an email with an "@".
+    nonisolated static func materialOneOffRecipient(name: String, email: String) -> (name: String, email: String)? {
+        guard let row = callJSON("materialOneOffRecipient", arguments: [name, email]) as? [String: Any],
+              let cleanName = row["name"] as? String, let cleanEmail = row["email"] as? String else { return nil }
+        return (cleanName, cleanEmail)
+    }
+
+    /// `materialOneOffNeedsName(name, email)`: an email typed without a name.
+    nonisolated static func materialOneOffNeedsName(name: String, email: String) -> Bool {
+        callJSON("materialOneOffNeedsName", arguments: [name, email]) as? Bool ?? false
+    }
+
+    /// `MATERIAL_ONE_OFF_NEEDS_NAME_MESSAGE`.
+    nonisolated static var materialOneOffNeedsNameMessage: String {
+        constant("MATERIAL_ONE_OFF_NEEDS_NAME_MESSAGE", as: String.self) ?? "Add a name to include this email."
+    }
+
+    /// RULEBOOK 1.160.0 §28 (owner 23 Dec) `materialOneOffRecipientsWith(rows, recipient, known)`: the one-off list once
+    /// `typed` is added. `order` holds places in `listed`, and `listed.count` for the typed address: it replaces the row
+    /// with the same address and goes last. With `message` (a fourth typed address) the list is unchanged and nothing is
+    /// added or sent. Nil when the script did not answer.
+    nonisolated static func materialOneOffRecipientsWith(
+        listed: [String],
+        typed: String,
+        savedContactEmails: [String],
+        senderEmail: String?
+    ) -> (order: [Int], message: String?)? {
+        let rows = listed.enumerated().map { ["email": $0.element, "place": $0.offset] as [String: Any] }
+        var known: [String: Any] = ["savedContactEmails": savedContactEmails]
+        if let senderEmail, !senderEmail.isEmpty { known["senderEmail"] = senderEmail }
+        let recipient: [String: Any] = ["email": typed, "place": listed.count]
+        guard let answer = callJSON("materialOneOffRecipientsWith", arguments: [rows, recipient, known]) as? [String: Any],
+              let kept = answer["rows"] as? [[String: Any]] else { return nil }
+        let order = kept.compactMap { ($0["place"] as? NSNumber)?.intValue }.filter { (0...listed.count).contains($0) }
+        return (order, answer["message"] as? String)
+    }
 }
