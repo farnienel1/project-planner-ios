@@ -9672,6 +9672,14 @@ class FirebaseBackend: ObservableObject {
             let snapshot = try await collection.getDocuments(source: source)
             return Self.operativeDayRateHistory(fromDocuments: snapshot.documents.map { (id: $0.documentID, data: $0.data()) })
         case .people(let ids, let operativeIds):
+            // With nobody signed in on the roster yet the plan asks nothing: an empty history is not the whole of it.
+            if complete, payViewerRow == nil {
+                throw NSError(
+                    domain: "FirebaseBackend",
+                    code: 0,
+                    userInfo: [NSLocalizedDescriptionKey: "Pay-rate history not read: the signed-in person is not on the roster yet."]
+                )
+            }
             let queries: [Query] = ids.map { collection.whereField("userId", isEqualTo: $0) }
                 + operativeIds.map { Self.catalogueRateHistoryQuery(operativeId: $0)(orgRef) }
             var rows: [(id: String, data: [String: Any])] = []

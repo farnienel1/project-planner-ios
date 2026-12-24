@@ -21,7 +21,8 @@ final class TimesheetPDFLayoutTests: XCTestCase {
             InvoiceLineItem(
                 lineId: "L\(index)", date: Date(timeIntervalSince1970: 1_793_620_800), jobNumber: longJob,
                 projectName: "TEST-Riverside", details: "07:30–16:00", paidHours: 8, payrollBasis: .dayRate,
-                dayRate: 12_345.67, hourlyRate: nil, amount: 12_345.67
+                // Not the amount: the details print the rate, and the search below must find the line's own amount.
+                dayRate: 240, hourlyRate: nil, amount: 12_345.67
             )
         }
         let url = try XCTUnwrap(InvoicePDFBuilder.makePDF(context: InvoicePDFBuilder.Context(

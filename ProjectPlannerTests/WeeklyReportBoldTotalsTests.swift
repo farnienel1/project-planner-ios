@@ -119,6 +119,20 @@ final class WeeklyReportBoldTotalsTests: XCTestCase {
         XCTAssertEqual(CanonicalBusinessEngine.subcontractorBookingPeopleText(contactIds: [], operativeNames: [], firmContacts: contacts), "—")
     }
 
+    /// With seven columns "Sub Contractor Total" was wider than its column and lost its last word.
+    func testTheSubContractorTotalPrintsWhole() throws {
+        let section = WeeklyReportExportBuilder.Section(
+            title: "TEST-Firms",
+            headers: ["Project", "Job No.", "Sub Contractor", "People", "Type", "Time", "Days"],
+            rows: [["TEST-Site", "J-1", "TEST-Firm", "Dan Fixture", "Electrical", "Full day", "1"]],
+            totalRow: ["", "", "", "", "", "Sub Contractor Total", "1"]
+        )
+        let data = try XCTUnwrap(WeeklyReportExportBuilder.makePDF(context: context([section])))
+        let text = try XCTUnwrap(PDFDocument(data: data)?.string)
+        XCTAssertTrue(text.contains("Sub Contractor Total"))
+        XCTAssertEqual(text.components(separatedBy: "Sub Contractor").count, 3, "the heading and the total")
+    }
+
     /// The PDF draws each "<name> total" row with the bold font, lines and check lines with the regular one.
     func testPDFDrawsPersonTotalsInBold() throws {
         let section = WeeklyReportView.paySummarySection(PaySummarySpacingTests.sample)
