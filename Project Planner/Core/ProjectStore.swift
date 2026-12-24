@@ -71,6 +71,8 @@ class ProjectStore: ObservableObject {
     /// Reads one job document from the server (never the device cache). Tests replace it; the app uses
     /// `FirebaseBackend.readJobDocumentFromServer`.
     var serverJobRead: ((_ smallWorks: Bool, _ documentId: String) async -> ServerJobRead)?
+    /// Deletes one client on the server. Tests replace it; the app uses `FirebaseBackend.deleteClient`.
+    var serverClientDelete: ((_ client: Client) async throws -> Void)?
     /// The last removal check, so tests can wait for it.
     private(set) var removalCheckTask: Task<Void, Never>?
     /// Whether this viewer's job listener reads the whole collection (`jobQueryPlan` "all"). Tests replace it; the app
@@ -1244,39 +1246,76 @@ class ProjectStore: ObservableObject {
         }
     }
     
-    func updateClient(_ client: Client) async {
-        if let index = clients.firstIndex(where: { $0.id == client.id }) {
-            let previous = clients[index]
-            clients[index] = client
-            // Only this client, only the fields changed from the copy it was edited from.
-            _ = await saveDataWithRetry(.updateClient(client, previous: previous), description: "updating client \(client.name)")
+    /// Edit client: writes only what this person changed from `opened`, the client as the form opened it
+    /// (`clientEditFields`), so a phone number somebody else added meanwhile stays. Nil when it was saved, else why not;
+    /// `clients` then keeps the client as it was.
+    func updateClient(_ client: Client, openedAs opened: Client) async -> String? {
+        guard clients.contains(where: { $0.id == client.id }) else { return RecordDeletedElsewhereError.message }
+        guard let edit = CanonicalBusinessEngine.clientEditFields(opened: opened, form: client) else {
+            return CanonicalWriteUnavailableError(function: "clientEditFields").localizedDescription
         }
+        // This save's own answer, never the shared `errorMessage`: a load that failed meanwhile sets that too.
+        switch await saveDataWithRetry(.updateClient(client, openedAs: opened), description: "updating client \(client.name)") {
+        case .success(let refusal):
+            if let refusal { return refusal }
+        case .failure(let error):
+            return error.localizedDescription
+        }
+        // Over the client as it is now in the list, never over the older copy the form opened.
+        if edit.changed, let index = clients.firstIndex(where: { $0.id == client.id }) {
+            clients[index] = edit.applied(to: clients[index])
+            _ = await saveDataWithRetry(.localOnly, description: "saving state after updating client \(client.name)")
+        }
+        return nil
     }
     
-    func deleteClient(_ client: Client) async {
+    /// RULEBOOK 1.158.0 §35 `canDeleteClient` for `person`, then the delete. Nil once the server confirmed it, else why
+    /// the client was not deleted: the client is then still in `clients` (put back when the server refused, for example
+    /// an admin here whose home company is another one), and nobody is told it is deleted.
+    func deleteClient(_ client: Client, by person: AppUser?) async -> String? {
         let clientName = client.name
+        guard CanonicalBusinessEngine.canDeleteClient(person?.permissionSubject) else {
+            return "Only admins can delete a client."
+        }
+        let deleteOnServer: (Client) async throws -> Void
+        if let serverClientDelete {
+            deleteOnServer = serverClientDelete
+        } else if let firebaseBackend,
+                  firebaseBackend.isAuthenticated,
+                  let organizationId = firebaseBackend.currentOrganization?.firestoreDocumentId {
+            deleteOnServer = { try await firebaseBackend.deleteClient($0, organizationId: organizationId) }
+        } else {
+            return "\(clientName) was not deleted: your company has not loaded yet. Please try again."
+        }
+
+        let epoch = organizationEpoch
+        let position = clients.firstIndex(where: { $0.id == client.id }) ?? clients.count
+        let held = clients.first(where: { $0.id == client.id }) ?? client
         clients.removeAll { $0.id == client.id }
-        
-        // Delete from Firebase if available
-        if let firebaseBackend = firebaseBackend,
-           firebaseBackend.isAuthenticated,
-           let organizationId = firebaseBackend.currentOrganization?.firestoreDocumentId {
-            _ = await DataPersistenceManager.shared.saveWithRetry(
-                operation: {
-                    try await firebaseBackend.deleteClient(client, organizationId: organizationId)
-                },
-                description: "deleting client \(clientName)",
-                onSuccess: { _ in
-                    print("🔥🔥🔥 DEBUG: ✅ Client \(clientName) deleted from Firebase")
-                },
-                onFailure: { error in
-                    print("🔥🔥🔥 DEBUG: ❌ Failed to delete client \(clientName) from Firebase: \(error.localizedDescription)")
-                }
-            )
+
+        let result = await DataPersistenceManager.shared.saveWithRetry(
+            operation: {
+                try await deleteOnServer(client)
+            },
+            description: "deleting client \(clientName)",
+            onSuccess: { _ in
+                print("🔥🔥🔥 DEBUG: ✅ Client \(clientName) deleted from Firebase")
+            },
+            onFailure: { error in
+                print("🔥🔥🔥 DEBUG: ❌ Failed to delete client \(clientName) from Firebase: \(error.localizedDescription)")
+            }
+        )
+        if case .failure(let error) = result {
+            // The server still holds it. Never put into another company's list after a switch.
+            if epoch == organizationEpoch, !clients.contains(where: { $0.id == client.id }) {
+                clients.insert(held, at: min(position, clients.count))
+            }
+            return "\(clientName) was not deleted: \(error.localizedDescription)"
         }
         
         // CRITICAL: Save state immediately
         _ = await saveDataWithRetry(.localOnly, description: "saving state after deleting client \(clientName)")
+        return nil
     }
     
     // MARK: - Computed Properties
@@ -1322,8 +1361,8 @@ class ProjectStore: ObservableObject {
     
     // MARK: - Persistence
     
-    /// Save data with retry logic - ensures data is never lost
-    private func saveDataWithRetry(_ changes: ProjectStoreChangeSet, description: String = "saving project data") async -> Result<Void, Error> {
+    /// Save data with retry logic - ensures data is never lost. Success carries `saveDataInternal`'s answer.
+    private func saveDataWithRetry(_ changes: ProjectStoreChangeSet, description: String = "saving project data") async -> Result<String?, Error> {
         return await DataPersistenceManager.shared.saveWithRetry(
             operation: {
                 try await self.saveDataInternal(changes)
@@ -1347,13 +1386,14 @@ class ProjectStore: ObservableObject {
     
     /// Writes the local cache, then only the records `changes` names (RULEBOOK §1 partial writes). The rest of
     /// the in-memory list is never re-saved: it may be a stale copy of what web has since edited or deleted.
-    private func saveDataInternal(_ changes: ProjectStoreChangeSet) async throws {
+    /// Nil when it was saved, else why a record was not.
+    private func saveDataInternal(_ changes: ProjectStoreChangeSet) async throws -> String? {
         print("🔥🔥🔥 DEBUG: ProjectStore.saveData() — \(changes.works.count) job(s), \(changes.clients.count) client(s) changed")
 
         do {
             // Save to local storage
             try await persistenceService.saveProjectData(projects: projects, clients: clients)
-            guard !changes.isEmpty else { return }
+            guard !changes.isEmpty else { return nil }
 
             // CRITICAL: Wait for organization to load before saving to Firebase
             let organizationId = await DataPersistenceManager.shared.waitForOrganization(
@@ -1363,7 +1403,8 @@ class ProjectStore: ObservableObject {
 
             guard let organizationId, let firebaseBackend else {
                 print("🔥🔥🔥 DEBUG: ⚠️ Saved locally only (Firebase not available or organisation not loaded)")
-                return
+                return changes.clients.contains(where: { $0.mode == .update })
+                    ? "Not saved: your company has not loaded yet. Please try again." : nil
             }
 
             // Verify and fix user document organizationId before saving
@@ -1415,14 +1456,20 @@ class ProjectStore: ObservableObject {
             // (RULEBOOK §16); they are written only when Job Types Management edits them (`saveJobTypesCatalogue`).
 
             if deletedElsewhere {
-                errorMessage = RecordDeletedElsewhereError.message
+                let refusal = RecordDeletedElsewhereError.message
+                errorMessage = refusal
                 try? await persistenceService.saveProjectData(projects: projects, clients: clients)
-            } else if !saveErrors.isEmpty {
+                return refusal
+            }
+            if !saveErrors.isEmpty {
                 print("🔥🔥🔥 DEBUG: Some Firebase saves failed: \(saveErrors.joined(separator: "; "))")
                 // Keep local state without forcing retry storms on partial/permission failures.
                 // Said, never silent: the next server snapshot replaces the local edit (launch data audit #10).
-                self.errorMessage = "Not saved: \(saveErrors.joined(separator: "; ")). Check your connection and try again."
+                let refusal = "Not saved: \(saveErrors.joined(separator: "; ")). Check your connection and try again."
+                errorMessage = refusal
+                return refusal
             }
+            return nil
         } catch {
             errorMessage = "Failed to save data: \(error.localizedDescription)"
             // Re-throw so retry logic can handle it

@@ -86,12 +86,15 @@ nonisolated enum ScriptFirestoreValue {
         return value
     }
 
-    /// Epoch milliseconds as a Timestamp (what a script `…Ms` / `date` instant field stores).
+    /// Epoch milliseconds as a Timestamp (what a script `…Ms` / `date` instant field stores). Whole seconds and whole
+    /// milliseconds, never through `Date`: .123 s would be stored as 122,999,906 ns, which the script reads back as
+    /// 122 ms, so a time would move back 1 ms at a save. Nil outside the years 1 to 9999, which Firestore refuses.
     static func timestamp(ms value: Any?) -> Timestamp? {
         guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
-        let ms = number.doubleValue
-        guard ms.isFinite else { return nil }
-        return Timestamp(date: Date(timeIntervalSince1970: ms / 1000))
+        let ms = number.doubleValue.rounded()
+        guard ms.isFinite, ms >= -62_135_596_800_000, ms <= 253_402_300_799_999 else { return nil }
+        let seconds = (ms / 1000).rounded(.down)
+        return Timestamp(seconds: Int64(seconds), nanoseconds: Int32(ms - seconds * 1000) * 1_000_000)
     }
 }
 
@@ -228,6 +231,44 @@ extension CanonicalBusinessEngine {
     }
 
     // MARK: Wholesalers, site audits, tasks
+
+    /// `wholesalerFields(input, storedContacts, { nowIso, wholesalerId })` (1.156.0): the fields of a wholesaler save, or
+    /// the message to show. `storedContacts` is the stored `contacts` list as it is; one stored without a created time
+    /// takes the wholesaler's, as the reader shows it. Nil when the script did not answer.
+    @MainActor static func wholesalerFields(
+        _ wholesaler: Wholesaler,
+        storedContacts: Any?,
+        now: Date
+    ) -> (fields: [String: Any]?, contactTimestampFields: [String], error: String?)? {
+        let input: [String: Any] = [
+            "name": wholesaler.name,
+            "address": wholesaler.address ?? "",
+            "trade": wholesaler.trade ?? "",
+            "accountNumber": wholesaler.accountNumber ?? "",
+            "contacts": wholesaler.contacts.map { contact -> [String: Any] in
+                [
+                    "id": WorkDocumentKeys.storedId(for: contact.id),
+                    "name": contact.name,
+                    "email": contact.email,
+                    "phone": contact.phone ?? "",
+                    "isPrimary": contact.isPrimary,
+                ]
+            },
+        ]
+        let created = FirebaseBackend.firestoreJSON(wholesaler.createdAt)
+        let stored = ((storedContacts as? [Any]) ?? []).map { entry -> Any in
+            guard var row = FirebaseBackend.firestoreJSON(entry) as? [String: Any] else { return NSNull() }
+            if row["createdAt"] == nil || row["createdAt"] is NSNull { row["createdAt"] = created }
+            return row
+        }
+        let context: [String: Any] = ["nowIso": isoString(from: now), "wholesalerId": WorkDocumentKeys.storedId(for: wholesaler.id)]
+        guard let answer = callJSON("wholesalerFields", arguments: [input, stored, context]) as? [String: Any] else { return nil }
+        return (
+            answer["fields"] as? [String: Any],
+            (answer["contactTimestampFields"] as? [Any])?.compactMap { $0 as? String } ?? [],
+            answer["error"] as? String
+        )
+    }
 
     /// `parseWholesalerDocument(docId, data)`. Nil without an id or a name. Contacts without an id get
     /// `wholesalerContactId`; exactly one contact is primary.

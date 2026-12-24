@@ -1771,6 +1771,11 @@ class UserStore: ObservableObject {
         return hasAdminAccess() || hasPermission { $0.permissions.adminAccess }
     }
     
+    /// RULEBOOK 1.158.0 §35 `canDeleteClient(user)`: admin level; false until the person is known.
+    func canDeleteClient() -> Bool {
+        CanonicalBusinessEngine.canDeleteClient(displayUser?.permissionSubject)
+    }
+
     /// Operatives page (§35, owner Q1): the Super Admin, else `canManageOperatives`.
     func canViewOperatives() -> Bool {
         canOpenPage(.operatives)
@@ -3266,7 +3271,7 @@ class UserStore: ObservableObject {
                 }
             )
         )
-        if let message = result.errorMessage {
+        if let message = result.message(actor: actor, name: saved.fullName) {
             lastLinkedRowCopyError = message
             print("🔥🔥🔥 DEBUG: linked operatives row copy for \(saved.id): \(result)")
         }
@@ -4340,7 +4345,7 @@ class UserStore: ObservableObject {
                 tradeTypeCustom: updated.tradeTypeCustom
             )
             organizationUsers[index] = updated
-            await syncStaffTradeFromUserToRoster(user: updated, operativeStore: operativeStore)
+            lastLinkedRowCopyError = await syncStaffTradeFromUserToRoster(user: updated, operativeStore: operativeStore)
             await loadOrganizationUsers()
             return true
         } catch {
@@ -4349,32 +4354,39 @@ class UserStore: ObservableObject {
         }
     }
 
-    private func syncStaffTradeFromUserToRoster(user: AppUser, operativeStore: OperativeStore) async {
+    /// Nil when the copy succeeded or had nothing to write, else what to show (RULEBOOK 1.159.0 §11
+    /// `profileSaveStepFailedText`): the profile itself is saved.
+    private func syncStaffTradeFromUserToRoster(user: AppUser, operativeStore: OperativeStore) async -> String? {
         let email = user.email.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !email.isEmpty else { return }
+        guard !email.isEmpty else { return nil }
         if user.permissions.operativeMode || user.role == .operative,
-           let idx = operativeStore.operatives.firstIndex(where: {
-               $0.email.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) == email
-           }) {
-            var op = operativeStore.operatives[idx]
-            guard op.tradeTypePreset != user.tradeTypePreset || op.tradeTypeCustom != user.tradeTypeCustom else { return }
+           var op = Self.syncTargetOperativeRow(for: user, in: operativeStore.operatives) {
+            guard op.tradeTypePreset != user.tradeTypePreset || op.tradeTypeCustom != user.tradeTypeCustom else { return nil }
             op.tradeTypePreset = user.tradeTypePreset
             op.tradeTypeCustom = user.tradeTypeCustom
             op.updatedAt = Date()
-            await operativeStore.updateOperative(op, checkDuplicate: false)
-            return
+            operativeStore.errorMessage = nil
+            // A row deleted on another device is never made again: the store then sets
+            // `RecordDeletedElsewhereError.message`, which is shown here like any other refusal.
+            guard await !operativeStore.updateOperative(op, checkDuplicate: false), let refusal = operativeStore.errorMessage else { return nil }
+            return CanonicalBusinessEngine.operativesRecordFailedText(
+                actor: .staff,
+                name: user.fullName,
+                reason: refusal.replacingOccurrences(of: "\(op.name) was not saved. ", with: "")
+            )
         }
         if user.permissions.manager || user.role == .manager,
            let idx = operativeStore.managers.firstIndex(where: {
                $0.email.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) == email
            }) {
             var m = operativeStore.managers[idx]
-            guard m.tradeTypePreset != user.tradeTypePreset || m.tradeTypeCustom != user.tradeTypeCustom else { return }
+            guard m.tradeTypePreset != user.tradeTypePreset || m.tradeTypeCustom != user.tradeTypeCustom else { return nil }
             m.tradeTypePreset = user.tradeTypePreset
             m.tradeTypeCustom = user.tradeTypeCustom
             m.updatedAt = Date()
             await operativeStore.updateManager(m)
         }
+        return nil
     }
 
     func updateManagerDayRate(
@@ -4633,10 +4645,12 @@ class UserStore: ObservableObject {
         }
     }
     
-    /// The `operatives` row `syncActiveOperativesWithUserAccounts` mirrors a person onto: their own row through
-    /// `OperativeStore.operativeRow(for:in:)`, never a row matched on an empty email.
+    /// The `operatives` row `syncActiveOperativesWithUserAccounts` and the trade copy write a person onto: of their own
+    /// rows (`OperativeStore.operativeRow(for:in:)`, never a row matched on an empty email), RULEBOOK 1.161.0 §11
+    /// `preferredOperativeRow`, so a row switched off on the website is not switched on beside an active one. Only
+    /// these copies: a screen still opens the row `operativeRow(for:in:)` finds.
     static func syncTargetOperativeRow(for user: AppUser, in rows: [Operative]) -> Operative? {
-        OperativeStore.operativeRow(for: user, in: rows)
+        CanonicalBusinessEngine.preferredOperativeRow(rows.filter { OperativeStore.operativeRow(for: user, in: [$0]) != nil })
     }
 
     /// Keeps roster `Operative.isActive` in sync with active operative app-user accounts so scheduling pickers include them.

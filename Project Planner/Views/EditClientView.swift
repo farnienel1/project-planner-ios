@@ -9,6 +9,7 @@ import SwiftUI
 
 struct EditClientView: View {
     @EnvironmentObject var projectStore: ProjectStore
+    @EnvironmentObject var userStore: UserStore
     @Environment(\.dismiss) private var dismiss
     
     let client: Client
@@ -19,9 +20,16 @@ struct EditClientView: View {
     @State private var clientAddress: String
     @State private var isLoading = false
     @State private var showingDeleteAlert = false
+    /// The client the boxes were filled from. `client` can follow the screen behind; this never changes.
+    @State private var opened: Client
+    /// Why the client was not deleted; nil when nothing was refused.
+    @State private var deleteRefusal: String?
+    /// Why the changes were not saved; nil when nothing was refused.
+    @State private var saveRefusal: String?
     
     init(client: Client) {
         self.client = client
+        _opened = State(initialValue: client)
         _clientName = State(initialValue: client.name)
         _clientEmail = State(initialValue: client.email ?? "")
         _clientPhone = State(initialValue: client.phone ?? "")
@@ -73,24 +81,27 @@ struct EditClientView: View {
                 }
                 .listRowBackground(Color.clear)
                 
-                Section {
-                    Button(action: {
-                        showingDeleteAlert = true
-                    }) {
-                        HStack {
-                            Spacer()
-                            Text("Delete Client")
-                                .fontWeight(.semibold)
-                                .foregroundStyle(PPColor.danger)
-                            Spacer()
+                // RULEBOOK 1.158.0 §35 `canDeleteClient` (owner 23 Dec): only admins see Delete client.
+                if userStore.canDeleteClient() {
+                    Section {
+                        Button(action: {
+                            showingDeleteAlert = true
+                        }) {
+                            HStack {
+                                Spacer()
+                                Text("Delete Client")
+                                    .fontWeight(.semibold)
+                                    .foregroundStyle(PPColor.danger)
+                                Spacer()
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding()
+                            .background(PPColor.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                         }
-                        .frame(maxWidth: .infinity)
-                        .padding()
-                        .background(PPColor.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .accessibilityIdentifier("editClient.deleteClient")
                     }
-                        .accessibilityIdentifier("editClient.deleteClient")
+                    .listRowBackground(Color.clear)
                 }
-                .listRowBackground(Color.clear)
             }
             .scrollContentBackground(.hidden)
             .background(PPColor.page.ignoresSafeArea())
@@ -117,6 +128,18 @@ struct EditClientView: View {
             } message: {
                 Text("Are you sure you want to delete \(client.name)? This action cannot be undone.")
             }
+            .alert("Not deleted", isPresented: Binding(get: { deleteRefusal != nil }, set: { if !$0 { deleteRefusal = nil } })) {
+                Button("OK", role: .cancel) { deleteRefusal = nil }
+                    .accessibilityIdentifier("editClient.notDeletedOk")
+            } message: {
+                Text(deleteRefusal ?? "")
+            }
+            .alert("Not saved", isPresented: Binding(get: { saveRefusal != nil }, set: { if !$0 { saveRefusal = nil } })) {
+                Button("OK", role: .cancel) { saveRefusal = nil }
+                    .accessibilityIdentifier("editClient.notSavedOk")
+            } message: {
+                Text(saveRefusal ?? "")
+            }
         }
     }
     
@@ -140,23 +163,31 @@ struct EditClientView: View {
         )
         
         Task {
-            await projectStore.updateClient(updatedClient)
+            let refusal = await projectStore.updateClient(updatedClient, openedAs: opened)
             await MainActor.run {
                 isLoading = false
-                dismiss()
-                // Local result: updateClient reports no failure; the store keeps and retries the write.
-                Feedback.saved(true)
+                // A failed save is shown and what was typed stays; the screen closes once it is saved.
+                if let refusal {
+                    saveRefusal = refusal
+                } else {
+                    dismiss()
+                }
+                Feedback.saved(refusal: refusal)
             }
         }
     }
     
     private func deleteClient() {
         Task {
-            await projectStore.deleteClient(client)
+            let refusal = await projectStore.deleteClient(client, by: userStore.displayUser)
             await MainActor.run {
-                dismiss()
-                // Local result: deleteClient reports no failure; the store keeps and retries the write.
-                Feedback.saved(true)
+                // Said to be deleted only once the server confirmed it; a refusal is shown and the client stays.
+                if let refusal {
+                    deleteRefusal = refusal
+                } else {
+                    dismiss()
+                }
+                Feedback.saved(refusal: refusal)
             }
         }
     }
