@@ -160,4 +160,29 @@ extension CanonicalBusinessEngine {
         let filter: [String: Any] = ["requestType": requestType, "dayKey": dayKey, "timeZone": timeZone]
         return callJSON("wholesalerHistoryMatches", arguments: [record, filter]) as? Bool ?? false
     }
+
+    /// RULEBOOK 1.147.0 §16 `materialSendRetryStep(input)`: what follows a failed send. `afterSeconds` is the wait before the
+    /// next quick retry, nil to stop; `reason` is why it stopped (`offline`, `unconfirmed`, `stillSending`, `refused`).
+    /// Nil when the script did not answer: never retried.
+    nonisolated static func materialSendRetryStep(
+        failure: String,
+        isOnline: Bool,
+        retriesSoFar: Int,
+        hasRequestId: Bool
+    ) -> (afterSeconds: Double?, reason: String?)? {
+        let input: [String: Any] = [
+            "failure": failure,
+            "isOnline": isOnline,
+            "retriesSoFar": retriesSoFar,
+            "hasRequestId": hasRequestId,
+        ]
+        guard let step = callJSON("materialSendRetryStep", arguments: [input]) as? [String: Any] else { return nil }
+        guard step["action"] as? String == "retry" else { return (nil, step["reason"] as? String) }
+        return ((step["afterSeconds"] as? NSNumber)?.doubleValue ?? 0, nil)
+    }
+
+    /// `materialSendFailureMessage(message)`: a permission refusal in plain words, any other message as it is.
+    nonisolated static func materialSendFailureMessage(_ message: String) -> String {
+        callJSON("materialSendFailureMessage", arguments: [message]) as? String ?? message
+    }
 }
