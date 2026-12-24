@@ -2539,6 +2539,37 @@ extension View {
             Text(message.wrappedValue ?? "")
         }
     }
+
+    /// The same for a screen whose Edit booking sheet closes on Save: SwiftUI drops an alert asked for while a sheet is
+    /// up or still closing, so the message waits until nothing covers the screen (`screenCovered`), then for the time
+    /// `BookingConflictGate` gives a closing sheet.
+    func bookingNotSavedAlert(_ message: Binding<String?>, screenCovered: Bool) -> some View {
+        modifier(BookingNotSavedOnceUncovered(message: message, screenCovered: screenCovered))
+    }
+}
+
+struct BookingNotSavedOnceUncovered: ViewModifier {
+    @Binding var message: String?
+    let screenCovered: Bool
+    @State private var shown: String?
+
+    /// The message to show now: none while the screen is covered or another one is being read.
+    nonisolated static func due(message: String?, shown: String?, screenCovered: Bool) -> String? {
+        screenCovered || shown != nil ? nil : message
+    }
+
+    func body(content: Content) -> some View {
+        let due = Self.due(message: message, shown: shown, screenCovered: screenCovered)
+        content
+            .bookingNotSavedAlert($shown)
+            .task(id: due) {
+                guard let due else { return }
+                try? await Task.sleep(nanoseconds: 450_000_000)
+                guard !Task.isCancelled else { return }
+                shown = due
+                message = nil
+            }
+    }
 }
 
 struct LabourBookingEditOptions: Equatable {

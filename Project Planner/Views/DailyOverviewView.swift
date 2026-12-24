@@ -67,6 +67,13 @@ struct DailyOverviewView: View {
     @State private var labourDeleteRefusalMessage: String?
     /// Why an Edit booking save did not happen, shown once the sheet has closed.
     @State private var bookingEditRefusalMessage: String?
+    /// True while this screen presents something the "Booking not saved" alert cannot go on top of.
+    private var bookingRefusalCovered: Bool {
+        bookingEditTarget != nil
+            || showingPastBookings
+            || leaveGate.pending != nil
+            || labourDeleteRefusalMessage != nil
+    }
     /// RULEBOOK 1.16.0 `bookingLeaveConflicts`: leave on a changed booking's day is ticked or dropped first.
     @StateObject private var leaveGate = BookingConflictGate()
     @State private var scheduleRefreshTask: Task<Void, Never>?
@@ -1027,7 +1034,7 @@ struct DailyOverviewView: View {
         } message: {
             Text(labourDeleteRefusalMessage ?? "")
         }
-        .bookingNotSavedAlert($bookingEditRefusalMessage)
+        .bookingNotSavedAlert($bookingEditRefusalMessage, screenCovered: bookingRefusalCovered)
         .bookingConflictSheet(leaveGate)
     }
 

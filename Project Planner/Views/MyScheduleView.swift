@@ -833,6 +833,20 @@ struct ManagerScheduleContentView: View {
     @State private var labourDeleteRefusalMessage: String?
     /// Why an Edit booking save did not happen, shown once the sheet has closed.
     @State private var bookingEditRefusalMessage: String?
+    /// True while this screen presents something the "Booking not saved" alert cannot go on top of.
+    private var bookingRefusalCovered: Bool {
+        managerBookingEditTarget != nil
+            || operativeBookingEditTarget != nil
+            || leaveGate.pending != nil
+            || customHoursContext != nil
+            || showAddBookingSheet
+            || showingCalendarDestinationPicker
+            || showingDayPicker
+            || labourDeleteRefusalMessage != nil
+            || secondBookingDialog != nil
+            || addToCalendarMessage != nil
+            || weekendMixMessage != nil
+    }
     @EnvironmentObject private var smartCache: SmartCacheService
 
     /// Delete on a labour booking only when the rulebook allows it (`canDeleteBooking` via
@@ -1281,7 +1295,7 @@ struct ManagerScheduleContentView: View {
         } message: {
             Text(labourDeleteRefusalMessage ?? "")
         }
-        .bookingNotSavedAlert($bookingEditRefusalMessage)
+        .bookingNotSavedAlert($bookingEditRefusalMessage, screenCovered: bookingRefusalCovered)
         .confirmationDialog(
             secondBookingDialog?.title ?? "",
             isPresented: Binding(
