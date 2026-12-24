@@ -33,10 +33,16 @@ nonisolated enum BookLabourClockWheels {
         0...max(0, min(end - step, latest))
     }
 
-    /// The times the End wheel offers beside a start. A finish at 24:00 (a leave cover up to midnight, or the hour after
-    /// a late booking) shows on the last time and stays 24:00 until the wheel is moved.
-    static func endRange(start: Int) -> ClosedRange<Int> {
-        min(max(0, start) + step, latest)...latest
+    /// The times the End wheel offers beside a start. 24:00 is offered only while the finish is 24:00 (a leave cover up
+    /// to midnight, or the hour after a late booking), so the wheel shows what Save writes.
+    static func endRange(start: Int, end: Int) -> ClosedRange<Int> {
+        let last = end >= minutesInDay ? minutesInDay : latest
+        return min(max(0, start) + step, last)...last
+    }
+
+    /// The times a wheel lists inside its range.
+    static func offered(in range: ClosedRange<Int>) -> [Int] {
+        (minutes + [minutesInDay]).filter(range.contains)
     }
 
     /// A start and a finish kept inside one day, the finish after the start.

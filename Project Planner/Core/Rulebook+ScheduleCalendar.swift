@@ -35,6 +35,13 @@ nonisolated struct ScheduleCalendarWeek: Decodable, Equatable, Sendable {
     func adding(leftOutTo message: String) -> String {
         [message, leftOutMessage].filter { !$0.isEmpty }.joined(separator: " ")
     }
+
+    /// What "Add this week to Calendar" says when there is nothing to add, or when the rulebook did not answer (`week` is
+    /// nil). Nil when there are bookings to add.
+    static func nothingToAddMessage(_ week: ScheduleCalendarWeek?) -> String? {
+        guard let week else { return "The rulebook did not answer. Try again." }
+        return week.events.isEmpty ? week.adding(leftOutTo: "No bookings this week to add.") : nil
+    }
 }
 
 /// `scheduleCalendarPackedEvent(...)`: the week as one event.
@@ -73,11 +80,12 @@ nonisolated enum ScheduleCalendarInstant {
 
 /// `scheduleCalendarEvents` input from this app's records. A booking's notes are never passed.
 enum ScheduleCalendarInput {
+    /// Nil when the script did not answer.
     static func week(
         bookings: [Booking],
         managerBookings: [ManagerSiteBooking],
         jobs: [Project]
-    ) -> ScheduleCalendarWeek {
+    ) -> ScheduleCalendarWeek? {
         let input: [String: Any] = [
             "labour": bookings.map { booking -> [String: Any] in
                 var row = hours(
@@ -105,7 +113,6 @@ enum ScheduleCalendarInput {
             "timeZone": OrganizationRulebookContext.timeZoneIdentifier,
         ]
         return CanonicalBusinessEngine.scheduleCalendarEvents(input)
-            ?? ScheduleCalendarWeek(events: [], leftOutMessage: "")
     }
 
     private static func hours(

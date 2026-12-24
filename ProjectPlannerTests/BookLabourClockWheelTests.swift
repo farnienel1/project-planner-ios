@@ -17,7 +17,7 @@ final class BookLabourClockWheelTests: XCTestCase {
 
     func testAFinishStaysOneStepAfterTheStart() {
         XCTAssertEqual(BookLabourClockWheels.startRange(end: 8 * 60).upperBound, 7 * 60 + 45)
-        XCTAssertEqual(BookLabourClockWheels.endRange(start: 8 * 60).lowerBound, 8 * 60 + 15)
+        XCTAssertEqual(BookLabourClockWheels.endRange(start: 8 * 60, end: 16 * 60).lowerBound, 8 * 60 + 15)
         let kept = BookLabourClockWheels.kept(start: 8 * 60, end: 8 * 60 + 15)
         XCTAssertEqual(kept.start, 8 * 60)
         XCTAssertEqual(kept.end, 8 * 60 + 15)
@@ -37,9 +37,21 @@ final class BookLabourClockWheelTests: XCTestCase {
             let opened = BookLabourClockWheels.kept(start: latestEnd, end: 24 * 60)
             XCTAssertEqual(opened.start, 23 * 60 + 45)
             XCTAssertEqual(opened.end, 24 * 60)
-            let ends = BookLabourClockWheels.endRange(start: opened.start)
-            XCTAssertLessThanOrEqual(ends.lowerBound, ends.upperBound)
+            let ends = BookLabourClockWheels.endRange(start: opened.start, end: opened.end)
+            XCTAssertEqual(ends, 24 * 60...24 * 60)
         }
+    }
+
+    /// The End wheel shows the finish Save writes. Booked until 23:00, the next hour ends at 24:00: it showed 23:45.
+    func testTheEndWheelShowsTheFinishThatIsSaved() {
+        for (start, end) in [(23 * 60, 24 * 60), (23 * 60 + 45, 24 * 60), (23 * 60, 23 * 60 + 45), (7 * 60 + 30, 16 * 60)] {
+            let range = BookLabourClockWheels.endRange(start: start, end: end)
+            XCTAssertTrue(range.contains(end))
+            XCTAssertTrue(BookLabourClockWheels.offered(in: range).contains(end))
+            XCTAssertEqual(BookLabourClockWheels.offered(in: range).last, end == 24 * 60 ? 24 * 60 : 23 * 60 + 45)
+        }
+        // The Start wheel never offers midnight.
+        XCTAssertEqual(BookLabourClockWheels.offered(in: BookLabourClockWheels.startRange(end: 24 * 60)).last, 23 * 60 + 45)
     }
 
     /// The page can only hold a pair the rulebook accepts (`customHoursTimesError`).

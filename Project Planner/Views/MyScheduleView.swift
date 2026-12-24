@@ -1343,8 +1343,8 @@ struct ManagerScheduleContentView: View {
         .sheet(isPresented: $showingCalendarDestinationPicker) {
             let week = calendarWeek
             ScheduleCalendarDestinationPicker(
-                events: week.events,
-                onResult: { addToCalendarMessage = week.adding(leftOutTo: $0) },
+                events: week?.events ?? [],
+                onResult: { addToCalendarMessage = week?.adding(leftOutTo: $0) ?? $0 },
                 onDismiss: { showingCalendarDestinationPicker = false }
             )
         }
@@ -2220,7 +2220,7 @@ struct ManagerScheduleContentView: View {
     }
 
     /// RULEBOOK 1.153.0 §10 `scheduleCalendarEvents` over the week's bookings shown here.
-    private var calendarWeek: ScheduleCalendarWeek {
+    private var calendarWeek: ScheduleCalendarWeek? {
         ScheduleCalendarInput.week(
             bookings: myOperativeBookingsThisWeek,
             managerBookings: myManagerBookingsThisWeek,
@@ -2230,9 +2230,8 @@ struct ManagerScheduleContentView: View {
 
     private var addManagerWeekToCalendarButton: some View {
         Button {
-            let week = calendarWeek
-            if week.events.isEmpty {
-                addToCalendarMessage = week.adding(leftOutTo: "No bookings this week to add.")
+            if let message = ScheduleCalendarWeek.nothingToAddMessage(calendarWeek) {
+                addToCalendarMessage = message
             } else {
                 showingCalendarDestinationPicker = true
             }
@@ -3050,8 +3049,8 @@ struct OperativeScheduleContentView: View {
         .sheet(isPresented: $showingCalendarDestinationPicker) {
             let week = calendarWeek
             ScheduleCalendarDestinationPicker(
-                events: week.events,
-                onResult: { addToCalendarMessage = week.adding(leftOutTo: $0) },
+                events: week?.events ?? [],
+                onResult: { addToCalendarMessage = week?.adding(leftOutTo: $0) ?? $0 },
                 onDismiss: { showingCalendarDestinationPicker = false }
             )
         }
@@ -3271,7 +3270,7 @@ struct OperativeScheduleContentView: View {
     }
 
     /// RULEBOOK 1.153.0 §10 `scheduleCalendarEvents` over the week's bookings shown here.
-    private var calendarWeek: ScheduleCalendarWeek {
+    private var calendarWeek: ScheduleCalendarWeek? {
         ScheduleCalendarInput.week(
             bookings: myBookingsThisWeek,
             managerBookings: myManagerAttendanceThisWeek,
@@ -3281,9 +3280,8 @@ struct OperativeScheduleContentView: View {
 
     private var addToCalendarButton: some View {
         Button {
-            let week = calendarWeek
-            if week.events.isEmpty {
-                addToCalendarMessage = week.adding(leftOutTo: "No bookings this week to add.")
+            if let message = ScheduleCalendarWeek.nothingToAddMessage(calendarWeek) {
+                addToCalendarMessage = message
             } else {
                 showingCalendarDestinationPicker = true
             }

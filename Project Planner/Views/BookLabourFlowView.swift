@@ -1331,7 +1331,7 @@ struct BookLabourFlowView: View {
                         draftTimePicker(
                             title: "End",
                             value: draft.endMinutes,
-                            allowedRange: BookLabourClockWheels.endRange(start: draft.startMinutes)
+                            allowedRange: BookLabourClockWheels.endRange(start: draft.startMinutes, end: draft.endMinutes)
                         ) { value in
                             setOperativeDraft(
                                 for: project.id,
@@ -1577,11 +1577,10 @@ struct BookLabourFlowView: View {
                 get: { safeValue },
                 set: { onChange($0) }
             )) {
-                // RULEBOOK §37: quarter hours, 00:00 to 23:45 (`BOOKING_TIME_STEP_MINUTES`, `BOOKING_WHEEL_LATEST`).
-                ForEach(BookLabourClockWheels.minutes, id: \.self) { minute in
-                    if minute >= allowedRange.lowerBound && minute <= allowedRange.upperBound {
-                        Text(timeText(from: minute)).tag(minute)
-                    }
+                // RULEBOOK §37: quarter hours, 00:00 to 23:45 (`BOOKING_TIME_STEP_MINUTES`, `BOOKING_WHEEL_LATEST`), and
+                // 24:00 while the finish is 24:00.
+                ForEach(BookLabourClockWheels.offered(in: allowedRange), id: \.self) { minute in
+                    Text(timeText(from: minute)).tag(minute)
                 }
             }
             .accessibilityIdentifier("bookLabourFlow.\(AccessibilityID.token(title))")

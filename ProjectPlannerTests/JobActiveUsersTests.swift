@@ -38,6 +38,8 @@ final class JobActiveUsersTests: XCTestCase {
         let maxRow = try XCTUnwrap(rows.first { $0.name == "Max Mann" })
         XCTAssertEqual(maxRow.kind, .staff)
         XCTAssertEqual(maxRow.bookingCount, 2)
+        // Both bookings are on one day, so the row reads "1 day".
+        XCTAssertEqual(maxRow.days, 1)
         XCTAssertEqual(Set(maxRow.dayRows.map(\.bookingId)), Set([bookings[0].id.uuidString, schedule[0].id.uuidString]))
         XCTAssertFalse(maxRow.unresolved)
         // A person nobody knows, and a firm that is gone, are listed too.
@@ -82,5 +84,43 @@ final class JobActiveUsersTests: XCTestCase {
         XCTAssertTrue(mayOpen(max, ["managerUserIds": ["TEST-MAX"]]))
         XCTAssertFalse(mayOpen(max, ["managerUserIds": ["TEST-OTHER"]]))
         XCTAssertFalse(mayOpen(user("TEST-OP", "Olly", "Oper"), ["managerUserIds": ["TEST-OP"]]))
+    }
+
+    /// The rulebook refuses an operative. A manager in operative mode, an operative with the Manager switch and an admin in
+    /// operative mode opened Active users before it, so they still do.
+    func testNobodyWhoCouldOpenItLosesIt() {
+        func person(_ role: UserRole, _ permissions: UserPermissions) -> AppUser {
+            AppUser(
+                id: "TEST-MAX", email: "max@site.test", organizationId: "TEST-org",
+                role: role, firstName: "Max", surname: "Mann", permissions: permissions
+            )
+        }
+        let row = Manager(firstName: "Max", lastName: "Mann", email: "Max@site.test", mobileNumber: "")
+        func project(managerIds: [UUID]) -> Project {
+            Project(
+                jobNumber: "C1", siteName: "Mill", addressLine1: "", townCity: "", postcode: "",
+                client: Client(name: "TEST-Client"), startDate: Date(), endDate: Date(), jobType: .catA,
+                manager: .na, managerIds: managerIds
+            )
+        }
+        func mayOpen(_ user: AppUser, _ project: Project) -> Bool {
+            JobActiveUsersAccess.mayOpen(user, project: project, managers: [row], users: [user])
+        }
+        let theirs = project(managerIds: [row.id])
+        let both = UserPermissions(manager: true, operativeMode: true)
+        XCTAssertTrue(mayOpen(person(.manager, both), theirs))
+        XCTAssertTrue(mayOpen(person(.operative, both), theirs))
+        XCTAssertTrue(mayOpen(person(.operative, UserPermissions(adminAccess: true, operativeMode: true)), theirs))
+        // Not on this job, or an operative only: refused, as before.
+        XCTAssertFalse(mayOpen(person(.manager, both), project(managerIds: [])))
+        XCTAssertFalse(mayOpen(person(.operative, UserPermissions(operativeMode: true)), theirs))
+    }
+
+    /// With no script answer the page says it could not load, never "0 users previously booked on this job".
+    func testNoScriptAnswerIsNotAnEmptyJob() {
+        XCTAssertNil(CanonicalBusinessEngine.jobActiveUsers(["job": Date()])) // not JSON: the script is never asked
+        XCTAssertNil(ProjectActiveOperativesView.countText(nil))
+        XCTAssertEqual(ProjectActiveOperativesView.countText(0), "0 users previously booked on this job")
+        XCTAssertEqual(ProjectActiveOperativesView.countText(1), "1 user previously booked on this job")
     }
 }
