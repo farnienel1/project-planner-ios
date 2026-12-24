@@ -595,12 +595,10 @@ struct ScheduleOperativeView: View {
     }
 
     private var selectableOperatives: [Operative] {
-        let current = ScheduleBookablePersonBuilder.operativesForScheduling(
+        ScheduleBookablePersonBuilder.labourRows(
             operatives: operativeStore.allOperatives,
             users: userStore.organizationUsers
         )
-        let active = current.filter(\.isActive)
-        return active.isEmpty ? current : active
     }
     
     private func applyPrefillFromEditingBooking(_ booking: Booking) {
@@ -788,17 +786,8 @@ struct ScheduleOperativeView: View {
 
     private var totalPlannedHours: Double {
         guard !selectedOperatives.isEmpty, !selectedDates.isEmpty else { return 0 }
-        let ops = selectableOperatives.filter { selectedOperatives.contains($0.id) }
-        var sum = 0.0
-        for op in ops {
-            for d in effectiveDates(for: op.id) {
-                let choice = resolvedChoice(operativeId: op.id, date: d)
-                let dayPolicy = payrollPolicy(for: d)
-                let probe = choice.bookingProbe(operativeId: op.id, projectId: project.id, date: d, bookedBy: loggedInUserName)
-                sum += probe.paidBookedHours(policy: dayPolicy)
-            }
-        }
-        return sum
+        // Everyone picked, a manager with no Operatives row included: the same people the rows below show.
+        return selectedOperatives.reduce(0) { $0 + personPaidHours($1) }
     }
 
     private var totalEffectiveBookingDays: Int {
@@ -1379,7 +1368,9 @@ struct ScheduleOperativeView: View {
     }
 
     private func scheduleBookingPersonRow(_ person: ScheduleBookablePerson) -> some View {
+        // A manager with no Operatives row keeps their list id, so the row's hours and ✕ act on them.
         let op = selectableOperatives.first(where: { $0.id == person.operativeId }) ?? Operative(
+            id: person.operativeId,
             firstName: person.name,
             lastName: "",
             email: person.email,
@@ -1970,8 +1961,27 @@ struct ScheduleOperativeView: View {
         let bookedDays = Array(selectedDates)
 
         Task {
-            let operatives = selectableOperatives.filter { selectedOperatives.contains($0.id) }
+            // 1.33.1: the organisation open when Save was pressed. Every write and notice of this save goes there, and
+            // nothing more is written if another organisation is opened meanwhile.
+            let savingOrganizationId = firebaseBackend.resolvedOrganizationIdForOfflineWrites()
+            // Everyone ticked, each with where they are saved: labour bookings as before, and a manager or admin with
+            // no active Operatives row as a manager booking (`scheduleQuickAddTarget`, as the website). Nobody is left out.
+            let savePeople = ScheduleBookingSavePeople.resolve(
+                ticked: selectedOperatives,
+                people: bookablePeople,
+                labour: selectableOperatives,
+                smallWorks: project.isSmallWorksDocument,
+                organizationId: savingOrganizationId,
+                users: userStore.organizationUsers,
+                operatives: operativeStore.allOperatives,
+                operativesLoaded: OperativeStore.operativesLoaded(
+                    isLoading: false, // loaded once is enough: a refresh keeps the list
+                    loadedOrganizationId: operativeStore.operativesLoadedOrganizationId,
+                    openOrganizationId: firebaseBackend.currentOrganization?.firestoreDocumentId
+                )
+            )
             var newBookings: [Booking] = []
+            var managerBookings: [ScheduleManagerBookingEntry] = []
             var createdDatesByOperative: [UUID: Set<Date>] = [:]
             /// 1.33.1 review item 4: each booking's own outcome (saved, queued as Pending sync, refused). A booking is
             /// counted, and its notice sent, only once its outcome says it was kept.
@@ -1980,11 +1990,13 @@ struct ScheduleOperativeView: View {
             let groupId: String? = ScheduleEditPrefill.savedGroupId(
                 editingGroupId: editingGroupId,
                 keptCount: keptPendingGroupBookings.count,
-                bookedPeopleCount: operatives.count
+                // The group is a labour booking's: a manager booking has none (as Quick add and the website).
+                bookedPeopleCount: savePeople.filter { person in
+                    person.isLabour || selectedDates.contains {
+                        replaceBookingOnConfirmByOverrideKey[operativeOverrideKey(person.listId, $0)] != nil
+                    }
+                }.count
             )
-            // 1.33.1: the organisation open when Save was pressed. Every write and notice of this save goes there, and
-            // nothing more is written if another organisation is opened meanwhile.
-            let savingOrganizationId = firebaseBackend.resolvedOrganizationIdForOfflineWrites()
             // 1.33.1 review item 1: one save for the whole Confirm — the organisation is checked once, and after the
             // first wait that times out (a write, a read before an edit, or the organisation check) every later wait of
             // this Confirm is 1 s at most, so a dead link cannot add 15–38 s per booking.
@@ -1994,25 +2006,29 @@ struct ScheduleOperativeView: View {
             var replacing: [(booking: Booking, refs: [RulebookBookingReplaceRef])] = []
             var refsByOperativeDay: [String: [RulebookBookingReplaceRef]] = [:]
             if !replacedConflictIds.isEmpty {
-                for operative in operatives {
-                    guard let person = bookablePeople.first(where: { $0.operativeId == operative.id }),
+                for saved in savePeople {
+                    guard let person = bookablePeople.first(where: { $0.operativeId == saved.listId }),
                           let rows = personConflictSummary(person)?.rows else { continue }
                     for row in rows where replacedConflictIds.contains(row.id) {
                         // The refs captured when Replace was tapped (re-review #3); a row that no longer lists a
                         // clash keeps none.
                         guard let captured = replacedConflictRefs[row.id], !captured.refs.isEmpty else { continue }
-                        refsByOperativeDay[operativeOverrideKey(operative.id, captured.date), default: []]
+                        refsByOperativeDay[operativeOverrideKey(saved.listId, captured.date), default: []]
                             .append(contentsOf: captured.refs)
                     }
                 }
             }
 
-            for operative in operatives {
-                let dates = effectiveDates(for: operative.id)
+            for person in savePeople {
+                let dates = effectiveDates(for: person.listId)
                 guard !dates.isEmpty else { continue }
+                if case .refused(let message) = person.target {
+                    saveResults.append(.refused(message))
+                    continue
+                }
                 for date in dates {
-                    let ovKey = operativeOverrideKey(operative.id, date)
-                    var choice = resolvedChoice(operativeId: operative.id, date: date)
+                    let ovKey = operativeOverrideKey(person.listId, date)
+                    var choice = resolvedChoice(operativeId: person.listId, date: date)
                     // RULEBOOK 1.32.0 §25 (decision A): `otMultiplierOverride` is stored only when the rate differs
                     // from the organisation's for that date (`overtimeMultiplierCreateFields`); custom hours only.
                     choice.otMultiplierOverride = choice.timeSlot == .customHours
@@ -2047,12 +2063,30 @@ struct ScheduleOperativeView: View {
                         )
                         saveResults.append(result)
                         if result.keepsBooking {
-                            createdDatesByOperative[operative.id, default: []].insert(replaced.date)
+                            createdDatesByOperative[person.listId, default: []].insert(replaced.date)
                         }
                         continue
                     }
 
-                    let personIds = labourBookingIds(sameAs: operative.id, operatives: operativeStore.allOperatives, users: userStore.organizationUsers)
+                    let operativeId: UUID
+                    switch person.target {
+                    case .labour(let id):
+                        operativeId = id
+                    case .manager(let userId, let locationType):
+                        let booking = ScheduleManagerBookingEntry.booking(
+                            userId: userId, locationType: locationType, jobId: project.id, date: date, choice: choice
+                        )
+                        if !ScheduleManagerBookingEntry.isAlreadySaved(booking, in: managerScheduleStore.managerSiteBookings) {
+                            managerBookings.append(ScheduleManagerBookingEntry(
+                                booking: booking, refs: refsByOperativeDay[ovKey] ?? []
+                            ))
+                        }
+                        continue
+                    case .refused:
+                        continue // said above
+                    }
+
+                    let personIds = labourBookingIds(sameAs: operativeId, operatives: operativeStore.allOperatives, users: userStore.organizationUsers)
                     let duplicateExists = bookingStore.bookings.contains { booking in
                         booking.projectId == project.id &&
                             personIds.contains(booking.operativeId) &&
@@ -2068,7 +2102,7 @@ struct ScheduleOperativeView: View {
                     if !duplicateExists {
                         let normalizedDate = OrganizationRulebookContext.calendar.startOfDay(for: date)
                         var booking = Booking(
-                            operativeId: operative.id,
+                            operativeId: operativeId,
                             projectId: project.id,
                             date: normalizedDate,
                             timeSlot: choice.timeSlot,
@@ -2129,6 +2163,18 @@ struct ScheduleOperativeView: View {
                         createdDatesByOperative[booking.operativeId, default: []].insert(booking.date)
                     }
                 }
+            }
+
+            if !managerBookings.isEmpty {
+                let results = await managerScheduleStore.saveScheduleBookings(
+                    managerBookings,
+                    labourBookings: bookingStore.bookings,
+                    organizationId: savingOrganizationId,
+                    session: writeSession
+                )
+                saveResults.append(contentsOf: results)
+                // Never in `createdDatesByOperative`: no "You've Been Booked" for a manager booking, as on the website.
+                if results.contains(where: \.keepsBooking) { ScheduleChangeNotifier.postBookingStoreDidChange() }
             }
 
             // 1.33.1: the screen finishes as soon as the bookings are saved on this phone. The "You've been booked"
