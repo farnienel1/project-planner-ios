@@ -282,6 +282,47 @@ final class Rulebook1151EntryChangeTests: XCTestCase {
         XCTAssertEqual(answer(note, stored: server, loaded: withFile, lineManager: true)?.cleared.isEmpty, false)
     }
 
+    /// The save needs a backend and the questions are private to the screen, so this checks that each still asks the
+    /// functions the tests above call.
+    func testTheSaveAndTheScreenUseTheseAnswers() throws {
+        let view = try source("Project Planner/Views/InvoicingView.swift")
+        func part(_ from: String, to end: String) throws -> String {
+            let start = try XCTUnwrap(view.range(of: from), from)
+            let stop = try XCTUnwrap(view.range(of: end, range: start.upperBound..<view.endIndex), end)
+            return String(view[start.upperBound..<stop.lowerBound])
+        }
+
+        let save = try part("static func saveToCloud(", to: "static let rosterNotLoadedMessage")
+        for line in [
+            "if !reviewer, let server {\n            guard let answer = TimesheetOwnerChange.signatureAnswer(\n                draft: edited,",
+            "if let refusal = answer.refusal { return refusal }\n            signatures = answer",
+            "for (key, blank) in signatures.cleared { fields[key] = blank }",
+            "keepsStoredDecisions = TimesheetOwnerChange.keepsStoredDecisions(subjectHasLineManager: subjectHasLineManager)",
+            "if keepsStoredDecisions { fields = TimesheetOwnerChange.keepingStoredDecisions(in: fields, stored: server) }",
+            "if keepsStoredDecisions { base = TimesheetOwnerChange.keepingStoredDecisions(in: base, stored: server) }",
+        ] {
+            XCTAssertTrue(save.contains(line), line)
+        }
+
+        let change = try part("private func applyEntryChangeSaving(", to: "private func saveDraft(")
+        XCTAssertTrue(change.contains(
+            "guard let next = TimesheetOwnerChange.applying(\n                change, to: previous, clearingSignatures: clearingSignatures, selfSigned: selfSigned\n"
+        ))
+        XCTAssertTrue(change.contains("draft = next\n"))
+
+        let question = try part("private var entryChangeTakesSignatureOff: Bool {", to: "private func beginEditingEntry(")
+        XCTAssertTrue(question.contains("return TimesheetOwnerChange.takesSignatureOff(draft, selfSigned: selfSigned)"))
+        let adding = try part("private func beginAddingExtra(", to: "private var signedSheetFullyApproved")
+        XCTAssertTrue(adding.contains("if signedSheetFullyApproved || entryChangeTakesSignatureOff {\n            showPostSignExtraWarning = true\n            return"))
+        let editing = try part("private func beginEditingEntry(", to: "private func openEntryEditor(")
+        XCTAssertTrue(editing.contains("guard entryChangeTakesSignatureOff else {\n            openEntryEditor(target)\n            return"))
+        XCTAssertTrue(editing.contains("showPostSignExtraWarning = true"))
+        XCTAssertTrue(view.contains("beginEditingEntry(.priceWork(item.id))"))
+        XCTAssertTrue(view.contains("beginEditingEntry(.expense(item.id))"))
+        XCTAssertTrue(view.contains("Text(entryEditClearsSignatures || entryChangeTakesSignatureOff\n"))
+        XCTAssertTrue(view.contains("draft = TimesheetOwnerChange.signaturesCleared(draft, selfSigned: selfSigned)\n"))
+    }
+
     func testARaisedAmountGoesBackToTheEntrysOwnWithTheOldSignOff() throws {
         var before = signedDraft(lineManager: true)
         before.expenseEntries[0].managerDecision = .edited
