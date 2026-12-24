@@ -1426,19 +1426,21 @@ class NotificationService: ObservableObject {
             return
         }
         let weekDay = OrganizationRulebookContext.calendar.startOfDay(for: weekStart)
-        // RULEBOOK 1.134.0 §13 (row 14): `noticePersonName`.
-        let displayName = signedByUser.noticeName
         for managerId in recipients {
             // RULEBOOK 1.60.1: one row per signature (`TimesheetSignatureNotices.pendingNoticeId`).
             guard let noticeId = TimesheetSignatureNotices.pendingNoticeId(
                 subjectId: signedByUser.id, managerId: managerId, weekStart: weekStart, signature: signature
+            ), let text = CanonicalBusinessEngine.timesheetSubmittedNoticeText(
+                subject: signedByUser.noticePerson,
+                recipientId: managerId,
+                periodStartDayKey: OrganizationRulebookContext.dayKey(weekStart)
             ) else { continue }
             let notification = AppNotification(
                 id: noticeId,
                 organizationId: organizationId,
                 type: .timesheetPendingManagerSignoff,
-                title: "Timesheet needs sign-off",
-                message: "\(displayName) submitted a timesheet that needs your signature.",
+                title: text.title,
+                message: text.message,
                 userId: managerId,
                 relatedId: nil,
                 isRead: false,
@@ -1755,17 +1757,20 @@ class NotificationService: ObservableObject {
             jobManagerIds: jobManagerIds,
             roster: recipientRoster
         ) else { return [] }
-        // RULEBOOK 1.134.0 §13 (row 14): `noticePersonName` — "Someone" only with no name and no email.
-        let name = owner.noticeName
-        let job = booking.jobNumber.isEmpty ? "" : " (\(booking.jobNumber))"
+        // RULEBOOK 1.139.0 §25 `bookingHoursChangedNotice`: one text for every recipient.
+        guard let text = CanonicalBusinessEngine.bookingHoursChangedNoticeText(
+            owner: owner.noticePerson,
+            bookingId: booking.id,
+            dayKey: booking.dayKey,
+            jobNumber: booking.jobNumber,
+            removed: removed
+        ) else { return [] }
         for userId in recipients {
             let notification = AppNotification(
                 organizationId: organizationId,
                 type: .bookingHoursChangedByOwner,
-                title: "Hours changed",
-                message: removed
-                    ? "\(name) removed their booking on \(booking.dayKey)\(job) (overtime not worked)."
-                    : "\(name) changed the hours of their booking on \(booking.dayKey)\(job).",
+                title: text.title,
+                message: text.message,
                 userId: userId,
                 relatedKey: booking.id,
                 dayKey: booking.dayKey

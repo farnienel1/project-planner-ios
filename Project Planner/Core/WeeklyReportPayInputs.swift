@@ -27,7 +27,7 @@ enum WeeklyReportPayInputs {
         var organization: [String: Any]
         var startDayKey: String
         var endDayKey: String
-        /// `WeeklyReportTimesheetFeed.rulebookWeeksJSON()`.
+        /// `WeeklyReportTimesheetFeed.weeks`.
         var timesheetWeeks: [[String: Any]] = []
         /// `WeeklyReportTimesheetFeed.sheets`.
         var sheets: [[String: Any]] = []

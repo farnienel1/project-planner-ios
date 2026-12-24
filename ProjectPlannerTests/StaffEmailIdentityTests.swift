@@ -1,4 +1,5 @@
 import XCTest
+import FirebaseFirestore
 @testable import Project_Planner
 
 @MainActor
@@ -146,26 +147,38 @@ final class StaffEmailIdentityTests: XCTestCase {
         XCTAssertClose(summary.baseAmount, 200)
     }
 
-    func testApprovedWeeksForOneEmailMergeBookingIds() {
-        let start = LogicFixtures.day(2026, 10, 5)
-        let end = LogicFixtures.day(2026, 10, 11)
-        let users = [
-            AppUser(id: "a", email: "manager@example.com", organizationId: "org", role: .manager, passwordSet: true, permissions: UserPermissions(manager: true)),
-            AppUser(id: "b", email: "manager@example.com", organizationId: "org", role: .manager, passwordSet: true, permissions: UserPermissions(manager: true))
-        ]
+    /// Two accounts on one email, each with a signed sheet for the run: one week, every booking once.
+    func testApprovedWeeksForOneEmailMergeBookingIds() throws {
+        let start = try XCTUnwrap(OrganizationRulebookContext.date(fromDayKey: "2026-10-05"))
+        let users = ["a", "b"].map { id in
+            AppUser(
+                id: id, email: "manager@example.com", organizationId: "org", role: .manager, passwordSet: true,
+                permissions: UserPermissions(manager: true), employmentType: .selfEmployed
+            )
+        }
+        var invoicing = OrganizationInvoicingSettings.default
+        invoicing.paymentRunMode = .recurringTimeframe
         let shared = labourLine(id: "shared", bookingId: "booking-1", amount: 200)
         let onlyA = labourLine(id: "only-a", bookingId: "booking-2", amount: 100)
         let onlyB = labourLine(id: "only-b", bookingId: "booking-3", amount: 50)
-        let weeks = [
-            approvedWeek(userId: "a", start: start, end: end, lines: [shared, onlyA]),
-            approvedWeek(userId: "b", start: start, end: end, lines: [shared, onlyB])
-        ]
-        let merged = WeeklyReportTimesheetFeed.mergeApprovedWeeks(weeks, users: users)
-        XCTAssertEqual(merged.count, 1)
-        let bookingIds = Set(merged[0].override.lines.compactMap(\.bookingId))
-        XCTAssertEqual(bookingIds, ["booking-1", "booking-2", "booking-3"])
-        XCTAssertEqual(merged[0].override.lines.filter { $0.bookingId == "booking-1" }.count, 1)
-        XCTAssertEqual(merged[0].coveredUserIds, ["a", "b"])
+        let feed = WeeklyReportTimesheetFeed.make(WeeklyReportTimesheetFeed.Sources(
+            users: users, operatives: [],
+            storedSheets: [
+                signedSheet(userId: "a", start: start, lines: [shared, onlyA]),
+                signedSheet(userId: "b", start: start, lines: [shared, onlyB]),
+            ],
+            bookings: [], managerBookings: [], jobs: [], history: .empty,
+            policyState: ["current": try XCTUnwrap(CanonicalBusinessEngine.memoisedPayrollPolicyJSON(.default))],
+            invoicing: invoicing, startDayKey: "2026-10-05", endDayKey: "2026-10-11", bookingsCoverFromDayKey: nil
+        ))
+        XCTAssertNil(feed.calculationFailedMessage)
+        XCTAssertEqual(feed.weeks.count, 1)
+        let signed = try XCTUnwrap(feed.weeks.first?["override"] as? [String: Any])
+        let lines = try XCTUnwrap(signed["lines"] as? [[String: Any]])
+        let bookingIds = lines.compactMap { $0["bookingId"] as? String }
+        XCTAssertEqual(Set(bookingIds), ["booking-1", "booking-2", "booking-3"])
+        XCTAssertEqual(bookingIds.filter { $0 == "booking-1" }.count, 1)
+        XCTAssertEqual(Set(feed.sheets.compactMap { $0["personId"] as? String }), ["a", "b"])
     }
 
     func testIssuedTalkTitleDropsStoragePrefixAndKeepsTheFile() {
@@ -674,47 +687,42 @@ final class StaffEmailIdentityTests: XCTestCase {
         XCTAssertEqual(filledFromNested.warningDetection.excludedUserIdsFromUnbookedWarnings, [uid])
     }
 
-    private func labourLine(id: String, bookingId: String, amount: Double) -> TimesheetWeeklyReportLabourLine {
-        TimesheetWeeklyReportLabourLine(
-            id: id,
-            date: thursday,
-            jobNumber: "C984",
-            projectName: "71 Broadwick Street",
-            locationKind: "project",
-            details: "Full day",
-            paidHours: 8,
-            days: 1,
-            amount: amount,
-            isOvertime: false,
-            decision: .approved,
-            bookingId: bookingId
-        )
+    private func labourLine(id: String, bookingId: String, amount: Double) -> [String: Any] {
+        [
+            "id": id,
+            "date": Timestamp(date: thursday),
+            "jobNumber": "C984",
+            "projectName": "71 Broadwick Street",
+            "locationKind": "project",
+            "details": "Full day",
+            "paidHours": 8,
+            "days": 1,
+            "amount": amount,
+            "isOvertime": false,
+            "decision": "approved",
+            "bookingId": bookingId,
+        ]
     }
 
-    private func approvedWeek(
-        userId: String,
-        start: Date,
-        end: Date,
-        lines: [TimesheetWeeklyReportLabourLine]
-    ) -> WeeklyReportTimesheetFeed.ApprovedWeek {
-        WeeklyReportTimesheetFeed.ApprovedWeek(
-            userId: userId,
-            personName: "Test Manager",
-            role: "Admin User",
-            tradeDisplay: "Electrician",
-            tradeSortKey: "electrician",
-            weekStart: start,
-            weekEnd: end,
-            override: TimesheetWeeklyReportOverride(
-                approvedAt: thursday,
-                approvedByUserId: userId,
-                approvedByName: "Test Manager",
-                selfSigned: false,
-                lines: lines,
-                priceWork: [],
-                expenses: []
-            ),
-            coveredUserIds: [userId]
+    private func signedSheet(userId: String, start: Date, lines: [[String: Any]]) -> StoredReportDocument {
+        StoredReportDocument(
+            id: "timesheet_\(userId)_\(Int(start.timeIntervalSince1970))",
+            data: [
+                "userId": userId,
+                "weekStart": Timestamp(date: start),
+                "operativeSignedAt": Timestamp(date: thursday),
+                "operativeSignedByName": "Test Manager",
+                "managerSignedAt": Timestamp(date: thursday),
+                "managerSignedByName": "Test Admin",
+                "managerSignedByUserId": "admin",
+                "weeklyReportOverride": [
+                    "approvedAt": Timestamp(date: thursday),
+                    "approvedByUserId": "admin",
+                    "approvedByName": "Test Admin",
+                    "selfSigned": false,
+                    "lines": lines,
+                ] as [String: Any],
+            ]
         )
     }
 }

@@ -500,9 +500,9 @@ extension FirebaseBackend {
         reports: [OvertimeReportRecord]
     ) {
         let org = try overtimeOrganizationRef()
-        async let requestSnap = org.collection("overtimeRequests").getDocuments()
-        async let reviewSnap = org.collection("overtimeReviews").getDocuments()
-        async let reportSnap = org.collection("overtimeReports").getDocuments()
+        async let requestSnap = org.collection("overtimeRequests").getDocuments(source: .server)
+        async let reviewSnap = org.collection("overtimeReviews").getDocuments(source: .server)
+        async let reportSnap = org.collection("overtimeReports").getDocuments(source: .server)
         let (requestDocs, reviewDocs, reportDocs) = try await (requestSnap, reviewSnap, reportSnap)
         func json(_ data: [String: Any]) -> [String: Any] { FirebaseBackend.firestoreJSON(data) as? [String: Any] ?? [:] }
         return (

@@ -230,7 +230,7 @@ enum PayeClaimReportTable {
         }
     }
 
-    static func cells(_ row: PayeClaimReportLayout.Row, priceWork: Bool) -> [(String, UIFont, UIColor)] {
+    static func cells(_ row: PayeClaimReportLayout.Row, priceWork: Bool, width: CGFloat) -> [(String, UIFont, UIColor)] {
         let navy = PayeClaimPDFStyle.navy
         let slate = PayeClaimPDFStyle.slate
         var out: [(String, UIFont, UIColor)] = [
@@ -239,7 +239,9 @@ enum PayeClaimReportTable {
             (row.name, cellFont, navy),
         ]
         if priceWork { out.append((row.approvedBy, smallFont, slate)) }
-        out.append((row.amount, amountFont, navy))
+        // Web 1.159.0 (P597): the whole amount on one line, smaller when its column is too narrow; never split in two.
+        let amountWidth = (columns(priceWork: priceWork, width: width).last?.width ?? 82) - cellPadding * 2
+        out.append((row.amount, PDFFittedText.font(row.amount, startingAt: amountFont, width: amountWidth), navy))
         return out
     }
 
@@ -248,12 +250,13 @@ enum PayeClaimReportTable {
         columns.dropLast().reduce(0) { $0 + $1.width } - cellPadding * 2
     }
 
+    /// The row grows to its tallest cell: a long name or job number shows whole, as on the website.
     static func rowHeight(_ row: PayeClaimReportLayout.Row, priceWork: Bool, width: CGFloat, maxHeight: CGFloat) -> CGFloat {
         let cols = columns(priceWork: priceWork, width: width)
-        let values = cells(row, priceWork: priceWork)
+        let values = cells(row, priceWork: priceWork, width: width)
         var cellHeight: CGFloat = 0
         for (column, cell) in zip(cols, values) {
-            cellHeight = max(cellHeight, min(PayeClaimReportCanvas.height(cell.0, font: cell.1, width: column.width - cellPadding * 2), 40))
+            cellHeight = max(cellHeight, PayeClaimReportCanvas.height(cell.0, font: cell.1, width: column.width - cellPadding * 2))
         }
         var height = 8 + cellHeight
         let span = spanWidth(cols)
@@ -292,8 +295,8 @@ enum PayeClaimReportTable {
         let cols = columns(priceWork: priceWork, width: canvas.width)
         var x = canvas.left
         var cellHeight: CGFloat = 0
-        for (column, cell) in zip(cols, cells(row, priceWork: priceWork)) {
-            let h = min(PayeClaimReportCanvas.height(cell.0, font: cell.1, width: column.width - cellPadding * 2), 40)
+        for (column, cell) in zip(cols, cells(row, priceWork: priceWork, width: canvas.width)) {
+            let h = min(PayeClaimReportCanvas.height(cell.0, font: cell.1, width: column.width - cellPadding * 2), max(0, height - 16))
             PayeClaimReportCanvas.draw(cell.0, font: cell.1, color: cell.2,
                                        in: CGRect(x: x + cellPadding, y: top + 8, width: column.width - cellPadding * 2, height: h),
                                        alignment: column.alignment)
@@ -336,11 +339,8 @@ enum PayeClaimReportPDF {
     }
 
     static func notice(_ made: Made) -> String {
-        // RULEBOOK 1.134.0 (row 13): `PAYE_CLAIM_REPORT_PDF_FAILED_MESSAGE`, the same sentence as web.
-        guard made.url != nil else { return CanonicalBusinessEngine.payeClaimReportPDFFailedMessage }
-        return made.notDrawn > 0
-            ? "Report ready. \(made.notDrawn) piece(s) of evidence could not be shown in the PDF and are listed instead."
-            : "Report ready. Send it to payroll yourself."
+        // RULEBOOK 1.154.0 `payeClaimReportNotice` (a phone shares the report).
+        CanonicalBusinessEngine.payeClaimReportNotice(pdfMade: made.url != nil, notDrawn: made.notDrawn)
     }
 
     static func makeFile(
@@ -643,7 +643,7 @@ enum PayeClaimReportPDF {
         case .image(let image):
             drawImage(image, canvas: canvas)
         case .pdf(let document, let pages):
-            canvas.paragraph(pages == 1 ? "The file's page follows." : "The file's \(pages) pages follow.",
+            canvas.paragraph(CanonicalBusinessEngine.payeClaimEvidencePagesText(pages),
                              font: .systemFont(ofSize: 10, weight: .medium), color: PayeClaimPDFStyle.slate)
             canvas.append(document)
         case .notDrawn:

@@ -2,495 +2,318 @@
 //  WeeklyReportTimesheetFeed.swift
 //  Project Planner
 //
-//  Loads fully approved timesheet `weeklyReportOverride` snapshots and tells
-//  Weekly Report which live bookings to replace.
+//  RULEBOOK 1.150.0 §7 (web `lib/weekly-report/loadTimesheetFeed.ts`): the Weekly report's timesheet figures. Which
+//  people's timesheets are read is `weeklyReportTimesheetReads`, asked pay run by pay run; what each stored timesheet
+//  adds to the report is `weeklyReportTimesheetInputs`. This file maps the app's models into the script's plain input
+//  and keeps its answer. Only documents read from Firestore go in, never this phone's own copies. Nothing is written.
 //
 
 import Foundation
 import FirebaseFirestore
 
 struct WeeklyReportTimesheetFeed {
-    struct ApprovedWeek {
-        var userId: String
-        var personName: String
-        var role: String
-        var tradeDisplay: String
-        var tradeSortKey: String
-        var weekStart: Date
-        var weekEnd: Date
-        var override: TimesheetWeeklyReportOverride
-        /// User ids whose live bookings this week already includes. A freshly built
-        /// snapshot covers every account on the email. A stored snapshot covers only
-        /// the account that approved it, until another approved week is merged in.
-        var coveredUserIds: Set<String> = []
+    /// One price work or expense line of an approved week.
+    struct MoneyLine {
+        let personName: String
+        let title: String
+        let jobNumber: String
+        let date: Date
+        let details: String
+        let amount: Double
     }
 
-    var weeks: [ApprovedWeek]
-    /// RULEBOOK 1.46.0 (review of #233): an approved week whose snapshot could not be checked against the rulebook
-    /// (`applyIfFullyApproved` refused). The report then stops with this message instead of pricing that week from live
-    /// bookings at live rates. Nil when every approved week was read.
-    var calculationFailedMessage: String? = nil
-    /// RULEBOOK 1.51.0 §7 (Q2): each self-employed person's payment runs overlapping the range, for the invoice check
-    /// line of `weeklyReportPayRows` (`WeeklyReportPaySheet`): `{ personId, startDayKey, endDayKey, sheet, status,
-    /// change, payrollLines, entryFingerprints }`, `sheet` null when the run has no stored timesheet.
+    /// The approved weeks as the rulebook answered them: one per person (accounts sharing an email are already
+    /// merged), `timesheetWeeks` of `weeklyReportPayRows`.
+    var weeks: [[String: Any]] = []
+    /// RULEBOOK 1.51.0 §7 (Q2): each person's payment runs overlapping the range, for the invoice check line
+    /// (`WeeklyReportPaySheet`, `sheets` of `weeklyReportPayRows`), as the rulebook answered them.
     var sheets: [[String: Any]] = []
-    /// Script answers for these weeks, memoised (one call per user and day / per range, never per render).
-    private let cache = FeedAnswerCache()
+    /// RULEBOOK 1.46.0: the rulebook could not work out somebody's timesheet. The report stops with this message and
+    /// never prices that week from live bookings. Nil when every timesheet was read.
+    var calculationFailedMessage: String? = nil
 
-    init(weeks: [ApprovedWeek]) {
-        self.weeks = weeks
-    }
+    static let empty = WeeklyReportTimesheetFeed()
 
-    static let empty = WeeklyReportTimesheetFeed(weeks: [])
+    // MARK: What the report prints
 
-    /// RULEBOOK 1.22.0 §7 `CanonicalBusinessEngine.timesheetFeedCovers`: an approved week of this user id covers the
-    /// organisation-zone day. A merged week covers every account it was merged from (`coveredUserIds`).
-    func covers(userId: String?, day: Date) -> Bool {
-        guard let userId, !userId.isEmpty, !weeks.isEmpty else { return false }
-        let dayKey = OrganizationRulebookContext.dayKey(day)
-        let weeks = self.weeks
-        return cache.covers(key: "\(userId)|\(dayKey)") {
-            let rows: [[String: Any]] = weeks.flatMap { week -> [[String: Any]] in
-                let ids = week.coveredUserIds.isEmpty ? [week.userId] : week.coveredUserIds.sorted()
-                return ids.map { id in
-                    [
-                        "userId": id,
-                        "weekStart": OrganizationRulebookContext.dayKey(week.weekStart),
-                        "weekEnd": OrganizationRulebookContext.dayKey(week.weekEnd),
-                        "override": ["lines": [Any](), "priceWork": [Any](), "expenses": [Any]()],
-                    ] as [String: Any]
-                }
-            }
-            return CanonicalBusinessEngine.timesheetFeedCovers(
-                weeks: rows,
-                userIds: [userId],
-                dayKey: dayKey,
-                timeZone: OrganizationRulebookContext.timeZoneIdentifier
-            ) ?? false
-        }
-    }
-
-    /// RULEBOOK 1.22.0 §7 `CanonicalBusinessEngine.timesheetFeedLabourLines`: labour lines in the range, declined out.
-    func labourLines(in range: ClosedRange<Date>) -> [(week: ApprovedWeek, line: TimesheetWeeklyReportLabourLine)] {
-        let (start, end) = Self.rangeKeys(range)
-        let weeks = self.weeks
-        let picked = cache.lines(key: "labour|\(start)|\(end)") {
-            CanonicalBusinessEngine.timesheetFeedLabourLines(
-                weeks: Self.weeksJSON(weeks), startDayKey: start, endDayKey: end,
-                timeZone: OrganizationRulebookContext.timeZoneIdentifier
-            ).map(Self.pickedIndexes) ?? []
-        }
-        return picked.compactMap { w, l in
-            guard weeks.indices.contains(w), weeks[w].override.lines.indices.contains(l) else { return nil }
-            return (weeks[w], weeks[w].override.lines[l])
-        }
-    }
-
-    /// RULEBOOK 1.22.0 §7 `CanonicalBusinessEngine.timesheetFeedMoneyLines`: price work or expenses in the range,
-    /// declined and amounts of 0.0001 or less out.
-    func moneyLines(
-        _ keyPath: KeyPath<TimesheetWeeklyReportOverride, [TimesheetWeeklyReportMoneyLine]>,
-        in range: ClosedRange<Date>
-    ) -> [(week: ApprovedWeek, line: TimesheetWeeklyReportMoneyLine)] {
-        let kind = keyPath == \TimesheetWeeklyReportOverride.priceWork ? "priceWork" : "expenses"
-        let (start, end) = Self.rangeKeys(range)
-        let weeks = self.weeks
-        let picked = cache.lines(key: "\(kind)|\(start)|\(end)") {
-            CanonicalBusinessEngine.timesheetFeedMoneyLines(
-                weeks: Self.weeksJSON(weeks), kind: kind, startDayKey: start, endDayKey: end,
-                timeZone: OrganizationRulebookContext.timeZoneIdentifier
-            ).map(Self.pickedIndexes) ?? []
-        }
-        return picked.compactMap { w, l in
-            let lines = weeks.indices.contains(w) ? weeks[w].override[keyPath: keyPath] : []
-            guard lines.indices.contains(l) else { return nil }
-            return (weeks[w], lines[l])
-        }
-    }
-
-    /// RULEBOOK 1.51.0 §7: the approved weeks as `weeklyReportPayRows` reads them (`timesheetWeeks`, `FeedWeek` rows with
-    /// each signed line's pay basis, multiplier and PAYE / leave flags).
-    func rulebookWeeksJSON() -> [[String: Any]] {
-        Self.weeksJSON(weeks)
-    }
-
-    private static func rangeKeys(_ range: ClosedRange<Date>) -> (String, String) {
-        (OrganizationRulebookContext.dayKey(range.lowerBound), OrganizationRulebookContext.dayKey(range.upperBound))
-    }
-
-    /// `[{ weekIndex, line: { _l } }]` → (week index, line index).
-    private static func pickedIndexes(_ rows: [[String: Any]]) -> [(Int, Int)] {
-        rows.compactMap { row in
-            guard let w = (row["weekIndex"] as? NSNumber)?.intValue,
+    /// RULEBOOK 1.22.0 §7 `timesheetFeedMoneyLines`: price work (`priceWork`) or expenses (`expenses`) in the range,
+    /// declined and amounts of 0.0001 or less out. Nil when the script did not answer.
+    func moneyLines(_ kind: String, startDayKey: String, endDayKey: String) -> [MoneyLine]? {
+        guard !weeks.isEmpty else { return [] }
+        guard let rows = CanonicalBusinessEngine.timesheetFeedMoneyLines(
+            weeks: weeks,
+            kind: kind,
+            startDayKey: startDayKey,
+            endDayKey: endDayKey,
+            timeZone: OrganizationRulebookContext.timeZoneIdentifier
+        ) else { return nil }
+        var out: [MoneyLine] = []
+        for row in rows {
+            guard let index = (row["weekIndex"] as? NSNumber)?.intValue, weeks.indices.contains(index),
                   let line = row["line"] as? [String: Any],
-                  let l = (line["_l"] as? NSNumber)?.intValue else { return nil }
-            return (w, l)
+                  let dateText = line["date"] as? String,
+                  let date = CanonicalBusinessEngine.date(fromIso: dateText),
+                  let amount = (line["amount"] as? NSNumber)?.doubleValue else { return nil }
+            out.append(
+                MoneyLine(
+                    personName: weeks[index]["personName"] as? String ?? "",
+                    title: line["title"] as? String ?? "",
+                    jobNumber: line["jobNumber"] as? String ?? "",
+                    date: date,
+                    details: line["details"] as? String ?? "",
+                    amount: amount
+                )
+            )
         }
-    }
-
-    /// Weeks as `FeedWeek` rows: organisation-zone day keys, each line tagged with its index (`_l`) so an answer maps
-    /// back to the Swift value. `extra` adds fields per week (the merge tags).
-    fileprivate static func weeksJSON(_ weeks: [ApprovedWeek], extra: ((Int, ApprovedWeek) -> [String: Any])? = nil) -> [[String: Any]] {
-        weeks.enumerated().map { index, week in
-            var row: [String: Any] = [
-                "userId": week.userId,
-                "weekStart": OrganizationRulebookContext.dayKey(week.weekStart),
-                "weekEnd": OrganizationRulebookContext.dayKey(week.weekEnd),
-                "override": [
-                    "lines": week.override.lines.enumerated().map { tagged(labourJSON($1, index: $0), week: index) },
-                    "priceWork": week.override.priceWork.enumerated().map { tagged(moneyJSON($1, index: $0), week: index) },
-                    "expenses": week.override.expenses.enumerated().map { tagged(moneyJSON($1, index: $0), week: index) },
-                ] as [String: Any],
-            ]
-            if let extra { row.merge(extra(index, week)) { _, new in new } }
-            return row
-        }
-    }
-
-    /// `_s`: the index of the week a line came from (in the list sent), so a merged line maps back.
-    private static func tagged(_ row: [String: Any], week: Int) -> [String: Any] {
-        var out = row
-        out["_s"] = week
         return out
     }
 
-    fileprivate static func labourJSON(_ line: TimesheetWeeklyReportLabourLine, index: Int) -> [String: Any] {
-        [
-            "_l": index,
-            "id": line.id,
-            "bookingId": line.bookingId.map { $0 as Any } ?? NSNull(),
-            "date": OrganizationRulebookContext.dayKey(line.date),
-            "locationKind": line.locationKind,
-            "jobNumber": line.jobNumber,
-            "projectName": line.projectName,
-            "paidHours": line.paidHours,
-            "days": line.days,
-            "amount": line.amount,
-            "isOvertime": line.isOvertime,
-            "details": line.details,
-            "decision": line.decision.rawValue,
-            "payBasis": RulebookJSON.orNull(line.payBasis),
-            "otMultiplier": RulebookJSON.orNull(line.otMultiplier),
-            "isPayeDay": RulebookJSON.orNull(line.isPayeDay),
-            "isLeave": RulebookJSON.orNull(line.isLeave),
-        ]
+    // MARK: The rulebook's input
+
+    struct Sources {
+        /// Every users document of the organisation, with the pay loaded for them.
+        var users: [AppUser]
+        var operatives: [Operative]
+        /// The documents read for `reads(...)`, whole and in any order.
+        var storedSheets: [StoredReportDocument]
+        /// Every labour and manager site booking the app holds (anyone's).
+        var bookings: [Booking]
+        var managerBookings: [ManagerSiteBooking]
+        /// Projects first, then small works.
+        var jobs: [Project]
+        var history: OperativeDayRateHistoryCollection
+        /// The working-hours state (`openOrganizationPayrollPolicyState`).
+        var policyState: [String: Any]
+        var invoicing: OrganizationInvoicingSettings
+        var startDayKey: String
+        var endDayKey: String
+        /// `bookingsCoverFromDayKey(...)`.
+        var bookingsCoverFromDayKey: String?
+        var now: Date = Date()
     }
 
-    fileprivate static func moneyJSON(_ line: TimesheetWeeklyReportMoneyLine, index: Int) -> [String: Any] {
-        [
-            "_l": index,
-            "id": line.id,
-            "date": OrganizationRulebookContext.dayKey(line.date),
-            "jobNumber": line.jobNumber,
-            "title": line.title,
-            "amount": line.amount,
-            "details": line.details,
-            "decision": line.decision.rawValue,
-        ]
-    }
-
-    @MainActor
-    static func load(
+    /// `weeklyReportTimesheetReads`: whose timesheets the report reads, with the name a failed read is shown under.
+    /// Everyone with a timesheet for a pay run that touches the range, so somebody who changed to or from PAYE still
+    /// has the self-employed part read (owner 23 Dec, D-Q2). Nil when the script did not answer.
+    static func reads(
         users: [AppUser],
-        range: ClosedRange<Date>,
-        settings: OrganizationInvoicingSettings,
-        firebaseBackend: FirebaseBackend,
-        bookingStore: BookingStore,
-        managerScheduleStore: ManagerScheduleStore,
-        operativeStore: OperativeStore,
-        projectStore: ProjectStore,
-        dayRateHistory: OperativeDayRateHistoryCollection,
-        payrollPolicy: OrgPayrollTimePolicy,
-        scheduleOptions: MyScheduleOptions
-    ) async -> WeeklyReportTimesheetFeed {
-        let periods = TimesheetPayrollPolicy.payPeriodsOverlapping(range: range, settings: settings)
-        let orgId = firebaseBackend.currentOrganization?.firestoreDocumentId
-        var weeks: [ApprovedWeek] = []
-        var sheets: [[String: Any]] = []
-        var refusal: String?
-
-        for user in users {
-            guard user.participatesInTimesheets() else { continue }
-            var listedFromCloud = false
-            var storedWeekKeys = Set<String>()
-            if let orgId {
-                // RULEBOOK 1.55.0 §8 (owner decision J4): one row per pay run — its LATEST version (`timesheetLatestVersion`).
-                if let rows = try? await firebaseBackend.listTimesheetStates(
-                    organizationId: orgId,
-                    userId: user.id,
-                    limit: 80
-                ) {
-                    listedFromCloud = true
-                    for row in rows {
-                        if let weekStart = (row["weekStart"] as? Timestamp)?.dateValue(),
-                           let decoded = TimesheetDraftStore.decodeFirestoreMap(row) {
-                            // The sheet key is the organisation-zone day, never the device's (§1).
-                            let day = OrganizationRulebookContext.calendar.startOfDay(for: weekStart)
-                            TimesheetDraftStore.save(decoded, userId: user.id, weekStart: day, organizationId: orgId)
-                            storedWeekKeys.insert(OrganizationRulebookContext.dayKey(day))
-                        }
-                    }
-                }
-            }
-
-            let name = user.fullName.isEmpty ? user.email : user.fullName
-            let role: String = {
-                let adminLike = user.isSuperAdmin || user.permissions.adminAccess || user.role == .admin || user.role == .manager || user.permissions.manager
-                return adminLike ? "Admin User" : "Operative"
-            }()
-            let reportingUser = StaffEmailIdentity.preferredUser(sharing: user.email, in: users) ?? user
-            let tradeDisplay = StaffEmailIdentity.reportTrade(for: reportingUser)
-            let tradeSortKey = StaffTradeType.sortKey(presetRaw: reportingUser.tradeTypePreset, custom: reportingUser.tradeTypeCustom)
-
-            for period in periods {
-                var draft = TimesheetDraftStore.load(userId: user.id, weekStart: period.start, organizationId: orgId)
-                var stored = storedWeekKeys.contains(OrganizationRulebookContext.dayKey(period.start))
-                if !listedFromCloud, let orgId {
-                    if let remote = await TimesheetDraftStore.refreshFromCloud(
-                        userId: user.id,
-                        weekStart: period.start,
-                        firebaseBackend: firebaseBackend,
-                        organizationId: orgId
-                    ) {
-                        draft = remote
-                        stored = true
-                    }
-                }
-                // RULEBOOK 1.47.0 §8: a signed sheet reopened by a booking change. Read only when the loaded bookings
-                // hold that pay run.
-                let change = SignedTimesheetChanges.change(
-                    draft: draft,
-                    user: user,
-                    period: period,
-                    inputs: SignedTimesheetChanges.Inputs(
-                        bookings: bookingStore.bookings,
-                        managerBookings: managerScheduleStore.managerSiteBookings,
-                        operatives: operativeStore.allOperatives,
-                        projects: projectStore.projects,
-                        smallWorks: projectStore.smallWorks,
-                        organization: firebaseBackend.currentOrganization,
-                        users: users,
-                        liveLoaded: PayInputsLoad.periodBookings(
-                            firebaseBackend: firebaseBackend,
-                            bookingStore: bookingStore,
-                            managerScheduleStore: managerScheduleStore,
-                            from: period.start
-                        ).loaded && operativeStore.finishedLoadOrganizationId == orgId
-                    )
-                )
-                // RULEBOOK 1.51.0 §7 (Q2): this run for the person's invoice check line (`weeklyReportPayRows` `sheets`).
-                sheets.append(sheetEntry(
-                    user: user,
-                    period: period,
-                    draft: stored ? draft : nil,
-                    change: change,
-                    lines: stored ? TimesheetPayrollCollector.collect(
-                        for: user,
-                        week: period,
-                        bookings: bookingStore.bookings,
-                        managerBookings: managerScheduleStore.managerSiteBookings,
-                        operatives: operativeStore.allOperatives,
-                        projects: projectStore.projects,
-                        smallWorks: projectStore.smallWorks,
-                        history: dayRateHistory,
-                        policy: payrollPolicy,
-                        organization: firebaseBackend.currentOrganization,
-                        scheduleOptions: scheduleOptions,
-                        relatedUsers: users
-                    ).lineItems : []
-                ))
-                guard TimesheetApprovalPolicy.isTimesheetFullyApproved(draft: draft, user: user) else { continue }
-                // RULEBOOK 1.47.0 §8: a fully signed sheet reopened by a booking change is not an approved week — the
-                // report shows its live bookings.
-                // RULEBOOK 1.54.0 §8: late extras waiting for the line manager never take a signed sheet out of the feed
-                // (its signed money stands; only approved late extras are in its snapshot).
-                // RULEBOOK 1.57.0 §8 (J1, `SNAPSHOT_GAP_REPORTS`): a change that is only a snapshot gap keeps the signed
-                // figures here (`signedTimesheetChangeForReports`, as web `loadTimesheetFeed`).
-                let reportChange = CanonicalBusinessEngine.signedTimesheetChangeForReports(change)
-                if reportChange?.reopened == true && reportChange?.bookingsChanged != false { continue }
-                // RULEBOOK 1.55.0 §8 (owner decision J4): a revision due (the exported latest version's bookings changed)
-                // is not approved either — the live bookings are reported until the revision is signed off. An open
-                // revision is not fully approved, so it never reaches here.
-                if CanonicalBusinessEngine.timesheetRevisionReportState(
-                    revision: draft.revision,
-                    exported: TimesheetApprovalPolicy.isExported(draft),
-                    signedOff: true,
-                    change: reportChange
-                )?.state == "due" { continue }
-
-                let storedAlready = draft.weeklyReportOverride != nil
-                var working = draft
-                if working.weeklyReportOverride == nil {
-                    // RULEBOOK 1.46.0: a week the rulebook could not check stops the report (never priced live).
-                    if let failed = TimesheetWeeklyReportOverrideBuilder.applyIfFullyApproved(
-                        to: &working,
-                        user: user,
-                        week: period,
-                        bookings: bookingStore.bookings,
-                        managerBookings: managerScheduleStore.managerSiteBookings,
-                        operatives: operativeStore.allOperatives,
-                        projects: projectStore.projects,
-                        smallWorks: projectStore.smallWorks,
-                        history: dayRateHistory,
-                        policy: payrollPolicy,
-                        organization: firebaseBackend.currentOrganization,
-                        scheduleOptions: scheduleOptions,
-                        viewer: nil,
-                        relatedUsers: users
-                    ) {
-                        refusal = failed
-                        continue
-                    }
-                    // Built in memory for this report only. Producing a report never writes anyone's
-                    // timesheet (§7: reports are not stored); the snapshot is written by their sign-off.
-                }
-                // RULEBOOK 1.54.0 (third review of #337): a snapshot's late-extra rows count only while that late extra is
-                // still approved at the same amount (`timesheetSnapshotMoneyRowsCurrent`); an exported sheet stays as signed.
-                guard let override = TimesheetLateExtrasSupport.draftWithCurrentLateRows(working).weeklyReportOverride
-                    ?? working.weeklyReportOverride else { continue }
-                let aliases = StaffEmailIdentity.userIds(sharing: user.email, in: users)
-                weeks.append(
-                    ApprovedWeek(
-                        userId: user.id,
-                        personName: name,
-                        role: role,
-                        tradeDisplay: tradeDisplay,
-                        tradeSortKey: tradeSortKey,
-                        weekStart: period.start,
-                        weekEnd: period.end,
-                        override: override,
-                        coveredUserIds: storedAlready ? [user.id] : (aliases.isEmpty ? [user.id] : aliases)
-                    )
-                )
-            }
+        startDayKey: String,
+        endDayKey: String,
+        invoicing: OrganizationInvoicingSettings
+    ) -> [ReportReads.Person]? {
+        guard let invoicingRow = CanonicalBusinessEngine.invoicingJSON(invoicing) else { return nil }
+        let input: [String: Any] = [
+            "users": users.map { userJSON($0) },
+            "range": ["startDayKey": startDayKey, "endDayKey": endDayKey],
+            "invoicing": invoicingRow,
+            "timeZone": OrganizationRulebookContext.timeZoneIdentifier,
+        ]
+        guard let rows = CanonicalBusinessEngine.callJSON("weeklyReportTimesheetReads", arguments: [input]) as? [[String: Any]] else {
+            return nil
         }
-
-        var feed = WeeklyReportTimesheetFeed(weeks: mergeApprovedWeeks(weeks, users: users))
-        feed.calculationFailedMessage = refusal
-        feed.sheets = sheets
-        return feed
+        let usersById = Dictionary(users.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return rows.compactMap { row in
+            guard let personId = row["personId"] as? String, let userIds = row["userIds"] as? [String] else { return nil }
+            return ReportReads.Person(name: usersById[personId].map { ReportReads.personName($0) } ?? personId, userIds: userIds)
+        }
     }
 
-    /// One `WeeklyReportPaySheet`: the stored sheet as Firestore JSON (null when none), its sign-off fields
-    /// (`parseTimesheetStatusFields`), its `signedTimesheetBookingChanges`, the run's live payroll lines (the input of
-    /// `timesheetInvoiceRows`) and the loaded copy's entry fingerprints.
-    @MainActor
-    private static func sheetEntry(
-        user: AppUser,
-        period: WeekRange,
-        draft: TimesheetDraft?,
-        change: RulebookSignedTimesheetChange?,
-        lines: [TimesheetPayrollLineItem]
-    ) -> [String: Any] {
-        var row: [String: Any] = [
-            "personId": user.id,
-            "startDayKey": OrganizationRulebookContext.dayKey(period.start),
-            "endDayKey": OrganizationRulebookContext.dayKey(period.end),
+    /// `weeklyReportTimesheetInputs`: the weeks and sheets the report prices. When the script could not work a
+    /// timesheet out, no weeks and `calculationFailedMessage`.
+    static func make(_ s: Sources) -> WeeklyReportTimesheetFeed {
+        guard let argument = inputJSON(s),
+              let answer = CanonicalBusinessEngine.callJSON("weeklyReportTimesheetInputs", arguments: [argument]) as? [String: Any],
+              let weeks = answer["weeks"] as? [[String: Any]],
+              let sheets = answer["sheets"] as? [[String: Any]] else {
+            return WeeklyReportTimesheetFeed(calculationFailedMessage: TimesheetPayrollSummary.calculationFailedMessage)
+        }
+        return WeeklyReportTimesheetFeed(weeks: weeks, sheets: sheets)
+    }
+
+    /// The plain `WeeklyReportTimesheetInputsInput`. Nil when the payment-run settings do not encode.
+    static func inputJSON(_ s: Sources) -> [String: Any]? {
+        guard let invoicingRow = CanonicalBusinessEngine.invoicingJSON(s.invoicing) else { return nil }
+        return [
+            "users": usersJSON(s.users),
+            "operatives": s.operatives.map { operativeJSON($0) },
+            "storedSheets": s.storedSheets.map { storedSheetJSON($0) },
+            "bookings": s.bookings.map { bookingJSON($0) },
+            "managerSiteBookings": s.managerBookings.map { managerBookingJSON($0) },
+            "jobs": jobsJSON(s),
+            "payRateHistory": s.history.allEntries.map { historyJSON($0) },
+            "policyState": s.policyState,
+            "invoicing": invoicingRow,
+            "range": ["startDayKey": s.startDayKey, "endDayKey": s.endDayKey],
+            "timeZone": OrganizationRulebookContext.timeZoneIdentifier,
+            "bookingsCoverFromDayKey": RulebookJSON.orNull(s.bookingsCoverFromDayKey),
+            "nowMs": milliseconds(s.now),
         ]
-        guard let draft else {
-            row["sheet"] = NSNull()
-            return row
+    }
+
+    /// The first organisation day from which both booking stores hold every booking ("" = the whole history), as web
+    /// `bookingsCoveredFromDayKey`. Nil when either holds none of this organisation's yet: a signed timesheet is then
+    /// never read as having changed bookings.
+    static func bookingsCoverFromDayKey(organizationId: String, coverages: [BookingServerCoverage?]) -> String? {
+        var from = ""
+        for coverage in coverages {
+            guard let coverage, coverage.organizationId == organizationId else { return nil }
+            guard let start = coverage.fromDate else { continue }
+            // A read that starts part-way through a day holds whole days only from the next one.
+            let calendar = OrganizationRulebookContext.calendar
+            let day = calendar.startOfDay(for: start)
+            let firstWholeDay = day < start ? calendar.date(byAdding: .day, value: 1, to: day) ?? start : day
+            from = max(from, OrganizationRulebookContext.dayKey(firstWholeDay))
         }
-        // RULEBOOK 1.54.0 (fourth review of #337): the check line reads the snapshot's late rows only while still
-        // approved, with the late extras and their reviews (`TimesheetLateExtrasSupport.rulebookSheet`).
-        row["sheet"] = TimesheetLateExtrasSupport.rulebookSheet(TimesheetLateExtrasSupport.draftWithCurrentLateRows(draft))
-        if let status = CanonicalBusinessEngine.callJSON("parseTimesheetStatusFields", arguments: [TimesheetDraftStore.statusPayload(for: draft)]),
-           !(status is NSNull) {
-            row["status"] = status
-        }
-        if let change {
-            // RULEBOOK 1.55.0 (J4): `changed` / `exported` — an exported sheet whose bookings changed reads "Revision due".
-            // RULEBOOK 1.57.0: `snapshotGapOnly` and `lateExtrasWaiting` too — the rule keeps the signed figures for a
-            // gap-only change (`signedTimesheetChangeForReports`, applied inside `weeklyReportPayRows`).
-            row["change"] = change.reportArgument
-        }
-        row["payrollLines"] = lines.map(\.rulebookTotalsJSON)
-        // RULEBOOK 1.55.0 §8: the version used (0 for the original, N for REV N) — the check line reads "· REV N".
-        row["revision"] = draft.revision ?? 0
-        let fingerprints = TimesheetDraftStore.entryFingerprints(draft)
-        if !fingerprints.isEmpty { row["entryFingerprints"] = fingerprints }
+        return from
+    }
+
+    // MARK: Models as the rulebook reads them
+
+    private static func milliseconds(_ date: Date) -> Double {
+        (date.timeIntervalSince1970 * 1000).rounded()
+    }
+
+    private static func userJSON(_ user: AppUser) -> [String: Any] {
+        var row = user.payAccessSubject
+        for (key, value) in user.overtimeEmploymentPayload { row[key] = value }
+        row["firstName"] = user.firstName
+        row["surname"] = user.surname
+        row["tradeTypePreset"] = RulebookJSON.orNull(user.tradeTypePreset)
+        row["tradeTypeCustom"] = RulebookJSON.orNull(user.tradeTypeCustom)
+        row["payBasis"] = RulebookJSON.orNull(user.payBasis)
+        row["dayRate"] = RulebookJSON.orNull(user.dayRate)
+        row["hourlyRate"] = RulebookJSON.orNull(user.hourlyRate)
         return row
     }
 
-    /// RULEBOOK 1.22.0 §7 `CanonicalBusinessEngine.mergeTimesheetFeedWeeks`: one approved week per person (email, else
-    /// user id) and week start; a shared booking counts once and lines only one account has stay. The preferred
-    /// account's week goes first so the script keeps it as the primary (its name, role and trade). Each week carries a
-    /// marker line (`bookingId` `__feed-week-{n}`, unique, so the union keeps it) only to learn which weeks were merged
-    /// into which — its `coveredUserIds` are their union; the markers are removed again. Empty when the script did
-    /// not answer, so the report falls back to live bookings rather than counting a sheet twice.
-    static func mergeApprovedWeeks(_ weeks: [ApprovedWeek], users: [AppUser]) -> [ApprovedWeek] {
-        guard !weeks.isEmpty else { return [] }
-        let weekUserIds = Set(weeks.map(\.userId))
-        func preferredId(for userId: String) -> String? {
-            let email = StaffEmailIdentity.emailKey(users.first { $0.id == userId }?.email)
-            guard !email.isEmpty else { return userId }
-            let accounts = users.filter { weekUserIds.contains($0.id) && StaffEmailIdentity.emailKey($0.email) == email }
-            return StaffEmailIdentity.preferredUser(accounts)?.id
+    /// `WeeklyReportTimesheetUser` rows. Who signs their own timesheet is `timesheetSelfSigned`, worked out here with
+    /// the whole roster as web passes it.
+    private static func usersJSON(_ users: [AppUser]) -> [[String: Any]] {
+        let roster = RulebookPeople.roster(users)
+        return users.map { user in
+            var row = userJSON(user)
+            row["timesheetSelfSigned"] = RulebookJSON.orNull(
+                CanonicalBusinessEngine.timesheetSelfSigned(user: RulebookPeople.person(user), roster: roster)
+            )
+            return row
         }
-        let order = weeks.indices.sorted { a, b in
-            let pa = preferredId(for: weeks[a].userId) == weeks[a].userId ? 0 : 1
-            let pb = preferredId(for: weeks[b].userId) == weeks[b].userId ? 0 : 1
-            return pa == pb ? a < b : pa < pb
-        }
-        let ordered = order.map { weeks[$0] }
-        var input = weeksJSON(ordered) { index, _ in ["_w": index] }
-        for index in input.indices {
-            var override = input[index]["override"] as? [String: Any] ?? [:]
-            var lines = override["lines"] as? [[String: Any]] ?? []
-            lines.append(["_m": index, "bookingId": "__feed-week-\(index)", "date": input[index]["weekStart"] ?? ""])
-            override["lines"] = lines
-            input[index]["override"] = override
-        }
-        let people: [[String: Any]] = users.map { ["id": $0.id, "email": $0.email] }
-        guard let merged = CanonicalBusinessEngine.mergeTimesheetFeedWeeks(
-            weeks: input, people: people, timeZone: OrganizationRulebookContext.timeZoneIdentifier
-        ) else { return [] }
+    }
 
-        return merged.compactMap { row -> ApprovedWeek? in
-            guard let primaryIndex = (row["_w"] as? NSNumber)?.intValue, ordered.indices.contains(primaryIndex) else { return nil }
-            let override = row["override"] as? [String: Any] ?? [:]
-            let lineRows = override["lines"] as? [[String: Any]] ?? []
-            let members = lineRows.compactMap { ($0["_m"] as? NSNumber)?.intValue }.filter { ordered.indices.contains($0) }
-            guard members.count > 1 else { return ordered[primaryIndex] }
-            // Each kept line names its source week (`_s`) and its index there (`_l`).
-            func lines<Line>(_ rows: [[String: Any]], _ pick: (ApprovedWeek) -> [Line]) -> [Line] {
-                rows.compactMap { line -> Line? in
-                    guard let source = (line["_s"] as? NSNumber)?.intValue,
-                          let l = (line["_l"] as? NSNumber)?.intValue,
-                          ordered.indices.contains(source) else { return nil }
-                    let all = pick(ordered[source])
-                    return all.indices.contains(l) ? all[l] : nil
-                }
+    private static func operativeJSON(_ operative: Operative) -> [String: Any] {
+        [
+            "id": operative.documentId,
+            "email": operative.email,
+            "firstName": operative.firstName,
+            "lastName": operative.lastName,
+            "isActive": operative.isActive,
+            "linkedUserId": RulebookJSON.orNull(operative.linkedUserId),
+            "payBasis": RulebookJSON.orNull(operative.payBasis),
+            "dayRate": RulebookJSON.orNull(operative.dayRate),
+            "hourlyRate": RulebookJSON.orNull(operative.hourlyRate),
+            "tradeTypePreset": RulebookJSON.orNull(operative.tradeTypePreset),
+            "tradeTypeCustom": RulebookJSON.orNull(operative.tradeTypeCustom),
+            "skills": operative.skills.sorted(),
+            // Only their counts are read, to choose between two rows on one email.
+            "qualifications": operative.qualifications.map { $0.id },
+            "qualificationCertificateURLs": operative.qualificationCertificateURLs,
+            "qualificationExpiryDates": operative.qualificationExpiryDates.mapValues { milliseconds($0) },
+            "updatedAt": milliseconds(operative.updatedAt),
+        ]
+    }
+
+    /// The stored document whole, without the signature pictures: the rule leaves them out of a report, and they are
+    /// most of a timesheet's size.
+    private static func storedSheetJSON(_ document: StoredReportDocument) -> [String: Any] {
+        var data = document.data
+        data.removeValue(forKey: "operativeSignatureImageBase64")
+        data.removeValue(forKey: "managerSignatureImageBase64")
+        return ["id": document.id, "data": CanonicalBusinessEngine.peopleDocumentJSON(instantsAsMilliseconds(data))]
+    }
+
+    /// Every stored moment as epoch milliseconds, exactly as web reads it (as seconds and nanoseconds, the rule reads
+    /// the signing moments without their milliseconds).
+    private static func instantsAsMilliseconds(_ map: [String: Any]) -> [String: Any] {
+        map.mapValues { instantAsMilliseconds($0) }
+    }
+
+    private static func instantAsMilliseconds(_ value: Any) -> Any {
+        if let timestamp = value as? Timestamp {
+            return Double(timestamp.seconds) * 1000 + Double(timestamp.nanoseconds / 1_000_000)
+        }
+        if let map = value as? [String: Any] { return instantsAsMilliseconds(map) }
+        if let list = value as? [Any] { return list.map { instantAsMilliseconds($0) } }
+        return value
+    }
+
+    private static func bookingJSON(_ booking: Booking) -> [String: Any] {
+        [
+            "id": booking.documentKey,
+            "operativeId": booking.storedOperativeId,
+            "projectId": booking.storedProjectId,
+            "date": milliseconds(booking.date),
+            "timeSlot": booking.timeSlot.rawValue,
+            "status": booking.status.rawValue,
+            "workStartTime": RulebookJSON.orNull(booking.workStartTime),
+            "workEndTime": RulebookJSON.orNull(booking.workEndTime),
+            "isBreakRemoved": booking.isBreakRemoved,
+            "otMultiplierOverride": RulebookJSON.orNull(booking.otMultiplierOverride),
+            "createdAt": milliseconds(booking.createdAt),
+            "updatedAt": milliseconds(booking.updatedAt),
+            "restoredFrom": RulebookJSON.orNull(booking.restoredFrom),
+        ]
+    }
+
+    private static func managerBookingJSON(_ booking: ManagerSiteBooking) -> [String: Any] {
+        [
+            "id": booking.documentKey,
+            "userId": booking.userId,
+            "date": milliseconds(booking.date),
+            "timeSlot": booking.timeSlot.rawValue,
+            "locationType": booking.locationType.rawValue,
+            "locationId": RulebookJSON.orNull(booking.storedLocationId),
+            "customLocationName": RulebookJSON.orNull(booking.customLocationName),
+            "workStartTime": RulebookJSON.orNull(booking.workStartTime),
+            "workEndTime": RulebookJSON.orNull(booking.workEndTime),
+            "isBreakRemoved": booking.isBreakRemoved,
+            "otMultiplierOverride": RulebookJSON.orNull(booking.otMultiplierOverride),
+            "createdAt": milliseconds(booking.createdAt),
+            "updatedAt": milliseconds(booking.updatedAt),
+            "restoredFrom": RulebookJSON.orNull(booking.restoredFrom),
+        ]
+    }
+
+    /// Projects and small works by document id. A booking that stores its job's id in another spelling (letter case)
+    /// still finds the job, as everywhere else in the app.
+    private static func jobsJSON(_ s: Sources) -> [[String: Any]] {
+        func row(_ id: String, _ job: Project) -> [String: Any] {
+            ["id": id, "jobNumber": job.jobNumber, "siteName": job.siteName]
+        }
+        var rows = s.jobs.map { row($0.documentId, $0) }
+        var ids = Set(s.jobs.map(\.documentId))
+        let jobsById = Dictionary(s.jobs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        for booking in s.bookings {
+            if let job = jobsById[booking.projectId], ids.insert(booking.storedProjectId).inserted {
+                rows.append(row(booking.storedProjectId, job))
             }
-            var week = ordered[primaryIndex]
-            week.coveredUserIds = Set(members.flatMap { index -> [String] in
-                let member = ordered[index]
-                return member.coveredUserIds.isEmpty ? [member.userId] : Array(member.coveredUserIds)
-            })
-            week.override.lines = lines(lineRows.filter { $0["_m"] == nil }) { $0.override.lines }
-            week.override.priceWork = lines(override["priceWork"] as? [[String: Any]] ?? []) { $0.override.priceWork }
-            week.override.expenses = lines(override["expenses"] as? [[String: Any]] ?? []) { $0.override.expenses }
-            return week
         }
-    }
-}
-
-/// Memoised script answers for one loaded feed (a reference, so the value-type feed in `@State` shares it).
-private final class FeedAnswerCache {
-    private var coverage: [String: Bool] = [:]
-    private var picked: [String: [(Int, Int)]] = [:]
-
-    func covers(key: String, compute: () -> Bool) -> Bool {
-        if let hit = coverage[key] { return hit }
-        let value = compute()
-        coverage[key] = value
-        return value
+        for booking in s.managerBookings {
+            if let locationId = booking.locationId, let storedId = booking.storedLocationId,
+               let job = jobsById[locationId], ids.insert(storedId).inserted {
+                rows.append(row(storedId, job))
+            }
+        }
+        return rows
     }
 
-    func lines(key: String, compute: () -> [(Int, Int)]) -> [(Int, Int)] {
-        if let hit = picked[key] { return hit }
-        let value = compute()
-        picked[key] = value
-        return value
+    private static func historyJSON(_ entry: OperativeDayRateHistoryEntry) -> [String: Any] {
+        [
+            "id": entry.documentId ?? entry.id.uuidString,
+            "userId": RulebookJSON.orNull(entry.userId),
+            "operativeId": RulebookJSON.orNull(entry.operativeIdRaw ?? entry.operativeId?.uuidString),
+            "dayRate": RulebookJSON.orNull(entry.dayRate.flatMap { $0.isFinite ? $0 : nil }),
+            "payBasis": RulebookJSON.orNull(entry.payBasis),
+            "effectiveAt": CanonicalBusinessEngine.isoString(from: entry.effectiveAt),
+            "createdAt": CanonicalBusinessEngine.isoString(from: entry.createdAt),
+        ]
     }
 }

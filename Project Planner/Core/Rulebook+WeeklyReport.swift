@@ -267,7 +267,28 @@ extension CanonicalBusinessEngine {
         return callJSON("weeklyReportClashDetail", arguments: [input]) as? String
     }
 
+    // MARK: Export
+
+    /// RULEBOOK 1.143.0 §7 `weeklyReportFileName({ periodStartDayKey, extension })`: "WeeklyReport-20261116.pdf".
+    nonisolated static func weeklyReportFileName(periodStartDayKey: String, fileExtension: String) -> String? {
+        callJSON("weeklyReportFileName", arguments: [["periodStartDayKey": periodStartDayKey, "extension": fileExtension]]) as? String
+    }
+
     // MARK: Sub contractors (Q4c)
+
+    /// The Sub Contractors table's People cell, as web `weeklyReportFigures`: `resolveSubcontractorBookingPeople(booking,
+    /// firm)` (the names on the booking, else the firm's contacts booked), or "—" when nobody was named.
+    nonisolated static func subcontractorBookingPeopleText(
+        contactIds: [String],
+        operativeNames: [String],
+        firmContacts: [(id: String, name: String)]
+    ) -> String {
+        let names = callJSON("resolveSubcontractorBookingPeople", arguments: [
+            ["bookedContactIds": contactIds, "bookedOperativeNames": operativeNames],
+            ["contacts": firmContacts.map { ["id": $0.id, "name": $0.name] }],
+        ]) as? [String] ?? []
+        return names.isEmpty ? "—" : names.joined(separator: ", ")
+    }
 
     /// RULEBOOK 1.51.0 §7 `subcontractorDayValue(timeSlot, { hours, standardDayHours })`: Full day 1, AM / PM 0.5, custom
     /// hours = hours worked ÷ the paid day (07:00–20:00 = 1.47). Nil when the script did not answer.

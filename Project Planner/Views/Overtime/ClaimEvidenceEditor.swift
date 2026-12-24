@@ -37,7 +37,7 @@ struct ClaimEvidenceEditor: View {
         let canPickMore = count < CanonicalBusinessEngine.payeClaimEvidenceMax
         let well = RoundedRectangle(cornerRadius: 14, style: .continuous)
         PayeClaimFormCard(
-            title: "\(CanonicalBusinessEngine.claimEvidenceHeading) \(required ? "(at least one)" : "(optional)")",
+            title: CanonicalBusinessEngine.claimEvidenceHeadingText(isExpense: required),
             symbol: "paperclip",
             family: .trade,
             note: CanonicalBusinessEngine.claimEvidenceHelpText,

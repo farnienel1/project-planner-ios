@@ -3009,14 +3009,18 @@ struct MyTimesheetView: View {
     private var isRevision: Bool { (draft.revision ?? 0) > 0 }
 
     /// RULEBOOK 1.22.0 §8 `CanonicalBusinessEngine.timesheetTotals`: this sheet's totals as the invoice will have them
-    /// — review decisions apply once the line manager has signed (web `draftTimesheetTotals`).
-    private var ownerTotals: RulebookTimesheetTotals? {
+    /// — review decisions apply once the line manager has signed (web `draftTimesheetTotals`). RULEBOOK 1.151.0: with the
+    /// words beside them (`timesheetTotalsShown`), which read the line manager's changes from the signed copy.
+    private var ownerTotalsShown: RulebookTimesheetTotalsShown? {
         // RULEBOOK 1.55.0 (review of #344): a revision is priced `decided` for everyone (its copied decisions stand).
-        TimesheetTotalsSource.totals(lines: payrollLines, draft: draftForFigures, decided: managerHasSigned || isRevision, subject: userStore.displayUser, period: week.start...week.end)
+        TimesheetTotalsSource.shown(
+            lines: payrollLines, draft: draftForFigures, decided: managerHasSigned || isRevision, managerHasSigned: managerHasSigned,
+            subject: userStore.displayUser, period: week.start...week.end
+        )
     }
 
     /// The same sheet at the amounts the person entered (`timesheetTotals` in `raw` mode, no labour reviews), for the
-    /// "before line manager adjustments" figures and the sign sheet.
+    /// sign sheet.
     private var submittedTotals: RulebookTimesheetTotals? {
         var unreviewed = draftForFigures
         unreviewed.payrollLineReviews = [:]
@@ -3463,8 +3467,8 @@ struct MyTimesheetView: View {
                         TimesheetLeaveInfoRows(lines: leaveLines)
                     }
                     // RULEBOOK 1.22.0 §8: every figure is `CanonicalBusinessEngine.timesheetTotals` (the invoice's rows).
-                    let totals = ownerTotals
-                    let submitted = submittedTotals
+                    let shownTotals = ownerTotalsShown
+                    let totals = shownTotals?.totals
                     HStack {
                         Text("Hours subtotal")
                             .font(.headline)
@@ -3476,12 +3480,12 @@ struct MyTimesheetView: View {
                     .padding(.top, 10)
                     if let totals, totals.extras > 0 || totals.submittedExtras > 0 {
                         HStack {
-                            Text(managerHasSigned ? "Approved extras" : "Extras (price work & expenses)")
+                            Text(shownTotals?.extrasLabel ?? "Extras (price work & expenses)")
                                 .font(.subheadline)
                             Spacer()
-                            if managerHasSigned && abs(totals.extras - totals.submittedExtras) >= 0.005 {
+                            if let was = shownTotals?.extrasWas {
                                 VStack(alignment: .trailing, spacing: 2) {
-                                    Text(OrgMoney.format(totals.submittedExtras))
+                                    Text(OrgMoney.format(was))
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                         .strikethrough()
@@ -3504,8 +3508,8 @@ struct MyTimesheetView: View {
                         Spacer()
                         Text(totals.map { OrgMoney.format($0.total) } ?? "—")
                             .font(.title3.weight(.bold))
-                        if managerHasSigned, let totals, let submitted, abs(totals.total - submitted.total) >= 0.005 {
-                            Text("Includes line manager adjustments")
+                        if let note = shownTotals?.note {
+                            Text(note)
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                         }
@@ -6135,6 +6139,7 @@ struct OperativeTimesheetsView: View {
                 delivery.notSent += part.notSent
                 delivery.backupSkipped += part.backupSkipped
                 if delivery.emailProblem == nil { delivery.emailProblem = part.emailProblem }
+                delivery.emailRuns += part.emailRuns
             }
             refreshVersion += 1
             rebuildAwaitingRows()
@@ -6151,7 +6156,8 @@ struct OperativeTimesheetsView: View {
             sentCount: delivery.sentCount,
             backupSkipped: delivery.backupSkipped,
             skipped: skippedElsewhere,
-            stampError: stampError
+            stampError: stampError,
+            emailRuns: delivery.emailRuns
         )
         if !skippedChanged.isEmpty {
             let line = "\(skippedChanged.joined(separator: ", ")): \(CanonicalBusinessEngine.signedTimesheetExportSkippedMessage)"
@@ -10529,7 +10535,8 @@ private struct InvoicingShareSheet: UIViewControllerRepresentable {
     func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }
 
-private enum InvoicePDFBuilder {
+/// Not private: `TimesheetPDFLayoutTests` reads a finished page.
+enum InvoicePDFBuilder {
     struct Context {
         let organizationName: String
         let userName: String
@@ -10624,7 +10631,8 @@ private enum InvoicePDFBuilder {
             (value as NSString).draw(
                 in: CGRect(x: x, y: y + 12, width: colWidth, height: 30),
                 withAttributes: [
-                    .font: UIFont.systemFont(ofSize: 12.5, weight: .semibold),
+                    // Two lines, then smaller (web P597): the end of a long value is never lost.
+                    .font: PDFFittedText.font(value, startingAt: .systemFont(ofSize: 12.5, weight: .semibold), width: colWidth, height: 30),
                     .foregroundColor: navy
                 ]
             )
@@ -10703,6 +10711,7 @@ private enum InvoicePDFBuilder {
 
         let nameAttributes: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 11.5, weight: .semibold), .foregroundColor: navy]
         let detailAttributes: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 9.5), .foregroundColor: slate]
+        let jobAttributes: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 9.5, weight: .medium), .foregroundColor: slate]
         for item in context.lineItems {
             let detail: String
             if let description = item.moneyDescription {
@@ -10724,7 +10733,9 @@ private enum InvoicePDFBuilder {
             let nameHeight = wrappedHeight(item.projectName, width: 190, attributes: nameAttributes)
             let detailHeight = wrappedHeight(detail, width: 190, attributes: detailAttributes)
             let detailOffset = 7 + max(15, nameHeight)
-            let rowHeight = max(50, detailOffset + detailHeight + 6)
+            // Web 1.159.0 (P597): a long job number wraps in its own column, never over the project name.
+            let jobHeight = wrappedHeight(item.jobNumber, width: 70, attributes: jobAttributes)
+            let rowHeight = max(50, detailOffset + detailHeight + 6, 22 + jobHeight + 6)
             if y > pageRect.height - 110 || (y + rowHeight > pageRect.height - 60 && y > margin) {
                 pdf.beginPage()
                 y = margin
@@ -10741,8 +10752,8 @@ private enum InvoicePDFBuilder {
                 withAttributes: [.font: UIFont.systemFont(ofSize: 10.5, weight: .bold), .foregroundColor: navy]
             )
             (item.jobNumber as NSString).draw(
-                at: CGPoint(x: leftX, y: y + 22),
-                withAttributes: [.font: UIFont.systemFont(ofSize: 9.5, weight: .medium), .foregroundColor: slate]
+                in: CGRect(x: leftX, y: y + 22, width: 70, height: jobHeight + 2),
+                withAttributes: jobAttributes
             )
             (item.projectName as NSString).draw(
                 in: CGRect(x: middleX, y: y + 7, width: 190, height: nameHeight + 2),
@@ -10753,9 +10764,14 @@ private enum InvoicePDFBuilder {
                 withAttributes: detailAttributes
             )
 
-            (currency(item.amount) as NSString).draw(
-                in: CGRect(x: amountX, y: y + 16, width: 56, height: 18),
-                withAttributes: [.font: UIFont.systemFont(ofSize: 11.5, weight: .bold), .foregroundColor: navy]
+            // Web 1.159.0 (P597): always the whole amount on one line — it was cut at 56 points ("kr 12,345.67" read "kr").
+            let amountText = currency(item.amount)
+            let amount = PDFFittedText.amount(
+                amountText, x: amountX, width: 56, leftLimit: middleX + 200, font: .systemFont(ofSize: 11.5, weight: .bold)
+            )
+            (amountText as NSString).draw(
+                at: CGPoint(x: amount.x, y: y + 16),
+                withAttributes: [.font: amount.font, .foregroundColor: navy]
             )
             y += rowHeight
         }
@@ -10779,13 +10795,23 @@ private enum InvoicePDFBuilder {
             ctx.drawLinearGradient(grad, start: CGPoint(x: boxRect.minX, y: boxRect.midY), end: CGPoint(x: boxRect.maxX, y: boxRect.midY), options: [])
             ctx.restoreGState()
         }
+        let labelFont = UIFont.systemFont(ofSize: 11, weight: .medium)
         (context.totalLabel as NSString).draw(
             at: CGPoint(x: boxRect.minX + 14, y: boxRect.minY + 16),
-            withAttributes: [.font: UIFont.systemFont(ofSize: 11, weight: .medium), .foregroundColor: UIColor(red: 0.62, green: 0.72, blue: 0.82, alpha: 1)]
+            withAttributes: [.font: labelFont, .foregroundColor: UIColor(red: 0.62, green: 0.72, blue: 0.82, alpha: 1)]
         )
-        (currency(context.totalAmount) as NSString).draw(
-            at: CGPoint(x: boxRect.maxX - 108, y: boxRect.minY + 11),
-            withAttributes: [.font: UIFont.systemFont(ofSize: 20, weight: .bold), .foregroundColor: UIColor.white]
+        // Web 1.159.0 (P597): a total too wide for its place ends inside the box, never past it.
+        let totalText = currency(context.totalAmount)
+        let total = PDFFittedText.amount(
+            totalText,
+            x: boxRect.maxX - 108,
+            width: 94,
+            leftLimit: boxRect.minX + 14 + PDFFittedText.width(context.totalLabel, font: labelFont) + 12,
+            font: .systemFont(ofSize: 20, weight: .bold)
+        )
+        (totalText as NSString).draw(
+            at: CGPoint(x: total.x, y: boxRect.minY + 11),
+            withAttributes: [.font: total.font, .foregroundColor: UIColor.white]
         )
         return boxRect.maxY
     }
@@ -10799,22 +10825,30 @@ private enum InvoicePDFBuilder {
         pageRect: CGRect
     ) -> CGFloat {
         var y = startY
+        // The heading and the first note stay together: under a total at the foot of a page the heading was lost.
+        if y > pageRect.height - 90 {
+            pdf.beginPage()
+            y = margin
+        }
+        let noteAttributes: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 10), .foregroundColor: UIColor.darkGray]
         ("Rate change notes" as NSString).draw(in: CGRect(x: margin, y: y, width: contentWidth, height: 20), withAttributes: [
             .font: UIFont.systemFont(ofSize: 12, weight: .semibold),
             .foregroundColor: UIColor.black
         ])
         y += 20
         for note in context.rateChangeNotes {
-            if y > pageRect.height - 70 {
+            // Web 1.159.0 (P597): a long note takes the lines it needs, and the next one starts under it.
+            let line = "• \(note)"
+            let noteHeight = wrappedHeight(line, width: contentWidth, attributes: noteAttributes)
+            if y > pageRect.height - 70 || (y + noteHeight > pageRect.height - margin && y > margin) {
                 pdf.beginPage()
                 y = margin
             }
-            let line = "• \(note)"
-            (line as NSString).draw(in: CGRect(x: margin, y: y, width: contentWidth, height: 30), withAttributes: [
-                .font: UIFont.systemFont(ofSize: 10),
-                .foregroundColor: UIColor.darkGray
-            ])
-            y += 20
+            (line as NSString).draw(
+                in: CGRect(x: margin, y: y, width: contentWidth, height: noteHeight + 2),
+                withAttributes: noteAttributes
+            )
+            y += max(20, noteHeight + 8)
         }
         return y
     }
@@ -10851,7 +10885,10 @@ private enum TimesheetExportHelper {
         var sentCount = 0
         var notSent: [String] = []
         var backupSkipped: [String] = []
+        /// Why no email could be sent at all (no address, no organisation open).
         var emailProblem: String?
+        /// The run's email, sent or not (none when no PDF could be built).
+        var emailRuns: [TimesheetExportEmailRun] = []
     }
 
     struct PDFAttachment {
@@ -10980,6 +11017,8 @@ private enum TimesheetExportHelper {
         var delivery = Delivery()
         var attachments: [PDFAttachment] = []
         var downloadLinks: [(fileName: String, url: String)] = []
+        /// Beside `attachments`: each PDF's backup link, nil when its backup did not upload.
+        var backupURLs: [String?] = []
         let paymentRunStamp = paymentRunDateStamp(for: week)
 
         for row in stamped {
@@ -11008,6 +11047,7 @@ private enum TimesheetExportHelper {
                 continue
             }
             attachments.append(attachment)
+            backupURLs.append(nil)
             if let firebaseBackend, let orgId = organization?.firestoreDocumentId {
                 do {
                     let url = try await firebaseBackend.uploadTimesheetExportPDF(
@@ -11016,6 +11056,7 @@ private enum TimesheetExportHelper {
                         organizationId: orgId
                     )
                     downloadLinks.append((attachment.fileName, url))
+                    backupURLs[backupURLs.count - 1] = url
                 } catch {
                     delivery.backupSkipped.append(userName)
                 }
@@ -11037,21 +11078,39 @@ private enum TimesheetExportHelper {
             return delivery
         }
         let files = attachments.map { (fileName: $0.fileName, data: $0.data) }
-        // Over the function's 10 MB / 80-file limit: send the backup links only, when every file has one.
-        let fits = AppEmailPayload.attachmentsFit(files)
-        if !fits && downloadLinks.count < attachments.count {
-            delivery.emailProblem = "the timesheet PDFs are larger than the 10 MB email limit; download them from the backup links instead"
-            return delivery
-        }
         // RULEBOOK 1.134.0 (row 15): the run's dates in the organisation zone ("1 – 15 December 2026"), never the phone's.
         let emailTitle = periodText
             ?? CanonicalBusinessEngine.paymentRunPeriodText(start: week.start, end: week.end)
             ?? week.title
-        let data = AppEmailPayload.timesheetExportData(
+        // RULEBOOK 1.142.0 §8 `timesheetExportEmailData`: the count, the links, and whether the PDFs are attached, only
+        // linked (over the function's 10 MB / 80-file limit) or too large to send. The run's stamp stays the phone's own,
+        // as in the file names (owner question, P235: dates on the PDF and in the file name). When the script does not
+        // answer the email still goes, worked out as before (owner 21 Dec, "keep all 7", choice 7).
+        let email = CanonicalBusinessEngine.timesheetExportEmailData(
+            periodText: emailTitle,
+            paymentRunStamp: paymentRunStamp,
+            files: attachments.indices.map { index in
+                (fileName: attachments[index].fileName, downloadUrl: backupURLs[index], byteLength: attachments[index].data.count)
+            }
+        ) ?? TimesheetExportEmailContent(
             weekTitle: emailTitle,
             paymentRunStamp: paymentRunStamp,
             timesheetCount: attachments.count,
-            downloadLinks: downloadLinks
+            downloadLinks: downloadLinks,
+            delivery: AppEmailPayload.attachmentsFit(files) ? .attach : downloadLinks.count < attachments.count ? .tooLarge : .linksOnly
+        )
+        func emailRun(sent: Bool, reason: String? = nil) -> TimesheetExportEmailRun {
+            TimesheetExportEmailRun(run: email.weekTitle, sent: sent, count: email.timesheetCount, reason: reason)
+        }
+        if email.delivery == .tooLarge {
+            delivery.emailRuns = [emailRun(sent: false, reason: CanonicalBusinessEngine.timesheetExportTooLargeReason)]
+            return delivery
+        }
+        let data = AppEmailPayload.timesheetExportData(
+            weekTitle: email.weekTitle,
+            paymentRunStamp: email.paymentRunStamp,
+            timesheetCount: email.timesheetCount,
+            downloadLinks: email.downloadLinks
         )
         // One id for this export, reused on the retry, so a send that went but timed out is never emailed twice.
         let requestId = UUID().uuidString
@@ -11063,7 +11122,7 @@ private enum TimesheetExportHelper {
                     organizationId: orgId,
                     to: [recipientEmail],
                     data: data,
-                    attachments: fits ? files : [],
+                    attachments: email.delivery == .attach ? files : [],
                     requestId: requestId
                 )
                 lastError = nil
@@ -11076,7 +11135,7 @@ private enum TimesheetExportHelper {
                 lastError = error
             }
         }
-        if let lastError { delivery.emailProblem = AppEmailClient.message(for: lastError) }
+        delivery.emailRuns = [emailRun(sent: lastError == nil, reason: lastError.map { AppEmailClient.message(for: $0) })]
         return delivery
     }
     static func paymentRunDateStamp(for week: WeekRange) -> String {

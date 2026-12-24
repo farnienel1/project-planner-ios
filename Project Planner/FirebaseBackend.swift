@@ -9661,12 +9661,15 @@ class FirebaseBackend: ObservableObject {
         }
     }
 
-    func loadOperativeDayRateHistory(organizationId: String) async throws -> OperativeDayRateHistoryCollection {
+    /// `complete` (reports, RULEBOOK 1.150.0 §7, web `readOperativeDayRateHistory`): from the server, and every query must
+    /// answer — part of the history is thrown as a failure, never used as the whole.
+    func loadOperativeDayRateHistory(organizationId: String, complete: Bool = false) async throws -> OperativeDayRateHistoryCollection {
         let orgRef = db.collection("organizations").document(organizationId)
         let collection = orgRef.collection("operativeDayRateHistory")
+        let source: FirestoreSource = complete ? .server : .default
         switch rateHistoryPlan {
         case .all:
-            let snapshot = try await collection.getDocuments()
+            let snapshot = try await collection.getDocuments(source: source)
             return Self.operativeDayRateHistory(fromDocuments: snapshot.documents.map { (id: $0.documentID, data: $0.data()) })
         case .people(let ids, let operativeIds):
             let queries: [Query] = ids.map { collection.whereField("userId", isEqualTo: $0) }
@@ -9677,11 +9680,12 @@ class FirebaseBackend: ObservableObject {
             var failures = 0
             for query in queries {
                 do {
-                    let snapshot = try await query.getDocuments()
+                    let snapshot = try await query.getDocuments(source: source)
                     for doc in snapshot.documents where seen.insert(doc.documentID).inserted {
                         rows.append((id: doc.documentID, data: doc.data()))
                     }
                 } catch {
+                    if complete { throw error }
                     failures += 1
                     firstError = firstError ?? error
                     logAndReportError("⚠️ [PayHistory] one rate history query refused or failed: \(error.localizedDescription)")
@@ -12255,7 +12259,7 @@ extension FirebaseBackend {
     }
 
     /// The transaction of `stampTimesheetExport`. `nonisolated` so the block never runs on the main actor; it calls
-    /// only the packed script (`timesheetExportedFieldSet`, `timesheetLateExtrasSummary`) on the stored JSON.
+    /// only the packed script (`timesheetExportStampDecision`) on the stored JSON.
     nonisolated private static func runTimesheetExportStamp(
         db: Firestore,
         ref: DocumentReference,
@@ -12273,35 +12277,32 @@ extension FirebaseBackend {
                 return nil
             }
             guard let stored = snapshot.data() else { return "missing" }
-            if CanonicalBusinessEngine.timesheetExportedFieldSet(stored["exportedAt"]) { return "already-exported" }
             // RULEBOOK 1.55.0 §8: a later revision of this version exists — it is no longer the latest; nothing is stamped.
+            var nextVersionExists = false
             if let nextRef {
                 do {
-                    if try transaction.getDocument(nextRef).exists { return "superseded" }
+                    nextVersionExists = try transaction.getDocument(nextRef).exists
                 } catch {
                     errorPointer?.pointee = error as NSError
                     return nil
                 }
             }
             let snapshotFields = override.object["weeklyReportOverride"] ?? NSNull()
-            var sheet = FirebaseBackend.firestoreJSON(stored) as? [String: Any] ?? [:]
-            sheet["weeklyReportOverride"] = FirebaseBackend.firestoreJSON(snapshotFields)
-            if let late = sheet["lateExtras"] as? [Any], !late.isEmpty {
-                // The reader's fingerprints are the stored rows' own (`timesheetEntryFingerprint`), so none is passed.
-                guard let summary = CanonicalBusinessEngine.timesheetLateExtrasSummary(
-                    sheet: sheet,
-                    entryFingerprints: [:],
-                    exportedAtStored: false,
-                    sheetDocId: snapshot.documentID
-                ) else {
-                    errorPointer?.pointee = NSError(
-                        domain: "FirebaseBackend", code: 500,
-                        userInfo: [NSLocalizedDescriptionKey: "The timesheet rules did not load. Try again."]
-                    )
-                    return nil
-                }
-                if summary.waitingForLineManager { return "late-extras-waiting" }
+            // RULEBOOK 1.142.0 §8: the rulebook decides. A late extra the person deleted while the export was being
+            // prepared is in this snapshot but no longer on the sheet: it is sent back to the line manager, never paid.
+            guard let decision = CanonicalBusinessEngine.timesheetExportStampDecision(
+                stored: FirebaseBackend.firestoreJSON(stored) as? [String: Any] ?? [:],
+                nextVersionExists: nextVersionExists,
+                weeklyReportOverride: FirebaseBackend.firestoreJSON(snapshotFields),
+                sheetDocId: snapshot.documentID
+            ) else {
+                errorPointer?.pointee = NSError(
+                    domain: "FirebaseBackend", code: 500,
+                    userInfo: [NSLocalizedDescriptionKey: "The timesheet rules did not load. Try again."]
+                )
+                return nil
             }
+            guard decision == "stamped" else { return decision }
             let fields: [String: Any] = ["weeklyReportOverride": snapshotFields, "exportedAt": Timestamp(date: exportedAt)]
             transaction.updateData(WriteMetadata.stamped(fields, userId: userId), forDocument: ref)
             return "stamped"
@@ -12347,6 +12348,18 @@ extension FirebaseBackend {
             return left > right
         }
         return Array(sorted.prefix(max(1, limit)))
+    }
+
+    /// RULEBOOK 1.150.0 §7 (web `readStoredTimesheets`): one person's stored timesheet documents for a report, whole.
+    /// From the server: with no signal the saved copy would answer "none" (owner 23 Dec, D-Q1). Throws when the read
+    /// failed; an empty list means the person has no timesheet.
+    func readStoredTimesheets(organizationId: String, userId: String) async throws -> [StoredReportDocument] {
+        let snapshot = try await db.collection("organizations")
+            .document(organizationId)
+            .collection("settings")
+            .whereField("userId", isEqualTo: userId)
+            .getDocuments(source: .server)
+        return snapshot.documents.map { StoredReportDocument(id: $0.documentID, data: $0.data()) }
     }
 
     /// RULEBOOK 1.66.0 §8 (web `loadTimesheetQueueSheets`): every stored timesheet of `userIds`, however old, grouped by the
