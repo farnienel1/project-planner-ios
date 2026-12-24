@@ -4208,6 +4208,11 @@ struct MyTimesheetView: View {
         guard let user = userStore.displayUser else {
             return "You have already signed your timesheet. Adding price work or expenses will require you to sign again."
         }
+        // Only an earlier line manager's signature is left: the person has not signed, so the rulebook's sentence.
+        let selfSigned = !TimesheetApprovalPolicy.requiresLineManagerCounterSign(for: user)
+        if draft.operativeSignedAt == nil, let words = TimesheetOwnerChange.warning(draft, selfSigned: selfSigned) {
+            return words
+        }
         if TimesheetApprovalPolicy.requiresLineManagerCounterSign(for: user), draft.managerSignedAt != nil {
             return "You have already signed your timesheet and your line manager has signed it off. If you add price work or expenses, you will need to have your timesheet signed again by yourself and your line manager."
         }

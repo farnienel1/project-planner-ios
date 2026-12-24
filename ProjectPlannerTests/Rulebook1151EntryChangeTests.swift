@@ -152,6 +152,10 @@ final class Rulebook1151EntryChangeTests: XCTestCase {
         onlyManager.operativeSignedByName = nil
         onlyManager.operativeSignatureImageBase64 = nil
         XCTAssertTrue(warns(onlyManager, selfSigned: true))
+        XCTAssertEqual(
+            TimesheetOwnerChange.warning(onlyManager, selfSigned: true),
+            "Adding, changing or deleting price work or an expense removes the signature from this timesheet. You will need to sign it again."
+        )
         XCTAssertFalse(warns(onlyManager, selfSigned: false), "their line manager signs: closed")
         var exported = signedDraft()
         exported.exportedAt = managerAt
