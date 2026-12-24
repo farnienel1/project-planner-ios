@@ -1430,7 +1430,7 @@ struct DLSiteAuditAttachSheet: View {
                                             .font(.system(size: 12))
                                             .foregroundStyle(HS.slate)
                                             .hsNoClip(1)
-                                        Text("\(audit.authorName) · \(audit.itemCount) items · \(DLFormat.day(audit.date))")
+                                        Text("\(audit.authorName) · \(audit.itemCount) items · \(DLFormat.organisationDay(audit.date))")
                                             .font(.system(size: 11.5))
                                             .foregroundStyle(HS.slate2)
                                             .hsNoClip(1)

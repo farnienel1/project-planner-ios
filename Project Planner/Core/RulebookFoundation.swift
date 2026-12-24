@@ -93,6 +93,13 @@ nonisolated enum OrganizationRulebookContext {
         components.day = parts[2]
         return calendar.date(from: components)
     }
+
+    /// The instant a date picker's day is stored as: midnight of that day in the organisation zone, as web and Android
+    /// write it. `stored` is the value the screen opened with: while the day is still the same it is kept exactly.
+    static func pickedDay(_ picked: Date, stored: Date?) -> Date {
+        if let stored, dayKey(stored) == dayKey(picked) { return stored }
+        return calendar.startOfDay(for: picked)
+    }
 }
 
 /// `formatMoney(amount, currency)` (§4.2). Every organisation money figure goes through this.
