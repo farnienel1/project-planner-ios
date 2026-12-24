@@ -1305,20 +1305,10 @@ class NotificationService: ObservableObject {
               let organizationId = firebaseBackend.currentOrganization?.firestoreDocumentId else { return }
         guard let targetId = holidayDecisionTarget(userId) else { return }
         let dateText = annualLeaveDateText(for: booking)
-        let message = "\(managerName) has cancelled your annual leave request for \(dateText)."
-        let dedupeId = syntheticNotificationId(from: "annualLeaveCancelled|\(booking.id.uuidString)|\(targetId)")
-        let notification = AppNotification(
-            id: dedupeId,
-            organizationId: organizationId,
-            // RULEBOOK 1.10.0 §13: its own type (was `holiday_request_declined`), to `holidayDecisionRecipients`.
-            type: .holidayCancelledByManager,
-            title: "Annual Leave Cancelled",
-            message: message,
-            userId: targetId,
-            relatedId: booking.id,
-            requiresPermission: nil
-        )
-        await saveNotification(notification)
+        // RULEBOOK 1.152.0 §13 `holidayCancelledByManagerNotice`: a blank name reads "Manager" (owner 21 Dec, P410).
+        var input = leaveNoticeInput(booking, recipientUserId: targetId)
+        input["managerName"] = managerName
+        await saveLeaveNotice(CanonicalBusinessEngine.leaveChangedNotice("holidayCancelledByManagerNotice", input: input))
         let email = userStore?.organizationUsers.first(where: { $0.id == targetId })?.email
             ?? userStore?.organizationUsers.first(where: { $0.id == userId })?.email
         let trimmedEmail = email?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -1377,38 +1367,45 @@ class NotificationService: ObservableObject {
         AnnualLeaveNoticeText.decisionDateText(booking)
     }
 
-    /// Sent when a manager/admin books approved annual leave on behalf of a team member.
-    func notifyAnnualLeaveBookingConfirmation(
-        userId: String,
-        bookingId: UUID,
-        bookedByName: String,
-        startDate: Date,
-        endDate: Date,
-        timeSlot: HolidayTimeSlot
-    ) async {
-        guard let firebaseBackend = firebaseBackend,
-              let organizationId = firebaseBackend.currentOrganization?.firestoreDocumentId else { return }
+    /// Sent when a manager/admin books approved annual leave on behalf of a team member, or changes its slot.
+    /// RULEBOOK 1.152.0 §13 `holidayBookedForYouNotice`: the words, the company's days, and the row's id. The signed-in
+    /// person's name, else their email, else "Your manager" (owner 21 Dec, P410).
+    func notifyAnnualLeaveBookingConfirmation(userId: String, booking: HolidayBooking) async {
         // `holidayDecisionRecipients`: the person whose leave was booked, unless they booked it themselves.
         guard let targetId = holidayDecisionTarget(userId) else { return }
-        let dateRange: String
-        if OrganizationRulebookContext.calendar.isDate(startDate, inSameDayAs: endDate) {
-            dateRange = startDate.formatted(date: .abbreviated, time: .omitted)
-        } else {
-            dateRange = "\(startDate.formatted(date: .abbreviated, time: .omitted)) – \(endDate.formatted(date: .abbreviated, time: .omitted))"
-        }
-        let dedupeId = syntheticNotificationId(from: "annualLeaveBooked|\(bookingId.uuidString)|\(targetId)")
-        let notification = AppNotification(
-            id: dedupeId,
+        var input = leaveNoticeInput(booking, recipientUserId: targetId)
+        input["bookedBy"] = userStore?.currentUser.map { Self.noticeActor($0) } ?? NSNull()
+        await saveLeaveNotice(CanonicalBusinessEngine.leaveChangedNotice("holidayBookedForYouNotice", input: input))
+    }
+
+    /// What `holidayBookedForYouNotice` and `holidayCancelledByManagerNotice` read about the leave and its person.
+    private func leaveNoticeInput(_ booking: HolidayBooking, recipientUserId: String) -> [String: Any] {
+        [
+            "holidayId": booking.documentId,
+            "recipientUserId": recipientUserId,
+            "startDayKey": booking.startDayKey,
+            "endDayKey": booking.endDayKey,
+            "timeSlot": booking.timeSlot.rawValue,
+            "person": ["ghost": userStore?.organizationUsers.first(where: { $0.id == recipientUserId })?.isGhost ?? false],
+        ]
+    }
+
+    private static func noticeActor(_ user: AppUser) -> [String: Any] {
+        ["firstName": user.firstName, "surname": user.surname, "email": user.email]
+    }
+
+    private func saveLeaveNotice(_ notice: LeaveChangedNoticeRow?) async {
+        guard let notice, let type = AppNotification.NotificationType(rawValue: notice.type),
+              let organizationId = firebaseBackend?.currentOrganization?.firestoreDocumentId else { return }
+        await saveNotification(AppNotification(
+            id: UUID(uuidString: notice.id) ?? UUID(),
             organizationId: organizationId,
-            // RULEBOOK 1.10.0 §13: its own type (was `holiday_request_approved`), to `holidayDecisionRecipients`.
-            type: .holidayBookedForYou,
-            title: "Annual Leave Booking Confirmation",
-            message: "\(bookedByName) booked your annual leave for \(dateRange) (\(timeSlot.rawValue)). Tap to view your annual leave.",
-            userId: targetId,
-            relatedId: bookingId,
-            requiresPermission: nil
-        )
-        await saveNotification(notification)
+            type: type,
+            title: notice.title,
+            message: notice.message,
+            userId: notice.userId,
+            relatedKey: notice.relatedId
+        ))
     }
 
     /// Sent when a user signs their timesheet (RULEBOOK §13): one row per `timesheetSubmittedRecipients(subject,
