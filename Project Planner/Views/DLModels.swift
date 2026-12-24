@@ -748,18 +748,23 @@ final class DLStore: ObservableObject {
             // The script did not answer: every deadline still shows, in one section.
             return list.isEmpty ? [] : [DLGroup(id: "all", title: DLFilter.all.label, items: list)]
         }
-        let sections = answer.sections.map { section in
-            DLGroup(id: section.id, title: section.title, items: section.rowIds.compactMap { byId[$0] },
-                    accent: grouping == .date ? Self.groupAccent(section.id) : nil, canCollapse: section.canCollapse)
+        var sections: [DLGroup] = []
+        for section in answer.sections {
+            let rows: [DLDeadline] = section.rowIds.compactMap { byId[$0] }
+            let accent: Color? = grouping == .date ? Self.groupAccent(section.id) : nil
+            sections.append(DLGroup(id: section.id, title: section.title, items: rows, accent: accent,
+                                    canCollapse: section.canCollapse))
         }
         guard grouping != .date else { return sections }
         // The iPhone's order of sections, kept as it is: the one holding the most urgent deadline first, then by title
         // with capitals before small letters. Web ignores case; that difference is a question for the owner.
         func mostUrgent(_ group: DLGroup) -> Int { group.items.map { $0.urgency(now: now).rank }.min() ?? 99 }
-        return sections
-            .map { (group: $0, rank: mostUrgent($0)) }
-            .sorted { a, b in a.rank == b.rank ? a.group.title < b.group.title : a.rank < b.rank }
-            .map { $0.group }
+        let ranks: [Int] = sections.map(mostUrgent)
+        let order: [Int] = sections.indices.sorted { (first: Int, second: Int) -> Bool in
+            if ranks[first] != ranks[second] { return ranks[first] < ranks[second] }
+            return sections[first].title < sections[second].title
+        }
+        return order.map { sections[$0] }
     }
 
     /// Group header colour from the group's meaning (overdue red, this week amber, completed green, else grey).
