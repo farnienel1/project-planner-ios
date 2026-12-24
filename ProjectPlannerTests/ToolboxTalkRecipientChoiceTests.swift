@@ -32,6 +32,12 @@ final class ToolboxTalkRecipientChoiceTests: XCTestCase {
         XCTAssertTrue(ToolboxRecipients.canBeSentATalk(user(.admin, UserPermissions(adminAccess: true))))
     }
 
+    /// An older account can say only "operative", without the permission: the website lists them, so they stay listed.
+    func testAnOperativeWithoutThePermissionIsListed() {
+        XCTAssertTrue(ToolboxRecipients.canBeSentATalk(user(.operative, UserPermissions())))
+        XCTAssertFalse(ToolboxRecipients.canBeSentATalk(user(.operative, UserPermissions(), passwordSet: false)))
+    }
+
     func testNotSignedUpOrNoLoginIsLeftOut() {
         XCTAssertFalse(ToolboxRecipients.canBeSentATalk(user(.operative, UserPermissions(operativeMode: true), passwordSet: false)))
         XCTAssertFalse(ToolboxRecipients.canBeSentATalk(user(.operative, UserPermissions(operativeMode: true), passwordSet: false, ghost: true)))

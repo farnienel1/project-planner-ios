@@ -111,9 +111,16 @@ enum ToolboxTalkLibrary {
         return merged
     }
 
+    /// The built-in talks' titles, read from the packed library once: a job can hold all 568, and each title asked for
+    /// must not read the library again.
+    private static let builtInTitles: [String: String] = Dictionary(
+        bundledTalks().map { ($0.id, $0.title) },
+        uniquingKeysWith: { _, last in last }
+    )
+
     static func resolvedTitle(talkId: String, storedTalks: [HSToolboxTalk]) -> String {
-        if let catalog = catalogById()[talkId] {
-            return catalog.title
+        if let title = builtInTitles[talkId] {
+            return title
         }
         if let talk = storedTalks.first(where: { $0.id == talkId }) {
             if !isPlaceholderTitle(talk.title) {

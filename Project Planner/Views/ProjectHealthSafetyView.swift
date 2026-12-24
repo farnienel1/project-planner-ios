@@ -1030,6 +1030,16 @@ struct ProjectHealthSafetyView: View {
         )
     }
 
+    /// How many talks the signed-in person still has to sign. Their unsigned rows when the script does not answer, so a
+    /// talk to sign is never kept from them.
+    private var talksToSignCount: Int {
+        let mine = myIdKeys
+        if let answer = talksToSign(mine) { return answer.count }
+        return vm.data.signatures.filter {
+            mine.contains(ProjectHealthSafetyViewModel.idKey($0.userId)) && $0.status == .pending
+        }.count
+    }
+
     /// The signed-in person's signature row on a talk: the one `talksToSign` names, else their first.
     private func mySignature(on issueId: String, mine: Set<String>, signatureIds: [String: String]) -> HSToolboxSignature? {
         let rows = vm.signatures(for: issueId).filter { mine.contains(ProjectHealthSafetyViewModel.idKey($0.userId)) }
@@ -1420,7 +1430,7 @@ struct ProjectHealthSafetyView: View {
     }
 
     private var operativeSegments: [HSSegmented<HSOperativeTab>.Item] {
-        let pendingMine = talksToSign(myIdKeys)?.count ?? 0
+        let pendingMine = talksToSignCount
         return [
             .init(id: .toolbox, title: "Toolbox", icon: "checkmark.seal.fill", count: pendingMine),
             .init(id: .rams, title: "RAMS", icon: "doc.richtext.fill", count: vm.data.ramsDocuments.count),
@@ -2007,7 +2017,7 @@ struct ProjectHealthSafetyView: View {
 
     private var operativeContent: some View {
         VStack(alignment: .leading, spacing: 0) {
-            let pendingCount = talksToSign(myIdKeys)?.count ?? 0
+            let pendingCount = talksToSignCount
             if pendingCount > 0 {
                 HStack(spacing: 10) {
                     Image(systemName: "exclamationmark.circle.fill")

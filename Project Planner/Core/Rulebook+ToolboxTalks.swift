@@ -322,6 +322,8 @@ enum ToolboxRecipients {
     /// (owner, 7 Nov); neither could sign. Listed when the script does not answer.
     static func canBeSentATalk(_ user: AppUser) -> Bool {
         var row = BookablePeople.row(user).merging(RulebookPeople.person(user)) { _, person in person }
+        // As stored, by name: `operative` alone is enough, without the "operative mode" permission.
+        row["role"] = user.role.rawValue
         // A person with no access level at all reads as manager level (RULEBOOK §11, 1.23.1), so they stay listed.
         if user.rosterListKind == .managers { row["manager"] = true }
         guard let data = try? JSONSerialization.data(withJSONObject: row, options: [.sortedKeys]),

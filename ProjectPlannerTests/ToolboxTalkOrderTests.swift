@@ -25,6 +25,15 @@ final class ToolboxTalkOrderTests: XCTestCase {
         )
     }
 
+    /// A job can hold all the built-in talks; each keeps its library title, and asking for all of them stays quick (the
+    /// library is read once, not once a talk).
+    func testBuiltInTitlesAreReadOnce() {
+        let talks = ToolboxTalkLibrary.listed(stored: [])
+        let started = Date()
+        XCTAssertEqual(talks.map(\.displayTitle), talks.map(\.title))
+        XCTAssertLessThan(Date().timeIntervalSince(started), 5)
+    }
+
     /// Never hidden: a talk the rulebook does not list keeps its place, after the others.
     func testAnUnknownTalkStays() {
         let order = CanonicalBusinessEngine.toolboxTalkOrder([])
