@@ -3395,19 +3395,30 @@ class FirebaseBackend: ObservableObject {
         return downloadURL.absoluteString
     }
 
+    /// RULEBOOK 1.141.0 §33 `companyLogoStoragePath`: a new object for every logo. Throws without a path, so a logo is never
+    /// put anywhere else.
+    static func companyLogoPath(organizationId: String, uid: String, objectName: String, nowMs: Int64) throws -> String {
+        let input: [String: Any] = ["organizationId": organizationId, "uid": uid, "fileName": objectName, "nowMs": nowMs]
+        guard let path = CanonicalBusinessEngine.callJSON("companyLogoStoragePath", arguments: [input]) as? String, !path.isEmpty else {
+            throw CanonicalWriteUnavailableError(function: "companyLogoStoragePath")
+        }
+        return path
+    }
+
     func uploadOrganizationLogoFile(_ data: Data, fileName: String, organizationId: String) async throws -> String {
         guard let userId = currentUser?.uid else {
             throw NSError(domain: "FirebaseBackend", code: 401, userInfo: [NSLocalizedDescriptionKey: "User not authenticated"])
         }
+        let nowMs = StorageUploadPolicy.unixMillisecondsNow()
         let prepared = try StorageUploadPolicy.prepareFileData(
             data,
             originalFileName: fileName,
             declaredContentType: nil,
             family: .companyLogo,
             uid: userId,
-            unixMilliseconds: StorageUploadPolicy.unixMillisecondsNow()
+            unixMilliseconds: nowMs
         )
-        let path = "organizations/\(organizationId)/branding/company_logo/\(prepared.objectName)"
+        let path = try Self.companyLogoPath(organizationId: organizationId, uid: userId, objectName: prepared.objectName, nowMs: nowMs)
         return try await putStorageData(prepared.data, path: path, contentType: prepared.contentType)
     }
 
@@ -3415,16 +3426,17 @@ class FirebaseBackend: ObservableObject {
         guard let userId = currentUser?.uid else {
             throw NSError(domain: "FirebaseBackend", code: 401, userInfo: [NSLocalizedDescriptionKey: "User not authenticated"])
         }
+        let nowMs = StorageUploadPolicy.unixMillisecondsNow()
         let prepared = try StorageUploadPolicy.prepareImage(
             image,
             family: .companyLogo,
             uid: userId,
-            unixMilliseconds: StorageUploadPolicy.unixMillisecondsNow(),
+            unixMilliseconds: nowMs,
             initialQuality: 0.75,
             encodeFailedMessage: "Failed to process logo image",
             oversizedMessage: "Company logo is too large. It must be 5 MB or smaller."
         )
-        let path = "organizations/\(organizationId)/branding/company_logo/\(prepared.objectName)"
+        let path = try Self.companyLogoPath(organizationId: organizationId, uid: userId, objectName: prepared.objectName, nowMs: nowMs)
         let imageData = prepared.data
         let storageRef = storage.reference().child(path)
         let metadata = StorageMetadata()

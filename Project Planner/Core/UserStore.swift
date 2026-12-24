@@ -1739,6 +1739,16 @@ class UserStore: ObservableObject {
         navigationPages().contains(page)
     }
 
+    /// The Clients page and its menu row (RULEBOOK §35 `canOpenClients`).
+    func canOpenClients() -> Bool {
+        CanonicalBusinessEngine.canOpenClients(displayUser?.permissionSubject) ?? !isOperativeMode()
+    }
+
+    /// The Job types page and its menu row (RULEBOOK §35 `canOpenJobTypes`).
+    func canOpenJobTypes() -> Bool {
+        CanonicalBusinessEngine.canOpenJobTypes(displayUser?.permissionSubject) ?? hasAdminAccess()
+    }
+
     /// Annual Leave page (§35: everyone). Holiday stays available when a person has no paid allowance;
     /// `annualLeaveEnabled` is the allowance, not this switch.
     func isAnnualLeaveFeatureEnabled() -> Bool {
