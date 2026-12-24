@@ -169,7 +169,7 @@ final class Rulebook1490Tests: XCTestCase {
 
         // 3. The invoice rows.
         let invoice = InvoiceLineItem.invoiceLines(TimesheetInvoiceRows.rows(
-            for: user, summary: summary, draft: TimesheetDraft(), period: start...end
+            for: user, summary: summary, draft: TimesheetDraft(), extrasMode: .raw, period: start...end
         ))
         XCTAssertFalse(invoice.isEmpty)
         XCTAssertEqual(CanonicalBusinessEngine.roundPennies(invoice.reduce(0) { $0 + $1.amount }), 3141.76, accuracy: 0.001)

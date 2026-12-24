@@ -70,7 +70,7 @@ final class MoneyAndValidationTests: XCTestCase {
         let signed = TimesheetTotalsSource.totals(lines: [labour], draft: signedDraft, decided: true)?.total
         XCTAssertClose(signed ?? -1, 125.35, "100 + 10.10 + 15.25; declined parking is omitted")
         let unsigned = TimesheetTotalsSource.totals(lines: [labour], draft: draft, decided: false)?.total
-        XCTAssertClose(unsigned ?? -1, 134.60)
+        XCTAssertClose(unsigned ?? -1, 130.10, "declined parking is omitted here too (1.167.0; 134.60 before)")
     }
 
     func testInvoiceTotalDoesNotAddVAT() {

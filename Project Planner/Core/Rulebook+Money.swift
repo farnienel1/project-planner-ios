@@ -224,20 +224,16 @@ enum TimesheetTotalsSource {
         draft: TimesheetDraft,
         decided: Bool,
         reviewing: Bool = false,
-        labourDecided: Bool = false,
         subject: AppUser? = nil,
         period: ClosedRange<Date>? = nil
     ) -> RulebookTimesheetTotals? {
         CanonicalBusinessEngine.timesheetTotals(
-            totalsInput(
-                lines: lines, draft: draft, decided: decided, reviewing: reviewing, labourDecided: labourDecided,
-                subject: subject, period: period
-            )
+            totalsInput(lines: lines, draft: draft, decided: decided, reviewing: reviewing, subject: subject, period: period)
         )
     }
 
-    /// `timesheetTotalsShown` for the person's own sheet: the same totals, with the rulebook's words beside them. Always what
-    /// the line manager's decisions pay, labour lines too (1.167.0).
+    /// `timesheetTotalsShown` for the person's own sheet: the same totals, with the rulebook's words beside them. What the
+    /// line manager's decisions pay, labour lines too, before they sign as well (1.167.0 `decisionsApply`).
     static func shown(
         lines: [TimesheetPayrollLineItem],
         draft: TimesheetDraft,
@@ -245,9 +241,9 @@ enum TimesheetTotalsSource {
         subject: AppUser? = nil,
         period: ClosedRange<Date>? = nil
     ) -> RulebookTimesheetTotalsShown? {
-        var input = totalsInput(
-            lines: lines, draft: draft, decided: true, reviewing: false, labourDecided: true, subject: subject, period: period
-        )
+        // RULEBOOK 1.55.0 (review of #344): a revision is priced `decided` for everyone (its copied decisions stand).
+        let decided = TimesheetDraftAdjustments.decisionsApply(draft) || (draft.revision ?? 0) > 0
+        var input = totalsInput(lines: lines, draft: draft, decided: decided, reviewing: false, subject: subject, period: period)
         input["managerHasSigned"] = managerHasSigned
         return CanonicalBusinessEngine.timesheetTotalsShown(input)
     }
@@ -257,7 +253,6 @@ enum TimesheetTotalsSource {
         draft: TimesheetDraft,
         decided: Bool,
         reviewing: Bool,
-        labourDecided: Bool,
         subject: AppUser?,
         period: ClosedRange<Date>?
     ) -> [String: Any] {
@@ -267,7 +262,7 @@ enum TimesheetTotalsSource {
             "extrasMode": decided ? "decided" : "raw",
             "timeZone": OrganizationRulebookContext.timeZoneIdentifier,
         ]
-        input["applyLabourReviews"] = reviewing || labourDecided ? (true as Any) : (NSNull() as Any)
+        input["applyLabourReviews"] = reviewing ? (true as Any) : (NSNull() as Any)
         // RULEBOOK 1.45.0 §8: the loaded copy's stored-row fingerprints, handed over explicitly (`entryFingerprints`).
         let fingerprints = TimesheetDraftStore.entryFingerprints(draft)
         if !fingerprints.isEmpty { input["entryFingerprints"] = fingerprints }

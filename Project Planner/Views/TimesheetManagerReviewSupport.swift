@@ -101,6 +101,19 @@ enum TimesheetDraftAdjustments {
         entry.managerDecision
     }
 
+    /// RULEBOOK 1.167.0 §8: whether the decisions on labour and entries count on the page and its invoice: before anybody
+    /// signs too, as in the copy a signature makes. An exported sheet no line manager signed keeps the figures it was
+    /// exported with (web `decisionsApply`; `timesheetInvoiceRows` does the same for every other reader).
+    static func decisionsApply(_ draft: TimesheetDraft) -> Bool {
+        TimesheetApprovalPolicy.recordedSignatureDate(draft.managerSignedAt) != nil || draft.exportedAt == nil
+    }
+
+    /// The same for one price work or expense entry: a declined one the person changed since waits at 0 on any sheet.
+    static func decisionApplies(_ decision: TimesheetManagerDecision, revised: Double?, in draft: TimesheetDraft) -> Bool {
+        decisionsApply(draft)
+            || CanonicalBusinessEngine.timesheetEntryDeclinedWaiting(decision: decision.rawValue, revisedAmount: revised)
+    }
+
     static func effectivePayrollAmount(
         line: TimesheetPayrollLineItem,
         draft: TimesheetDraft,
@@ -152,16 +165,16 @@ enum TimesheetDraftAdjustments {
 
     /// What the person's own sheet says under a price work or expense entry (web `ExtraList`): declined and changed since
     /// (`TIMESHEET_ENTRY_DECLINED_WAITING_LABEL`), else the line manager's decision — declined or edited at once, approved only
-    /// once they have signed (1.167.0).
+    /// once they have signed (1.167.0), none on an exported sheet they never signed.
     static func entryStatus(
         _ decision: TimesheetManagerDecision,
         revised: Double?,
-        managerHasSigned: Bool
+        in draft: TimesheetDraft
     ) -> (text: String, tint: Color)? {
         if CanonicalBusinessEngine.timesheetEntryDeclinedWaiting(decision: decision.rawValue, revisedAmount: revised) {
             return CanonicalBusinessEngine.timesheetEntryDeclinedWaitingLabel.map { (text: $0, tint: PPColor.warningAmber) }
         }
-        guard decision != .pending, managerHasSigned || decision != .approved else { return nil }
+        guard decision != .pending, decisionsApply(draft), draft.managerSignedAt != nil || decision != .approved else { return nil }
         return (decision.label, decision.tint)
     }
 

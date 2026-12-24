@@ -3028,8 +3028,8 @@ struct MyTimesheetView: View {
     /// (web `draftTimesheetTotals`). RULEBOOK 1.151.0: with the words beside them (`timesheetTotalsShown`), which read the
     /// line manager's changes from the signed copy.
     private var ownerTotalsShown: RulebookTimesheetTotalsShown? {
-        // RULEBOOK 1.167.0: always what the decisions on labour and entries pay, on this page and on the page they sign, so
-        // nobody signs for an item that is declined.
+        // RULEBOOK 1.167.0: what the decisions on labour and entries pay, on this page and on the page they sign, so nobody
+        // signs for an item that is declined.
         TimesheetTotalsSource.shown(
             lines: payrollLines, draft: draftForFigures, managerHasSigned: managerHasSigned,
             subject: userStore.displayUser, period: week.start...week.end
@@ -3402,7 +3402,7 @@ struct MyTimesheetView: View {
                             line: row.payrollLine,
                             draft: draft,
                             managerHasSigned: managerHasSigned,
-                            applyLiveReview: true
+                            applyLiveReview: TimesheetDraftAdjustments.decisionsApply(draft)
                         )
                         let review = TimesheetDraftAdjustments.payrollReview(in: draft, lineId: row.payrollLine.id, live: row.payrollLine)
                         let decision = review?.decision ?? .approved
@@ -3410,7 +3410,7 @@ struct MyTimesheetView: View {
                             line: row.payrollLine,
                             draft: draft,
                             managerHasSigned: managerHasSigned,
-                            applyLiveReview: true
+                            applyLiveReview: TimesheetDraftAdjustments.decisionsApply(draft)
                         )
                         HStack(alignment: .top) {
                             VStack(alignment: .leading, spacing: 2) {
@@ -3460,7 +3460,7 @@ struct MyTimesheetView: View {
                                 effective: effective,
                                 decision: decision,
                                 managerHasSigned: managerHasSigned,
-                                applyLiveReview: true
+                                applyLiveReview: TimesheetDraftAdjustments.decisionsApply(draft)
                             )
                         }
                         .padding(.horizontal, 14)
@@ -3532,11 +3532,12 @@ struct MyTimesheetView: View {
                 if !draft.priceWorkEntries.isEmpty {
                     sectionCard(title: managerHasSigned ? "Price work (after review)" : "Price Work") {
                         ForEach(draft.priceWorkEntries) { item in
+                            let applies = TimesheetDraftAdjustments.decisionApplies(item.managerDecision, revised: item.managerRevisedAmount, in: draft)
                             HStack(alignment: .top) {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(item.title)
                                         .fontWeight(.semibold)
-                                        .strikethrough(item.managerDecision == .declined)
+                                        .strikethrough(applies && item.managerDecision == .declined)
                                     Text(item.details)
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
@@ -3549,7 +3550,7 @@ struct MyTimesheetView: View {
                                     }
                                     ClaimEvidenceLinks(evidence: item.evidence)
                                     if let status = TimesheetDraftAdjustments.entryStatus(
-                                        item.managerDecision, revised: item.managerRevisedAmount, managerHasSigned: managerHasSigned
+                                        item.managerDecision, revised: item.managerRevisedAmount, in: draft
                                     ) {
                                         Text(status.text)
                                             .font(.caption2.weight(.bold))
@@ -3563,10 +3564,10 @@ struct MyTimesheetView: View {
                                 Spacer()
                                 TimesheetAdjustedAmountText(
                                     original: item.amount,
-                                    effective: TimesheetDraftAdjustments.effectivePriceWorkAmount(item, managerHasSigned: managerHasSigned, applyLiveReview: true),
+                                    effective: TimesheetDraftAdjustments.effectivePriceWorkAmount(item, managerHasSigned: managerHasSigned, applyLiveReview: applies),
                                     decision: item.managerDecision,
                                     managerHasSigned: managerHasSigned,
-                                    applyLiveReview: true
+                                    applyLiveReview: applies
                                 )
                             }
                         }
@@ -3576,11 +3577,12 @@ struct MyTimesheetView: View {
                 if !draft.expenseEntries.isEmpty {
                     sectionCard(title: managerHasSigned ? "Expenses (after review)" : "Expenses") {
                         ForEach(draft.expenseEntries) { item in
+                            let applies = TimesheetDraftAdjustments.decisionApplies(item.managerDecision, revised: item.managerRevisedAmount, in: draft)
                             HStack(alignment: .top) {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(item.title)
                                         .fontWeight(.semibold)
-                                        .strikethrough(item.managerDecision == .declined)
+                                        .strikethrough(applies && item.managerDecision == .declined)
                                     Text(item.details)
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
@@ -3593,7 +3595,7 @@ struct MyTimesheetView: View {
                                     }
                                     ClaimEvidenceLinks(evidence: item.evidence, legacyReceiptName: item.receiptName)
                                     if let status = TimesheetDraftAdjustments.entryStatus(
-                                        item.managerDecision, revised: item.managerRevisedAmount, managerHasSigned: managerHasSigned
+                                        item.managerDecision, revised: item.managerRevisedAmount, in: draft
                                     ) {
                                         Text(status.text)
                                             .font(.caption2.weight(.bold))
@@ -3607,10 +3609,10 @@ struct MyTimesheetView: View {
                                 Spacer()
                                 TimesheetAdjustedAmountText(
                                     original: item.amount,
-                                    effective: TimesheetDraftAdjustments.effectiveExpenseAmount(item, managerHasSigned: managerHasSigned, applyLiveReview: true),
+                                    effective: TimesheetDraftAdjustments.effectiveExpenseAmount(item, managerHasSigned: managerHasSigned, applyLiveReview: applies),
                                     decision: item.managerDecision,
                                     managerHasSigned: managerHasSigned,
-                                    applyLiveReview: true
+                                    applyLiveReview: applies
                                 )
                             }
                         }
@@ -7350,12 +7352,8 @@ private struct OperativeTimesheetReviewView: View {
         TimesheetApprovalPolicy.recordedSignatureDate(draft.managerSignedAt) != nil
     }
 
-    /// RULEBOOK 1.167.0: the decisions on labour and entries count once the line manager has signed, and on a sheet its
-    /// person has fully signed alone, as its invoice does. Never on a reopened one (web `decisionsApply`).
-    private var decisionsApply: Bool {
-        managerHasSigned
-            || (TimesheetApprovalPolicy.isTimesheetFullyApproved(draft: draft, user: operative) && bookingChange?.reopened != true)
-    }
+    /// RULEBOOK 1.167.0 (web `decisionsApply`).
+    private var decisionsApply: Bool { TimesheetDraftAdjustments.decisionsApply(draft) }
 
     /// RULEBOOK 1.167.0: a self-signed person's sheet has no review, so a reviewer decides on it only a declined entry the
     /// person changed since, until it is exported.
@@ -7374,7 +7372,6 @@ private struct OperativeTimesheetReviewView: View {
             // RULEBOOK 1.55.0: a revision is priced `decided` for everyone.
             decided: decisionsApply || canManagerReview || (draft.revision ?? 0) > 0,
             reviewing: canManagerReview && !managerHasSigned,
-            labourDecided: decisionsApply,
             subject: operative,
             period: week.start...week.end
         )
@@ -10019,15 +10016,18 @@ private enum InvoicePDFGenerationSupport {
             weekStart: OrganizationRulebookContext.calendar.startOfDay(for: period.startDate)
         )
         // RULEBOOK 1.10.0 §8 `timesheetInvoiceRows`: the signed snapshot first, else the live lines; PAYE and leave
-        // lines never go on an invoice. 1.167.0: what the decisions pay, on a self-signed sheet too, as the page shows it.
+        // lines never go on an invoice. 1.53.0 (B12): `decided` once the line manager has signed (their review
+        // decisions apply); 1.167.0: on a self-signed sheet too, as the page shows it, unless it is exported already.
+        // RULEBOOK 1.55.0: a revision's invoice is `decided` (its copied decisions stand).
+        let extrasMode: TimesheetInvoiceRows.ExtrasMode = TimesheetDraftAdjustments.decisionsApply(draft) || (draft.revision ?? 0) > 0 ? .decided : .raw
         let rows = TimesheetInvoiceRows.rows(
-            for: currentUser, summary: summary, draft: draft, period: period.startDate...period.endDate
+            for: currentUser, summary: summary, draft: draft, extrasMode: extrasMode, period: period.startDate...period.endDate
         )
         // RULEBOOK 1.74.0 §8: the rows come in the rulebook's display order (`timesheetLineDisplayOrder`).
         let sorted = InvoiceLineItem.invoiceLines(rows)
         // RULEBOOK 1.45.0 §8: the evidence pages of this invoice's price work and expense rows.
         let evidence = TimesheetInvoiceRows.evidencePages(
-            for: currentUser, summary: summary, draft: draft, period: period.startDate...period.endDate
+            for: currentUser, summary: summary, draft: draft, extrasMode: extrasMode, period: period.startDate...period.endDate
         )
         return (sorted, evidence)
     }
@@ -10161,21 +10161,27 @@ enum TimesheetSignedLineRate {
 /// script's rows back onto the line items the PDF prints; nothing is decided here. PAYE price work and expenses follow
 /// the function (kept today; owner decision pending).
 enum TimesheetInvoiceRows {
-    /// `timesheetInvoiceRows({ sheet, payrollLines, extrasMode, applyLabourReviews, timeZone, timesheetDays })`; nil when the
-    /// script did not answer. An invoice is only made of a fully signed sheet, so the decisions on its labour and entries
-    /// always apply, with or without a line manager's signature (1.167.0).
+    enum ExtrasMode: String {
+        /// A sheet exported without a line manager's signature, as it was exported (web `TimesheetPeriodPage`).
+        case raw
+        /// Every other one: what the decisions pay.
+        case decided
+    }
+
+    /// `timesheetInvoiceRows({ sheet, payrollLines, extrasMode, timeZone, timesheetDays })`; nil when the script did
+    /// not answer.
     private static func scriptRows(
         for user: AppUser,
         summary: TimesheetPayrollSummary,
         draft: TimesheetDraft,
+        extrasMode: ExtrasMode,
         period: ClosedRange<Date>
     ) -> [[String: Any]]? {
         // RULEBOOK 1.54.0 §8: approved late extras are invoice rows (`timesheetInvoiceRows` reads them from the sheet).
         let sheet = TimesheetLateExtrasSupport.rulebookSheet(draft)
         let lines: [[String: Any]] = summary.lineItems.map(\.rulebookTotalsJSON)
         var input: [String: Any] = [
-            "sheet": sheet, "payrollLines": lines, "extrasMode": "decided",
-            "applyLabourReviews": true,
+            "sheet": sheet, "payrollLines": lines, "extrasMode": extrasMode.rawValue,
             "timeZone": OrganizationRulebookContext.timeZoneIdentifier,
             // RULEBOOK 1.74.0 §8 (owner answer 23 Nov, choice 6): a live invoice leaves off the £0 empty standard row of a
             // booking with an overtime line, declined or not — decided by the rulebook, never dropped in Swift.
@@ -10197,12 +10203,13 @@ enum TimesheetInvoiceRows {
         for user: AppUser,
         summary: TimesheetPayrollSummary,
         draft: TimesheetDraft,
+        extrasMode: ExtrasMode = .raw,
         period: ClosedRange<Date>
     ) -> [PayeClaimEvidencePage] {
         let hasEvidence = draft.expenseEntries.contains { !$0.evidence.isEmpty }
             || draft.priceWorkEntries.contains { !$0.evidence.isEmpty }
         guard hasEvidence,
-              let result = scriptRows(for: user, summary: summary, draft: draft, period: period) else { return [] }
+              let result = scriptRows(for: user, summary: summary, draft: draft, extrasMode: extrasMode, period: period) else { return [] }
         let rows: [[String: Any]] = result.compactMap { row in
             guard let kind = row["kind"] as? String, kind == "priceWork" || kind == "expense",
                   let id = row["id"] as? String else { return nil }
@@ -10230,9 +10237,10 @@ enum TimesheetInvoiceRows {
         for user: AppUser,
         summary: TimesheetPayrollSummary,
         draft: TimesheetDraft,
+        extrasMode: ExtrasMode = .raw,
         period: ClosedRange<Date>
     ) -> [InvoiceLineItem] {
-        guard let result = scriptRows(for: user, summary: summary, draft: draft, period: period) else {
+        guard let result = scriptRows(for: user, summary: summary, draft: draft, extrasMode: extrasMode, period: period) else {
             // The script did not answer: nothing unchecked is invoiced.
             return []
         }
@@ -11060,7 +11068,9 @@ private enum TimesheetExportHelper {
         )
         // RULEBOOK 1.53.0: the total in pennies (`roundPennies`).
         let grandTotal = CanonicalBusinessEngine.roundPennies(rows.reduce(0) { $0 + $1.amount })
-        let fileName = timesheetPDFFileName(userName: userName, paymentRunStamp: paymentRunStamp)
+        guard let fileName = CanonicalBusinessEngine.timesheetExportFileName(personName: userName, paymentRunStamp: paymentRunStamp) else {
+            throw PDFBuildError(message: TimesheetPayrollSummary.calculationFailedMessage, isPlain: true)
+        }
         var notes = signatureNotes(for: draft)
         if let rebuiltNote { notes.insert(rebuiltNote, at: 0) }
         // RULEBOOK 1.55.0 §8: the invoice number ("-REV1" on a revision) and the difference from the previous version.
@@ -11254,10 +11264,6 @@ private enum TimesheetExportHelper {
         return "\(formatter.string(from: week.start)) \(formatter.string(from: week.end))"
     }
 
-    private static func timesheetPDFFileName(userName: String, paymentRunStamp: String) -> String {
-        "\(userName) timesheet for payment run date \(paymentRunStamp).pdf"
-    }
-
     private static func signatureNotes(for draft: TimesheetDraft) -> [String] {
         var notes: [String] = []
         if let name = draft.operativeSignedByName, let at = draft.operativeSignedAt {
@@ -11297,8 +11303,9 @@ private enum TimesheetExportHelper {
             scheduleOptions: scheduleOptions,
             relatedUsers: relatedUsers
         )
+        // RULEBOOK 1.10.0 §8: an export reads decisions (`extrasMode` `decided`).
         // RULEBOOK 1.74.0 §8: the rows come in the rulebook's display order (`timesheetLineDisplayOrder`).
-        return TimesheetInvoiceRows.rows(for: user, summary: summary, draft: draft, period: week.start...week.end)
+        return TimesheetInvoiceRows.rows(for: user, summary: summary, draft: draft, extrasMode: .decided, period: week.start...week.end)
     }
 
 }

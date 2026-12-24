@@ -94,7 +94,7 @@ final class Rulebook1601Tests: XCTestCase {
     func testInvoicingViewCallSitesPassTheSignature() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         let source = try String(contentsOf: root.appendingPathComponent("Project Planner/Views/InvoicingView.swift"), encoding: .utf8)
-        XCTAssertTrue(source.contains("let signature = TimesheetSignatureNotices.ownerSigned(draft)"))
+        XCTAssertTrue(source.contains("let signature = TimesheetSignatureNotices.ownerSigned(signed)"))
         XCTAssertTrue(source.contains("let counterSignature = TimesheetSignatureNotices.counterSigned(draft)"))
         XCTAssertTrue(source.contains("signature: signature\n"), "notifyTimesheetSubmitted gets the person's signature")
         XCTAssertTrue(source.contains("signature: counterSignature\n") || source.contains("signature: counterSignature,\n"), "notifyTimesheetCounterSigned gets the counter-signature")
