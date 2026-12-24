@@ -8,6 +8,7 @@
 //
 
 import Foundation
+import FirebaseFirestore
 
 /// What one save by the sheet's person does to the signatures on the stored sheet, read from `timesheetSavePlan`. Only
 /// this part of the plan is used: the save itself is still `TimesheetDraftStore.saveToCloud`.
@@ -43,7 +44,55 @@ nonisolated struct RulebookTimesheetSignatureAnswer {
     }
 }
 
+/// A line manager's new signature, as `FirebaseBackend.saveTimesheetState` checks it on the stored sheet in the transaction
+/// that writes it (owner decision 24 Dec): refused when the person's signature it would stand beside is gone, or is another
+/// one (`counterSignRefusal` in `timesheetSavePlan`). `nonisolated`: the transaction never runs on the main actor.
+nonisolated struct TimesheetCounterSign: @unchecked Sendable {
+    /// The sheet as it was on the line manager's screen, with their signature.
+    let sheet: [String: Any]
+    let writerUserId: String
+    let organizationId: String
+    let userId: String
+    let subjectHasLineManager: Bool
+    let startDayKey: String
+    let endDayKey: String
+
+    /// Why the signature is not saved, in words to show; nil when it may be. `stored` is the document as just read.
+    func refusal(stored: [String: Any], documentId: String) -> String? {
+        var sheetNow = CanonicalBusinessEngine.peopleDocumentJSON(stored)
+        sheetNow["__documentId"] = documentId
+        // No loaded copy is passed: a refresh while the signature is being sent replaces it with the changed sheet, which
+        // would hide the change. The signature compared is the one on the line manager's screen.
+        guard let answer = CanonicalBusinessEngine.timesheetSignatureAnswer(
+            stored: sheetNow,
+            loaded: nil,
+            next: sheet,
+            writerUserId: writerUserId,
+            writerIsReviewer: true,
+            organizationId: organizationId,
+            userId: userId,
+            subjectHasLineManager: subjectHasLineManager,
+            startDayKey: startDayKey,
+            endDayKey: endDayKey,
+            nowMs: Date().timeIntervalSince1970 * 1000
+        ) else { return "Couldn't save your timesheet: the timesheet rules did not load. Try again." }
+        return answer.refusal
+    }
+}
+
+/// `TimesheetCounterSign.refusal`, thrown by the save: nothing was written.
+nonisolated struct TimesheetCounterSignRefused: LocalizedError {
+    let message: String
+    var errorDescription: String? { message }
+}
+
 extension CanonicalBusinessEngine {
+    /// `TIMESHEET_COUNTER_SIGN_CHANGED_MESSAGE`: the person changed or signed the timesheet again while the line manager was
+    /// signing it off. Nil when the script did not answer.
+    nonisolated static var timesheetCounterSignChangedMessage: String? {
+        constant("TIMESHEET_COUNTER_SIGN_CHANGED_MESSAGE", as: String.self)
+    }
+
     /// `TIMESHEET_PERSON_SIGNATURE_FIELDS`, `TIMESHEET_LINE_MANAGER_SIGNATURE_FIELDS` and the signed copy. Nil when the
     /// script did not answer.
     nonisolated static var timesheetSignatureFields: [String]? {
@@ -66,10 +115,13 @@ extension CanonicalBusinessEngine {
         return answer?["sheet"] as? [String: Any]
     }
 
-    /// `timesheetOwnerEntriesChanged(before, next)`: whether price work or an expense was added, deleted or changed in one of
-    /// the person's own fields. Nil when the script did not answer.
-    nonisolated static func timesheetOwnerEntriesChanged(before: [String: Any], next: [String: Any]) -> Bool? {
-        callJSON("timesheetOwnerEntriesChanged", arguments: [before, next]) as? Bool
+    /// `timesheetOwnerTouchedEntries(previous, next, kind)`: the ids (lowercased) of the entries the person added or changed
+    /// in one of their own fields. Entries are the stored shape, `kind` "expense" or "priceWork". Nil when the script did
+    /// not answer.
+    nonisolated static func timesheetOwnerTouchedEntryIds(previous: [Any], next: [Any], kind: String) -> Set<String>? {
+        let arguments: [Any] = [FirebaseBackend.firestoreJSON(previous), FirebaseBackend.firestoreJSON(next), kind]
+        guard let rows = callJSON("timesheetOwnerTouchedEntries", arguments: arguments) as? [[String: Any]] else { return nil }
+        return Set(rows.compactMap { ($0["id"] as? String)?.lowercased() })
     }
 
     /// `timesheetClearedSignatures(sheet)`: the sheet with every signature cleared; the decisions a line manager made stay.
@@ -84,14 +136,15 @@ extension CanonicalBusinessEngine {
         callJSON("timesheetEntryId", arguments: [sheetDocumentId, kind, index, peopleDocumentJSON(entry)]) as? String
     }
 
-    /// `timesheetSavePlan(…)` for the sheet's own person, asked only what the save does to the signatures (see
-    /// `RulebookTimesheetSignatureAnswer`). Every sheet is the stored field shape as JSON (`FirebaseBackend.firestoreJSON`).
-    /// Nil when the script did not answer.
+    /// `timesheetSavePlan(…)`, asked only what the save does to the signatures (see `RulebookTimesheetSignatureAnswer`): for
+    /// the sheet's own person, or for a line manager signing it off (`writerIsReviewer`). Every sheet is the stored field
+    /// shape as JSON (`FirebaseBackend.firestoreJSON`). Nil when the script did not answer.
     nonisolated static func timesheetSignatureAnswer(
         stored: [String: Any],
         loaded: [String: Any]?,
         next: [String: Any],
         writerUserId: String,
+        writerIsReviewer: Bool = false,
         organizationId: String,
         userId: String,
         subjectHasLineManager: Bool,
@@ -107,7 +160,7 @@ extension CanonicalBusinessEngine {
             "loaded": RulebookJSON.orNull(loaded),
             "next": next,
             "writerUserId": writerUserId,
-            "writerIsReviewer": false,
+            "writerIsReviewer": writerIsReviewer,
             "organizationId": organizationId,
             "userId": userId,
             "documentId": RulebookJSON.orNull(documentId),
@@ -185,44 +238,55 @@ enum TimesheetOwnerChange {
         return takingDecisions(from: next, in: clearing(Set(next.keys.filter { next[$0] is NSNull }), in: after))
     }
 
-    /// Whether the person's own change and save leave every decision a line manager made as it is stored: for a person who
-    /// signs their own timesheet, always. For a person with a line manager it is as before 1.151.0; the owner is being
-    /// asked. A yes is this one line: `true`.
-    static func keepsStoredDecisions(subjectHasLineManager: Bool) -> Bool {
-        !subjectHasLineManager
+    /// The stored lists of a sheet's own entries, with the kind the rulebook gives each.
+    private static let entryLists = [("expenseEntries", "expense"), ("priceWorkEntries", "priceWork")]
+
+    /// The entries of `next` the person added or changed since `previous`: lowercased ids by stored list
+    /// (`timesheetOwnerTouchedEntries`). Both are the stored shape. Nil when the script did not answer.
+    static func changedEntryIds(from previous: [String: Any], to next: [String: Any]) -> [String: Set<String>]? {
+        var changed: [String: Set<String>] = [:]
+        for (key, kind) in entryLists {
+            guard let ids = CanonicalBusinessEngine.timesheetOwnerTouchedEntryIds(
+                previous: previous[key] as? [Any] ?? [], next: next[key] as? [Any] ?? [], kind: kind
+            ) else { return nil }
+            changed[key] = ids
+        }
+        return changed
     }
 
     /// `before` after the person added, edited or deleted price work or an expense (`change`), without the signatures that
-    /// takes off; an edit saved with nothing changed takes none. `clearingSignatures`: an edit or delete on a sheet the
-    /// person has signed. Nil when the script did not
-    /// answer: nothing may then be saved.
+    /// takes off; an edit saved with nothing changed takes none. The line manager's decisions stay on every other entry;
+    /// the one the person changed goes back to its own amount, as web's form saves it (`timesheetEntryDraft`). Nil when
+    /// the script did not answer: nothing may then be saved.
     static func applying(
         _ change: (inout TimesheetDraft) -> Void,
         to before: TimesheetDraft,
-        clearingSignatures: Bool,
         selfSigned: Bool
     ) -> TimesheetDraft? {
         var after = before
         change(&after)
-        guard clearingSignatures, !keepsStoredDecisions(subjectHasLineManager: !selfSigned) else {
-            return afterEntryChange(before: before, after: after, selfSigned: selfSigned)
+        guard let changed = changedEntryIds(from: sheet(before), to: sheet(after)) else { return nil }
+        func isChanged(_ key: String, _ storedId: String?, _ id: UUID) -> Bool {
+            changed[key]?.contains((storedId ?? WorkDocumentKeys.storedId(for: id)).lowercased()) == true
         }
-        guard let changed = CanonicalBusinessEngine.timesheetOwnerEntriesChanged(before: sheet(before), next: sheet(after)) else {
-            return nil
+        for index in after.expenseEntries.indices
+        where isChanged("expenseEntries", after.expenseEntries[index].storedId, after.expenseEntries[index].id) {
+            after.expenseEntries[index].managerDecision = .approved
+            after.expenseEntries[index].managerRevisedAmount = nil
         }
-        // A save that changes nothing removes nothing.
-        guard changed else { return before }
-        var cleared = signaturesCleared(before, selfSigned: selfSigned)
-        change(&cleared)
-        return cleared
+        for index in after.priceWorkEntries.indices
+        where isChanged("priceWorkEntries", after.priceWorkEntries[index].storedId, after.priceWorkEntries[index].id) {
+            after.priceWorkEntries[index].managerDecision = .approved
+            after.priceWorkEntries[index].managerRevisedAmount = nil
+        }
+        return afterEntryChange(before: before, after: after, selfSigned: selfSigned)
     }
 
-    /// The sheet with its signatures cleared, before a change to a signed sheet. The line manager's decisions go with them
-    /// except where `keepsStoredDecisions` keeps them; kept, each reads as `timesheetClearedSignatures` reads it.
-    static func signaturesCleared(_ draft: TimesheetDraft, selfSigned: Bool) -> TimesheetDraft {
+    /// The sheet with its signatures cleared, before a change to a signed sheet. The line manager's decisions stay, each
+    /// as `timesheetClearedSignatures` reads it.
+    static func signaturesCleared(_ draft: TimesheetDraft) -> TimesheetDraft {
         var out = draft
         TimesheetApprovalPolicy.clearSignatures(draft: &out)
-        guard keepsStoredDecisions(subjectHasLineManager: !selfSigned) else { return out }
         out.payrollLineReviews = draft.payrollLineReviews
         out.expenseEntries = draft.expenseEntries
         out.priceWorkEntries = draft.priceWorkEntries
@@ -254,12 +318,17 @@ enum TimesheetOwnerChange {
 
     /// `fields` (stored shape) with each price work and expense entry's decision exactly as on the stored sheet (`server`).
     /// An older sheet keeps the line manager's decision inside the entry. An entry stored without an id is found by the id
-    /// it is read under. An entry not stored yet stays as it is.
-    static func keepingStoredDecisions(in fields: [String: Any], stored server: [String: Any]?) -> [String: Any] {
+    /// it is read under. An entry not stored yet, and one the person changed (`changed`, from `changedEntryIds`), stay as
+    /// they are.
+    static func keepingStoredDecisions(
+        in fields: [String: Any],
+        stored server: [String: Any]?,
+        except changed: [String: Set<String>] = [:]
+    ) -> [String: Any] {
         guard let server else { return fields }
         let sheetDocumentId = TimesheetDraftStore.timesheetSheetDocumentId(server)
         var out = fields
-        for (key, kind) in [("expenseEntries", "expense"), ("priceWorkEntries", "priceWork")] {
+        for (key, kind) in entryLists {
             guard let rows = fields[key] as? [[String: Any]], let storedRows = server[key] as? [[String: Any]] else { continue }
             var storedById: [String: [String: Any]] = [:]
             for (index, row) in storedRows.enumerated() {
@@ -269,7 +338,8 @@ enum TimesheetOwnerChange {
                 storedById[id.lowercased()] = row
             }
             out[key] = rows.map { row -> [String: Any] in
-                guard let id = row["id"] as? String, let old = storedById[id.lowercased()],
+                guard let id = row["id"] as? String, changed[key]?.contains(id.lowercased()) != true,
+                      let old = storedById[id.lowercased()],
                       let decision = old["managerDecision"] as? String else { return row }
                 var kept = row
                 kept["managerDecision"] = decision
@@ -278,6 +348,31 @@ enum TimesheetOwnerChange {
             }
         }
         return out
+    }
+
+    /// The check a reviewer's save needs in its write: only when it puts a line manager's signature on the sheet (`changed`,
+    /// the fields it writes). `draft` is the sheet as on their screen. Nil: no new signature, saved as any other change.
+    static func counterSign(
+        changed: [String: Any],
+        draft: TimesheetDraft,
+        writerId: String,
+        organizationId: String,
+        userId: String,
+        subjectHasLineManager: Bool,
+        weekStart: Date,
+        weekEnd: Date
+    ) -> TimesheetCounterSign? {
+        guard changed["managerSignedAt"] is Timestamp else { return nil }
+        return TimesheetCounterSign(
+            sheet: sheet(draft),
+            writerUserId: writerId,
+            organizationId: organizationId,
+            userId: userId,
+            subjectHasLineManager: subjectHasLineManager,
+            // The save refuses a period without its days before it writes.
+            startDayKey: CanonicalBusinessEngine.dayKeyInOrganizationZone(weekStart) ?? "",
+            endDayKey: CanonicalBusinessEngine.dayKeyInOrganizationZone(weekEnd) ?? ""
+        )
     }
 
     /// What the person's save does to the signatures on the stored sheet (`server`). Asked only when their price work or

@@ -42,11 +42,24 @@ enum ToolboxTalkLibrary {
         return stored.filter { !builtInIds.contains($0.id) } + builtIn.map { storedById[$0.id] ?? $0 }
     }
 
-    /// The order both lists show: uploads first, newest first, then the built-in talks as `listed` has them. A built-in
-    /// talk's date is only when this phone read the library, so it never counts.
+    /// Uploads first, newest first, then the built-in talks as `listed` has them: the order of "My uploads" and of the
+    /// talk already chosen when Issue opens. A built-in talk's date is only when this phone read the library, so it never
+    /// counts.
     static func uploadsFirst(_ talks: [HSToolboxTalk]) -> [HSToolboxTalk] {
         let uploads = talks.filter { $0.source == .uploaded }.sorted { $0.updatedAt > $1.updatedAt }
         return uploads + talks.filter { $0.source != .uploaded }
+    }
+
+    /// The trade a talk is listed under, by the name the website gives it.
+    static func sectionTrade(_ talk: HSToolboxTalk) -> String {
+        if talk.isGeneral { return "General" }
+        let trade = talk.trades.first?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trade.isEmpty ? "Other" : websiteTrade(trade)
+    }
+
+    /// The iPhone's "Mechanical / HVAC" is the website's "Mechanical".
+    static func websiteTrade(_ trade: String) -> String {
+        trade == "Mechanical / HVAC" ? "Mechanical" : trade
     }
 
     static func catalogById(now: Date = Date()) -> [String: HSToolboxTalk] {
@@ -98,9 +111,16 @@ enum ToolboxTalkLibrary {
         return merged
     }
 
+    /// The built-in talks' titles, read from the packed library once: a job can hold all 568, and each title asked for
+    /// must not read the library again.
+    private static let builtInTitles: [String: String] = Dictionary(
+        bundledTalks().map { ($0.id, $0.title) },
+        uniquingKeysWith: { _, last in last }
+    )
+
     static func resolvedTitle(talkId: String, storedTalks: [HSToolboxTalk]) -> String {
-        if let catalog = catalogById()[talkId] {
-            return catalog.title
+        if let title = builtInTitles[talkId] {
+            return title
         }
         if let talk = storedTalks.first(where: { $0.id == talkId }) {
             if !isPlaceholderTitle(talk.title) {

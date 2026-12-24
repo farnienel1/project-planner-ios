@@ -49,7 +49,7 @@ final class DeadlineNoDueDateTests: XCTestCase {
         store.now = now
         XCTAssertEqual(store.groups().map(\.id), ["later"])
         XCTAssertEqual(store.groups().first?.items.map(\.title), ["Snagging", "Handover"], "no due date goes last")
-        XCTAssertEqual(store.timelineItems().map(\.title), ["Snagging"])
+        XCTAssertEqual(store.timeline()?.rows.map(\.item.title), ["Snagging"])
     }
 
     func testRescheduleSetsTheFirstDueDate() throws {

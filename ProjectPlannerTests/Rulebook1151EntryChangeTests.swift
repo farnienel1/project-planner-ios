@@ -204,8 +204,9 @@ final class Rulebook1151EntryChangeTests: XCTestCase {
         XCTAssertEqual(row["managerRevisedAmount"] as? Double, 20)
     }
 
-    func testASelfSignedPersonsLaterChangeNeverPaysADeclinedEntry() throws {
-        // They changed the older sheet and signed again: only their own signature is on it now.
+    /// Owner, 24 Dec ("Yes"; the pay row of 23 Dec): also for a person whose line manager signs.
+    func testThePersonsChangeNeverPaysAnotherEntryThatWasDeclined() throws {
+        // An older sheet: the decline is inside the entry. Only the person's own signature is on it now.
         var before = signedDraft()
         before.expenseEntries[0].managerDecision = .declined
         before.priceWorkEntries = [TimesheetPriceWorkEntry(
@@ -213,7 +214,7 @@ final class Rulebook1151EntryChangeTests: XCTestCase {
         )]
         before.payrollLineReviews = ["L1": TimesheetPayrollLineReview(decision: .declined, revisedAmount: nil)]
 
-        let accepted = TimesheetOwnerChange.signaturesCleared(before, selfSigned: true)
+        let accepted = TimesheetOwnerChange.signaturesCleared(before)
         XCTAssertNil(accepted.operativeSignedAt)
         XCTAssertEqual(accepted.expenseEntries[0].managerDecision, .declined)
         XCTAssertEqual(accepted.payrollLineReviews["L1"]?.decision, .declined)
@@ -221,21 +222,48 @@ final class Rulebook1151EntryChangeTests: XCTestCase {
         let changes: [(inout TimesheetDraft) -> Void] = [
             { $0.priceWorkEntries[0].amount = 350 },
             { $0.priceWorkEntries.removeAll() },
+            { $0.expenseEntries.append(self.expense("TEST-Fuel", 25)) },
         ]
-        for change in changes {
-            let after = try XCTUnwrap(TimesheetOwnerChange.applying(change, to: before, clearingSignatures: true, selfSigned: true))
-            XCTAssertNil(after.operativeSignedAt)
-            XCTAssertEqual(after.expenseEntries[0].managerDecision, .declined)
-            XCTAssertEqual(after.payrollLineReviews["L1"]?.decision, .declined)
+        for selfSigned in [false, true] {
+            for change in changes {
+                let after = try XCTUnwrap(TimesheetOwnerChange.applying(change, to: before, selfSigned: selfSigned))
+                XCTAssertNil(after.operativeSignedAt)
+                XCTAssertEqual(after.expenseEntries[0].managerDecision, .declined)
+                XCTAssertEqual(after.payrollLineReviews["L1"]?.decision, .declined)
+            }
         }
+    }
 
-        // A person with a line manager: as before 1.151.0 (a question for the owner).
-        let managed = try XCTUnwrap(TimesheetOwnerChange.applying(changes[0], to: before, clearingSignatures: true, selfSigned: false))
-        XCTAssertNil(managed.operativeSignedAt)
-        XCTAssertEqual(managed.expenseEntries[0].managerDecision, .approved)
-        XCTAssertEqual(managed.priceWorkEntries[0].amount, 350)
-        XCTAssertTrue(TimesheetOwnerChange.keepsStoredDecisions(subjectHasLineManager: false))
-        XCTAssertFalse(TimesheetOwnerChange.keepsStoredDecisions(subjectHasLineManager: true))
+    /// As web's form saves it (`timesheetEntryDraft`): the entry the person edits goes back to its own amount.
+    func testTheDeclinedEntryThePersonEditsGoesBackToItsOwnAmount() throws {
+        for selfSigned in [false, true] {
+            var before = signedDraft()
+            before.expenseEntries[0].managerDecision = .declined
+            var other = expense("TEST-Tolls", 10)
+            other.managerDecision = .edited
+            other.managerRevisedAmount = 5
+            before.expenseEntries.append(other)
+            let after = try XCTUnwrap(TimesheetOwnerChange.applying(
+                { $0.expenseEntries[0].amount = 45 }, to: before, selfSigned: selfSigned
+            ))
+            XCTAssertEqual(after.expenseEntries.map(\.managerDecision), [.approved, .edited])
+            XCTAssertEqual(after.expenseEntries.map(\.managerRevisedAmount), [nil, 5])
+
+            // And in the write: the stored decline goes back on every entry but that one.
+            let server = stored(before)
+            let changed = try XCTUnwrap(TimesheetOwnerChange.changedEntryIds(
+                from: TimesheetDraftStore.asFirestoreMap(before), to: TimesheetDraftStore.asFirestoreMap(after)
+            ))
+            XCTAssertEqual(changed["expenseEntries"], [before.expenseEntries[0].id.uuidString.lowercased()])
+            XCTAssertEqual(changed["priceWorkEntries"], [])
+            var next = TimesheetDraftStore.asFirestoreMap(after)
+            var rows = try XCTUnwrap(next["expenseEntries"] as? [[String: Any]])
+            rows[1]["managerDecision"] = "approved"
+            next["expenseEntries"] = rows
+            let kept = TimesheetOwnerChange.keepingStoredDecisions(in: next, stored: server, except: changed)
+            let written = try XCTUnwrap(kept["expenseEntries"] as? [[String: Any]])
+            XCTAssertEqual(written.map { $0["managerDecision"] as? String }, ["approved", "edited"])
+        }
     }
 
     func testAnEditSavedWithNothingChangedKeepsTheSignature() throws {
@@ -244,7 +272,7 @@ final class Rulebook1151EntryChangeTests: XCTestCase {
             before.expenseEntries[0].managerDecision = .declined
             // Edit gives the entry back with the same fields (its fingerprint is always dropped).
             let same = try XCTUnwrap(TimesheetOwnerChange.applying(
-                { $0.expenseEntries[0].reviewFingerprint = nil }, to: before, clearingSignatures: true, selfSigned: selfSigned
+                { $0.expenseEntries[0].reviewFingerprint = nil }, to: before, selfSigned: selfSigned
             ))
             XCTAssertEqual(same.operativeSignedAt, signedAt)
             XCTAssertEqual(same.operativeSignedByName, "TEST-Person")
@@ -252,7 +280,7 @@ final class Rulebook1151EntryChangeTests: XCTestCase {
             XCTAssertEqual(same.expenseEntries[0].managerDecision, .declined)
 
             let edited = try XCTUnwrap(TimesheetOwnerChange.applying(
-                { $0.expenseEntries[0].amount = 41 }, to: before, clearingSignatures: true, selfSigned: selfSigned
+                { $0.expenseEntries[0].amount = 41 }, to: before, selfSigned: selfSigned
             ))
             XCTAssertNil(edited.operativeSignedAt)
             XCTAssertEqual(edited.expenseEntries[0].amount, 41)
@@ -290,27 +318,23 @@ final class Rulebook1151EntryChangeTests: XCTestCase {
     /// functions the tests above call.
     func testTheSaveAndTheScreenUseTheseAnswers() throws {
         let view = try source("Project Planner/Views/InvoicingView.swift")
-        func part(_ from: String, to end: String) throws -> String {
-            let start = try XCTUnwrap(view.range(of: from), from)
-            let stop = try XCTUnwrap(view.range(of: end, range: start.upperBound..<view.endIndex), end)
-            return String(view[start.upperBound..<stop.lowerBound])
-        }
+        func part(_ from: String, to end: String) throws -> String { try self.part(of: view, from, to: end) }
 
         let save = try part("static func saveToCloud(", to: "static let rosterNotLoadedMessage")
         for line in [
             "if !reviewer, let server {\n            guard let answer = TimesheetOwnerChange.signatureAnswer(\n                draft: edited,",
             "if let refusal = answer.refusal { return refusal }\n            signatures = answer",
             "for (key, blank) in signatures.cleared { fields[key] = blank }",
-            "keepsStoredDecisions = TimesheetOwnerChange.keepsStoredDecisions(subjectHasLineManager: subjectHasLineManager)",
-            "if keepsStoredDecisions { fields = TimesheetOwnerChange.keepingStoredDecisions(in: fields, stored: server) }",
-            "if keepsStoredDecisions { base = TimesheetOwnerChange.keepingStoredDecisions(in: base, stored: server) }",
+            "guard let changedEntryIds = TimesheetOwnerChange.changedEntryIds(from: entriesBefore, to: asFirestoreMap(edited)) else {",
+            "fields = TimesheetOwnerChange.keepingStoredDecisions(in: fields, stored: server, except: changedEntryIds)",
+            "if !reviewer { base = TimesheetOwnerChange.keepingStoredDecisions(in: base, stored: server) }",
         ] {
             XCTAssertTrue(save.contains(line), line)
         }
 
         let change = try part("private func applyEntryChangeSaving(", to: "private func saveDraft(")
         XCTAssertTrue(change.contains(
-            "guard let next = TimesheetOwnerChange.applying(\n                change, to: previous, clearingSignatures: clearingSignatures, selfSigned: selfSigned\n"
+            "guard let next = TimesheetOwnerChange.applying(\n                change, to: previous, selfSigned: selfSigned\n"
         ))
         XCTAssertTrue(change.contains("draft = next\n"))
 
@@ -324,7 +348,98 @@ final class Rulebook1151EntryChangeTests: XCTestCase {
         XCTAssertTrue(view.contains("beginEditingEntry(.priceWork(item.id))"))
         XCTAssertTrue(view.contains("beginEditingEntry(.expense(item.id))"))
         XCTAssertTrue(view.contains("Text(entryEditClearsSignatures || entryChangeTakesSignatureOff\n"))
-        XCTAssertTrue(view.contains("draft = TimesheetOwnerChange.signaturesCleared(draft, selfSigned: selfSigned)\n"))
+        XCTAssertTrue(view.contains("draft = TimesheetOwnerChange.signaturesCleared(draft)\n"))
+    }
+
+    /// The check a line manager's save carries when they sign `screen` off, as the save makes it from the fields it writes.
+    private func signingOff(_ screen: TimesheetDraft, lineManager: Bool = true) throws -> TimesheetCounterSign {
+        var draft = screen
+        XCTAssertTrue(TimesheetDraftStore.applySignOff(
+            to: &draft, role: "manager", signedAt: managerAt, signedByName: "TEST-Manager", signedByUserId: "lm", signatureImageBase64: "BBB"
+        ))
+        return try XCTUnwrap(counterSign(changed: TimesheetDraftStore.asFirestoreMap(draft), draft: draft, lineManager: lineManager))
+    }
+
+    private func counterSign(changed: [String: Any], draft: TimesheetDraft, lineManager: Bool = true) -> TimesheetCounterSign? {
+        TimesheetOwnerChange.counterSign(
+            changed: changed, draft: draft, writerId: "lm", organizationId: "TEST-ORG", userId: "op",
+            subjectHasLineManager: lineManager, weekStart: start, weekEnd: end
+        )
+    }
+
+    /// Owner, 24 Dec ("Ok"): refused when the person changed or signed the timesheet again meanwhile.
+    func testALineManagersSignatureIsSavedOnlyBesideTheOneTheySaw() throws {
+        let screen = signedDraft()
+        func refusal(_ stored: TimesheetDraft, lineManager: Bool = true) throws -> String? {
+            try signingOff(screen, lineManager: lineManager).refusal(
+                stored: TimesheetDraftStore.asFirestoreMap(stored), documentId: "timesheet_op_1794787200"
+            )
+        }
+        let changed = "This timesheet changed while you were reviewing it, so your signature was not saved. "
+            + "Reload it: you can sign it off once the person has signed it."
+        XCTAssertEqual(CanonicalBusinessEngine.timesheetCounterSignChangedMessage, changed)
+
+        XCTAssertNil(try refusal(screen), "a normal sign-off")
+        var note = screen
+        note.managerNote = "TEST-Note"
+        XCTAssertNil(try refusal(note), "their signature is still the one on the screen")
+        var partSecond = screen
+        partSecond.operativeSignedAt = signedAt.addingTimeInterval(0.4)
+        XCTAssertNil(try refusal(partSecond), "a copy that lost part of a second")
+
+        var again = screen
+        again.operativeSignedAt = signedAt.addingTimeInterval(60)
+        XCTAssertEqual(try refusal(again), changed, "signed again")
+        XCTAssertNil(try refusal(again, lineManager: false), "a person who signs their own needs nobody else's")
+        let edited = try XCTUnwrap(TimesheetOwnerChange.applying(
+            { $0.expenseEntries[0].amount = 45 }, to: screen, selfSigned: false
+        ))
+        XCTAssertEqual(try refusal(edited), changed, "changed, not signed again yet")
+
+        // Signing off again over an older sign-off is checked too; the same sign-off already stored is not a new one.
+        var signedOff = again
+        signedOff.managerSignedAt = managerAt.addingTimeInterval(-600)
+        XCTAssertEqual(try refusal(signedOff), changed)
+        signedOff.managerSignedAt = managerAt
+        XCTAssertNil(try refusal(signedOff))
+    }
+
+    func testOnlyASaveThatSignsOffIsChecked() throws {
+        let draft = signedDraft(lineManager: true)
+        XCTAssertNil(counterSign(changed: ["managerNote": "TEST-Note"], draft: draft), "a sign-off that was there already")
+        XCTAssertNil(counterSign(changed: ["managerSignedAt": NSNull()], draft: draft))
+        XCTAssertNil(counterSign(changed: TimesheetDraftStore.asFirestoreMap(signedDraft()), draft: signedDraft()))
+        XCTAssertNotNil(counterSign(changed: TimesheetDraftStore.asFirestoreMap(draft), draft: draft))
+    }
+
+    /// The write needs a backend, so this checks the order inside its transaction and what the screen does with a refusal.
+    func testASignOffIsDecidedInItsOwnWriteAndARefusedOneIsNotShown() throws {
+        let backend = try source("Project Planner/FirebaseBackend.swift")
+        let save = try part(of: backend, "func saveTimesheetState(", to: "nonisolated private static func runTimesheetCounterSign(")
+        XCTAssertTrue(save.contains("if exists, let counterSign {\n            let refusal = try await Self.runTimesheetCounterSign("))
+        XCTAssertTrue(save.contains("if let refusal { throw TimesheetCounterSignRefused(message: refusal) }\n        } else if exists {\n            try await ref.updateData(stamped)"))
+        let write = try part(of: backend, "nonisolated private static func runTimesheetCounterSign(", to: "Export's stamp.")
+        let read = try XCTUnwrap(write.range(of: "snapshot = try transaction.getDocument(ref)"))
+        let refuse = try XCTUnwrap(write.range(of: "let refusal = counterSign.refusal(stored: stored, documentId: snapshot.documentID) {\n                return \"refused|\" + refusal"))
+        let update = try XCTUnwrap(write.range(of: "transaction.updateData(fields.object, forDocument: ref)"))
+        XCTAssertTrue(read.upperBound < refuse.lowerBound && refuse.upperBound < update.lowerBound)
+
+        let view = try source("Project Planner/Views/InvoicingView.swift")
+        let cloud = try part(of: view, "static func saveToCloud(", to: "static let rosterNotLoadedMessage")
+        XCTAssertTrue(cloud.contains("counterSign: reviewer ? TimesheetOwnerChange.counterSign(\n                    changed: changed,\n                    draft: edited,"))
+        XCTAssertTrue(cloud.contains("catch let refused as TimesheetCounterSignRefused {\n            return refused.message"))
+        let review = try part(of: view, "private struct OperativeTimesheetReviewView: View {", to: "private struct OperativeTimesheetReviewSheetsModifier")
+        XCTAssertTrue(review.contains("saveErrorMessage = message\n            // The sign-off was not saved"))
+        XCTAssertTrue(review.contains("message == CanonicalBusinessEngine.timesheetCounterSignChangedMessage {\n                await refreshDraftFromCloud()"))
+        XCTAssertTrue(view.contains(
+            "guard let counterSignSave, await counterSignSave.value == nil else { return }\n                    await notificationService.notifyTimesheetCounterSigned("
+        ))
+    }
+
+    private func part(of text: String, _ from: String, to end: String) throws -> String {
+        let start = try XCTUnwrap(text.range(of: from), from)
+        let stop = try XCTUnwrap(text.range(of: end, range: start.upperBound..<text.endIndex), end)
+        return String(text[start.upperBound..<stop.lowerBound])
     }
 
     func testARaisedAmountGoesBackToTheEntrysOwnWithTheOldSignOff() throws {
@@ -332,7 +447,7 @@ final class Rulebook1151EntryChangeTests: XCTestCase {
         before.expenseEntries[0].managerDecision = .edited
         before.expenseEntries[0].managerRevisedAmount = 60
         let after = try XCTUnwrap(TimesheetOwnerChange.applying(
-            { $0.expenseEntries.append(self.expense("TEST-Fuel", 25)) }, to: before, clearingSignatures: false, selfSigned: true
+            { $0.expenseEntries.append(self.expense("TEST-Fuel", 25)) }, to: before, selfSigned: true
         ))
         XCTAssertNil(after.managerSignedAt)
         XCTAssertEqual(after.expenseEntries[0].managerDecision, .approved, "as the sheet reads once it is saved")
