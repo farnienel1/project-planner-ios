@@ -9627,12 +9627,15 @@ class FirebaseBackend: ObservableObject {
         }
     }
 
-    func loadOperativeDayRateHistory(organizationId: String) async throws -> OperativeDayRateHistoryCollection {
+    /// `complete` (reports, RULEBOOK 1.150.0 §7, web `readOperativeDayRateHistory`): from the server, and every query must
+    /// answer — part of the history is thrown as a failure, never used as the whole.
+    func loadOperativeDayRateHistory(organizationId: String, complete: Bool = false) async throws -> OperativeDayRateHistoryCollection {
         let orgRef = db.collection("organizations").document(organizationId)
         let collection = orgRef.collection("operativeDayRateHistory")
+        let source: FirestoreSource = complete ? .server : .default
         switch rateHistoryPlan {
         case .all:
-            let snapshot = try await collection.getDocuments()
+            let snapshot = try await collection.getDocuments(source: source)
             return Self.operativeDayRateHistory(fromDocuments: snapshot.documents.map { (id: $0.documentID, data: $0.data()) })
         case .people(let ids, let operativeIds):
             let queries: [Query] = ids.map { collection.whereField("userId", isEqualTo: $0) }
@@ -9643,11 +9646,12 @@ class FirebaseBackend: ObservableObject {
             var failures = 0
             for query in queries {
                 do {
-                    let snapshot = try await query.getDocuments()
+                    let snapshot = try await query.getDocuments(source: source)
                     for doc in snapshot.documents where seen.insert(doc.documentID).inserted {
                         rows.append((id: doc.documentID, data: doc.data()))
                     }
                 } catch {
+                    if complete { throw error }
                     failures += 1
                     firstError = firstError ?? error
                     logAndReportError("⚠️ [PayHistory] one rate history query refused or failed: \(error.localizedDescription)")

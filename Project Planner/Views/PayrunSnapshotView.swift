@@ -137,10 +137,16 @@ struct PayrunSnapshotView: View {
                     .accessibilityIdentifier("payrunSnapshot.periodLabel")
 
                 if let loadError {
-                    Text(loadError)
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(PPColor.danger)
-                        .padding(.top, 12)
+                    VStack(spacing: 10) {
+                        Text(loadError)
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(PPColor.danger)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Button("Retry") { Task { await load() } }
+                            .font(.footnote.weight(.semibold))
+                            .accessibilityIdentifier("payrunSnapshot.readsRetry")
+                    }
+                    .padding(.top, 12)
                 } else if inputs == nil || payGate.status == .loading {
                     ProgressView("Loading…")
                         .frame(maxWidth: .infinity)
@@ -216,7 +222,9 @@ struct PayrunSnapshotView: View {
     // MARK: Load and rows
 
     /// Reads everything once (web `loadPayrunSnapshotInputs`): every overtime request, review and report, every claim
-    /// report, price work and expense item, and the timesheets of everyone on the roster.
+    /// report, price work and expense item, and the timesheets of everyone on the roster under every id they go by.
+    /// RULEBOOK 1.150.0 §7 (owner 23 Dec, D-Q1): when any of it could not be read there is no Snapshot; the message names
+    /// the people (`reportReadsCheck`) and Retry reads it all again.
     private func load() async {
         if !didPickDefault {
             didPickDefault = true
@@ -230,27 +238,44 @@ struct PayrunSnapshotView: View {
             }
         }
         loadError = nil
-        do {
-            let users = userStore.organizationUsers
-            let ids = users.flatMap { [$0.id] + $0.formerUserIds }
-            async let overtime = firebaseBackend.loadAllOvertimeRecords()
-            async let claims = firebaseBackend.loadPayrunSnapshotClaims()
-            async let sheets = firebaseBackend.loadPayrunSnapshotSheetsWithDrafts(userIds: ids)
-            let (overtimeRecords, claimRecords, sheetRows) = try await (overtime, claims, sheets)
-            sheetDrafts = sheetRows.map(\.draft)
-            inputs = PayrunSnapshotInputs(
-                sheets: sheetRows.map(\.sheet),
-                overtimeRequests: overtimeRecords.requests,
-                overtimeReviews: overtimeRecords.reviews,
-                overtimeReports: overtimeRecords.reports,
-                payeClaimReports: claimRecords.reports,
-                priceWork: claimRecords.priceWork,
-                expenses: claimRecords.expenses
-            )
-            recompute()
-        } catch {
-            loadError = error.localizedDescription.isEmpty ? "The snapshot could not be loaded." : error.localizedDescription
+        let backend = firebaseBackend
+        guard let organizationId = backend.currentOrganization?.firestoreDocumentId else {
+            loadError = "The snapshot could not be loaded."
+            return
         }
+        let roster = RulebookPeople.roster(userStore.organizationUsers)
+        let people = userStore.organizationUsers.map { user in
+            ReportReads.Person(
+                name: ReportReads.personName(user),
+                userIds: RulebookPeople.ownerIds(for: user, roster: roster)
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty }
+            )
+        }
+        async let overtime = backend.loadAllOvertimeRecords()
+        async let claims = backend.loadPayrunSnapshotClaims()
+        let timesheets = await ReportReads.timesheets(of: people) { userId in
+            try await backend.readStoredTimesheets(organizationId: organizationId, userId: userId)
+        }
+        let records = try? await (overtime, claims)
+        guard backend.currentOrganization?.firestoreDocumentId == organizationId else { return }
+        let check = ReportReads.check(timesheetsFailedNames: timesheets.failedNames, payrunRecordsFailed: records == nil)
+        guard let (overtimeRecords, claimRecords) = records, check?.ready == true else {
+            loadError = check?.message ?? "The snapshot could not be loaded."
+            return
+        }
+        let sheetRows = backend.payrunSnapshotSheets(timesheets.documents)
+        sheetDrafts = sheetRows.map(\.draft)
+        inputs = PayrunSnapshotInputs(
+            sheets: sheetRows.map(\.sheet),
+            overtimeRequests: overtimeRecords.requests,
+            overtimeReviews: overtimeRecords.reviews,
+            overtimeReports: overtimeRecords.reports,
+            payeClaimReports: claimRecords.reports,
+            priceWork: claimRecords.priceWork,
+            expenses: claimRecords.expenses
+        )
+        recompute()
     }
 
     /// `payrunSnapshotRows` for the picked period, with every booking as overtime inputs (the reports' out-of-date check).

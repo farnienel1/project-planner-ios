@@ -151,6 +151,18 @@ final class WeeklyReportTimesheetReadsTests: XCTestCase {
         XCTAssertEqual(ReportReads.check(), ReportReads.Check(ready: true, message: nil))
     }
 
+    /// Owner 23 Dec, D-Q1: the Weekly report and the Payrun Snapshot say everything that could not be read, in one message.
+    func testEveryFailedReadIsInTheMessage() {
+        XCTAssertEqual(
+            ReportReads.check(timesheetsFailedNames: ["Jo Smith"], payRateHistoryFailed: true, clashApprovalsFailed: true),
+            ReportReads.Check(ready: false, message: "Could not load pay-rate history, approved clashes and timesheets for Jo Smith, so this report cannot be built yet. Try again.")
+        )
+        XCTAssertEqual(
+            ReportReads.check(timesheetsFailedNames: ["Jo Smith"], payrunRecordsFailed: true),
+            ReportReads.Check(ready: false, message: "Could not load overtime, price work and expense records and timesheets for Jo Smith, so this report cannot be built yet. Try again.")
+        )
+    }
+
     /// A signed timesheet is read as changed only when its whole pay run is on the phone.
     func testBookingsAreHeldFromTheFirstWholeDay() throws {
         let midday = try day("2026-11-16").addingTimeInterval(12 * 3600)

@@ -140,20 +140,7 @@ final class WarningResolutionStore: ObservableObject {
                 return
             }
             guard let snapshot else { return }
-            // RULEBOOK 1.8.0 §5: `parseWarningResolutionDocument` (legacy keys read in their shared form; the stored
-            // key is kept for `warningResolutionMigrationWrites`).
-            let rows: [[String: String]] = snapshot.documents.compactMap { doc in
-                guard let parsed = CanonicalBusinessEngine.parseWarningResolutionDocument(documentId: doc.documentID, data: doc.data()) else {
-                    return nil
-                }
-                var row: [String: String] = [
-                    "id": parsed.id,
-                    "resolutionKey": parsed.text("resolutionKey"),
-                    "storedKey": parsed.text("storedKey"),
-                ]
-                if let status = parsed.optionalText("status") { row["status"] = status }
-                return row
-            }
+            let rows = Self.resolutionRows(snapshot.documents)
             let fromCache = snapshot.metadata.isFromCache
             Task { @MainActor in
                 self?.applyResolutionRows(rows, fromCache: fromCache, organizationId: organizationId)
@@ -165,23 +152,67 @@ final class WarningResolutionStore: ObservableObject {
                 return
             }
             guard let snapshot else { return }
-            let rows: [[String: String]] = snapshot.documents.map { doc in
-                let data = doc.data()
-                return [
-                    "id": doc.documentID,
-                    "bookingAId": (data["bookingAId"] as? String) ?? "",
-                    "bookingBId": (data["bookingBId"] as? String) ?? ""
-                ]
-            }
+            let rows = Self.acceptedClashRows(snapshot.documents)
             Task { @MainActor in
-                guard let self, self.organizationId == organizationId else { return }
-                self.acceptedClashes = rows.map { row in row.reduce(into: [String: Any]()) { $0[$1.key] = $1.value } }
-                self.acceptedClashesLoaded = true
-                self.clashApprovalsLoaded = self.resolutionsLoaded && self.acceptedClashesLoaded
-                self.invalidateDecisions()
-                WarningsService.shared.reapplyResolutions()
+                self?.applyAcceptedClashRows(rows, organizationId: organizationId)
             }
         }
+    }
+
+    /// RULEBOOK 1.8.0 §5: `parseWarningResolutionDocument` (legacy keys read in their shared form; the stored key is
+    /// kept for `warningResolutionMigrationWrites`).
+    private nonisolated static func resolutionRows(_ documents: [QueryDocumentSnapshot]) -> [[String: String]] {
+        documents.compactMap { doc in
+            guard let parsed = CanonicalBusinessEngine.parseWarningResolutionDocument(documentId: doc.documentID, data: doc.data()) else {
+                return nil
+            }
+            var row: [String: String] = [
+                "id": parsed.id,
+                "resolutionKey": parsed.text("resolutionKey"),
+                "storedKey": parsed.text("storedKey"),
+            ]
+            if let status = parsed.optionalText("status") { row["status"] = status }
+            return row
+        }
+    }
+
+    private nonisolated static func acceptedClashRows(_ documents: [QueryDocumentSnapshot]) -> [[String: String]] {
+        documents.map { doc in
+            let data = doc.data()
+            return [
+                "id": doc.documentID,
+                "bookingAId": (data["bookingAId"] as? String) ?? "",
+                "bookingBId": (data["bookingBId"] as? String) ?? ""
+            ]
+        }
+    }
+
+    /// RULEBOOK 1.150.0 §7 (owner 23 Dec, D-Q1): the approved and dismissed warnings as the server holds them now, for
+    /// a report. False when either could not be read: a report never shows an approved clash as open because this
+    /// phone had not heard of the approval.
+    func readFromServer(organizationId: String) async -> Bool {
+        adoptOrganization(organizationId)
+        let org = Firestore.firestore().collection("organizations").document(organizationId)
+        do {
+            let resolutions = try await org.collection("warningResolutions").getDocuments(source: .server)
+            let accepted = try await org.collection("acceptedBookingClashes").getDocuments(source: .server)
+            guard self.organizationId == organizationId else { return false }
+            applyResolutionRows(Self.resolutionRows(resolutions.documents), fromCache: false, organizationId: organizationId)
+            applyAcceptedClashRows(Self.acceptedClashRows(accepted.documents), organizationId: organizationId)
+            return true
+        } catch {
+            NSLog("WARNING_RESOLUTIONS_READ_FAILED org=%@ %@", organizationId, error.localizedDescription)
+            return false
+        }
+    }
+
+    private func applyAcceptedClashRows(_ rows: [[String: String]], organizationId: String) {
+        guard self.organizationId == organizationId else { return }
+        acceptedClashes = rows.map { row in row.reduce(into: [String: Any]()) { $0[$1.key] = $1.value } }
+        acceptedClashesLoaded = true
+        clashApprovalsLoaded = resolutionsLoaded && acceptedClashesLoaded
+        invalidateDecisions()
+        WarningsService.shared.reapplyResolutions()
     }
 
     /// Firestore replaces this phone's copy: a key removed elsewhere stops hiding its warning here.

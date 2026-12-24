@@ -894,25 +894,6 @@ struct WeeklyReportView: View {
         readsFailed = false
         Task {
             let range = reportDateRange
-            // The report's own range is scanned (§7); the live Warnings window is not used.
-            guard await refreshReportWarnings() else {
-                await MainActor.run { isGenerating = false }
-                return
-            }
-            // A failed pay-history read is a failure, never an empty history (`PayInputsLoad`): no report with
-            // pay worked out from rates that did not load.
-            let payInputs = await PayInputsLoad.loadHistory(firebaseBackend)
-            if let blocked = PayInputsLoad.blockMessage(state: payInputs.state, organization: firebaseBackend.currentOrganization, scope: .othersPay) {
-                await MainActor.run {
-                    message = blocked
-                    isGenerating = false
-                }
-                return
-            }
-            if let history = payInputs.history { dayRateHistoryCollection = history }
-            if logoImage == nil {
-                await loadOrganizationLogo()
-            }
             guard let organizationId = firebaseBackend.currentOrganization?.firestoreDocumentId else {
                 await MainActor.run {
                     message = PayInputsLoad.organisationNotLoadedMessage
@@ -920,10 +901,35 @@ struct WeeklyReportView: View {
                 }
                 return
             }
+            // RULEBOOK 1.150.0 §7: approvals made on any device, read before the warnings are listed.
+            let clashApprovalsRead = await WarningResolutionStore.shared.readFromServer(organizationId: organizationId)
+            // The report's own range is scanned (§7); the live Warnings window is not used.
+            guard await refreshReportWarnings() else {
+                await MainActor.run { isGenerating = false }
+                return
+            }
+            if let blocked = PayInputsLoad.blockMessage(state: .loaded, organization: firebaseBackend.currentOrganization, scope: .othersPay) {
+                await MainActor.run {
+                    message = blocked
+                    isGenerating = false
+                }
+                return
+            }
+            // A failed pay-history read is a failure, never an empty history: no report with pay worked out from rates
+            // that did not load.
+            let history = await loadPayRateHistory(organizationId: organizationId)
+            if let history { dayRateHistoryCollection = history }
+            if logoImage == nil {
+                await loadOrganizationLogo()
+            }
             // RULEBOOK 1.70.0 §7: a deleted person's leave reads "Former: <name>"; a failed read is an empty list.
             let former = await firebaseBackend.loadFormerPeople(organizationId: organizationId)
             await MainActor.run { formerPeople = former }
-            guard let feed = await loadTimesheetFeed(organizationId: organizationId) else {
+            guard let feed = await loadTimesheetFeed(
+                organizationId: organizationId,
+                payRateHistoryRead: history != nil,
+                clashApprovalsRead: clashApprovalsRead
+            ) else {
                 await MainActor.run { isGenerating = false }
                 return
             }
@@ -981,9 +987,14 @@ struct WeeklyReportView: View {
     }
 
     /// RULEBOOK 1.150.0 §7: the stored timesheets behind the report (`weeklyReportTimesheetReads`) and what they add to
-    /// it (`weeklyReportTimesheetInputs`). Nil when the report must stop: somebody's timesheets could not be read
-    /// (`message` names them, `reportReadsCheck`), or another company was opened meanwhile. Nothing is saved.
-    private func loadTimesheetFeed(organizationId: String) async -> WeeklyReportTimesheetFeed? {
+    /// it (`weeklyReportTimesheetInputs`). Nil when the report must stop: somebody's timesheets, the pay-rate history or
+    /// the approved clashes could not be read (`message` says which and who, `reportReadsCheck`), or another company was
+    /// opened meanwhile. Nothing is saved.
+    private func loadTimesheetFeed(
+        organizationId: String,
+        payRateHistoryRead: Bool,
+        clashApprovalsRead: Bool
+    ) async -> WeeklyReportTimesheetFeed? {
         let startDayKey = OrganizationRulebookContext.dayKey(reportStartDay)
         let endDayKey = OrganizationRulebookContext.dayKey(reportEndDay)
         guard let people = WeeklyReportTimesheetFeed.reads(
@@ -999,7 +1010,11 @@ struct WeeklyReportView: View {
             try await backend.readStoredTimesheets(organizationId: organizationId, userId: userId)
         }
         guard firebaseBackend.currentOrganization?.firestoreDocumentId == organizationId else { return nil }
-        let check = ReportReads.check(timesheetsFailedNames: read.failedNames)
+        let check = ReportReads.check(
+            timesheetsFailedNames: read.failedNames,
+            payRateHistoryFailed: !payRateHistoryRead,
+            clashApprovalsFailed: !clashApprovalsRead
+        )
         guard check?.ready == true else {
             message = check?.message ?? TimesheetPayrollSummary.calculationFailedMessage
             readsFailed = true
@@ -1022,6 +1037,16 @@ struct WeeklyReportView: View {
             endDayKey: endDayKey,
             bookingsCoverFromDayKey: bookingsCoverFromDayKey(organizationId: organizationId)
         ))
+    }
+
+    /// The whole pay-rate history from the server, or nil when any part of it could not be read.
+    private func loadPayRateHistory(organizationId: String) async -> OperativeDayRateHistoryCollection? {
+        do {
+            return try await firebaseBackend.loadOperativeDayRateHistory(organizationId: organizationId, complete: true)
+        } catch {
+            NSLog("PAY_HISTORY_LOAD_FAILED org=%@ %@", organizationId, error.localizedDescription)
+            return nil
+        }
     }
 
     /// The first day from which every booking is on this phone, or nil while the bookings or the people they name are
