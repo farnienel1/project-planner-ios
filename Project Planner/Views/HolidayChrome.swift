@@ -22,8 +22,8 @@ enum HolidayChrome {
 }
 
 struct AnnualLeaveRemoveBookingConfirm: View {
-    var title: String = "Remove annual leave?"
-    var message: String = "Are you sure you want to remove this user's annual leave booking? It has already been approved and booked in."
+    /// RULEBOOK 1.137.0 §9 `OTHER_LEAVE_REMOVE_COPY`: this confirm is only for someone else's leave.
+    private let copy = CanonicalBusinessEngine.otherLeaveRemoveCopy
     let onYes: () -> Void
     let onNo: () -> Void
 
@@ -33,17 +33,17 @@ struct AnnualLeaveRemoveBookingConfirm: View {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .font(.title3)
                     .foregroundStyle(HolidayChrome.pendingMetric)
-                Text(title)
+                Text(copy.confirmTitle)
                     .font(.headline)
                     .foregroundStyle(HolidayChrome.ink)
             }
-            Text(message)
+            Text(copy.confirmMessage)
                 .font(.subheadline)
                 .foregroundStyle(HolidayChrome.ink)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 10) {
                 Button(action: onNo) {
-                    Text("Keep it")
+                    Text(copy.keepLabel)
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(HolidayChrome.ink)
                         .frame(maxWidth: .infinity)
@@ -58,7 +58,7 @@ struct AnnualLeaveRemoveBookingConfirm: View {
                 .accessibilityIdentifier("annualLeaveRemoveBookingConfirm.keepIt")
                 .buttonStyle(.plain)
                 Button(action: onYes) {
-                    Text("Remove")
+                    Text(copy.confirmLabel)
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.white)
                         .frame(maxWidth: .infinity)
@@ -78,5 +78,21 @@ struct AnnualLeaveRemoveBookingConfirm: View {
                 .stroke(HolidayChrome.border, lineWidth: 1)
         )
         .shadow(color: Color.black.opacity(0.12), radius: 18, y: 8)
+    }
+}
+
+extension View {
+    /// Why someone else's leave was not removed (offline, refused by the server, or no answer).
+    func leaveRemovalErrorAlert(_ message: Binding<String?>) -> some View {
+        alert(
+            "Error",
+            isPresented: Binding(get: { message.wrappedValue != nil }, set: { if !$0 { message.wrappedValue = nil } }),
+            presenting: message.wrappedValue
+        ) { _ in
+            Button("OK") { message.wrappedValue = nil }
+                .accessibilityIdentifier("leaveRemovalError.ok")
+        } message: { text in
+            Text(text)
+        }
     }
 }

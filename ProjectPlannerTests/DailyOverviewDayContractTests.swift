@@ -80,6 +80,10 @@ final class DailyOverviewDayContractTests: XCTestCase {
         return value
     }
 
+    /// Lists that only name fields ("these are times"): their order means nothing, and it follows the order of the input's
+    /// keys, which a Swift dictionary does not keep. Compared by content, repeats included; every other list in order.
+    private static let fieldNameLists = ["timestampFields", "serverTimestampFields", "serverTimeFields"]
+
     /// The first place two JSON values differ ("jobCards[0].people[1].subtitle: a ≠ b"), for a readable failure.
     private func firstDifference(_ a: Any, _ b: Any, path: String = "") -> String? {
         if let x = a as? [String: Any], let y = b as? [String: Any] {
@@ -92,6 +96,11 @@ final class DailyOverviewDayContractTests: XCTestCase {
         }
         if let x = a as? [Any], let y = b as? [Any] {
             guard x.count == y.count else { return "\(path): \(x.count) items ≠ \(y.count) items" }
+            if Self.fieldNameLists.contains(where: { path.hasSuffix(".\($0)") }),
+               let left = x as? [String], let right = y as? [String] {
+                let (l, r) = (left.sorted(), right.sorted())
+                return l == r ? nil : "\(path): \(l) ≠ \(r)"
+            }
             for (index, pair) in zip(x, y).enumerated() {
                 if let found = firstDifference(pair.0, pair.1, path: "\(path)[\(index)]") { return found }
             }
