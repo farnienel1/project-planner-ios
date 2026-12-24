@@ -403,7 +403,8 @@ enum TimesheetOwnerChange {
     /// An older sheet keeps the line manager's decision inside the entry. An entry stored without an id is found by the id
     /// it is read under. An entry not stored yet stays as it is; one the person changed (`changed`, from `changedEntryIds`)
     /// takes the decision the rulebook's plan writes (`planned`): 0 and waiting for a review when it is declined on the stored
-    /// sheet, whatever this device had loaded (1.167.0).
+    /// sheet, whatever this device had loaded (1.167.0). So does one the plan writes as waiting that says something else
+    /// where it is stored (a self-signed person's signature).
     static func keepingStoredDecisions(
         in fields: [String: Any],
         stored server: [String: Any]?,
@@ -424,8 +425,9 @@ enum TimesheetOwnerChange {
             }
             out[key] = rows.map { row -> [String: Any] in
                 guard let id = (row["id"] as? String)?.lowercased() else { return row }
-                let isChanged = changed[key]?.contains(id) == true
-                guard let old = isChanged ? planned[key]?[id] : storedById[id],
+                let plan = planned[key]?[id]
+                let takesPlan = changed[key]?.contains(id) == true || plan.map(isDeclinedWaiting) == true
+                guard let old = takesPlan ? plan : storedById[id],
                       let decision = old["managerDecision"] as? String else { return row }
                 var kept = row
                 kept["managerDecision"] = decision
@@ -434,6 +436,14 @@ enum TimesheetOwnerChange {
             }
         }
         return out
+    }
+
+    /// `timesheetEntryDeclinedWaiting` for an entry in the stored shape.
+    private static func isDeclinedWaiting(_ row: [String: Any]) -> Bool {
+        CanonicalBusinessEngine.timesheetEntryDeclinedWaiting(
+            decision: row["managerDecision"] as? String ?? "",
+            revisedAmount: (row["managerRevisedAmount"] as? NSNumber)?.doubleValue
+        )
     }
 
     /// The check a save needs in its write: only when it puts a new signature on the sheet (`changed`, the fields it writes) —

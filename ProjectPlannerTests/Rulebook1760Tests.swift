@@ -218,8 +218,8 @@ final class Rulebook1760Tests: XCTestCase {
         }
         let stored = [line("ex1", 40), line("l1", 5, late: true)]
         let fresh = [line("ex1", 0), line("l1", 7, late: true)]
-        let kept = TimesheetWeeklyReportOverrideBuilder.signedMoneyRows(stored, fresh: fresh, refresh: false)
+        let kept = TimesheetWeeklyReportOverrideBuilder.signedMoneyRows(stored, fresh: fresh, refresh: false, takesApprovals: false)
         XCTAssertEqual(kept.map(\.amount), [40, 7])
-        XCTAssertEqual(TimesheetWeeklyReportOverrideBuilder.signedMoneyRows(stored, fresh: fresh, refresh: true).map(\.amount), [0, 7])
+        XCTAssertEqual(TimesheetWeeklyReportOverrideBuilder.signedMoneyRows(stored, fresh: fresh, refresh: true, takesApprovals: false).map(\.amount), [0, 7])
     }
 }

@@ -32,7 +32,7 @@ final class TimesheetTotalsShownTests: XCTestCase {
                 )]
             )
         }
-        return try XCTUnwrap(TimesheetTotalsSource.shown(lines: [line], draft: draft, decided: signed, managerHasSigned: signed))
+        return try XCTUnwrap(TimesheetTotalsSource.shown(lines: [line], draft: draft, managerHasSigned: signed))
     }
 
     func testAChangedSignedSheetSaysSoAndStrikesTheOldAmount() throws {

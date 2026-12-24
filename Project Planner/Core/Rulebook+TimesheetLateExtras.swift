@@ -544,6 +544,8 @@ enum TimesheetLateExtrasSupport {
     /// `reviewerPreview`: the reviewer's on-screen late decisions laid over the stored reviews as their save writes them.
     static func rulebookSheet(_ draft: TimesheetDraft, reviewerPreview: Bool = false) -> [String: Any] {
         var sheet = FirebaseBackend.firestoreJSON(TimesheetDraftStore.asFirestoreMap(draft)) as? [String: Any] ?? [:]
+        // RULEBOOK 1.167.0: what a revision's entries pay is settled (`timesheetEntryDecision`), so it says it is one.
+        if let revision = draft.revision, revision > 0 { sheet["revision"] = revision }
         guard let late = draft.lateExtras, !late.isEmpty else { return sheet }
         var reviews = storedReviews(draft)
         if reviewerPreview {
