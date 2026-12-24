@@ -11065,7 +11065,8 @@ extension FirebaseBackend {
     
     /// `mode` says whether this is a new firm (`.create`) or an edit of one already saved (`.update`): an edit of a
     /// firm deleted on another device is refused (`RecordDeletedElsewhereError`), never re-created.
-    func saveSubcontractor(_ subcontractor: Subcontractor, organizationId: String, mode: RecordSaveMode) async throws {
+    /// `opened` is the firm as the editor opened it (nil for a new one). Returns the firm as it is stored after the save.
+    func saveSubcontractor(_ subcontractor: Subcontractor, opened: Subcontractor?, organizationId: String, mode: RecordSaveMode) async throws -> Subcontractor {
         let contactsData = subcontractor.contacts.map { contact in
             [
                 "id": WorkDocumentKeys.storedId(for: contact.id),
@@ -11094,10 +11095,48 @@ extension FirebaseBackend {
         let ref = db.collection("organizations").document(organizationId)
             .collection("subcontractors")
             .document(subcontractor.documentId)
-        try await writeChangedRosterRow(ref, payload: data, previousPayload: nil, writeFields: "subcontractorWriteFields", mode: mode)
+        var saved = subcontractor
+        if mode == .update {
+            // RULEBOOK 1.156.0 §30: the operatives are laid over the stored list, so one added on another device since
+            // the editor opened stays.
+            try await writeOperationsDocument(ref, writeFields: "subcontractorWriteFields") { stored in
+                guard let stored else {
+                    throw RecordDeletedElsewhereError(collection: ref.parent.collectionID, documentId: ref.documentID)
+                }
+                let payload = try Self.subcontractorEditPayload(subcontractor, opened: opened, storedContacts: stored["contacts"])
+                let document = stored.merging(payload) { _, new in new }
+                saved = Self.subcontractors(fromDocuments: [(id: ref.documentID, data: document)], organizationId: organizationId).first ?? subcontractor
+                return payload
+            }
+        } else {
+            try await writeChangedRosterRow(ref, payload: data, previousPayload: nil, writeFields: "subcontractorWriteFields", mode: mode)
+        }
 
         let extraTrades = subcontractor.contacts.map(\.displayTrade) + [subcontractor.subcontractorType]
         try? await mergeOrganizationTradeTypes(extraTrades, organizationId: organizationId)
+        return saved
+    }
+
+    /// RULEBOOK 1.156.0 §30 `subcontractorFirmFields` for an edit, as native fields: `storedContacts` is the stored
+    /// `contacts` list as it is, `opened` the firm as the editor opened it. A kept operative's created time goes back as
+    /// it was stored; only a number becomes a Timestamp.
+    static func subcontractorEditPayload(_ firm: Subcontractor, opened: Subcontractor?, storedContacts: Any?, now: Date = Date()) throws -> [String: Any] {
+        guard let write = CanonicalBusinessEngine.subcontractorFirmFields(firm, opened: opened, storedContacts: storedContacts, now: now) else {
+            throw CanonicalWriteUnavailableError(function: "subcontractorFirmFields")
+        }
+        func withTimestamps(_ row: [String: Any], _ keys: [String]) -> [String: Any] {
+            var out = row
+            for key in keys {
+                if let timestamp = ScriptFirestoreValue.timestamp(ms: row[key]) { out[key] = timestamp }
+            }
+            return out
+        }
+        var fields = withTimestamps(write.fields, write.timestampFields)
+        fields["contacts"] = ((write.fields["contacts"] as? [Any]) ?? []).map { row -> Any in
+            guard let native = ScriptFirestoreValue.native(row) as? [String: Any] else { return row }
+            return withTimestamps(native, write.contactTimestampFields)
+        }
+        return fields
     }
 
     /// RULEBOOK 1.8.0 §1: `settings/tradeTypeInventory` through `parseTradeTypeInventory`.
