@@ -3043,14 +3043,21 @@ class FirebaseBackend: ObservableObject {
     /// RULEBOOK 1.8.0 §1: a task saved with `taskWriteFields` (never a whole-task `setData`): assignee id with list,
     /// completion by with at, and items with completed item ids are each written together; `createdAt`, `createdBy`
     /// and `organizationId` are never rewritten. The task lives at its stored document id.
-    func saveProjectTask(_ task: ProjectTask, organizationId: String) async throws {
+    /// RULEBOOK 1.9.0 §1 (`editOfMissingDocumentIsRefused`): an edit (`mode` update) of a task deleted on another device is
+    /// refused (`RecordDeletedElsewhereError`), never re-created. A new task is created whole.
+    func saveProjectTask(_ task: ProjectTask, organizationId: String, mode: RecordSaveMode) async throws {
         guard let data = Self.projectTaskFields(task, organizationId: organizationId) else {
             throw CanonicalWriteUnavailableError(function: "taskFields")
         }
         let ref = db.collection("organizations").document(organizationId)
             .collection("tasks")
             .document(WorkDocumentKeys.storedId(for: task.id))
-        try await writeOperationsDocument(ref, writeFields: "taskWriteFields") { _ in data }
+        try await writeOperationsDocument(ref, writeFields: "taskWriteFields") { stored in
+            guard RecordWritePlan.action(mode: mode, documentExists: stored != nil) != .refuseDeletedElsewhere else {
+                throw RecordDeletedElsewhereError(collection: ref.parent.collectionID, documentId: ref.documentID)
+            }
+            return data
+        }
     }
     
     func deleteProjectTask(taskId: UUID, organizationId: String) async throws {
