@@ -2990,14 +2990,18 @@ struct MyTimesheetView: View {
     private var isRevision: Bool { (draft.revision ?? 0) > 0 }
 
     /// RULEBOOK 1.22.0 §8 `CanonicalBusinessEngine.timesheetTotals`: this sheet's totals as the invoice will have them
-    /// — review decisions apply once the line manager has signed (web `draftTimesheetTotals`).
-    private var ownerTotals: RulebookTimesheetTotals? {
+    /// — review decisions apply once the line manager has signed (web `draftTimesheetTotals`). RULEBOOK 1.151.0: with the
+    /// words beside them (`timesheetTotalsShown`), which read the line manager's changes from the signed copy.
+    private var ownerTotalsShown: RulebookTimesheetTotalsShown? {
         // RULEBOOK 1.55.0 (review of #344): a revision is priced `decided` for everyone (its copied decisions stand).
-        TimesheetTotalsSource.totals(lines: payrollLines, draft: draftForFigures, decided: managerHasSigned || isRevision, subject: userStore.displayUser, period: week.start...week.end)
+        TimesheetTotalsSource.shown(
+            lines: payrollLines, draft: draftForFigures, decided: managerHasSigned || isRevision, managerHasSigned: managerHasSigned,
+            subject: userStore.displayUser, period: week.start...week.end
+        )
     }
 
     /// The same sheet at the amounts the person entered (`timesheetTotals` in `raw` mode, no labour reviews), for the
-    /// "before line manager adjustments" figures and the sign sheet.
+    /// sign sheet.
     private var submittedTotals: RulebookTimesheetTotals? {
         var unreviewed = draftForFigures
         unreviewed.payrollLineReviews = [:]
@@ -3444,8 +3448,8 @@ struct MyTimesheetView: View {
                         TimesheetLeaveInfoRows(lines: leaveLines)
                     }
                     // RULEBOOK 1.22.0 §8: every figure is `CanonicalBusinessEngine.timesheetTotals` (the invoice's rows).
-                    let totals = ownerTotals
-                    let submitted = submittedTotals
+                    let shownTotals = ownerTotalsShown
+                    let totals = shownTotals?.totals
                     HStack {
                         Text("Hours subtotal")
                             .font(.headline)
@@ -3457,12 +3461,12 @@ struct MyTimesheetView: View {
                     .padding(.top, 10)
                     if let totals, totals.extras > 0 || totals.submittedExtras > 0 {
                         HStack {
-                            Text(managerHasSigned ? "Approved extras" : "Extras (price work & expenses)")
+                            Text(shownTotals?.extrasLabel ?? "Extras (price work & expenses)")
                                 .font(.subheadline)
                             Spacer()
-                            if managerHasSigned && abs(totals.extras - totals.submittedExtras) >= 0.005 {
+                            if let was = shownTotals?.extrasWas {
                                 VStack(alignment: .trailing, spacing: 2) {
-                                    Text(OrgMoney.format(totals.submittedExtras))
+                                    Text(OrgMoney.format(was))
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                         .strikethrough()
@@ -3485,8 +3489,8 @@ struct MyTimesheetView: View {
                         Spacer()
                         Text(totals.map { OrgMoney.format($0.total) } ?? "—")
                             .font(.title3.weight(.bold))
-                        if managerHasSigned, let totals, let submitted, abs(totals.total - submitted.total) >= 0.005 {
-                            Text("Includes line manager adjustments")
+                        if let note = shownTotals?.note {
+                            Text(note)
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                         }

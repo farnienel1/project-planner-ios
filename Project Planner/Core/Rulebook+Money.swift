@@ -74,8 +74,39 @@ nonisolated struct RulebookTimesheetTotals: Hashable, Sendable {
     }
 }
 
+/// RULEBOOK 1.151.0 §8 `timesheetTotalsShown(input)`: the person's totals block — `timesheetTotals`, with the words and
+/// the struck amount beside them.
+nonisolated struct RulebookTimesheetTotalsShown: Hashable, Sendable {
+    let totals: RulebookTimesheetTotals
+    /// "Extras (price work & expenses)", or "Approved extras" once the line manager has signed.
+    let extrasLabel: String
+    /// The submitted amount, struck through, when the line manager's decisions changed it.
+    let extrasWas: Double?
+    /// "Includes line manager adjustments" when they moved the total (owner 23 Dec), else nil.
+    let note: String?
+
+    init?(json: Any?) {
+        guard let row = json as? [String: Any],
+              let totals = RulebookTimesheetTotals(json: row["totals"]),
+              let extrasLabel = row["extrasLabel"] as? String else { return nil }
+        self.totals = totals
+        self.extrasLabel = extrasLabel
+        extrasWas = (row["extrasWas"] as? NSNumber)?.doubleValue
+        note = row["note"] as? String
+    }
+}
+
 extension CanonicalBusinessEngine {
     nonisolated private static let timesheetTotalsMemo = RulebookAnswerMemo<String, RulebookTimesheetTotals>(limit: 1024)
+    nonisolated private static let timesheetTotalsShownMemo = RulebookAnswerMemo<String, RulebookTimesheetTotalsShown>(limit: 256)
+
+    /// `timesheetTotalsShown({ …the input of timesheetTotals, managerHasSigned })`. Nil when the script did not answer.
+    nonisolated static func timesheetTotalsShown(_ input: [String: Any]) -> RulebookTimesheetTotalsShown? {
+        guard let key = rulebookMemoKey(input) else { return nil }
+        return timesheetTotalsShownMemo.value(for: key) {
+            RulebookTimesheetTotalsShown(json: callJSON("timesheetTotalsShown", arguments: [input]))
+        }
+    }
 
     /// RULEBOOK 1.22.0 `timesheetTotals({ sheet, payrollLines, extrasMode, timesheetDays?, timeZone?,
     /// applyLabourReviews? })` — the same input as `timesheetInvoiceRows`. Memoised by the exact input. Nil when the
@@ -196,6 +227,33 @@ enum TimesheetTotalsSource {
         subject: AppUser? = nil,
         period: ClosedRange<Date>? = nil
     ) -> RulebookTimesheetTotals? {
+        CanonicalBusinessEngine.timesheetTotals(
+            totalsInput(lines: lines, draft: draft, decided: decided, reviewing: reviewing, subject: subject, period: period)
+        )
+    }
+
+    /// `timesheetTotalsShown` for the person's own sheet: the same totals, with the rulebook's words beside them.
+    static func shown(
+        lines: [TimesheetPayrollLineItem],
+        draft: TimesheetDraft,
+        decided: Bool,
+        managerHasSigned: Bool,
+        subject: AppUser? = nil,
+        period: ClosedRange<Date>? = nil
+    ) -> RulebookTimesheetTotalsShown? {
+        var input = totalsInput(lines: lines, draft: draft, decided: decided, reviewing: false, subject: subject, period: period)
+        input["managerHasSigned"] = managerHasSigned
+        return CanonicalBusinessEngine.timesheetTotalsShown(input)
+    }
+
+    private static func totalsInput(
+        lines: [TimesheetPayrollLineItem],
+        draft: TimesheetDraft,
+        decided: Bool,
+        reviewing: Bool,
+        subject: AppUser?,
+        period: ClosedRange<Date>?
+    ) -> [String: Any] {
         var input: [String: Any] = [
             "sheet": sheetJSON(draft, reviewing: reviewing),
             "payrollLines": lines.map(\.rulebookTotalsJSON),
@@ -209,7 +267,7 @@ enum TimesheetTotalsSource {
         if let subject, let period, let days = timesheetDays(for: subject, period: period) {
             input["timesheetDays"] = days
         }
-        return CanonicalBusinessEngine.timesheetTotals(input)
+        return input
     }
 }
 
