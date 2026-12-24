@@ -66,6 +66,12 @@ extension CanonicalBusinessEngine {
         return answer?["sheet"] as? [String: Any]
     }
 
+    /// `timesheetOwnerEntriesChanged(before, next)`: whether price work or an expense was added, deleted or changed in one of
+    /// the person's own fields. Nil when the script did not answer.
+    nonisolated static func timesheetOwnerEntriesChanged(before: [String: Any], next: [String: Any]) -> Bool? {
+        callJSON("timesheetOwnerEntriesChanged", arguments: [before, next]) as? Bool
+    }
+
     /// `timesheetClearedSignatures(sheet)`: the sheet with every signature cleared; the decisions a line manager made stay.
     /// Nil when the script did not answer.
     nonisolated static func timesheetClearedSignatures(_ sheet: [String: Any]) -> [String: Any]? {
@@ -174,7 +180,8 @@ enum TimesheetOwnerChange {
     }
 
     /// `before` after the person added, edited or deleted price work or an expense (`change`), without the signatures that
-    /// takes off. `clearingSignatures`: an edit or delete on a sheet the person has signed. Nil when the script did not
+    /// takes off; an edit saved with nothing changed takes none. `clearingSignatures`: an edit or delete on a sheet the
+    /// person has signed. Nil when the script did not
     /// answer: nothing may then be saved.
     static func applying(
         _ change: (inout TimesheetDraft) -> Void,
@@ -182,14 +189,19 @@ enum TimesheetOwnerChange {
         clearingSignatures: Bool,
         selfSigned: Bool
     ) -> TimesheetDraft? {
+        var after = before
+        change(&after)
         guard clearingSignatures, !keepsStoredDecisions(subjectHasLineManager: !selfSigned) else {
-            var after = before
-            change(&after)
             return afterEntryChange(before: before, after: after, selfSigned: selfSigned)
         }
-        var after = signaturesCleared(before, selfSigned: selfSigned)
-        change(&after)
-        return after
+        guard let changed = CanonicalBusinessEngine.timesheetOwnerEntriesChanged(before: sheet(before), next: sheet(after)) else {
+            return nil
+        }
+        // A save that changes nothing removes nothing.
+        guard changed else { return before }
+        var cleared = signaturesCleared(before, selfSigned: selfSigned)
+        change(&cleared)
+        return cleared
     }
 
     /// The sheet with its signatures cleared, before a change to a signed sheet. The line manager's decisions go with them

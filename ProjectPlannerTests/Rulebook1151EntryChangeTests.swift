@@ -222,6 +222,27 @@ final class Rulebook1151EntryChangeTests: XCTestCase {
         XCTAssertFalse(TimesheetOwnerChange.keepsStoredDecisions(subjectHasLineManager: true))
     }
 
+    func testAnEditSavedWithNothingChangedKeepsTheSignature() throws {
+        for selfSigned in [false, true] {
+            var before = signedDraft()
+            before.expenseEntries[0].managerDecision = .declined
+            // Edit gives the entry back with the same fields (its fingerprint is always dropped).
+            let same = try XCTUnwrap(TimesheetOwnerChange.applying(
+                { $0.expenseEntries[0].reviewFingerprint = nil }, to: before, clearingSignatures: true, selfSigned: selfSigned
+            ))
+            XCTAssertEqual(same.operativeSignedAt, signedAt)
+            XCTAssertEqual(same.operativeSignedByName, "TEST-Person")
+            XCTAssertEqual(same.operativeSignatureImageBase64, "AAA")
+            XCTAssertEqual(same.expenseEntries[0].managerDecision, .declined)
+
+            let edited = try XCTUnwrap(TimesheetOwnerChange.applying(
+                { $0.expenseEntries[0].amount = 41 }, to: before, clearingSignatures: true, selfSigned: selfSigned
+            ))
+            XCTAssertNil(edited.operativeSignedAt)
+            XCTAssertEqual(edited.expenseEntries[0].amount, 41)
+        }
+    }
+
     func testARaisedAmountGoesBackToTheEntrysOwnWithTheOldSignOff() throws {
         var before = signedDraft(lineManager: true)
         before.expenseEntries[0].managerDecision = .edited
