@@ -127,4 +127,29 @@ final class HealthSafetyListSaveTests: XCTestCase {
         after["talks"] = [["id": "U1", "title": "Mine"] as [String: Any]]
         XCTAssertTrue(try write(.adding(["talks": [["id": "u1", "title": "Mine"]]]), after).isEmpty)
     }
+
+    /// Each press on the screen sends its own change; none sends the phone's lists.
+    func testEveryPressOnTheScreenSendsOnlyItsOwnChange() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let screen = try String(
+            contentsOf: root.appendingPathComponent("Project Planner/Views/ProjectHealthSafetyView.swift"), encoding: .utf8
+        )
+        func body(_ name: String) throws -> String {
+            let start = try XCTUnwrap(screen.range(of: "func \(name)("), "func \(name) not found")
+            let rest = screen[start.upperBound...]
+            let ends = ["\n    func ", "\n    private func ", "\n    @discardableResult"].compactMap { rest.range(of: $0)?.lowerBound }
+            return String(rest[..<(ends.min() ?? rest.endIndex)])
+        }
+        XCTAssertTrue(try body("addUploadedTalk").contains(".adding([\"talks\": [firebaseBackend.hsTalkMap(talk)]])"))
+        XCTAssertTrue(try body("addOtherDoc").contains(".adding([\"otherDocuments\": [firebaseBackend.hsOtherDocMap(doc)]])"))
+        XCTAssertTrue(try body("issueRams").contains("\"issues\": [firebaseBackend.hsIssueMap(issue, jobId: project.documentId)]"))
+        XCTAssertTrue(try body("removeIssue").contains("saveChange(.removeIssue(issueId: issueId)"))
+        XCTAssertTrue(try body("removeRecipient").contains(".removeRecipient(issueId: issueId, userId: recipientId)"))
+        XCTAssertTrue(try body("signTalk").contains("saveHealthSafetySignature(signature"))
+        XCTAssertTrue(try body("signTalk").contains("saveChange(.issueStatuses"))
+        XCTAssertTrue(try body("queueOfflineSignature").contains("saveChange(.issueStatuses"))
+        // A signature that is stored is never followed by "not saved".
+        XCTAssertTrue(try body("saveChange").contains("if case .issueStatuses = change { return false }"))
+        XCTAssertFalse(screen.contains("saveHealthSafetyData("))
+    }
 }

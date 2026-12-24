@@ -783,6 +783,9 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
         do {
             try await firebaseBackend.saveHealthSafetyChange(change, project: project, organizationId: orgId)
         } catch {
+            // This one only ever follows a signature that is stored: "not saved" would send the person back to sign again.
+            // The next signature on the job works every status out again.
+            if case .issueStatuses = change { return false }
             let reason = error.localizedDescription
             await load(firebaseBackend: firebaseBackend, userStore: userStore)
             errorMessage = "Your change was not saved. \(reason) Try again."
