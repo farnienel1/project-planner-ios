@@ -11,7 +11,7 @@ final class ScheduleCalendarTests: XCTestCase {
     /// Failure before: a booking whose job had not loaded was missing from the calendar.
     func testABookingWhoseJobHasNotLoadedIsStillAdded() throws {
         let booking = LogicFixtures.booking(on: try day("2026-12-21"), slot: .customHours, start: "08:00", end: "17:00")
-        let week = ScheduleCalendarInput.week(bookings: [booking], managerBookings: [], jobs: [])
+        let week = try XCTUnwrap(ScheduleCalendarInput.week(bookings: [booking], managerBookings: [], jobs: []))
         XCTAssertEqual(week.events.map(\.title), ["Scheduled work – 08:00–17:00"])
         XCTAssertEqual(week.events.first?.startLocal, "2026-12-21T08:00")
         XCTAssertEqual(week.leftOutMessage, "")
@@ -25,11 +25,21 @@ final class ScheduleCalendarTests: XCTestCase {
             userId: "TEST-MAX", date: try day("2026-12-22"), timeSlot: .customHours, locationType: .office,
             workStartTime: "08:00", workEndTime: "08:00"
         )
-        let week = ScheduleCalendarInput.week(bookings: [], managerBookings: [office], jobs: [])
+        let week = try XCTUnwrap(ScheduleCalendarInput.week(bookings: [], managerBookings: [office], jobs: []))
         XCTAssertTrue(week.events.isEmpty)
         XCTAssertEqual(
-            week.adding(leftOutTo: "No bookings this week to add."),
+            ScheduleCalendarWeek.nothingToAddMessage(week),
             "No bookings this week to add. 1 booking was left out because its day or times cannot be used: Tue 22 Dec, Office."
+        )
+    }
+
+    /// With no script answer the button says so, never "No bookings this week to add."
+    func testNoScriptAnswerIsNotAnEmptyWeek() {
+        XCTAssertNil(CanonicalBusinessEngine.scheduleCalendarEvents(["timeZone": Date()])) // not JSON: never asked
+        XCTAssertEqual(ScheduleCalendarWeek.nothingToAddMessage(nil), "The rulebook did not answer. Try again.")
+        XCTAssertEqual(
+            ScheduleCalendarWeek.nothingToAddMessage(ScheduleCalendarWeek(events: [], leftOutMessage: "")),
+            "No bookings this week to add."
         )
     }
 
@@ -37,7 +47,8 @@ final class ScheduleCalendarTests: XCTestCase {
     func testTheWeekAsOneEvent() throws {
         let first = LogicFixtures.booking(on: try day("2026-12-21"), slot: .customHours, start: "08:00", end: "17:00")
         let second = LogicFixtures.booking(on: try day("2026-12-24"), slot: .customHours, start: "22:00", end: "06:00")
-        let week = ScheduleCalendarInput.week(bookings: [second, first], managerBookings: [], jobs: [])
+        let week = try XCTUnwrap(ScheduleCalendarInput.week(bookings: [second, first], managerBookings: [], jobs: []))
+        XCTAssertNil(ScheduleCalendarWeek.nothingToAddMessage(week))
         let packed = try XCTUnwrap(CanonicalBusinessEngine.scheduleCalendarPackedEvent(week.events))
         XCTAssertEqual(packed.title, "Project Planner — 21 Dec–24 Dec")
         XCTAssertTrue(packed.details.contains("Thu 24 Dec  22:00–06:00  Scheduled work – 22:00–06:00"))
