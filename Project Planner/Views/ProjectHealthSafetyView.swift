@@ -550,10 +550,10 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
         data.signatures.removeAll { $0.issueId == issueId && $0.userId == recipientId }
         recalculateIssueStatuses()
         // RULEBOOK 1.9.0: the removed recipient's signature for this issue is removed too.
-        return await persist(
+        return await saveChange(
+            .removeRecipient(issueId: issueId, userId: recipientId),
             firebaseBackend: firebaseBackend,
-            userStore: userStore,
-            signatureRemovals: [(issueId: issueId, userId: recipientId)]
+            userStore: userStore
         )
     }
 
