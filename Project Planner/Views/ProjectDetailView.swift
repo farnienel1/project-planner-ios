@@ -1931,28 +1931,11 @@ struct ProjectDetailView: View {
     }
 
     private func schedulingDayOvertimeTotal(_ date: Date) -> Double {
-        let p = firebaseBackend.payrollPolicy(for: date)
-        var t = 0.0
-        for b in bookingsForDate(date) {
-            t += b.overtimeHoursBeyondPaidStandard(policy: p)
-        }
-        for b in managerBookingsForDate(date) {
-            t += b.overtimeHoursBeyondPaidStandard(policy: p)
-        }
-        for b in subcontractorBookingsForDate(date) {
-            t += b.payrollMirrorBooking().overtimeHoursBeyondPaidStandard(policy: p)
-        }
-        return t
-    }
-
-    private func subcontractorApproximateHours(_ booking: SubcontractorBooking) -> Double {
-        let p = firebaseBackend.payrollPolicy(for: booking.date)
-        return booking.payrollMirrorBooking().paidBookedHours(policy: p)
-    }
-
-    private func subcontractorScheduleLabel(_ booking: SubcontractorBooking) -> String {
-        let p = firebaseBackend.payrollPolicy(for: booking.date)
-        return booking.payrollMirrorBooking().scheduleLabel(policy: p)
+        JobScheduleDayOvertime.hours(
+            bookings: bookingsForDate(date),
+            managerBookings: managerBookingsForDate(date),
+            policy: firebaseBackend.payrollPolicy(for: date)
+        )
     }
 
     private func formatSchedulingOTHours(_ hours: Double) -> String {
@@ -2491,7 +2474,6 @@ struct ProjectDetailView: View {
         let name = sub?.name ?? "Subcontractor"
         let operativeNames = booking.bookedOperativeNames(subcontractor: sub)
         let initials = PlannerUIInitials.from(name)
-        let ot = booking.payrollMirrorBooking().overtimeHoursBeyondPaidStandard(policy: firebaseBackend.payrollPolicy(for: booking.date))
         return Button {
             guard schedulingTapAction(.subcontractorBooking) == .edit else { return }
             subcontractorEditBooking = booking
@@ -2513,10 +2495,10 @@ struct ProjectDetailView: View {
                     }
                 }
                 Spacer(minLength: 4)
-                Text(subcontractorScheduleLabel(booking))
+                // Owner 23 Dec: a firm shows start to finish only, as on the week grid.
+                Text(JobScheduleDayFirm.timesText(booking, policy: firebaseBackend.payrollPolicy(for: booking.date)))
                     .font(.system(size: 11))
                     .foregroundStyle(ProjectWorksRevampColors.muted)
-                schedulingHoursPill(label: booking.payrollMirrorBooking().payrollHoursResult(policy: firebaseBackend.payrollPolicy(for: booking.date)).paidHoursLabel, hasOvertime: ot > 0.05)
                 Image(systemName: "chevron.right")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(ProjectWorksRevampColors.muted.opacity(0.7))
