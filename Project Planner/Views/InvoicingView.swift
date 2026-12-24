@@ -2388,6 +2388,8 @@ private struct MyTimesheetsHubView: View {
 
     let settings: OrganizationInvoicingSettings
 
+    /// Drawn again once a signature is saved: the person may have come back here before it was.
+    @ObservedObject private var signatureSaves = TimesheetSignatureSaves.shared
     @State private var pastWeeks: [WeekRange] = []
     @State private var isLoadingPastWeeks = false
     /// Guardrail 1: a pay run whose sheet is filed under another id the person goes by (a former invite id, a second
@@ -3974,6 +3976,9 @@ struct MyTimesheetView: View {
         // open is never overwritten — the server copy loads when it closes.
         .task(id: week.start) { listenToServerTimesheet() }
         .onDisappear { firebaseBackend.stopLiveListener(key: Self.liveTimesheetKey) }
+        // A page opened again while the signature was on its way takes it at once, also while a note is being typed (the
+        // copy on this phone has the note): its next save would otherwise send the sheet without it.
+        .onChange(of: signatureSaving) { _, saving in if !saving { showSignatureSavedMeanwhile() } }
         .onChange(of: isEditingTimesheet) { _, editing in
             if !editing && serverTimesheetChangedWhileEditing {
                 serverTimesheetChangedWhileEditing = false
