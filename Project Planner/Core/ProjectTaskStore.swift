@@ -81,13 +81,16 @@ class ProjectTaskStore: ObservableObject {
         OfflineTaskLocalStore.shared.forgetUnconfirmedNewTasks(ids, organizationId: organizationId)
     }
 
-    /// `list`, newest first, with this account's own new tasks that the server has not confirmed and `list` does not hold.
+    /// `list`, newest first, with this account's own new tasks that the server has not confirmed, and without another
+    /// account's (the list kept on the phone is shared by everyone who signs in to this company here).
     private func withUnconfirmedNewTasks(_ list: [ProjectTask], organizationId: String) -> [ProjectTask] {
-        let ids = Set(list.map(\.id))
         let userId = firebaseBackend?.currentUser?.uid
         let waiting = OfflineTaskLocalStore.shared.unconfirmedNewTasks(organizationId: organizationId)
-            .filter { !ids.contains($0.id) && $0.createdByUserId == userId }
-        return (list + waiting).sorted { $0.createdAt > $1.createdAt }
+        let others = Set(waiting.filter { $0.createdByUserId != userId }.map(\.id))
+        let shown = list.filter { !others.contains($0.id) }
+        let ids = Set(shown.map(\.id))
+        let own = waiting.filter { !ids.contains($0.id) && !others.contains($0.id) }
+        return (shown + own).sorted { $0.createdAt > $1.createdAt }
     }
 
     func discardInMemoryForOrganizationSwitch() {
@@ -153,7 +156,7 @@ class ProjectTaskStore: ObservableObject {
             if !cached.isEmpty {
                 let cachedIds = Set(cached.map(\.id))
                 let pendingLocal = tasks.filter { !cachedIds.contains($0.id) }
-                tasks = (cached + pendingLocal).sorted { $0.createdAt > $1.createdAt }
+                tasks = withUnconfirmedNewTasks(cached + pendingLocal, organizationId: organizationId)
                 errorMessage = nil
             } else if tasks.isEmpty {
                 errorMessage = "Failed to load tasks: \(error.localizedDescription)"
@@ -274,17 +277,16 @@ class ProjectTaskStore: ObservableObject {
         let original = tasks.first(where: { $0.id == task.id }) ?? task
         tasks.removeAll { $0.id == task.id }
         OfflineTaskLocalStore.shared.remove(taskId: task.id, organizationId: organizationId)
+        // A new task that never reached the server is forgotten at once: offline the answer may not come before a refresh
+        // or the app closing, and either would bring it back.
+        let neverSaved = OfflineTaskLocalStore.shared.unconfirmedNewTasks(organizationId: organizationId).first { $0.id == task.id }
+        OfflineTaskLocalStore.shared.forgetUnconfirmedNewTasks([task.id], organizationId: organizationId)
 
         do {
             try await firebaseBackend.deleteProjectTask(taskId: task.id, organizationId: organizationId)
-            // A new task that never reached the server is gone from this phone too.
-            OfflineTaskLocalStore.shared.forgetUnconfirmedNewTasks([task.id], organizationId: organizationId)
-            if tasks.contains(where: { $0.id == task.id }) {
-                tasks.removeAll { $0.id == task.id }
-                OfflineTaskLocalStore.shared.remove(taskId: task.id, organizationId: organizationId)
-            }
             return true
         } catch {
+            if let neverSaved { OfflineTaskLocalStore.shared.addUnconfirmedNewTask(neverSaved, organizationId: organizationId) }
             if !tasks.contains(where: { $0.id == original.id }) { tasks.append(original) }
             OfflineTaskLocalStore.shared.upsert(original, organizationId: organizationId)
             lastWriteError = Self.writeErrorText(error, deleting: true)

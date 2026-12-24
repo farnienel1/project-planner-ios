@@ -104,15 +104,39 @@ final class TaskDeletedElsewhereTests: XCTestCase {
         XCTAssertEqual(saveWhenMissing(held, store), .refuseDeletedElsewhere)
     }
 
-    /// Another account on this phone is not shown it: only its maker may create it.
+    /// Another account on this phone is not shown it, though the kept list still holds it: only its maker may create it.
     func testAnotherAccountsNewTaskIsNotShown() {
         var theirs = task()
         theirs.createdByUserId = "TEST-SOMEONE-ELSE"
         firstSaveFails(theirs)
         let store = ProjectTaskStore()
+        store.applyLiveTasks(OfflineTaskLocalStore.shared.load(organizationId: org), rowCount: 1, fromCache: true, organizationId: org)
+        XCTAssertTrue(store.tasks.isEmpty)
+        store.applyLoadedTasks([], keepsLocal: true, organizationId: org)
         store.applyLiveTasks([], rowCount: 0, fromCache: false, organizationId: org)
         XCTAssertTrue(store.tasks.isEmpty)
         XCTAssertEqual(OfflineTaskLocalStore.shared.unconfirmedNewTasks(organizationId: org).map(\.id), [theirs.id])
+        // Once the server holds it, everyone sees it.
+        store.applyLoadedTasks([theirs], keepsLocal: true, organizationId: org)
+        XCTAssertEqual(store.tasks.map(\.id), [theirs.id])
+    }
+
+    /// Deleted before the server has answered (offline it may not answer at all): a refresh or a restart never finds it.
+    func testADeletedNewTaskIsForgottenBeforeTheServerAnswers() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let text = try String(contentsOf: root.appendingPathComponent("Project Planner/Core/ProjectTaskStore.swift"), encoding: .utf8)
+        let from = try XCTUnwrap(text.range(of: "func deleteTaskReportingError("))
+        let forget = try XCTUnwrap(text.range(of: "forgetUnconfirmedNewTasks([task.id]", range: from.upperBound..<text.endIndex))
+        let send = try XCTUnwrap(text.range(of: "try await firebaseBackend.deleteProjectTask(", range: from.upperBound..<text.endIndex))
+        XCTAssertLessThan(forget.lowerBound, send.lowerBound)
+
+        let new = task()
+        firstSaveFails(new)
+        OfflineTaskLocalStore.shared.forgetUnconfirmedNewTasks([new.id], organizationId: org)
+        OfflineTaskLocalStore.shared.remove(taskId: new.id, organizationId: org)
+        let store = ProjectTaskStore()
+        store.applyLoadedTasks([], keepsLocal: true, organizationId: org)
+        XCTAssertTrue(store.tasks.isEmpty)
     }
 
     func testTheRefusalIsShownInItsOwnWords() {
