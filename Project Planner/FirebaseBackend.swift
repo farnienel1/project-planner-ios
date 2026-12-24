@@ -1737,18 +1737,15 @@ class FirebaseBackend: ObservableObject {
         )
     }
 
-    /// Top-level `warningDetection` wins. Nested `settings.warningDetection` supplies excluded ids only when that key was left out.
+    /// `resolveWarningDetectionRaw(topLevel, nested)` (RULEBOOK §4.6): the top-level `warningDetection` map is the one used;
+    /// the older copy under `settings` is read whole only when there is none, else gives only its excluded people when the
+    /// top-level map has no such list. Nil when neither is stored (or the script did not answer).
     static func resolveWarningDetectionRaw(topLevel: [String: Any]?, nested: [String: Any]?) -> [String: Any]? {
         guard topLevel != nil || nested != nil else { return nil }
-        guard var top = topLevel else { return nested.map(jsonReadyDictionary) }
-        let excluded = top["excludedUserIdsFromUnbookedWarnings"]
-        let keyMissing = excluded == nil || excluded is NSNull
-        if keyMissing,
-           let nestedIds = nested?["excludedUserIdsFromUnbookedWarnings"] as? [Any],
-           !nestedIds.isEmpty {
-            top["excludedUserIdsFromUnbookedWarnings"] = nested?["excludedUserIdsFromUnbookedWarnings"]
-        }
-        return jsonReadyDictionary(top)
+        func argument(_ map: [String: Any]?) -> Any { map.map { jsonReadyDictionary($0) as Any } ?? NSNull() }
+        return CanonicalBusinessEngine.callJSON(
+            "resolveWarningDetectionRaw", arguments: [argument(topLevel), argument(nested)]
+        ) as? [String: Any]
     }
 
     private static func paymentRunDateRangesFromFirestore(_ data: [String: Any]) -> [PaymentRunDateRange] {
