@@ -2693,6 +2693,7 @@ private struct MyTimesheetsHubView: View {
         .onDisappear { isOnScreen = false }
         .onAppear {
             isOnScreen = true
+            signatureSavesSeen += 1
             if let userId = userStore.displayUser?.id {
                 refreshPastWeeksFromLocalCache(userId: userId)
             }
