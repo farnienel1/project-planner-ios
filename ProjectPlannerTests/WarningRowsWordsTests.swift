@@ -118,4 +118,50 @@ final class WarningRowsWordsTests: XCTestCase {
             ["Mo Manager is booked Office 07:30–16:00 on Tuesday 24 November while on full-day annual leave."]
         )
     }
+
+    // MARK: - Erased people (`isAnonymisedDeletedProfile`, as `operativeClashRows` / `managerClashRows`)
+
+    func testAnErasedPersonsDoubleBookingIsNoWarningAndEverybodyElsesStays() {
+        let station = job("C123", "Station Rd")
+        let mill = job("C456", "Mill")
+        let erased = Operative(firstName: "Deleted", lastName: "user", email: "", startDate: day)
+        let ann = Operative(firstName: "Ann", lastName: "Able", email: "ann@site.test", startDate: day)
+        let bookings = [erased, ann].flatMap { person in
+            [labour(person.id, station.id, "07:30", "12:00"), labour(person.id, mill.id, "10:00", "14:00")]
+        }
+        let rows = scan(users: [], operatives: [erased, ann], projects: [station, mill], bookings: bookings)
+        XCTAssertEqual(
+            rows.filter { $0.type == .operativeBookingClash }.compactMap { $0.operativeClash?.operativeName },
+            ["Ann Able"]
+        )
+    }
+
+    func testAnErasedManagersDoubleBookingIsNoWarningAndEverybodyElsesStays() {
+        let station = job("C123", "Station Rd")
+        let mill = job("C456", "Mill")
+        let users = [
+            person("TEST-GONE", "Deleted", "user", email: "", manager: true),
+            person("TEST-MO", "Mo", "Manager", email: "mo@site.test", manager: true),
+        ]
+        let bookings = users.flatMap { user in
+            [(station, "07:30", "12:00"), (mill, "10:00", "14:00")].map { place in
+                ManagerSiteBooking(
+                    userId: user.id, date: day, timeSlot: .customHours, locationType: .project, locationId: place.0.id,
+                    workStartTime: place.1, workEndTime: place.2
+                )
+            }
+        }
+        let rows = scan(users: users, projects: [station, mill], managerBookings: bookings)
+        XCTAssertEqual(
+            rows.filter { $0.type == .managerLocationClash }.compactMap { $0.managerClash?.personName },
+            ["Mo Manager"]
+        )
+    }
+
+    func testAnErasedNameIsReadTheWayTheRulebookReadsIt() {
+        XCTAssertTrue(CanonicalBusinessEngine.isErasedPersonName("Deleted user"))
+        XCTAssertFalse(CanonicalBusinessEngine.isErasedPersonName("Ann Able"))
+        XCTAssertFalse(CanonicalBusinessEngine.isErasedPersonName(unknownLabourPersonName))
+        XCTAssertFalse(CanonicalBusinessEngine.isErasedPersonName(""))
+    }
 }

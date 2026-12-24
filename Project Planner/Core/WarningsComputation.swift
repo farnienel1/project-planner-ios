@@ -630,6 +630,8 @@ enum WarningsComputation {
                     isActive: true,
                     qualificationExpiries: []
                 )
+                // RULEBOOK 1.159.0 §5 (owner 23 Dec, P598): an erased person has no double-booking card; their bookings stay.
+                if CanonicalBusinessEngine.isErasedPersonName(operative.name) { continue }
                 // RULEBOOK 1.53.0: dated on the group's own day (an overnight booking ending this morning clashes here).
                 let day = CanonicalBusinessEngine.date(fromDayKey: group.dayKey, calendar: cal) ?? sortedCluster[0].dayStart
                 let entries = sortedCluster.map { booking in
@@ -680,6 +682,8 @@ enum WarningsComputation {
                 let user = usersById[userId]
                 let kind = clashPersonKind(for: user)
                 let person = user?.displayName ?? userId
+                // RULEBOOK 1.159.0 §5 (owner 23 Dec, P598): an erased person has no double-booking card; their bookings stay.
+                if CanonicalBusinessEngine.isErasedPersonName(person) { return }
                 // RULEBOOK 1.53.0: dated on the group's own day (organisation zone), never its first booking's.
                 let day = CanonicalBusinessEngine.date(fromDayKey: dayKey, calendar: cal) ?? sortedCluster[0].date
                 let entries = sortedCluster.map { $0.timelineEntry(projectsById: projectById) }
