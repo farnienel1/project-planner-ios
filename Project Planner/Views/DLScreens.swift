@@ -37,7 +37,8 @@ struct DLDeadlinesScreen: View {
                                   "Groundworks", "Scaffolding", "Brick & Block", "Joinery",
                                   "Drylining", "Painting", "Roofing", "Demolition",
                                   "Steel Fixing", "Plant"]
-    var onCommit: ((DLDeadline, URL?) -> Void)? = nil
+    /// The deadline to save, the copy the Edit form was opened on (nil for a new one) and a picked file.
+    var onCommit: ((DLDeadline, DLDeadline?, URL?) -> Void)? = nil
     var onBack: (() -> Void)? = nil
     var project: Project? = nil
     var jobSiteAudits: [SiteAudit] = []
@@ -116,7 +117,7 @@ struct DLDeadlinesScreen: View {
                 authorName: authorName,
                 onSave: { deadline, fileURL in
                     if let onCommit {
-                        onCommit(deadline, fileURL)
+                        onCommit(deadline, nil, fileURL)
                     } else {
                         store.upsert(deadline)
                     }
@@ -326,11 +327,14 @@ struct DLDeadlineDetailSheet: View {
     var people: [DLPerson] = []
     var tradeOptions: [String] = ["General"]
     var contextKind: String = "Project"
-    var onCommit: ((DLDeadline, URL?) -> Void)? = nil
+    /// The deadline to save, the copy the Edit form was opened on (nil for a new one) and a picked file.
+    var onCommit: ((DLDeadline, DLDeadline?, URL?) -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
     @State private var showReschedule = false
-    @State private var showingEdit = false
+    /// The copy the Edit form was opened on; it stays that copy when the list refreshes behind the form, so saving can
+    /// tell that somebody else changed the deadline meanwhile.
+    @State private var editing: DLDeadline?
     @State private var percent: Int = 0
     @State private var confirmComplete = false
     @State private var preview: HSDocumentPreviewItem?
@@ -350,7 +354,7 @@ struct DLDeadlineDetailSheet: View {
                 if canManage {
                     Button {
                         HSHaptic.tap()
-                        showingEdit = true
+                        editing = live
                     } label: {
                         Image(systemName: "pencil")
                     }
@@ -422,20 +426,20 @@ struct DLDeadlineDetailSheet: View {
         .sheet(isPresented: $showReschedule) {
             DLRescheduleSheet(item: live, store: store, authorName: authorName)
         }
-        .sheet(isPresented: $showingEdit) {
+        .sheet(item: $editing) { opened in
             DLEditDeadlineScreen(
                 contextKind: contextKind,
                 contextTitle: contextTitle,
-                existing: live,
+                existing: opened,
                 people: people,
                 siteAudits: siteAudits,
                 tradeOptions: tradeOptions,
                 authorName: authorName,
                 onSave: { deadline, fileURL in
                     if let onCommit {
-                        onCommit(deadline, fileURL)
+                        onCommit(deadline, opened, fileURL)
                     } else {
-                        store.upsert(deadline)
+                        store.upsert(deadline, opened: opened)
                     }
                 }
             )

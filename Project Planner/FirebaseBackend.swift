@@ -12906,46 +12906,6 @@ extension FirebaseBackend {
             .document("deadlineAssignments")
     }
 
-    private func deadlineChangeMap(_ change: DLChange) -> [String: Any] {
-        var map: [String: Any] = [
-            "id": WorkDocumentKeys.storedId(for: change.id),
-            "at": Timestamp(date: change.at),
-            "author": change.author
-        ]
-        switch change.kind {
-        case .created(let due):
-            map["type"] = "created"
-            map["due"] = due.map { Timestamp(date: $0) as Any } ?? NSNull()
-        case .rescheduled(let from, let to, let reason):
-            map["type"] = "rescheduled"
-            map["from"] = from.map { Timestamp(date: $0) as Any } ?? NSNull()
-            map["to"] = Timestamp(date: to)
-            map["reason"] = reason
-        case .progress(let pct):
-            map["type"] = "progress"
-            map["progress"] = pct
-        case .status(let status):
-            map["type"] = "status"
-            map["status"] = status.rawValue
-        case .note(let text):
-            map["type"] = "note"
-            map["note"] = text
-        case .completed(let on):
-            map["type"] = "completed"
-            map["completedOn"] = Timestamp(date: on)
-        case .assigned(let who):
-            map["type"] = "assigned"
-            map["assignedTo"] = who
-        case .fileAttached(let name):
-            map["type"] = "fileAttached"
-            map["name"] = name
-        case .siteAuditAttached(let name):
-            map["type"] = "siteAuditAttached"
-            map["name"] = name
-        }
-        return map
-    }
-
     /// One `parseDeadlineItem` history row (RULEBOOK 1.7.0): the stored change id is kept (UUID or not); an
     /// unknown type reads as a note carrying the stored type.
     private static func deadlineChange(fromCanonical row: CanonicalDocumentRow) -> DLChange? {
@@ -12972,43 +12932,6 @@ extension FirebaseBackend {
             kind = .note(row.text("note"))
         }
         return DLChange(id: WorkDocumentKeys.inAppId(for: row.id), at: row.date("atMs") ?? Date(), author: row.text("author"), kind: kind)
-    }
-
-    private func deadlineMap(_ item: DLDeadline) -> [String: Any] {
-        let locationFields = CanonicalBusinessEngine.deadlineLocationWriteFields(item.floors)
-            ?? (location: item.floors.first ?? "", locations: item.floors)
-        return [
-            "id": WorkDocumentKeys.storedId(for: item.id),
-            "title": item.title,
-            // RULEBOOK 1.92.0: `deadlineLocationWriteFields` — the list and its first floor, so older builds still read
-            // `location`. The list is always written, so a re-save never drops another device's floors.
-            "location": locationFields.location,
-            "locations": locationFields.locations,
-            "trade": item.trade ?? "",
-            "detail": item.detail ?? "",
-            "start": item.start.map(Timestamp.init(date:)) as Any,
-            // RULEBOOK 1.164.0: no due date is stored as null, never the moment the list was loaded.
-            "due": item.due.map(Timestamp.init(date:)) as Any,
-            "completedAt": item.completedAt.map(Timestamp.init(date:)) as Any,
-            "assignees": item.assignees,
-            "assigneeUserIds": item.assigneeUserIds,
-            "company": item.company ?? "",
-            "status": item.status.rawValue,
-            "progress": item.progress,
-            "isCritical": item.isCritical,
-            "dependsOn": item.dependsOn.map { WorkDocumentKeys.storedId(for: $0) },
-            "blockedReason": item.blockedReason ?? "",
-            "reminderDaysBefore": item.reminderDaysBefore as Any,
-            "originalDue": item.originalDue.map(Timestamp.init(date:)) as Any,
-            "history": item.history.map(deadlineChangeMap),
-            "contextKind": item.contextKind,
-            "projectId": item.projectId.map { WorkDocumentKeys.storedId(for: $0) } ?? "",
-            "createdByUserId": item.createdByUserId,
-            "fileURL": item.fileURL ?? "",
-            "fileName": item.fileName ?? "",
-            "siteAuditId": item.siteAuditId.map { WorkDocumentKeys.storedId(for: $0) } ?? "",
-            "siteAuditTitle": item.siteAuditTitle ?? ""
-        ]
     }
 
     /// RULEBOOK 1.7.0 §1 "Document readers": a deadlines document is read only through `parseDeadlineDocument`
@@ -13058,12 +12981,12 @@ extension FirebaseBackend {
         try await loadDeadlinesState(project: project, organizationId: organizationId).items
     }
 
-    /// `storedRows`: the deadlines exactly as stored, read through `parseDeadlineDocument` (by lower-case id) — the base
-    /// a later `saveDeadlineChanges` compares the stored list with, so precision never differs (review of #242).
-    func loadDeadlinesState(project: Project, organizationId: String) async throws -> (items: [DLDeadline], updatedAt: Date?, storedRows: RulebookJSONBox?) {
+    /// `storedRows`: the stored row each deadline was read from, so a later `saveDeadlineChanges` can tell whether
+    /// somebody changed it since.
+    func loadDeadlinesState(project: Project, organizationId: String) async throws -> (items: [DLDeadline], updatedAt: Date?, storedRows: [DLDeadline: RulebookJSONBox]) {
         let resolved = await resolveOrganizationIdForFirebaseWrites(preferredFallback: organizationId)
             ?? normalizedOrganizationId(organizationId)
-        guard !resolved.isEmpty else { return ([], nil, nil) }
+        guard !resolved.isEmpty else { return ([], nil, [:]) }
         let orgId = try await ensureReadableOrganization(resolved)
         let ref = deadlinesStateDocumentRef(organizationId: orgId, project: project)
         let doc: DocumentSnapshot
@@ -13077,153 +13000,57 @@ extension FirebaseBackend {
             }
         }
         guard let data = doc.data() else {
-            return ([], nil, RulebookJSONBox(object: [:]))
+            return ([], nil, [:])
         }
         guard let items = Self.deadlines(fromDocument: ref.documentID, data: data, projectKey: project.documentId) else {
             throw CanonicalWriteUnavailableError(function: "parseDeadlineDocument")
         }
         let updatedAt = (data["updatedAt"] as? Timestamp)?.dateValue()
-        let rows = Self.canonicalDeadlineRows(
-            data["items"] as? [[String: Any]] ?? [],
-            documentId: ref.documentID,
-            projectKey: project.documentId,
-            timeZone: OrganizationRulebookContext.timeZoneIdentifier
-        )
-        return (items, updatedAt, rows.map { RulebookJSONBox(object: $0) })
+        return (items, updatedAt, Self.deadlineStoredRows(data["items"] as? [Any] ?? [], of: items))
     }
 
-    /// What one save of a job's deadlines did: the list now stored (`items`, read back through the rulebook reader, so
-    /// it is exactly what a later load gives), the person's edits that were not applied because someone else changed
-    /// or deleted that deadline after it was loaded (shown to the person, never dropped silently), and the stored rows
-    /// to compare the next save with.
-    struct DeadlineSaveResult {
-        var items: [DLDeadline]
-        var notApplied: [DLDeadline]
-        var storedRows: RulebookJSONBox?
-    }
-
-    /// The `items` of a deadlines document read through `parseDeadlineDocument`, by lower-case id. Nil when the script
-    /// did not answer. Rows read from the same stored values are equal, whatever the precision of the dates.
-    nonisolated static func canonicalDeadlineRows(
-        _ items: [[String: Any]],
-        documentId: String,
-        projectKey: String,
-        timeZone: String
-    ) -> [String: Any]? {
-        guard let document = CanonicalBusinessEngine.parseDeadlineDocument(
-            documentId: documentId, data: ["items": items], projectId: projectKey, timeZone: timeZone
-        ) else { return nil }
-        var rows: [String: Any] = [:]
-        for row in document.rows("items") {
-            let id = row.id.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            if !id.isEmpty, rows[id] == nil { rows[id] = row.raw }
+    /// The stored row each of `items` was read from; the first of two rows with one id, as the reader takes it.
+    static func deadlineStoredRows(_ stored: [Any], of items: [DLDeadline]) -> [DLDeadline: RulebookJSONBox] {
+        func key(_ id: String) -> String { id.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+        var byId: [String: [String: Any]] = [:]
+        for case let row as [String: Any] in stored {
+            let id = key((row["id"] as? String) ?? "")
+            if !id.isEmpty, byId[id] == nil { byId[id] = row }
+        }
+        var rows: [DLDeadline: RulebookJSONBox] = [:]
+        for item in items {
+            if let row = byId[key(WorkDocumentKeys.storedId(for: item.id))] { rows[item] = RulebookJSONBox(object: row) }
         }
         return rows
     }
 
-    nonisolated private static func deadlineItemId(_ item: [String: Any]) -> String {
-        ((item["id"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    /// A copy of a deadline a person had open: what their change is compared with.
+    struct DeadlineOpenedCopy {
+        var item: DLDeadline
+        /// The stored row it was read from; nil for a copy this device made itself.
+        var storedRow: RulebookJSONBox?
     }
 
-    nonisolated private static func sameRow(_ lhs: Any?, _ rhs: Any?) -> Bool {
-        guard let lhs = lhs as? [String: Any], let rhs = rhs as? [String: Any] else { return lhs == nil && rhs == nil }
-        return NSDictionary(dictionary: lhs).isEqual(NSDictionary(dictionary: rhs))
+    /// What one save of a job's deadlines did: the list now stored (`items`, read back through the rulebook reader, so
+    /// it is exactly what a later load gives), the row each was read from, and the rulebook's words when a change was
+    /// not saved because someone else changed or deleted that deadline (shown to the person, never dropped silently).
+    struct DeadlineSaveResult {
+        var items: [DLDeadline]
+        var storedRows: [DLDeadline: RulebookJSONBox]
+        var message: String?
     }
 
-    /// Lays one person's deadline changes over the list as stored now (RULEBOOK §1: never rewrite a whole document
-    /// from a possibly stale copy). Every comparison is between rows read by `parseDeadlineDocument`:
-    /// - the person's changes are the items whose row in `nextRaw` differs from `baseRaw` (the list they loaded, both
-    ///   written the same way), plus the ids they added and deleted;
-    /// - a change applies only while the stored row is still the one they loaded (`baseStoredRows`, read from the
-    ///   stored document; else `baseRaw`'s rows). Otherwise the stored item stays and its id is in `notAppliedIds`.
-    /// Untouched stored items are written back exactly as stored (fields this app does not know are kept).
-    /// `baseRaw` nil is an entry an older build queued without the list it loaded: with `legacyAddOnly` only its new
-    /// deadlines are added (the stored list changed since it was queued), otherwise the stored list is its base.
-    /// App write plumbing: there is no rulebook writer for the `items` array yet (reported to web).
-    nonisolated static func mergeDeadlineItemMaps(
-        storedRaw: [[String: Any]],
-        nextRaw: [[String: Any]],
-        baseRaw: [[String: Any]]?,
-        baseStoredRows: [String: Any]?,
-        legacyAddOnly: Bool,
-        documentId: String,
-        projectKey: String,
-        timeZone: String
-    ) -> (items: [[String: Any]], notAppliedIds: [String], changed: Bool)? {
-        guard let storedRows = canonicalDeadlineRows(storedRaw, documentId: documentId, projectKey: projectKey, timeZone: timeZone),
-              let nextRows = canonicalDeadlineRows(nextRaw, documentId: documentId, projectKey: projectKey, timeZone: timeZone)
-        else { return nil }
-        let baseRows: [String: Any]
-        if let baseRaw {
-            guard let rows = canonicalDeadlineRows(baseRaw, documentId: documentId, projectKey: projectKey, timeZone: timeZone) else { return nil }
-            baseRows = rows
-        } else {
-            baseRows = storedRows
-        }
-        let conflictRows = baseStoredRows ?? baseRows
-        var nextById: [String: [String: Any]] = [:]
-        var nextOrder: [String] = []
-        for item in nextRaw {
-            let id = deadlineItemId(item)
-            guard !id.isEmpty, nextById[id] == nil else { continue }
-            nextById[id] = item
-            nextOrder.append(id)
-        }
-        var result = storedRaw
-        var notApplied: [String] = []
-        var changed = false
-        func storedIndex(_ id: String) -> Int? { result.firstIndex { deadlineItemId($0) == id } }
-
-        for id in nextOrder {
-            guard let item = nextById[id] else { continue }
-            let inBase = baseRows[id] != nil
-            if inBase && !legacyAddOnly {
-                guard !sameRow(nextRows[id], baseRows[id]) else { continue }
-                // Edited: only while the stored row is the one they loaded.
-                guard let index = storedIndex(id), sameRow(storedRows[id], conflictRows[id]) else {
-                    notApplied.append(id)
-                    continue
-                }
-                result[index] = item
-                changed = true
-            } else if storedRows[id] == nil {
-                result.append(item)
-                changed = true
-            } else if !sameRow(storedRows[id], nextRows[id]) {
-                // An id this person did not load is stored already (added on another device), or an older queued
-                // list whose base has changed: the stored copy stays.
-                notApplied.append(id)
-            }
-        }
-        if !legacyAddOnly {
-            for id in baseRows.keys.sorted() where nextById[id] == nil {
-                guard let index = storedIndex(id) else { continue }
-                guard sameRow(storedRows[id], conflictRows[id]) else {
-                    notApplied.append(id)
-                    continue
-                }
-                result.remove(at: index)
-                changed = true
-            }
-        }
-        return (result, notApplied, changed)
-    }
-
-    /// The deadline items as this app writes them (`deadlineMap`).
-    func deadlineItemMaps(_ items: [DLDeadline]) -> [[String: Any]] {
-        items.map(deadlineMap)
-    }
-
-    /// Saves one person's deadline changes for a job. Online only (RULEBOOK §2: deadlines are not in
-    /// `OFFLINE_ACTIONS`). The read, the merge (`mergeDeadlineItemMaps`) and the write run in one Firestore
-    /// transaction, so a change made on another device in between is never overwritten; `updatedAt` is the server
-    /// time. `base` is the list the person loaded and `baseStoredRows` its stored rows (`loadDeadlinesState`). `base`
-    /// nil is an entry an older build queued without it: when the stored list changed after `baseUpdatedAt` only its
-    /// new deadlines are added.
+    /// Saves one person's change to a job's deadlines. Online only (RULEBOOK §2: deadlines are not in
+    /// `OFFLINE_ACTIONS`). The read, the rulebook's plan (§23 `deadlineListSavePlan`) and the write run in one Firestore
+    /// transaction, so a change made on another device is never overwritten; `updatedAt` is the server time.
+    ///
+    /// `next` is only what the person changed. `opened` is the copy they changed, then any earlier copy of their own
+    /// that led to it and may still be the stored one (a first press that did not save); empty for a new deadline. Nil
+    /// is a list an older build queued without it: when the stored list changed after `baseUpdatedAt` only its new
+    /// deadlines are added.
     @discardableResult
     func saveDeadlineChanges(
-        base: [DLDeadline]?,
-        baseStoredRows: RulebookJSONBox? = nil,
+        opened: [DeadlineOpenedCopy]?,
         next items: [DLDeadline],
         projectId: UUID,
         projectKey: String? = nil,
@@ -13258,48 +13085,72 @@ extension FirebaseBackend {
         try await validateDataIntegrity(organizationId: orgId)
 
         let ref = deadlinesStateDocumentRef(organizationId: orgId, projectKey: jobKey, isSmallWorks: isSmallWorks)
-        let input = RulebookJSONBox(object: [
-            "next": items.map(deadlineMap),
-            "base": base.map { $0.map(deadlineMap) as Any } ?? NSNull(),
-            "baseStoredRows": baseStoredRows?.object ?? NSNull(),
-            "baseUpdatedAtMs": baseUpdatedAt.map { $0.timeIntervalSince1970 * 1000 as Any } ?? NSNull(),
-        ])
+        var values: [String: Any] = ["next": items.map(\.saveDocument)]
+        if let opened {
+            values["opened"] = opened.map { copy -> [String: Any] in
+                var value: [String: Any] = ["base": [copy.item.saveDocument]]
+                if let row = copy.storedRow { value["loaded"] = [row.object] }
+                return value
+            }
+        }
+        if let baseUpdatedAt { values["baseUpdatedAtMs"] = baseUpdatedAt.timeIntervalSince1970 * 1000 }
+        let input = RulebookJSONBox(object: values)
         let outcome = try await Self.runDeadlineSaveTransaction(
             db: db,
             ref: ref,
             jobKey: jobKey,
-            timeZone: OrganizationRulebookContext.timeZoneIdentifier,
             input: input
         )
-        let written = outcome.object["items"] as? [[String: Any]] ?? []
+        let written = outcome.object["items"] as? [Any] ?? []
         guard let parsed = Self.deadlines(fromDocument: ref.documentID, data: ["items": written], projectKey: jobKey) else {
             throw CanonicalWriteUnavailableError(function: "parseDeadlineDocument")
         }
-        let notAppliedIds = Set(outcome.object["notApplied"] as? [String] ?? [])
-        let candidates = items + (base ?? [])
-        var notApplied: [DLDeadline] = []
-        for item in candidates where notAppliedIds.contains(WorkDocumentKeys.storedId(for: item.id).lowercased())
-            && !notApplied.contains(where: { $0.id == item.id }) {
-            notApplied.append(item)
-        }
-        if (outcome.object["changed"] as? Bool) == true {
+        let message = outcome.object["message"] as? String
+        // Also when nothing changed and nothing was refused: an earlier try was stored but its answer was lost, so this
+        // write after it may be missing.
+        if (outcome.object["changed"] as? Bool) == true || message == nil {
             try await writeDeadlineAssignments(
                 projectKey: jobKey,
                 assigneeUserIds: parsed.flatMap(\.assigneeUserIds),
                 organizationId: orgId
             )
         }
-        let rows = Self.canonicalDeadlineRows(written, documentId: ref.documentID, projectKey: jobKey, timeZone: OrganizationRulebookContext.timeZoneIdentifier)
-        return DeadlineSaveResult(items: parsed, notApplied: notApplied, storedRows: rows.map { RulebookJSONBox(object: $0) })
+        return DeadlineSaveResult(items: parsed, storedRows: Self.deadlineStoredRows(written, of: parsed), message: message)
     }
 
-    /// The read, merge and write of `saveDeadlineChanges` in one transaction. `nonisolated` so the transaction block
-    /// never runs on the main actor; it calls only the nonisolated merge and the packed reader.
+    /// The plan for a change to a deadline the person had open: compared with the copy they changed, else with an
+    /// earlier copy of their own (`opened`, newest first), whichever is the stored one. Somebody else's copy is neither,
+    /// so it is refused. `opened` empty is a new deadline.
+    nonisolated static func deadlineSavePlan(
+        projectKey: String,
+        stored: [Any],
+        opened: [[String: Any]],
+        next: [[String: Any]]
+    ) -> RulebookDeadlineSavePlan? {
+        guard !opened.isEmpty else {
+            return CanonicalBusinessEngine.deadlineListSavePlan(projectId: projectKey, stored: stored, base: [], next: next)
+        }
+        var refused: RulebookDeadlineSavePlan?
+        for copy in opened {
+            guard let plan = CanonicalBusinessEngine.deadlineListSavePlan(
+                projectId: projectKey,
+                stored: stored,
+                base: copy["base"] as? [[String: Any]] ?? [],
+                next: next,
+                loaded: copy["loaded"] as? [Any]
+            ) else { return nil }
+            if plan.message == nil { return plan }
+            refused = plan
+        }
+        return refused
+    }
+
+    /// The read, plan and write of `saveDeadlineChanges` in one transaction. `nonisolated` so the transaction block
+    /// never runs on the main actor; it calls only the packed script.
     nonisolated private static func runDeadlineSaveTransaction(
         db: Firestore,
         ref: DocumentReference,
         jobKey: String,
-        timeZone: String,
         input: RulebookJSONBox
     ) async throws -> RulebookJSONBox {
         let answer = try await db.runTransaction { transaction, errorPointer -> Any? in
@@ -13311,40 +13162,33 @@ extension FirebaseBackend {
                 return nil
             }
             let data = snapshot.data() ?? [:]
-            let storedRaw = data["items"] as? [[String: Any]] ?? []
-            let nextRaw = input.object["next"] as? [[String: Any]] ?? []
-            let baseRaw = input.object["base"] as? [[String: Any]]
-            var legacyAddOnly = false
-            if baseRaw == nil, let baseMs = input.object["baseUpdatedAtMs"] as? Double,
-               let remote = (data["updatedAt"] as? Timestamp)?.dateValue(),
-               remote.timeIntervalSince1970 * 1000 > baseMs + 400 {
-                legacyAddOnly = true
+            let stored = data["items"] as? [Any] ?? []
+            let next = input.object["next"] as? [[String: Any]] ?? []
+            let planned: RulebookDeadlineSavePlan?
+            if let opened = input.object["opened"] as? [[String: Any]] {
+                planned = FirebaseBackend.deadlineSavePlan(projectKey: jobKey, stored: stored, opened: opened, next: next)
+            } else {
+                var addOnly = false
+                if let baseMs = input.object["baseUpdatedAtMs"] as? Double,
+                   let remote = (data["updatedAt"] as? Timestamp)?.dateValue(),
+                   remote.timeIntervalSince1970 * 1000 > baseMs + 400 {
+                    addOnly = true
+                }
+                planned = CanonicalBusinessEngine.deadlineListSavePlan(projectId: jobKey, stored: stored, base: nil, next: next, addOnly: addOnly)
             }
-            guard let merge = FirebaseBackend.mergeDeadlineItemMaps(
-                storedRaw: storedRaw,
-                nextRaw: nextRaw,
-                baseRaw: baseRaw,
-                baseStoredRows: input.object["baseStoredRows"] as? [String: Any],
-                legacyAddOnly: legacyAddOnly,
-                documentId: ref.documentID,
-                projectKey: jobKey,
-                timeZone: timeZone
-            ) else {
-                errorPointer?.pointee = CanonicalWriteUnavailableError(function: "parseDeadlineDocument") as NSError
+            guard let plan = planned else {
+                errorPointer?.pointee = CanonicalWriteUnavailableError(function: "deadlineListSavePlan") as NSError
                 return nil
             }
-            if merge.changed {
-                transaction.setData([
-                    "items": merge.items,
-                    "updatedAt": FieldValue.serverTimestamp(),
-                    "projectId": jobKey,
-                ], forDocument: ref, merge: true)
+            if plan.changed {
+                var fields = plan.set
+                fields["items"] = plan.items
+                fields["updatedAt"] = FieldValue.serverTimestamp()
+                transaction.setData(fields, forDocument: ref, merge: true)
             }
-            return [
-                "items": merge.items,
-                "notApplied": merge.notAppliedIds,
-                "changed": merge.changed,
-            ] as NSDictionary
+            var outcome: [String: Any] = ["items": plan.items, "changed": plan.changed]
+            if let message = plan.message { outcome["message"] = message }
+            return outcome as NSDictionary
         }
         return RulebookJSONBox(object: (answer as? [String: Any]) ?? [:])
     }

@@ -19,13 +19,12 @@ final class DeadlineNoDueDateTests: XCTestCase {
     }
 
     func testReadsAndSavesAsNoDueDate() throws {
-        let backend = FirebaseBackend()
         var item = try undated()
         XCTAssertNil(item.due)
         XCTAssertEqual(item.history.map(\.line), ["Created"])
 
         item.progress = 0.5
-        let map = try XCTUnwrap(backend.deadlineItemMaps([item]).first)
+        let map = try XCTUnwrap(CanonicalBusinessEngine.deadlineItemWriteFields(item.saveDocument))
         let saved = try XCTUnwrap(FirebaseBackend.deadlines(fromDocument: docId, data: ["items": [map]], projectKey: "JOB-1")?.first)
         XCTAssertNil(saved.due, "a save never fills a due date in")
         XCTAssertEqual(saved.progress, 0.5)

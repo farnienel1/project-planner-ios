@@ -21,14 +21,16 @@ struct ProjectDeadlinesView: View {
     @State private var isLoading = true
     @State private var errorMessage: String?
     @State private var siteAudits: [SiteAudit] = []
-    /// The deadlines as last loaded from (or written to) the server: what this person's changes are compared with, so
-    /// only their own changes are saved (`saveDeadlineChanges`).
+    /// The deadlines as last loaded from (or written to) the server: what the screen goes back to when a change is not
+    /// saved.
     @State private var serverBaseItems: [DLDeadline] = []
-    /// The same list as stored, read by the rulebook reader (`loadDeadlinesState` / the last save); nil when the list
-    /// came from this device's cache.
-    @State private var serverBaseRows: RulebookJSONBox?
-    /// Saves run one after another, so each compares with the list the previous save wrote (two quick edits are never
-    /// read as a conflict with each other).
+    /// The stored row each copy on this screen was read from (`loadDeadlinesState` / a save), so a save can tell whether
+    /// somebody changed the deadline since. Older copies are kept: a form may still be open on one.
+    @State private var storedRows: [DLDeadline: RulebookJSONBox] = [:]
+    /// This person's own changes not known to be saved: the changed copy, and the copy it was made on. When a first
+    /// press did not save, the second is compared with the copy before both.
+    @State private var unsavedEdits: [DLDeadline: DLDeadline] = [:]
+    /// Saves run one after another, so two quick changes are both kept.
     @State private var persistTask: Task<Void, Never>?
 
     private var canManage: Bool { !userStore.isOperativeMode() }
@@ -81,8 +83,8 @@ struct ProjectDeadlinesView: View {
                     people: people,
                     siteAudits: siteAudits.map { WorkAccess.siteAuditRef($0) },
                     tradeOptions: ["General"] + StaffTradeType.pickerCases.map(\.rawValue),
-                    onCommit: { deadline, fileURL in
-                        Task { await commit(deadline, localFileURL: fileURL) }
+                    onCommit: { deadline, opened, fileURL in
+                        Task { await commit(deadline, opened: opened, localFileURL: fileURL) }
                     },
                     onBack: { dismiss() },
                     project: project,
@@ -103,8 +105,8 @@ struct ProjectDeadlinesView: View {
         .task(id: firebaseBackend.currentOrganization?.firestoreDocumentId ?? "") {
             let orgReady = organizationId() != nil
             guard orgReady else { return }
-            store.bindPersistence { items in
-                await persistDeadlines(items)
+            store.bindPersistence { items, edit in
+                await persistDeadlines(items, edit: edit)
             } syncNotifications: { items in
                 await syncDeadlineNotifications(items)
             }
@@ -165,19 +167,17 @@ struct ProjectDeadlinesView: View {
                 store.replaceAll(local.items)
                 store.lastKnownUpdatedAt = local.updatedAt
                 serverBaseItems = local.items
-                serverBaseRows = nil
             } else {
                 let state = try await firebaseBackend.loadDeadlinesState(project: project, organizationId: orgId)
                 if smartCache.isOnline == false, let local {
                     store.replaceAll(local.items)
                     store.lastKnownUpdatedAt = local.updatedAt ?? state.updatedAt
                     serverBaseItems = local.items
-                    serverBaseRows = nil
                 } else {
                     store.replaceAll(state.items)
                     store.lastKnownUpdatedAt = state.updatedAt
                     serverBaseItems = state.items
-                    serverBaseRows = state.storedRows
+                    storedRows.merge(state.storedRows) { _, newest in newest }
                     OfflineDeadlineLocalStore.shared.save(
                         items: state.items,
                         projectId: project.id,
@@ -197,7 +197,6 @@ struct ProjectDeadlinesView: View {
                 store.replaceAll(local.items)
                 store.lastKnownUpdatedAt = local.updatedAt
                 serverBaseItems = local.items
-                serverBaseRows = nil
                 store.restrictToAssigneeUserId = canManage ? nil : userStore.currentUser?.id
             } else {
                 errorMessage = error.localizedDescription
@@ -206,20 +205,32 @@ struct ProjectDeadlinesView: View {
     }
 
     /// RULEBOOK §2: deadlines are not in `OFFLINE_ACTIONS`, so a change is online only — offline it is put back and
-    /// the person is told; nothing is queued. Online, only this person's changes are laid over the stored list
+    /// the person is told; nothing is queued. Online, only this one change is laid over the stored list
     /// (`saveDeadlineChanges`); a deadline someone else changed meanwhile is not overwritten, and the person is told
-    /// which of their changes did not apply.
-    private func persistDeadlines(_ items: [DLDeadline]) async {
+    /// that theirs was not saved. `items` is the list on screen with the change made.
+    private func persistDeadlines(_ items: [DLDeadline], edit: DLDeadlineEdit) async {
+        if let from = edit.from { unsavedEdits[edit.to] = from }
         let previous = persistTask
         let task = Task { @MainActor in
             await previous?.value
-            await saveDeadlineChanges(items)
+            await saveDeadlineChanges(items, edit: edit)
         }
         persistTask = task
         await task.value
     }
 
-    private func saveDeadlineChanges(_ items: [DLDeadline]) async {
+    /// The copy a change was made on, then the copies of this person's own unsaved changes that led to it.
+    private func openedCopies(of edit: DLDeadlineEdit) -> [FirebaseBackend.DeadlineOpenedCopy] {
+        var copies: [FirebaseBackend.DeadlineOpenedCopy] = []
+        var next = edit.from
+        while let copy = next, copies.count < 20 {
+            copies.append(FirebaseBackend.DeadlineOpenedCopy(item: copy, storedRow: storedRows[copy]))
+            next = unsavedEdits[copy]
+        }
+        return copies
+    }
+
+    private func saveDeadlineChanges(_ items: [DLDeadline], edit: DLDeadlineEdit) async {
         guard let orgId = organizationId() else { return }
         guard OfflinePolicy.isEnabled(.saveDeadlines, isOnline: smartCache.isOnline) else {
             store.replaceAll(DeadlineScreenMerge.screenAfterSave(sent: items, saved: serverBaseItems, onScreen: store.items))
@@ -229,19 +240,18 @@ struct ProjectDeadlinesView: View {
         }
         do {
             let result = try await firebaseBackend.saveDeadlineChanges(
-                base: serverBaseItems,
-                baseStoredRows: serverBaseRows,
-                next: items,
+                opened: openedCopies(of: edit),
+                next: [edit.to],
                 projectId: project.id,
                 projectKey: project.documentId,
                 isSmallWorks: project.isSmallWorksDocument,
                 organizationId: orgId,
                 baseUpdatedAt: store.lastKnownUpdatedAt
             )
-            // The new base is the list as stored, read back through the rulebook reader (never this device's own
-            // copies, whose dates are more precise than the stored ones — review of #242).
+            // The list as stored, read back through the rulebook reader.
             serverBaseItems = result.items
-            serverBaseRows = result.storedRows
+            storedRows.merge(result.storedRows) { _, newest in newest }
+            if result.message == nil { unsavedEdits[edit.to] = nil }
             store.lastKnownUpdatedAt = Date()
             // Review of #242: only the deadlines the person has not changed since this save was sent take the saved
             // copy; a newer edit still waiting to be saved stays on screen.
@@ -255,11 +265,8 @@ struct ProjectDeadlinesView: View {
                 organizationId: orgId,
                 updatedAt: store.lastKnownUpdatedAt
             )
-            if !result.notApplied.isEmpty {
-                let titles = result.notApplied.map(\.title).joined(separator: ", ")
-                errorMessage = "Not saved — changed or deleted on another device: \(titles). Check it and try again."
-            }
-            Feedback.saved(result.notApplied.isEmpty)
+            if let message = result.message { errorMessage = message }
+            Feedback.saved(result.message == nil)
         } catch {
             // Puts back only what this save sent; a newer edit made since stays (its own save follows).
             store.replaceAll(DeadlineScreenMerge.screenAfterSave(sent: items, saved: serverBaseItems, onScreen: store.items))
@@ -268,7 +275,7 @@ struct ProjectDeadlinesView: View {
         }
     }
 
-    private func commit(_ draft: DLDeadline, localFileURL: URL?) async {
+    private func commit(_ draft: DLDeadline, opened: DLDeadline?, localFileURL: URL?) async {
         guard let orgId = organizationId() else {
             errorMessage = "Cannot save without organization."
             Feedback.saved(false)
@@ -310,7 +317,7 @@ struct ProjectDeadlinesView: View {
             item.siteAuditTitle = WorkAccess.siteAuditRef(audit).title
         }
         let previous = store.items.first(where: { $0.id == item.id })
-        store.upsert(item)
+        store.upsert(item, opened: opened)
         await notifyNewAssignees(previous: previous, current: item)
         await syncDeadlineNotifications(store.items)
     }
@@ -407,12 +414,12 @@ private struct DeadlinesLoadingContentSheet: ViewModifier {
 extension DLStore {
     /// Persistence hook used by the live Deadlines tab after in-sheet mutations (progress / complete / reschedule).
     func bindPersistence(
-        persist: @escaping ([DLDeadline]) async -> Void,
+        persist: @escaping ([DLDeadline], DLDeadlineEdit) async -> Void,
         syncNotifications: @escaping ([DLDeadline]) async -> Void
     ) {
-        onItemsChanged = { items in
+        onItemsChanged = { items, edit in
             Task {
-                await persist(items)
+                await persist(items, edit)
                 await syncNotifications(items)
             }
         }

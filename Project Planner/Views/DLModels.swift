@@ -618,6 +618,12 @@ struct DLGroup: Identifiable {
     var accent: Color? = nil
 }
 
+/// One change a person made: the copy they changed (nil for a new deadline) and the deadline with the change.
+struct DLDeadlineEdit {
+    let from: DLDeadline?
+    let to: DLDeadline
+}
+
 // MARK: - Store
 //
 // Swap the sample array for your real source. Everything below the `items`
@@ -642,7 +648,7 @@ final class DLStore: ObservableObject {
     /// When set (operative mode), stats and lists only include deadlines assigned to this user.
     var restrictToAssigneeUserId: String? = nil
     /// Called after every mutation so the host can persist + reschedule notifications.
-    var onItemsChanged: (([DLDeadline]) -> Void)? = nil
+    var onItemsChanged: (([DLDeadline], DLDeadlineEdit) -> Void)? = nil
     /// Remote document `updatedAt` from the last successful load/save. Used for first-writer-wins sync.
     var lastKnownUpdatedAt: Date? = nil
 
@@ -837,6 +843,7 @@ final class DLStore: ObservableObject {
 
     func reschedule(_ item: DLDeadline, to newDate: Date, reason: String, author: String) {
         guard let i = items.firstIndex(where: { $0.id == item.id }) else { return }
+        let before = items[i]
         let old = items[i].due
         if items[i].originalDue == nil { items[i].originalDue = old }
         items[i].due = newDate
@@ -844,24 +851,26 @@ final class DLStore: ObservableObject {
             DLChange(at: Date(), author: author,
                      kind: .rescheduled(from: old, to: newDate, reason: reason)),
             at: 0)
-        notifyChange()
+        notifyChange(from: before, to: items[i])
     }
 
     func setProgress(_ item: DLDeadline, to pct: Int, author: String) {
         guard let i = items.firstIndex(where: { $0.id == item.id }) else { return }
+        let before = items[i]
         items[i].progress = Double(pct) / 100
         if pct > 0 && items[i].status == .notStarted { items[i].status = .inProgress }
         items[i].history.insert(DLChange(at: Date(), author: author, kind: .progress(to: pct)), at: 0)
-        notifyChange()
+        notifyChange(from: before, to: items[i])
     }
 
     func complete(_ item: DLDeadline, author: String) {
         guard let i = items.firstIndex(where: { $0.id == item.id }) else { return }
+        let before = items[i]
         items[i].status = .complete
         items[i].progress = 1
         items[i].completedAt = Date()
         items[i].history.insert(DLChange(at: Date(), author: author, kind: .completed(on: Date())), at: 0)
-        notifyChange()
+        notifyChange(from: before, to: items[i])
     }
 
     /// RULEBOOK 1.95.0 §23 Reopen: progress and status from `deadlineReopenFields` (the last progress before it was
@@ -879,30 +888,34 @@ final class DLStore: ObservableObject {
         }
         guard let fields = CanonicalBusinessEngine.deadlineReopenFields(history: history) else { return false }
         let now = Date()
+        let before = items[i]
         items[i].status = fields.status
         items[i].progress = Double(fields.progressPercent) / 100
         items[i].completedAt = nil
         items[i].history.insert(DLChange(at: now, author: author, kind: .status(to: fields.status)), at: 0)
         items[i].history.insert(DLChange(at: now, author: author, kind: .note(fields.note)), at: 0)
-        notifyChange()
+        notifyChange(from: before, to: items[i])
         return true
     }
 
-    func upsert(_ item: DLDeadline) {
+    /// `opened`: the copy the Edit form was opened on. The list may have refreshed since with somebody else's change.
+    func upsert(_ item: DLDeadline, opened: DLDeadline? = nil) {
+        var before: DLDeadline?
         if let i = items.firstIndex(where: { $0.id == item.id }) {
+            before = items[i]
             items[i] = item
         } else {
             items.insert(item, at: 0)
         }
-        notifyChange()
+        notifyChange(from: opened ?? before, to: item)
     }
 
     func replaceAll(_ newItems: [DLDeadline]) {
         items = newItems
     }
 
-    private func notifyChange() {
-        onItemsChanged?(items)
+    private func notifyChange(from before: DLDeadline?, to after: DLDeadline) {
+        onItemsChanged?(items, DLDeadlineEdit(from: before, to: after))
     }
 }
 
