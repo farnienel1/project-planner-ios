@@ -4366,7 +4366,8 @@ class UserStore: ObservableObject {
             op.tradeTypeCustom = user.tradeTypeCustom
             op.updatedAt = Date()
             operativeStore.errorMessage = nil
-            // A row that is gone sets no message: it is never made again, and nothing is wrong with the profile.
+            // A row deleted on another device is never made again: the store then sets
+            // `RecordDeletedElsewhereError.message`, which is shown here like any other refusal.
             guard await !operativeStore.updateOperative(op, checkDuplicate: false), let refusal = operativeStore.errorMessage else { return nil }
             return CanonicalBusinessEngine.operativesRecordFailedText(
                 actor: .staff,
