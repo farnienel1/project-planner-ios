@@ -84,25 +84,53 @@ final class Rulebook1330OvertimeTests: XCTestCase {
 
     // MARK: ✓ ✕ ⚙
 
+    /// 1.167.0 (owner, 24 Dec): the ⚙ goes in quarter hours. An older booking's or request's own time off the quarter stays
+    /// while it is left alone.
+    func testTheCogGoesInQuarterHoursAndKeepsAnOlderTimeLeftAlone() throws {
+        let old = booking("TEST-B1", "2026-11-04", "07:10", "18:50")
+        func after(_ start: String, _ end: String, request: OvertimeRequestLine? = nil, of booking: OvertimeBookingInput) -> OvertimeChoice.Edit? {
+            CanonicalBusinessEngine.overtimeChoiceAfter(
+                nil, event: .cog(booking: booking, requestLine: request, start: start, end: end, multiplier: 2)
+            )?.edit
+        }
+        XCTAssertEqual(after("07:10", "18:50", of: old), OvertimeChoice.Edit(start: "07:10", end: "18:50", multiplier: 2), "only the rate changed")
+        XCTAssertEqual(after("07:10", "19:00", of: old), OvertimeChoice.Edit(start: "07:10", end: "19:00", multiplier: 2))
+        XCTAssertNil(after("07:40", "18:50", of: old), "07:40 is not a quarter hour")
+        XCTAssertNotNil(after("07:45", "18:50", of: old))
+        XCTAssertNotNil(CanonicalBusinessEngine.overtimeCogPreview(old, organization: org, start: "07:40", end: "18:50", multiplier: nil)?.error)
+        XCTAssertNil(CanonicalBusinessEngine.overtimeCogPreview(old, organization: org, start: "07:10", end: "18:50", multiplier: 2)?.error)
+
+        // Deciding a request opens at what the person asked for, which may be off the quarter too.
+        let booked = booking("TEST-B1", "2026-11-04", "07:30", "17:00")
+        let line = OvertimeRequestLine(
+            bookingId: "TEST-B1", collection: "bookings", dayKey: "2026-11-04", jobId: nil, fingerprint: "", action: "edit",
+            proposedStart: "07:10", proposedEnd: "18:50", proposedMultiplier: 1.5, cancel: false, overtimeHoursBefore: 0, overtimeHoursAfter: 0
+        )
+        XCTAssertEqual(CanonicalBusinessEngine.overtimeCogStart(booked, requestLine: line), OvertimeChoice.Edit(start: "07:10", end: "18:50", multiplier: 1.5))
+        XCTAssertEqual(CanonicalBusinessEngine.overtimeCogStart(booked, requestLine: nil), OvertimeChoice.Edit(start: "07:30", end: "17:00", multiplier: nil))
+        XCTAssertNotNil(after("07:10", "18:50", request: line, of: booked))
+        XCTAssertNil(after("07:10", "18:50", of: booked), "nobody asked for 07:10")
+    }
+
     func testTheChoiceStateMachineAndWhatItDraws() throws {
         let tick = try XCTUnwrap(CanonicalBusinessEngine.overtimeChoiceAfter(nil, event: .tick))
         XCTAssertEqual(tick, OvertimeChoice(mark: "tick", edit: nil))
         XCTAssertEqual(CanonicalBusinessEngine.overtimeChoiceAfter(tick, event: .tick), OvertimeChoice.empty, "a second ✓ clears it")
         let cross = try XCTUnwrap(CanonicalBusinessEngine.overtimeChoiceAfter(tick, event: .cross))
         XCTAssertEqual(cross.mark, "cross")
-        let cog = try XCTUnwrap(CanonicalBusinessEngine.overtimeChoiceAfter(tick, event: .cog(start: "7:30", end: "17:00", multiplier: 2)))
-        XCTAssertEqual(cog, OvertimeChoice(mark: "none", edit: .init(start: "07:30", end: "17:00", multiplier: 2)), "the cog unticks")
+        let b1 = booking("TEST-B1", "2026-11-04", "06:30", "14:00")
+        let cog = try XCTUnwrap(CanonicalBusinessEngine.overtimeChoiceAfter(tick, event: .cog(booking: b1, requestLine: nil, start: "7:30", end: "17:00", multiplier: 2)))
+        XCTAssertEqual(cog, OvertimeChoice(mark: "none", edit: OvertimeChoice.Edit(start: "07:30", end: "17:00", multiplier: 2)), "the cog unticks")
         let cogTick = try XCTUnwrap(CanonicalBusinessEngine.overtimeChoiceAfter(cog, event: .tick))
         XCTAssertEqual(CanonicalBusinessEngine.overtimeChoiceDecision(cogTick), .edit(start: "07:30", end: "17:00", multiplier: 2))
         XCTAssertNil(CanonicalBusinessEngine.overtimeChoiceDecision(cog), "⚙ still needs ✓ or ✕")
         XCTAssertEqual(CanonicalBusinessEngine.overtimeChoiceDecision(cross), .strike)
         XCTAssertEqual(CanonicalBusinessEngine.overtimeChoiceDecision(tick), .approve)
         XCTAssertEqual(
-            CanonicalBusinessEngine.overtimeChoiceAfter(tick, event: .cog(start: "07:30", end: "07:30", multiplier: nil)), tick,
+            CanonicalBusinessEngine.overtimeChoiceAfter(tick, event: .cog(booking: b1, requestLine: nil, start: "07:30", end: "07:30", multiplier: nil)), tick,
             "an invalid cog changes nothing"
         )
 
-        let b1 = booking("TEST-B1", "2026-11-04", "06:30", "14:00")
         let look = CanonicalBusinessEngine.overtimeChoiceView(tick, booking: b1, organization: org, role: "person")
         XCTAssertEqual(look, OvertimeChoiceLook(
             tick: "filled", cross: "grey", cog: "grey", figureStruck: false, oldFigure: "1h × 1.5 = 1.5h", newFigure: nil,
@@ -264,6 +292,28 @@ final class Rulebook1330OvertimeTests: XCTestCase {
         XCTAssertEqual(direct.bookingDelete?.tombstone["deletedFrom"] as? String, "ios")
         XCTAssertEqual(direct.reviewWrite.fields["decision"] as? String, "deleted")
         XCTAssertTrue(direct.hoursChanged)
+    }
+
+    /// RULEBOOK 1.159.0 (P573): the same queued change replayed twice gives the same row, so nobody is told twice.
+    func testAReplayedChangeGivesTheSameReopenRow() throws {
+        let b1 = booking("TEST-B1", "2026-11-04", "06:30", "14:00")
+        let review = try XCTUnwrap(CanonicalBusinessEngine.parseOvertimeReviewDocument(docId: "TEST-sam_TEST-B1", data: [
+            "userId": "TEST-sam", "bookingId": "TEST-B1", "decision": "approved",
+            "fingerprint": CanonicalBusinessEngine.overtimeBookingFingerprint(b1), "requestId": "TEST-R1",
+        ]))
+        func rows(_ changeId: String) -> [OvertimeReopenedNotificationRow] {
+            CanonicalBusinessEngine.overtimeReopenedNotifications(
+                organizationId: "TEST-ORG", before: b1, after: nil, organization: org, roster: roster, operatives: [],
+                actorUserId: "TEST-adm", personName: "Sam Test", reviews: [review], requests: [], changeId: changeId
+            )
+        }
+        let first = rows("TEST-ENTRY-1")
+        XCTAssertEqual(first.map(\.userId), ["TEST-sam", "TEST-lm"])
+        XCTAssertEqual(first.map(\.type), ["overtime_request_reviewed", "overtime_request_submitted"])
+        XCTAssertEqual(first.map(\.deepLinkUserId), [nil, "TEST-sam"])
+        XCTAssertTrue(first.allSatisfy { UUID(uuidString: $0.id ?? "") != nil })
+        XCTAssertEqual(rows("TEST-ENTRY-1"), first)
+        XCTAssertNotEqual(rows("TEST-ENTRY-2").map(\.id), first.map(\.id))
     }
 
     // MARK: Notices and where they open

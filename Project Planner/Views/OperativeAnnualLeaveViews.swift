@@ -1566,17 +1566,7 @@ struct OperativeAnnualLeaveCalendarView: View {
             }
 
             if ghostBooking?.notify ?? true, let notifyUserId = resolvedNotificationUserId() {
-                let bookedBy = userStore.currentUser?.fullName
-                    ?? userStore.currentUser?.email
-                    ?? "Your manager"
-                await notificationService.notifyAnnualLeaveBookingConfirmation(
-                    userId: notifyUserId,
-                    bookingId: booking.id,
-                    bookedByName: bookedBy,
-                    startDate: day,
-                    endDate: day,
-                    timeSlot: bookSlot
-                )
+                await notificationService.notifyAnnualLeaveBookingConfirmation(userId: notifyUserId, booking: booking)
             }
 
             selectedDay = nil
@@ -1612,17 +1602,9 @@ struct OperativeAnnualLeaveCalendarView: View {
         do {
             booking.timeSlot = changeSlot
             try await holidayStore.saveBooking(booking)
-            let managerName = userStore.currentUser?.fullName ?? userStore.currentUser?.email ?? "Manager"
             // RULEBOOK 1.34.0 §11: a ghost has no inbox (`ghostLeaveBooking.notify` is false).
             if leaveProfileUser?.isGhost != true, let ownerId = booking.userId ?? person.userId {
-                await notificationService.notifyAnnualLeaveBookingConfirmation(
-                    userId: ownerId,
-                    bookingId: booking.id,
-                    bookedByName: managerName,
-                    startDate: booking.startDate,
-                    endDate: booking.endDate,
-                    timeSlot: booking.timeSlot
-                )
+                await notificationService.notifyAnnualLeaveBookingConfirmation(userId: ownerId, booking: booking)
             }
             selectedDay = nil
             successMessage = "Annual leave booking updated."

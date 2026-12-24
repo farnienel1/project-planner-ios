@@ -1737,18 +1737,15 @@ class FirebaseBackend: ObservableObject {
         )
     }
 
-    /// Top-level `warningDetection` wins. Nested `settings.warningDetection` supplies excluded ids only when that key was left out.
+    /// `resolveWarningDetectionRaw(topLevel, nested)` (RULEBOOK §4.6): the top-level `warningDetection` map is the one used;
+    /// the older copy under `settings` is read whole only when there is none, else gives only its excluded people when the
+    /// top-level map has no such list. Nil when neither is stored (or the script did not answer).
     static func resolveWarningDetectionRaw(topLevel: [String: Any]?, nested: [String: Any]?) -> [String: Any]? {
         guard topLevel != nil || nested != nil else { return nil }
-        guard var top = topLevel else { return nested.map(jsonReadyDictionary) }
-        let excluded = top["excludedUserIdsFromUnbookedWarnings"]
-        let keyMissing = excluded == nil || excluded is NSNull
-        if keyMissing,
-           let nestedIds = nested?["excludedUserIdsFromUnbookedWarnings"] as? [Any],
-           !nestedIds.isEmpty {
-            top["excludedUserIdsFromUnbookedWarnings"] = nested?["excludedUserIdsFromUnbookedWarnings"]
-        }
-        return jsonReadyDictionary(top)
+        func argument(_ map: [String: Any]?) -> Any { map.map { jsonReadyDictionary($0) as Any } ?? NSNull() }
+        return CanonicalBusinessEngine.callJSON(
+            "resolveWarningDetectionRaw", arguments: [argument(topLevel), argument(nested)]
+        ) as? [String: Any]
     }
 
     private static func paymentRunDateRangesFromFirestore(_ data: [String: Any]) -> [PaymentRunDateRange] {
@@ -2666,7 +2663,17 @@ class FirebaseBackend: ObservableObject {
         
         // RULEBOOK 1.6.0 §1, §11: a partial update of the fields `clientWriteFields` names (a new client is
         // created whole). `id`, `createdAt` and `organizationId` are written on create only.
-        let data = Self.clientDocumentPayload(client, organizationId: orgId)
+        // RULEBOOK 1.158.0 §1 `clientCreateDocument`: a new client's fields, the same eight as before.
+        let data: [String: Any]
+        if mode == .create {
+            guard var created = CanonicalBusinessEngine.clientCreateFields(client, organizationId: orgId) else {
+                throw CanonicalWriteUnavailableError(function: "clientCreateDocument")
+            }
+            created["createdAt"] = Timestamp(date: client.createdAt)
+            data = created
+        } else {
+            data = Self.clientDocumentPayload(client, organizationId: orgId)
+        }
         
         print("🔥🔥🔥 DEBUG: Saving client to organizations/\(orgId)/clients/\(client.documentId)")
         
@@ -3036,14 +3043,21 @@ class FirebaseBackend: ObservableObject {
     /// RULEBOOK 1.8.0 §1: a task saved with `taskWriteFields` (never a whole-task `setData`): assignee id with list,
     /// completion by with at, and items with completed item ids are each written together; `createdAt`, `createdBy`
     /// and `organizationId` are never rewritten. The task lives at its stored document id.
-    func saveProjectTask(_ task: ProjectTask, organizationId: String) async throws {
+    /// RULEBOOK 1.9.0 §1 (`editOfMissingDocumentIsRefused`): an edit (`mode` update) of a task deleted on another device is
+    /// refused (`RecordDeletedElsewhereError`), never re-created. A new task is created whole.
+    func saveProjectTask(_ task: ProjectTask, organizationId: String, mode: RecordSaveMode) async throws {
         guard let data = Self.projectTaskFields(task, organizationId: organizationId) else {
             throw CanonicalWriteUnavailableError(function: "taskFields")
         }
         let ref = db.collection("organizations").document(organizationId)
             .collection("tasks")
             .document(WorkDocumentKeys.storedId(for: task.id))
-        try await writeOperationsDocument(ref, writeFields: "taskWriteFields") { _ in data }
+        try await writeOperationsDocument(ref, writeFields: "taskWriteFields") { stored in
+            guard RecordWritePlan.action(mode: mode, documentExists: stored != nil) != .refuseDeletedElsewhere else {
+                throw RecordDeletedElsewhereError(collection: ref.parent.collectionID, documentId: ref.documentID)
+            }
+            return data
+        }
     }
     
     func deleteProjectTask(taskId: UUID, organizationId: String) async throws {
@@ -3064,15 +3078,22 @@ class FirebaseBackend: ObservableObject {
         if ext == "heic" || ext == "heif", let image = UIImage(data: fileData) {
             return try await uploadTaskImage(image, taskId: taskId, organizationId: organizationId)
         }
+        let uploadedAtMs = StorageUploadPolicy.unixMillisecondsNow()
         let prepared = try StorageUploadPolicy.prepareFileData(
             fileData,
             originalFileName: fileName,
             declaredContentType: nil,
             family: .workFile,
             uid: userId,
-            unixMilliseconds: StorageUploadPolicy.unixMillisecondsNow()
+            unixMilliseconds: uploadedAtMs
         )
-        let filePath = "organizations/\(organizationId)/tasks/\(taskId.uuidString)/files/\(prepared.objectName)"
+        // RULEBOOK 1.155.0 §24 `taskFileStoragePath`: the same folder and name as before.
+        guard let filePath = CanonicalBusinessEngine.taskFileStoragePath(
+            kind: "file", organizationId: organizationId, taskId: taskId.uuidString, uid: userId,
+            fileName: prepared.objectName, nowMs: uploadedAtMs
+        ) else {
+            throw NSError(domain: "FirebaseBackend", code: 400, userInfo: [NSLocalizedDescriptionKey: "This file has no valid place to upload to."])
+        }
         return try await putTaskData(prepared.data, path: filePath, contentType: prepared.contentType)
     }
 
@@ -3154,15 +3175,22 @@ class FirebaseBackend: ObservableObject {
             .replacingOccurrences(of: " ", with: "_")
             .replacingOccurrences(of: "/", with: "_")
         let fileData = try Data(contentsOf: localFileURL)
+        let uploadedAtMs = StorageUploadPolicy.unixMillisecondsNow()
         let prepared = try StorageUploadPolicy.prepareFileData(
             fileData,
             originalFileName: fileName,
             declaredContentType: nil,
             family: .workFile,
             uid: userId,
-            unixMilliseconds: StorageUploadPolicy.unixMillisecondsNow()
+            unixMilliseconds: uploadedAtMs
         )
-        let path = "organizations/\(organizationId)/healthSafety/\(projectId.uuidString)/\(safeCategory)/\(prepared.objectName)"
+        // RULEBOOK 1.155.0 §24 `healthSafetyFileStoragePath`: the same folder and name as before.
+        guard let path = CanonicalBusinessEngine.healthSafetyFileStoragePath(
+            organizationId: organizationId, jobId: projectId.uuidString, category: safeCategory, uid: userId,
+            fileName: prepared.objectName, nowMs: uploadedAtMs
+        ) else {
+            throw NSError(domain: "FirebaseBackend", code: 400, userInfo: [NSLocalizedDescriptionKey: "This file has no valid place to upload to."])
+        }
         let storageRef = storage.reference().child(path)
         let metadata = StorageMetadata()
         // RULEBOOK 1.50.0 §24: the one check before every upload (`uploadAllowed`), with the detected type.
@@ -3239,16 +3267,23 @@ class FirebaseBackend: ObservableObject {
         guard let userId = currentUser?.uid else {
             throw NSError(domain: "FirebaseBackend", code: 400, userInfo: [NSLocalizedDescriptionKey: "Failed to process image"])
         }
+        let uploadedAtMs = StorageUploadPolicy.unixMillisecondsNow()
         let prepared = try StorageUploadPolicy.prepareImage(
             image,
             family: .taskImage,
             uid: userId,
-            unixMilliseconds: StorageUploadPolicy.unixMillisecondsNow(),
+            unixMilliseconds: uploadedAtMs,
             initialQuality: 0.8,
             encodeFailedMessage: "Failed to process image",
             oversizedMessage: "Image is too large. It must be 10 MB or smaller."
         )
-        let imagePath = "organizations/\(organizationId)/tasks/\(taskId.uuidString)/images/\(prepared.objectName)"
+        // RULEBOOK 1.155.0 §24 `taskFileStoragePath`: the same folder and name as before.
+        guard let imagePath = CanonicalBusinessEngine.taskFileStoragePath(
+            kind: "image", organizationId: organizationId, taskId: taskId.uuidString, uid: userId,
+            fileName: prepared.objectName, nowMs: uploadedAtMs
+        ) else {
+            throw NSError(domain: "FirebaseBackend", code: 400, userInfo: [NSLocalizedDescriptionKey: "This file has no valid place to upload to."])
+        }
         // RULEBOOK 1.89.0 §34 issue 1: stall cancel and retry (`putTaskData`).
         return try await putTaskData(prepared.data, path: imagePath, contentType: prepared.contentType)
     }
@@ -3398,19 +3433,30 @@ class FirebaseBackend: ObservableObject {
         return downloadURL.absoluteString
     }
 
+    /// RULEBOOK 1.141.0 §33 `companyLogoStoragePath`: a new object for every logo. Throws without a path, so a logo is never
+    /// put anywhere else.
+    static func companyLogoPath(organizationId: String, uid: String, objectName: String, nowMs: Int64) throws -> String {
+        let input: [String: Any] = ["organizationId": organizationId, "uid": uid, "fileName": objectName, "nowMs": nowMs]
+        guard let path = CanonicalBusinessEngine.callJSON("companyLogoStoragePath", arguments: [input]) as? String, !path.isEmpty else {
+            throw CanonicalWriteUnavailableError(function: "companyLogoStoragePath")
+        }
+        return path
+    }
+
     func uploadOrganizationLogoFile(_ data: Data, fileName: String, organizationId: String) async throws -> String {
         guard let userId = currentUser?.uid else {
             throw NSError(domain: "FirebaseBackend", code: 401, userInfo: [NSLocalizedDescriptionKey: "User not authenticated"])
         }
+        let nowMs = StorageUploadPolicy.unixMillisecondsNow()
         let prepared = try StorageUploadPolicy.prepareFileData(
             data,
             originalFileName: fileName,
             declaredContentType: nil,
             family: .companyLogo,
             uid: userId,
-            unixMilliseconds: StorageUploadPolicy.unixMillisecondsNow()
+            unixMilliseconds: nowMs
         )
-        let path = "organizations/\(organizationId)/branding/company_logo/\(prepared.objectName)"
+        let path = try Self.companyLogoPath(organizationId: organizationId, uid: userId, objectName: prepared.objectName, nowMs: nowMs)
         return try await putStorageData(prepared.data, path: path, contentType: prepared.contentType)
     }
 
@@ -3418,16 +3464,17 @@ class FirebaseBackend: ObservableObject {
         guard let userId = currentUser?.uid else {
             throw NSError(domain: "FirebaseBackend", code: 401, userInfo: [NSLocalizedDescriptionKey: "User not authenticated"])
         }
+        let nowMs = StorageUploadPolicy.unixMillisecondsNow()
         let prepared = try StorageUploadPolicy.prepareImage(
             image,
             family: .companyLogo,
             uid: userId,
-            unixMilliseconds: StorageUploadPolicy.unixMillisecondsNow(),
+            unixMilliseconds: nowMs,
             initialQuality: 0.75,
             encodeFailedMessage: "Failed to process logo image",
             oversizedMessage: "Company logo is too large. It must be 5 MB or smaller."
         )
-        let path = "organizations/\(organizationId)/branding/company_logo/\(prepared.objectName)"
+        let path = try Self.companyLogoPath(organizationId: organizationId, uid: userId, objectName: prepared.objectName, nowMs: nowMs)
         let imageData = prepared.data
         let storageRef = storage.reference().child(path)
         let metadata = StorageMetadata()
@@ -9137,6 +9184,9 @@ class FirebaseBackend: ObservableObject {
             updatedAt: updatedAt
         )
         booking.documentId = doc.documentID == id.uuidString ? nil : doc.documentID
+        // The booking's own overtime rate, as the labour reader above: without it two bookings at different rates
+        // would read as the same booking.
+        booking.otMultiplierOverride = (data["otMultiplierOverride"] as? NSNumber)?.doubleValue
         booking.bookedByUserId = data["bookedByUserId"] as? String
         booking.locationKey = locationKey?.isEmpty == false ? locationKey : nil
         return booking
@@ -9362,27 +9412,21 @@ class FirebaseBackend: ObservableObject {
         guard let uid = auth.currentUser?.uid, !uid.isEmpty else {
             throw NSError(domain: "FirebaseBackend", code: 401, userInfo: [NSLocalizedDescriptionKey: "No user signed in"])
         }
-        let key = dismissKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !key.isEmpty,
-              key == CanonicalBusinessEngine.qualificationDismissKey(
-                operativeId: operativeId,
-                qualificationId: qualificationId,
-                expiryDayKey: expiryDayKey
-              ) else {
+        // RULEBOOK 1.149.0 §5 `qualificationDismissWriteFields`: the document id and its fields.
+        guard let write = CanonicalBusinessEngine.qualificationDismissWriteFields(
+            operativeId: operativeId,
+            qualificationId: qualificationId,
+            expiryDayKey: expiryDayKey,
+            dismissedByUserId: uid
+        ), write.documentId == dismissKey.trimmingCharacters(in: .whitespacesAndNewlines) else {
             throw NSError(domain: "FirebaseBackend", code: 400, userInfo: [NSLocalizedDescriptionKey: "This qualification warning cannot be dismissed."])
         }
+        var fields = WriteMetadata.stamped(write.fields, userId: uid)
+        fields["dismissedAt"] = FieldValue.serverTimestamp()
         try await db.collection("organizations").document(orgId)
             .collection("dismissedWarnings")
-            .document(key)
-            .setData([
-                "kind": "qualification_expired",
-                "dismissKey": key,
-                "operativeId": operativeId,
-                "qualificationId": qualificationId,
-                "expiryDayKey": expiryDayKey,
-                "dismissedAt": FieldValue.serverTimestamp(),
-                "dismissedByUserId": uid,
-            ], merge: true)
+            .document(write.documentId)
+            .setData(fields, merge: true)
     }
 
     /// RULEBOOK 1.56.0 §9, §17: `decision` is `leaveReadDecision(organizationId:)` — the whole collection (as before,
@@ -9627,14 +9671,25 @@ class FirebaseBackend: ObservableObject {
         }
     }
 
-    func loadOperativeDayRateHistory(organizationId: String) async throws -> OperativeDayRateHistoryCollection {
+    /// `complete` (reports, RULEBOOK 1.150.0 §7, web `readOperativeDayRateHistory`): from the server, and every query must
+    /// answer — part of the history is thrown as a failure, never used as the whole.
+    func loadOperativeDayRateHistory(organizationId: String, complete: Bool = false) async throws -> OperativeDayRateHistoryCollection {
         let orgRef = db.collection("organizations").document(organizationId)
         let collection = orgRef.collection("operativeDayRateHistory")
+        let source: FirestoreSource = complete ? .server : .default
         switch rateHistoryPlan {
         case .all:
-            let snapshot = try await collection.getDocuments()
+            let snapshot = try await collection.getDocuments(source: source)
             return Self.operativeDayRateHistory(fromDocuments: snapshot.documents.map { (id: $0.documentID, data: $0.data()) })
         case .people(let ids, let operativeIds):
+            // With nobody signed in on the roster yet the plan asks nothing: an empty history is not the whole of it.
+            if complete, payViewerRow == nil {
+                throw NSError(
+                    domain: "FirebaseBackend",
+                    code: 0,
+                    userInfo: [NSLocalizedDescriptionKey: "Pay-rate history not read: the signed-in person is not on the roster yet."]
+                )
+            }
             let queries: [Query] = ids.map { collection.whereField("userId", isEqualTo: $0) }
                 + operativeIds.map { Self.catalogueRateHistoryQuery(operativeId: $0)(orgRef) }
             var rows: [(id: String, data: [String: Any])] = []
@@ -9643,11 +9698,12 @@ class FirebaseBackend: ObservableObject {
             var failures = 0
             for query in queries {
                 do {
-                    let snapshot = try await query.getDocuments()
+                    let snapshot = try await query.getDocuments(source: source)
                     for doc in snapshot.documents where seen.insert(doc.documentID).inserted {
                         rows.append((id: doc.documentID, data: doc.data()))
                     }
                 } catch {
+                    if complete { throw error }
                     failures += 1
                     firstError = firstError ?? error
                     logAndReportError("⚠️ [PayHistory] one rate history query refused or failed: \(error.localizedDescription)")
@@ -10536,14 +10592,12 @@ extension FirebaseBackend {
 
         // RULEBOOK 1.33.0 §16 `canManageMaterialCatalogue`: only admins and super admins add catalogue items (the
         // rules refuse anyone else), so a manager's or operative's material line never tries to.
-        let mayAddToCatalogue = JobAccessContext.readViewer.map {
-            CanonicalBusinessEngine.canManageMaterialCatalogue($0.role)
-        } ?? false
-        if material.catalogueItemId == nil && mayAddToCatalogue {
+        if material.catalogueItemId == nil, let role = JobAccessContext.readViewer?.role,
+           CanonicalBusinessEngine.canManageMaterialCatalogue(role) {
             // Reads the whole catalogue first. The material line is already saved, so this must not hold the sheet open.
             Task {
                 do {
-                    try await self.upsertMaterialCatalogueFromMaterial(material, organizationId: orgId)
+                    try await self.upsertMaterialCatalogueFromMaterial(material, viewer: role, organizationId: orgId)
                 } catch {
                     logAndReportError("⚠️ [FirebaseBackend] Catalogue upsert from material failed: \(error.localizedDescription)")
                 }
@@ -10553,38 +10607,57 @@ extension FirebaseBackend {
         print("✅ [FirebaseBackend] Material saved successfully to Firebase")
     }
 
-    private func upsertMaterialCatalogueFromMaterial(_ material: MaterialItem, organizationId: String) async throws {
-        let trimmedName = material.material.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedName.isEmpty else { return }
-
-        let catalogItems = (try? await loadMaterialCatalogue(organizationId: organizationId)) ?? []
-        let normalizedName = MaterialCatalogDuplicateDetection.normalizeName(trimmedName)
-        let normalizedCode = MaterialCatalogDuplicateDetection.normalizeCode(material.productCode)
-        let existing = catalogItems.first { item in
-            MaterialCatalogDuplicateDetection.normalizeName(item.name) == normalizedName
-                || (!normalizedCode.isEmpty && MaterialCatalogDuplicateDetection.normalizeCode(item.productCode) == normalizedCode)
-        }
-        guard existing == nil else { return }
-
-        let creatorName = currentUser?.displayName ?? currentUser?.email ?? material.addedBy
-        let catalogItem = MaterialCatalogItem(
-            name: trimmedName,
-            brand: CanonicalBusinessEngine.materialBrandStored(material.brand), // RULEBOOK 1.58.0: none is ''
-            productCode: material.productCode,
-            defaultUnit: material.unit,
-            size: material.size,
-            length: material.length,
-            lengthUnit: material.lengthUnit,
-            category: normalizedMaterialCategory(material.category),
+    /// RULEBOOK 1.156.0 §28 `materialCatalogueItemFromLine`: the catalogue item a typed line adds, with its order unit and
+    /// what is in one (a Reel stays a Reel); nil when a row already has the name or the code. A catalogue that did not load
+    /// throws, so nothing is added.
+    private func upsertMaterialCatalogueFromMaterial(
+        _ material: MaterialItem,
+        viewer: CanonicalBusinessEngine.CanonicalStaffAccountRole,
+        organizationId: String
+    ) async throws {
+        guard !material.material.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        let catalogItems = try await loadMaterialCatalogue(organizationId: organizationId)
+        let itemId = WorkDocumentKeys.storedId(for: UUID())
+        let now = Date()
+        guard let answer = CanonicalBusinessEngine.materialCatalogueItemFromLine(
+            Self.materialCatalogueLineInput(material),
+            catalogue: catalogItems.map { ["name": $0.name, "productCode": RulebookJSON.orNull($0.productCode)] },
+            viewer: viewer,
+            newId: itemId,
+            createdAt: now,
             createdByUserId: currentUser?.uid ?? material.addedByUserId ?? "unknown",
-            createdByName: creatorName
-        )
-        try await saveMaterialCatalogueItem(catalogItem, organizationId: organizationId, mode: .create)
+            createdByName: currentUser?.displayName ?? currentUser?.email ?? material.addedBy
+        ) else { return }
+        var payload = (ScriptFirestoreValue.native(answer) as? [String: Any]) ?? [:]
+        payload["createdAt"] = Timestamp(date: now)
+        let orgId = try await resolvedOrganizationIdForMaterialCatalogueWrite(organizationId)
+        let ref = db.collection("organizations").document(orgId).collection("materialCatalogue").document(itemId)
+        try await writeChangedRosterRow(ref, payload: payload, previousPayload: nil, writeFields: "materialCatalogueItemWriteFields", mode: .create)
+    }
+
+    /// The `line` of `materialCatalogueItemFromLine`, from a job's material line.
+    static func materialCatalogueLineInput(_ material: MaterialItem) -> [String: Any] {
+        let model = material.effectiveQuantityModel
+        return [
+            "material": material.material,
+            "catalogueItemId": RulebookJSON.orNull(material.catalogueItemId.map { WorkDocumentKeys.storedId(for: $0) }),
+            "brand": RulebookJSON.orNull(material.brand),
+            "productCode": RulebookJSON.orNull(material.productCode),
+            "unit": material.unit.rawValue,
+            "orderUnit": model.orderUnit,
+            "contentAmount": RulebookJSON.orNull(model.contentAmount),
+            "contentMeasure": RulebookJSON.orNull(model.contentMeasure),
+            "size": RulebookJSON.orNull(material.size),
+            "length": RulebookJSON.orNull(material.length),
+            "lengthUnit": RulebookJSON.orNull(material.lengthUnit?.rawValue),
+            "category": RulebookJSON.orNull(material.category),
+        ]
     }
 
     func backfillMaterialCatalogueFromExistingMaterials(organizationId: String) async throws {
         let orgId = try await resolveOrganizationIdForMaterials(preferredOrganizationId: organizationId)
-        let existingCatalogue = (try? await loadMaterialCatalogue(organizationId: orgId)) ?? []
+        // A catalogue that did not load is not an empty one: throw, so its rows are never written a second time.
+        let existingCatalogue = try await loadMaterialCatalogue(organizationId: orgId)
         // One-time historical bootstrap only.
         // Ongoing additions should come from save-time upsert, so we do not recreate deleted catalogue rows.
         guard existingCatalogue.isEmpty else { return }
@@ -10601,11 +10674,15 @@ extension FirebaseBackend {
             let key = materialCatalogueNameKey(name: normalizedName)
             guard !knownKeys.contains(key) else { continue }
             let creatorName = currentUser?.displayName ?? currentUser?.email ?? material.addedBy
+            let model = material.effectiveQuantityModel
             let entry = MaterialCatalogItem(
                 name: normalizedName,
                 brand: CanonicalBusinessEngine.materialBrandStored(material.brand), // RULEBOOK 1.58.0: none is ''
                 productCode: material.productCode,
                 defaultUnit: material.unit,
+                orderUnit: model.orderUnit, // RULEBOOK 1.156.0 §28: a Reel stays a Reel, with what is in one
+                contentAmount: model.contentAmount,
+                contentMeasure: model.contentMeasure,
                 size: material.size,
                 length: material.length,
                 lengthUnit: material.lengthUnit,
@@ -12020,7 +12097,8 @@ extension FirebaseBackend {
     /// `payload` is what changed (dotted `extraEntryReviews.{id}` keys allowed). An existing document
     /// gets `updateData`; a new one gets `setData(merge:)` with dotted keys nested, never dotted.
     /// `storedDocument` is the server copy the caller just read (period fields are written only when
-    /// they differ from it); `documentExists` nil reads the document first.
+    /// they differ from it); `documentExists` nil reads the document first. `newSignature`: the payload puts a signature on the
+    /// sheet, checked on the stored sheet in the same transaction (`TimesheetSignatureRefused`).
     func saveTimesheetState(
         organizationId: String,
         userId: String,
@@ -12028,7 +12106,8 @@ extension FirebaseBackend {
         weekEnd: Date,
         payload: [String: Any],
         storedDocument: [String: Any]? = nil,
-        documentExists: Bool? = nil
+        documentExists: Bool? = nil,
+        newSignature: TimesheetNewSignature? = nil
     ) async throws {
         guard let startDayKey = CanonicalBusinessEngine.dayKeyInOrganizationZone(weekStart),
               let endDayKey = CanonicalBusinessEngine.dayKeyInOrganizationZone(weekEnd),
@@ -12111,10 +12190,8 @@ extension FirebaseBackend {
             throw NSError(domain: "FirebaseBackend", code: 409, userInfo: [NSLocalizedDescriptionKey: Self.exportedTimesheetLockedMessage])
         }
         let stamped = WriteMetadata.stamped(data, userId: Auth.auth().currentUser?.uid)
-        if exists {
-            try await ref.updateData(stamped)
-        } else {
-            // A new document: nest any dotted key (`extraEntryReviews.{id}`) so setData never sees one.
+        // A new document: nest any dotted key (`extraEntryReviews.{id}`) so setData never sees one.
+        func nested() -> [String: Any] {
             var nested: [String: Any] = [:]
             for (key, value) in stamped {
                 let parts = key.split(separator: ".", maxSplits: 1).map(String.init)
@@ -12126,8 +12203,50 @@ extension FirebaseBackend {
                     nested[key] = value
                 }
             }
-            try await ref.setData(nested, merge: true)
+            return nested
         }
+        if let newSignature {
+            let refusal = try await Self.runTimesheetSignature(
+                db: db, ref: ref, fields: RulebookJSONBox(object: exists ? stamped : nested()), exists: exists, newSignature: newSignature
+            )
+            if let refusal { throw TimesheetSignatureRefused(message: refusal) }
+        } else if exists {
+            try await ref.updateData(stamped)
+        } else {
+            try await ref.setData(nested(), merge: true)
+        }
+    }
+
+    /// The write of a new signature: one transaction re-reads the stored sheet and writes the same fields as `updateData`
+    /// (or, for a sheet not stored yet, `setData`) would, or nothing when the signature is refused. Answers why it was
+    /// refused, else nil.
+    nonisolated private static func runTimesheetSignature(
+        db: Firestore,
+        ref: DocumentReference,
+        fields: RulebookJSONBox,
+        exists: Bool,
+        newSignature: TimesheetNewSignature
+    ) async throws -> String? {
+        let answer = try await db.runTransaction { transaction, errorPointer -> Any? in
+            let snapshot: DocumentSnapshot
+            do {
+                snapshot = try transaction.getDocument(ref)
+            } catch {
+                errorPointer?.pointee = error as NSError
+                return nil
+            }
+            if let refusal = newSignature.refusal(stored: snapshot.data(), documentId: snapshot.documentID) {
+                return "refused|" + refusal
+            }
+            if exists {
+                transaction.updateData(fields.object, forDocument: ref)
+            } else {
+                transaction.setData(fields.object, forDocument: ref, merge: true)
+            }
+            return "saved"
+        }
+        guard let text = answer as? String, text.hasPrefix("refused|") else { return nil }
+        return String(text.dropFirst("refused|".count))
     }
 
     /// RULEBOOK 1.54.0 (third review of #337, web `stampTimesheetExport`): Export's stamp. In one transaction it re-reads
@@ -12166,7 +12285,7 @@ extension FirebaseBackend {
     }
 
     /// The transaction of `stampTimesheetExport`. `nonisolated` so the block never runs on the main actor; it calls
-    /// only the packed script (`timesheetExportedFieldSet`, `timesheetLateExtrasSummary`) on the stored JSON.
+    /// only the packed script (`timesheetExportStampDecision`) on the stored JSON.
     nonisolated private static func runTimesheetExportStamp(
         db: Firestore,
         ref: DocumentReference,
@@ -12184,35 +12303,32 @@ extension FirebaseBackend {
                 return nil
             }
             guard let stored = snapshot.data() else { return "missing" }
-            if CanonicalBusinessEngine.timesheetExportedFieldSet(stored["exportedAt"]) { return "already-exported" }
             // RULEBOOK 1.55.0 §8: a later revision of this version exists — it is no longer the latest; nothing is stamped.
+            var nextVersionExists = false
             if let nextRef {
                 do {
-                    if try transaction.getDocument(nextRef).exists { return "superseded" }
+                    nextVersionExists = try transaction.getDocument(nextRef).exists
                 } catch {
                     errorPointer?.pointee = error as NSError
                     return nil
                 }
             }
             let snapshotFields = override.object["weeklyReportOverride"] ?? NSNull()
-            var sheet = FirebaseBackend.firestoreJSON(stored) as? [String: Any] ?? [:]
-            sheet["weeklyReportOverride"] = FirebaseBackend.firestoreJSON(snapshotFields)
-            if let late = sheet["lateExtras"] as? [Any], !late.isEmpty {
-                // The reader's fingerprints are the stored rows' own (`timesheetEntryFingerprint`), so none is passed.
-                guard let summary = CanonicalBusinessEngine.timesheetLateExtrasSummary(
-                    sheet: sheet,
-                    entryFingerprints: [:],
-                    exportedAtStored: false,
-                    sheetDocId: snapshot.documentID
-                ) else {
-                    errorPointer?.pointee = NSError(
-                        domain: "FirebaseBackend", code: 500,
-                        userInfo: [NSLocalizedDescriptionKey: "The timesheet rules did not load. Try again."]
-                    )
-                    return nil
-                }
-                if summary.waitingForLineManager { return "late-extras-waiting" }
+            // RULEBOOK 1.142.0 §8: the rulebook decides. A late extra the person deleted while the export was being
+            // prepared is in this snapshot but no longer on the sheet: it is sent back to the line manager, never paid.
+            guard let decision = CanonicalBusinessEngine.timesheetExportStampDecision(
+                stored: FirebaseBackend.firestoreJSON(stored) as? [String: Any] ?? [:],
+                nextVersionExists: nextVersionExists,
+                weeklyReportOverride: FirebaseBackend.firestoreJSON(snapshotFields),
+                sheetDocId: snapshot.documentID
+            ) else {
+                errorPointer?.pointee = NSError(
+                    domain: "FirebaseBackend", code: 500,
+                    userInfo: [NSLocalizedDescriptionKey: "The timesheet rules did not load. Try again."]
+                )
+                return nil
             }
+            guard decision == "stamped" else { return decision }
             let fields: [String: Any] = ["weeklyReportOverride": snapshotFields, "exportedAt": Timestamp(date: exportedAt)]
             transaction.updateData(WriteMetadata.stamped(fields, userId: userId), forDocument: ref)
             return "stamped"
@@ -12258,6 +12374,18 @@ extension FirebaseBackend {
             return left > right
         }
         return Array(sorted.prefix(max(1, limit)))
+    }
+
+    /// RULEBOOK 1.150.0 §7 (web `readStoredTimesheets`): one person's stored timesheet documents for a report, whole.
+    /// From the server: with no signal the saved copy would answer "none" (owner 23 Dec, D-Q1). Throws when the read
+    /// failed; an empty list means the person has no timesheet.
+    func readStoredTimesheets(organizationId: String, userId: String) async throws -> [StoredReportDocument] {
+        let snapshot = try await db.collection("organizations")
+            .document(organizationId)
+            .collection("settings")
+            .whereField("userId", isEqualTo: userId)
+            .getDocuments(source: .server)
+        return snapshot.documents.map { StoredReportDocument(id: $0.documentID, data: $0.data()) }
     }
 
     /// RULEBOOK 1.66.0 §8 (web `loadTimesheetQueueSheets`): every stored timesheet of `userIds`, however old, grouped by the
@@ -13449,11 +13577,19 @@ extension FirebaseBackend {
             let personIds = RulebookRosterSnapshot.personIds(forUserId: trimmed)
             // `deadlineAssignedProjectIds`: the nested map and older literal `projects.{KEY}` fields, ids compared
             // without case. Keys are upper case (`deadlineProjectKey`); a UUID key is the job's in-app id.
+            let keys = CanonicalBusinessEngine.deadlineAssignedProjectIds(data, personIds: personIds) ?? []
+            // RULEBOOK §21: with `enforcedReads` on, an operative's job reads name these jobs too (`jobDocumentIds`).
+            // Not when another company was opened while this was loading: its jobs are not the open company's.
+            if organizationIdsMatch(currentOrganization?.firestoreDocumentId ?? "", orgId) {
+                JobAccessContext.updateOperativeJobIds(deadlineJobIds: keys)
+            }
             if let jobIds, !jobIds.isEmpty {
                 let stored = CanonicalBusinessEngine.deadlineAssignedProjectIds(data, personIds: personIds, jobIds: jobIds) ?? []
-                return Set(stored.map { WorkDocumentKeys.inAppId(for: $0) })
+                let named = Set(stored.map { WorkDocumentKeys.inAppId(for: $0) })
+                // Then a UUID key naming a job not loaded yet counts too: its document is only read from now on.
+                return SecuritySwitchContext.switches(organizationId: orgId).enforcedReads
+                    ? named.union(keys.compactMap { UUID(uuidString: $0) }) : named
             }
-            let keys = CanonicalBusinessEngine.deadlineAssignedProjectIds(data, personIds: personIds) ?? []
             return Set(keys.map { UUID(uuidString: $0) ?? WorkDocumentKeys.inAppId(for: $0) })
         } catch {
             print("🔥🔥🔥 DEBUG: [loadDeadlineAssignedProjectIds] \(error.localizedDescription)")

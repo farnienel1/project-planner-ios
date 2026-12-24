@@ -30,8 +30,36 @@ final class RulebookSweepTests: XCTestCase {
         let saturday = LogicFixtures.holiday(userId: "user-1", start: orgDay("2026-11-07"), end: orgDay("2026-11-07"))
         XCTAssertEqual(AnnualLeaveDateFormat.leaveDays(saturday), 1)
 
-        let span = AnnualLeaveDisplaySpan(bookings: [request, saturday])
-        XCTAssertEqual(span.dayTotal, 3)
+        // Booked back to back they are two rows, each with its own days (RULEBOOK 1.160.0: "never joined"), 3 in all.
+        let lists = CanonicalBusinessEngine.leavePhoneLists([saturday, request], selfBooks: false, todayDayKey: "2026-11-01")
+        XCTAssertEqual(lists?.upcoming.map(\.id), [request.id, saturday.id])
+        XCTAssertEqual(lists?.upcoming.reduce(0.0) { $0 + AnnualLeaveDateFormat.leaveDays($1) }, 3)
+    }
+
+    /// Failure before: with no script answer both lists were empty, so booked leave read as not there. They now fall back
+    /// to this app's own filters, which give the same rows as the rulebook does here.
+    func testWithNoScriptAnswerNobodysLeaveDisappears() throws {
+        func leave(_ from: String, _ to: String, _ status: HolidayStatus, cancelling: Bool = false) -> HolidayBooking {
+            HolidayBooking(
+                organizationId: "TEST-org", userId: "TEST-SAM", startDate: orgDay(from), endDate: orgDay(to),
+                status: status, cancellationRequestedAt: cancelling ? orgDay("2026-12-01") : nil
+            )
+        }
+        let over = leave("2026-11-02", "2026-11-02", .approved)
+        let next = leave("2026-12-21", "2026-12-22", .approved)
+        let asked = leave("2026-12-23", "2026-12-23", .pending)
+        let cancelling = leave("2026-11-30", "2026-12-08", .approved, cancelling: true) // its last day is today
+        let refused = leave("2026-12-28", "2026-12-28", .rejected)
+        let refusedLongAgo = leave("2026-11-03", "2026-11-03", .rejected)
+        let mine = [over, next, asked, cancelling, refused, refusedLongAgo]
+
+        let fallback = OwnLeaveLists.withoutTheRulebook(mine, calendar: orgCalendar, now: orgDay("2026-12-08").addingTimeInterval(9 * 3600))
+        XCTAssertEqual(fallback.upcoming.map(\.id), [cancelling.id, next.id, asked.id])
+        XCTAssertEqual(fallback.requests.map(\.id), [refused.id, asked.id, cancelling.id])
+
+        let rulebook = try XCTUnwrap(CanonicalBusinessEngine.leavePhoneLists(mine, selfBooks: false, todayDayKey: "2026-12-08"))
+        XCTAssertEqual(fallback.upcoming.map(\.id), rulebook.upcoming.map(\.id))
+        XCTAssertEqual(fallback.requests.map(\.id), rulebook.requests.map(\.id))
     }
 
     // MARK: 2. Leave balance matching (`leaveRecordsForAccount`)

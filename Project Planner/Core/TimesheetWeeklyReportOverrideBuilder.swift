@@ -161,6 +161,7 @@ enum TimesheetWeeklyReportOverrideBuilder {
                         check: check
                     )
                     if check.failed { return rulebookCheckFailedMessage }
+                    let takesApprovals = !TimesheetApprovalPolicy.requiresLineManagerCounterSign(for: user)
                     // RULEBOOK 1.54.0 (review of #337): Office / WFH / Site survey / custom bookings, newly paid in 1.54.0,
                     // never enter a repaired signed snapshot (a sheet signed while that option was switched off never had
                     // them).
@@ -174,8 +175,8 @@ enum TimesheetWeeklyReportOverrideBuilder {
                         // RULEBOOK 1.76.0 (review of #278): the repair rebuilds the labour only — the signed price work
                         // and expense rows stay as signed (late extra rows fresh), so it never lands a Make changes
                         // review without a new sign-off.
-                        priceWork: signedMoneyRows(existing.priceWork, fresh: fresh.priceWork, refresh: refreshSignedMoney),
-                        expenses: signedMoneyRows(existing.expenses, fresh: fresh.expenses, refresh: refreshSignedMoney)
+                        priceWork: signedMoneyRows(existing.priceWork, fresh: fresh.priceWork, refresh: refreshSignedMoney, takesApprovals: takesApprovals),
+                        expenses: signedMoneyRows(existing.expenses, fresh: fresh.expenses, refresh: refreshSignedMoney, takesApprovals: takesApprovals)
                     )
                     return nil
                 }
@@ -559,14 +560,16 @@ enum TimesheetWeeklyReportOverrideBuilder {
             kept.decision = decision == .pending ? .approved : decision
             return [kept] + added
         }
+        let selfSigned = !TimesheetApprovalPolicy.requiresLineManagerCounterSign(for: user)
+        let takesApprovals = selfSigned && !TimesheetLateExtrasSupport.exportedStored(draft)
         return TimesheetWeeklyReportOverride(
             approvedAt: draft.managerSignedAt ?? draft.operativeSignedAt ?? existing.approvedAt,
             approvedByUserId: approvedByUserId,
             approvedByName: approvedByName,
-            selfSigned: !TimesheetApprovalPolicy.requiresLineManagerCounterSign(for: user),
+            selfSigned: selfSigned,
             lines: lines,
-            priceWork: signedMoneyRows(existing.priceWork, fresh: money.priceWork, refresh: refreshSignedMoney),
-            expenses: signedMoneyRows(existing.expenses, fresh: money.expenses, refresh: refreshSignedMoney)
+            priceWork: signedMoneyRows(existing.priceWork, fresh: money.priceWork, refresh: refreshSignedMoney, takesApprovals: takesApprovals),
+            expenses: signedMoneyRows(existing.expenses, fresh: money.expenses, refresh: refreshSignedMoney, takesApprovals: takesApprovals)
         )
     }
 
@@ -575,10 +578,25 @@ enum TimesheetWeeklyReportOverrideBuilder {
     static func signedMoneyRows(
         _ stored: [TimesheetWeeklyReportMoneyLine],
         fresh: [TimesheetWeeklyReportMoneyLine],
-        refresh: Bool
+        refresh: Bool,
+        takesApprovals: Bool
     ) -> [TimesheetWeeklyReportMoneyLine] {
         if refresh { return fresh }
-        return stored.filter { $0.lateExtra != true } + fresh.filter { $0.lateExtra == true }
+        // RULEBOOK 1.167.0 (web `takesApprovals`): a row signed as declined that a reviewer has approved since takes the
+        // decision. Only on a self-signed sheet that is not exported, where no line manager signs again to take it.
+        func paidNow(_ row: TimesheetWeeklyReportMoneyLine) -> TimesheetWeeklyReportMoneyLine? {
+            guard takesApprovals, row.decision == .declined else { return nil }
+            return fresh.first { $0.lateExtra != true && $0.decision != .declined && $0.id.lowercased() == row.id.lowercased() }
+        }
+        return stored.filter { $0.lateExtra != true }.map { paidNow($0) ?? $0 } + fresh.filter { $0.lateExtra == true }
+    }
+
+    /// How a signed copy records an entry's decision (web `agreedEntryDecision`): one waiting for a review counts as
+    /// approved, but a declined one the person changed since is signed as declined, at 0 (1.167.0).
+    static func signedDecision(_ decision: TimesheetManagerDecision, revised: Double?) -> TimesheetManagerDecision {
+        guard decision == .pending else { return decision }
+        return CanonicalBusinessEngine.timesheetEntryDeclinedWaiting(decision: decision.rawValue, revisedAmount: revised)
+            ? .declined : .approved
     }
 
     private static func moneyLines(
@@ -588,7 +606,7 @@ enum TimesheetWeeklyReportOverrideBuilder {
         check: RulebookCheck? = nil
     ) -> (priceWork: [TimesheetWeeklyReportMoneyLine], expenses: [TimesheetWeeklyReportMoneyLine]) {
         let priceWork: [TimesheetWeeklyReportMoneyLine] = draft.priceWorkEntries.map { entry in
-            let decision = entry.managerDecision == .pending ? .approved : entry.managerDecision
+            let decision = signedDecision(entry.managerDecision, revised: entry.managerRevisedAmount)
             let amount = TimesheetDraftAdjustments.effectivePriceWorkAmount(
                 entry,
                 managerHasSigned: managerHasSigned,
@@ -605,7 +623,7 @@ enum TimesheetWeeklyReportOverrideBuilder {
             )
         }
         let expenses: [TimesheetWeeklyReportMoneyLine] = draft.expenseEntries.map { entry in
-            let decision = entry.managerDecision == .pending ? .approved : entry.managerDecision
+            let decision = signedDecision(entry.managerDecision, revised: entry.managerRevisedAmount)
             let amount = TimesheetDraftAdjustments.effectiveExpenseAmount(
                 entry,
                 managerHasSigned: managerHasSigned,

@@ -1,7 +1,7 @@
 import Foundation
 
 // RULEBOOK 1.94.0–1.95.0 §23 "How a deadline reads": `deadlineDisplay(item, nowMs, timeZone)`, `deadlineTabCounts`,
-// `deadlineSummaryLine`, `deadlineMovedNote`, `deadlineDayText`, `DEADLINE_TABS`, `DEADLINE_GROUPS`. Display only:
+// `deadlineSummaryLine`, `deadlineMovedNote`, `deadlineCard`, `DEADLINE_TABS`. Display only:
 // nothing here is stored. Every day is the organisation-zone day (`OrganizationRulebookContext`), never the phone's.
 
 /// One deadline as the rulebook reads it (`deadlineDisplay`).
@@ -25,7 +25,7 @@ nonisolated struct RulebookDeadlineDisplay: Hashable, Sendable {
     var isCompleted: Bool { group == "completed" }
 }
 
-/// One `{ key, label }` row of `DEADLINE_TABS` / `DEADLINE_GROUPS`.
+/// One `{ key, label }` row of `DEADLINE_TABS` / `DEADLINE_GROUPINGS`.
 nonisolated private struct RulebookDeadlineKeyLabel: Decodable, Sendable {
     let key: String
     let label: String
@@ -53,6 +53,21 @@ nonisolated struct RulebookDeadlineDisplayInput: Hashable, Sendable {
             "createdAt": Self.ms(createdAt),
             "completedAt": Self.ms(completedAt),
             "title": title,
+        ]
+    }
+
+    /// The same deadline as `parseDeadlineItem` gives it (`…Ms`), for the 1.163.0 list rules.
+    func listItem(id: String) -> [String: Any] {
+        let created: [[String: Any]] = createdAt == nil ? [] : [["type": "created", "atMs": Self.ms(createdAt)]]
+        return [
+            "id": id,
+            "title": title,
+            "status": status,
+            "progress": progress,
+            "dueMs": Self.ms(due),
+            "startMs": Self.ms(start),
+            "completedAtMs": Self.ms(completedAt),
+            "history": created,
         ]
     }
 
@@ -95,6 +110,22 @@ extension CanonicalBusinessEngine {
         }
     }
 
+    nonisolated private static let deadlineCardDayMemo = RulebookAnswerMemo<String, String>(limit: 1024)
+
+    /// RULEBOOK 1.163.0 §23 `deadlineCard(item, nowMs, timeZone)` `dayText`, the day beside a deadline's words: its due
+    /// day with the year ("Fri 27 Nov 2026"), or the day a completed one was finished ("Thu 26 Nov"); "" for none. Nil
+    /// when the script did not answer.
+    nonisolated static func deadlineCardDayText(
+        _ input: RulebookDeadlineDisplayInput,
+        now: Date = Date(),
+        timeZone: String = OrganizationRulebookContext.timeZoneIdentifier
+    ) -> String? {
+        let key = "\(input.memoKey)|\(OrganizationRulebookContext.dayKey(now))|\(timeZone)"
+        return deadlineCardDayMemo.value(for: key) {
+            (callJSON("deadlineCard", arguments: [input.listItem(id: ""), nowMs(now), timeZone]) as? [String: Any])?["dayText"] as? String
+        }
+    }
+
     /// RULEBOOK 1.94.0 §23 `deadlineTabCounts(items, nowMs, timeZone)` → count per tab key. Nil when the script did not
     /// answer.
     nonisolated static func deadlineTabCounts(
@@ -127,14 +158,28 @@ extension CanonicalBusinessEngine {
         return callJSON("deadlineMovedNote", arguments: [nowMs(from), nowMs(to), timeZone]) as? String
     }
 
-    /// RULEBOOK 1.94.0 §23 `deadlineDayText(dayKey, withYear)`: "Fri 27 Nov" of the organisation day of `date`.
-    nonisolated static func deadlineDayText(_ date: Date, withYear: Bool = false) -> String? {
-        callJSON("deadlineDayText", arguments: [OrganizationRulebookContext.dayKey(date), withYear]) as? String
+    /// RULEBOOK 1.94.0 §23 `DEADLINE_TABS` as `(key, label)` in order. Nil when the script did not load.
+    nonisolated static func deadlineTabs() -> [(key: String, label: String)]? { keyLabelList("DEADLINE_TABS") }
+
+    /// RULEBOOK 1.163.0 §23 `DEADLINE_GROUPINGS` as `(key, label)`: "Due date", "Floor / area", "Trade", "Who".
+    nonisolated static func deadlineGroupings() -> [(key: String, label: String)]? { keyLabelList("DEADLINE_GROUPINGS") }
+
+    /// RULEBOOK 1.163.0 §23 `DEADLINE_LIST_COPY.addDeadline`: the button of an empty list.
+    nonisolated static func deadlineAddLabel() -> String { deadlineListCopy("addDeadline") ?? "Add deadline" }
+
+    /// RULEBOOK 1.163.0 §23 `DEADLINE_LIST_COPY`: the Completed section's button, "Hide" while its cards show, else "Show".
+    nonisolated static func deadlineCollapseLabel(isShown: Bool) -> String {
+        deadlineListCopy(isShown ? "hideCompleted" : "showCompleted") ?? (isShown ? "Hide" : "Show")
     }
 
-    /// RULEBOOK 1.94.0 §23 `DEADLINE_TABS` / `DEADLINE_GROUPS` as `(key, label)` in order. Nil when the script did not load.
-    nonisolated static func deadlineTabs() -> [(key: String, label: String)]? { keyLabelList("DEADLINE_TABS") }
-    nonisolated static func deadlineGroups() -> [(key: String, label: String)]? { keyLabelList("DEADLINE_GROUPS") }
+    /// RULEBOOK 1.163.0 §23 `DEADLINE_EVERYONE`: the Responsible filter when it is off.
+    nonisolated static func deadlineEveryoneLabel() -> String {
+        constant("DEADLINE_EVERYONE", as: String.self) ?? "Everyone"
+    }
+
+    nonisolated private static func deadlineListCopy(_ key: String) -> String? {
+        constant("DEADLINE_LIST_COPY", as: [String: String].self)?[key]
+    }
 
     nonisolated private static func keyLabelList(_ name: String) -> [(key: String, label: String)]? {
         guard let rows = constant(name, as: [RulebookDeadlineKeyLabel].self) else { return nil }

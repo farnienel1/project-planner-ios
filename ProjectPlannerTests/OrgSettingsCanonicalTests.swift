@@ -188,6 +188,32 @@ final class OrgSettingsCanonicalTests: XCTestCase {
         XCTAssertFalse(map.keys.contains("settings"))
     }
 
+    /// RULEBOOK §4.6 `resolveWarningDetectionRaw`: the top-level map wins; the older copy under `settings` gives its
+    /// excluded people when the top-level map has no such list, and is read whole when there is no top-level map.
+    func testWarningSettingsKeptInTheOlderPlaceAreStillRead() {
+        func read(_ topLevel: [String: Any]?, _ older: [String: Any]) -> OrgWarningDetectionSettings {
+            var document: [String: Any] = ["settings": ["warningDetection": older]]
+            document["warningDetection"] = topLevel
+            return FirebaseBackend.organizationSettingsFromOrgDocument(document).warningDetection
+        }
+        let older: [String: Any] = [
+            "detectClashes": false, "clashLookaheadMode": "numberOfDays", "clashLookaheadDays": 3,
+            "excludedUserIdsFromUnbookedWarnings": ["PAT"],
+        ]
+
+        let both = read(["detectClashes": true, "clashLookaheadMode": "numberOfDays", "clashLookaheadDays": 14], older)
+        XCTAssertTrue(both.detectClashes)
+        XCTAssertEqual(both.clashLookaheadDays, 14)
+        XCTAssertEqual(both.excludedUserIdsFromUnbookedWarnings, ["PAT"])
+
+        XCTAssertEqual(read(["excludedUserIdsFromUnbookedWarnings": [String]()], older).excludedUserIdsFromUnbookedWarnings, [], "a stored empty list stays empty")
+
+        let olderOnly = read(nil, older)
+        XCTAssertFalse(olderOnly.detectClashes)
+        XCTAssertEqual(olderOnly.clashLookaheadDays, 3)
+        XCTAssertEqual(olderOnly.excludedUserIdsFromUnbookedWarnings, ["PAT"])
+    }
+
     func testOrgDocumentReadsMaterialCutOffAndLegacyPayrollNames() throws {
         let settings = FirebaseBackend.organizationSettingsFromOrgDocument([
             "settings": [

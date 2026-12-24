@@ -52,25 +52,53 @@ nonisolated struct RulebookToolboxChange: Sendable {
         return RulebookToolboxChange(function: "toolboxTalkIssueWrite", input: RulebookJSONBox(object: input))
     }
 
-    /// `toolboxTalkAddRecipientsWrite`.
+    /// `toolboxTalkAddRecipientsWrite`. `earlierTry` (1.166.0): only when an earlier try got no answer, so it may be
+    /// stored: when it was first made and everyone its tries added. Whoever of them is on the talk by now is told too.
     static func addRecipients(
         issueId: String,
         addedUserIds: [String],
         sender: [String: Any],
         job: [String: Any],
-        now: Date
+        now: Date,
+        earlierTry: ToolboxAddTry? = nil
     ) -> RulebookToolboxChange {
         var input = job
         input["issueId"] = issueId
         input["addedUserIds"] = addedUserIds
         input["sender"] = sender
         input["nowMs"] = (now.timeIntervalSince1970 * 1000).rounded()
+        if let earlierTry {
+            input["earlierTry"] = [
+                "nowMs": (earlierTry.at.timeIntervalSince1970 * 1000).rounded(),
+                "addedUserIds": earlierTry.userIds,
+            ] as [String: Any]
+        }
         return RulebookToolboxChange(function: "toolboxTalkAddRecipientsWrite", input: RulebookJSONBox(object: input))
     }
 
     /// The job's part of either input.
     static func job(id: String, isSmallWorks: Bool, siteName: String, roster: [[String: Any]]) -> [String: Any] {
         ["jobId": id, "jobCollection": isSmallWorks ? "smallWorks" : "projects", "siteName": siteName, "roster": roster]
+    }
+}
+
+/// Sending an issued talk to more people when no answer came back: the save may have gone through.
+nonisolated struct ToolboxAddTry: Equatable, Sendable {
+    /// When it was first tried.
+    let at: Date
+    /// Everyone its tries added.
+    let userIds: [String]
+
+    /// What is kept after a try that ended with `error`: this one with the earlier ones when the connection was lost, so
+    /// that nobody knows whether it was stored. A refusal is an answer: then only the earlier tries are kept.
+    static func kept(_ earlier: ToolboxAddTry?, at: Date, userIds: [String], after error: Error) -> ToolboxAddTry? {
+        let failure = error as NSError
+        // Firestore's cancelled, unknown, deadline-exceeded, internal and unavailable.
+        let lostAnswer = failure.domain == NSURLErrorDomain
+            || (failure.domain == "FIRFirestoreErrorDomain" && [1, 2, 4, 13, 14].contains(failure.code))
+        guard lostAnswer else { return earlier }
+        let before = earlier?.userIds ?? []
+        return ToolboxAddTry(at: earlier?.at ?? at, userIds: before + userIds.filter { !before.contains($0) })
     }
 }
 
@@ -87,7 +115,102 @@ nonisolated struct RulebookToolboxWrite {
     let notices: [RulebookToolboxNotice]
 }
 
+/// The order the website lists talks in (owner, 24 Dec): trades in its fixed order, A to Z inside each.
+nonisolated struct RulebookToolboxOrder: Sendable {
+    /// Trade names in order. A trade it does not name comes after these.
+    var trades: [String] = []
+    /// Where each talk id comes in the whole list.
+    var position: [String: Int] = [:]
+
+    /// `talks` in this order; one the rulebook does not list keeps its place after the rest.
+    func sorted<Talk>(_ talks: [Talk], id: (Talk) -> String) -> [Talk] {
+        let places = talks.map { position[id($0)] ?? Int.max }
+        return talks.indices.sorted { first, second in
+            places[first] == places[second] ? first < second : places[first] < places[second]
+        }.map { talks[$0] }
+    }
+}
+
 extension CanonicalBusinessEngine {
+    /// `toolboxTalkPicker`'s order for the built-in talks (they are in the packed script) and the job's own `talks`.
+    /// `trade` is the section a talk is listed under: one an iPhone stored says only "general" or "trade" as its category.
+    nonisolated static func toolboxTalkOrder(_ talks: [(id: String, title: String, trade: String, uploaded: Bool)]) -> RulebookToolboxOrder {
+        let rows = talks.map { talk -> [String: Any] in
+            [
+                "id": talk.id,
+                "title": talk.title,
+                "category": talk.trade,
+                "isGeneral": talk.trade == "General",
+                "trades": talk.trade == "General" ? [String]() : [talk.trade],
+                "purpose": "",
+                "keyPoints": [String](),
+                "source": talk.uploaded ? "uploaded" : "library",
+                "status": "approved",
+                "version": 1,
+            ]
+        }
+        let input: [String: Any] = ["platformTalks": [Any](), "storedTalks": rows]
+        guard let answer = callJSON("toolboxTalkPicker", arguments: [input]) as? [String: Any],
+              let groups = answer["groups"] as? [[String: Any]] else { return RulebookToolboxOrder() }
+        var order = RulebookToolboxOrder()
+        for group in groups {
+            if let trade = group["category"] as? String { order.trades.append(trade) }
+            for row in group["talks"] as? [[String: Any]] ?? [] {
+                if let id = row["id"] as? String { order.position[id] = order.position.count }
+            }
+        }
+        return order
+    }
+
+    /// `toolboxTalksToSign`: how many talks one person still has to sign on a job (`bannerCount`), and the id of their
+    /// signature on each issued talk by issue id, the signed one when they are on it under two of their ids. Nil when the
+    /// script did not answer.
+    nonisolated static func toolboxTalksToSign(
+        issues: [(id: String, publishAt: Date?, issuedAt: Date)],
+        signatures: [(id: String, issueId: String, userId: String, status: String)],
+        personIds: [String],
+        now: Date,
+        timeZone: String
+    ) -> (count: Int, signatureIds: [String: String])? {
+        let issueRows = issues.map { issue -> [String: Any] in
+            [
+                "id": issue.id,
+                "publishAtMs": issue.publishAt.map { ($0.timeIntervalSince1970 * 1000).rounded() as Any } ?? NSNull(),
+                "issuedAtMs": (issue.issuedAt.timeIntervalSince1970 * 1000).rounded(),
+            ]
+        }
+        let input: [String: Any] = [
+            "issues": issueRows,
+            "signatures": toolboxSignatureRows(signatures),
+            "personIds": personIds,
+            "nowMs": (now.timeIntervalSince1970 * 1000).rounded(),
+            "timeZone": timeZone,
+        ]
+        guard let answer = callJSON("toolboxTalksToSign", arguments: [input]) as? [String: Any],
+              let count = (answer["bannerCount"] as? NSNumber)?.intValue,
+              let rows = answer["assigned"] as? [[String: Any]] else { return nil }
+        var signatureIds: [String: String] = [:]
+        for row in rows {
+            if let issueId = row["issueId"] as? String { signatureIds[issueId] = row["signatureId"] as? String }
+        }
+        return (count: count, signatureIds: signatureIds)
+    }
+
+    /// `toolboxRowsStillToSign`: how many signatures are still waited for. Somebody who signed a talk under another of
+    /// their ids is not one. Nil when the script did not answer.
+    nonisolated static func toolboxStillToSignCount(
+        signatures: [(id: String, issueId: String, userId: String, status: String)],
+        roster: [[String: Any]]
+    ) -> Int? {
+        (callJSON("toolboxRowsStillToSign", arguments: [toolboxSignatureRows(signatures), roster]) as? [Any])?.count
+    }
+
+    nonisolated private static func toolboxSignatureRows(
+        _ signatures: [(id: String, issueId: String, userId: String, status: String)]
+    ) -> [[String: Any]] {
+        signatures.map { ["id": $0.id, "issueId": $0.issueId, "userId": $0.userId, "status": $0.status] }
+    }
+
     /// What one press writes, from the job's Health & Safety document as it is stored now (nil: none yet). Nil when the
     /// script did not answer: write nothing.
     nonisolated static func toolboxTalkWrite(_ change: RulebookToolboxChange, stored: [String: Any]?) -> RulebookToolboxWrite? {
@@ -162,7 +285,7 @@ extension CanonicalBusinessEngine {
         ]
         let input: [String: Any] = [
             "issue": issue,
-            "signatures": signatures.map { ["id": $0.id, "issueId": $0.issueId, "userId": $0.userId, "status": $0.status] },
+            "signatures": toolboxSignatureRows(signatures),
             "talkTitle": talkTitle,
             "sender": sender,
             "roster": roster,
@@ -201,5 +324,40 @@ extension CanonicalBusinessEngine {
         guard let userId = row["userId"] as? String, !userId.isEmpty,
               let title = row["title"] as? String, let message = row["message"] as? String else { return nil }
         return RulebookToolboxNotice(userId: userId, title: title, message: message, relatedId: row["relatedId"] as? String)
+    }
+}
+
+/// The rulebook's answers about the people a toolbox talk goes to, kept so a redraw does not ask again. Not a rule.
+enum ToolboxRecipients {
+    private static let memo = RulebookAnswerMemo<String, Bool>(limit: 2048)
+    private static let stillToSignMemo = RulebookAnswerMemo<[String], Int>(limit: 16)
+
+    /// `toolboxRowsStillToSign`: how many of `signatures` are still waited for.
+    static func stillToSign(_ signatures: [HSToolboxSignature], users: [AppUser]) -> Int {
+        let unsigned = signatures.filter { $0.status == .pending }.count
+        guard unsigned > 0, unsigned < signatures.count else { return unsigned }
+        let key: [String] = signatures.map { "\($0.issueId)|\($0.userId)|\($0.status.rawValue)" }
+            + users.map { ([$0.id, $0.email] + $0.formerUserIds + $0.sameEmailUserIds).joined(separator: "|") }
+        return stillToSignMemo.value(for: key) {
+            CanonicalBusinessEngine.toolboxStillToSignCount(
+                signatures: signatures.map { (id: $0.id, issueId: $0.issueId, userId: $0.userId, status: $0.status.rawValue) },
+                roster: RulebookPeople.roster(users)
+            )
+        } ?? unsigned
+    }
+
+    /// `toolboxTalkRecipientEligible`: never somebody who has not finished signing up (owner, 24 Dec) or has no app login
+    /// (owner, 7 Nov); neither could sign. Listed when the script does not answer.
+    static func canBeSentATalk(_ user: AppUser) -> Bool {
+        var row = BookablePeople.row(user).merging(RulebookPeople.person(user)) { _, person in person }
+        // As stored, by name: `operative` alone is enough, without the "operative mode" permission.
+        row["role"] = user.role.rawValue
+        // A person with no access level at all reads as manager level (RULEBOOK §11, 1.23.1), so they stay listed.
+        if user.rosterListKind == .managers { row["manager"] = true }
+        guard let data = try? JSONSerialization.data(withJSONObject: row, options: [.sortedKeys]),
+              let key = String(data: data, encoding: .utf8) else { return true }
+        return memo.value(for: key) {
+            CanonicalBusinessEngine.callJSON("toolboxTalkRecipientEligible", arguments: [row]) as? Bool
+        } ?? true
     }
 }

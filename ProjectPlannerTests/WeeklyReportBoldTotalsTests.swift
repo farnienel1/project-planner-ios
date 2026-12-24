@@ -60,30 +60,77 @@ final class WeeklyReportBoldTotalsTests: XCTestCase {
         XCTAssertEqual(rows.filter { $0.contains(" s=") }.count, boldRows.count)
     }
 
-    /// Each "Project Total" in the Project Breakdown is a total row (web tone 'total'), bold in the PDF and Excel;
-    /// "All Project Work Total" stays the section total row. Figures are the sums passed in, unchanged.
-    func testProjectBreakdownProjectTotalsAreBold() throws {
-        let section = WeeklyReportView.projectBreakdownSection([
-            .init(lines: [["TEST-Kitchen refit", "J-1", "Alice Fixture", "", "Operative", "8.5h", "1.00"],
+    /// RULEBOOK 1.143.0 changelog, owner 20 Dec row 17: "one Project Breakdown section per project plus "All Project Work"".
+    /// Each "Project Total" is a total row (web tone 'total'), bold in the PDF and Excel, and so is "All Project Work".
+    /// Figures are the sums passed in, unchanged.
+    func testEachProjectHasItsOwnBreakdownAndItsTotalIsBold() throws {
+        let sections = WeeklyReportView.projectBreakdownSections([
+            .init(projectName: "TEST-Kitchen refit", lines: [["TEST-Kitchen refit", "J-1", "Alice Fixture", "", "Operative", "8.5h", "1.00"],
                           ["TEST-Kitchen refit", "J-1", "Bob Fixture", "", "Operative", "8.5h", "1.00"]], hours: 17, days: 2),
-            .init(lines: [["TEST-Bathroom", "J-2", "Cara Fixture", "", "Manager", "4h", "0.50"]], hours: 4, days: 0.5),
+            .init(projectName: "TEST-Bathroom", lines: [["TEST-Bathroom", "J-2", "Cara Fixture", "", "Manager", "4h", "0.50"]], hours: 4, days: 0.5),
         ])
-        XCTAssertEqual(section.totalRows, [2, 4])
-        XCTAssertEqual(section.totalRows.sorted().map { section.rows[$0][4] }, ["Project Total", "Project Total"])
-        XCTAssertEqual(section.rows[2][5...], [WeeklyReportView.reportHoursText(17), WeeklyReportView.reportDaysText(2)])
-        XCTAssertEqual(section.rows[4][5...], [WeeklyReportView.reportHoursText(4), WeeklyReportView.reportDaysText(0.5)])
-        XCTAssertEqual(section.totalRow, ["", "", "", "", "All Project Work Total", WeeklyReportView.reportHoursText(21), WeeklyReportView.reportDaysText(2.5)])
-        for index in section.rows.indices {
-            XCTAssertEqual(WeeklyReportExportBuilder.rowFont(section: section, rowIndex: index).fontDescriptor.symbolicTraits.contains(.traitBold), section.totalRows.contains(index))
+        XCTAssertEqual(sections.map(\.title), [
+            "🏗  Project Breakdown — TEST-Kitchen refit", "🏗  Project Breakdown — TEST-Bathroom", "🏗  All Project Work",
+        ])
+        XCTAssertEqual(sections.map(\.totalRows), [[2], [1], [0]])
+        XCTAssertEqual(sections[0].rows[2][4...], ["Project Total", WeeklyReportView.reportHoursText(17), WeeklyReportView.reportDaysText(2)])
+        XCTAssertEqual(sections[1].rows[1][4...], ["Project Total", WeeklyReportView.reportHoursText(4), WeeklyReportView.reportDaysText(0.5)])
+        XCTAssertEqual(sections[2].rows, [["All Project Work", WeeklyReportView.reportHoursText(21), WeeklyReportView.reportDaysText(2.5)]])
+        for section in sections {
+            for index in section.rows.indices {
+                XCTAssertEqual(WeeklyReportExportBuilder.rowFont(section: section, rowIndex: index).fontDescriptor.symbolicTraits.contains(.traitBold), section.totalRows.contains(index))
+            }
         }
 
-        let entries = WeeklyReportExportBuilder.workbookEntries(context: context([section]))
+        let entries = WeeklyReportExportBuilder.workbookEntries(context: context(sections))
         let sheet = try XCTUnwrap(entries["xl/worksheets/sheet1.xml"].flatMap { String(data: $0, encoding: .utf8) })
         let rows = sheet.components(separatedBy: "<row ").dropFirst().map { String($0) }
         let bold = rows.filter { $0.contains(" s=\"1\"") }.map { row in
             row.components(separatedBy: "<t>").dropFirst().map { $0.components(separatedBy: "</t>")[0] }.first ?? ""
         }
-        XCTAssertEqual(bold, ["Project Total", "Project Total", "All Project Work Total"])
+        XCTAssertEqual(bold, ["Project Total", "Project Total", "All Project Work"])
+
+        let none = WeeklyReportView.projectBreakdownSections([])
+        XCTAssertEqual(none.map(\.title), ["🏗  Project Breakdown", "🏗  All Project Work"])
+    }
+
+    /// Owner 20 Dec, row 17: the file is named after the report's first day, the header reads the company's days wherever
+    /// the phone is, and the Sub Contractors table names the people booked.
+    @MainActor
+    func testTheFileNameTheHeaderAndThePeopleFollowTheRulebook() throws {
+        defer { OrganizationRulebookContext.update(from: nil) }
+        var organization = Organization(firestoreDocumentId: "TEST-ORG-WEEKLY", name: "TEST-Org")
+        organization.countryCode = "NZ"
+        OrganizationRulebookContext.update(from: organization)
+        let start = try XCTUnwrap(OrganizationRulebookContext.date(fromDayKey: "2026-11-16"))
+        let end = try XCTUnwrap(OrganizationRulebookContext.date(fromDayKey: "2026-11-22"))
+        let context = WeeklyReportExportBuilder.Context(
+            organizationName: "TEST-Org", periodStart: start, periodEnd: end, invoicingPeriodLabel: nil, logoImage: nil, sections: []
+        )
+        let urls = try WeeklyReportExportBuilder.makeExports(context: context)
+        XCTAssertEqual([urls.xlsx.lastPathComponent, urls.pdf.lastPathComponent], ["WeeklyReport-20261116.xlsx", "WeeklyReport-20261116.pdf"])
+        let entries = WeeklyReportExportBuilder.workbookEntries(context: context)
+        let sheet = try XCTUnwrap(entries["xl/worksheets/sheet1.xml"].flatMap { String(data: $0, encoding: .utf8) })
+        XCTAssertTrue(sheet.contains("16 Nov 2026 – 22 Nov 2026"))
+
+        let contacts = [(id: "C1", name: "Dan Fixture"), (id: "C2", name: "Eve Fixture")]
+        XCTAssertEqual(CanonicalBusinessEngine.subcontractorBookingPeopleText(contactIds: ["c2"], operativeNames: [], firmContacts: contacts), "Eve Fixture")
+        XCTAssertEqual(CanonicalBusinessEngine.subcontractorBookingPeopleText(contactIds: [], operativeNames: ["Dan Fixture", "Gus Fixture"], firmContacts: contacts), "Dan Fixture, Gus Fixture")
+        XCTAssertEqual(CanonicalBusinessEngine.subcontractorBookingPeopleText(contactIds: [], operativeNames: [], firmContacts: contacts), "—")
+    }
+
+    /// With seven columns "Sub Contractor Total" was wider than its column and lost its last word.
+    func testTheSubContractorTotalPrintsWhole() throws {
+        let section = WeeklyReportExportBuilder.Section(
+            title: "TEST-Firms",
+            headers: ["Project", "Job No.", "Sub Contractor", "People", "Type", "Time", "Days"],
+            rows: [["TEST-Site", "J-1", "TEST-Firm", "Dan Fixture", "Electrical", "Full day", "1"]],
+            totalRow: ["", "", "", "", "", "Sub Contractor Total", "1"]
+        )
+        let data = try XCTUnwrap(WeeklyReportExportBuilder.makePDF(context: context([section])))
+        let text = try XCTUnwrap(PDFDocument(data: data)?.string)
+        XCTAssertTrue(text.contains("Sub Contractor Total"))
+        XCTAssertEqual(text.components(separatedBy: "Sub Contractor").count, 3, "the heading and the total")
     }
 
     /// The PDF draws each "<name> total" row with the bold font, lines and check lines with the regular one.

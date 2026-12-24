@@ -23,4 +23,10 @@ extension CanonicalBusinessEngine {
         ) as? String, !path.isEmpty else { return nil }
         return path
     }
+
+    /// RULEBOOK 1.166.0 §16 `timesheetExportFileName`: the exported PDF's name, always one the email function takes, because
+    /// one refused name stops the whole pay run's email. Nil when the script did not answer.
+    nonisolated static func timesheetExportFileName(personName: String, paymentRunStamp: String) -> String? {
+        callJSON("timesheetExportFileName", arguments: [personName, paymentRunStamp]) as? String
+    }
 }

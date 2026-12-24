@@ -91,7 +91,7 @@ final class Rulebook1220Tests: XCTestCase {
         var unsigned = draft
         unsigned.managerSignedAt = nil
         let raw = try XCTUnwrap(TimesheetTotalsSource.totals(lines: [normal, overtime, paye], draft: unsigned, decided: false))
-        XCTAssertClose(raw.total, 602.5, "before review every entry counts at its own amount")
+        XCTAssertClose(raw.total, 562.5, "every entry at its own amount, but the declined one (1.167.0; 602.50 before)")
         XCTAssertClose(raw.submittedExtras, 365)
     }
 

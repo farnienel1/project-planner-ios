@@ -32,7 +32,8 @@ struct ProjectDeadlinesView: View {
     /// Saves run one after another, so two quick changes are both kept.
     @State private var persistTask: Task<Void, Never>?
 
-    private var canManage: Bool { !userStore.isOperativeMode() }
+    /// RULEBOOK 1.166.0 §23 `canManageDeadlines`.
+    private var canManage: Bool { userStore.canManageDeadlines() }
     private var contextKind: String { project.isSmallWorksDocument ? "Small Work" : "Project" }
     private var authorName: String { userStore.currentUser?.fullName ?? userStore.currentUser?.email ?? "Unknown" }
     private var projectNotificationName: String {
@@ -233,7 +234,7 @@ struct ProjectDeadlinesView: View {
         guard OfflinePolicy.isEnabled(.saveDeadlines, isOnline: smartCache.isOnline) else {
             ownEdits.notSaved(edit)
             store.replaceAll(DeadlineScreenMerge.screenAfterSave(sent: items, saved: serverBaseItems, onScreen: store.items))
-            errorMessage = OnlineOnlyActionError(actionId: UnlistedOfflineAction.saveDeadlines.rawValue).localizedDescription
+            errorMessage = OnlineOnlyActionError(actionId: OfflineAction.saveDeadlines.rawValue).localizedDescription
             Feedback.saved(false)
             return
         }
@@ -288,7 +289,7 @@ struct ProjectDeadlinesView: View {
         }
         // RULEBOOK §2: deadlines are online only (not in `OFFLINE_ACTIONS`); nothing is saved on the device.
         guard OfflinePolicy.isEnabled(.saveDeadlines, isOnline: smartCache.isOnline) else {
-            errorMessage = OnlineOnlyActionError(actionId: UnlistedOfflineAction.saveDeadlines.rawValue).localizedDescription
+            errorMessage = OnlineOnlyActionError(actionId: OfflineAction.saveDeadlines.rawValue).localizedDescription
             Feedback.saved(false)
             return
         }

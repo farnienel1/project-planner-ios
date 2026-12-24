@@ -283,6 +283,13 @@ extension CanonicalBusinessEngine {
         callJSON("operativeClashGroups", arguments: [input]) as? [[String: Any]]
     }
 
+    /// The name on a double-booking row is an erased person's ("Deleted user"): `isAnonymisedDeletedProfile`, asked the
+    /// way `operativeClashRows` / `managerClashRows` ask it (RULEBOOK 1.159.0 §5). False when the script did not answer,
+    /// so a warning is never lost.
+    nonisolated static func isErasedPersonName(_ name: String) -> Bool {
+        (callJSON("isAnonymisedDeletedProfile", arguments: [["name": name]]) as? Bool) ?? false
+    }
+
     /// `isClashGroupApproved({ pairs }, decisions)`: every overlapping pair of the cluster is approved.
     /// Nil when the script did not answer.
     nonisolated static func isClashGroupApproved(

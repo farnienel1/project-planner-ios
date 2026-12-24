@@ -75,6 +75,19 @@ extension CanonicalBusinessEngine {
         callJSON("holidayDecisionRecipients", arguments: [requester, decider, roster]) as? [String]
     }
 
+    /// RULEBOOK 1.137.0, 1.152.0 §13: `holidayBookedForYouNotice(input)` or `holidayCancelledByManagerNotice(input)`, the
+    /// row for the person whose leave a manager or admin booked, changed or removed. Nil for a ghost, for nobody, or when
+    /// the script did not answer (nothing is written then).
+    nonisolated static func leaveChangedNotice(_ function: String, input: [String: Any]) -> LeaveChangedNoticeRow? {
+        guard let row = callJSON(function, arguments: [input]) as? [String: Any],
+              let id = row["id"] as? String, let type = row["type"] as? String,
+              let title = row["title"] as? String, let message = row["message"] as? String,
+              let userId = row["userId"] as? String, !userId.isEmpty else { return nil }
+        return LeaveChangedNoticeRow(
+            id: id, type: type, title: title, message: message, userId: userId, relatedId: row["relatedId"] as? String
+        )
+    }
+
     /// `bookingCreatedRecipients(bookedIds, booker, roster, catalogue)` (`booking_created`). RULEBOOK 1.16.0: booked ids
     /// may be operatives catalogue ids (`catalogue`), former or same-email ids in any case; each resolves to the
     /// person's account, one per person, never the booker (booking yourself writes nothing).
@@ -87,11 +100,6 @@ extension CanonicalBusinessEngine {
         var arguments: [Any] = [bookedIds, booker, roster]
         if let catalogue { arguments.append(catalogue) }
         return callJSON("bookingCreatedRecipients", arguments: arguments) as? [String]
-    }
-
-    /// `deadlineAssignedRecipients(addedIds, actor, roster)` (`deadline_assigned`).
-    nonisolated static func deadlineAssignedRecipients(addedIds: [String], actor: Any, roster: [[String: Any]]) -> [String]? {
-        callJSON("deadlineAssignedRecipients", arguments: [addedIds, actor, roster]) as? [String]
     }
 
     /// `toolboxTalkRecipients(ids, issuer, roster)` (`toolbox_talk_issued`).
@@ -345,6 +353,17 @@ enum RulebookRosterSnapshot {
         lineManagerIdsCache[user] = answer
         return answer
     }
+}
+
+/// One `holidayBookedForYouNotice` / `holidayCancelledByManagerNotice` row, ready for the inbox.
+nonisolated struct LeaveChangedNoticeRow: Equatable, Sendable {
+    var id: String
+    var type: String
+    var title: String
+    var message: String
+    var userId: String
+    /// The leave record.
+    var relatedId: String?
 }
 
 /// Annual-leave inbox copy shared with web (`lib/annualLeave/notifyHolidayRequestSubmitted.ts`,

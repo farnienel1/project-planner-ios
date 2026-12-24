@@ -97,6 +97,21 @@ extension CanonicalBusinessEngine {
         )
     }
 
+    /// RULEBOOK 1.141.0 §32 `onboardingTeamCount({ roster, creatorUserId })`: the loaded roster's people other than the
+    /// organisation's creator, under any id a row goes by. Nil when the script did not answer (not `ready`).
+    nonisolated static func onboardingTeamCount(_ roster: [AppUser], creatorUserId: String?) -> Int? {
+        let rows = roster.map { user -> [String: Any] in
+            [
+                "id": user.id,
+                "email": user.email,
+                "formerUserIds": user.formerUserIds,
+                "sameEmailUserIds": user.sameEmailUserIds,
+            ]
+        }
+        let input: [String: Any] = ["roster": rows, "creatorUserId": creatorUserId ?? ""]
+        return (callJSON("onboardingTeamCount", arguments: [input]) as? NSNumber)?.intValue
+    }
+
     /// `onboardingChecklist(org, counts)`. A count still loading is nil (the checklist is then not `ready`).
     nonisolated static func onboardingChecklist(
         organization: [String: Any],

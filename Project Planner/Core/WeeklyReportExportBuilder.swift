@@ -23,6 +23,8 @@ enum WeeklyReportExportBuilder {
         /// Rows drawn bold, like `totalRow` (web tone `'total'`): each Pay Summary "<name> total". Owner request
         /// 8 Dec 2026 (checklist 1.214), layout only.
         var totalRows: Set<Int> = []
+        /// The PDF's rows grow to their tallest cell, so a long list of names is never cut.
+        var growsRows = false
     }
 
     struct Context {
@@ -40,10 +42,15 @@ enum WeeklyReportExportBuilder {
     }
 
     static func makeExports(context: Context) throws -> ExportURLs {
-        let stamp = Int(Date().timeIntervalSince1970)
+        // RULEBOOK 1.143.0 §7 (owner 20 Dec, row 17 c): "WeeklyReport-20261116.pdf", the report's first day.
+        let firstDay = OrganizationRulebookContext.dayKey(context.periodStart)
+        guard let xlsxName = CanonicalBusinessEngine.weeklyReportFileName(periodStartDayKey: firstDay, fileExtension: "xlsx"),
+              let pdfName = CanonicalBusinessEngine.weeklyReportFileName(periodStartDayKey: firstDay, fileExtension: "pdf") else {
+            throw CanonicalWriteUnavailableError(function: "weeklyReportFileName")
+        }
         let base = FileManager.default.temporaryDirectory
-        let xlsxURL = base.appendingPathComponent("WeeklyReport-\(stamp).xlsx")
-        let pdfURL = base.appendingPathComponent("WeeklyReport-\(stamp).pdf")
+        let xlsxURL = base.appendingPathComponent(xlsxName)
+        let pdfURL = base.appendingPathComponent(pdfName)
         try writeXLSX(context: context, to: xlsxURL)
         guard let pdf = makePDF(context: context) else {
             throw NSError(domain: "WeeklyReportExportBuilder", code: 1, userInfo: [
@@ -343,7 +350,7 @@ enum WeeklyReportExportBuilder {
     ) -> CGFloat {
         var y = startY
         (section.title as NSString).draw(at: CGPoint(x: margin, y: y), withAttributes: [
-            .font: UIFont.systemFont(ofSize: 12, weight: .bold),
+            .font: PDFFittedText.font(section.title, startingAt: .systemFont(ofSize: 12, weight: .bold), width: contentWidth),
             .foregroundColor: navy,
         ])
         y += 18
@@ -369,7 +376,10 @@ enum WeeklyReportExportBuilder {
                 if y <= pageRect.height - 60 { y += 10 }
                 continue
             }
-            if y > pageRect.height - 60 {
+            let font = rowFont(section: section, rowIndex: rowIndex)
+            let textHeight = section.growsRows ? row.map { PDFFittedText.height($0, font: font, width: colWidth - 6) }.max() ?? 0 : 0
+            let rowHeight = max(30, textHeight + 8)
+            if y > pageRect.height - 60 || (y + rowHeight > pageRect.height - margin && y > margin) {
                 pdf.beginPage()
                 y = margin
             }
@@ -385,23 +395,24 @@ enum WeeklyReportExportBuilder {
             } else {
                 // A total row inside the table (each Pay Summary "<name> total"; web tone 'total') is bold, like the
                 // section's own total row. Owner request 8 Dec 2026 (checklist 1.214), layout only.
-                let font = rowFont(section: section, rowIndex: rowIndex)
                 let rowColor = section.totalRows.contains(rowIndex) && !section.warnRows.contains(rowIndex) ? navy : color
                 for (index, cell) in row.enumerated() {
                     (cell as NSString).draw(
-                        in: CGRect(x: margin + CGFloat(index) * colWidth + 4, y: y + 4, width: colWidth - 6, height: 28),
+                        in: CGRect(x: margin + CGFloat(index) * colWidth + 4, y: y + 4, width: colWidth - 6, height: rowHeight - 2),
                         withAttributes: [.font: font, .foregroundColor: rowColor]
                     )
                 }
             }
-            y += 30
+            y += rowHeight
         }
 
         if let totalRow = section.totalRow {
             for (index, cell) in totalRow.enumerated() where !cell.isEmpty {
+                // One line, smaller when its column is too narrow ("Sub Contractor Total" lost its last word).
+                let font = PDFFittedText.font(cell, startingAt: .systemFont(ofSize: 9, weight: .bold), width: colWidth - 6)
                 (cell as NSString).draw(
                     in: CGRect(x: margin + CGFloat(index) * colWidth + 4, y: y + 2, width: colWidth - 6, height: 16),
-                    withAttributes: [.font: UIFont.systemFont(ofSize: 9, weight: .bold), .foregroundColor: navy]
+                    withAttributes: [.font: font, .foregroundColor: navy]
                 )
             }
             y += 20
@@ -422,7 +433,9 @@ enum WeeklyReportExportBuilder {
     }
 
     private static func formatPeriod(_ start: Date, _ end: Date) -> String {
+        // RULEBOOK 1.143.0 §7 (owner 20 Dec, row 17 d): the company's days, never the phone's time zone.
         let formatter = DateFormatter()
+        formatter.timeZone = OrganizationRulebookContext.timeZone
         formatter.dateFormat = "d MMM yyyy"
         return "\(formatter.string(from: start)) – \(formatter.string(from: end))"
     }

@@ -176,6 +176,8 @@ struct ProjectDetailView: View {
     @State private var jobTaskSort: TaskSortChoice = .overdueFirst
     @State private var jobTaskFiltersLoadedFor: String? = nil
     @State private var openVariationCount = 0
+    /// The organisation's former people, so one deleted person counts once on the Active users tile.
+    @State private var formerPeople: [[String: Any]] = []
     @State private var openedManageTile: DetailTile?
     @State private var showingLocationPage = false
     
@@ -387,6 +389,11 @@ struct ProjectDetailView: View {
                 await taskStore.loadData()
                 await refreshOpenVariationCount()
             }
+            Task {
+                guard canViewActiveOperatives, formerPeople.isEmpty,
+                      let organizationId = firebaseBackend.currentOrganization?.firestoreDocumentId else { return }
+                formerPeople = await firebaseBackend.loadFormerPeople(organizationId: organizationId)
+            }
         }
         .onChange(of: navigationDepth) { _, _ in
             Task { await refreshOpenVariationCount() }
@@ -497,9 +504,13 @@ struct ProjectDetailView: View {
     /// with an open booking). Memoised by its input.
     private var tileBadges: RulebookJobTileBadges {
         let jobId = project.id.uuidString
-        let people: [[String: Any]] = userStore.organizationUsers.map(RulebookRosterLists.levelRow)
-            + operativeStore.allOperatives.map { ["id": Booking.operativeMatchKey(for: $0.id), "email": $0.email] as [String: Any] }
-            + operativeStore.allManagers.map { ["id": $0.id.uuidString, "email": $0.email] as [String: Any] }
+        // RULEBOOK 1.160.0 (owner 23 Dec: "list and tile agree"): the people the Active users list matches bookings to.
+        let people = JobActiveUsersPeople(
+            users: userStore.bookingNameUsers,
+            operatives: operativeStore.allOperatives,
+            managers: operativeStore.allManagers,
+            formerPeople: formerPeople
+        )
         let input: [String: Any] = [
             "jobId": jobId,
             "bookings": bookingStore.bookings.filter { $0.projectId == project.id }.map { booking -> [String: Any] in
@@ -513,7 +524,8 @@ struct ProjectDetailView: View {
             },
             // RULEBOOK 1.91.0 §34: the Tasks badge counts the tasks this viewer may see (`visibleTasksForViewer`).
             "tasks": visibleJobTasks(taskStore.tasks.filter { $0.projectId == project.id }).map { ["projectId": jobId, "status": $0.status.rawValue] as [String: Any] },
-            "people": people,
+            "people": people.foldRows,
+            "formerPeople": people.formerPeople,
         ]
         return CanonicalBusinessEngine.jobTileBadges(input) ?? RulebookJobTileBadges(tentativeBookings: 0, openTasks: 0, activeUsers: 0)
     }
@@ -1919,28 +1931,11 @@ struct ProjectDetailView: View {
     }
 
     private func schedulingDayOvertimeTotal(_ date: Date) -> Double {
-        let p = firebaseBackend.payrollPolicy(for: date)
-        var t = 0.0
-        for b in bookingsForDate(date) {
-            t += b.overtimeHoursBeyondPaidStandard(policy: p)
-        }
-        for b in managerBookingsForDate(date) {
-            t += b.overtimeHoursBeyondPaidStandard(policy: p)
-        }
-        for b in subcontractorBookingsForDate(date) {
-            t += b.payrollMirrorBooking().overtimeHoursBeyondPaidStandard(policy: p)
-        }
-        return t
-    }
-
-    private func subcontractorApproximateHours(_ booking: SubcontractorBooking) -> Double {
-        let p = firebaseBackend.payrollPolicy(for: booking.date)
-        return booking.payrollMirrorBooking().paidBookedHours(policy: p)
-    }
-
-    private func subcontractorScheduleLabel(_ booking: SubcontractorBooking) -> String {
-        let p = firebaseBackend.payrollPolicy(for: booking.date)
-        return booking.payrollMirrorBooking().scheduleLabel(policy: p)
+        JobScheduleDayOvertime.hours(
+            bookings: bookingsForDate(date),
+            managerBookings: managerBookingsForDate(date),
+            policy: firebaseBackend.payrollPolicy(for: date)
+        )
     }
 
     private func formatSchedulingOTHours(_ hours: Double) -> String {
@@ -2479,7 +2474,6 @@ struct ProjectDetailView: View {
         let name = sub?.name ?? "Subcontractor"
         let operativeNames = booking.bookedOperativeNames(subcontractor: sub)
         let initials = PlannerUIInitials.from(name)
-        let ot = booking.payrollMirrorBooking().overtimeHoursBeyondPaidStandard(policy: firebaseBackend.payrollPolicy(for: booking.date))
         return Button {
             guard schedulingTapAction(.subcontractorBooking) == .edit else { return }
             subcontractorEditBooking = booking
@@ -2501,10 +2495,10 @@ struct ProjectDetailView: View {
                     }
                 }
                 Spacer(minLength: 4)
-                Text(subcontractorScheduleLabel(booking))
+                // Owner 23 Dec: a firm shows start to finish only, as on the week grid.
+                Text(JobScheduleDayFirm.timesText(booking, policy: firebaseBackend.payrollPolicy(for: booking.date)))
                     .font(.system(size: 11))
                     .foregroundStyle(ProjectWorksRevampColors.muted)
-                schedulingHoursPill(label: booking.payrollMirrorBooking().payrollHoursResult(policy: firebaseBackend.payrollPolicy(for: booking.date)).paidHoursLabel, hasOvertime: ot > 0.05)
                 Image(systemName: "chevron.right")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(ProjectWorksRevampColors.muted.opacity(0.7))
@@ -2556,13 +2550,9 @@ struct ProjectDetailView: View {
 
     private var canViewActiveOperatives: Bool {
         guard let user = userStore.displayUser else { return false }
-        if user.isSuperAdmin || user.permissions.adminAccess || user.role == .admin { return true }
-        guard user.permissions.manager else { return false }
-        let email = user.email.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-        return operativeStore.allManagers.contains { manager in
-            manager.email.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) == email
-                && project.allAssignedManagerIds.contains(manager.id)
-        }
+        return JobActiveUsersAccess.mayOpen(
+            user, project: project, managers: operativeStore.allManagers, users: userStore.organizationUsers
+        )
     }
 
     private func isPayeOperativeBooking(_ booking: Booking) -> Bool {
@@ -4758,6 +4748,7 @@ private struct AddProjectTaskView: View {
                     .foregroundStyle(NewTaskScreenPalette.muted)
                 DatePicker("", selection: $dueDate, displayedComponents: .date)
                     .closesCalendarOnDayPick(dueDate)
+                    .environment(\.timeZone, OrganizationRulebookContext.timeZone)
                     .accessibilityIdentifier("addProjectTask.datePicker")
                     .labelsHidden()
                     .tint(NewTaskScreenPalette.blue)
@@ -5029,7 +5020,7 @@ private struct AddProjectTaskView: View {
                     assignedManagerId: assignedManagerIds.first,
                     assignedOperativeIds: assignedOperativeIds,
                     assignedManagerIds: assignedManagerIds,
-                    dueDate: dueDate,
+                    dueDate: OrganizationRulebookContext.pickedDay(dueDate, stored: nil),
                     priority: priority,
                     status: .todo,
                     attachedFileURL: nil,
@@ -5395,6 +5386,7 @@ private struct EditProjectTaskView: View {
                 Section {
                     DatePicker(TaskRulebook.copy("form", "dueDateLabel", fallback: "Due date"), selection: $dueDate, displayedComponents: .date)
                         .closesCalendarOnDayPick(dueDate)
+                        .environment(\.timeZone, OrganizationRulebookContext.timeZone)
                         .accessibilityIdentifier("editProjectTask.schedule")
                 } header: {
                     Text(TaskRulebook.copy("form", "dueDateLabel", fallback: "Due date"))
@@ -5502,7 +5494,8 @@ private struct EditProjectTaskView: View {
             updatedTask.items = items
             // RULEBOOK 1.89.0 §34 bug B4: an edit never resets ticks; only ticks on removed items go.
             updatedTask.completedItemIds = TaskRulebook.checklistAfterEdit(items: items, completedItemIds: current.completedItemIds)
-            updatedTask.dueDate = dueDate
+            // The day is the organisation's, as every list reads it; a day not changed here keeps its stored value.
+            updatedTask.dueDate = OrganizationRulebookContext.pickedDay(dueDate, stored: task.dueDate)
             updatedTask.priority = priority
             // Bug B7: To do / In progress only; a completed task keeps Completed and its who / when.
             let nextStatus = TaskRulebook.editStatus(stored: current.status, chosen: status)
@@ -7422,4 +7415,33 @@ private struct TaskPersonMultiSelectView: View {
 enum JobSchedulingAccessCopy {
     static let noAccessTitle = "You can't open scheduling"
     static let noAccessMessage = "Scheduling is for admins and managers. Your own bookings are on My Schedule."
+}
+
+/// Who opens a job's Active users: its tile, and the button on the job's Location page.
+enum JobActiveUsersAccess {
+    /// RULEBOOK 1.160.0 §21 (owner 23 Dec) `canViewJobActiveUsers`: admins, and any manager of the job linked by any id
+    /// they go by, their account included; or whoever could already open it here.
+    static func mayOpen(_ user: AppUser, project: Project, managers: [Manager], users: [AppUser]) -> Bool {
+        let rulebookAllows = CanonicalBusinessEngine.canViewJobActiveUsers(
+            viewer: RulebookRosterLists.levelRow(user),
+            job: project.jobAccessFields,
+            managers: managers.map { ["id": $0.firestoreDocumentId, "email": $0.email] },
+            roster: users.map {
+                ["id": $0.id, "email": $0.email, "formerUserIds": $0.formerUserIds, "sameEmailUserIds": $0.sameEmailUserIds] as [String: Any]
+            }
+        )
+        return rulebookAllows || couldAlreadyOpen(user, project: project, managers: managers)
+    }
+
+    /// This app's check before 1.160.0. The rulebook refuses a manager or admin who is also in operative mode ("never an
+    /// operative"); they keep their way in here until the owner decides.
+    private static func couldAlreadyOpen(_ user: AppUser, project: Project, managers: [Manager]) -> Bool {
+        if user.isSuperAdmin || user.permissions.adminAccess || user.role == .admin { return true }
+        guard user.permissions.manager else { return false }
+        let email = user.email.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        return managers.contains { manager in
+            manager.email.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) == email
+                && project.allAssignedManagerIds.contains(manager.id)
+        }
+    }
 }

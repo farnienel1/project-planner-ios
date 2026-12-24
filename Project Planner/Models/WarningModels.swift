@@ -90,63 +90,10 @@ nonisolated struct Warning: Identifiable, Hashable, Codable, Sendable {
         operativeClash?.date ?? managerClash?.date ?? occurrenceDate
     }
 
-    /// Human-readable summary for admin notifications when a warning is removed without resolving.
+    /// What the Dismiss question and the admins' notice say about this warning: `warningDismissRequest`'s `detail`
+    /// (RULEBOOK 1.149.0 §5; owner 23 Dec: "2.5h overlap", and web's words for an unbooked day).
     var removalNotificationDetail: String {
-        let dateText = occurrenceDate.map {
-            $0.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).year())
-        } ?? ""
-
-        switch type {
-        case .operativeBookingClash:
-            if let clash = operativeClash {
-                let places = clash.allEntries.map { entry in
-                    if let jobNumber = entry.jobNumber {
-                        if let siteName = entry.siteName {
-                            return "\(jobNumber) (\(siteName))"
-                        }
-                        return jobNumber
-                    }
-                    return entry.locationLabel
-                }.joined(separator: " · ")
-                return "\(clash.operativeName) on \(dateText): \(title). \(places). \(clash.overlapSummary)."
-            }
-        case .managerLocationClash:
-            if let clash = managerClash {
-                let places = clash.allEntries.map { entry in
-                    if let jobNumber = entry.jobNumber {
-                        if let siteName = entry.siteName {
-                            return "\(jobNumber) (\(siteName))"
-                        }
-                        return jobNumber
-                    }
-                    return entry.locationLabel
-                }.joined(separator: " · ")
-                return "\(clash.personName) on \(dateText): \(title). \(places). \(clash.overlapSummary)."
-            }
-        case .unbookedLabour:
-            if let detail = unbookedLabour {
-                let names = detail.names.joined(separator: ", ")
-                return "\(title) on \(dateText): \(names). \(message)"
-            }
-        case .annualLeave:
-            if let detail = annualLeave {
-                let gap = detail.missingRanges.joined(separator: ", ")
-                if gap.isEmpty {
-                    return "\(detail.personName) on \(dateText): \(title). \(message)"
-                }
-                return "\(detail.personName) on \(dateText): \(title). Missing \(gap) (\(detail.missingHours)h). \(message)"
-            }
-        case .materialsCutoff:
-            if let detail = materialsCutoff {
-                return "\(title): \(detail.jobNumber) · \(detail.siteName). \(message)"
-            }
-        case .qualificationExpiry, .operativeNotVerified:
-            break
-        }
-        if dateText.isEmpty {
-            return "\(title). \(message)"
-        }
-        return "\(title) on \(dateText). \(message)"
+        dismissRequest()?["detail"] as? String ?? "\(title). \(message)"
     }
 
     struct ClashTimelineEntry: Hashable, Codable, Sendable {
@@ -385,20 +332,6 @@ nonisolated enum WarningTimelineMath: Sendable {
             return String(format: "%d:%02d", h, min)
         }
         return "\(hhmm(start)) – \(hhmm(end))"
-    }
-
-    nonisolated static func formatOverlapSummary(minutes: Int) -> (summary: String, detail: String) {
-        if minutes >= dayMinutes - 30 {
-            return ("Whole day clash", "Two locations booked at the same time")
-        }
-        let hours = Double(minutes) / 60.0
-        let hStr: String
-        if abs(hours - hours.rounded()) < 0.05 {
-            hStr = String(format: "%.0f", hours.rounded())
-        } else {
-            hStr = String(format: "%.1f", hours)
-        }
-        return ("\(hStr)-hour overlap", "Both bookings active during the overlapping period")
     }
 
     nonisolated static func placeWord(_ count: Int) -> String {

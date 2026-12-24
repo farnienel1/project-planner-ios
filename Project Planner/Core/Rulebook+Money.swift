@@ -74,8 +74,39 @@ nonisolated struct RulebookTimesheetTotals: Hashable, Sendable {
     }
 }
 
+/// RULEBOOK 1.151.0 §8 `timesheetTotalsShown(input)`: the person's totals block — `timesheetTotals`, with the words and
+/// the struck amount beside them.
+nonisolated struct RulebookTimesheetTotalsShown: Hashable, Sendable {
+    let totals: RulebookTimesheetTotals
+    /// "Extras (price work & expenses)", or "Approved extras" once the line manager has signed.
+    let extrasLabel: String
+    /// The submitted amount, struck through, when the line manager's decisions changed it.
+    let extrasWas: Double?
+    /// "Includes line manager adjustments" when they moved the total (owner 23 Dec), else nil.
+    let note: String?
+
+    init?(json: Any?) {
+        guard let row = json as? [String: Any],
+              let totals = RulebookTimesheetTotals(json: row["totals"]),
+              let extrasLabel = row["extrasLabel"] as? String else { return nil }
+        self.totals = totals
+        self.extrasLabel = extrasLabel
+        extrasWas = (row["extrasWas"] as? NSNumber)?.doubleValue
+        note = row["note"] as? String
+    }
+}
+
 extension CanonicalBusinessEngine {
     nonisolated private static let timesheetTotalsMemo = RulebookAnswerMemo<String, RulebookTimesheetTotals>(limit: 1024)
+    nonisolated private static let timesheetTotalsShownMemo = RulebookAnswerMemo<String, RulebookTimesheetTotalsShown>(limit: 256)
+
+    /// `timesheetTotalsShown({ …the input of timesheetTotals, managerHasSigned })`. Nil when the script did not answer.
+    nonisolated static func timesheetTotalsShown(_ input: [String: Any]) -> RulebookTimesheetTotalsShown? {
+        guard let key = rulebookMemoKey(input) else { return nil }
+        return timesheetTotalsShownMemo.value(for: key) {
+            RulebookTimesheetTotalsShown(json: callJSON("timesheetTotalsShown", arguments: [input]))
+        }
+    }
 
     /// RULEBOOK 1.22.0 `timesheetTotals({ sheet, payrollLines, extrasMode, timesheetDays?, timeZone?,
     /// applyLabourReviews? })` — the same input as `timesheetInvoiceRows`. Memoised by the exact input. Nil when the
@@ -196,6 +227,35 @@ enum TimesheetTotalsSource {
         subject: AppUser? = nil,
         period: ClosedRange<Date>? = nil
     ) -> RulebookTimesheetTotals? {
+        CanonicalBusinessEngine.timesheetTotals(
+            totalsInput(lines: lines, draft: draft, decided: decided, reviewing: reviewing, subject: subject, period: period)
+        )
+    }
+
+    /// `timesheetTotalsShown` for the person's own sheet: the same totals, with the rulebook's words beside them. What the
+    /// line manager's decisions pay, labour lines too, before they sign as well (1.167.0 `decisionsApply`).
+    static func shown(
+        lines: [TimesheetPayrollLineItem],
+        draft: TimesheetDraft,
+        managerHasSigned: Bool,
+        subject: AppUser? = nil,
+        period: ClosedRange<Date>? = nil
+    ) -> RulebookTimesheetTotalsShown? {
+        // RULEBOOK 1.55.0 (review of #344): a revision is priced `decided` for everyone (its copied decisions stand).
+        let decided = TimesheetDraftAdjustments.decisionsApply(draft) || (draft.revision ?? 0) > 0
+        var input = totalsInput(lines: lines, draft: draft, decided: decided, reviewing: false, subject: subject, period: period)
+        input["managerHasSigned"] = managerHasSigned
+        return CanonicalBusinessEngine.timesheetTotalsShown(input)
+    }
+
+    private static func totalsInput(
+        lines: [TimesheetPayrollLineItem],
+        draft: TimesheetDraft,
+        decided: Bool,
+        reviewing: Bool,
+        subject: AppUser?,
+        period: ClosedRange<Date>?
+    ) -> [String: Any] {
         var input: [String: Any] = [
             "sheet": sheetJSON(draft, reviewing: reviewing),
             "payrollLines": lines.map(\.rulebookTotalsJSON),
@@ -209,7 +269,7 @@ enum TimesheetTotalsSource {
         if let subject, let period, let days = timesheetDays(for: subject, period: period) {
             input["timesheetDays"] = days
         }
-        return CanonicalBusinessEngine.timesheetTotals(input)
+        return input
     }
 }
 
@@ -383,6 +443,22 @@ extension CanonicalBusinessEngine {
         return (callJSON("variationNumberTaken", arguments: [rows, voNumber, exceptId.map { $0 as Any } ?? NSNull()]) as? NSNumber)?.boolValue
     }
 
+    /// RULEBOOK 1.146.0 §22 `newVariationNumberChoice(typed, existing)`: the number a new variation is saved with, trimmed,
+    /// and why it is refused. Nil when the script did not answer.
+    nonisolated static func newVariationNumberChoice(
+        _ typed: String,
+        existing: [(id: String, voNumber: String, formerNumbers: [String])]
+    ) -> (voNumber: String, error: String?)? {
+        let rows: [[String: Any]] = existing.map { row in
+            var out = variationIssuedNumberRow(voNumber: row.voNumber, formerNumbers: row.formerNumbers)
+            out["id"] = row.id
+            return out
+        }
+        guard let answer = callJSON("newVariationNumberChoice", arguments: [typed, rows]) as? [String: Any],
+              let voNumber = answer["voNumber"] as? String else { return nil }
+        return (voNumber, answer["error"] as? String)
+    }
+
     /// RULEBOOK 1.96.0 `VariationIssuedNumberRow`: `{ voNumber, numberHistory: [{ from }] }`.
     nonisolated static func variationIssuedNumberRow(voNumber: String, formerNumbers: [String]) -> [String: Any] {
         ["voNumber": voNumber, "numberHistory": formerNumbers.map { ["from": $0] }]
@@ -474,22 +550,6 @@ extension ManagerSiteBooking {
 // MARK: - Weekly Report approved-timesheet feed (§7, `weeklyReportTimesheetFeed.ts`)
 
 extension CanonicalBusinessEngine {
-    /// RULEBOOK 1.22.0 `mergeTimesheetFeedWeeks(weeks, people, timeZone)`: one approved week per person and week start
-    /// (input order decides the primary week). Nil when the script did not answer.
-    nonisolated static func mergeTimesheetFeedWeeks(weeks: [[String: Any]], people: [[String: Any]], timeZone: String) -> [[String: Any]]? {
-        callJSON("mergeTimesheetFeedWeeks", arguments: [weeks, people, timeZone]) as? [[String: Any]]
-    }
-
-    /// RULEBOOK 1.22.0 `timesheetFeedCovers(weeks, userIds, day, timeZone)`. Nil when the script did not answer.
-    nonisolated static func timesheetFeedCovers(weeks: [[String: Any]], userIds: [String], dayKey: String, timeZone: String) -> Bool? {
-        (callJSON("timesheetFeedCovers", arguments: [weeks, userIds, dayKey, timeZone]) as? NSNumber)?.boolValue
-    }
-
-    /// RULEBOOK 1.22.0 `timesheetFeedLabourLines(weeks, range, timeZone)` → `[{ weekIndex, line }]`.
-    nonisolated static func timesheetFeedLabourLines(weeks: [[String: Any]], startDayKey: String, endDayKey: String, timeZone: String) -> [[String: Any]]? {
-        callJSON("timesheetFeedLabourLines", arguments: [weeks, ["start": startDayKey, "end": endDayKey], timeZone]) as? [[String: Any]]
-    }
-
     /// RULEBOOK 1.22.0 `timesheetFeedMoneyLines(weeks, kind, range, timeZone)` → `[{ weekIndex, line }]`.
     nonisolated static func timesheetFeedMoneyLines(weeks: [[String: Any]], kind: String, startDayKey: String, endDayKey: String, timeZone: String) -> [[String: Any]]? {
         callJSON("timesheetFeedMoneyLines", arguments: [weeks, kind, ["start": startDayKey, "end": endDayKey], timeZone]) as? [[String: Any]]

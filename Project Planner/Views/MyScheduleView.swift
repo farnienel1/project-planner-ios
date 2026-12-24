@@ -1341,9 +1341,10 @@ struct ManagerScheduleContentView: View {
             Text(weekendMixMessage ?? "")
         }
         .sheet(isPresented: $showingCalendarDestinationPicker) {
+            let week = calendarWeek
             ScheduleCalendarDestinationPicker(
-                events: weekExportEvents,
-                onResult: { addToCalendarMessage = $0 },
+                events: week?.events ?? [],
+                onResult: { addToCalendarMessage = week?.adding(leftOutTo: $0) ?? $0 },
                 onDismiss: { showingCalendarDestinationPicker = false }
             )
         }
@@ -1428,10 +1429,12 @@ struct ManagerScheduleContentView: View {
         locationType: ManagerLocationType,
         locationId: UUID?,
         customLocationName: String?,
+        otMultiplierOverride: Double?,
         ignoringBookingId: UUID? = nil
     ) -> Bool {
         // RULEBOOK 1.20.2 §2 `isSameBookingRequest`: same slot, place and — for custom hours — the same start, finish
-        // and break. `mySiteBookings` are already this person's, so the person is the same on both sides.
+        // and break; and the same overtime rate (1.125.0). `mySiteBookings` are already this person's, so the person is
+        // the same on both sides.
         let request = RulebookBookingRequest(
             personId: "me",
             dayKey: OrganizationRulebookContext.dayKey(day),
@@ -1441,7 +1444,8 @@ struct ManagerScheduleContentView: View {
             customLocationName: customLocationName,
             workStartTime: workStart,
             workEndTime: workEnd,
-            isBreakRemoved: breakRemoved
+            isBreakRemoved: breakRemoved,
+            otMultiplierOverride: otMultiplierOverride
         )
         return mySiteBookings(on: day)
             .filter { $0.id != ignoringBookingId }
@@ -1530,6 +1534,7 @@ struct ManagerScheduleContentView: View {
                     locationType: locationType,
                     locationId: locationId,
                     customLocationName: customLocationName,
+                    otMultiplierOverride: storedOvertimeRate(overtimeRate, timeSlot: timeSlot, on: day),
                     ignoringBookingId: replaceBookingId
                 ) {
                     clashRows.append(.doubleBooking(
@@ -2169,6 +2174,12 @@ struct ManagerScheduleContentView: View {
         .padding(.bottom, 12)
     }
 
+    /// RULEBOOK 1.32.0 §25 (decision A): stored only when the rate differs from this day's organisation rate
+    /// (`overtimeMultiplierCreateFields`); custom hours only.
+    private func storedOvertimeRate(_ chosen: Double?, timeSlot: ManagerTimeSlot, on day: Date) -> Double? {
+        timeSlot == .customHours ? CanonicalBusinessEngine.createOtMultiplierOverride(chosen: chosen, on: day) : nil
+    }
+
     /// Returns the save's task (started at once, as before) so the action plays one feedback sound for every day.
     @discardableResult
     private func saveBooking(
@@ -2194,11 +2205,7 @@ struct ManagerScheduleContentView: View {
             workStartTime: workStartTime,
             workEndTime: workEndTime,
             isBreakRemoved: isBreakRemoved,
-            // RULEBOOK 1.32.0 §25 (decision A): stored only when the rate differs from this day's organisation rate
-            // (`overtimeMultiplierCreateFields`); custom hours only.
-            otMultiplierOverride: timeSlot == .customHours
-                ? CanonicalBusinessEngine.createOtMultiplierOverride(chosen: overtimeRate, on: date)
-                : nil
+            otMultiplierOverride: storedOvertimeRate(overtimeRate, timeSlot: timeSlot, on: date)
         )
         return Task {
             await managerScheduleStore.saveBooking(b, replacing: replacing)
@@ -2218,35 +2225,19 @@ struct ManagerScheduleContentView: View {
         weekDates.flatMap { myOperativeBookings(on: $0) }
     }
 
-    private var weekExportEvents: [ScheduleCalendarEvent] {
-        var events: [ScheduleCalendarEvent] = []
-        for b in myManagerBookingsThisWeek {
-            let policy = payrollPolicy(for: b.date)
-            let block = b.calendarBlock(on: b.date, policy: policy)
-            events.append(ScheduleCalendarEvent(
-                title: "\(locationNameString(for: b)) – \(b.scheduleLabel(policy: policy))",
-                start: block.start,
-                end: block.end
-            ))
-        }
-        for b in myOperativeBookingsThisWeek {
-            guard let project = projectStore.projects.first(where: { $0.id == b.projectId }) ??
-                    projectStore.smallWorks.first(where: { $0.id == b.projectId }) else { continue }
-            let policy = payrollPolicy(for: b.date)
-            let block = b.calendarBlock(on: b.date, policy: policy)
-            events.append(ScheduleCalendarEvent(
-                title: "\(project.jobNumber) \(project.siteName) – \(b.scheduleLabel(policy: policy))",
-                start: block.start,
-                end: block.end
-            ))
-        }
-        return events
+    /// RULEBOOK 1.153.0 §10 `scheduleCalendarEvents` over the week's bookings shown here.
+    private var calendarWeek: ScheduleCalendarWeek? {
+        ScheduleCalendarInput.week(
+            bookings: myOperativeBookingsThisWeek,
+            managerBookings: myManagerBookingsThisWeek,
+            jobs: projectStore.projects + projectStore.smallWorks
+        )
     }
 
     private var addManagerWeekToCalendarButton: some View {
         Button {
-            if weekExportEvents.isEmpty {
-                addToCalendarMessage = "No bookings this week to add."
+            if let message = ScheduleCalendarWeek.nothingToAddMessage(calendarWeek) {
+                addToCalendarMessage = message
             } else {
                 showingCalendarDestinationPicker = true
             }
@@ -2887,6 +2878,7 @@ struct ManagerBookingSheet: View {
             var stored = existing.bookingRequest
             stored.personId = "me"
             stored.customLocationName = nil
+            stored.otMultiplierOverride = nil // no rate on this sheet either
             return CanonicalBusinessEngine.isSameBookingRequest(stored, request)
         }
     }
@@ -3062,9 +3054,10 @@ struct OperativeScheduleContentView: View {
             if let msg = addToCalendarMessage { Text(msg) }
         }
         .sheet(isPresented: $showingCalendarDestinationPicker) {
+            let week = calendarWeek
             ScheduleCalendarDestinationPicker(
-                events: weekExportEvents,
-                onResult: { addToCalendarMessage = $0 },
+                events: week?.events ?? [],
+                onResult: { addToCalendarMessage = week?.adding(leftOutTo: $0) ?? $0 },
                 onDismiss: { showingCalendarDestinationPicker = false }
             )
         }
@@ -3283,35 +3276,19 @@ struct OperativeScheduleContentView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private var weekExportEvents: [ScheduleCalendarEvent] {
-        var events: [ScheduleCalendarEvent] = []
-        for b in myBookingsThisWeek {
-            guard let project = projectStore.projects.first(where: { $0.id == b.projectId }) ??
-                    projectStore.smallWorks.first(where: { $0.id == b.projectId }) else { continue }
-            let policy = payrollPolicy(for: b.date)
-            let block = b.calendarBlock(on: b.date, policy: policy)
-            events.append(ScheduleCalendarEvent(
-                title: "\(project.jobNumber) \(project.siteName) – \(b.scheduleLabel(policy: policy))",
-                start: block.start,
-                end: block.end
-            ))
-        }
-        for b in myManagerAttendanceThisWeek {
-            let policy = payrollPolicy(for: b.date)
-            let block = b.calendarBlock(on: b.date, policy: policy)
-            events.append(ScheduleCalendarEvent(
-                title: "\(managerSelfBookingTitle(b)) – \(b.scheduleLabel(policy: policy))",
-                start: block.start,
-                end: block.end
-            ))
-        }
-        return events
+    /// RULEBOOK 1.153.0 §10 `scheduleCalendarEvents` over the week's bookings shown here.
+    private var calendarWeek: ScheduleCalendarWeek? {
+        ScheduleCalendarInput.week(
+            bookings: myBookingsThisWeek,
+            managerBookings: myManagerAttendanceThisWeek,
+            jobs: projectStore.projects + projectStore.smallWorks
+        )
     }
 
     private var addToCalendarButton: some View {
         Button {
-            if weekExportEvents.isEmpty {
-                addToCalendarMessage = "No bookings this week to add."
+            if let message = ScheduleCalendarWeek.nothingToAddMessage(calendarWeek) {
+                addToCalendarMessage = message
             } else {
                 showingCalendarDestinationPicker = true
             }

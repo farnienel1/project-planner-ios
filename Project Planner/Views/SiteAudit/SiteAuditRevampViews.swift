@@ -280,6 +280,7 @@ struct SiteAuditDetailsStepView: View {
                         ) {
                             DatePicker("", selection: $selectedDate, displayedComponents: .date)
                                 .closesCalendarOnDayPick(selectedDate)
+                                .environment(\.timeZone, OrganizationRulebookContext.timeZone)
                                 .accessibilityIdentifier("siteAuditDetailsStep.datePicker")
                                 .labelsHidden()
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -777,7 +778,7 @@ struct SiteAuditPreviewStepView: View {
                     .frame(height: 1)
                 HStack(alignment: .top, spacing: 12) {
                     metaCol("Project", "\(project.jobNumber) · \(project.siteName)")
-                    metaCol("Date", date.formatted(date: .abbreviated, time: .omitted))
+                    metaCol("Date", date.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, timeZone: OrganizationRulebookContext.timeZone)))
                 }
             }
             .foregroundStyle(.white)

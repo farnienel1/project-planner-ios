@@ -434,8 +434,15 @@ nonisolated enum JobAccessContext {
     nonisolated(unsafe) private(set) static var ownBookingIds: [String] = []
     /// The stored ids of the jobs this device loaded (a restricted manager's visible jobs).
     nonisolated(unsafe) private(set) static var visibleJobIds: [String] = []
-    /// The job ids named by an operative's own bookings (single-document job reads).
+    /// The job ids named by an operative's own bookings (single-document job reads while `enforcedReads` is off).
     nonisolated(unsafe) private(set) static var operativeJobIds: [String] = []
+    /// The job ids an operative reads one by one with `enforcedReads` on: `operativeJobIds`, the jobs of their tasks and
+    /// deadlines and those of job-linked manager site bookings (`refreshOperativeJobIds`).
+    nonisolated(unsafe) private(set) static var enforcedOperativeJobIds: [String] = []
+    /// What `enforcedOperativeJobIds` adds, each as last loaded for the open organisation.
+    nonisolated(unsafe) private static var managerSiteJobIds: [String] = []
+    nonisolated(unsafe) private static var loadedTasks: [ProjectTask] = []
+    nonisolated(unsafe) private static var deadlineJobIds: [String] = []
 
     private static func post() {
         DispatchQueue.main.async {
@@ -492,6 +499,7 @@ nonisolated enum JobAccessContext {
 
     @MainActor static func updateManagers(_ rows: [Manager]) {
         managers = rows.map { ["id": $0.firestoreDocumentId, "email": $0.email] }
+        refreshOperativeJobIds()
     }
 
     @MainActor static func updateAccounts(_ users: [AppUser]) {
@@ -519,6 +527,7 @@ nonisolated enum JobAccessContext {
         guard next != operativeRows else { return }
         operativeRows = next
         recomputeOwnBookingIds()
+        refreshOperativeJobIds()
     }
 
     private static func recomputeOwnBookingIds() {
@@ -531,16 +540,62 @@ nonisolated enum JobAccessContext {
         updateOwnBookingIds(ids)
     }
 
-    /// Labour and manager site bookings on screen: the job ids an operative reads one by one (`jobQueryPlan`).
-    /// Every labour booking's job, cancelled ones included, as web `replanOperativeJobs` passes them; the job lists
-    /// still show only the jobs of bookings that occupy a day. Filtering here first meant iOS read fewer job
-    /// documents than web for the same operative.
-    @MainActor static func updateOperativeJobIds(bookings: [Booking], managerBookings: [ManagerSiteBooking]) {
-        var ids = bookings.map(\.storedProjectId)
-        for booking in managerBookings where booking.locationType == .project || booking.locationType == .smallWork {
-            if let key = booking.locationKey ?? booking.locationId.map({ WorkDocumentKeys.storedId(for: $0) }) { ids.append(key) }
+    /// Labour bookings on screen. Every labour booking's job, cancelled ones included, as web `replanOperativeJobs`
+    /// passes them; the job lists still show only the jobs of bookings that occupy a day. Filtering here first meant
+    /// iOS read fewer job documents than web for the same operative.
+    @MainActor static func updateOperativeJobIds(bookings: [Booking]) {
+        updateOperativeJobIds(bookings.map(\.storedProjectId))
+        refreshOperativeJobIds()
+    }
+
+    /// Manager site bookings on screen: the job of each one on a project or a small work.
+    @MainActor static func updateOperativeJobIds(managerBookings: [ManagerSiteBooking]) {
+        managerSiteJobIds = managerBookings
+            .filter { $0.locationType == .project || $0.locationType == .smallWork }
+            .compactMap(\.storedLocationId)
+        refreshOperativeJobIds()
+    }
+
+    /// The organisation's tasks (one with no job names nothing to read).
+    @MainActor static func updateOperativeJobIds(tasks: [ProjectTask]) {
+        loadedTasks = tasks.filter { $0.projectKey != "" }
+        refreshOperativeJobIds()
+    }
+
+    /// The signed-in person's deadline jobs, as stored (`deadlineAssignedProjectIds`).
+    @MainActor static func updateOperativeJobIds(deadlineJobIds ids: [String]) {
+        deadlineJobIds = ids
+        refreshOperativeJobIds()
+    }
+
+    /// The `documentIds` of an operative's `jobQueryPlan`. Owner decision 20 Dec: with `enforcedReads` on they are also the
+    /// jobs of their tasks, deadlines and manager site bookings (§17, §21). While it is off, exactly the jobs of their
+    /// bookings as before, so no list changes until the owner switches it on.
+    static func jobDocumentIds(enforced: Bool) -> [String] {
+        enforced ? enforcedOperativeJobIds : operativeJobIds
+    }
+
+    /// Works out `enforcedOperativeJobIds` as web `replanOperativeJobs`: `operativeJobIds(viewer, context)` over tasks and
+    /// deadlines, plus manager site bookings. Only ever adds to the jobs of their labour bookings. Staff read whole
+    /// collections (`readsEveryBooking`), so nothing is worked out for them.
+    @MainActor static func refreshOperativeJobIds() {
+        var ids = operativeJobIds
+        if let viewer = readViewer, !CanonicalBusinessEngine.readsEveryBooking(viewer) {
+            var context = WorksListContextBuilder.context(
+                operatives: [],
+                bookings: [],
+                managerSiteBookings: [],
+                tasks: loadedTasks,
+                deadlineJobIds: deadlineJobIds
+            )
+            context.operatives = operativeRows.map { ["id": $0.id, "email": $0.email ?? ""] }
+            ids += CanonicalBusinessEngine.operativeJobIds(viewer: viewer, context: context) + managerSiteJobIds
         }
-        updateOperativeJobIds(ids)
+        let next = sortedUnique(ids)
+        guard next != enforcedOperativeJobIds else { return }
+        enforcedOperativeJobIds = next
+        // Off: no read plan uses these ids. Switching it on re-plans by itself (`SecuritySwitchContext.update`).
+        if SecuritySwitchContext.enforcedReads { post() }
     }
 
     static func updateOwnBookingIds(_ ids: [String]) {
@@ -693,6 +748,10 @@ nonisolated enum JobAccessContext {
         ownBookingIds = []
         visibleJobIds = []
         operativeJobIds = []
+        enforcedOperativeJobIds = []
+        managerSiteJobIds = []
+        loadedTasks = []
+        deadlineJobIds = []
     }
 
     /// `jobManagerUserIds(job, managers, accounts)` against the loaded managers list and roster. Nil when the
@@ -752,6 +811,7 @@ extension UserStore {
         // RULEBOOK 1.56.0 §9 (owner answer 17 Nov Q2): only the operative level (`permissionLevelOf`) is narrowed.
         JobAccessContext.updateLeaveViewer(operativeLevel: readUser?.permissionLevel == .operative, email: readUser?.email)
         JobAccessContext.updateViewer(currentUser.flatMap { $0.isProvisional ? nil : jobAccessViewer(for: $0) })
+        JobAccessContext.refreshOperativeJobIds()
     }
 
     // MARK: Gates the screens call

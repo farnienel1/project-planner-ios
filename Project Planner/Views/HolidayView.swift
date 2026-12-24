@@ -1410,18 +1410,23 @@ struct HolidayView: View {
         return days
     }
 
+    /// RULEBOOK 1.160.0 §9 `leavePhoneLists`: the signed-in person's own lists, one row per record (owner 23 Dec), so
+    /// each booking can be cancelled on its own.
+    private var ownLeaveLists: (upcoming: [HolidayBooking], requests: [HolidayBooking]) {
+        let mine = holidayStore.myBookings(account: userStore.currentUser, operatives: operativeStore.allOperatives, operativeId: currentOperative?.id)
+        return CanonicalBusinessEngine.leavePhoneLists(
+            mine,
+            selfBooks: canShowSelfServeBookedAnnualLeave,
+            todayDayKey: OrganizationRulebookContext.dayKey(Date())
+        ) ?? OwnLeaveLists.withoutTheRulebook(mine, calendar: calendar, now: Date())
+    }
+
     private var upcomingLeaveSection: some View {
-        let today = calendar.startOfDay(for: Date())
-        let upcoming = holidayStore.myBookings(account: userStore.currentUser, operatives: operativeStore.allOperatives, operativeId: currentOperative?.id)
-            .filter { booking in
-                booking.status != .rejected && calendar.startOfDay(for: booking.endDate) >= today
-            }
-            .sorted { $0.startDate < $1.startDate }
-        let spans = AnnualLeaveDateFormat.displaySpans(from: upcoming, calendar: calendar)
+        let upcoming = ownLeaveLists.upcoming
         return VStack(alignment: .leading, spacing: 8) {
             Text("Upcoming leave")
                 .font(.system(.title3, design: .rounded).weight(.bold))
-            if spans.isEmpty {
+            if upcoming.isEmpty {
                 Text("Approved and pending leave from today onwards will show here, grouped by the days you booked.")
                     .font(.subheadline)
                     .foregroundStyle(AnnualLeavePalette.ink3)
@@ -1430,12 +1435,11 @@ struct HolidayView: View {
                     .background(PPColor.card)
                     .clipShape(RoundedRectangle(cornerRadius: PPMetrics.rowCardRadius, style: .continuous))
             } else {
-                ForEach(spans) { span in
+                ForEach(upcoming) { booking in
                     HolidayRowView(
-                        booking: span.primary,
-                        titleOverride: span.title,
+                        booking: booking,
                         actionTitle: canShowSelfServeBookedAnnualLeave ? "Remove" : "Request cancellation",
-                        onRequestCancellation: leaveRowAction(for: span.primary)
+                        onRequestCancellation: leaveRowAction(for: booking)
                     )
                 }
             }
@@ -1443,13 +1447,7 @@ struct HolidayView: View {
     }
 
     private var ownRequestsSection: some View {
-        let today = calendar.startOfDay(for: Date())
-        let mine = holidayStore.myBookings(account: userStore.currentUser, operatives: operativeStore.allOperatives, operativeId: currentOperative?.id)
-            .filter {
-                $0.status == .pending || $0.cancellationRequestedAt != nil ||
-                    ($0.status == .rejected && calendar.startOfDay(for: $0.endDate) >= today)
-            }
-            .sorted { $0.startDate > $1.startDate }
+        let mine = ownLeaveLists.requests
         return VStack(alignment: .leading, spacing: 8) {
             Text("Your requests")
                 .font(.system(.title3, design: .rounded).weight(.bold))
@@ -2324,12 +2322,7 @@ struct HolidayView: View {
         guard request.cancellationRequestedAt == nil else { return [] }
         guard let myManagerId = assignedApproverUserId(for: request) else { return [] }
         return holidayStore.bookings
-            .filter { $0.id != request.id && $0.status == .approved && $0.cancellationRequestedAt == nil }
-            .filter { booking in
-                assignedApproverUserId(for: booking) == myManagerId &&
-                booking.startDate <= request.endDate &&
-                booking.endDate >= request.startDate
-            }
+            .filter { LeaveAlsoOff.counts($0, beside: request) && assignedApproverUserId(for: $0) == myManagerId }
             .compactMap { booking in
                 if let uid = booking.userId,
                    let user = userStore.organizationUsers.first(where: { $0.id == uid }) {
@@ -2341,6 +2334,35 @@ struct HolidayView: View {
                 }
                 return nil
             }
+    }
+}
+
+/// "Upcoming leave" and "Your requests" when the rulebook did not answer: this app's filters before 1.160.0, so nobody's
+/// leave reads as not there.
+enum OwnLeaveLists {
+    static func withoutTheRulebook(
+        _ mine: [HolidayBooking], calendar: Calendar, now: Date
+    ) -> (upcoming: [HolidayBooking], requests: [HolidayBooking]) {
+        let today = calendar.startOfDay(for: now)
+        let notEnded = { (booking: HolidayBooking) in calendar.startOfDay(for: booking.endDate) >= today }
+        return (
+            upcoming: mine
+                .filter { $0.status != .rejected && notEnded($0) }
+                .sorted { $0.startDate < $1.startDate },
+            requests: mine
+                .filter { $0.status == .pending || $0.cancellationRequestedAt != nil || ($0.status == .rejected && notEnded($0)) }
+                .sorted { $0.startDate > $1.startDate }
+        )
+    }
+}
+
+/// The leave beside a request in "Also off".
+enum LeaveAlsoOff {
+    /// Approved leave on the request's dates. RULEBOOK §9 (register 23 Dec): leave with a cancellation still waiting is
+    /// approved leave until the cancellation is agreed, so it counts.
+    static func counts(_ booking: HolidayBooking, beside request: HolidayBooking) -> Bool {
+        booking.id != request.id && booking.status == .approved &&
+            booking.startDate <= request.endDate && booking.endDate >= request.startDate
     }
 }
 
@@ -2397,14 +2419,13 @@ private struct HalfDayHolidayBookingEditorSheet: View {
 
 struct HolidayRowView: View {
     let booking: HolidayBooking
-    var titleOverride: String? = nil
     var actionTitle: String = "Request cancellation"
     var onRequestCancellation: (() -> Void)? = nil
 
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(titleOverride ?? AnnualLeaveDateFormat.bookingTitle(booking))
+                Text(AnnualLeaveDateFormat.bookingTitle(booking))
                     .font(.body.weight(.semibold))
                     .foregroundStyle(AnnualLeavePalette.ink)
                 Text(booking.timeSlot.rawValue)

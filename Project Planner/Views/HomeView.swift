@@ -951,7 +951,7 @@ struct HomeView: View {
 
     private var quickActionCustomizeHintKey: String {
         let uid = quickActionStorageKeyUserId ?? "anonymous"
-        return "homeQuickActionCustomizeHint.\(uid)"
+        return CanonicalBusinessEngine.homeQuickActionHintStorageKey(uid)
     }
 
     private func loadPersistedQuickActionsIfNeeded() {

@@ -63,6 +63,27 @@ extension CanonicalBusinessEngine {
         return CanonicalClientEdit(callJSON("clientEditFields", arguments: [before, boxes(form)]))
     }
 
+    /// `clientCreateDocument(form, { id, organizationId, createdAtMs })` (§1): a new `clients/{id}`. `createdAt` is in
+    /// epoch milliseconds, for the caller to store as a Timestamp; `updatedAt` and the write metadata are the caller's.
+    /// Nil when the script refused or did not answer.
+    @MainActor static func clientCreateFields(_ client: Client, organizationId: String) -> [String: Any]? {
+        let form: [String: Any] = [
+            "name": client.name,
+            "contactPerson": client.contactPerson ?? "",
+            "email": client.email ?? "",
+            "phone": client.phone ?? "",
+            "address": client.address ?? "",
+        ]
+        let context: [String: Any] = [
+            "id": client.documentId,
+            "organizationId": organizationId,
+            "createdAtMs": Int64((client.createdAt.timeIntervalSince1970 * 1000).rounded()),
+        ]
+        guard let answer = callJSON("clientCreateDocument", arguments: [form, context]) as? [String: Any],
+              answer["ok"] as? Bool == true else { return nil }
+        return answer["set"] as? [String: Any]
+    }
+
     /// `clientsListOrder(clients)` (owner 23 Dec: "The clients list is in name order, ignoring capitals"): by name, then
     /// by id. The list as given when the script did not answer.
     @MainActor static func clientsListOrder(_ clients: [Client]) -> [Client] {

@@ -11,13 +11,6 @@ import EventKit
 import SwiftUI
 import UIKit
 
-struct ScheduleCalendarEvent: Identifiable {
-    let id = UUID()
-    let title: String
-    let start: Date
-    let end: Date
-}
-
 enum ScheduleCalendarDestination: String, Identifiable, CaseIterable {
     case apple
     case google
@@ -150,7 +143,7 @@ enum ScheduleCalendarExport {
             if let gmail = URL(string: "googlegmail://") {
                 urls.append(gmail)
             }
-            if let week = googleWeekURL(from: events.first?.start ?? Date()) {
+            if let week = googleWeekURL(from: events.first) {
                 urls.append(week)
             }
         } else {
@@ -159,7 +152,7 @@ enum ScheduleCalendarExport {
             if let gmail = URL(string: "googlegmail://") {
                 urls.append(gmail)
             }
-            if let week = googleWeekURL(from: events.first?.start ?? Date()) {
+            if let week = googleWeekURL(from: events.first) {
                 urls.append(week)
             }
         }
@@ -175,18 +168,16 @@ enum ScheduleCalendarExport {
     }
 
     private static func googleCreateURLs(events: [ScheduleCalendarEvent]) -> [URL] {
-        let packed = packedEvent(from: events)
-        let dates = "\(googleStamp(packed.start))/\(googleStamp(packed.end))"
-        let tz = TimeZone.current.identifier
+        guard let packed = CanonicalBusinessEngine.scheduleCalendarPackedEvent(events) else { return [] }
         var urls: [URL] = []
 
         var app = URLComponents(string: "com.google.calendar://")
         app?.queryItems = [
             URLQueryItem(name: "action", value: "create"),
             URLQueryItem(name: "text", value: packed.title),
-            URLQueryItem(name: "dates", value: dates),
+            URLQueryItem(name: "dates", value: packed.googleAppDates),
             URLQueryItem(name: "details", value: packed.details),
-            URLQueryItem(name: "ctz", value: tz)
+            URLQueryItem(name: "ctz", value: packed.timeZone)
         ]
         if let url = app?.url {
             urls.append(url)
@@ -196,9 +187,9 @@ enum ScheduleCalendarExport {
         web?.queryItems = [
             URLQueryItem(name: "action", value: "TEMPLATE"),
             URLQueryItem(name: "text", value: packed.title),
-            URLQueryItem(name: "dates", value: "\(icsUTC(packed.start))/\(icsUTC(packed.end))"),
+            URLQueryItem(name: "dates", value: packed.googleWebDates),
             URLQueryItem(name: "details", value: packed.details),
-            URLQueryItem(name: "ctz", value: tz)
+            URLQueryItem(name: "ctz", value: packed.timeZone)
         ]
         if let url = web?.url {
             urls.append(url)
@@ -206,20 +197,12 @@ enum ScheduleCalendarExport {
         return urls
     }
 
-    private static func googleWeekURL(from date: Date) -> URL? {
-        let cal = Calendar.current
-        let y = cal.component(.year, from: date)
-        let m = cal.component(.month, from: date)
-        let d = cal.component(.day, from: date)
-        return URL(string: "https://calendar.google.com/calendar/r/week/\(y)/\(m)/\(d)")
-    }
-
-    private static func googleStamp(_ date: Date) -> String {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.timeZone = TimeZone.current
-        f.dateFormat = "yyyyMMdd'T'HHmmss"
-        return f.string(from: date)
+    /// Google's week page holding the event's organisation day ("2026-12-21T07:30" → 2026/12/21).
+    static func googleWeekURL(from event: ScheduleCalendarEvent?) -> URL? {
+        guard let event else { return nil }
+        let day = event.startLocal.prefix(10).split(separator: "-").compactMap { Int($0) }
+        guard day.count == 3 else { return nil }
+        return URL(string: "https://calendar.google.com/calendar/r/week/\(day[0])/\(day[1])/\(day[2])")
     }
 
     // MARK: - Outlook
@@ -242,9 +225,10 @@ enum ScheduleCalendarExport {
     }
 
     private static func outlookCreateURLs(events: [ScheduleCalendarEvent]) -> [URL] {
-        let packed = packedEvent(from: events)
-        let start = outlookStamp(packed.start)
-        let end = outlookStamp(packed.end)
+        guard let packed = CanonicalBusinessEngine.scheduleCalendarPackedEvent(events),
+              let startDate = packed.start, let endDate = packed.end else { return [] }
+        let start = outlookStamp(startDate)
+        let end = outlookStamp(endDate)
         var urls: [URL] = []
 
         var app = URLComponents(string: "ms-outlook://events/new")
@@ -275,37 +259,14 @@ enum ScheduleCalendarExport {
         return urls
     }
 
+    /// The booking's exact instant as the phone's own clock reads it: an Outlook link has no time zone, and Outlook reads
+    /// it on the phone's clock.
     private static func outlookStamp(_ date: Date) -> String {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
         f.timeZone = TimeZone.current
         f.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
         return f.string(from: date)
-    }
-
-    // MARK: - Event pack (one compose screen for a whole week)
-
-    private static func packedEvent(from events: [ScheduleCalendarEvent]) -> (title: String, start: Date, end: Date, details: String) {
-        let sorted = events.sorted { $0.start < $1.start }
-        guard let first = sorted.first else {
-            return ("This week’s bookings", Date(), Date().addingTimeInterval(3600), "")
-        }
-        if sorted.count == 1 {
-            return (first.title, first.start, first.end, "")
-        }
-        let day = DateFormatter()
-        day.dateFormat = "EEE d MMM"
-        let time = DateFormatter()
-        time.dateFormat = "HH:mm"
-        var lines: [String] = ["This week’s Project Planner bookings:", ""]
-        for item in sorted {
-            lines.append("\(day.string(from: item.start))  \(time.string(from: item.start))–\(time.string(from: item.end))  \(item.title)")
-        }
-        let week = DateFormatter()
-        week.dateFormat = "d MMM"
-        let last = sorted.last ?? first
-        let title = "Project Planner — \(week.string(from: first.start))–\(week.string(from: last.start))"
-        return (title, first.start, first.end, lines.joined(separator: "\n"))
     }
 
     // MARK: - EventKit
@@ -380,10 +341,11 @@ enum ScheduleCalendarExport {
         guard let calendar else { return 0 }
         var added = 0
         for item in events {
+            guard let start = item.start, let end = item.end else { continue }
             let event = EKEvent(eventStore: store)
             event.title = item.title
-            event.startDate = item.start
-            event.endDate = item.end
+            event.startDate = start
+            event.endDate = end
             event.calendar = calendar
             do {
                 try store.save(event, span: .thisEvent)
@@ -415,14 +377,6 @@ enum ScheduleCalendarExport {
             }
         }
         tryIndex(0)
-    }
-
-    private static func icsUTC(_ date: Date) -> String {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.timeZone = TimeZone(secondsFromGMT: 0)
-        f.dateFormat = "yyyyMMdd'T'HHmmss'Z'"
-        return f.string(from: date)
     }
 }
 

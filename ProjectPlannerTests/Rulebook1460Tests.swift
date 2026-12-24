@@ -517,8 +517,7 @@ final class Rulebook1460Tests: XCTestCase {
         XCTAssertEqual(refusal, TimesheetWeeklyReportOverrideBuilder.rulebookCheckFailedMessage)
         XCTAssertEqual(draft.weeklyReportOverride, before, "the stored snapshot is left as it was")
 
-        let feed = try source("Project Planner/Core/WeeklyReportTimesheetFeed.swift")
-        XCTAssertTrue(feed.contains("feed.calculationFailedMessage = refusal"), "the feed passes the refusal on")
+        // The feed passes a refusal on: `WeeklyReportTimesheetReadsTests.testATimesheetTheRulebookCannotWorkOutStopsTheReport`.
         let weekly = try source("Project Planner/Views/WeeklyReportView.swift")
         XCTAssertTrue(weekly.contains("if let failed = feed.calculationFailedMessage"), "the report stops on it")
     }

@@ -476,14 +476,15 @@ extension FirebaseBackend {
 
     // MARK: Payrun Snapshot (RULEBOOK 1.33.0 §7, admins; web `loadPayrunSnapshotInputs`)
 
-    /// Every price work item, expense item and claim report of the company, read once through the rulebook readers.
+    /// Every price work item, expense item and claim report of the company, read once from the server through the rulebook
+    /// readers.
     func loadPayrunSnapshotClaims() async throws -> (priceWork: [PayeClaimItem], expenses: [PayeClaimItem], reports: [PayeClaimReportRecord]) {
         let org = try payeClaimsOrganizationRef()
         let orgId = org.documentID
         let reportsCollection = CanonicalBusinessEngine.payeClaimText("PAYE_CLAIM_REPORTS_COLLECTION", fallback: "payeClaimReports")
-        async let priceSnap = org.collection(PayeClaimKind.priceWork.collection).getDocuments()
-        async let expenseSnap = org.collection(PayeClaimKind.expense.collection).getDocuments()
-        async let reportSnap = org.collection(reportsCollection).getDocuments()
+        async let priceSnap = org.collection(PayeClaimKind.priceWork.collection).getDocuments(source: .server)
+        async let expenseSnap = org.collection(PayeClaimKind.expense.collection).getDocuments(source: .server)
+        async let reportSnap = org.collection(reportsCollection).getDocuments(source: .server)
         let (priceDocs, expenseDocs, reportDocs) = try await (priceSnap, expenseSnap, reportSnap)
         return (
             priceDocs.documents.compactMap {
@@ -496,29 +497,15 @@ extension FirebaseBackend {
         )
     }
 
-    /// The timesheets of the given people (`settings` where `userId ==`, one query per id, the query User Timesheets
-    /// already makes), read through `parsePayrunSnapshotSheet`. A failed read leaves that person's sheets out.
-    func loadPayrunSnapshotSheets(userIds: [String]) async -> [[String: Any]] {
-        await loadPayrunSnapshotSheetsWithDrafts(userIds: userIds).map(\.sheet)
-    }
-
-    /// RULEBOOK 1.47.0 §8: each Snapshot sheet with its stored draft, so its booking change can be read
-    /// (`signedTimesheetBookingChanges` → the sheet's `bookingsChange`), as web `payrunSnapshotData.readSheets`.
-    func loadPayrunSnapshotSheetsWithDrafts(userIds: [String]) async -> [(sheet: [String: Any], draft: TimesheetDraft?)] {
-        guard let org = try? payeClaimsOrganizationRef() else { return [] }
-        var seen = Set<String>()
-        let ids = userIds.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty && seen.insert($0).inserted }
-        var out: [(sheet: [String: Any], draft: TimesheetDraft?)] = []
-        for id in ids {
-            guard let snapshot = try? await org.collection("settings").whereField("userId", isEqualTo: id).getDocuments() else { continue }
-            for doc in snapshot.documents {
-                let data = FirebaseBackend.firestoreJSON(doc.data()) as? [String: Any] ?? [:]
-                if let sheet = CanonicalBusinessEngine.parsePayrunSnapshotSheet(docId: doc.documentID, data: data) {
-                    out.append((sheet: sheet, draft: TimesheetDraftStore.decodeFirestoreMap(doc.data())))
-                }
-            }
+    /// The stored timesheets read for the Snapshot (`readStoredTimesheets`), each through `parsePayrunSnapshotSheet` with
+    /// its stored draft, so its booking change can be read (RULEBOOK 1.47.0 §8, `signedTimesheetBookingChanges` → the
+    /// sheet's `bookingsChange`), as web `loadPayrunSnapshotInputs`.
+    func payrunSnapshotSheets(_ documents: [StoredReportDocument]) -> [(sheet: [String: Any], draft: TimesheetDraft?)] {
+        documents.compactMap { doc -> (sheet: [String: Any], draft: TimesheetDraft?)? in
+            let data = FirebaseBackend.firestoreJSON(doc.data) as? [String: Any] ?? [:]
+            guard let sheet = CanonicalBusinessEngine.parsePayrunSnapshotSheet(docId: doc.id, data: data) else { return nil }
+            return (sheet: sheet, draft: TimesheetDraftStore.decodeFirestoreMap(doc.data))
         }
-        return out
     }
 
     /// The bytes of a stored file (the Storage rules decide who may read it). 25 MB cap.

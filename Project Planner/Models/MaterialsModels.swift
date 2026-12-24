@@ -15,13 +15,12 @@ enum MaterialWorkflowStatus: String, Codable, CaseIterable {
     case sentForQuote
     case ordered
 
-    var displayLabel: String {
-        switch self {
-        case .draft: return "Draft"
-        case .sentForQuote: return "Sent for quote"
-        case .ordered: return "Ordered"
-        }
-    }
+    /// RULEBOOK 1.157.0 §16 `materialStatusLabel(raw)`, asked once per status.
+    private static let labels: [MaterialWorkflowStatus: String] = Dictionary(
+        uniqueKeysWithValues: allCases.map { ($0, CanonicalBusinessEngine.materialStatusLabel($0.rawValue)) }
+    )
+
+    var displayLabel: String { Self.labels[self] ?? "Draft" }
 
     var isSent: Bool {
         self != .draft
@@ -395,8 +394,8 @@ struct MaterialSendRecord: Identifiable, Codable, Hashable {
         return "Required \(label)"
     }
 
-    /// Day used for per-day history. This is the materials-list day, not `deliveryRequiredAt`.
-    func historyDay(calendar: Calendar = .current) -> Date {
+    /// Day used for per-day history, the company's. This is the materials-list day, not `deliveryRequiredAt`.
+    func historyDay(calendar: Calendar = OrganizationRulebookContext.calendar) -> Date {
         let raw = materialsDate ?? sentAt
         return calendar.startOfDay(for: raw)
     }
@@ -658,31 +657,13 @@ func materialCanBeManagedByCurrentUser(
     if !userStore.isOperativeMode() {
         return true
     }
-    if let ownerUserId = material.addedByUserId?.trimmingCharacters(in: .whitespacesAndNewlines),
-       !ownerUserId.isEmpty {
-        return ownerUserId == authUser.uid
-    }
-
-    let normalizedAddedBy = material.addedBy.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    if normalizedAddedBy.isEmpty {
-        return false
-    }
-
-    let fullName = (userStore.currentUser?.fullName ?? "")
-        .trimmingCharacters(in: .whitespacesAndNewlines)
-        .lowercased()
-    let appEmail = (userStore.currentUser?.email ?? "")
-        .trimmingCharacters(in: .whitespacesAndNewlines)
-        .lowercased()
-    let authDisplayName = (authUser.displayName ?? "")
-        .trimmingCharacters(in: .whitespacesAndNewlines)
-        .lowercased()
-    let authEmail = (authUser.email ?? "")
-        .trimmingCharacters(in: .whitespacesAndNewlines)
-        .lowercased()
-
-    return normalizedAddedBy == fullName ||
-        normalizedAddedBy == appEmail ||
-        normalizedAddedBy == authDisplayName ||
-        normalizedAddedBy == authEmail
+    return CanonicalBusinessEngine.operativeCanManageMaterialLine(
+        userId: authUser.uid,
+        fullName: userStore.currentUser?.fullName ?? "",
+        email: userStore.currentUser?.email ?? "",
+        accountName: authUser.displayName,
+        accountEmail: authUser.email,
+        addedByUserId: material.addedByUserId,
+        addedBy: material.addedBy
+    )
 }

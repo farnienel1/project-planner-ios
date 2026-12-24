@@ -101,6 +101,21 @@ enum TimesheetDraftAdjustments {
         entry.managerDecision
     }
 
+    /// RULEBOOK 1.167.0 §8: whether the decisions on labour and entries count on the page and its invoice: before anybody
+    /// signs too, as in the copy a signature makes. An exported sheet no line manager signed keeps the figures it was
+    /// exported with: the decided ones when it holds a signed copy (web `decisionsApply`; `timesheetInvoiceRows` does the
+    /// same for every other reader).
+    static func decisionsApply(_ draft: TimesheetDraft) -> Bool {
+        TimesheetApprovalPolicy.recordedSignatureDate(draft.managerSignedAt) != nil || draft.exportedAt == nil
+            || draft.weeklyReportOverride != nil
+    }
+
+    /// The same for one price work or expense entry: a declined one the person changed since waits at 0 on any sheet.
+    static func decisionApplies(_ decision: TimesheetManagerDecision, revised: Double?, in draft: TimesheetDraft) -> Bool {
+        decisionsApply(draft)
+            || CanonicalBusinessEngine.timesheetEntryDeclinedWaiting(decision: decision.rawValue, revisedAmount: revised)
+    }
+
     static func effectivePayrollAmount(
         line: TimesheetPayrollLineItem,
         draft: TimesheetDraft,
@@ -130,6 +145,16 @@ enum TimesheetDraftAdjustments {
         return review.decision == .declined
     }
 
+    /// `timesheetEntryEffectiveAmount`: what an entry pays under its decision (0 while a declined one the person changed
+    /// waits for a review, 1.167.0). An undecided or approved entry with no other amount pays its own: the script is not
+    /// asked for each row of a redraw. When the script did not answer nothing is paid.
+    private static func effectiveEntryAmount(_ decision: TimesheetManagerDecision, revised: Double?, amount: Double) -> Double {
+        if revised == nil, decision == .pending || decision == .approved { return amount }
+        return CanonicalBusinessEngine.timesheetEntryEffectiveAmount(
+            decision: decision.rawValue, revisedAmount: revised, amount: amount
+        ) ?? 0
+    }
+
     static func effectiveExpenseAmount(
         _ entry: TimesheetExpenseEntry,
         managerHasSigned: Bool,
@@ -137,12 +162,22 @@ enum TimesheetDraftAdjustments {
     ) -> Double {
         let applyDecisions = managerHasSigned || applyLiveReview
         guard applyDecisions else { return entry.amount }
-        switch entry.managerDecision {
-        case .declined: return 0
-        case .approved: return entry.amount
-        case .edited: return entry.managerRevisedAmount ?? entry.amount
-        case .pending: return entry.amount
+        return effectiveEntryAmount(entry.managerDecision, revised: entry.managerRevisedAmount, amount: entry.amount)
+    }
+
+    /// What the person's own sheet says under a price work or expense entry (web `ExtraList`): declined and changed since
+    /// (`TIMESHEET_ENTRY_DECLINED_WAITING_LABEL`), else the line manager's decision — declined or edited at once, approved only
+    /// once they have signed (1.167.0), none on an exported sheet they never signed.
+    static func entryStatus(
+        _ decision: TimesheetManagerDecision,
+        revised: Double?,
+        in draft: TimesheetDraft
+    ) -> (text: String, tint: Color)? {
+        if CanonicalBusinessEngine.timesheetEntryDeclinedWaiting(decision: decision.rawValue, revisedAmount: revised) {
+            return CanonicalBusinessEngine.timesheetEntryDeclinedWaitingLabel.map { (text: $0, tint: PPColor.warningAmber) }
         }
+        guard decision != .pending, decisionsApply(draft), draft.managerSignedAt != nil || decision != .approved else { return nil }
+        return (decision.label, decision.tint)
     }
 
     static func effectivePriceWorkAmount(
@@ -152,12 +187,30 @@ enum TimesheetDraftAdjustments {
     ) -> Double {
         let applyDecisions = managerHasSigned || applyLiveReview
         guard applyDecisions else { return entry.amount }
-        switch entry.managerDecision {
-        case .declined: return 0
-        case .approved: return entry.amount
-        case .edited: return entry.managerRevisedAmount ?? entry.amount
-        case .pending: return entry.amount
-        }
+        return effectiveEntryAmount(entry.managerDecision, revised: entry.managerRevisedAmount, amount: entry.amount)
+    }
+
+    /// RULEBOOK 1.145.0 §8 `timesheetEntryAmountEdit` (owner decision 23 Dec): what the ⚙ saves on a price work entry, an
+    /// expense or a late extra. £40.00 declined, then £25.00 typed, is `edited` and pays £25.00. `prior` is the entry's
+    /// decision before this change. The amount goes in already in pennies (`roundPennies`), as before: how more than two
+    /// decimals round is still an open owner question. Nil when the script did not answer: nothing is saved.
+    static func reviewerAmountEdit(
+        prior: TimesheetManagerDecision,
+        originalAmount: Double,
+        enteredAmount: Double
+    ) -> (decision: TimesheetManagerDecision, revisedAmount: Double?)? {
+        guard let edit = CanonicalBusinessEngine.timesheetEntryAmountEdit(
+            priorDecision: prior.rawValue,
+            originalAmount: originalAmount,
+            revisedAmount: CanonicalBusinessEngine.roundPennies(enteredAmount)
+        ), let decision = TimesheetManagerDecision(rawValue: edit.managerDecision) else { return nil }
+        return (decision, edit.managerRevisedAmount)
+    }
+
+    /// Where a reviewer's ⚙ opens on an entry: the amount it was changed to, else its own. One declined and changed since pays
+    /// 0, so it opens at the amount the person asks for now (1.167.0).
+    static func reviewerEditStartAmount(_ decision: TimesheetManagerDecision, revised: Double?, amount: Double) -> Double {
+        CanonicalBusinessEngine.timesheetEntryDeclinedWaiting(decision: decision.rawValue, revisedAmount: revised) ? amount : revised ?? amount
     }
 
     static func extrasPendingReview(in draft: TimesheetDraft) -> Bool {
@@ -226,6 +279,8 @@ struct TimesheetReviewRemoval: Identifiable {
 
 struct TimesheetManagerReviewActionBar: View {
     let decision: TimesheetManagerDecision
+    /// RULEBOOK 1.167.0: a declined entry the person changed since waits for a decision: neither ✓ nor ✕ is chosen yet.
+    var undecided: Bool = false
     let canEdit: Bool
     /// RULEBOOK 1.72.0: ✕ on a labour line removes its booking, offered only when the line names one
     /// (`timesheetLabourLineReviewActions`). Price work, expenses and late extras keep it.
@@ -245,7 +300,7 @@ struct TimesheetManagerReviewActionBar: View {
                 reviewButton(
                     systemName: "checkmark",
                     activeTint: .green,
-                    selected: selection.isReviewApproved,
+                    selected: !undecided && selection.isReviewApproved,
                     inactive: selection == .declined,
                     action: onApprove
                 )
@@ -255,7 +310,7 @@ struct TimesheetManagerReviewActionBar: View {
                     systemName: "xmark",
                     activeTint: .red,
                     selected: selection == .declined,
-                    inactive: selection.isReviewApproved,
+                    inactive: !undecided && selection.isReviewApproved,
                     action: onDecline
                 )
             }
@@ -647,26 +702,30 @@ struct TimesheetAdjustedAmountText: View {
     let managerHasSigned: Bool
     var applyLiveReview: Bool = false
 
-    private var showsAdjustment: Bool {
-        (managerHasSigned || applyLiveReview)
-            && decision != .approved
-            && decision != .pending
-            && (original != effective || decision == .declined)
+    /// RULEBOOK 1.150.0 §8 `timesheetLineAmountShown`.
+    private var shown: (amount: Double, was: Double?) {
+        CanonicalBusinessEngine.timesheetLineAmountShown(
+            amount: original,
+            paidAmount: effective,
+            decision: decision.rawValue,
+            decisionsApply: managerHasSigned || applyLiveReview
+        )
     }
 
     var body: some View {
-        if showsAdjustment {
+        let line = shown
+        if let was = line.was {
             VStack(alignment: .trailing, spacing: 2) {
-                Text(OrgMoney.format(original))
+                Text(OrgMoney.format(was))
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                    .strikethrough(decision == .declined || decision == .edited, color: .secondary)
-                Text(OrgMoney.format(effective))
+                    .strikethrough(true, color: .secondary)
+                Text(OrgMoney.format(line.amount))
                     .font(.subheadline.weight(.bold))
                     .foregroundStyle(decision.tint)
             }
         } else {
-            Text(OrgMoney.format(original))
+            Text(OrgMoney.format(line.amount))
                 .font(.subheadline.weight(.bold))
         }
     }

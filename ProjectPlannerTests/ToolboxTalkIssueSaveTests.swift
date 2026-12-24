@@ -46,11 +46,13 @@ final class ToolboxTalkIssueSaveTests: XCTestCase {
         return try XCTUnwrap(CanonicalBusinessEngine.toolboxTalkWrite(change, stored: stored))
     }
 
-    private func add(_ people: [String], to issueId: String = "I0") throws -> RulebookToolboxWrite {
+    private func add(
+        _ people: [String], to issueId: String = "I0", earlierTry: ToolboxAddTry? = nil, stored: [String: Any]? = nil
+    ) throws -> RulebookToolboxWrite {
         let change = RulebookToolboxChange.addRecipients(
-            issueId: issueId, addedUserIds: people, sender: ["id": "MGR"], job: job, now: now
+            issueId: issueId, addedUserIds: people, sender: ["id": "MGR"], job: job, now: now, earlierTry: earlierTry
         )
-        return try XCTUnwrap(CanonicalBusinessEngine.toolboxTalkWrite(change, stored: stored))
+        return try XCTUnwrap(CanonicalBusinessEngine.toolboxTalkWrite(change, stored: stored ?? self.stored))
     }
 
     func testIssuingKeepsWhatAnotherDeviceStored() throws {
@@ -79,6 +81,34 @@ final class ToolboxTalkIssueSaveTests: XCTestCase {
         XCTAssertEqual(rows(write, "issues").first?["recipientUserIds"] as? [String], ["BO", "ANN"])
         XCTAssertEqual(rows(write, "signatures").map { "\($0["userId"] ?? "") \($0["status"] ?? "")" }, ["ANN pending", "BO signed"])
         XCTAssertEqual(write.notices.map(\.userId), ["ANN"])
+    }
+
+    /// 1.166.0: the connection was lost while Ann was being added. She may be on the talk already, and nobody has told her.
+    func testATryAgainTellsWhoeverTheLostOnePutOnTheTalk() throws {
+        let pressedAt = now.addingTimeInterval(-60)
+        let lost = try XCTUnwrap(ToolboxAddTry.kept(nil, at: pressedAt, userIds: ["ANN"], after: URLError(.networkConnectionLost)))
+        XCTAssertEqual(lost, ToolboxAddTry(at: pressedAt, userIds: ["ANN"]))
+
+        let neverStored = try add(["ANN"], earlierTry: lost)
+        XCTAssertTrue(neverStored.writes)
+        XCTAssertEqual(neverStored.notices.map(\.userId), ["ANN"])
+
+        var landed = stored
+        var issues = try XCTUnwrap(landed["issues"] as? [[String: Any]])
+        issues[0]["recipientUserIds"] = ["BO", "ANN"]
+        landed["issues"] = issues
+        let already = try add(["ANN"], earlierTry: lost, stored: landed)
+        XCTAssertFalse(already.writes, "she is on it")
+        XCTAssertEqual(already.notices.map(\.userId), ["ANN"])
+        XCTAssertEqual(try add(["ANN"], stored: landed).notices.map(\.userId), [], "somebody else put her on it")
+
+        // A second lost try keeps the first one's time and everyone tried; a refusal is an answer.
+        let unavailable = NSError(domain: "FIRFirestoreErrorDomain", code: 14)
+        XCTAssertEqual(
+            ToolboxAddTry.kept(lost, at: now, userIds: ["ANN", "BO"], after: unavailable),
+            ToolboxAddTry(at: pressedAt, userIds: ["ANN", "BO"])
+        )
+        XCTAssertNil(ToolboxAddTry.kept(nil, at: now, userIds: ["ANN"], after: NSError(domain: "FIRFirestoreErrorDomain", code: 7)))
     }
 
     func testNothingIsWrittenForNobodyNewOrADeletedTalk() throws {

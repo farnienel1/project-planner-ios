@@ -300,14 +300,26 @@ extension DLDeadline {
         return answer.phrase
     }
 
-    /// Where the deadline comes in an order by due date: one with no due date last.
-    var dueOrder: Date { due ?? .distantFuture }
-
     /// When the deadline was added (its "created" history entry), else nil. Read by `deadlineDisplay` as the start of
     /// the pace line when the deadline has no start date.
     var createdAt: Date? {
         for change in history.reversed() { if case .created = change.kind { return change.at } }
         return nil
+    }
+
+    /// The deadline as `parseDeadlineItem` gives it, under its stored id: what `deadlineList` reads (RULEBOOK 1.163.0).
+    var listItem: [String: Any] {
+        func text(_ value: String?) -> Any { value.map { $0 as Any } ?? NSNull() }
+        var row = displayInput.listItem(id: WorkDocumentKeys.storedId(for: id))
+        row["location"] = text(location)
+        row["locations"] = locations
+        row["trade"] = text(trade)
+        row["company"] = text(company)
+        row["assignees"] = assignees
+        row["assigneeUserIds"] = assigneeUserIds
+        row["isCritical"] = isCritical
+        row["blockedReason"] = text(blockedReason)
+        return row
     }
 
     /// The fields `deadlineDisplay` reads (RULEBOOK 1.94.0 §23).
@@ -325,6 +337,11 @@ extension DLDeadline {
                                        group: done ? "completed" : "later", tabs: done ? ["all", "completed"] : ["all"],
                                        daysRemaining: nil, dueText: "", pill: "", progressPercent: progressPercent,
                                        expectedPercent: nil, paceText: nil)
+    }
+
+    /// The day beside the words: the due day, or the day a completed deadline was finished (owner 24 Dec); "" for none.
+    func dayText(now: Date = Date()) -> String {
+        CanonicalBusinessEngine.deadlineCardDayText(displayInput, now: now) ?? due.map { DLFormat.full($0) } ?? ""
     }
 
     /// RULEBOOK 1.94.0 §23 `deadlineMovedNote(originalDue, due)`: "Moved 1 day from 27 Nov"; "" when it never moved.
@@ -350,17 +367,6 @@ extension DLDeadline {
         if !locations.isEmpty { return locations }
         if let location, !location.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return [location] }
         return []
-    }
-
-    /// Fallback for `deadlineFloorGroup` when the script did not answer: the floor, "Multiple floors", or "".
-    static func localFloorGroup(_ floors: [String]) -> String {
-        var unique: [String] = []
-        for floor in floors.map({ $0.trimmingCharacters(in: .whitespaces) }) where !floor.isEmpty
-            && !unique.contains(where: { $0.caseInsensitiveCompare(floor) == .orderedSame }) {
-            unique.append(floor)
-        }
-        if unique.isEmpty { return "" }
-        return unique.count == 1 ? unique[0] : "Multiple floors"
     }
 
     /// The floors joined for display, nil when none.
@@ -399,6 +405,13 @@ enum DLFormat {
     }()
 
     static func day(_ d: Date)     -> String { dayFmt.string(from: d) }
+    /// `day` for a date stored as an organisation day (a site audit's date): the same words, in the organisation zone.
+    static func organisationDay(_ d: Date) -> String {
+        let f = DateFormatter()
+        f.dateFormat = "d MMM"
+        f.timeZone = OrganizationRulebookContext.timeZone
+        return f.string(from: d)
+    }
     static func full(_ d: Date)    -> String { fullFmt.string(from: d) }
     static func weekday(_ d: Date) -> String { weekdayFmt.string(from: d) }
     static func dayNum(_ d: Date)  -> String { dayNumFmt.string(from: d) }
@@ -421,13 +434,16 @@ enum DLGrouping: String, CaseIterable, Identifiable, Hashable {
     case date, location, trade, assignee
 
     var id: String { rawValue }
+    /// RULEBOOK 1.163.0 §23 `DEADLINE_GROUPINGS` (owner 24 Dec: "Due date" on every app).
     var label: String {
-        switch self {
-        case .date:     return "Date"
-        case .location: return "Floor / area"
-        case .trade:    return "Trade"
-        case .assignee: return "Who"
-        }
+        CanonicalBusinessEngine.deadlineGroupings()?.first(where: { $0.key == rawValue })?.label ?? {
+            switch self {
+            case .date:     return "Due date"
+            case .location: return "Floor / area"
+            case .trade:    return "Trade"
+            case .assignee: return "Who"
+            }
+        }()
     }
     var icon: String {
         switch self {
@@ -457,10 +473,12 @@ enum DLFilter: String, CaseIterable, Identifiable, Hashable {
     }
 }
 
-/// The Filter sheet's Sort (the deadlines spec: due; critical first; least progress first; trade; responsible). Due
-/// date keeps each group's own order; the others reorder the deadlines inside each group, then by due date.
+/// The Filter sheet's Sort; raw values are the rulebook's keys (RULEBOOK 1.163.0 §23 `DEADLINE_SORTS`). Due date keeps
+/// each group's own order; the others reorder the deadlines inside each group, then by due date.
 enum DLSort: String, CaseIterable, Identifiable, Hashable {
-    case dueDate, criticalFirst, leastProgress, trade, responsible
+    case dueDate = "due"
+    case criticalFirst = "critical"
+    case leastProgress, trade, responsible
 
     var id: String { rawValue }
     var label: String {
@@ -481,7 +499,7 @@ struct DLResponsibleOption: Identifiable, Hashable {
     let name: String
 }
 
-/// The Filter sheet's narrowing and sorting, pure so it can be tested. Display only: nothing here is stored.
+/// The Filter sheet's narrowing, pure so it can be tested. Display only: nothing here is stored.
 enum DLFilterSort {
     /// The people on a deadline: each app user id (lower case) with the name at the same position, else the id; a
     /// name with no id is keyed by the name.
@@ -547,44 +565,6 @@ enum DLFilterSort {
         if criticalOnly && !item.isCritical { return false }
         return true
     }
-
-    /// The deadlines of one group in the chosen order. Due date returns them as given (each group's own order).
-    static func sorted(_ items: [DLDeadline], by sort: DLSort) -> [DLDeadline] {
-        func text(_ value: String?) -> String? {
-            let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            return trimmed.isEmpty ? nil : trimmed
-        }
-        /// Present values first, in name order; missing ones last.
-        func compareText(_ a: String?, _ b: String?) -> ComparisonResult {
-            switch (a, b) {
-            case (nil, nil): return .orderedSame
-            case (nil, _):   return .orderedDescending
-            case (_, nil):   return .orderedAscending
-            case let (x?, y?): return x.localizedCaseInsensitiveCompare(y)
-            }
-        }
-        func byDue(_ a: DLDeadline, _ b: DLDeadline) -> Bool {
-            a.dueOrder == b.dueOrder ? a.title.localizedCaseInsensitiveCompare(b.title) == .orderedAscending : a.dueOrder < b.dueOrder
-        }
-        switch sort {
-        case .dueDate:
-            return items
-        case .criticalFirst:
-            return items.sorted { a, b in a.isCritical == b.isCritical ? byDue(a, b) : a.isCritical }
-        case .leastProgress:
-            return items.sorted { a, b in a.progress == b.progress ? byDue(a, b) : a.progress < b.progress }
-        case .trade:
-            return items.sorted { a, b in
-                let order = compareText(text(a.trade), text(b.trade))
-                return order == .orderedSame ? byDue(a, b) : order == .orderedAscending
-            }
-        case .responsible:
-            return items.sorted { a, b in
-                let order = compareText(text(a.assignees.first), text(b.assignees.first))
-                return order == .orderedSame ? byDue(a, b) : order == .orderedAscending
-            }
-        }
-    }
 }
 
 /// Colour for a rulebook `tone` (RULEBOOK 1.94.0 §23): red overdue, amber this week / behind pace / blocked, the
@@ -616,12 +596,31 @@ struct DLGroup: Identifiable {
     let title: String
     let items: [DLDeadline]
     var accent: Color? = nil
+    /// The section has a Hide / Show button (`deadlineList` `canCollapse`).
+    var canCollapse = false
 }
 
 /// One change a person made: the copy they changed (nil for a new deadline) and the deadline with the change.
 struct DLDeadlineEdit {
     let from: DLDeadline?
     let to: DLDeadline
+}
+
+/// The timeline of the tab and filters on screen (`deadlineList` `timeline`).
+struct DLTimeline {
+    struct Row: Identifiable {
+        let item: DLDeadline
+        let whenText: String
+        /// Nil: none of it is in the six weeks, so it is listed with no bar (owner 24 Dec).
+        let bar: (from: Double, days: Double)?
+        var id: UUID { item.id }
+    }
+
+    let days: Int
+    let start: Date
+    /// Where today begins, in days from the left edge: the teal line.
+    let todayFrom: Double
+    let rows: [Row]
 }
 
 // MARK: - Store
@@ -637,7 +636,7 @@ final class DLStore: ObservableObject {
     @Published var filter: DLFilter = .all
     @Published var search: String = ""
     @Published var tradeFilter: String = "All trades"
-    /// Filter sheet: a floor ("" = every location), a person (`DLResponsibleOption.id`, "" = anyone), critical path
+    /// Filter sheet: a floor ("" = every location), a person (`DLResponsibleOption.id`, "" = everyone), critical path
     /// only, and the sort. They narrow the list and timeline only; counts and the summary read `scopedItems`.
     @Published var locationFilter: String = ""
     @Published var responsibleFilter: String = ""
@@ -675,9 +674,16 @@ final class DLStore: ObservableObject {
         CanonicalBusinessEngine.deadlineTabCounts(scopedItems.map(\.displayInput), now: now) ?? ["all": scopedItems.count]
     }
 
-    /// RULEBOOK 1.94.0 §23 `deadlineSummaryLine`: "2 of 3 complete · 1 on time · Next: Fit-out, Fri 27 Nov".
+    /// RULEBOOK 1.94.0 §23 `deadlineSummaryLine`: "2 of 3 complete · 1 on time · Next: Fit-out, Fri 27 Nov". Read from
+    /// `deadlineList` over every deadline this person sees, so of two due the same day "Next" is the one listed first.
     var summaryLine: String {
-        CanonicalBusinessEngine.deadlineSummaryLine(scopedItems.map(\.displayInput), now: now) ?? ""
+        rulebookList(scopedItems, tab: .all)?.summary ?? ""
+    }
+
+    private func rulebookList(_ list: [DLDeadline], tab: DLFilter) -> RulebookDeadlineList? {
+        CanonicalBusinessEngine.deadlineList(
+            items: list.map(\.listItem), tab: tab.rawValue, grouping: grouping.rawValue, sort: sort.rawValue, now: now
+        )
     }
 
     var trades: [String] {
@@ -740,34 +746,32 @@ final class DLStore: ObservableObject {
         }
     }
 
-    /// The grouped, sorted list the screen renders.
+    /// The grouped, sorted list the screen renders: RULEBOOK 1.163.0–1.164.0 §23 `deadlineList` sections and rows (two
+    /// deadlines due the same day A to Z by title, owner 24 Dec; no due date last).
     func groups() -> [DLGroup] {
         let list = filtered
-        let grouped: [DLGroup]
-        switch grouping {
-        case .date:     grouped = dateGroups(list)
-        case .location: grouped = floorGroups(list)
-        case .trade:    grouped = keyed(list, key: { $0.trade ?? "No trade" }, icon: nil)
-        case .assignee: grouped = keyed(list, key: { $0.assignees.first ?? "Unassigned" }, icon: nil)
+        let byId = Dictionary(list.map { (WorkDocumentKeys.storedId(for: $0.id), $0) }, uniquingKeysWith: { first, _ in first })
+        guard let answer = rulebookList(list, tab: filter) else {
+            // The script did not answer: every deadline still shows, in one section.
+            return list.isEmpty ? [] : [DLGroup(id: "all", title: DLFilter.all.label, items: list)]
         }
-        guard sort != .dueDate else { return grouped }
-        return grouped.map { DLGroup(id: $0.id, title: $0.title, items: DLFilterSort.sorted($0.items, by: sort), accent: $0.accent) }
-    }
-
-    /// Date grouping: the rulebook groups in order (RULEBOOK 1.94.0 §23 `DEADLINE_GROUPS` — Overdue, This week, Next
-    /// week, Later, Completed), each deadline in the one `deadlineDisplay` gives it, earliest due first.
-    private func dateGroups(_ list: [DLDeadline]) -> [DLGroup] {
-        let order = CanonicalBusinessEngine.deadlineGroups() ?? [
-            (key: "overdue", label: "Overdue"), (key: "thisWeek", label: "This week"), (key: "nextWeek", label: "Next week"),
-            (key: "later", label: "Later"), (key: "completed", label: "Completed"),
-        ]
-        let byGroup = Dictionary(grouping: list, by: { $0.display(now: now).group })
-        return order.compactMap { group -> DLGroup? in
-            guard let items = byGroup[group.key], !items.isEmpty else { return nil }
-            return DLGroup(id: group.key, title: group.label,
-                           items: items.sorted { $0.dueOrder < $1.dueOrder },
-                           accent: Self.groupAccent(group.key))
+        var sections: [DLGroup] = []
+        for section in answer.sections {
+            let rows: [DLDeadline] = section.rowIds.compactMap { byId[$0] }
+            let accent: Color? = grouping == .date ? Self.groupAccent(section.id) : nil
+            sections.append(DLGroup(id: section.id, title: section.title, items: rows, accent: accent,
+                                    canCollapse: section.canCollapse))
         }
+        guard grouping != .date else { return sections }
+        // The iPhone's order of sections, kept as it is: the one holding the most urgent deadline first, then by title
+        // with capitals before small letters. Web ignores case; that difference is a question for the owner.
+        func mostUrgent(_ group: DLGroup) -> Int { group.items.map { $0.urgency(now: now).rank }.min() ?? 99 }
+        let ranks: [Int] = sections.map(mostUrgent)
+        let order: [Int] = sections.indices.sorted { (first: Int, second: Int) -> Bool in
+            if ranks[first] != ranks[second] { return ranks[first] < ranks[second] }
+            return sections[first].title < sections[second].title
+        }
+        return order.map { sections[$0] }
     }
 
     /// Group header colour from the group's meaning (overdue red, this week amber, completed green, else grey).
@@ -780,55 +784,21 @@ final class DLStore: ObservableObject {
         }
     }
 
-    /// Floor grouping (RULEBOOK 1.93.0, owner 25 Nov): a deadline on one floor is listed under that floor, one on
-    /// two or more floors once under "Multiple floors" (`deadlineFloorGroup`), one with none under "Unassigned area".
-    private func floorGroups(_ list: [DLDeadline]) -> [DLGroup] {
-        let rows: [(String, DLDeadline)] = list.map { item in
-            let group = CanonicalBusinessEngine.deadlineFloorGroup(location: item.location, locations: item.locations)
-                ?? DLDeadline.localFloorGroup(item.floors)
-            return (group.isEmpty ? "Unassigned area" : group, item)
+    /// The six-week timeline: every deadline the chosen filter lists (complete ones included under All and Complete,
+    /// drawn marked complete), by start then due, except one with no due date (owner 24 Dec). Nil when the script did
+    /// not answer.
+    func timeline() -> DLTimeline? {
+        let list = filtered
+        guard let answer = rulebookList(list, tab: filter)?.timeline,
+              let start = OrganizationRulebookContext.date(fromDayKey: answer.startDayKey) else { return nil }
+        let byId = Dictionary(list.map { (WorkDocumentKeys.storedId(for: $0.id), $0) }, uniquingKeysWith: { first, _ in first })
+        let rows = answer.rows.compactMap { row -> DLTimeline.Row? in
+            guard let item = byId[row.id] else { return nil }
+            var bar: (from: Double, days: Double)?
+            if let from = row.barFrom, let days = row.barDays { bar = (from, days) }
+            return DLTimeline.Row(item: item, whenText: row.whenText, bar: bar)
         }
-        return Dictionary(grouping: rows, by: { $0.0 })
-            .map { k, pairs in
-                DLGroup(id: k, title: k, items: pairs.map { $0.1 }.sorted {
-                    $0.urgency(now: now).rank == $1.urgency(now: now).rank
-                        ? $0.dueOrder < $1.dueOrder
-                        : $0.urgency(now: now).rank < $1.urgency(now: now).rank
-                })
-            }
-            .sorted { a, b in
-                let ra = a.items.first?.urgency(now: now).rank ?? 99
-                let rb = b.items.first?.urgency(now: now).rank ?? 99
-                return ra == rb ? a.title < b.title : ra < rb
-            }
-    }
-
-    private func keyed(_ list: [DLDeadline],
-                       key: (DLDeadline) -> String,
-                       icon: String?) -> [DLGroup] {
-        Dictionary(grouping: list, by: key)
-            .map { k, v in
-                DLGroup(id: k,
-                        title: k,
-                        items: v.sorted {
-                            $0.urgency(now: now).rank == $1.urgency(now: now).rank
-                                ? $0.dueOrder < $1.dueOrder
-                                : $0.urgency(now: now).rank < $1.urgency(now: now).rank
-                        })
-            }
-            .sorted { a, b in
-                // Groups containing the most urgent item float to the top.
-                let ra = a.items.first?.urgency(now: now).rank ?? 99
-                let rb = b.items.first?.urgency(now: now).rank ?? 99
-                return ra == rb ? a.title < b.title : ra < rb
-            }
-    }
-
-    /// Timeline rows: every deadline the chosen filter lists (complete ones included under All and Complete, drawn
-    /// marked complete), sorted by start then due. The segment filter alone decides what shows, as in the list, except
-    /// that a deadline with no due date is off the timeline (owner 24 Dec).
-    func timelineItems() -> [DLDeadline] {
-        filtered.filter { $0.due != nil }.sorted { ($0.start ?? $0.dueOrder) < ($1.start ?? $1.dueOrder) }
+        return DLTimeline(days: answer.days, start: start, todayFrom: answer.todayAt - 0.5, rows: rows)
     }
 
     func predecessors(of item: DLDeadline) -> [DLDeadline] {

@@ -47,8 +47,8 @@ struct DLDeadlinesScreen: View {
     @State private var openItem: DLDeadline? = nil
     @State private var showingAdd = false
     @State private var showingFilter = false
-
-    private let cal = OrganizationRulebookContext.calendar
+    /// The Completed section's Hide / Show (owner 24 Dec): it opens shown.
+    @State private var showsCompleted = true
 
     /// Project name and code, the subtitle of every deadline sheet (FIXES I6).
     private var contextTitle: String { [contextName, contextRef].filter { !$0.isEmpty }.joined(separator: " · ") }
@@ -193,7 +193,7 @@ struct DLDeadlinesScreen: View {
                 HSEmptyState(icon: "calendar.badge.checkmark",
                              title: emptyTitle,
                              message: emptyMessage,
-                             actionTitle: canManage && store.filter == .all ? "Add a deadline" : nil,
+                             actionTitle: canManage && store.filter == .all ? CanonicalBusinessEngine.deadlineAddLabel() : nil,
                              action: canManage && store.filter == .all ? { HSHaptic.tap(); showingAdd = true } : nil)
                 .hsGutter()
                 .padding(.top, 30)
@@ -204,12 +204,14 @@ struct DLDeadlinesScreen: View {
             // card while the header already counted the change.
             VStack(spacing: 0) {
                 ForEach(groups) { group in
-                    DLGroupHeader(title: group.title, count: group.items.count, accent: group.accent)
+                    DLGroupHeader(title: group.title, count: group.items.count, accent: group.accent,
+                                  isShown: group.canCollapse ? showsCompleted : nil,
+                                  onToggle: { showsCompleted.toggle() })
                         .hsGutter()
                         .padding(.top, HSMetric.sectionGapTop)
                         .padding(.bottom, HSMetric.sectionGapBot)
 
-                    ForEach(group.items) { item in
+                    ForEach(group.canCollapse && !showsCompleted ? [] : group.items) { item in
                         DLDeadlineCard(item: item,
                                        showLocation: store.grouping != .location,
                                        onOpen: { openItem = item },
@@ -243,38 +245,26 @@ struct DLDeadlinesScreen: View {
 
     // MARK: Timeline
 
-    private var timelineWindowStart: Date {
-        cal.date(byAdding: .day, value: -7, to: cal.startOfDay(for: Date())) ?? Date()
-    }
-
     @ViewBuilder
     private var timelineBody: some View {
-        let items = store.timelineItems()
-        let windowDays = 42
+        let timeline = store.timeline()
 
         VStack(alignment: .leading, spacing: 10) {
             HSSectionHeader(title: "Six week view")
                 .hsGutter()
 
-            if items.isEmpty {
-                HSEmptyState(icon: "chart.bar.doc.horizontal",
-                             title: "Nothing to plot",
-                             message: "Deadlines with a start and due date appear here as bars.")
-                    .hsGutter()
-                    .padding(.top, 20)
-            } else {
+            if let timeline, !timeline.rows.isEmpty {
                 VStack(alignment: .leading, spacing: 0) {
-                    DLTimelineScale(windowStart: timelineWindowStart, windowDays: windowDays)
+                    DLTimelineScale(windowStart: timeline.start, windowDays: timeline.days)
                         .padding(.horizontal, 12)
                         .padding(.top, 12)
                         .padding(.bottom, 4)
 
-                    ForEach(Array(items.enumerated()), id: \.element.id) { idx, item in
-                        DLTimelineRow(item: item,
-                                      windowStart: timelineWindowStart,
-                                      windowDays: windowDays,
-                                      onOpen: { openItem = item })
-                        if idx < items.count - 1 { HSDivider(inset: 12) }
+                    ForEach(Array(timeline.rows.enumerated()), id: \.element.id) { idx, row in
+                        DLTimelineRow(row: row,
+                                      windowDays: timeline.days,
+                                      onOpen: { openItem = row.item })
+                        if idx < timeline.rows.count - 1 { HSDivider(inset: 12) }
                     }
                 }
                 .background(HS.card)
@@ -287,7 +277,7 @@ struct DLDeadlinesScreen: View {
                     // "Today" line drawn across every row.
                     GeometryReader { geo in
                         let usable = geo.size.width - 24
-                        let x = 12 + usable * (7.0 / CGFloat(windowDays))
+                        let x = 12 + usable * CGFloat(timeline.todayFrom / Double(timeline.days))
                         Rectangle()
                             .fill(HS.teal.opacity(0.55))
                             .frame(width: 1.5)
@@ -303,6 +293,12 @@ struct DLDeadlinesScreen: View {
                     .hsNoClip(3)
                     .hsGutter()
                     .padding(.top, 8)
+            } else {
+                HSEmptyState(icon: "chart.bar.doc.horizontal",
+                             title: "Nothing to plot",
+                             message: "Deadlines with a start and due date appear here as bars.")
+                    .hsGutter()
+                    .padding(.top, 20)
             }
         }
         .padding(.top, HSMetric.sectionGapTop)
@@ -1434,7 +1430,7 @@ struct DLSiteAuditAttachSheet: View {
                                             .font(.system(size: 12))
                                             .foregroundStyle(HS.slate)
                                             .hsNoClip(1)
-                                        Text("\(audit.authorName) · \(audit.itemCount) items · \(DLFormat.day(audit.date))")
+                                        Text("\(audit.authorName) · \(audit.itemCount) items · \(DLFormat.organisationDay(audit.date))")
                                             .font(.system(size: 11.5))
                                             .foregroundStyle(HS.slate2)
                                             .hsNoClip(1)

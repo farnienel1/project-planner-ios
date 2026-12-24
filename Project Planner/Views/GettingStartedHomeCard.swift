@@ -31,13 +31,10 @@ struct GettingStartedHomeCard: View {
         guard viewerIsAdmin, let org = firebaseBackend.currentOrganization, org.onboardingDocumentJSON != nil else { return nil }
         let rosterLoaded = organizationIdsMatch(userStore.organizationUsersFinishedLoadOrganizationId, org.firestoreDocumentId)
         let jobsLoaded = organizationIdsMatch(projectStore.finishedLoadOrganizationId, org.firestoreDocumentId)
-        let creator = (org.creatorUserId ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         // `organizationUsers` is the folded roster (one row per person, `rosterPeople`), as web Home's `users`; the
-        // creator is left out under any id their row goes by.
+        // creator is left out under any id their row goes by (`onboardingTeamCount`).
         let people = rosterLoaded
-            ? userStore.organizationUsers.filter { user in
-                !([user.id] + user.formerUserIds + user.sameEmailUserIds).contains { $0.lowercased() == creator }
-            }.count
+            ? CanonicalBusinessEngine.onboardingTeamCount(userStore.organizationUsers, creatorUserId: org.creatorUserId)
             : nil
         let documents = complianceStore.documents.map {
             CanonicalBusinessEngine.orgComplianceCounts($0, todayKey: CanonicalBusinessEngine.orgComplianceTodayKey()).total

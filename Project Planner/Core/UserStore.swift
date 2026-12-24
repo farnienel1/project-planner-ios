@@ -600,7 +600,7 @@ class UserStore: ObservableObject {
         guard let firebaseBackend = firebaseBackend else { return }
         guard let uid = firebaseBackend.currentUser?.uid, !uid.isEmpty else { return }
         let now = Date()
-        if let t = lastSeenAtWriteTime, now.timeIntervalSince(t) < 120 { return }
+        if let t = lastSeenAtWriteTime, now.timeIntervalSince(t) < LastSeenHeartbeat.minGapSeconds { return }
         lastSeenAtWriteTime = now
         do {
             try await firebaseBackend.updateUserLastSeenAt(userId: uid)
@@ -1737,6 +1737,16 @@ class UserStore: ObservableObject {
     /// `navigationPages()` holds `page` (RULEBOOK §35 `canOpenNavigationPage`).
     func canOpenPage(_ page: RulebookNavigationPage) -> Bool {
         navigationPages().contains(page)
+    }
+
+    /// The Clients page and its menu row (RULEBOOK §35 `canOpenClients`).
+    func canOpenClients() -> Bool {
+        CanonicalBusinessEngine.canOpenClients(displayUser?.permissionSubject) ?? !isOperativeMode()
+    }
+
+    /// The Job types page and its menu row (RULEBOOK §35 `canOpenJobTypes`).
+    func canOpenJobTypes() -> Bool {
+        CanonicalBusinessEngine.canOpenJobTypes(displayUser?.permissionSubject) ?? hasAdminAccess()
     }
 
     /// Annual Leave page (§35: everyone). Holiday stays available when a person has no paid allowance;

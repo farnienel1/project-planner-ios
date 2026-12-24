@@ -1321,7 +1321,7 @@ struct BookLabourFlowView: View {
                         draftTimePicker(
                             title: "Start",
                             value: draft.startMinutes,
-                            allowedRange: 0...(max(0, draft.endMinutes - 30))
+                            allowedRange: BookLabourClockWheels.startRange(end: draft.endMinutes)
                         ) { value in
                             setOperativeDraft(
                                 for: project.id,
@@ -1331,7 +1331,7 @@ struct BookLabourFlowView: View {
                         draftTimePicker(
                             title: "End",
                             value: draft.endMinutes,
-                            allowedRange: (draft.startMinutes + 30)...(24 * 60)
+                            allowedRange: BookLabourClockWheels.endRange(start: draft.startMinutes, end: draft.endMinutes)
                         ) { value in
                             setOperativeDraft(
                                 for: project.id,
@@ -1497,8 +1497,9 @@ struct BookLabourFlowView: View {
 
     private func setOperativeDraft(for projectId: UUID, draft: OperativeRectifyDraft) {
         var adjusted = draft
-        adjusted.startMinutes = max(0, min(adjusted.startMinutes, 24 * 60))
-        adjusted.endMinutes = max(adjusted.startMinutes + 30, min(adjusted.endMinutes, 24 * 60))
+        let kept = BookLabourClockWheels.kept(start: draft.startMinutes, end: draft.endMinutes)
+        adjusted.startMinutes = kept.start
+        adjusted.endMinutes = kept.end
         operativeDraftByProjectId[projectId] = adjusted
     }
 
@@ -1518,7 +1519,9 @@ struct BookLabourFlowView: View {
         let latestEnd = intervals.map(\.1).max() ?? defaultStart
         let start = max(defaultStart, latestEnd)
         let end = start < defaultEnd ? defaultEnd : min(24 * 60, start + 60)
-        return .init(startMinutes: start, endMinutes: max(start + 30, end), breakRemoved: timeline.allHoursAtMultiplier)
+        // Kept inside the day: with somebody booked up to midnight or past it, the page opened on times no wheel has.
+        let opened = BookLabourClockWheels.kept(start: start, end: end)
+        return .init(startMinutes: opened.start, endMinutes: opened.end, breakRemoved: timeline.allHoursAtMultiplier)
     }
 
     /// The picked person's ids (`resolveBookingPerson`, `bookingIdsForAccount`), so a booking under their old catalogue
@@ -1574,10 +1577,10 @@ struct BookLabourFlowView: View {
                 get: { safeValue },
                 set: { onChange($0) }
             )) {
-                ForEach(Array(stride(from: 0, through: 24 * 60, by: 30)), id: \.self) { minute in
-                    if minute >= allowedRange.lowerBound && minute <= allowedRange.upperBound {
-                        Text(timeText(from: minute)).tag(minute)
-                    }
+                // RULEBOOK §37: quarter hours, 00:00 to 23:45 (`BOOKING_TIME_STEP_MINUTES`, `BOOKING_WHEEL_LATEST`), and
+                // 24:00 while the finish is 24:00.
+                ForEach(BookLabourClockWheels.offered(in: allowedRange), id: \.self) { minute in
+                    Text(timeText(from: minute)).tag(minute)
                 }
             }
             .accessibilityIdentifier("bookLabourFlow.\(AccessibilityID.token(title))")
@@ -1905,7 +1908,7 @@ struct BookLabourFlowView: View {
         otMultiplierOverride: Double?
     ) -> Bool {
         // RULEBOOK 1.20.2 §2 `isSameBookingRequest`: same person, day, slot, job and — for custom hours — the same
-        // start, finish and break. Never skipped on person|day|slot|place alone.
+        // start, finish and break; and the same overtime rate (1.125.0). Never skipped on person|day|slot|place alone.
         let personIds = samePersonIds(operativeId)
         let person = operativeId.uuidString
         let request = RulebookBookingRequest(
@@ -1915,15 +1918,22 @@ struct BookLabourFlowView: View {
             locationId: projectId.uuidString,
             workStartTime: workStart,
             workEndTime: workEnd,
-            isBreakRemoved: breakRemoved
+            isBreakRemoved: breakRemoved,
+            otMultiplierOverride: otMultiplierOverride
         )
         return bookingStore.bookings.contains {
             personIds.contains($0.operativeId) &&
                 calendar.isDate($0.date, inSameDayAs: day) &&
                 $0.status.occupiesDay &&  // RULEBOOK `bookingOccupiesDay`
-                $0.otMultiplierOverride == otMultiplierOverride &&
                 CanonicalBusinessEngine.isSameBookingRequest($0.bookingRequest(personId: person), request)
         }
+    }
+
+    /// RULEBOOK 1.32.0 §25 (decision A): `otMultiplierOverride` is stored only when the rate on screen differs from the
+    /// organisation's for the day (`overtimeMultiplierCreateFields`), so a booking left at it follows later rate
+    /// changes. Only custom hours carry a rate.
+    private func storedOvertimeRate(_ chosen: Double?, slot: ManagerTimeSlot) -> Double? {
+        slot == .customHours ? CanonicalBusinessEngine.createOtMultiplierOverride(chosen: chosen, on: day) : nil
     }
 
     /// Books every selected person to the same location and slot (multi-select or single).
@@ -1983,6 +1993,7 @@ struct BookLabourFlowView: View {
         // `BookingConflictRows`); ✓ books anyway, ✕ drops that person.
         let dayKeyForConflicts = OrganizationRulebookContext.dayKey(day)
         var clashRows: [BookingConflictItem] = []
+        let requestedRate = storedOvertimeRate(otMultiplierOverride, slot: slot)
         for entry in leavePeople where !personUsesOperativeProjectPath(entry.candidate, locationType: locationType, project: resolvedProject) {
             let person = entry.candidate
             if duplicateManagerBooking(
@@ -1993,7 +2004,8 @@ struct BookLabourFlowView: View {
                 custom: customLocationName,
                 workStart: workStart,
                 workEnd: workEnd,
-                breakRemoved: breakRemoved
+                breakRemoved: breakRemoved,
+                otMultiplierOverride: requestedRate
             ) { continue }
             if managerWouldClash(
                 userId: person.user.id,
@@ -2098,12 +2110,7 @@ struct BookLabourFlowView: View {
         breakRemoved: Bool,
         otMultiplierOverride: Double?
     ) {
-        // RULEBOOK 1.32.0 §25 (decision A): `otMultiplierOverride` is stored only when the rate on screen differs from
-        // the organisation's for the day (`overtimeMultiplierCreateFields`), so a booking left at it follows later
-        // rate changes. Only custom hours carry a rate.
-        let storedRate: Double? = slot == .customHours
-            ? CanonicalBusinessEngine.createOtMultiplierOverride(chosen: otMultiplierOverride, on: day)
-            : nil
+        let storedRate = storedOvertimeRate(otMultiplierOverride, slot: slot)
         isSaving = true
         Feedback.prepare()
         Task {
@@ -2181,7 +2188,8 @@ struct BookLabourFlowView: View {
                         custom: customLocationName,
                         workStart: workStart,
                         workEnd: workEnd,
-                        breakRemoved: breakRemoved
+                        breakRemoved: breakRemoved,
+                        otMultiplierOverride: storedRate
                     ) {
                         continue
                     }
@@ -2424,8 +2432,9 @@ struct BookLabourFlowView: View {
     }
 
     /// RULEBOOK 1.20.2 §2 `isSameBookingRequest`: the same booking already saved — same person, day, slot, place AND,
-    /// for custom hours, the same start, finish and break. Two custom-hours bookings at one place on one day (e.g. a
-    /// weekend morning and afternoon) are different bookings; before, the second was skipped and never saved.
+    /// for custom hours, the same start, finish and break; and the same overtime rate (1.125.0). Two custom-hours
+    /// bookings at one place on one day (e.g. a weekend morning and afternoon) are different bookings; before, the
+    /// second was skipped and never saved.
     private func duplicateManagerBooking(
         userId: String,
         slot: ManagerTimeSlot,
@@ -2434,7 +2443,8 @@ struct BookLabourFlowView: View {
         custom: String?,
         workStart: String?,
         workEnd: String?,
-        breakRemoved: Bool
+        breakRemoved: Bool,
+        otMultiplierOverride: Double?
     ) -> Bool {
         let request = RulebookBookingRequest(
             personId: userId,
@@ -2445,7 +2455,8 @@ struct BookLabourFlowView: View {
             customLocationName: custom,
             workStartTime: workStart,
             workEndTime: workEnd,
-            isBreakRemoved: breakRemoved
+            isBreakRemoved: breakRemoved,
+            otMultiplierOverride: otMultiplierOverride
         )
         return managerScheduleStore.bookings(for: userId, on: day).contains { existing in
             var stored = existing.bookingRequest

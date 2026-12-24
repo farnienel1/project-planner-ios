@@ -148,7 +148,7 @@ enum MainMenuCatalog {
                 icon: "briefcase.fill",
                 iconBackground: ProjectWorksRevampColors.blueTint,
                 iconTint: ProjectWorksRevampColors.blue,
-                isEligible: { u, _, _ in !u.isOperativeMode() },
+                isEligible: { u, _, _ in u.canOpenClients() },
                 action: .openSurface(.clients)
             ),
             MainMenuRowSpec(
@@ -272,7 +272,7 @@ enum MainMenuCatalog {
                 icon: "square.grid.2x2.fill",
                 iconBackground: ProjectWorksRevampColors.greenTint,
                 iconTint: ProjectWorksRevampColors.activeGreen,
-                isEligible: { u, _, _ in u.hasAdminAccess() },
+                isEligible: { u, _, _ in u.canOpenJobTypes() },
                 action: .openSurface(.jobTypes)
             ),
             MainMenuRowSpec(

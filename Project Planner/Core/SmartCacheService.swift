@@ -24,11 +24,10 @@ import UIKit
 /// (`OfflineOutboxStore.autoRetryableCount`), plus queued site audits (`SiteAuditOfflineStore`). Entries stuck at the
 /// limit wait for Retry or Discard and do not keep the timer alive. Timer passes do not count as tries.
 enum OutboxRetryPolicy {
-    nonisolated static let delays: [TimeInterval] = [60, 120, 300, 600]
-
-    /// Wait before timer pass `pass` (0-based); the last delay repeats.
+    /// RULEBOOK 1.147.0 §2 `offlineRetryDelaySeconds(pass)`: the wait before timer pass `pass` (0-based): 1, 2 and 5 minutes,
+    /// then every 10. 10 minutes when the script did not answer.
     nonisolated static func delay(beforePass pass: Int) -> TimeInterval {
-        delays[min(max(pass, 0), delays.count - 1)]
+        (CanonicalBusinessEngine.callJSON("offlineRetryDelaySeconds", arguments: [pass]) as? NSNumber)?.doubleValue ?? 600
     }
 
     /// A newly queued item restarts the backoff at the first delay.

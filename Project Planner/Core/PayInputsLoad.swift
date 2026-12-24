@@ -121,6 +121,24 @@ enum PayInputsLoad {
         managerScheduleStore.loadData(force: true)
     }
 
+    /// Both booking lists read again from the server, and waited for (a report, never a signature).
+    static func reloadBookings(bookingStore: BookingStore, managerScheduleStore: ManagerScheduleStore) async {
+        func waitForLoads() async {
+            for _ in 0..<Int(reloadWaitSeconds / 0.1) {
+                if !bookingStore.isLoading && !managerScheduleStore.isLoading { return }
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            }
+        }
+        // A read already running may have started before the last change, so it is not the one that counts.
+        await waitForLoads()
+        bookingStore.loadData()
+        managerScheduleStore.loadData(force: true)
+        await waitForLoads()
+    }
+
+    /// The longest each wait above lasts.
+    nonisolated static let reloadWaitSeconds: Double = 30
+
     /// The periods with a queued re-check (review r318: per period, so a second period's request is never dropped),
     /// each with whether the re-check must re-run a failed load (`retryFailed`, kept while it waits — review #231).
     private static var queuedRerunPeriods: [String: Bool] = [:]
@@ -298,8 +316,10 @@ enum TimesheetExportMessages {
         return "Rebuilt on \(formatter.string(from: date)) — may differ from the original export."
     }
 
-    /// Web `exportSummaryMessage`: what was exported, what was sent, what could not be sent and why — never "Export
-    /// failed" once anything was stamped.
+    /// RULEBOOK 1.142.0 §8 `timesheetExportSummaryMessage`: what was exported, what was sent, what could not be sent and
+    /// why — never "Export failed" once anything was stamped. Owner 21 Dec ("keep all 7", choice 5): when one pay run's
+    /// email fails the message names that run and lists the runs that were sent. While every email went, the message is
+    /// the one the iPhone has always shown (web also lists the runs then: a question for the owner).
     static func summaryMessage(
         stamped: [String],
         notSent: [String],
@@ -308,26 +328,34 @@ enum TimesheetExportMessages {
         sentCount: Int,
         backupSkipped: [String],
         skipped: [String],
-        stampError: String?
+        stampError: String?,
+        emailRuns: [TimesheetExportEmailRun] = []
     ) -> String {
-        var parts: [String] = []
-        let n = stamped.count
-        if n == 0 {
-            parts.append(stampError.map { "Nothing was exported (\($0))." } ?? "Nothing to export.")
-        } else {
-            parts.append("\(n) exported.")
-            if sentCount > 0, emailProblem == nil, let recipientEmail {
-                parts.append("Sent: \(sentCount) emailed to \(recipientEmail) for filing.")
-            }
-            var couldNot = notSent
-            if let emailProblem { couldNot.append("the email (\(emailProblem))") }
-            if !couldNot.isEmpty { parts.append("Couldn't send: \(couldNot.joined(separator: ", "))." ) }
-            if let stampError { parts.append("Export stopped before the rest (\(stampError)); try again for them.") }
-            if !backupSkipped.isEmpty { parts.append("Storage backup skipped: \(backupSkipped.joined(separator: ", "))." ) }
+        let runs = emailRuns.contains { !$0.sent } ? emailRuns : []
+        let runRows: [[String: Any]] = runs.map { run in
+            ["run": run.run, "sent": run.sent, "count": run.count, "reason": RulebookJSON.orNull(run.reason)]
         }
-        if !skipped.isEmpty { parts.append("Already exported, left as it was: \(skipped.joined(separator: ", "))." ) }
-        if n > 0 && (!notSent.isEmpty || emailProblem != nil || stampError != nil) { parts.append(exportRecoverHint) }
-        return parts.joined(separator: " ")
+        let input: [String: Any] = [
+            "stamped": stamped,
+            "notSent": notSent,
+            "emailProblem": RulebookJSON.orNull(emailProblem),
+            "recipientEmail": RulebookJSON.orNull(recipientEmail),
+            "sentCount": sentCount,
+            "backupSkipped": backupSkipped,
+            "skipped": skipped,
+            "stampError": RulebookJSON.orNull(stampError),
+            "emailRuns": runRows,
+        ]
+        if let message = CanonicalBusinessEngine.callJSON("timesheetExportSummaryMessage", arguments: [input]) as? String {
+            return message
+        }
+        // The script did not answer: still say how many were exported and everything that went wrong.
+        var sentences = ["\(stamped.count) exported."]
+        sentences.append(contentsOf: notSent)
+        sentences.append(contentsOf: runs.compactMap { $0.reason })
+        if let emailProblem { sentences.append(emailProblem) }
+        if let stampError { sentences.append(stampError) }
+        return sentences.joined(separator: " ")
     }
 
 }

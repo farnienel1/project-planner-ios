@@ -1507,7 +1507,8 @@ struct SiteAuditCreateFlowView: View {
             type: selectedType,
             customTitle: customTitle.trimmingCharacters(in: .whitespacesAndNewlines),
             authorName: authorName,
-            date: selectedDate,
+            // The audit's day in the organisation zone, as web saves it; an audit whose day did not change keeps its stored date.
+            date: OrganizationRulebookContext.pickedDay(selectedDate, stored: existingAudit?.date),
             items: drafts.map { draft in
                 // An edit keeps the stored URL of every photo it did not change (and of a photo still downloading);
                 // a new or replaced photo has no URL yet and is uploaded from the queue.
@@ -2224,7 +2225,7 @@ struct SiteAuditDetailView: View {
                                 summaryLine("Title", displayAudit.customTitle, symbol: "textformat", family: .plan)
                             }
                             divider
-                            summaryLine("Date", displayAudit.date.formatted(date: .abbreviated, time: .omitted), symbol: "calendar", family: .plan)
+                            summaryLine("Date", displayAudit.date.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, timeZone: OrganizationRulebookContext.timeZone)), symbol: "calendar", family: .plan)
                             if let clientProject {
                                 divider
                                 summaryLine("Client", clientProject.client.name, symbol: "building.2.fill", family: .sites)
@@ -2344,7 +2345,7 @@ struct SiteAuditDetailView: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     PPOnNavyPill(text: displayAudit.authorName, symbol: "person.fill")
-                    PPOnNavyPill(text: displayAudit.date.formatted(date: .abbreviated, time: .omitted), symbol: "calendar")
+                    PPOnNavyPill(text: displayAudit.date.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, timeZone: OrganizationRulebookContext.timeZone)), symbol: "calendar")
                     PPOnNavyPill(text: "\(displayAudit.items.count) items", symbol: "cube.box")
                 }
             }

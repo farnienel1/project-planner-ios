@@ -1231,7 +1231,10 @@ extension ContentView {
 }
 /// How often an open app records `users/{uid}.lastSeenAt` while it stays in the foreground.
 enum LastSeenHeartbeat {
-    /// 15 minutes, as web (review of #284).
-    static let intervalSeconds: TimeInterval = 15 * 60
+    /// RULEBOOK 1.157.0 `LAST_SEEN_TIMINGS`: every 15 minutes, never twice within 2 minutes.
+    private static let timings: [String: Double] =
+        CanonicalBusinessEngine.constant("LAST_SEEN_TIMINGS", as: [String: Double].self) ?? [:]
+    static let intervalSeconds: TimeInterval = timings["intervalSeconds"] ?? 15 * 60
+    static let minGapSeconds: TimeInterval = timings["minGapSeconds"] ?? 120
     static var intervalNanoseconds: UInt64 { UInt64(intervalSeconds * 1_000_000_000) }
 }
