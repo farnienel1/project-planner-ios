@@ -13554,7 +13554,7 @@ extension FirebaseBackend {
             let keys = CanonicalBusinessEngine.deadlineAssignedProjectIds(data, personIds: personIds) ?? []
             // RULEBOOK §21: with `enforcedReads` on, an operative's job reads name these jobs too (`jobDocumentIds`).
             // Not when another company was opened while this was loading: its jobs are not the open company's.
-            if normalizedOrganizationId(currentOrganization?.firestoreDocumentId ?? "") == normalizedOrganizationId(orgId) {
+            if organizationIdsMatch(currentOrganization?.firestoreDocumentId ?? "", orgId) {
                 JobAccessContext.updateOperativeJobIds(deadlineJobIds: keys)
             }
             if let jobIds, !jobIds.isEmpty {
