@@ -1286,9 +1286,12 @@ private extension DailyOverviewView {
             )
         }
         // RULEBOOK 1.16.0 §5, §9: when the slot or times change, leave on that day is ticked or dropped first.
+        let asksOnWheels = namedSlot == nil
+            && ScheduleBookingEditSave.asksAboutLeave(booking, saved: updated, start: start, end: end)
         let timesChanged = updated.timeSlot != booking.timeSlot
             || updated.workStartTime != booking.workStartTime
             || updated.workEndTime != booking.workEndTime
+            || asksOnWheels
         let rows = timesChanged ? BookingLeaveConflictItems.items(
             for: updated,
             personName: rosterNameForLabourBooking(
@@ -1340,9 +1343,12 @@ private extension DailyOverviewView {
             rateShown: true,
             on: booking.date
         )
+        let asksOnWheels = namedSlot == nil
+            && ScheduleBookingEditSave.asksAboutLeave(booking, saved: updated, start: start, end: end)
         let timesChanged = updated.timeSlot != booking.timeSlot
             || updated.workStartTime != booking.workStartTime
             || updated.workEndTime != booking.workEndTime
+            || asksOnWheels
         let personName = userStore.organizationUsers.first { $0.id == booking.userId }?.fullName ?? "This person"
         let rows = timesChanged ? BookingLeaveConflictItems.items(
             for: updated,

@@ -1197,6 +1197,7 @@ struct ManagerScheduleContentView: View {
                     let timesChanged = updated.timeSlot != booking.timeSlot
                         || updated.workStartTime != booking.workStartTime
                         || updated.workEndTime != booking.workEndTime
+                        || ScheduleBookingEditSave.asksAboutLeave(booking, saved: updated, start: start, end: end, slotsOnWheels: true)
                     let rows = timesChanged ? BookingLeaveConflictItems.items(
                         for: updated,
                         personName: personName,
@@ -1260,6 +1261,7 @@ struct ManagerScheduleContentView: View {
                     let timesChanged = updated.timeSlot != booking.timeSlot
                         || updated.workStartTime != booking.workStartTime
                         || updated.workEndTime != booking.workEndTime
+                        || ScheduleBookingEditSave.asksAboutLeave(booking, saved: updated, start: start, end: end, slotsOnWheels: true)
                     let rows = timesChanged ? BookingLeaveConflictItems.items(
                         for: updated,
                         personName: personName,

@@ -2019,12 +2019,22 @@ struct ProjectDetailView: View {
 
     /// Edit booking (Scheduling) Save for a labour booking: leave is checked only when the slot or times change
     /// (RULEBOOK 1.16.0 §5, §9), then the write runs once the sheet has closed.
-    private func saveScheduleLabourEdit(original booking: Booking, updated edited: Booking, personName: String) {
+    /// `wheels`: the start and finish on Save when it came from them rather than a slot chip.
+    private func saveScheduleLabourEdit(
+        original booking: Booking,
+        updated edited: Booking,
+        personName: String,
+        wheels: (start: String, end: String)? = nil
+    ) {
         // RULEBOOK 1.160.0 §21 (owner 23 Dec): out of its group only with the saved edit, in the same update.
         let updated = groupMemberEditId == booking.id ? Self.withoutGroup(edited) : edited
+        let asksOnWheels = wheels.map {
+            ScheduleBookingEditSave.asksAboutLeave(booking, saved: updated, start: $0.start, end: $0.end)
+        } ?? false
         let timesChanged = updated.timeSlot != booking.timeSlot
             || updated.workStartTime != booking.workStartTime
             || updated.workEndTime != booking.workEndTime
+            || asksOnWheels
         let rows = timesChanged ? BookingLeaveConflictItems.items(
             for: updated,
             personName: personName,
@@ -2060,10 +2070,19 @@ struct ProjectDetailView: View {
     }
 
     /// Edit booking (Scheduling) Save for a manager schedule booking, as `saveScheduleLabourEdit`.
-    private func saveScheduleManagerEdit(original booking: ManagerSiteBooking, updated: ManagerSiteBooking, personName: String) {
+    private func saveScheduleManagerEdit(
+        original booking: ManagerSiteBooking,
+        updated: ManagerSiteBooking,
+        personName: String,
+        wheels: (start: String, end: String)? = nil
+    ) {
+        let asksOnWheels = wheels.map {
+            ScheduleBookingEditSave.asksAboutLeave(booking, saved: updated, start: $0.start, end: $0.end)
+        } ?? false
         let timesChanged = updated.timeSlot != booking.timeSlot
             || updated.workStartTime != booking.workStartTime
             || updated.workEndTime != booking.workEndTime
+            || asksOnWheels
         let rows = timesChanged ? BookingLeaveConflictItems.items(
             for: updated,
             personName: personName,
@@ -2132,7 +2151,7 @@ struct ProjectDetailView: View {
                         otMultiplierOverride: otMult,
                         openedTimes: labourOpened
                     )
-                    saveScheduleLabourEdit(original: booking, updated: updated, personName: personName)
+                    saveScheduleLabourEdit(original: booking, updated: updated, personName: personName, wheels: (start: start, end: end))
                 },
                 onCancel: { bookingEditTarget = nil },
                 onDelete: labourBookingDeleteAction(booking),
@@ -2175,7 +2194,7 @@ struct ProjectDetailView: View {
                         isBreakRemoved: isBreakRemoved,
                         openedTimes: managerOpened
                     )
-                    saveScheduleManagerEdit(original: booking, updated: updated, personName: personName)
+                    saveScheduleManagerEdit(original: booking, updated: updated, personName: personName, wheels: (start: start, end: end))
                 },
                 onCancel: { bookingEditTarget = nil },
                 // RULEBOOK 1.33.0 §2 `bookingRemoveAction`: Delete only for the people who may delete it.

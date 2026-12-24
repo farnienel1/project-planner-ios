@@ -2502,6 +2502,26 @@ enum ScheduleBookingEditSave {
         return OperativeCustomHoursSheet.openingTimes(policy: policy, referenceDay: referenceDay, initialChoice: initialChoice)
     }
 
+    /// Whether a save that kept the stored slot and times still asks about leave on that day, as it did when the times on
+    /// the wheels were written: something was changed (the break, the rate) and the wheels showed other times than the
+    /// stored ones. `slotsOnWheels`: My Schedule, which has no slot chips and shows a named slot as a start and a finish.
+    /// A save with nothing changed asks nothing.
+    static func asksAboutLeave(
+        _ booking: Booking, saved: Booking, start: String, end: String, slotsOnWheels: Bool = false
+    ) -> Bool {
+        guard !BookingWritePatch.changedLabourFields(from: booking, to: saved).isEmpty else { return false }
+        guard booking.timeSlot == .customHours else { return slotsOnWheels }
+        return start != booking.workStartTime || end != booking.workEndTime
+    }
+
+    static func asksAboutLeave(
+        _ booking: ManagerSiteBooking, saved: ManagerSiteBooking, start: String, end: String, slotsOnWheels: Bool = false
+    ) -> Bool {
+        guard !BookingWritePatch.changedManagerFields(from: booking, to: saved).isEmpty else { return false }
+        guard booking.timeSlot == .customHours else { return slotsOnWheels }
+        return start != booking.workStartTime || end != booking.workEndTime
+    }
+
     /// The manager schedule slot for a labour slot (custom hours for anything not named).
     static func managerTimeSlot(_ slot: TimeSlot) -> ManagerTimeSlot {
         switch slot {
