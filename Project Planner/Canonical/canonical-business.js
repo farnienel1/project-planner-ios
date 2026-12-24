@@ -20986,8 +20986,8 @@ var ProjectPlannerCanonical = (() => {
   // lib/canonical/rulebookStamp.ts
   function rulebookStamp() {
     return {
-      version: true ? "1.164.0" : "",
-      sha256: true ? "0aeabecbf9e4461651cae7aa230a24bd624647926431739beb139aec8175a01b" : ""
+      version: true ? "1.165.0" : "",
+      sha256: true ? "a0940bbb8f9fcb30714bd15ec67971914a2ffa7bfc085b10faae00b22531ee44" : ""
     };
   }
   function rulebookVersionLabel(version) {
@@ -23668,9 +23668,9 @@ var ProjectPlannerCanonical = (() => {
       const list4 = next?.[field];
       if (!Array.isArray(list4)) continue;
       const storedRows2 = rows2(before[field]);
-      if (list4.length === 0 && storedRows2.length > 0) {
-        const removed = new Set((options?.removedIds?.[field] || []).map(normalizeDocumentId));
-        removed.delete("");
+      const removed = new Set((options?.removedIds?.[field] || []).map(normalizeDocumentId));
+      removed.delete("");
+      if (list4.length === 0 && storedRows2.length > 0 && !options?.keepStoredRows) {
         const everyRowRemoved = storedRows2.every((row4) => removed.has(normalizeDocumentId(row4.id)));
         if (!everyRowRemoved) continue;
         out[field] = [];
@@ -23681,7 +23681,7 @@ var ProjectPlannerCanonical = (() => {
         const key10 = normalizeDocumentId(row4.id);
         if (key10) byId2.set(key10, row4);
       }
-      out[field] = list4.map((row4) => {
+      const written = list4.map((row4) => {
         const merged = { ...byId2.get(normalizeDocumentId(row4?.id)) ?? {} };
         for (const [key10, value] of Object.entries(row4 || {})) {
           if (value === void 0) continue;
@@ -23692,8 +23692,27 @@ var ProjectPlannerCanonical = (() => {
         if (field === "signatures") merged.status = normalizeHSSignatureStatus(merged.status);
         return merged;
       });
+      out[field] = options?.keepStoredRows ? withStoredRows(written, storedRows2, removed) : written;
     }
     return documentWriteFields(stored ? before : null, out);
+  }
+  function withStoredRows(written, storedRows2, removed) {
+    const sent = new Map(written.map((row4) => [normalizeDocumentId(row4.id), row4]));
+    sent.delete("");
+    const placed = /* @__PURE__ */ new Set();
+    const kept = [];
+    for (const row4 of storedRows2) {
+      const id2 = normalizeDocumentId(row4.id);
+      if (removed.has(id2) || placed.has(id2)) continue;
+      const change = sent.get(id2);
+      if (change) placed.add(id2);
+      kept.push(change ?? row4);
+    }
+    const added = written.filter((row4) => {
+      const id2 = normalizeDocumentId(row4.id);
+      return !removed.has(id2) && !placed.has(id2);
+    });
+    return [...added, ...kept];
   }
   function healthSafetySignatureRemovalWrites(stored, removals) {
     const row4 = record10(stored);
