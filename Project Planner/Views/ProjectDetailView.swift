@@ -4748,6 +4748,7 @@ private struct AddProjectTaskView: View {
                     .foregroundStyle(NewTaskScreenPalette.muted)
                 DatePicker("", selection: $dueDate, displayedComponents: .date)
                     .closesCalendarOnDayPick(dueDate)
+                    .environment(\.timeZone, OrganizationRulebookContext.timeZone)
                     .accessibilityIdentifier("addProjectTask.datePicker")
                     .labelsHidden()
                     .tint(NewTaskScreenPalette.blue)
@@ -5019,7 +5020,7 @@ private struct AddProjectTaskView: View {
                     assignedManagerId: assignedManagerIds.first,
                     assignedOperativeIds: assignedOperativeIds,
                     assignedManagerIds: assignedManagerIds,
-                    dueDate: dueDate,
+                    dueDate: OrganizationRulebookContext.pickedDay(dueDate, stored: nil),
                     priority: priority,
                     status: .todo,
                     attachedFileURL: nil,
@@ -5385,6 +5386,7 @@ private struct EditProjectTaskView: View {
                 Section {
                     DatePicker(TaskRulebook.copy("form", "dueDateLabel", fallback: "Due date"), selection: $dueDate, displayedComponents: .date)
                         .closesCalendarOnDayPick(dueDate)
+                        .environment(\.timeZone, OrganizationRulebookContext.timeZone)
                         .accessibilityIdentifier("editProjectTask.schedule")
                 } header: {
                     Text(TaskRulebook.copy("form", "dueDateLabel", fallback: "Due date"))
@@ -5492,7 +5494,8 @@ private struct EditProjectTaskView: View {
             updatedTask.items = items
             // RULEBOOK 1.89.0 §34 bug B4: an edit never resets ticks; only ticks on removed items go.
             updatedTask.completedItemIds = TaskRulebook.checklistAfterEdit(items: items, completedItemIds: current.completedItemIds)
-            updatedTask.dueDate = dueDate
+            // The day is the organisation's, as every list reads it; a day not changed here keeps its stored value.
+            updatedTask.dueDate = OrganizationRulebookContext.pickedDay(dueDate, stored: task.dueDate)
             updatedTask.priority = priority
             // Bug B7: To do / In progress only; a completed task keeps Completed and its who / when.
             let nextStatus = TaskRulebook.editStatus(stored: current.status, chosen: status)

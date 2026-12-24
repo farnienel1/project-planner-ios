@@ -405,6 +405,13 @@ enum DLFormat {
     }()
 
     static func day(_ d: Date)     -> String { dayFmt.string(from: d) }
+    /// `day` for a date stored as an organisation day (a site audit's date): the same words, in the organisation zone.
+    static func organisationDay(_ d: Date) -> String {
+        let f = DateFormatter()
+        f.dateFormat = "d MMM"
+        f.timeZone = OrganizationRulebookContext.timeZone
+        return f.string(from: d)
+    }
     static func full(_ d: Date)    -> String { fullFmt.string(from: d) }
     static func weekday(_ d: Date) -> String { weekdayFmt.string(from: d) }
     static func dayNum(_ d: Date)  -> String { dayNumFmt.string(from: d) }

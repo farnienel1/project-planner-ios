@@ -32,6 +32,9 @@ class ProjectTaskStore: ObservableObject {
     private var firebaseBackend: FirebaseBackend?
     private var cancellables = Set<AnyCancellable>()
     private var pendingReloadAfterCurrentLoad = false
+    /// New tasks this device made whose first save the server has not confirmed: saving one again still creates it. Every
+    /// other save is an edit, which never brings back a task deleted on another device (`RecordSaveMode`).
+    private var unconfirmedNewTaskIds: Set<UUID> = []
     
     func setFirebaseBackend(_ backend: FirebaseBackend) {
         self.firebaseBackend = backend
@@ -51,6 +54,7 @@ class ProjectTaskStore: ObservableObject {
             guard let self else { return }
             if !fromCache, self.finishedLoadOrganizationId != organizationId { self.finishedLoadOrganizationId = organizationId }
             let incoming = rows.compactMap { FirebaseBackend.projectTask(documentId: $0.id, data: $0.data) }
+            if !fromCache { self.unconfirmedNewTaskIds.subtract(incoming.map(\.id)) }
             guard var next = LiveSnapshotMerge.apply(existing: self.tasks, incoming: incoming, fromCache: fromCache, rowCount: LiveSnapshotMerge.readableRowCount(rows), collection: "tasks") else { return }
             let incomingIds = Set(next.map(\.id))
             let queued = self.tasks.filter {
@@ -65,6 +69,7 @@ class ProjectTaskStore: ObservableObject {
 
     func discardInMemoryForOrganizationSwitch() {
         tasks = []
+        unconfirmedNewTaskIds = []
         isLoading = false
         finishedLoadOrganizationId = nil
         pendingReloadAfterCurrentLoad = false
@@ -164,6 +169,7 @@ class ProjectTaskStore: ObservableObject {
         var task = task
         if (task.createdByUserId ?? "").isEmpty { task.createdByUserId = firebaseBackend?.currentUser?.uid }
         tasks.append(task)
+        unconfirmedNewTaskIds.insert(task.id)
         if let organizationId = firebaseBackend?.currentOrganization?.firestoreDocumentId {
             OfflineTaskLocalStore.shared.upsert(task, organizationId: organizationId)
         }
@@ -197,7 +203,11 @@ class ProjectTaskStore: ObservableObject {
     /// stored copy and `lastWriteError` says why.
     @discardableResult
     func updateTaskReportingError(_ task: ProjectTask) async -> Bool {
-        guard let index = tasks.firstIndex(where: { $0.id == task.id }) else { return false }
+        guard let index = tasks.firstIndex(where: { $0.id == task.id }) else {
+            // The live list already dropped it: deleted on another device while this screen was open.
+            lastWriteError = RecordDeletedElsewhereError.message
+            return false
+        }
         let previous = tasks[index]
         tasks[index] = task
         if let organizationId = firebaseBackend?.currentOrganization?.firestoreDocumentId {
@@ -242,6 +252,11 @@ class ProjectTaskStore: ObservableObject {
         }
     }
 
+    /// How a save of `taskId` is written: a new task the server has not confirmed is created, anything else is an edit.
+    func saveMode(for taskId: UUID) -> RecordSaveMode {
+        unconfirmedNewTaskIds.contains(taskId) ? .create : .update
+    }
+
     @discardableResult
     private func save(_ task: ProjectTask) async -> Bool {
         lastWriteError = nil
@@ -252,7 +267,8 @@ class ProjectTaskStore: ObservableObject {
         }
 
         do {
-            try await firebaseBackend.saveProjectTask(task, organizationId: organizationId)
+            try await firebaseBackend.saveProjectTask(task, organizationId: organizationId, mode: saveMode(for: task.id))
+            unconfirmedNewTaskIds.remove(task.id)
             return true
         } catch {
             lastWriteError = Self.writeErrorText(error, deleting: false)
@@ -261,8 +277,12 @@ class ProjectTaskStore: ObservableObject {
     }
 
     /// The words a refused write shows (`TASK_COPY.errors`, the same words as web).
-    private static func writeErrorText(_ error: Error, deleting: Bool) -> String {
+    static func writeErrorText(_ error: Error, deleting: Bool) -> String {
         let code = (error as NSError).code
+        // Deleted on another device, before the save or (FirestoreErrorCode.notFound == 5) while it was being written.
+        if !deleting, error is RecordDeletedElsewhereError || ((error as NSError).domain == "FIRFirestoreErrorDomain" && code == 5) {
+            return RecordDeletedElsewhereError.message
+        }
         // FirestoreErrorCode.permissionDenied == 7
         if (error as NSError).domain == "FIRFirestoreErrorDomain", code == 7 {
             return deleting
