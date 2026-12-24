@@ -66,10 +66,13 @@ extension CanonicalBusinessEngine {
         return answer?["sheet"] as? [String: Any]
     }
 
-    /// `timesheetOwnerEntriesChanged(before, next)`: whether price work or an expense was added, deleted or changed in one of
-    /// the person's own fields. Nil when the script did not answer.
-    nonisolated static func timesheetOwnerEntriesChanged(before: [String: Any], next: [String: Any]) -> Bool? {
-        callJSON("timesheetOwnerEntriesChanged", arguments: [before, next]) as? Bool
+    /// `timesheetOwnerTouchedEntries(previous, next, kind)`: the ids (lowercased) of the entries the person added or changed
+    /// in one of their own fields. Entries are the stored shape, `kind` "expense" or "priceWork". Nil when the script did
+    /// not answer.
+    nonisolated static func timesheetOwnerTouchedEntryIds(previous: [Any], next: [Any], kind: String) -> Set<String>? {
+        let arguments: [Any] = [FirebaseBackend.firestoreJSON(previous), FirebaseBackend.firestoreJSON(next), kind]
+        guard let rows = callJSON("timesheetOwnerTouchedEntries", arguments: arguments) as? [[String: Any]] else { return nil }
+        return Set(rows.compactMap { ($0["id"] as? String)?.lowercased() })
     }
 
     /// `timesheetClearedSignatures(sheet)`: the sheet with every signature cleared; the decisions a line manager made stay.
@@ -185,44 +188,55 @@ enum TimesheetOwnerChange {
         return takingDecisions(from: next, in: clearing(Set(next.keys.filter { next[$0] is NSNull }), in: after))
     }
 
-    /// Whether the person's own change and save leave every decision a line manager made as it is stored: for a person who
-    /// signs their own timesheet, always. For a person with a line manager it is as before 1.151.0; the owner is being
-    /// asked. A yes is this one line: `true`.
-    static func keepsStoredDecisions(subjectHasLineManager: Bool) -> Bool {
-        !subjectHasLineManager
+    /// The stored lists of a sheet's own entries, with the kind the rulebook gives each.
+    private static let entryLists = [("expenseEntries", "expense"), ("priceWorkEntries", "priceWork")]
+
+    /// The entries of `next` the person added or changed since `previous`: lowercased ids by stored list
+    /// (`timesheetOwnerTouchedEntries`). Both are the stored shape. Nil when the script did not answer.
+    static func changedEntryIds(from previous: [String: Any], to next: [String: Any]) -> [String: Set<String>]? {
+        var changed: [String: Set<String>] = [:]
+        for (key, kind) in entryLists {
+            guard let ids = CanonicalBusinessEngine.timesheetOwnerTouchedEntryIds(
+                previous: previous[key] as? [Any] ?? [], next: next[key] as? [Any] ?? [], kind: kind
+            ) else { return nil }
+            changed[key] = ids
+        }
+        return changed
     }
 
     /// `before` after the person added, edited or deleted price work or an expense (`change`), without the signatures that
-    /// takes off; an edit saved with nothing changed takes none. `clearingSignatures`: an edit or delete on a sheet the
-    /// person has signed. Nil when the script did not
-    /// answer: nothing may then be saved.
+    /// takes off; an edit saved with nothing changed takes none. The line manager's decisions stay on every other entry;
+    /// the one the person changed goes back to its own amount, as web's form saves it (`timesheetEntryDraft`). Nil when
+    /// the script did not answer: nothing may then be saved.
     static func applying(
         _ change: (inout TimesheetDraft) -> Void,
         to before: TimesheetDraft,
-        clearingSignatures: Bool,
         selfSigned: Bool
     ) -> TimesheetDraft? {
         var after = before
         change(&after)
-        guard clearingSignatures, !keepsStoredDecisions(subjectHasLineManager: !selfSigned) else {
-            return afterEntryChange(before: before, after: after, selfSigned: selfSigned)
+        guard let changed = changedEntryIds(from: sheet(before), to: sheet(after)) else { return nil }
+        func isChanged(_ key: String, _ storedId: String?, _ id: UUID) -> Bool {
+            changed[key]?.contains((storedId ?? WorkDocumentKeys.storedId(for: id)).lowercased()) == true
         }
-        guard let changed = CanonicalBusinessEngine.timesheetOwnerEntriesChanged(before: sheet(before), next: sheet(after)) else {
-            return nil
+        for index in after.expenseEntries.indices
+        where isChanged("expenseEntries", after.expenseEntries[index].storedId, after.expenseEntries[index].id) {
+            after.expenseEntries[index].managerDecision = .approved
+            after.expenseEntries[index].managerRevisedAmount = nil
         }
-        // A save that changes nothing removes nothing.
-        guard changed else { return before }
-        var cleared = signaturesCleared(before, selfSigned: selfSigned)
-        change(&cleared)
-        return cleared
+        for index in after.priceWorkEntries.indices
+        where isChanged("priceWorkEntries", after.priceWorkEntries[index].storedId, after.priceWorkEntries[index].id) {
+            after.priceWorkEntries[index].managerDecision = .approved
+            after.priceWorkEntries[index].managerRevisedAmount = nil
+        }
+        return afterEntryChange(before: before, after: after, selfSigned: selfSigned)
     }
 
-    /// The sheet with its signatures cleared, before a change to a signed sheet. The line manager's decisions go with them
-    /// except where `keepsStoredDecisions` keeps them; kept, each reads as `timesheetClearedSignatures` reads it.
-    static func signaturesCleared(_ draft: TimesheetDraft, selfSigned: Bool) -> TimesheetDraft {
+    /// The sheet with its signatures cleared, before a change to a signed sheet. The line manager's decisions stay, each
+    /// as `timesheetClearedSignatures` reads it.
+    static func signaturesCleared(_ draft: TimesheetDraft) -> TimesheetDraft {
         var out = draft
         TimesheetApprovalPolicy.clearSignatures(draft: &out)
-        guard keepsStoredDecisions(subjectHasLineManager: !selfSigned) else { return out }
         out.payrollLineReviews = draft.payrollLineReviews
         out.expenseEntries = draft.expenseEntries
         out.priceWorkEntries = draft.priceWorkEntries
@@ -254,12 +268,17 @@ enum TimesheetOwnerChange {
 
     /// `fields` (stored shape) with each price work and expense entry's decision exactly as on the stored sheet (`server`).
     /// An older sheet keeps the line manager's decision inside the entry. An entry stored without an id is found by the id
-    /// it is read under. An entry not stored yet stays as it is.
-    static func keepingStoredDecisions(in fields: [String: Any], stored server: [String: Any]?) -> [String: Any] {
+    /// it is read under. An entry not stored yet, and one the person changed (`changed`, from `changedEntryIds`), stay as
+    /// they are.
+    static func keepingStoredDecisions(
+        in fields: [String: Any],
+        stored server: [String: Any]?,
+        except changed: [String: Set<String>] = [:]
+    ) -> [String: Any] {
         guard let server else { return fields }
         let sheetDocumentId = TimesheetDraftStore.timesheetSheetDocumentId(server)
         var out = fields
-        for (key, kind) in [("expenseEntries", "expense"), ("priceWorkEntries", "priceWork")] {
+        for (key, kind) in entryLists {
             guard let rows = fields[key] as? [[String: Any]], let storedRows = server[key] as? [[String: Any]] else { continue }
             var storedById: [String: [String: Any]] = [:]
             for (index, row) in storedRows.enumerated() {
@@ -269,7 +288,8 @@ enum TimesheetOwnerChange {
                 storedById[id.lowercased()] = row
             }
             out[key] = rows.map { row -> [String: Any] in
-                guard let id = row["id"] as? String, let old = storedById[id.lowercased()],
+                guard let id = row["id"] as? String, changed[key]?.contains(id.lowercased()) != true,
+                      let old = storedById[id.lowercased()],
                       let decision = old["managerDecision"] as? String else { return row }
                 var kept = row
                 kept["managerDecision"] = decision
