@@ -12461,7 +12461,7 @@ extension FirebaseBackend {
     }
 
     // Row maps a save sends. Nil optionals are left out, so `healthSafetyDocumentWriteFields` keeps the stored value.
-    private func hsTalkMap(_ talk: HSToolboxTalk) -> [String: Any] {
+    func hsTalkMap(_ talk: HSToolboxTalk) -> [String: Any] {
         var map: [String: Any] = [
             "id": talk.id,
             "title": talk.title,
@@ -12723,30 +12723,7 @@ extension FirebaseBackend {
         removedIds: [String: [String]] = [:],
         signatureRemovals: [(issueId: String, userId: String?)] = []
     ) async throws {
-        guard currentUser != nil else {
-            throw NSError(
-                domain: "FirebaseBackend",
-                code: 401,
-                userInfo: [NSLocalizedDescriptionKey: "You must be signed in to save health and safety data."]
-            )
-        }
-        let resolved = await resolveOrganizationIdForFirebaseWrites(preferredFallback: organizationId)
-            ?? normalizedOrganizationId(organizationId)
-        guard !resolved.isEmpty else {
-            throw NSError(
-                domain: "FirebaseBackend",
-                code: 400,
-                userInfo: [NSLocalizedDescriptionKey: "Organization ID is missing. Open Settings -> Force Reload Data, then retry."]
-            )
-        }
-        let orgId = try await ensureReadableOrganization(resolved)
-        do {
-            try await ensureUserDocumentLinked(organizationId: orgId)
-        } catch {
-            print("🔥🔥🔥 DEBUG: [saveHealthSafetyData] ensureUserDocumentLinked: \(error.localizedDescription)")
-        }
-        await repairCurrentUserOrganizationAccess(organizationId: orgId)
-        try await validateDataIntegrity(organizationId: orgId)
+        let orgId = try await healthSafetyWriteOrganization(organizationId)
 
         // RULEBOOK 1.8.0 §1: `healthSafetyDocumentWriteFields` — only the arrays named in `fields`, each row laid over
         // its stored row by id (the other app's fields kept), issue status written `completed`, an empty list never
@@ -12792,6 +12769,128 @@ extension FirebaseBackend {
         } else {
             try await ref.setData(stamped.filter { !($0.value is FieldValue) || $0.key == "updatedAt" }, merge: true)
         }
+    }
+
+    /// The organisation a Health & Safety save writes to, once the signed-in person's access to it is in order.
+    private func healthSafetyWriteOrganization(_ organizationId: String) async throws -> String {
+        guard currentUser != nil else {
+            throw NSError(
+                domain: "FirebaseBackend",
+                code: 401,
+                userInfo: [NSLocalizedDescriptionKey: "You must be signed in to save health and safety data."]
+            )
+        }
+        let resolved = await resolveOrganizationIdForFirebaseWrites(preferredFallback: organizationId)
+            ?? normalizedOrganizationId(organizationId)
+        guard !resolved.isEmpty else {
+            throw NSError(
+                domain: "FirebaseBackend",
+                code: 400,
+                userInfo: [NSLocalizedDescriptionKey: "Organization ID is missing. Open Settings -> Force Reload Data, then retry."]
+            )
+        }
+        let orgId = try await ensureReadableOrganization(resolved)
+        do {
+            try await ensureUserDocumentLinked(organizationId: orgId)
+        } catch {
+            print("🔥🔥🔥 DEBUG: [saveHealthSafetyData] ensureUserDocumentLinked: \(error.localizedDescription)")
+        }
+        await repairCurrentUserOrganizationAccess(organizationId: orgId)
+        try await validateDataIntegrity(organizationId: orgId)
+        return orgId
+    }
+
+    /// What `saveToolboxTalkChange` did. `refusal`: the rulebook's words; nothing was written. `saved` false without
+    /// one: nobody was new. `data`: the job's document as it now stands. `noticeUserIds`: who is to be told.
+    struct ToolboxTalkChangeResult {
+        var saved: Bool
+        var refusal: String?
+        var data: HSProjectSafetyData?
+        var noticeUserIds: [String]
+    }
+
+    /// RULEBOOK 1.162.0 §39: a talk issued (`toolboxTalkIssueWrite`) or sent to more people
+    /// (`toolboxTalkAddRecipientsWrite`), worked out from the job's document as it is at that moment and written in the
+    /// same transaction, so a talk, a person or a signature another device added since this phone's copy is kept.
+    func saveToolboxTalkChange(
+        _ change: RulebookToolboxChange,
+        project: Project,
+        organizationId: String
+    ) async throws -> ToolboxTalkChangeResult {
+        let orgId = try await healthSafetyWriteOrganization(organizationId)
+        let outcome = try await Self.runToolboxTalkTransaction(
+            db: db,
+            refs: hsStateDocumentRefs(organizationId: orgId, project: project),
+            change: change,
+            userId: currentUser?.uid
+        )
+        let after = outcome.object["data"] as? [String: Any]
+        return ToolboxTalkChangeResult(
+            saved: (outcome.object["saved"] as? Bool) == true,
+            refusal: outcome.object["refusal"] as? String,
+            data: after.flatMap { Self.healthSafetyData(fromStored: $0, jobId: project.documentId, fallbackProjectId: project.id) },
+            noticeUserIds: outcome.object["noticeUserIds"] as? [String] ?? []
+        )
+    }
+
+    /// The read, plan and write of `saveToolboxTalkChange`. `nonisolated` so the transaction block never runs on the main
+    /// actor; it calls only the packed script.
+    nonisolated private static func runToolboxTalkTransaction(
+        db: Firestore,
+        refs: [DocumentReference],
+        change: RulebookToolboxChange,
+        userId: String?
+    ) async throws -> RulebookJSONBox {
+        let answer = try await db.runTransaction { transaction, errorPointer -> Any? in
+            let snapshot: DocumentSnapshot
+            do {
+                snapshot = try transaction.getDocument(refs[0])
+            } catch {
+                errorPointer?.pointee = error as NSError
+                return nil
+            }
+            var stored: [String: Any]? = snapshot.exists ? snapshot.data() : nil
+            var planned = CanonicalBusinessEngine.toolboxTalkWrite(change, stored: stored)
+            if planned?.refusal == "missingIssue", refs.count > 1 {
+                // The talk may still be in an older copy of the job's document only; the reader shows both.
+                var copies: [[String: Any]] = []
+                if let shared = stored { copies.append(shared) }
+                for ref in refs.dropFirst() {
+                    if let older = (try? transaction.getDocument(ref))?.data() { copies.append(older) }
+                }
+                let merged = FirebaseBackend.mergedHealthSafetyDocuments(copies)
+                stored = merged
+                planned = CanonicalBusinessEngine.toolboxTalkWrite(change, stored: merged)
+            }
+            guard let plan = planned else {
+                errorPointer?.pointee = CanonicalWriteUnavailableError(function: change.function) as NSError
+                return nil
+            }
+            if plan.refusal != nil {
+                return ["saved": false, "refusal": plan.message ?? "This change was not saved."] as NSDictionary
+            }
+            var after = stored ?? [:]
+            if plan.writes {
+                var fields = plan.set
+                for (key, value) in plan.set { after[key] = value }
+                for key in plan.deleteKeys {
+                    fields[key] = FieldValue.delete()
+                    after.removeValue(forKey: key)
+                }
+                let stamped = WriteMetadata.stamped(fields, userId: userId)
+                if snapshot.exists {
+                    transaction.updateData(stamped, forDocument: refs[0])
+                } else {
+                    transaction.setData(stamped, forDocument: refs[0], merge: true)
+                }
+            }
+            return [
+                "saved": plan.writes,
+                "data": after,
+                "noticeUserIds": plan.notices.map(\.userId),
+            ] as NSDictionary
+        }
+        return RulebookJSONBox(object: (answer as? [String: Any]) ?? [:])
     }
 
     /// RULEBOOK 1.8.0 §1: one person signing one issue — `healthSafetySignatureWriteFields`, a

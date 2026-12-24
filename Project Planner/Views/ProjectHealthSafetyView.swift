@@ -145,7 +145,17 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
             )
         }
         recalculateIssueStatuses()
-        return await persist(firebaseBackend: firebaseBackend, userStore: userStore)
+        let change = RulebookToolboxChange.issue(
+            issueId: issueId,
+            talk: firebaseBackend.hsTalkMap(talk),
+            weekCommencing: weekCommencing,
+            recipientUserIds: recipients,
+            issuer: userStore.currentUser.map { RulebookPeople.person($0) } ?? ["id": issuedByUserId],
+            job: toolboxJob(userStore: userStore),
+            now: issue.issuedAt,
+            timeZone: OrganizationRulebookContext.timeZoneIdentifier
+        )
+        return await saveToolboxChange(change, issueId: issueId, firebaseBackend: firebaseBackend, userStore: userStore)?.saved
     }
 
     /// Returns whether the upload and the save went through.
@@ -425,14 +435,14 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
             .filter { !isIssueScheduled($0, now: now) }
     }
 
-    /// Returns whether the new recipients were saved; nil when nothing was written (no issue, nobody new).
+    /// Whether the new recipients were saved and who is to be told; nil when nothing was written (no issue, nobody new).
     @discardableResult
     func addRecipients(
         issueId: String,
         recipientIds: [String],
         firebaseBackend: FirebaseBackend,
         userStore: UserStore
-    ) async -> Bool? {
+    ) async -> (saved: Bool, noticeUserIds: [String])? {
         guard let issueIdx = data.issues.firstIndex(where: { $0.id == issueId }) else { return nil }
         var issue = data.issues[issueIdx]
         var allRecipients = Set(issue.recipientUserIds)
@@ -462,7 +472,73 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
         issue.recipientUserIds = Array(allRecipients)
         data.issues[issueIdx] = issue
         recalculateIssueStatuses()
-        return await persist(firebaseBackend: firebaseBackend, userStore: userStore)
+        let change = RulebookToolboxChange.addRecipients(
+            issueId: issueId,
+            addedUserIds: recipientIds,
+            sender: userStore.currentUser.map { RulebookPeople.person($0) } ?? [:],
+            job: toolboxJob(userStore: userStore),
+            now: Date()
+        )
+        return await saveToolboxChange(change, issueId: issueId, firebaseBackend: firebaseBackend, userStore: userStore)
+    }
+
+    private func toolboxJob(userStore: UserStore) -> [String: Any] {
+        RulebookToolboxChange.job(
+            id: project.documentId,
+            isSmallWorks: project.isSmallWorksDocument,
+            siteName: project.siteName,
+            roster: RulebookPeople.roster(userStore.organizationUsers)
+        )
+    }
+
+    /// Saves an issued talk, or the people added to one, from the job's stored document (`saveToolboxTalkChange`), then
+    /// shows that talk as it was stored. The change is already on screen: when it is not saved the stored copy is read
+    /// back and the reason shown, as in `persist`. Nil: nobody was new.
+    private func saveToolboxChange(
+        _ change: RulebookToolboxChange,
+        issueId: String,
+        firebaseBackend: FirebaseBackend,
+        userStore: UserStore
+    ) async -> (saved: Bool, noticeUserIds: [String])? {
+        guard let orgId = organizationId(firebaseBackend: firebaseBackend, userStore: userStore) else {
+            errorMessage = "Cannot save without organization."
+            return (saved: false, noticeUserIds: [])
+        }
+        do {
+            let result = try await firebaseBackend.saveToolboxTalkChange(change, project: project, organizationId: orgId)
+            if let refusal = result.refusal {
+                await load(firebaseBackend: firebaseBackend, userStore: userStore)
+                errorMessage = refusal
+                return (saved: false, noticeUserIds: [])
+            }
+            if let stored = result.data { showStored(issueId: issueId, from: stored) }
+            return result.saved ? (saved: true, noticeUserIds: result.noticeUserIds) : nil
+        } catch {
+            let reason = error.localizedDescription
+            await load(firebaseBackend: firebaseBackend, userStore: userStore)
+            errorMessage = "Your change was not saved. \(reason) Try again."
+            return (saved: false, noticeUserIds: [])
+        }
+    }
+
+    /// One issue, its signatures and its talk as stored. A signature made on this phone and still to be sent stays signed.
+    private func showStored(issueId: String, from stored: HSProjectSafetyData) {
+        guard let issue = stored.issues.first(where: { $0.id == issueId }) else { return }
+        if let index = data.issues.firstIndex(where: { $0.id == issueId }) {
+            data.issues[index] = issue
+        } else {
+            data.issues.insert(issue, at: 0)
+        }
+        let signedHere = Set(data.signatures.filter { $0.issueId == issueId && $0.status == .signed }.map { $0.userId })
+        data.signatures.removeAll { $0.issueId == issueId && !signedHere.contains($0.userId) }
+        data.signatures.insert(
+            contentsOf: stored.signatures.filter { $0.issueId == issueId && !signedHere.contains($0.userId) },
+            at: 0
+        )
+        if let talk = stored.talks.first(where: { $0.id == issue.talkId }), !data.talks.contains(where: { $0.id == talk.id }) {
+            data.talks.append(talk)
+        }
+        recalculateIssueStatuses()
     }
 
     /// Returns whether the removal was saved; nil when nothing was written (no issue).
@@ -559,7 +635,7 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
                 recipientIds: uniqueRecipients,
                 firebaseBackend: firebaseBackend,
                 userStore: userStore
-            )
+            )?.saved
         }
         let issueId = UUID().uuidString
         let issue = HSToolboxIssue(
@@ -1105,17 +1181,14 @@ struct ProjectHealthSafetyView: View {
                 liveRecipientUserIds: liveRecipientUserIds
             ) { selectedUserIds in
                 Task {
-                    let alreadyIssued = vm.data.issues.first(where: { $0.id == issue.id })?.recipientUserIds ?? issue.recipientUserIds
-                    let added = await vm.addRecipients(
+                    guard let added = await vm.addRecipients(
                         issueId: issue.id,
                         recipientIds: selectedUserIds,
                         firebaseBackend: firebaseBackend,
                         userStore: userStore
-                    )
-                    if let added { Feedback.saved(added) }
-                    if added == true {
-                        await notifyToolboxTalkRecipientsAdded(issue: issue, alreadyIssued: alreadyIssued, added: selectedUserIds)
-                    }
+                    ) else { return }
+                    Feedback.saved(added.saved)
+                    if added.saved { await notifyToolboxTalkRecipientsAdded(issue: issue, added: added.noticeUserIds) }
                 }
             }
             .environmentObject(userStore)
@@ -1228,12 +1301,14 @@ struct ProjectHealthSafetyView: View {
                 },
                 onAddRecipients: { issue, newRecipientIds in
                     Task {
-                        let alreadyIssued = vm.data.issues.first(where: { $0.id == issue.id })?.recipientUserIds ?? issue.recipientUserIds
-                        let added = await vm.addRecipients(issueId: issue.id, recipientIds: newRecipientIds, firebaseBackend: firebaseBackend, userStore: userStore)
-                        if let added { Feedback.saved(added) }
-                        if added == true {
-                            await notifyToolboxTalkRecipientsAdded(issue: issue, alreadyIssued: alreadyIssued, added: newRecipientIds)
-                        }
+                        guard let added = await vm.addRecipients(
+                            issueId: issue.id,
+                            recipientIds: newRecipientIds,
+                            firebaseBackend: firebaseBackend,
+                            userStore: userStore
+                        ) else { return }
+                        Feedback.saved(added.saved)
+                        if added.saved { await notifyToolboxTalkRecipientsAdded(issue: issue, added: added.noticeUserIds) }
                     }
                 },
                 onRemoveRecipient: { issue, recipientId in
@@ -1323,7 +1398,8 @@ struct ProjectHealthSafetyView: View {
     /// RULEBOOK 1.111.0 §13 (owner report 7 Dec): people added to an issued talk ("Send to further operatives", or a
     /// scheduled talk's recipients) get the same `toolbox_talk_issued` as at first issue — only the newly added people
     /// (`toolboxTalkAddedRecipients`), once each, never the person adding them.
-    private func notifyToolboxTalkRecipientsAdded(issue: HSToolboxIssue, alreadyIssued: [String], added: [String]) async {
+    /// `added`: the people the save says are to be told (`toolboxTalkAddedRecipients` on the stored talk).
+    private func notifyToolboxTalkRecipientsAdded(issue: HSToolboxIssue, added: [String]) async {
         // RULEBOOK 1.134.0 §13 (row 14): `noticePersonName`.
         let rawIssuer = userStore.currentUser?.noticeName ?? ""
         await notificationService.notifyToolboxTalkIssued(
@@ -1336,7 +1412,7 @@ struct ProjectHealthSafetyView: View {
             issueId: issue.id,
             jobDocumentId: project.documentId,
             isSmallWorks: project.isSmallWorksDocument,
-            alreadyIssuedUserIds: alreadyIssued
+            alreadyIssuedUserIds: []
         )
     }
 
