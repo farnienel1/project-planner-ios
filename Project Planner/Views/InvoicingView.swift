@@ -2815,6 +2815,8 @@ struct MyTimesheetView: View {
     @State private var showAddPriceWork = false
     @State private var showPostSignExtraWarning = false
     @State private var pendingExtraMode: TimesheetExtraMode?
+    /// RULEBOOK 1.151.0 §8: the entry to edit once the person has been told that the change takes their signature off.
+    @State private var pendingEntryEdit: TimesheetEntryTarget?
     @State private var showPriceWorkSheet = false
     @State private var showExpenseSheet = false
     /// RULEBOOK 1.45.0 §8: the owner's entry being edited or deleted (`canEditTimesheetEntry`).
@@ -3520,7 +3522,7 @@ struct MyTimesheetView: View {
                                             .foregroundStyle(item.managerDecision.tint)
                                     }
                                     entryActions(
-                                        edit: { editingPriceWorkEntry = item },
+                                        edit: { beginEditingEntry(.priceWork(item.id)) },
                                         delete: { deletingEntry = .priceWork(item.id) }
                                     )
                                 }
@@ -3561,7 +3563,7 @@ struct MyTimesheetView: View {
                                             .foregroundStyle(item.managerDecision.tint)
                                     }
                                     entryActions(
-                                        edit: { editingExpenseEntry = item },
+                                        edit: { beginEditingEntry(.expense(item.id)) },
                                         delete: { deletingEntry = .expense(item.id) }
                                     )
                                 }
@@ -3938,11 +3940,21 @@ struct MyTimesheetView: View {
             isPresented: $showPostSignExtraWarning,
             titleVisibility: .visible
         ) {
-            Button("Accept — add anyway") {
+            Button(pendingEntryEdit == nil ? "Accept — add anyway" : "Accept") {
+                if let target = pendingEntryEdit {
+                    pendingEntryEdit = nil
+                    openEntryEditor(target)
+                    return
+                }
                 // RULEBOOK 1.43.0: never once the line manager has signed (that left the sheet half signed).
                 guard extrasPermission.allowed else {
                     pendingExtraMode = nil
                     saveErrorMessage = extrasPermission.message
+                    return
+                }
+                guard signedSheetFullyApproved else {
+                    // Their line manager has not signed: the entry's own save takes the signature off (RULEBOOK 1.151.0).
+                    openPendingExtraSheet()
                     return
                 }
                 TimesheetApprovalPolicy.clearSignatures(draft: &draft)
@@ -3956,6 +3968,7 @@ struct MyTimesheetView: View {
                 .accessibilityIdentifier("timesheets.acceptAddAnyway")
             Button("Decline", role: .cancel) {
                 pendingExtraMode = nil
+                pendingEntryEdit = nil
             }
                 .accessibilityIdentifier("timesheets.decline")
         } message: {
@@ -4321,19 +4334,44 @@ struct MyTimesheetView: View {
             saveErrorMessage = lateExtrasPermission.message ?? extras.message
             return
         }
-        guard let user = userStore.displayUser else {
-            pendingExtraMode = mode
-            openPendingExtraSheet()
-            return
-        }
-        if draft.operativeSignedAt != nil,
-           TimesheetApprovalPolicy.isTimesheetFullyApproved(draft: draft, user: user) {
-            pendingExtraMode = mode
+        pendingEntryEdit = nil
+        pendingExtraMode = mode
+        // RULEBOOK 1.151.0 §8 (owner decision 23 Dec): the screen says so before a change that takes the signature off.
+        if signedSheetFullyApproved || entryChangeTakesSignatureOff {
             showPostSignExtraWarning = true
             return
         }
-        pendingExtraMode = mode
         openPendingExtraSheet()
+    }
+
+    private var signedSheetFullyApproved: Bool {
+        guard let user = userStore.displayUser, draft.operativeSignedAt != nil else { return false }
+        return TimesheetApprovalPolicy.isTimesheetFullyApproved(draft: draft, user: user)
+    }
+
+    /// The person has signed and `timesheetEntryChangeWarning(sheet, { selfSigned })` has something to say.
+    private var entryChangeTakesSignatureOff: Bool {
+        guard draft.operativeSignedAt != nil else { return false }
+        let selfSigned = userStore.displayUser.map { !TimesheetApprovalPolicy.requiresLineManagerCounterSign(for: $0) } ?? false
+        return CanonicalBusinessEngine.timesheetEntryChangeWarning(sheet: TimesheetOwnerChange.sheet(draft), selfSigned: selfSigned) != nil
+    }
+
+    /// Edit on one of the person's entries: on a signed sheet the same warning as for adding comes first.
+    private func beginEditingEntry(_ target: TimesheetEntryTarget) {
+        guard entryChangeTakesSignatureOff else {
+            openEntryEditor(target)
+            return
+        }
+        pendingExtraMode = nil
+        pendingEntryEdit = target
+        showPostSignExtraWarning = true
+    }
+
+    private func openEntryEditor(_ target: TimesheetEntryTarget) {
+        switch target {
+        case .priceWork(let id): editingPriceWorkEntry = draft.priceWorkEntries.first { $0.id == id }
+        case .expense(let id): editingExpenseEntry = draft.expenseEntries.first { $0.id == id }
+        }
     }
 
     private func openPendingExtraSheet() {

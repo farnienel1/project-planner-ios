@@ -133,6 +133,19 @@ final class Rulebook1151EntryChangeTests: XCTestCase {
         XCTAssertNotNil(refused.refusal)
     }
 
+    func testTheScreenSaysSoFirstOnlyWhenASignatureWouldGo() {
+        func warns(_ draft: TimesheetDraft, selfSigned: Bool) -> Bool {
+            CanonicalBusinessEngine.timesheetEntryChangeWarning(sheet: TimesheetOwnerChange.sheet(draft), selfSigned: selfSigned) != nil
+        }
+        XCTAssertTrue(warns(signedDraft(), selfSigned: false))
+        XCTAssertTrue(warns(signedDraft(lineManager: true), selfSigned: true), "an older sign-off")
+        XCTAssertFalse(warns(signedDraft(lineManager: true), selfSigned: false), "closed: late extras are separate")
+        XCTAssertFalse(warns(TimesheetDraft(), selfSigned: false))
+        var exported = signedDraft()
+        exported.exportedAt = managerAt
+        XCTAssertFalse(warns(exported, selfSigned: true))
+    }
+
     func testAnEarlierLineManagersDecisionStaysOnTheStoredEntry() throws {
         let storedRows: [[String: Any]] = [["id": "EX1", "amount": 40.0, "managerDecision": "declined"]]
         let next: [[String: Any]] = [

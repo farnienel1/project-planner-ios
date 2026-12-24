@@ -52,6 +52,12 @@ extension CanonicalBusinessEngine {
         return person + manager + ["weeklyReportOverride"]
     }
 
+    /// `timesheetEntryChangeWarning(sheet, { selfSigned })`: the sentence when the person's next price work or expense
+    /// change takes a signature off this sheet, else nil.
+    nonisolated static func timesheetEntryChangeWarning(sheet: [String: Any], selfSigned: Bool) -> String? {
+        callJSON("timesheetEntryChangeWarning", arguments: [sheet, ["selfSigned": selfSigned]]) as? String
+    }
+
     /// `timesheetOwnerEntriesNext({ before, sheet, selfSigned })`: the sheet after the person changed its price work or
     /// expenses, with the signature that change takes off. Nil when the script did not answer.
     nonisolated static func timesheetOwnerEntriesNext(before: [String: Any], sheet: [String: Any], selfSigned: Bool) -> [String: Any]? {
