@@ -327,7 +327,9 @@ enum DeadlineNotificationCopy {
 
     /// Absolute due date — never "due today" / "tomorrow", which go stale if baked at schedule time.
     static func reminderBody(projectName: String, item: DLDeadline) -> String {
-        "\(headline(projectName: projectName, item: item)) is due \(DLFormat.day(item.due))"
+        let subject = headline(projectName: projectName, item: item)
+        guard let due = item.due else { return subject }
+        return "\(subject) is due \(DLFormat.day(due))"
     }
 
     static func dueTitle() -> String { "Deadline due today" }
@@ -367,18 +369,20 @@ enum DeadlineLocalNotifications {
         OrganizationRulebookContext.calendar
     }
 
+    /// Nil when the deadline has no due date: nothing to remind about (as web's `deadlineReminderNotices`).
     static func reminderFireDate(for item: DLDeadline) -> Date? {
         let cal = deadlineCalendar()
-        guard let days = item.reminderDaysBefore,
-              let reminderDay = cal.date(byAdding: .day, value: -days, to: cal.startOfDay(for: item.due)) else {
+        guard let days = item.reminderDaysBefore, let due = item.due,
+              let reminderDay = cal.date(byAdding: .day, value: -days, to: cal.startOfDay(for: due)) else {
             return nil
         }
         return cal.date(bySettingHour: 8, minute: 0, second: 0, of: reminderDay)
     }
 
     static func dueFireDate(for item: DLDeadline) -> Date? {
+        guard let due = item.due else { return nil }
         let cal = deadlineCalendar()
-        return cal.date(bySettingHour: 8, minute: 0, second: 0, of: cal.startOfDay(for: item.due))
+        return cal.date(bySettingHour: 8, minute: 0, second: 0, of: cal.startOfDay(for: due))
     }
 
     static func cancel(deadlineId: UUID) async {

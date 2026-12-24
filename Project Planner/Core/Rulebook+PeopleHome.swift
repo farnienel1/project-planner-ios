@@ -289,12 +289,13 @@ extension CanonicalBusinessEngine {
 
     /// RULEBOOK 1.23.0 §23 `deadlineUrgency(item, nowMs, timeZone)` → `{ kind, days? }`. Memoised per status, due
     /// instant and organisation day. Nil when the script did not answer.
-    nonisolated static func deadlineUrgency(status: String, due: Date, now: Date = Date(), timeZone: String = OrganizationRulebookContext.timeZoneIdentifier) -> (kind: String, days: Int)? {
-        let dueMs = (due.timeIntervalSince1970 * 1000).rounded()
+    /// A deadline with no due date (`due` nil) is `later`.
+    nonisolated static func deadlineUrgency(status: String, due: Date?, now: Date = Date(), timeZone: String = OrganizationRulebookContext.timeZoneIdentifier) -> (kind: String, days: Int)? {
+        let dueMs = due.map { ($0.timeIntervalSince1970 * 1000).rounded() }
         let today = OrganizationRulebookContext.dayKey(now)
-        let key = "\(status)|\(dueMs)|\(today)|\(timeZone)"
+        let key = "\(status)|\(dueMs.map { String($0) } ?? "-")|\(today)|\(timeZone)"
         let box = urgencyMemo.value(for: key) {
-            let item: [String: Any] = ["status": status, "due": dueMs]
+            let item: [String: Any] = ["status": status, "due": dueMs.map { $0 as Any } ?? NSNull()]
             return (callJSON("deadlineUrgency", arguments: [item, (now.timeIntervalSince1970 * 1000).rounded(), timeZone]) as? [String: Any])
                 .map(RulebookJSONBox.init(object:))
         }

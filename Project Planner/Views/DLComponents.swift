@@ -223,8 +223,9 @@ struct DLDeadlineCard: View {
 
     /// Words first, then the day: "Due in 2 days · Fri 27 Nov 2026"; completed "Met on time" / "Done 3 days late".
     private var dueLine: String {
-        if view.isCompleted || view.dueText.isEmpty { return view.dueText.isEmpty ? DLFormat.full(item.due) : view.dueText }
-        let day = CanonicalBusinessEngine.deadlineDayText(item.due, withYear: true) ?? DLFormat.full(item.due)
+        guard let due = item.due else { return view.dueText } // "No due date"
+        if view.isCompleted || view.dueText.isEmpty { return view.dueText.isEmpty ? DLFormat.full(due) : view.dueText }
+        let day = CanonicalBusinessEngine.deadlineDayText(due, withYear: true) ?? DLFormat.full(due)
         return "\(view.dueText) · \(day)"
     }
 
@@ -392,9 +393,11 @@ struct DLTimelineRow: View {
 
     var body: some View {
         let tone = DLTone.color(item.display(now: now).tone)
+        // `DLStore.timelineItems` leaves out a deadline with no due date, so `due` is always its own.
+        let due = item.due ?? now
         // Clamped to the six-week window, so a deadline before or after it still draws at the edge.
-        let s = min(max(offsetDays(item.start ?? item.due), 0), Double(windowDays) - 0.6)
-        let e = min(offsetDays(item.due) + 1, Double(windowDays))
+        let s = min(max(offsetDays(item.start ?? due), 0), Double(windowDays) - 0.6)
+        let e = min(offsetDays(due) + 1, Double(windowDays))
         let span = max(e - s, 0.6)
 
         Button {
@@ -418,7 +421,7 @@ struct DLTimelineRow: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                     Spacer(minLength: 6)
-                    Text(DLFormat.day(item.due))
+                    Text(DLFormat.day(due))
                         .font(.system(size: 11.5, weight: .bold))
                         .foregroundStyle(tone)
                         .fixedSize()
@@ -493,6 +496,11 @@ struct DLDependencyRow: View {
 
     enum Direction { case predecessor, dependent }
 
+    private var dueWords: String {
+        guard let due = item.due else { return "no due date" }
+        return "due \(DLFormat.day(due))"
+    }
+
     var body: some View {
         Button {
             HSHaptic.tap(); onOpen()
@@ -508,8 +516,8 @@ struct DLDependencyRow: View {
                         .foregroundStyle(HS.ink)
                         .hsNoClip(2)
                     Text(direction == .predecessor
-                         ? "Must finish first · \(item.urgency(now: now).phrase)"
-                         : "Waits on this · due \(DLFormat.day(item.due))")
+                         ? "Must finish first · \(item.urgencyPhrase(now: now))"
+                         : "Waits on this · \(dueWords)")
                         .font(.system(size: 12))
                         .foregroundStyle(HS.slate)
                         .hsNoClip(2)
@@ -873,7 +881,8 @@ struct DLDetailHero: View {
     var body: some View {
         let view = item.display(now: now)
         let moved = item.movedNote
-        let day = CanonicalBusinessEngine.deadlineDayText(item.due, withYear: true) ?? DLFormat.full(item.due)
+        // Nil: `view.dueText` says "No due date".
+        let day = item.due.map { CanonicalBusinessEngine.deadlineDayText($0, withYear: true) ?? DLFormat.full($0) }
 
         HStack(alignment: .center, spacing: 16) {
             VStack(alignment: .leading, spacing: 7) {
@@ -893,7 +902,7 @@ struct DLDetailHero: View {
                     .foregroundStyle(.white)
                     .hsNoClip(3, minScale: 0.7)
 
-                Text(view.dueText.isEmpty ? day : "\(view.dueText) · \(day)")
+                Text([view.dueText, day ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
                     .font(HSFont.heroSub)
                     .foregroundStyle(.white.opacity(0.88))
                     .hsNoClip(2)

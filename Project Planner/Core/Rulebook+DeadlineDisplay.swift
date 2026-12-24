@@ -35,7 +35,8 @@ nonisolated private struct RulebookDeadlineKeyLabel: Decodable, Sendable {
 nonisolated struct RulebookDeadlineDisplayInput: Hashable, Sendable {
     var status: String
     var progress: Double
-    var due: Date
+    /// Nil for a deadline with no due date: "No due date", under Later (RULEBOOK 1.164.0).
+    var due: Date?
     var start: Date?
     var createdAt: Date?
     var completedAt: Date?

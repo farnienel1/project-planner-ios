@@ -213,7 +213,7 @@ struct DLDeadlinesScreen: View {
                                        showLocation: store.grouping != .location,
                                        onOpen: { openItem = item },
                                        onUpdate: canManage ? { openItem = item } : nil)
-                            .id("\(group.id)|\(item.id)|\(item.status.rawValue)|\(item.due.timeIntervalSince1970)|\(item.progress)")
+                            .id("\(group.id)|\(item.id)|\(item.status.rawValue)|\(item.due?.timeIntervalSince1970 ?? 0)|\(item.progress)")
                             .hsGutter()
                             .padding(.bottom, HSMetric.rowGap)
                     }
@@ -709,13 +709,14 @@ struct DLRescheduleSheet: View {
         self.item = item
         _store = ObservedObject(wrappedValue: store)
         self.authorName = authorName
-        _newDate = State(initialValue: item.due)
+        _newDate = State(initialValue: item.due ?? Date())
     }
 
-    /// Whole organisation days moved (sign only: later or earlier). The words are `deadlineMovedNote`.
+    /// Whole organisation days moved (sign only: later or earlier). The words are `deadlineMovedNote`. With no due date
+    /// yet it counts from today, the day the calendar opens on.
     private var movedDays: Int {
         let cal = OrganizationRulebookContext.calendar
-        return cal.dateComponents([.day], from: cal.startOfDay(for: item.due), to: cal.startOfDay(for: newDate)).day ?? 0
+        return cal.dateComponents([.day], from: cal.startOfDay(for: item.due ?? Date()), to: cal.startOfDay(for: newDate)).day ?? 0
     }
 
     /// RULEBOOK 1.95.0 `deadlineRescheduleReasonError`: a reason is required, and "Other" needs a note.
@@ -745,14 +746,14 @@ struct DLRescheduleSheet: View {
                             .font(.system(size: 13, weight: .bold))
                             .foregroundStyle(HS.slate2)
                         dateBlock(label: "MOVING TO", date: newDate,
-                                  tint: movedDays > 0 ? HS.red : (movedDays < 0 ? HS.green : HS.slate))
+                                  tint: item.due == nil || movedDays == 0 ? HS.slate : (movedDays > 0 ? HS.red : HS.green))
                     }
                     .hsCard()
                     .hsGutter()
                     .padding(.top, 8)
 
-                    if movedDays != 0 {
-                        Text(CanonicalBusinessEngine.deadlineMovedNote(from: item.due, to: newDate) ?? "")
+                    if movedDays != 0, let due = item.due {
+                        Text(CanonicalBusinessEngine.deadlineMovedNote(from: due, to: newDate) ?? "")
                             .font(.system(size: 12.5, weight: .bold))
                             .foregroundStyle(movedDays > 0 ? HS.red : HS.green)
                             .hsGutter()
@@ -840,16 +841,17 @@ struct DLRescheduleSheet: View {
         .background(PPColor.page.ignoresSafeArea())
     }
 
-    private func dateBlock(label: String, date: Date, tint: Color) -> some View {
+    /// `date` nil: the deadline has no due date yet.
+    private func dateBlock(label: String, date: Date?, tint: Color) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(label)
                 .font(.system(size: 10, weight: .bold)).tracking(0.8)
                 .foregroundStyle(HS.slate2)
-            Text(DLFormat.day(date))
+            Text(date.map { DLFormat.day($0) } ?? "No due date")
                 .font(.system(size: 19, weight: .heavy))
                 .foregroundStyle(tint)
                 .lineLimit(1).minimumScaleFactor(0.7)
-            Text(DLFormat.weekCommencing(date))
+            Text(date.map { DLFormat.weekCommencing($0) } ?? " ")
                 .font(.system(size: 11))
                 .foregroundStyle(HS.slate2)
                 .lineLimit(1)
@@ -872,7 +874,8 @@ struct DLRescheduleSheet: View {
                         .hsNoClip(2)
                 }
                 ForEach(knockOn) { dep in
-                    Text("· \(dep.title) — currently due \(DLFormat.day(dep.due))")
+                    let dueWords = dep.due.map { "currently due \(DLFormat.day($0))" } ?? "no due date"
+                    Text("· \(dep.title) — \(dueWords)")
                         .font(.system(size: 12))
                         .foregroundStyle(HS.inkSoft)
                         .hsNoClip(2)
@@ -922,6 +925,8 @@ struct DLEditDeadlineScreen: View {
     @State private var presetFloors: [String] = []
     @State private var trade = "General"
     @State private var due = Date()
+    /// The person moved the Due calendar while this form was open (`dueToSave`).
+    @State private var duePicked = false
     @State private var start = Date()
     @State private var hasStart = true
     @State private var selectedPersonIds: Set<String> = []
@@ -945,6 +950,13 @@ struct DLEditDeadlineScreen: View {
     ]
 
     private var canSave: Bool { !title.trimmingCharacters(in: .whitespaces).isEmpty }
+
+    /// The due date to save. Editing a deadline that has none keeps it with none until the person picks a day: the
+    /// calendar opens on today, which nobody chose (owner 24 Dec: "No due date" on every app).
+    private var dueToSave: Date? {
+        if let existing, existing.due == nil, !duePicked { return nil }
+        return due
+    }
 
     private var livePeople: [DLPerson] { people.filter(\.isLive) }
     private var extraPeople: [DLPerson] {
@@ -1116,6 +1128,7 @@ struct DLEditDeadlineScreen: View {
                 DLFieldRow(icon: "flag.checkered", tint: PPColor.brand, label: "Due") {
                     DatePicker("", selection: $due, displayedComponents: .date)
                         .closesCalendarOnDayPick(due)
+                        .onChange(of: due) { _, _ in duePicked = true }
                         .accessibilityIdentifier("dlEditDeadlineScreen.datePicker2")
                         .labelsHidden().tint(PPColor.brand)
                 }
@@ -1316,7 +1329,7 @@ struct DLEditDeadlineScreen: View {
         location = custom.joined(separator: ", ")
         locationIsCustom = !custom.isEmpty
         trade = e.trade ?? (tradeOptions.first ?? "General")
-        due = e.due
+        if let stored = e.due { due = stored }
         hasStart = e.start != nil
         start = e.start ?? Date()
         selectedPersonIds = Set(e.assigneeUserIds)
@@ -1328,7 +1341,7 @@ struct DLEditDeadlineScreen: View {
     }
 
     private func builtDeadline() -> DLDeadline {
-        var d = existing ?? DLDeadline(title: title, due: due)
+        var d = existing ?? DLDeadline(title: title, due: dueToSave)
         d.title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         // RULEBOOK 1.92.0 `deadlineLocationWriteFields`: the floors picked, the first one also as `location`.
         let custom = locationIsCustom
@@ -1344,7 +1357,7 @@ struct DLEditDeadlineScreen: View {
         d.trade = trade
         d.detail = detail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : detail
         d.start = hasStart ? start : nil
-        d.due = due
+        d.due = dueToSave
         d.isCritical = isCritical
         d.reminderDaysBefore = reminder ? 2 : nil
         d.contextKind = contextKind
@@ -1360,7 +1373,7 @@ struct DLEditDeadlineScreen: View {
         }
         if existing == nil {
             var history: [DLChange] = [
-                DLChange(at: Date(), author: authorName, kind: .created(due: due))
+                DLChange(at: Date(), author: authorName, kind: .created(due: dueToSave))
             ]
             if !chosen.isEmpty {
                 history.insert(DLChange(at: Date(), author: authorName, kind: .assigned(to: chosen.map(\.name).joined(separator: ", "))), at: 0)

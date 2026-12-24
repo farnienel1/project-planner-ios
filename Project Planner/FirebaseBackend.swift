@@ -12915,10 +12915,10 @@ extension FirebaseBackend {
         switch change.kind {
         case .created(let due):
             map["type"] = "created"
-            map["due"] = Timestamp(date: due)
+            map["due"] = due.map { Timestamp(date: $0) as Any } ?? NSNull()
         case .rescheduled(let from, let to, let reason):
             map["type"] = "rescheduled"
-            map["from"] = Timestamp(date: from)
+            map["from"] = from.map { Timestamp(date: $0) as Any } ?? NSNull()
             map["to"] = Timestamp(date: to)
             map["reason"] = reason
         case .progress(let pct):
@@ -12953,9 +12953,9 @@ extension FirebaseBackend {
         let kind: DLChange.Kind
         switch row.text("type") {
         case "created":
-            kind = .created(due: row.date("dueMs") ?? Date())
+            kind = .created(due: row.date("dueMs"))
         case "rescheduled":
-            kind = .rescheduled(from: row.date("fromMs") ?? Date(), to: row.date("toMs") ?? Date(), reason: row.text("reason"))
+            kind = .rescheduled(from: row.date("fromMs"), to: row.date("toMs") ?? Date(), reason: row.text("reason"))
         case "progress":
             kind = .progress(to: Int(row.number("progress") ?? 0))
         case "status":
@@ -12987,7 +12987,8 @@ extension FirebaseBackend {
             "trade": item.trade ?? "",
             "detail": item.detail ?? "",
             "start": item.start.map(Timestamp.init(date:)) as Any,
-            "due": Timestamp(date: item.due),
+            // RULEBOOK 1.164.0: no due date is stored as null, never the moment the list was loaded.
+            "due": item.due.map(Timestamp.init(date:)) as Any,
             "completedAt": item.completedAt.map(Timestamp.init(date:)) as Any,
             "assignees": item.assignees,
             "assigneeUserIds": item.assigneeUserIds,
@@ -13030,7 +13031,7 @@ extension FirebaseBackend {
             trade: row.optionalText("trade"),
             detail: row.optionalText("detail"),
             start: row.date("startMs"),
-            due: row.date("dueMs") ?? Date(),
+            due: row.date("dueMs"),
             completedAt: row.date("completedAtMs"),
             assignees: row.strings("assignees"),
             assigneeUserIds: row.strings("assigneeUserIds"),
