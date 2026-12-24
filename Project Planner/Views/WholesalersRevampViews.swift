@@ -1302,7 +1302,8 @@ struct WholesalerEditorSheet: View {
         item.address = addressTrimmed.isEmpty ? nil : addressTrimmed
         let accountTrimmed = accountNumber.trimmingCharacters(in: .whitespacesAndNewlines)
         item.accountNumber = accountTrimmed.isEmpty ? nil : accountTrimmed
-        item.contacts = trimmedContacts
+        // RULEBOOK 1.156.0 §28 `wholesalerFields` drops a half-filled contact, except one already stored that way.
+        item.contacts = contacts
         item.primaryContactId = primaryId
         item.updatedAt = Date()
 

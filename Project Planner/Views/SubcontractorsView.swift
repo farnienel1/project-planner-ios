@@ -472,28 +472,30 @@ private struct SubcontractorFirmDetailView: View {
 
     private func appendOperative(_ contact: SubcontractorContact) {
         guard var subcontractor else { return }
+        let opened = subcontractor
         subcontractor.contacts.append(contact)
         subcontractor.updatedAt = Date()
-        save(subcontractor, person: contact)
+        save(subcontractor, opened: opened, person: contact)
     }
 
     private func upsertOperative(_ contact: SubcontractorContact) {
         guard var subcontractor else { return }
+        let opened = subcontractor
         if let idx = subcontractor.contacts.firstIndex(where: { $0.id == contact.id }) {
             subcontractor.contacts[idx] = contact
         } else {
             subcontractor.contacts.append(contact)
         }
         subcontractor.updatedAt = Date()
-        save(subcontractor, person: contact)
+        save(subcontractor, opened: opened, person: contact)
     }
 
     /// Saves the firm with the operative added or changed; the store changes its list only once saved, so a failed
     /// save would otherwise leave the person missing with no message.
-    private func save(_ subcontractor: Subcontractor, person contact: SubcontractorContact) {
+    private func save(_ subcontractor: Subcontractor, opened: Subcontractor, person contact: SubcontractorContact) {
         Task {
             subcontractorStore.errorMessage = nil
-            await subcontractorStore.saveSubcontractor(subcontractor, mode: .update)
+            await subcontractorStore.saveSubcontractor(subcontractor, opened: opened, mode: .update)
             if let message = subcontractorStore.errorMessage, !message.isEmpty {
                 saveError = "\(contact.name.isEmpty ? "This operative" : contact.name) was not saved. \(message) Try again."
                 Feedback.saved(false)
@@ -619,6 +621,10 @@ private struct SubcontractorFirmEditorView: View {
     @State private var website = ""
     @State private var address = ""
     @State private var contacts: [SubcontractorContact] = []
+    /// The firm as this sheet opened it: `existingSubcontractor` follows the live list while the sheet is open.
+    @State private var opened: Subcontractor?
+    /// One id for the whole form, so tapping Save twice writes one firm.
+    @State private var newFirmId = UUID()
     @State private var showingAddOperative = false
     @State private var saveErrorMessage: String?
 
@@ -713,6 +719,7 @@ private struct SubcontractorFirmEditorView: View {
             }
             .onAppear {
                 guard let existingSubcontractor else { return }
+                opened = existingSubcontractor
                 name = existingSubcontractor.name
                 subcontractorType = existingSubcontractor.subcontractorType
                 website = existingSubcontractor.website ?? ""
@@ -834,7 +841,7 @@ private struct SubcontractorFirmEditorView: View {
     }
 
     private func save() {
-        let id = existingSubcontractor?.id ?? UUID()
+        let id = existingSubcontractor?.id ?? newFirmId
         let createdAt = existingSubcontractor?.createdAt ?? Date()
         let subcontractor = Subcontractor(
             id: id,
@@ -849,7 +856,9 @@ private struct SubcontractorFirmEditorView: View {
         )
         Task {
             TradeTypeInventory.register(subcontractor.subcontractorType)
-            await subcontractorStore.saveSubcontractor(subcontractor, mode: existingSubcontractor == nil ? .create : .update)
+            // Only this save's own message counts: one left from a refused save would keep a saved firm's form open.
+            subcontractorStore.errorMessage = nil
+            await subcontractorStore.saveSubcontractor(subcontractor, opened: opened, mode: existingSubcontractor == nil ? .create : .update)
             if let message = subcontractorStore.errorMessage, !message.isEmpty {
                 await MainActor.run {
                     saveErrorMessage = message

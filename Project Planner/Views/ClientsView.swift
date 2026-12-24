@@ -54,7 +54,8 @@ struct ClientsView: View {
                             VStack(spacing: 10) {
                                 PPGroupLabel(text: "Clients")
                                     .padding(.top, -8)
-                                ForEach(projectStore.clients) { client in
+                                // Owner 23 Dec: the clients list is in name order, ignoring capitals.
+                                ForEach(CanonicalBusinessEngine.clientsListOrder(projectStore.clients)) { client in
                                     ClientCardView(client: client)
                                         
                                         .accessibilityIdentifier("clients.tap").onTapGesture {
@@ -307,7 +308,8 @@ struct ClientDetailsView: View {
                 }
             }
             .sheet(isPresented: $showingEditClient) {
-                EditClientView(client: client)
+                // The client as it is now, not as first tapped: after a save, Edit opens on the saved details.
+                EditClientView(client: projectStore.clients.first(where: { $0.id == client.id }) ?? client)
                     .environmentObject(projectStore)
                     .onDisappear {
                         projectStore.loadData()
