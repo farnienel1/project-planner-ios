@@ -32,9 +32,8 @@ class ProjectTaskStore: ObservableObject {
     private var firebaseBackend: FirebaseBackend?
     private var cancellables = Set<AnyCancellable>()
     private var pendingReloadAfterCurrentLoad = false
-    /// New tasks this device made whose first save the server has not confirmed: saving one again still creates it. Every
-    /// other save is an edit, which never brings back a task deleted on another device (`RecordSaveMode`).
-    private var unconfirmedNewTaskIds: Set<UUID> = []
+    /// The open company's tasks this session has had from the server (read, heard live or saved).
+    private var confirmedTaskIds: Set<UUID> = []
     
     func setFirebaseBackend(_ backend: FirebaseBackend) {
         self.firebaseBackend = backend
@@ -42,7 +41,8 @@ class ProjectTaskStore: ObservableObject {
 
     /// Live `tasks` for the organisation (one listener), read through `projectTask(documentId:data:)`
     /// (`parseTaskDocument`). A server snapshot replaces the list, except tasks this device still has queued
-    /// in the outbox ("Pending sync", RULEBOOK §2). Cached copy first; offline keeps the last copy.
+    /// in the outbox ("Pending sync", RULEBOOK §2) and its own new tasks the server has not confirmed. Cached copy
+    /// first; offline keeps the last copy.
     func startLiveUpdates(organizationId: String) {
         guard let firebaseBackend else { return }
         firebaseBackend.listenOrganizationQuery(
@@ -54,22 +54,45 @@ class ProjectTaskStore: ObservableObject {
             guard let self else { return }
             if !fromCache, self.finishedLoadOrganizationId != organizationId { self.finishedLoadOrganizationId = organizationId }
             let incoming = rows.compactMap { FirebaseBackend.projectTask(documentId: $0.id, data: $0.data) }
-            if !fromCache { self.unconfirmedNewTaskIds.subtract(incoming.map(\.id)) }
-            guard var next = LiveSnapshotMerge.apply(existing: self.tasks, incoming: incoming, fromCache: fromCache, rowCount: LiveSnapshotMerge.readableRowCount(rows), collection: "tasks") else { return }
-            let incomingIds = Set(next.map(\.id))
-            let queued = self.tasks.filter {
-                !incomingIds.contains($0.id) && OfflineOutboxStore.shared.hasPendingSync(entityId: $0.id.uuidString)
-            }
-            next = (next + queued).sorted { $0.createdAt > $1.createdAt }
-            guard next != self.tasks else { return }
-            self.tasks = next
-            OfflineTaskLocalStore.shared.save(next, organizationId: organizationId)
+            self.applyLiveTasks(incoming, rowCount: LiveSnapshotMerge.readableRowCount(rows), fromCache: fromCache, organizationId: organizationId)
         }
+    }
+
+    /// The list after a live answer for `organizationId` (`incoming`, read from `rowCount` documents).
+    func applyLiveTasks(_ incoming: [ProjectTask], rowCount: Int, fromCache: Bool, organizationId: String) {
+        guard var next = LiveSnapshotMerge.apply(existing: tasks, incoming: incoming, fromCache: fromCache, rowCount: rowCount, collection: "tasks") else { return }
+        if !fromCache {
+            confirm(Set(incoming.map(\.id)), organizationId: organizationId)
+            OfflineTaskLocalStore.shared.startTrackingUnconfirmedNewTasks(organizationId: organizationId)
+        }
+        let incomingIds = Set(next.map(\.id))
+        let queued = tasks.filter {
+            !incomingIds.contains($0.id) && OfflineOutboxStore.shared.hasPendingSync(entityId: $0.id.uuidString)
+        }
+        next = withUnconfirmedNewTasks(next + queued, organizationId: organizationId)
+        guard next != tasks else { return }
+        tasks = next
+        OfflineTaskLocalStore.shared.save(next, organizationId: organizationId)
+    }
+
+    /// The server holds these tasks: from now on a save of one is an edit.
+    private func confirm(_ ids: Set<UUID>, organizationId: String) {
+        confirmedTaskIds.formUnion(ids)
+        OfflineTaskLocalStore.shared.forgetUnconfirmedNewTasks(ids, organizationId: organizationId)
+    }
+
+    /// `list`, newest first, with this account's own new tasks that the server has not confirmed and `list` does not hold.
+    private func withUnconfirmedNewTasks(_ list: [ProjectTask], organizationId: String) -> [ProjectTask] {
+        let ids = Set(list.map(\.id))
+        let userId = firebaseBackend?.currentUser?.uid
+        let waiting = OfflineTaskLocalStore.shared.unconfirmedNewTasks(organizationId: organizationId)
+            .filter { !ids.contains($0.id) && $0.createdByUserId == userId }
+        return (list + waiting).sorted { $0.createdAt > $1.createdAt }
     }
 
     func discardInMemoryForOrganizationSwitch() {
         tasks = []
-        unconfirmedNewTaskIds = []
+        confirmedTaskIds = []
         isLoading = false
         finishedLoadOrganizationId = nil
         pendingReloadAfterCurrentLoad = false
@@ -96,7 +119,7 @@ class ProjectTaskStore: ObservableObject {
         }
         
         if tasks.isEmpty {
-            let cached = OfflineTaskLocalStore.shared.load(organizationId: organizationId)
+            let cached = withUnconfirmedNewTasks(OfflineTaskLocalStore.shared.load(organizationId: organizationId), organizationId: organizationId)
             if !cached.isEmpty {
                 tasks = cached
             }
@@ -123,17 +146,10 @@ class ProjectTaskStore: ObservableObject {
             let loadedTasks = try await firebaseBackend.loadProjectTasks(organizationId: organizationId)
             guard firebaseBackend.currentOrganization?.firestoreDocumentId == organizationId else { return }
             print("🔥🔥🔥 DEBUG: TaskStore - Loaded \(loadedTasks.count) tasks from Firebase")
-            // Keep tasks that were just created locally but are not yet visible on the server read (avoids “disappearing” tasks).
-            let loadedIds = Set(loadedTasks.map(\.id))
-            let pendingLocal = firebaseBackend.suppressStaleOrganizationCache
-                ? []
-                : tasks.filter { !loadedIds.contains($0.id) }
-            tasks = (loadedTasks + pendingLocal).sorted { $0.createdAt > $1.createdAt }
-            OfflineTaskLocalStore.shared.save(tasks, organizationId: organizationId)
-            finishedLoadOrganizationId = organizationId
+            applyLoadedTasks(loadedTasks, keepsLocal: !firebaseBackend.suppressStaleOrganizationCache, organizationId: organizationId)
         } catch {
             print("🔥🔥🔥 DEBUG: TaskStore - Error loading tasks: \(error.localizedDescription)")
-            let cached = OfflineTaskLocalStore.shared.load(organizationId: organizationId)
+            let cached = withUnconfirmedNewTasks(OfflineTaskLocalStore.shared.load(organizationId: organizationId), organizationId: organizationId)
             if !cached.isEmpty {
                 let cachedIds = Set(cached.map(\.id))
                 let pendingLocal = tasks.filter { !cachedIds.contains($0.id) }
@@ -147,6 +163,21 @@ class ProjectTaskStore: ObservableObject {
         }
     }
     
+    /// The list after a one-off load. `keepsLocal` false (a company switch) keeps only this company's unconfirmed new tasks.
+    func applyLoadedTasks(_ loadedTasks: [ProjectTask], keepsLocal: Bool, organizationId: String) {
+        // Keep tasks that were just created locally but are not yet visible on the server read (avoids “disappearing” tasks).
+        let loadedIds = Set(loadedTasks.map(\.id))
+        confirm(loadedIds, organizationId: organizationId)
+        let pendingLocal = keepsLocal ? tasks.filter { !loadedIds.contains($0.id) } : []
+        let waiting = Set(OfflineTaskLocalStore.shared.unconfirmedNewTasks(organizationId: organizationId).map(\.id))
+        if pendingLocal.allSatisfy({ waiting.contains($0.id) }) {
+            OfflineTaskLocalStore.shared.startTrackingUnconfirmedNewTasks(organizationId: organizationId)
+        }
+        tasks = withUnconfirmedNewTasks(loadedTasks + pendingLocal, organizationId: organizationId)
+        OfflineTaskLocalStore.shared.save(tasks, organizationId: organizationId)
+        finishedLoadOrganizationId = organizationId
+    }
+
     func tasks(for projectId: UUID, includeCompleted: Bool = true) -> [ProjectTask] {
         tasks.filter { task in
             guard task.projectId == projectId else { return false }
@@ -169,8 +200,8 @@ class ProjectTaskStore: ObservableObject {
         var task = task
         if (task.createdByUserId ?? "").isEmpty { task.createdByUserId = firebaseBackend?.currentUser?.uid }
         tasks.append(task)
-        unconfirmedNewTaskIds.insert(task.id)
         if let organizationId = firebaseBackend?.currentOrganization?.firestoreDocumentId {
+            OfflineTaskLocalStore.shared.addUnconfirmedNewTask(task, organizationId: organizationId)
             OfflineTaskLocalStore.shared.upsert(task, organizationId: organizationId)
         }
         await save(task)
@@ -204,8 +235,11 @@ class ProjectTaskStore: ObservableObject {
     @discardableResult
     func updateTaskReportingError(_ task: ProjectTask) async -> Bool {
         guard let index = tasks.firstIndex(where: { $0.id == task.id }) else {
-            // The live list already dropped it: deleted on another device while this screen was open.
-            lastWriteError = RecordDeletedElsewhereError.message
+            // The list no longer holds it: deleted on another device while this screen was open.
+            let mode = (firebaseBackend?.currentOrganization?.firestoreDocumentId).map { saveMode(for: task.id, organizationId: $0) }
+            lastWriteError = mode == .update
+                ? RecordDeletedElsewhereError.message
+                : TaskRulebook.copy("errors", "saveFailed", fallback: "The task wasn't saved. Check your connection and try again.")
             return false
         }
         let previous = tasks[index]
@@ -243,6 +277,12 @@ class ProjectTaskStore: ObservableObject {
 
         do {
             try await firebaseBackend.deleteProjectTask(taskId: task.id, organizationId: organizationId)
+            // A new task that never reached the server is gone from this phone too.
+            OfflineTaskLocalStore.shared.forgetUnconfirmedNewTasks([task.id], organizationId: organizationId)
+            if tasks.contains(where: { $0.id == task.id }) {
+                tasks.removeAll { $0.id == task.id }
+                OfflineTaskLocalStore.shared.remove(taskId: task.id, organizationId: organizationId)
+            }
             return true
         } catch {
             if !tasks.contains(where: { $0.id == original.id }) { tasks.append(original) }
@@ -252,9 +292,13 @@ class ProjectTaskStore: ObservableObject {
         }
     }
 
-    /// How a save of `taskId` is written: a new task the server has not confirmed is created, anything else is an edit.
-    func saveMode(for taskId: UUID) -> RecordSaveMode {
-        unconfirmedNewTaskIds.contains(taskId) ? .create : .update
+    /// How a save of `taskId` is written. Only a task the server is known to have held is an edit, refused when it is gone
+    /// (deleted on another device). A new task whose first save is not confirmed is created, and so is a task from a list
+    /// an older build kept, until the server has answered for it.
+    func saveMode(for taskId: UUID, organizationId: String) -> RecordSaveMode {
+        let local = OfflineTaskLocalStore.shared
+        if local.unconfirmedNewTasks(organizationId: organizationId).contains(where: { $0.id == taskId }) { return .create }
+        return confirmedTaskIds.contains(taskId) || local.tracksUnconfirmedNewTasks(organizationId: organizationId) ? .update : .create
     }
 
     @discardableResult
@@ -267,8 +311,8 @@ class ProjectTaskStore: ObservableObject {
         }
 
         do {
-            try await firebaseBackend.saveProjectTask(task, organizationId: organizationId, mode: saveMode(for: task.id))
-            unconfirmedNewTaskIds.remove(task.id)
+            try await firebaseBackend.saveProjectTask(task, organizationId: organizationId, mode: saveMode(for: task.id, organizationId: organizationId))
+            confirm([task.id], organizationId: organizationId)
             return true
         } catch {
             lastWriteError = Self.writeErrorText(error, deleting: false)

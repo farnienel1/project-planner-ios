@@ -2,36 +2,117 @@ import XCTest
 @testable import Project_Planner
 
 /// RULEBOOK §1 `editOfMissingDocumentIsRefused` for tasks: an edit (Complete, Start, Reopen, Save progress, Edit) of a
-/// task deleted on another device never brings it back; a new task is still created.
+/// task the server held and somebody then deleted never brings it back. A new task whose first save failed is not such a
+/// task: it stays on this phone, also after the app is reopened or the company switched, until a save creates it.
 @MainActor
 final class TaskDeletedElsewhereTests: XCTestCase {
+    private var org = ""
+
+    override func setUp() async throws {
+        org = "TEST-ORG-\(UUID().uuidString)"
+    }
+
+    override func tearDown() async throws {
+        for key in UserDefaults.standard.dictionaryRepresentation().keys where key.contains(org) {
+            UserDefaults.standard.removeObject(forKey: key)
+        }
+    }
+
     private func task(_ title: String = "TEST-Fit board") -> ProjectTask {
         ProjectTask(projectId: UUID(), title: title, createdBy: "TEST-Ann")
     }
 
-    func testAnEditOfATaskIsNeverACreate() {
-        let store = ProjectTaskStore()
-        XCTAssertEqual(store.saveMode(for: UUID()), .update)
-        XCTAssertEqual(RecordWritePlan.action(mode: store.saveMode(for: UUID()), documentExists: false), .refuseDeletedElsewhere)
+    /// What saving `task` does when the server has no such document.
+    private func saveWhenMissing(_ task: ProjectTask, _ store: ProjectTaskStore) -> RecordWriteAction {
+        RecordWritePlan.action(mode: store.saveMode(for: task.id, organizationId: org), documentExists: false)
     }
 
-    /// No organisation here, so the first save fails: the task is still new, and saving it again creates it.
-    func testANewTaskThatHasNotReachedTheServerIsStillCreated() async throws {
+    /// What `addTask` leaves on the phone when the first save fails.
+    private func firstSaveFails(_ task: ProjectTask) {
+        OfflineTaskLocalStore.shared.addUnconfirmedNewTask(task, organizationId: org)
+        OfflineTaskLocalStore.shared.upsert(task, organizationId: org)
+    }
+
+    func testAConfirmedTaskDeletedElsewhereIsRefused() {
+        let store = ProjectTaskStore()
+        let held = task()
+        store.applyLoadedTasks([held], keepsLocal: true, organizationId: org)
+        XCTAssertEqual(saveWhenMissing(held, store), .refuseDeletedElsewhere)
+        // The same after the app is reopened, before the server has answered.
+        XCTAssertEqual(saveWhenMissing(held, ProjectTaskStore()), .refuseDeletedElsewhere)
+        // The live list hears of the deletion: it leaves this phone and is not kept as a new task.
+        store.applyLiveTasks([], rowCount: 0, fromCache: false, organizationId: org)
+        XCTAssertTrue(store.tasks.isEmpty)
+        XCTAssertEqual(saveWhenMissing(held, store), .refuseDeletedElsewhere)
+    }
+
+    func testANewTaskWhoseFirstSaveFailedIsCreatedAfterReopening() {
+        let other = task("TEST-Other")
+        ProjectTaskStore().applyLoadedTasks([other], keepsLocal: true, organizationId: org)
+        let new = task()
+        firstSaveFails(new)
+
+        let reopened = ProjectTaskStore()
+        reopened.applyLoadedTasks([other], keepsLocal: true, organizationId: org)
+        XCTAssertEqual(Set(reopened.tasks.map(\.id)), [other.id, new.id])
+        XCTAssertEqual(saveWhenMissing(new, reopened), .create)
+        XCTAssertEqual(saveWhenMissing(other, reopened), .refuseDeletedElsewhere)
+    }
+
+    func testANewTaskWhoseFirstSaveFailedIsCreatedAfterACompanySwitch() {
+        let store = ProjectTaskStore()
+        store.applyLoadedTasks([], keepsLocal: true, organizationId: org)
+        let new = task()
+        firstSaveFails(new)
+        store.discardInMemoryForOrganizationSwitch()
+        let otherCompany = org + "-B"
+        store.applyLoadedTasks([task("TEST-B")], keepsLocal: false, organizationId: otherCompany)
+        XCTAssertFalse(store.tasks.contains { $0.id == new.id }, "never shown in another company")
+        store.discardInMemoryForOrganizationSwitch()
+        store.applyLoadedTasks([], keepsLocal: false, organizationId: org)
+        XCTAssertEqual(store.tasks.map(\.id), [new.id])
+        XCTAssertEqual(saveWhenMissing(new, store), .create)
+    }
+
+    /// Other tasks changing on the server never drops it; the server's own copy of it ends the wait.
+    func testANewTaskSurvivesServerSnapshotsUntilTheServerHoldsIt() {
         let store = ProjectTaskStore()
         let new = task()
-        try await store.addTask(new)
-        XCTAssertEqual(store.saveMode(for: new.id), .create)
-        XCTAssertEqual(RecordWritePlan.action(mode: store.saveMode(for: new.id), documentExists: false), .create)
-        store.discardInMemoryForOrganizationSwitch()
-        XCTAssertEqual(store.saveMode(for: new.id), .update)
+        firstSaveFails(new)
+        let other = task("TEST-Other")
+        store.applyLiveTasks([other], rowCount: 1, fromCache: false, organizationId: org)
+        store.applyLiveTasks([], rowCount: 0, fromCache: false, organizationId: org)
+        XCTAssertEqual(store.tasks.map(\.id), [new.id])
+        XCTAssertEqual(saveWhenMissing(new, store), .create)
+
+        store.applyLiveTasks([new], rowCount: 1, fromCache: false, organizationId: org)
+        XCTAssertEqual(store.tasks.map(\.id), [new.id])
+        XCTAssertEqual(saveWhenMissing(new, store), .refuseDeletedElsewhere)
+        store.applyLiveTasks([], rowCount: 0, fromCache: false, organizationId: org)
+        XCTAssertTrue(store.tasks.isEmpty)
     }
 
-    func testAnEditOfATaskTheListAlreadyDroppedSaysSo() async {
+    /// A list an older build kept may hold a task that was never saved: it is created, as before, until it is known.
+    func testAListKeptByAnOlderBuildIsNotRefused() {
+        let old = task(), held = task("TEST-Held")
+        OfflineTaskLocalStore.shared.save([old, held], organizationId: org)
+        XCTAssertEqual(saveWhenMissing(old, ProjectTaskStore()), .create)
         let store = ProjectTaskStore()
-        let saved = await store.updateTaskReportingError(task())
-        XCTAssertFalse(saved)
-        XCTAssertEqual(store.lastWriteError, RecordDeletedElsewhereError.message)
+        store.applyLiveTasks([held], rowCount: 1, fromCache: true, organizationId: org)
+        XCTAssertEqual(saveWhenMissing(old, store), .create)
+        store.applyLiveTasks([held], rowCount: 1, fromCache: false, organizationId: org)
+        XCTAssertEqual(saveWhenMissing(held, store), .refuseDeletedElsewhere)
+    }
+
+    /// Another account on this phone is not shown it: only its maker may create it.
+    func testAnotherAccountsNewTaskIsNotShown() {
+        var theirs = task()
+        theirs.createdByUserId = "TEST-SOMEONE-ELSE"
+        firstSaveFails(theirs)
+        let store = ProjectTaskStore()
+        store.applyLiveTasks([], rowCount: 0, fromCache: false, organizationId: org)
         XCTAssertTrue(store.tasks.isEmpty)
+        XCTAssertEqual(OfflineTaskLocalStore.shared.unconfirmedNewTasks(organizationId: org).map(\.id), [theirs.id])
     }
 
     func testTheRefusalIsShownInItsOwnWords() {
