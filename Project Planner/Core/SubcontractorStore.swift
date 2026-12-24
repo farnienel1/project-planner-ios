@@ -100,18 +100,22 @@ class SubcontractorStore: ObservableObject {
         isLoading = false
     }
     
-    func saveSubcontractor(_ subcontractor: Subcontractor, mode: RecordSaveMode) async {
+    /// `opened` is the firm as the editor opened it (nil for a new one).
+    func saveSubcontractor(_ subcontractor: Subcontractor, opened: Subcontractor?, mode: RecordSaveMode) async {
         guard let firebaseBackend,
               let orgId = firebaseBackend.currentOrganization?.firestoreDocumentId else {
             errorMessage = "Organization is not loaded yet. Please try again."
             return
         }
         do {
-            try await firebaseBackend.saveSubcontractor(subcontractor, organizationId: orgId, mode: mode)
+            var saved = try await firebaseBackend.saveSubcontractor(subcontractor, opened: opened, organizationId: orgId, mode: mode)
+            // Duplicate contact ids crash SwiftUI ForEach (same as loadData).
+            var seen = Set<UUID>()
+            saved.contacts = saved.contacts.filter { seen.insert($0.id).inserted }
             if let idx = subcontractors.firstIndex(where: { $0.id == subcontractor.id }) {
-                subcontractors[idx] = subcontractor
+                subcontractors[idx] = saved
             } else {
-                subcontractors.append(subcontractor)
+                subcontractors.append(saved)
             }
         } catch {
             errorMessage = error.localizedDescription
@@ -132,16 +136,39 @@ class SubcontractorStore: ObservableObject {
             errorMessage = refusal
             return .refused(refusal)
         }
-        // The firm's people on site by name, written with their ids (RULEBOOK 1.7.0 `subcontractorBookingWriteFields`).
         let firm = subcontractors.first { $0.id == booking.subcontractorId }
-        let names = booking.bookedOperativeNames(subcontractor: firm)
-        let operativeNames: [String]? = firm == nil && !booking.bookedContactIds.isEmpty ? nil : names
+        let isEdit = booking.firestoreDocumentId != nil
+        // RULEBOOK 1.160.0 §4.3 (`hoursChanged` false): hours left as this phone loaded them are not written.
+        let loaded = bookings.first { $0.id == booking.id }
+        let writesHours = !isEdit || loaded?.hasSameHours(as: booking) != true
         do {
-            try await firebaseBackend.saveSubcontractorBooking(booking, organizationId: orgId, operativeNames: operativeNames)
+            // RULEBOOK 1.160.0 §1 (owner 23 Dec): the same people picked → neither the ids nor the names are written, so
+            // no name on the booking is lost; other people → both together.
+            guard let operativeNames = CanonicalBusinessEngine.subcontractorBookingPeopleNames(
+                contactIds: booking.bookedContactIds.map(\.uuidString),
+                firmContacts: firm?.contacts.map { (id: $0.id.uuidString, name: $0.name) },
+                stored: isEdit ? (
+                    contactIds: booking.bookedContactKeys.map { WorkDocumentKeys.inAppId(for: $0).uuidString },
+                    operativeNames: booking.storedOperativeNames
+                ) : nil
+            ) else {
+                throw CanonicalWriteUnavailableError(function: "subcontractorBookingPeopleWriteFields")
+            }
+            try await firebaseBackend.saveSubcontractorBooking(
+                booking,
+                organizationId: orgId,
+                operativeNames: operativeNames,
+                writesHours: writesHours
+            )
             var saved = booking
             // Saved: from now on this booking is edited in place at its document, never created again.
             saved.firestoreDocumentId = booking.documentId
-            if let operativeNames { saved.storedOperativeNames = operativeNames }
+            if let operativeNames {
+                saved.storedOperativeNames = operativeNames
+                saved.bookedContactKeys = booking.storedContactIds
+            } else {
+                saved.bookedContactIds = booking.bookedContactKeys.map { WorkDocumentKeys.inAppId(for: $0) }
+            }
             if let idx = bookings.firstIndex(where: { $0.id == booking.id }) {
                 bookings[idx] = saved
             } else {

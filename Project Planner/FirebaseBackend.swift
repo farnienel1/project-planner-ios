@@ -2671,10 +2671,30 @@ class FirebaseBackend: ObservableObject {
         print("🔥🔥🔥 DEBUG: Saving client to organizations/\(orgId)/clients/\(client.documentId)")
         
         let ref = db.collection("organizations").document(orgId).collection("clients").document(client.documentId)
-        let previousData = previous.map { Self.clientDocumentPayload($0, organizationId: orgId) }
-        try await writeChangedRosterRow(ref, payload: data, previousPayload: previousData, writeFields: "clientWriteFields", mode: mode)
+        if mode == .update, let previous {
+            try await writeClientEdit(client, opened: previous, to: ref)
+        } else {
+            let previousData = previous.map { Self.clientDocumentPayload($0, organizationId: orgId) }
+            try await writeChangedRosterRow(ref, payload: data, previousPayload: previousData, writeFields: "clientWriteFields", mode: mode)
+        }
         
         print("🔥🔥🔥 DEBUG: Client saved successfully to Firebase")
+    }
+
+    /// RULEBOOK 1.158.0 §1 `clientEditFields(opened, form)`: a partial update of only what this person changed from the
+    /// client as the form opened it. A client deleted on another device is refused, never re-created.
+    private func writeClientEdit(_ client: Client, opened: Client, to ref: DocumentReference) async throws {
+        let snapshot = try await ref.getDocument(source: .server)
+        guard RecordWritePlan.action(mode: .update, documentExists: snapshot.exists) == .update else {
+            throw RecordDeletedElsewhereError(collection: ref.parent.collectionID, documentId: ref.documentID)
+        }
+        guard let edit = CanonicalBusinessEngine.clientEditFields(opened: opened, form: client) else {
+            throw CanonicalWriteUnavailableError(function: "clientEditFields")
+        }
+        guard edit.changed else { return }
+        var fields: [String: Any] = edit.set
+        for key in edit.removeKeys { fields[key] = FieldValue.delete() }
+        try await ref.updateData(WriteMetadata.stamped(fields, userId: auth.currentUser?.uid))
     }
     
     static func clientDocumentPayload(_ client: Client, organizationId: String) -> [String: Any] {
@@ -10929,7 +10949,7 @@ extension FirebaseBackend {
     }
 
     /// RULEBOOK 1.8.0 §1: a wholesaler saved with `wholesalerWriteFields` (contacts with the primary contact written
-    /// together; each contact laid over its stored row with `mergeStoredRows`, so fields web writes are kept).
+    /// together; each contact laid over its stored row with `wholesalerFields`, so fields web writes are kept).
     func saveWholesaler(_ wholesaler: Wholesaler, organizationId: String) async throws {
         let ref = db.collection("organizations").document(organizationId)
             .collection("wholesalers")
@@ -10939,44 +10959,44 @@ extension FirebaseBackend {
         }
     }
 
-    static func wholesalerPayload(_ wholesaler: Wholesaler, storedContacts: Any?, keepStoredPhone: Bool = false) throws -> [String: Any] {
-        func blank(_ value: String?) -> Any {
+    /// RULEBOOK 1.156.0 §28 `wholesalerFields`, as native fields. `storedContacts` is the stored `contacts` list as it is:
+    /// every entry keeps its place, because a contact stored without an id is known by its position. Throws the rule's
+    /// own message for a wholesaler without a name; one with no usable contact is saved with none, as this app always did.
+    static func wholesalerPayload(_ wholesaler: Wholesaler, storedContacts: Any?, now: Date = Date()) throws -> [String: Any] {
+        guard let answer = CanonicalBusinessEngine.wholesalerFields(wholesaler, storedContacts: storedContacts, now: now) else {
+            throw CanonicalWriteUnavailableError(function: "wholesalerFields")
+        }
+        guard var fields = answer.fields ?? wholesalerFieldsWithoutContacts(wholesaler) else {
+            throw NSError(domain: "WholesalerNotSaved", code: 0, userInfo: [NSLocalizedDescriptionKey: answer.error ?? "This wholesaler could not be saved."])
+        }
+        fields["contacts"] = ((fields["contacts"] as? [[String: Any]]) ?? []).map { row -> [String: Any] in
+            var contact = (ScriptFirestoreValue.native(row) as? [String: Any]) ?? row
+            for key in answer.contactTimestampFields {
+                if let timestamp = ScriptFirestoreValue.timestamp(ms: row[key]) { contact[key] = timestamp }
+            }
+            return contact
+        }
+        fields["id"] = WorkDocumentKeys.storedId(for: wholesaler.id)
+        fields["createdAt"] = Timestamp(date: wholesaler.createdAt)
+        return fields
+    }
+
+    /// Only spaces typed as the contact, or the last contact removed: `wholesalerFields` refuses both, and these screens
+    /// have no place to say so. Nil without a name.
+    private static func wholesalerFieldsWithoutContacts(_ wholesaler: Wholesaler) -> [String: Any]? {
+        func textOrNull(_ value: String?) -> Any {
             let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             return trimmed.isEmpty ? NSNull() : trimmed
         }
-        let contactRows: [[String: Any]] = wholesaler.contacts.map { contact -> [String: Any] in
-            let phone = contact.phone?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            // A cleared mobile is written '' (a null would keep the stored one through `mergeStoredRows`).
-            let phoneValue: Any
-            if !phone.isEmpty {
-                phoneValue = phone
-            } else if keepStoredPhone && contact.phone == nil {
-                phoneValue = NSNull()
-            } else {
-                phoneValue = ""
-            }
-            return [
-                "id": WorkDocumentKeys.storedId(for: contact.id),
-                "name": contact.name,
-                "email": contact.email,
-                "createdAt": Timestamp(date: contact.createdAt),
-                "isPrimary": contact.isPrimary,
-                "phone": phoneValue,
-            ]
-        }
-        guard let merged = CanonicalBusinessEngine.mergeStoredRows(stored: storedContacts, next: contactRows) else {
-            throw CanonicalWriteUnavailableError(function: "mergeStoredRows")
-        }
-        let primary = wholesaler.primaryContact.map { WorkDocumentKeys.storedId(for: $0.id) as Any } ?? NSNull()
+        let name = wholesaler.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return nil }
         return [
-            "id": WorkDocumentKeys.storedId(for: wholesaler.id),
-            "name": wholesaler.name,
-            "contacts": merged.map { (ScriptFirestoreValue.native($0) as? [String: Any]) ?? $0 },
-            "primaryContactId": primary,
-            "address": blank(wholesaler.address),
-            "trade": blank(wholesaler.trade),
-            "accountNumber": blank(wholesaler.accountNumber),
-            "createdAt": Timestamp(date: wholesaler.createdAt),
+            "name": name,
+            "address": textOrNull(wholesaler.address),
+            "trade": textOrNull(wholesaler.trade),
+            "accountNumber": textOrNull(wholesaler.accountNumber),
+            "contacts": [[String: Any]](),
+            "primaryContactId": NSNull(),
         ]
     }
 
@@ -11033,11 +11053,13 @@ extension FirebaseBackend {
                 throw NSError(domain: "WholesalerNotFound", code: 404, userInfo: [NSLocalizedDescriptionKey: "Wholesaler not found"])
             }
             if let index = firm.contacts.firstIndex(where: { $0.id == contact.id }) {
+                let storedPhone = firm.contacts[index].phone
                 firm.contacts[index] = contact
+                if contact.phone == nil { firm.contacts[index].phone = storedPhone }
             } else {
                 firm.contacts.append(contact)
             }
-            return try Self.wholesalerPayload(firm, storedContacts: stored["contacts"], keepStoredPhone: true)
+            return try Self.wholesalerPayload(firm, storedContacts: stored["contacts"])
         }
     }
     
@@ -11045,7 +11067,8 @@ extension FirebaseBackend {
     
     /// `mode` says whether this is a new firm (`.create`) or an edit of one already saved (`.update`): an edit of a
     /// firm deleted on another device is refused (`RecordDeletedElsewhereError`), never re-created.
-    func saveSubcontractor(_ subcontractor: Subcontractor, organizationId: String, mode: RecordSaveMode) async throws {
+    /// `opened` is the firm as the editor opened it (nil for a new one). Returns the firm as it is stored after the save.
+    func saveSubcontractor(_ subcontractor: Subcontractor, opened: Subcontractor?, organizationId: String, mode: RecordSaveMode) async throws -> Subcontractor {
         let contactsData = subcontractor.contacts.map { contact in
             [
                 "id": WorkDocumentKeys.storedId(for: contact.id),
@@ -11074,10 +11097,48 @@ extension FirebaseBackend {
         let ref = db.collection("organizations").document(organizationId)
             .collection("subcontractors")
             .document(subcontractor.documentId)
-        try await writeChangedRosterRow(ref, payload: data, previousPayload: nil, writeFields: "subcontractorWriteFields", mode: mode)
+        var saved = subcontractor
+        if mode == .update {
+            // RULEBOOK 1.156.0 §30: the operatives are laid over the stored list, so one added on another device since
+            // the editor opened stays.
+            try await writeOperationsDocument(ref, writeFields: "subcontractorWriteFields") { stored in
+                guard let stored else {
+                    throw RecordDeletedElsewhereError(collection: ref.parent.collectionID, documentId: ref.documentID)
+                }
+                let payload = try Self.subcontractorEditPayload(subcontractor, opened: opened, storedContacts: stored["contacts"])
+                let document = stored.merging(payload) { _, new in new }
+                saved = Self.subcontractors(fromDocuments: [(id: ref.documentID, data: document)], organizationId: organizationId).first ?? subcontractor
+                return payload
+            }
+        } else {
+            try await writeChangedRosterRow(ref, payload: data, previousPayload: nil, writeFields: "subcontractorWriteFields", mode: mode)
+        }
 
         let extraTrades = subcontractor.contacts.map(\.displayTrade) + [subcontractor.subcontractorType]
         try? await mergeOrganizationTradeTypes(extraTrades, organizationId: organizationId)
+        return saved
+    }
+
+    /// RULEBOOK 1.156.0 §30 `subcontractorFirmFields` for an edit, as native fields: `storedContacts` is the stored
+    /// `contacts` list as it is, `opened` the firm as the editor opened it. A kept operative's created time goes back as
+    /// it was stored; only a number becomes a Timestamp.
+    static func subcontractorEditPayload(_ firm: Subcontractor, opened: Subcontractor?, storedContacts: Any?, now: Date = Date()) throws -> [String: Any] {
+        guard let write = CanonicalBusinessEngine.subcontractorFirmFields(firm, opened: opened, storedContacts: storedContacts, now: now) else {
+            throw CanonicalWriteUnavailableError(function: "subcontractorFirmFields")
+        }
+        func withTimestamps(_ row: [String: Any], _ keys: [String]) -> [String: Any] {
+            var out = row
+            for key in keys {
+                if let timestamp = ScriptFirestoreValue.timestamp(ms: row[key]) { out[key] = timestamp }
+            }
+            return out
+        }
+        var fields = withTimestamps(write.fields, write.timestampFields)
+        fields["contacts"] = ((write.fields["contacts"] as? [Any]) ?? []).map { row -> Any in
+            guard let native = ScriptFirestoreValue.native(row) as? [String: Any] else { return row }
+            return withTimestamps(native, write.contactTimestampFields)
+        }
+        return fields
     }
 
     /// RULEBOOK 1.8.0 §1: `settings/tradeTypeInventory` through `parseTradeTypeInventory`.
@@ -11161,8 +11222,15 @@ extension FirebaseBackend {
     /// `subcontractorBookings/{id}` (the same `id` in the document, `status`, `isBreakRemoved` and the contact lists
     /// always written). An edit writes only what `subcontractorBookingWriteFields` names against the stored copy;
     /// `bookedBy` is never rewritten and a booking deleted elsewhere is never re-created. Ids are the stored ids.
-    /// `operativeNames` are the firm contacts' names on site (nil leaves the stored names alone).
-    func saveSubcontractorBooking(_ booking: SubcontractorBooking, organizationId: String, operativeNames: [String]? = nil) async throws {
+    /// `operativeNames` are the names written with the booking's contact ids (nil: the people were not changed, neither
+    /// list is written; `subcontractorBookingPeopleWriteFields`). `writesHours` false (an
+    /// edit whose hours were not changed, RULEBOOK 1.160.0 §4.3) leaves out the slot, times and break.
+    func saveSubcontractorBooking(
+        _ booking: SubcontractorBooking,
+        organizationId: String,
+        operativeNames: [String]? = nil,
+        writesHours: Bool = true
+    ) async throws {
         let ref = db.collection("organizations").document(organizationId)
             .collection("subcontractorBookings")
             .document(booking.documentId)
@@ -11209,14 +11277,18 @@ extension FirebaseBackend {
             "subcontractorId": booking.storedSubcontractorId,
             "projectId": booking.storedProjectId,
             "date": Timestamp(date: booking.date),
-            "timeSlot": booking.timeSlot.rawValue,
-            "workStartTime": nonEmpty(booking.workStartTime).map { $0 as Any } ?? FieldValue.delete(),
-            "workEndTime": nonEmpty(booking.workEndTime).map { $0 as Any } ?? FieldValue.delete(),
-            "isBreakRemoved": booking.isBreakRemoved,
-            "status": booking.status.rawValue,
-            "bookedContactIds": booking.storedContactIds
+            "status": booking.status.rawValue
         ]
-        if let operativeNames { next["bookedOperativeNames"] = operativeNames }
+        if writesHours {
+            next["timeSlot"] = booking.timeSlot.rawValue
+            next["workStartTime"] = nonEmpty(booking.workStartTime).map { $0 as Any } ?? FieldValue.delete()
+            next["workEndTime"] = nonEmpty(booking.workEndTime).map { $0 as Any } ?? FieldValue.delete()
+            next["isBreakRemoved"] = booking.isBreakRemoved
+        }
+        if let operativeNames {
+            next["bookedContactIds"] = booking.storedContactIds
+            next["bookedOperativeNames"] = operativeNames
+        }
         guard let write = CanonicalBusinessEngine.subcontractorBookingWrite(before: stored, next: next) else {
             throw CanonicalWriteUnavailableError(function: "subcontractorBookingWriteFields")
         }

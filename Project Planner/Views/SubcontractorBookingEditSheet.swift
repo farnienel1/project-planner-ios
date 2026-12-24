@@ -5,6 +5,47 @@
 
 import SwiftUI
 
+/// The hours of a sub contractor booking on Edit booking (RULEBOOK 1.160.0 §4.3): a start and a finish, no slot chips and
+/// no unpaid break. Every save wrote custom hours, so an untouched Full day went from 1.00 to 1.06 days on the Weekly
+/// report and an AM from 0.5 to 1.06.
+enum SubcontractorBookingHoursEdit {
+    /// `booking` with the hours on Save (`editHoursOnlySave`): untouched wheels keep its slot, times and break.
+    static func edited(
+        _ booking: SubcontractorBooking,
+        start: String,
+        end: String,
+        openedTimes: (start: String, end: String)
+    ) -> SubcontractorBooking {
+        var updated = booking
+        let answer = CanonicalBusinessEngine.editHoursOnlySave(
+            start: start,
+            end: end,
+            openedTimes: openedTimes,
+            stored: RulebookEditSlotStored(
+                collection: "bookings",
+                timeSlot: booking.timeSlot.rawValue,
+                workStartTime: booking.workStartTime,
+                workEndTime: booking.workEndTime,
+                isBreakRemoved: booking.isBreakRemoved
+            )
+        )
+        if let hours = answer {
+            guard hours.hoursChanged else { return booking }
+            updated.timeSlot = TimeSlot.fromStored(hours.timeSlot) ?? .customHours
+            updated.workStartTime = hours.workStartTime
+            updated.workEndTime = hours.workEndTime
+            updated.isBreakRemoved = hours.isBreakRemoved
+        } else if start != openedTimes.start || end != openedTimes.end {
+            // The script did not answer: only a change on the wheels is custom hours.
+            updated.timeSlot = .customHours
+            updated.workStartTime = start
+            updated.workEndTime = end
+            updated.isBreakRemoved = true
+        }
+        return updated
+    }
+}
+
 struct SubcontractorBookingEditSheet: View {
     @EnvironmentObject var firebaseBackend: FirebaseBackend
     @EnvironmentObject var subcontractorStore: SubcontractorStore
@@ -15,6 +56,8 @@ struct SubcontractorBookingEditSheet: View {
     let onDismiss: () -> Void
 
     @State private var isSaving = false
+    /// Why the save did not happen, shown before the sheet closes.
+    @State private var saveRefusalMessage: String?
     @State private var selectedContactIds: Set<UUID>
 
     init(booking: SubcontractorBooking, deleteDisabledReason: String? = nil, onDismiss: @escaping () -> Void) {
@@ -44,6 +87,17 @@ struct SubcontractorBookingEditSheet: View {
         subcontractor?.name ?? "Subcontractor"
     }
 
+    /// What the sheet opens on.
+    private var initialChoice: OperativeDayBookingChoice {
+        OperativeDayBookingChoice(
+            timeSlot: booking.timeSlot,
+            workStartTime: booking.workStartTime,
+            workEndTime: booking.workEndTime,
+            isBreakRemoved: true,
+            otMultiplierOverride: nil
+        )
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             if let subcontractor, !subcontractor.contacts.isEmpty {
@@ -61,21 +115,20 @@ struct SubcontractorBookingEditSheet: View {
                 showsBreakdown: false,
                 showsFooterNote: false,
                 forceSolidBlueTimeline: true,
-                initialChoice: OperativeDayBookingChoice(
-                    timeSlot: booking.timeSlot,
-                    workStartTime: booking.workStartTime,
-                    workEndTime: booking.workEndTime,
-                    isBreakRemoved: true,
-                    otMultiplierOverride: nil
-                ),
-                onSave: { start, end, breakRemoved, _ in
-                    saveBooking(start: start, end: end, breakRemoved: breakRemoved)
+                initialChoice: initialChoice,
+                onSave: { start, end, _, _ in
+                    saveBooking(start: start, end: end)
                 },
                 onCancel: onDismiss,
                 onDelete: removeAction,
                 deleteDisabledReason: deleteDisabledReason
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .bookingNotSavedAlert($saveRefusalMessage)
+        // The sheet closes after a refused save, as before, once the message is read.
+        .onChange(of: saveRefusalMessage) { old, new in
+            if old != nil, new == nil { onDismiss() }
         }
     }
 
@@ -126,14 +179,16 @@ struct SubcontractorBookingEditSheet: View {
         .background(Color(.systemGroupedBackground))
     }
 
-    private func saveBooking(start: String, end: String, breakRemoved: Bool) {
+    private func saveBooking(start: String, end: String) {
         if isSaving { return }
         isSaving = true
-        var updated = booking
-        updated.timeSlot = .customHours
-        updated.workStartTime = start
-        updated.workEndTime = end
-        updated.isBreakRemoved = breakRemoved
+        // The sheet is given no day, so it opens on today's working hours (its own default).
+        let openedTimes = OperativeCustomHoursSheet.openingTimes(
+            policy: payrollTimePolicy,
+            referenceDay: Date(),
+            initialChoice: initialChoice
+        )
+        var updated = SubcontractorBookingHoursEdit.edited(booking, start: start, end: end, openedTimes: openedTimes)
         updated.bookedContactIds = Array(selectedContactIds)
         updated.updatedAt = Date()
         Feedback.prepare()
@@ -141,8 +196,12 @@ struct SubcontractorBookingEditSheet: View {
             let result = await subcontractorStore.saveBooking(updated)
             await MainActor.run {
                 isSaving = false
-                onDismiss()
                 Feedback.play(result, success: .bookingEdited)
+                if case .refused(let message) = result {
+                    saveRefusalMessage = message
+                } else {
+                    onDismiss()
+                }
             }
         }
     }

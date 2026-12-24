@@ -131,7 +131,7 @@ final class RulebookBypassGuardTests: XCTestCase {
             "Core/ProjectManagerPickerSupport.swift": 3,
             "Core/ScheduleBookingConflictSupport.swift": 3,
             "Core/StaffEmailIdentity.swift": 3,
-            "Core/UserStore.swift": 6,
+            "Core/UserStore.swift": 5,
             "Core/WeeklyReportTimesheetFeed.swift": 1,
             "Core/WorkAccess.swift": 5,
             "Views/BookLabourFlowView.swift": 2,
