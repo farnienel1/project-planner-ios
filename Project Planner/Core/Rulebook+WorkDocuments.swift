@@ -180,6 +180,36 @@ extension CanonicalBusinessEngine {
         return fields
     }
 
+    /// RULEBOOK 1.160.0 §21 `bookingLeaveGroupWriteFields(booking)`: whether a saved edit of this booking, opened from
+    /// inside its group, takes `bookingGroupId` off it (false for a booking in no group).
+    nonisolated static func bookingLeavesGroupOnSave(bookingGroupId: String?) -> Bool {
+        let booking: [String: Any] = ["bookingGroupId": bookingGroupId.map { $0 as Any } ?? NSNull()]
+        let write = CanonicalDocumentWrite(callJSON("bookingLeaveGroupWriteFields", arguments: [booking]))
+        return write?.removeKeys.contains("bookingGroupId") ?? false
+    }
+
+    /// RULEBOOK 1.160.0 §1 `subcontractorBookingPeopleWriteFields(contactIds, firm, stored)`: the names written with the
+    /// contacts picked on a sub contractor booking. `.some(nil)`: the same people as `stored` — neither the contact ids nor
+    /// the names are written. Ids are the app's own on every side (as `DailyOverviewInput`); `firmContacts` nil = the firm is
+    /// not loaded; `stored` nil = a new booking. Nil when the script did not answer.
+    nonisolated static func subcontractorBookingPeopleNames(
+        contactIds: [String],
+        firmContacts: [(id: String, name: String)]?,
+        stored: (contactIds: [String], operativeNames: [String])?
+    ) -> [String]?? {
+        let firm: Any = firmContacts.map { contacts in
+            ["contacts": contacts.map { ["id": $0.id, "name": $0.name] }] as Any
+        } ?? NSNull()
+        let people: Any = stored.map { booking in
+            ["bookedContactIds": booking.contactIds, "bookedOperativeNames": booking.operativeNames] as Any
+        } ?? NSNull()
+        guard let fields = callJSON(
+            "subcontractorBookingPeopleWriteFields",
+            arguments: [contactIds, firm, people]
+        ) as? [String: Any] else { return nil }
+        return .some(fields["bookedOperativeNames"] as? [String])
+    }
+
     /// `subcontractorBookingWriteFields(before, next)`: the partial update of an existing subcontractor booking.
     /// Empty when `before` is nil (an edit never re-creates a deleted booking).
     nonisolated static func subcontractorBookingWrite(before: [String: Any]?, next: [String: Any]) -> CanonicalDocumentWrite? {

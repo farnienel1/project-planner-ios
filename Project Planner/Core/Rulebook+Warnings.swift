@@ -329,6 +329,28 @@ extension CanonicalBusinessEngine {
         return (documentId, fields)
     }
 
+    /// `warningDismissWrites({ keys, resolvedKeys, dismissedByUserId, platform })`: the `warningResolutions` documents one
+    /// Dismiss writes. A key somebody already resolved is left as stored, so a dismissal never overwrites an approval.
+    /// Empty: nothing left to write. Nil when it cannot be dismissed or the script did not answer.
+    nonisolated static func warningDismissWrites(
+        keys: [String],
+        resolvedKeys: [String],
+        dismissedByUserId: String
+    ) -> [(documentId: String, fields: [String: Any])]? {
+        let input: [String: Any] = [
+            "keys": keys,
+            "resolvedKeys": resolvedKeys,
+            "dismissedByUserId": dismissedByUserId,
+            "platform": "ios",
+        ]
+        guard let rows = callJSON("warningDismissWrites", arguments: [input]) as? [[String: Any]] else { return nil }
+        return rows.compactMap { row in
+            guard let documentId = row["documentId"] as? String, !documentId.isEmpty,
+                  let fields = row["set"] as? [String: Any] else { return nil }
+            return (documentId: documentId, fields: fields)
+        }
+    }
+
     // MARK: - Material cut-off (materialCutOffWarnings.ts)
 
     /// `materialCutOffWarningRows(input)`: `{ now, timeZone, cutOff, projects, bookings, materials, sendRecords }`.

@@ -382,15 +382,17 @@ final class WarningResolutionStore: ObservableObject {
 
     /// Dismiss a warning (RULEBOOK §5). An operative clash cluster is hidden only once every overlapping pair is
     /// resolved (`isClashGroupApproved` over `resolvedWarningKeys`), so dismissing it writes the group key and every
-    /// pair's `clashResolutionKey` (the keys `clashApprovalWrites` writes on approve), each with
-    /// `warningResolutionWriteFields` status `dismissed`, in one batch — web #380. A dismissal never writes
-    /// `acceptedBookingClashes` or `approved`. Every other row writes its own key. `completion` gets true once
+    /// pair's `clashResolutionKey` (the keys `clashApprovalWrites` writes on approve), each with status `dismissed`
+    /// (`warningDismissWrites`), in one batch — web #380. A pair already approved is not written again. A dismissal
+    /// never writes `acceptedBookingClashes` or `approved`. Every other row writes its own key. `completion` gets true once
     /// Firestore accepted the write; it is not called when this returns false.
     @discardableResult
     func dismiss(_ warning: Warning, completion: (@MainActor @Sendable (Bool) -> Void)? = nil) -> Bool {
         guard canWrite else { return false }
         let keys = Self.dismissResolutionKeys(warning)
         guard keys.count > 1 else { return dismiss(warning.resolutionKey, completion: completion) }
+        // Read before this phone marks the keys below: an approved pair is left as stored (`warningDismissWrites`).
+        let resolvedKeys = decisions()["resolvedKeys"] as? [String] ?? []
         dismissedResolutionKeys.formUnion(keys)
         guard let organizationId, let uid = Auth.auth().currentUser?.uid else {
             persistDismissed()
@@ -401,12 +403,8 @@ final class WarningResolutionStore: ObservableObject {
         let org = Firestore.firestore().collection("organizations").document(organizationId)
         let batch = Firestore.firestore().batch()
         var documentIds = Set<String>()
-        for key in keys {
-            guard let write = CanonicalBusinessEngine.warningResolutionWriteFields(
-                resolutionKey: key,
-                status: "dismissed",
-                resolvedByUserId: uid
-            ), documentIds.insert(write.documentId).inserted else { continue }
+        let writes = CanonicalBusinessEngine.warningDismissWrites(keys: keys, resolvedKeys: resolvedKeys, dismissedByUserId: uid) ?? []
+        for write in writes where documentIds.insert(write.documentId).inserted {
             var fields = WriteMetadata.stamped(write.fields, userId: uid)
             fields["resolvedAt"] = Timestamp(date: Date())
             batch.setData(fields, forDocument: org.collection("warningResolutions").document(write.documentId))
