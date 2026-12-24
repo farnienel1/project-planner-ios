@@ -24,8 +24,8 @@ struct ProjectActiveOperativesView: View {
     @State private var formerPeople: [[String: Any]] = []
 
     /// RULEBOOK 1.160.0 §21 (owner 23 Dec) `jobActiveUsers`: one row per person, as the job's tile counts them, with each
-    /// booking's paid hours under its own day's working hours.
-    private var activeUsers: [RulebookJobActiveUser] {
+    /// booking's paid hours under its own day's working hours. Nil when the rulebook did not answer.
+    private var activeUsers: [RulebookJobActiveUser]? {
         let people = CanonicalBusinessEngine.jobActiveUsers(JobActiveUsersInput.make(
             jobId: project.id,
             bookings: bookingStore.bookings,
@@ -38,20 +38,28 @@ struct ProjectActiveOperativesView: View {
                 formerPeople: formerPeople
             ),
             subcontractors: subcontractorStore.subcontractors
-        )) ?? []
+        ))
         // Nobody on this device has a booked id: read the people lists from the server once (owner report 13 Nov).
-        if people.contains(where: { $0.unresolved && $0.kind != .subcontractor }) { UnknownBookedPersonRefresh.report() }
+        if people?.contains(where: { $0.unresolved && $0.kind != .subcontractor }) == true { UnknownBookedPersonRefresh.report() }
         return people
     }
 
     var body: some View {
-        let people = activeUsers
+        let answer = activeUsers
+        let people = answer ?? []
         ScrollView {
             VStack(spacing: 0) {
-                headerCard(count: people.count)
+                headerCard(count: answer?.count)
 
                 VStack(spacing: 12) {
-                    if people.isEmpty {
+                    if answer == nil {
+                        ContentUnavailableView(
+                            "Could not load history",
+                            systemImage: "exclamationmark.triangle",
+                            description: Text("The rulebook did not answer. Try again.")
+                        )
+                        .padding(.top, 24)
+                    } else if people.isEmpty {
                         ContentUnavailableView(
                             "No booking history",
                             systemImage: "person.3",
@@ -96,13 +104,18 @@ struct ProjectActiveOperativesView: View {
         }
     }
 
+    /// The "previously booked" line; nil (not "0 users") when the list could not be read.
+    static func countText(_ count: Int?) -> String? {
+        count.map { "\($0) user\($0 == 1 ? "" : "s") previously booked on this job" }
+    }
+
     /// Navy header: job number, site name and the existing "previously booked" line.
-    private func headerCard(count: Int) -> some View {
+    private func headerCard(count: Int?) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             PPNavyPageTitle(
                 eyebrow: project.jobNumber,
                 title: project.siteName,
-                subtitle: "\(count) user\(count == 1 ? "" : "s") previously booked on this job"
+                subtitle: Self.countText(count)
             )
         }
         .padding(.horizontal, PPMetrics.screenGutter)

@@ -115,4 +115,12 @@ final class JobActiveUsersTests: XCTestCase {
         XCTAssertFalse(mayOpen(person(.manager, both), project(managerIds: [])))
         XCTAssertFalse(mayOpen(person(.operative, UserPermissions(operativeMode: true)), theirs))
     }
+
+    /// With no script answer the page says it could not load, never "0 users previously booked on this job".
+    func testNoScriptAnswerIsNotAnEmptyJob() {
+        XCTAssertNil(CanonicalBusinessEngine.jobActiveUsers(["job": Date()])) // not JSON: the script is never asked
+        XCTAssertNil(ProjectActiveOperativesView.countText(nil))
+        XCTAssertEqual(ProjectActiveOperativesView.countText(0), "0 users previously booked on this job")
+        XCTAssertEqual(ProjectActiveOperativesView.countText(1), "1 user previously booked on this job")
+    }
 }
