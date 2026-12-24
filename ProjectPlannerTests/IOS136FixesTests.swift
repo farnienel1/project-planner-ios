@@ -91,13 +91,13 @@ final class IOS136FixesTests: XCTestCase {
         XCTAssertTrue(update.contains("OvertimeReopenNotice.labour(before: before, after: booking, organizationId: writtenOrganizationId)"))
         let coordinator = try source("Project Planner/Core/OfflineSyncCoordinator.swift")
         XCTAssertTrue(coordinator.contains(
-            "OvertimeReopenNotice.labour(before: previous, after: payload.booking, organizationId: entry.organizationId)"
+            "OvertimeReopenNotice.labour(before: previous, after: payload.booking, organizationId: entry.organizationId, changeId: entry.id.uuidString)"
         ))
         XCTAssertTrue(coordinator.contains(
-            "OvertimeReopenNotice.managerSite(before: previous, after: payload.booking, organizationId: entry.organizationId)"
+            "OvertimeReopenNotice.managerSite(before: previous, after: payload.booking, organizationId: entry.organizationId, changeId: entry.id.uuidString)"
         ))
         XCTAssertTrue(
-            coordinator.contains("OvertimeReopenNotice.labour(before: booking, after: nil, organizationId: entry.organizationId)"),
+            coordinator.contains("OvertimeReopenNotice.labour(before: booking, after: nil, organizationId: entry.organizationId, changeId: entry.id.uuidString)"),
             "a replayed delete tells them too"
         )
     }

@@ -1694,10 +1694,12 @@ class NotificationService: ObservableObject {
     /// opens Users' → that person (`overtime_request_submitted`), as web. Best effort: never blocks the booking edit.
     /// `organizationId` is the company the booking write went to (nil: the open one). A write to another company is
     /// skipped (`OvertimeReopenNotice.noticeMayBeSent`): every input below is the open company's.
+    /// `changeId`: the outbox entry's id for a queued change; nil gives this change an id of its own.
     func notifyOvertimeLineReopened(
         before rawBefore: OvertimeBookingInput,
         after rawAfter: OvertimeBookingInput?,
-        organizationId writtenOrganizationId: String? = nil
+        organizationId writtenOrganizationId: String? = nil,
+        changeId: String? = nil
     ) async {
         guard let backend = firebaseBackend,
               let organizationId = backend.currentOrganization?.firestoreDocumentId,
@@ -1718,42 +1720,35 @@ class NotificationService: ObservableObject {
         // The editor may not read another person's overtime (only admins, the person and their line manager may).
         let records = await backend.readOvertimeRecords(userId: accountId)
         let organization = OvertimeOrganizationDocument.document(backend.currentOrganization)
-        let outcome = CanonicalBusinessEngine.overtimeLineReopened(
+        // RULEBOOK 1.146.0, 1.159.0 §25 `overtimeReopenedNotifications`: who is told, the words, where each row opens, and
+        // the row's id from this change, so the same queued change replayed twice tells them once.
+        let rows = CanonicalBusinessEngine.overtimeReopenedNotifications(
+            organizationId: organizationId,
             before: before,
             after: after,
             organization: organization,
-            reviews: records?.reviews,
-            requests: records?.requests
-        )
-        guard outcome.reopened else { return }
-        let recipients = CanonicalBusinessEngine.overtimeReopenedRecipients(
-            bookedId: before.personId,
-            actor: actorPerson,
             roster: recipientRoster,
             operatives: (operativeStore?.allOperatives ?? []).map { ["id": $0.documentId, "email": $0.email] as [String: Any] },
-            returned: outcome.returned
+            actorUserId: userStore?.currentUser?.id ?? Auth.auth().currentUser?.uid ?? "",
+            // RULEBOOK 1.134.0 §13 (row 14): `noticePersonName`.
+            personName: person.noticeName,
+            reviews: records?.reviews,
+            requests: records?.requests,
+            changeId: changeId ?? UUID().uuidString
         )
-        // RULEBOOK 1.134.0 §13 (row 14): `noticePersonName`.
-        let personName = person.noticeName
-        for userId in recipients {
-            let forPerson = userId == accountId
-            guard let notice = CanonicalBusinessEngine.overtimeReopenedMessage(
-                dayKey: before.dayKey,
-                jobNumber: before.jobNumber,
-                forLineManager: !forPerson,
-                personName: personName
-            ) else { continue }
-            let notification = AppNotification(
+        for row in rows {
+            guard let type = AppNotification.NotificationType(rawValue: row.type) else { continue }
+            await saveNotification(AppNotification(
+                id: row.id.flatMap { UUID(uuidString: $0) } ?? UUID(),
                 organizationId: organizationId,
-                type: forPerson ? .overtimeRequestReviewed : .overtimeRequestSubmitted,
-                title: notice.title,
-                message: notice.message,
-                userId: userId,
-                relatedKey: before.id,
-                deepLinkUserId: forPerson ? nil : accountId,
-                dayKey: before.dayKey
-            )
-            await saveNotification(notification)
+                type: type,
+                title: row.title,
+                message: row.message,
+                userId: row.userId,
+                relatedKey: row.relatedId,
+                deepLinkUserId: row.deepLinkUserId,
+                dayKey: row.dayKey
+            ))
         }
     }
 
