@@ -3061,15 +3061,22 @@ class FirebaseBackend: ObservableObject {
         if ext == "heic" || ext == "heif", let image = UIImage(data: fileData) {
             return try await uploadTaskImage(image, taskId: taskId, organizationId: organizationId)
         }
+        let uploadedAtMs = StorageUploadPolicy.unixMillisecondsNow()
         let prepared = try StorageUploadPolicy.prepareFileData(
             fileData,
             originalFileName: fileName,
             declaredContentType: nil,
             family: .workFile,
             uid: userId,
-            unixMilliseconds: StorageUploadPolicy.unixMillisecondsNow()
+            unixMilliseconds: uploadedAtMs
         )
-        let filePath = "organizations/\(organizationId)/tasks/\(taskId.uuidString)/files/\(prepared.objectName)"
+        // RULEBOOK 1.155.0 §24 `taskFileStoragePath`: the same folder and name as before.
+        guard let filePath = CanonicalBusinessEngine.taskFileStoragePath(
+            kind: "file", organizationId: organizationId, taskId: taskId.uuidString, uid: userId,
+            fileName: prepared.objectName, nowMs: uploadedAtMs
+        ) else {
+            throw NSError(domain: "FirebaseBackend", code: 400, userInfo: [NSLocalizedDescriptionKey: "This file has no valid place to upload to."])
+        }
         return try await putTaskData(prepared.data, path: filePath, contentType: prepared.contentType)
     }
 
@@ -3151,15 +3158,22 @@ class FirebaseBackend: ObservableObject {
             .replacingOccurrences(of: " ", with: "_")
             .replacingOccurrences(of: "/", with: "_")
         let fileData = try Data(contentsOf: localFileURL)
+        let uploadedAtMs = StorageUploadPolicy.unixMillisecondsNow()
         let prepared = try StorageUploadPolicy.prepareFileData(
             fileData,
             originalFileName: fileName,
             declaredContentType: nil,
             family: .workFile,
             uid: userId,
-            unixMilliseconds: StorageUploadPolicy.unixMillisecondsNow()
+            unixMilliseconds: uploadedAtMs
         )
-        let path = "organizations/\(organizationId)/healthSafety/\(projectId.uuidString)/\(safeCategory)/\(prepared.objectName)"
+        // RULEBOOK 1.155.0 §24 `healthSafetyFileStoragePath`: the same folder and name as before.
+        guard let path = CanonicalBusinessEngine.healthSafetyFileStoragePath(
+            organizationId: organizationId, jobId: projectId.uuidString, category: safeCategory, uid: userId,
+            fileName: prepared.objectName, nowMs: uploadedAtMs
+        ) else {
+            throw NSError(domain: "FirebaseBackend", code: 400, userInfo: [NSLocalizedDescriptionKey: "This file has no valid place to upload to."])
+        }
         let storageRef = storage.reference().child(path)
         let metadata = StorageMetadata()
         // RULEBOOK 1.50.0 §24: the one check before every upload (`uploadAllowed`), with the detected type.
@@ -3236,16 +3250,23 @@ class FirebaseBackend: ObservableObject {
         guard let userId = currentUser?.uid else {
             throw NSError(domain: "FirebaseBackend", code: 400, userInfo: [NSLocalizedDescriptionKey: "Failed to process image"])
         }
+        let uploadedAtMs = StorageUploadPolicy.unixMillisecondsNow()
         let prepared = try StorageUploadPolicy.prepareImage(
             image,
             family: .taskImage,
             uid: userId,
-            unixMilliseconds: StorageUploadPolicy.unixMillisecondsNow(),
+            unixMilliseconds: uploadedAtMs,
             initialQuality: 0.8,
             encodeFailedMessage: "Failed to process image",
             oversizedMessage: "Image is too large. It must be 10 MB or smaller."
         )
-        let imagePath = "organizations/\(organizationId)/tasks/\(taskId.uuidString)/images/\(prepared.objectName)"
+        // RULEBOOK 1.155.0 §24 `taskFileStoragePath`: the same folder and name as before.
+        guard let imagePath = CanonicalBusinessEngine.taskFileStoragePath(
+            kind: "image", organizationId: organizationId, taskId: taskId.uuidString, uid: userId,
+            fileName: prepared.objectName, nowMs: uploadedAtMs
+        ) else {
+            throw NSError(domain: "FirebaseBackend", code: 400, userInfo: [NSLocalizedDescriptionKey: "This file has no valid place to upload to."])
+        }
         // RULEBOOK 1.89.0 §34 issue 1: stall cancel and retry (`putTaskData`).
         return try await putTaskData(prepared.data, path: imagePath, contentType: prepared.contentType)
     }

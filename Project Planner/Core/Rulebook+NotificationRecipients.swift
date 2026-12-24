@@ -89,11 +89,6 @@ extension CanonicalBusinessEngine {
         return callJSON("bookingCreatedRecipients", arguments: arguments) as? [String]
     }
 
-    /// `deadlineAssignedRecipients(addedIds, actor, roster)` (`deadline_assigned`).
-    nonisolated static func deadlineAssignedRecipients(addedIds: [String], actor: Any, roster: [[String: Any]]) -> [String]? {
-        callJSON("deadlineAssignedRecipients", arguments: [addedIds, actor, roster]) as? [String]
-    }
-
     /// `toolboxTalkRecipients(ids, issuer, roster)` (`toolbox_talk_issued`).
     nonisolated static func toolboxTalkRecipients(ids: [String], issuer: Any, roster: [[String: Any]]) -> [String]? {
         callJSON("toolboxTalkRecipients", arguments: [ids, issuer, roster]) as? [String]
