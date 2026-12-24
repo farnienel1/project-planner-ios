@@ -167,6 +167,14 @@ struct SubcontractorBooking: Identifiable, Codable, Hashable {
 }
 
 extension SubcontractorBooking {
+    /// The same slot, start, finish and "No unpaid break" (the four hour fields of the document).
+    func hasSameHours(as other: SubcontractorBooking) -> Bool {
+        timeSlot == other.timeSlot
+            && workStartTime == other.workStartTime
+            && workEndTime == other.workEndTime
+            && isBreakRemoved == other.isBreakRemoved
+    }
+
     func bookedOperativeNames(subcontractor: Subcontractor?) -> [String] {
         guard let subcontractor, !bookedContactIds.isEmpty else { return [] }
         return bookedContactIds.compactMap { id in

@@ -65,6 +65,15 @@ struct DailyOverviewView: View {
     @State private var bookingEditTarget: DailyOverviewEditTarget?
     /// Why a labour booking delete did not happen (refused or offline), shown once the edit sheet has closed.
     @State private var labourDeleteRefusalMessage: String?
+    /// Why an Edit booking save did not happen, shown once the sheet has closed.
+    @State private var bookingEditRefusalMessage: String?
+    /// True while this screen presents something the "Booking not saved" alert cannot go on top of.
+    private var bookingRefusalCovered: Bool {
+        bookingEditTarget != nil
+            || showingPastBookings
+            || leaveGate.pending != nil
+            || labourDeleteRefusalMessage != nil
+    }
     /// RULEBOOK 1.16.0 `bookingLeaveConflicts`: leave on a changed booking's day is ticked or dropped first.
     @StateObject private var leaveGate = BookingConflictGate()
     @State private var scheduleRefreshTask: Task<Void, Never>?
@@ -1025,6 +1034,7 @@ struct DailyOverviewView: View {
         } message: {
             Text(labourDeleteRefusalMessage ?? "")
         }
+        .bookingNotSavedAlert($bookingEditRefusalMessage, screenCovered: bookingRefusalCovered)
         .bookingConflictSheet(leaveGate)
     }
 
@@ -1092,8 +1102,9 @@ private extension DailyOverviewView {
     func dailyOverviewEditSheet(for target: DailyOverviewEditTarget) -> some View {
         switch target {
         case .operative(let booking, let project, let personName):
-            // An Evening / Overtime (chip-less) slot saved with the times it opened on stays exactly as stored.
-            let labourOpened = ScheduleBookingEditSave.openedTimesForChiplessSlot(
+            // RULEBOOK 1.160.0 §4.3: custom hours and an Evening / Overtime (chip-less) slot saved with the times they
+            // opened on stay exactly as stored.
+            let labourOpened = ScheduleBookingEditSave.openedTimes(
                 storedTimeSlot: booking.timeSlot.rawValue,
                 policy: firebaseBackend.payrollPolicy(for: booking.date),
                 referenceDay: booking.date,
@@ -1148,6 +1159,13 @@ private extension DailyOverviewView {
                 )
             }
         case .manager(let booking, let locationTitle, let personName):
+            let managerChoice = booking.hoursEditChoice(policy: firebaseBackend.payrollPolicy(for: booking.date))
+            let managerOpened = ScheduleBookingEditSave.openedTimes(
+                storedTimeSlot: ScheduleBookingEditSave.labourTimeSlot(booking.timeSlot).rawValue,
+                policy: firebaseBackend.payrollPolicy(for: booking.date),
+                referenceDay: booking.date,
+                initialChoice: managerChoice
+            )
             OperativeCustomHoursSheet(
                 policy: firebaseBackend.payrollPolicy(for: booking.date),
                 referenceDay: booking.date,
@@ -1158,7 +1176,7 @@ private extension DailyOverviewView {
                 // RULEBOOK 1.29.0 §25: Edit Booking's overtime rate on manager site bookings too (web Daily Overview;
                 // CanonicalBusinessEngine.overtimeRateControl in the sheet).
                 allowsOtMultiplierOverride: true,
-                initialChoice: booking.hoursEditChoice(policy: firebaseBackend.payrollPolicy(for: booking.date)),
+                initialChoice: managerChoice,
                 onSave: { start, end, breakRemoved, otMult in
                     bookingEditTarget = nil
                     saveManagerBookingEdit(
@@ -1166,7 +1184,8 @@ private extension DailyOverviewView {
                         start: start,
                         end: end,
                         breakRemoved: breakRemoved,
-                        otMultiplierOverride: otMult
+                        otMultiplierOverride: otMult,
+                        openedTimes: managerOpened
                     )
                 },
                 onCancel: { bookingEditTarget = nil },
@@ -1239,48 +1258,48 @@ private extension DailyOverviewView {
         namedSlot: TimeSlot? = nil,
         openedTimes: (start: String, end: String)? = nil
     ) {
-        var updated = booking
-        if namedSlot == nil, ScheduleBookingEditSave.keepsNamedSlot(
-            storedIsCustomHours: booking.timeSlot == .customHours,
-            start: start,
-            end: end,
-            openedTimes: openedTimes
-        ) {
-            // An unchanged chip-less slot (Evening / Overtime): keep its slot and stored times.
-        } else if let namedSlot {
-            // Owner 23 Nov: Full day (or the stored AM / PM) chosen on Edit booking — the stored slot keeps its stored
-            // times; another named slot is written as the scheduling wizard writes it (no clock times).
-            if booking.timeSlot != namedSlot {
-                updated.timeSlot = namedSlot
-                updated.workStartTime = nil
-                updated.workEndTime = nil
-            }
-        } else {
-            updated.timeSlot = .customHours
-            updated.workStartTime = start
-            updated.workEndTime = end
-        }
-        updated.isBreakRemoved = breakRemoved
         // RULEBOOK 1.32.0 §25 (review fix r274) `overtimeMultiplierMoveFields`: the rate on screen is kept on every
         // save (a rate equal to the organisation's is removed, never stored); a rate not on screen keeps the stored one.
-        updated.otMultiplierOverride = CanonicalBusinessEngine.savedOtMultiplierOverride(
+        let savedRate = CanonicalBusinessEngine.savedOtMultiplierOverride(
             stored: booking.otMultiplierOverride,
             chosen: otMultiplierOverride,
             rateShown: rateShown,
             on: booking.date
         )
-        updated.updatedAt = Date()
+        // RULEBOOK 1.160.0 §4.3 `editSlotSave`, as Scheduling: unchanged hours keep the stored slot, times and break.
+        let updated: Booking
+        if let namedSlot {
+            updated = ScheduleBookingEditSave.labourNamedSlot(
+                booking,
+                slot: namedSlot,
+                isBreakRemoved: breakRemoved,
+                otMultiplierOverride: savedRate
+            )
+        } else {
+            updated = ScheduleBookingEditSave.labour(
+                booking,
+                start: start,
+                end: end,
+                isBreakRemoved: breakRemoved,
+                otMultiplierOverride: savedRate,
+                openedTimes: openedTimes
+            )
+        }
         // RULEBOOK 1.16.0 §5, §9: when the slot or times change, leave on that day is ticked or dropped first.
+        let asksOnWheels = namedSlot == nil
+            && ScheduleBookingEditSave.asksAboutLeave(booking, saved: updated, start: start, end: end)
         let timesChanged = updated.timeSlot != booking.timeSlot
             || updated.workStartTime != booking.workStartTime
             || updated.workEndTime != booking.workEndTime
+            || asksOnWheels
+        let personName = rosterNameForLabourBooking(
+            operativeId: booking.operativeId,
+            operatives: operativeStore.allOperatives,
+            users: userStore.bookingNameUsers
+        )
         let rows = timesChanged ? BookingLeaveConflictItems.items(
             for: updated,
-            personName: rosterNameForLabourBooking(
-                operativeId: booking.operativeId,
-                operatives: operativeStore.allOperatives,
-                users: userStore.bookingNameUsers
-            ),
+            personName: personName,
             holidays: holidayStore.bookings,
             operatives: operativeStore.allOperatives,
             users: userStore.organizationUsers,
@@ -1290,6 +1309,9 @@ private extension DailyOverviewView {
             Task {
                 let result = await bookingStore.updateBooking(updated)
                 Feedback.play(result, success: .bookingEdited)
+                if case .refused(let message) = result {
+                    bookingEditRefusalMessage = BookingNotSavedOnceUncovered.text(message, person: personName, day: booking.date)
+                }
             }
         }
     }
@@ -1300,18 +1322,22 @@ private extension DailyOverviewView {
         end: String,
         breakRemoved: Bool,
         otMultiplierOverride: Double? = nil,
-        namedSlot: TimeSlot? = nil
+        namedSlot: TimeSlot? = nil,
+        openedTimes: (start: String, end: String)? = nil
     ) {
-        var updated = booking
+        // RULEBOOK 1.160.0 §4.3 `editSlotSave`, as `saveOperativeBookingEdit`.
+        var updated: ManagerSiteBooking
         if let namedSlot {
-            // Owner 23 Nov: as `saveOperativeBookingEdit` (`ScheduleBookingEditSave.managerSiteNamedSlot`).
             updated = ScheduleBookingEditSave.managerSiteNamedSlot(booking, slot: namedSlot, isBreakRemoved: breakRemoved)
         } else {
-            updated.timeSlot = .customHours
-            updated.workStartTime = start
-            updated.workEndTime = end
+            updated = ScheduleBookingEditSave.managerSite(
+                booking,
+                start: start,
+                end: end,
+                isBreakRemoved: breakRemoved,
+                openedTimes: openedTimes
+            )
         }
-        updated.isBreakRemoved = breakRemoved
         // RULEBOOK 1.32.0 §25 (review fix r274) `overtimeMultiplierMoveFields`: the manager site booking's rate on
         // screen is kept on every save; a rate equal to the organisation's is removed, never stored.
         updated.otMultiplierOverride = CanonicalBusinessEngine.savedOtMultiplierOverride(
@@ -1320,10 +1346,12 @@ private extension DailyOverviewView {
             rateShown: true,
             on: booking.date
         )
-        updated.updatedAt = Date()
+        let asksOnWheels = namedSlot == nil
+            && ScheduleBookingEditSave.asksAboutLeave(booking, saved: updated, start: start, end: end)
         let timesChanged = updated.timeSlot != booking.timeSlot
             || updated.workStartTime != booking.workStartTime
             || updated.workEndTime != booking.workEndTime
+            || asksOnWheels
         let personName = userStore.organizationUsers.first { $0.id == booking.userId }?.fullName ?? "This person"
         let rows = timesChanged ? BookingLeaveConflictItems.items(
             for: updated,
@@ -1337,6 +1365,9 @@ private extension DailyOverviewView {
             Task {
                 let result = await managerScheduleStore.saveBooking(updated)
                 Feedback.play(result, success: .bookingEdited)
+                if case .refused(let message) = result {
+                    bookingEditRefusalMessage = BookingNotSavedOnceUncovered.text(message, person: personName, day: booking.date)
+                }
             }
         }
     }
