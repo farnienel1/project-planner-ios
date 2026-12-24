@@ -1413,11 +1413,12 @@ struct HolidayView: View {
     /// RULEBOOK 1.160.0 §9 `leavePhoneLists`: the signed-in person's own lists, one row per record (owner 23 Dec), so
     /// each booking can be cancelled on its own.
     private var ownLeaveLists: (upcoming: [HolidayBooking], requests: [HolidayBooking]) {
-        CanonicalBusinessEngine.leavePhoneLists(
-            holidayStore.myBookings(account: userStore.currentUser, operatives: operativeStore.allOperatives, operativeId: currentOperative?.id),
+        let mine = holidayStore.myBookings(account: userStore.currentUser, operatives: operativeStore.allOperatives, operativeId: currentOperative?.id)
+        return CanonicalBusinessEngine.leavePhoneLists(
+            mine,
             selfBooks: canShowSelfServeBookedAnnualLeave,
             todayDayKey: OrganizationRulebookContext.dayKey(Date())
-        ) ?? (upcoming: [], requests: [])
+        ) ?? OwnLeaveLists.withoutTheRulebook(mine, calendar: calendar, now: Date())
     }
 
     private var upcomingLeaveSection: some View {
@@ -2333,6 +2334,25 @@ struct HolidayView: View {
                 }
                 return nil
             }
+    }
+}
+
+/// "Upcoming leave" and "Your requests" when the rulebook did not answer: this app's filters before 1.160.0, so nobody's
+/// leave reads as not there.
+enum OwnLeaveLists {
+    static func withoutTheRulebook(
+        _ mine: [HolidayBooking], calendar: Calendar, now: Date
+    ) -> (upcoming: [HolidayBooking], requests: [HolidayBooking]) {
+        let today = calendar.startOfDay(for: now)
+        let notEnded = { (booking: HolidayBooking) in calendar.startOfDay(for: booking.endDate) >= today }
+        return (
+            upcoming: mine
+                .filter { $0.status != .rejected && notEnded($0) }
+                .sorted { $0.startDate < $1.startDate },
+            requests: mine
+                .filter { $0.status == .pending || $0.cancellationRequestedAt != nil || ($0.status == .rejected && notEnded($0)) }
+                .sorted { $0.startDate > $1.startDate }
+        )
     }
 }
 
