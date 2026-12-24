@@ -25,7 +25,10 @@ private enum HSOperativeTab: String, CaseIterable, Identifiable {
 
 @MainActor
 private final class ProjectHealthSafetyViewModel: ObservableObject {
+    /// The job's health & safety as stored. `data.talks` holds only talks issued or uploaded on this job.
     @Published var data: HSProjectSafetyData = .empty
+    /// The talks the screens list (`ToolboxTalkLibrary.listed`): never saved.
+    @Published private(set) var libraryTalks: [HSToolboxTalk] = []
     @Published var isLoading = false
     @Published var errorMessage: String?
     /// Signatures made on this device while offline that the server does not have yet (`PendingToolboxSignature.key`).
@@ -56,21 +59,9 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
         isLoading = true
         defer { isLoading = false }
         do {
-            var loaded = try await firebaseBackend.loadHealthSafetyData(project: project, organizationId: orgId)
-            // PR 46/49: fill an empty library once. Do not merge/rewrite stored talks on every open
-            // (later 51–55 rewrites fought uploads and wiped custom titles).
-            if loaded.talks.isEmpty {
-                loaded.talks = ToolboxTalkLibrary.bundledTalks()
-                loaded.updatedAt = Date()
-                try await firebaseBackend.saveHealthSafetyData(loaded, project: project, organizationId: orgId)
-            } else {
-                // A project whose stored list already holds a few talks (an issued talk, an upload) never got
-                // the rest of the library. Show the missing library talks too; stored talks stay first and
-                // untouched, and nothing is written back.
-                let storedIds = Set(loaded.talks.map(\.id))
-                loaded.talks += ToolboxTalkLibrary.bundledTalks().filter { !storedIds.contains($0.id) }
-            }
-            data = loaded
+            // Opening the screen saves nothing (RULEBOOK §1, 1.162.0 §39): the built-in talks are only listed.
+            data = try await firebaseBackend.loadHealthSafetyData(project: project, organizationId: orgId)
+            libraryTalks = ToolboxTalkLibrary.listed(stored: data.talks)
             applyPendingSignatures(organizationId: orgId)
         } catch {
             errorMessage = error.localizedDescription
@@ -136,6 +127,8 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
             status: .awaiting
         )
         data.issues.insert(issue, at: 0)
+        // A job stores a talk when it is issued there, so its name and text stay with it.
+        if !data.talks.contains(where: { $0.id == talk.id }) { data.talks.append(talk) }
         for userId in recipients {
             data.signatures.insert(
                 HSToolboxSignature(
@@ -208,6 +201,7 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
             fileURL: uploadedURL
         )
         data.talks.insert(talk, at: 0)
+        libraryTalks.insert(talk, at: 0)
         return await persist(firebaseBackend: firebaseBackend, userStore: userStore)
     }
 
@@ -349,7 +343,7 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
                 stampsSaved = false
             }
         }
-        let talkTitle = data.talks.first(where: { $0.id == issue.talkId })?.title
+        let talkTitle = libraryTalks.first(where: { $0.id == issue.talkId })?.title
             ?? data.ramsDocuments.first(where: { $0.id == issue.ramsDocumentId })?.title
             ?? "H&S sign-off"
         // RULEBOOK §13 catalog `hs_toolbox_reminder`: `toolboxTalkRecipients` (the unsigned people without the
@@ -655,7 +649,7 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
            let rams = data.ramsDocuments.first(where: { $0.id == ramsId }) {
             return rams.title
         }
-        return ToolboxTalkLibrary.resolvedTitle(talkId: issue.talkId, storedTalks: data.talks)
+        return ToolboxTalkLibrary.resolvedTitle(talkId: issue.talkId, storedTalks: libraryTalks)
     }
 
     /// RULEBOOK 1.8.0: `healthSafetyIssueStatus` (complete when every recipient signed; scheduled stays scheduled).
@@ -782,7 +776,7 @@ struct ProjectHealthSafetyView: View {
 
     private var tradeFilters: [String] {
         var trades = Set<String>(["All", "General", "My uploads"])
-        for talk in vm.data.talks where !talk.isGeneral {
+        for talk in vm.libraryTalks where !talk.isGeneral {
             for trade in talk.trades where !trade.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 trades.insert(trade)
             }
@@ -791,7 +785,7 @@ struct ProjectHealthSafetyView: View {
     }
 
     private var filteredLibraryTalks: [HSToolboxTalk] {
-        vm.data.talks.filter { talk in
+        vm.libraryTalks.filter { talk in
             let matchesSearch: Bool = talkSearchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 || talk.displayTitle.localizedCaseInsensitiveContains(talkSearchText)
                 || talk.purpose.localizedCaseInsensitiveContains(talkSearchText)
@@ -1025,7 +1019,7 @@ struct ProjectHealthSafetyView: View {
         }
         .sheet(isPresented: $showingIssueSheet) {
             HSIssueTalkSheet(
-                talks: vm.data.talks,
+                talks: vm.libraryTalks,
                 preselectedTalkId: selectedTalkForIssue?.id,
                 liveRecipientUserIds: liveRecipientUserIds
             ) { selectedTalk, weekCommencing, recipients in
@@ -1060,7 +1054,7 @@ struct ProjectHealthSafetyView: View {
         .sheet(item: $selectedIssueToTrack) { issue in
             HSTrackIssueView(
                 issue: issue,
-                talk: vm.data.talks.first(where: { $0.id == issue.talkId }),
+                talk: vm.libraryTalks.first(where: { $0.id == issue.talkId }),
                 displayTitle: vm.issueDisplayTitle(issue),
                 signatures: vm.signatures(for: issue.id)
             ) {
@@ -1114,7 +1108,7 @@ struct ProjectHealthSafetyView: View {
         .sheet(item: $selectedIssueToSign) { issue in
             HSSignTalkView(
                 issue: issue,
-                talk: vm.data.talks.first(where: { $0.id == issue.talkId }),
+                talk: vm.libraryTalks.first(where: { $0.id == issue.talkId }),
                 rams: vm.data.ramsDocuments.first(where: { $0.id == issue.ramsDocumentId }),
                 offlineBlockedMessage: (smartCache.isOnline || OfflinePolicy.isEnabled(.signToolboxTalk, isOnline: false))
                     ? nil : ProjectHealthSafetyViewModel.offlineSignRefusedMessage
@@ -1141,7 +1135,7 @@ struct ProjectHealthSafetyView: View {
             let mine = myIdKeys
             HSSignedTalkView(
                 issue: issue,
-                talk: vm.data.talks.first(where: { $0.id == issue.talkId }),
+                talk: vm.libraryTalks.first(where: { $0.id == issue.talkId }),
                 rams: vm.data.ramsDocuments.first(where: { $0.id == issue.ramsDocumentId }),
                 signature: vm.signatures(for: issue.id).first(where: { mine.contains(ProjectHealthSafetyViewModel.idKey($0.userId)) }),
                 isPendingSync: vm.signatures(for: issue.id)
@@ -1197,7 +1191,7 @@ struct ProjectHealthSafetyView: View {
             HSOtherDocumentDetailView(document: doc)
         }
         .sheet(item: $selectedCustomSignedIssue) { issue in
-            if let talk = vm.data.talks.first(where: { $0.id == issue.talkId }) {
+            if let talk = vm.libraryTalks.first(where: { $0.id == issue.talkId }) {
                 HSCustomSignedTalkView(
                     talk: talk,
                     issue: issue,
@@ -1209,7 +1203,7 @@ struct ProjectHealthSafetyView: View {
         .sheet(isPresented: $showingScheduledTalks) {
             HSScheduledTalksView(
                 issues: vm.scheduledIssues(),
-                talksById: Dictionary(vm.data.talks.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last }),
+                talksById: Dictionary(vm.libraryTalks.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last }),
                 usersById: Dictionary(userStore.organizationUsers.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last }),
                 onCancelIssue: { issue in
                     Task {
@@ -1332,7 +1326,7 @@ struct ProjectHealthSafetyView: View {
     }
 
     private func openSignedTalkFromTracking(_ issue: HSToolboxIssue) {
-        if let talk = vm.data.talks.first(where: { $0.id == issue.talkId }), talk.isCustomUpload {
+        if let talk = vm.libraryTalks.first(where: { $0.id == issue.talkId }), talk.isCustomUpload {
             selectedCustomSignedIssue = issue
         } else {
             Task { await generateSignedIssuePDF(issue: issue) }
@@ -1399,7 +1393,7 @@ struct ProjectHealthSafetyView: View {
     }
 
     private func generateSignedIssuePDF(issue: HSToolboxIssue) async {
-        guard let talk = vm.data.talks.first(where: { $0.id == issue.talkId }) else { return }
+        guard let talk = vm.libraryTalks.first(where: { $0.id == issue.talkId }) else { return }
         let signatures = vm.signatures(for: issue.id)
         let generated = await HSSignedTalkPDFBuilder.makePDF(
             talk: talk,
@@ -1578,7 +1572,7 @@ struct ProjectHealthSafetyView: View {
 
     @ViewBuilder
     private func assignedTalkCard(_ entry: (issue: HSToolboxIssue, signature: HSToolboxSignature)) -> some View {
-        let talk = vm.data.talks.first(where: { $0.id == entry.issue.talkId })
+        let talk = vm.libraryTalks.first(where: { $0.id == entry.issue.talkId })
         let signatures = vm.signatures(for: entry.issue.id)
         let signedCount = signatures.filter { $0.status == .signed }.count
         let isPending = entry.signature.status != .signed
@@ -1608,7 +1602,7 @@ struct ProjectHealthSafetyView: View {
 
     private var managerLibrary: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HSSearchField(placeholder: "Search \(max(vm.data.talks.count, 100))+ talks…", text: $talkSearchText)
+            HSSearchField(placeholder: "Search \(max(vm.libraryTalks.count, 100))+ talks…", text: $talkSearchText)
                 .padding(.top, 16)
 
             HSChipRow(
@@ -1715,7 +1709,7 @@ struct ProjectHealthSafetyView: View {
             } else {
                 LazyVStack(spacing: HSMetric.rowGap) {
                     ForEach(visible, id: \.id) { issue in
-                        let talk = vm.data.talks.first(where: { $0.id == issue.talkId })
+                        let talk = vm.libraryTalks.first(where: { $0.id == issue.talkId })
                         let signatures = vm.signatures(for: issue.id)
                         let signedCount = signatures.filter { $0.status == .signed }.count
                         let overdue = isIssueOverdue(issue)
@@ -1948,7 +1942,7 @@ struct ProjectHealthSafetyView: View {
             } else {
                 VStack(spacing: HSMetric.rowGap) {
                     ForEach(filteredIssues, id: \.id) { issue in
-                        let talk = vm.data.talks.first(where: { $0.id == issue.talkId })
+                        let talk = vm.libraryTalks.first(where: { $0.id == issue.talkId })
                         let mySignature = vm.signatures(for: issue.id).first(where: { mine.contains(ProjectHealthSafetyViewModel.idKey($0.userId)) })
                         let isPending = mySignature?.status != .signed
                         let overdue = isPending && isIssueOverdue(issue)

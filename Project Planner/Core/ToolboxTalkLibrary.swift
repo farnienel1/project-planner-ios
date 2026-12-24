@@ -32,6 +32,13 @@ enum ToolboxTalkLibrary {
         return fallbackTalks(now: now)
     }
 
+    /// The talks a job lists: its own exactly as stored, first, then the built-in talks it does not hold. For showing
+    /// only: the built-in talks are never written into a job (RULEBOOK 1.162.0 §39).
+    static func listed(stored: [HSToolboxTalk], now: Date = Date()) -> [HSToolboxTalk] {
+        let storedIds = Set(stored.map(\.id))
+        return stored + bundledTalks(now: now).filter { !storedIds.contains($0.id) }
+    }
+
     static func catalogById(now: Date = Date()) -> [String: HSToolboxTalk] {
         Dictionary(bundledTalks(now: now).map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
     }

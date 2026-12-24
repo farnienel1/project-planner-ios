@@ -386,6 +386,28 @@ final class IOSScanFixesTests: XCTestCase {
         XCTAssertFalse(body.contains("Timestamp(date: Date())"))
     }
 
+    // MARK: 5b. Opening Health & Safety saves nothing (RULEBOOK 1.162.0 §39)
+
+    /// Failure before: the first person to open a job's Health & Safety saved every built-in talk into the job, and any
+    /// later save of its lists did the same.
+    func testTheBuiltInTalksAreListedAndNeverSaved() throws {
+        let builtIn = ToolboxTalkLibrary.bundledTalks()
+        XCTAssertGreaterThanOrEqual(builtIn.count, 20)
+        XCTAssertEqual(ToolboxTalkLibrary.listed(stored: []).map(\.id), builtIn.map(\.id))
+
+        var own = try XCTUnwrap(builtIn.last)
+        own.title = "Our own words"
+        let listed = ToolboxTalkLibrary.listed(stored: [own])
+        XCTAssertEqual(listed.first?.title, "Our own words", "the job's stored talk stays first and as stored")
+        XCTAssertEqual(listed.count, builtIn.count, "and is not listed twice")
+
+        let screen = try source("Project Planner/Views/ProjectHealthSafetyView.swift")
+        let load = try functionBody("load", in: screen)
+        XCTAssertTrue(load.contains("loadHealthSafetyData"))
+        XCTAssertFalse(load.contains("saveHealthSafetyData"))
+        XCTAssertFalse(screen.contains("data.talks += "))
+    }
+
     // MARK: 6. "Assigned to me" is the rulebook's `tasksAssignedToViewer`
 
     /// Failure before: the iPhone matched the first `operatives` row on the email only, so a task assigned to the
