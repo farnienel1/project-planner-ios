@@ -13277,6 +13277,14 @@ extension FirebaseBackend {
         return refused
     }
 
+    /// Whether a list an older build queued may only add its new deadlines: the stored list changed after it was loaded,
+    /// or nothing says when it was.
+    nonisolated static func queuedDeadlinesOnlyAdd(loadedMs: Double?, storedMs: Double?) -> Bool {
+        guard let loadedMs else { return true }
+        guard let storedMs else { return false }
+        return storedMs > loadedMs + 400
+    }
+
     /// The read, plan and write of `saveDeadlineChanges` in one transaction. `nonisolated` so the transaction block
     /// never runs on the main actor; it calls only the packed script.
     nonisolated private static func runDeadlineSaveTransaction(
@@ -13300,13 +13308,10 @@ extension FirebaseBackend {
             if let opened = input.object["opened"] as? [[String: Any]] {
                 planned = FirebaseBackend.deadlineSavePlan(projectKey: jobKey, stored: stored, opened: opened, next: next)
             } else {
-                // Without the time it was loaded nothing shows that the list has not changed since: only add.
-                var addOnly = !(input.object["baseUpdatedAtMs"] is Double)
-                if let baseMs = input.object["baseUpdatedAtMs"] as? Double,
-                   let remote = (data["updatedAt"] as? Timestamp)?.dateValue(),
-                   remote.timeIntervalSince1970 * 1000 > baseMs + 400 {
-                    addOnly = true
-                }
+                let addOnly = FirebaseBackend.queuedDeadlinesOnlyAdd(
+                    loadedMs: input.object["baseUpdatedAtMs"] as? Double,
+                    storedMs: (data["updatedAt"] as? Timestamp).map { $0.dateValue().timeIntervalSince1970 * 1000 }
+                )
                 planned = CanonicalBusinessEngine.deadlineListSavePlan(projectId: jobKey, stored: stored, base: nil, next: next, addOnly: addOnly)
             }
             guard let plan = planned else {

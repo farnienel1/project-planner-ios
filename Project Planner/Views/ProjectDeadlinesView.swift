@@ -176,6 +176,7 @@ struct ProjectDeadlinesView: View {
                     store.replaceAll(state.items)
                     store.lastKnownUpdatedAt = state.updatedAt
                     serverBaseItems = state.items
+                    ownEdits.readBack(state.items)
                     storedRows.merge(state.storedRows) { _, newest in newest }
                     OfflineDeadlineLocalStore.shared.save(
                         items: state.items,
@@ -225,8 +226,12 @@ struct ProjectDeadlinesView: View {
     }
 
     private func saveDeadlineChanges(_ items: [DLDeadline], edit: DLDeadlineEdit) async {
-        guard let orgId = organizationId() else { return }
+        guard let orgId = organizationId() else {
+            ownEdits.notSaved(edit)
+            return
+        }
         guard OfflinePolicy.isEnabled(.saveDeadlines, isOnline: smartCache.isOnline) else {
+            ownEdits.notSaved(edit)
             store.replaceAll(DeadlineScreenMerge.screenAfterSave(sent: items, saved: serverBaseItems, onScreen: store.items))
             errorMessage = OnlineOnlyActionError(actionId: UnlistedOfflineAction.saveDeadlines.rawValue).localizedDescription
             Feedback.saved(false)
@@ -244,6 +249,7 @@ struct ProjectDeadlinesView: View {
             )
             // The list as stored, read back through the rulebook reader.
             serverBaseItems = result.items
+            ownEdits.readBack(result.items)
             storedRows.merge(result.storedRows) { _, newest in newest }
             if result.message == nil {
                 ownEdits.saved(edit, as: result.items.first { $0.id == edit.to.id })

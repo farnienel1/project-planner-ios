@@ -249,10 +249,22 @@ struct DeadlineOwnEdits {
         }
     }
 
+    /// The person is told it was not saved and the screen goes back, so no form may bring it along later: nor the
+    /// unsaved changes it was made on. A later change made on top of this one carries it, so the way to that one stays.
     mutating func notSaved(_ edit: DLDeadlineEdit) {
-        // A later change made on top of this one carries it, so the way to that one stays.
-        guard let from = edit.from, newer[from] == edit.to, newer[edit.to] == nil else { return }
-        newer[from] = nil
+        guard newer[edit.to] == nil else { return }
+        var to = edit.to
+        var from = edit.from
+        while let copy = from, newer[copy] == to {
+            newer[copy] = nil
+            to = copy
+            from = madeOn[copy]
+        }
+    }
+
+    /// The deadlines as read back from the server: these are stored, so one that is gone later was deleted.
+    mutating func readBack(_ stored: [DLDeadline]) {
+        added.subtract(stored.map(\.id))
     }
 
     /// The copy a change was made on, then the copies of the person's own unsaved changes that led to it: when a first

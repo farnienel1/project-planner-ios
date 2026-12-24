@@ -67,6 +67,41 @@ final class DeadlineOwnEditsTests: XCTestCase {
         XCTAssertEqual(own.newest(of: opened), opened)
     }
 
+    /// Two presses the person was told were not saved never come along with a later edit of the title.
+    func testPressesThatWereNotSavedAreNotBroughtAlong() {
+        let opened = deadline("Roof")
+        let half = DLDeadlineEdit(from: opened, to: deadline("Roof", progress: 0.5).withId(opened.id))
+        let done = DLDeadlineEdit(from: half.to, to: deadline("Roof", progress: 1).withId(opened.id))
+        for order in [[half, done], [done, half]] {
+            var own = DeadlineOwnEdits()
+            own.made(half)
+            own.made(done)
+            order.forEach { own.notSaved($0) }
+            XCTAssertEqual(own.newest(of: opened), opened)
+        }
+        // The second was made on top of the first and is still on its way: it carries both.
+        var own = DeadlineOwnEdits()
+        own.made(half)
+        own.made(done)
+        own.notSaved(half)
+        XCTAssertEqual(own.newest(of: opened), done.to)
+    }
+
+    /// An older build's queued list without the time it was loaded could delete everybody else's deadlines.
+    func testAnOldQueuedListWithoutItsTimeOnlyAdds() throws {
+        XCTAssertTrue(FirebaseBackend.queuedDeadlinesOnlyAdd(loadedMs: nil, storedMs: 5_000))
+        XCTAssertTrue(FirebaseBackend.queuedDeadlinesOnlyAdd(loadedMs: nil, storedMs: nil))
+        XCTAssertTrue(FirebaseBackend.queuedDeadlinesOnlyAdd(loadedMs: 1_000, storedMs: 5_000))
+        XCTAssertFalse(FirebaseBackend.queuedDeadlinesOnlyAdd(loadedMs: 5_000, storedMs: 5_000))
+        XCTAssertFalse(FirebaseBackend.queuedDeadlinesOnlyAdd(loadedMs: 5_000, storedMs: nil))
+
+        let mine = deadline("Mine"), theirs = deadline("Theirs")
+        let result = try XCTUnwrap(CanonicalBusinessEngine.deadlineListSavePlan(
+            projectId: jobKey, stored: try rows([theirs]), base: nil, next: [mine.saveDocument], addOnly: true
+        ))
+        XCTAssertEqual(Set(try read(result.items).map(\.title)), ["Mine", "Theirs"])
+    }
+
     /// Failure before: a new deadline whose first save failed was refused as deleted when progress was pressed
     /// meanwhile, and disappeared.
     func testProgressOnANewDeadlineWhoseFirstSaveFailedAddsIt() throws {
@@ -85,7 +120,12 @@ final class DeadlineOwnEditsTests: XCTestCase {
         // The first save did go through and only its answer was lost: still one deadline.
         XCTAssertEqual(try read(try plan(progress, own, stored: try rows([new])).items).map(\.progress), [0.5])
 
-        // Once stored, one that is gone was deleted by somebody, and is not added again.
+        // Listed again from the server, so it is stored: one that is gone was deleted, and is not added again.
+        var listed = own
+        listed.readBack([new])
+        XCTAssertNotNil(try plan(progress, listed, stored: []).message)
+
+        // The same after a save that went through.
         own.saved(progress, as: progress.to)
         let later = DLDeadlineEdit(from: progress.to, to: deadline("Handover", progress: 1).withId(new.id))
         own.made(later)
