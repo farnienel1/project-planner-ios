@@ -1257,8 +1257,8 @@ struct WarningsDetailView: View {
               let booking = bookingStore.bookings.first(where: { $0.id == id }) else { return }
         Task {
             await bookingStore.deleteBooking(booking)
-            // Never rescan while the sheet is open — hide this row and ask Home to refresh after dismiss.
-            warningsService.dismissWarning(warning)
+            // Owner 20 Dec, row 16: only the booking goes, the clash is never dismissed with it. The booking change
+            // rescans the list (`scheduleBookingDrivenRefresh`), so a clash that is still real stays.
             NotificationCenter.default.post(name: .warningsNeedsHomeRefresh, object: nil)
             playClashBookingDeleted(bookingStore.deleteOutcome(of: booking))
         }
@@ -1270,7 +1270,6 @@ struct WarningsDetailView: View {
            let booking = managerScheduleStore.managerSiteBookings.first(where: { $0.id == mgrId }) {
             Task {
                 await managerScheduleStore.deleteBooking(booking)
-                warningsService.dismissWarning(warning)
                 NotificationCenter.default.post(name: .warningsNeedsHomeRefresh, object: nil)
                 playClashBookingDeleted(managerScheduleStore.deleteOutcome(of: booking))
             }
@@ -1279,7 +1278,6 @@ struct WarningsDetailView: View {
         if let opBooking = bookingStore.bookings.first(where: { $0.id == entry.bookingId }) {
             Task {
                 await bookingStore.deleteBooking(opBooking)
-                warningsService.dismissWarning(warning)
                 NotificationCenter.default.post(name: .warningsNeedsHomeRefresh, object: nil)
                 playClashBookingDeleted(bookingStore.deleteOutcome(of: opBooking))
             }
@@ -1289,6 +1287,7 @@ struct WarningsDetailView: View {
     /// Feedback guide §4 for a double-booking row's remove: the delete's own outcome; when this person's Warnings list is now
     /// empty, `allWarningsClear` (owner decision 11).
     private func playClashBookingDeleted(_ result: BookingSaveResult) {
+        if case .refused(let message) = result { refreshMessage = message }
         if result == .saved, warningsService.activeWarnings.isEmpty {
             Feedback.play(.allWarningsClear)
         } else {
