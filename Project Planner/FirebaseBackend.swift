@@ -9184,6 +9184,9 @@ class FirebaseBackend: ObservableObject {
             updatedAt: updatedAt
         )
         booking.documentId = doc.documentID == id.uuidString ? nil : doc.documentID
+        // The booking's own overtime rate, as the labour reader above: without it two bookings at different rates
+        // would read as the same booking.
+        booking.otMultiplierOverride = (data["otMultiplierOverride"] as? NSNumber)?.doubleValue
         booking.bookedByUserId = data["bookedByUserId"] as? String
         booking.locationKey = locationKey?.isEmpty == false ? locationKey : nil
         return booking

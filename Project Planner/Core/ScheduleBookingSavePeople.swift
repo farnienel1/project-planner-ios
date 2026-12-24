@@ -171,13 +171,10 @@ struct ScheduleManagerBookingEntry {
         )
     }
 
-    /// The same booking is already saved (RULEBOOK 1.20.2 §2 `isSameBookingRequest`, and the same rate): nothing new to
-    /// save for that day, as for a labour booking.
+    /// The same booking is already saved (RULEBOOK 1.20.2 §2 `isSameBookingRequest`, the overtime rate included):
+    /// nothing new to save for that day, as for a labour booking.
     static func isAlreadySaved(_ booking: ManagerSiteBooking, in existing: [ManagerSiteBooking]) -> Bool {
-        existing.contains {
-            $0.otMultiplierOverride == booking.otMultiplierOverride &&
-                CanonicalBusinessEngine.isSameBookingRequest($0.bookingRequest, booking.bookingRequest)
-        }
+        existing.contains { CanonicalBusinessEngine.isSameBookingRequest($0.bookingRequest, booking.bookingRequest) }
     }
 }
 

@@ -1429,10 +1429,12 @@ struct ManagerScheduleContentView: View {
         locationType: ManagerLocationType,
         locationId: UUID?,
         customLocationName: String?,
+        otMultiplierOverride: Double?,
         ignoringBookingId: UUID? = nil
     ) -> Bool {
         // RULEBOOK 1.20.2 §2 `isSameBookingRequest`: same slot, place and — for custom hours — the same start, finish
-        // and break. `mySiteBookings` are already this person's, so the person is the same on both sides.
+        // and break; and the same overtime rate (1.125.0). `mySiteBookings` are already this person's, so the person is
+        // the same on both sides.
         let request = RulebookBookingRequest(
             personId: "me",
             dayKey: OrganizationRulebookContext.dayKey(day),
@@ -1442,7 +1444,8 @@ struct ManagerScheduleContentView: View {
             customLocationName: customLocationName,
             workStartTime: workStart,
             workEndTime: workEnd,
-            isBreakRemoved: breakRemoved
+            isBreakRemoved: breakRemoved,
+            otMultiplierOverride: otMultiplierOverride
         )
         return mySiteBookings(on: day)
             .filter { $0.id != ignoringBookingId }
@@ -1531,6 +1534,7 @@ struct ManagerScheduleContentView: View {
                     locationType: locationType,
                     locationId: locationId,
                     customLocationName: customLocationName,
+                    otMultiplierOverride: storedOvertimeRate(overtimeRate, timeSlot: timeSlot, on: day),
                     ignoringBookingId: replaceBookingId
                 ) {
                     clashRows.append(.doubleBooking(
@@ -2170,6 +2174,12 @@ struct ManagerScheduleContentView: View {
         .padding(.bottom, 12)
     }
 
+    /// RULEBOOK 1.32.0 §25 (decision A): stored only when the rate differs from this day's organisation rate
+    /// (`overtimeMultiplierCreateFields`); custom hours only.
+    private func storedOvertimeRate(_ chosen: Double?, timeSlot: ManagerTimeSlot, on day: Date) -> Double? {
+        timeSlot == .customHours ? CanonicalBusinessEngine.createOtMultiplierOverride(chosen: chosen, on: day) : nil
+    }
+
     /// Returns the save's task (started at once, as before) so the action plays one feedback sound for every day.
     @discardableResult
     private func saveBooking(
@@ -2195,11 +2205,7 @@ struct ManagerScheduleContentView: View {
             workStartTime: workStartTime,
             workEndTime: workEndTime,
             isBreakRemoved: isBreakRemoved,
-            // RULEBOOK 1.32.0 §25 (decision A): stored only when the rate differs from this day's organisation rate
-            // (`overtimeMultiplierCreateFields`); custom hours only.
-            otMultiplierOverride: timeSlot == .customHours
-                ? CanonicalBusinessEngine.createOtMultiplierOverride(chosen: overtimeRate, on: date)
-                : nil
+            otMultiplierOverride: storedOvertimeRate(overtimeRate, timeSlot: timeSlot, on: date)
         )
         return Task {
             await managerScheduleStore.saveBooking(b, replacing: replacing)
@@ -2872,6 +2878,7 @@ struct ManagerBookingSheet: View {
             var stored = existing.bookingRequest
             stored.personId = "me"
             stored.customLocationName = nil
+            stored.otMultiplierOverride = nil // no rate on this sheet either
             return CanonicalBusinessEngine.isSameBookingRequest(stored, request)
         }
     }
