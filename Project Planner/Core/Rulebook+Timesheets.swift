@@ -262,14 +262,24 @@ extension CanonicalBusinessEngine {
     /// The keys `timesheetOwnerWriteFields(fields, { subjectHasLineManager, managerSigned })` keeps.
     /// The function only removes keys, so it is asked with placeholder values and the caller keeps
     /// its own (non-JSON) Firestore values for the returned keys. Nil when the script did not answer.
+    /// RULEBOOK 1.151.0 `clearsManagerSignOff`: a self-signed person's save takes an older line manager's sign-off off;
+    /// `blankKeys` are the fields that save blanks (the function keeps a sign-off field only when its value is blank).
     nonisolated static func timesheetOwnerWritableKeys(
         _ keys: [String],
         subjectHasLineManager: Bool,
-        managerSigned: Bool
+        managerSigned: Bool,
+        clearsManagerSignOff: Bool = false,
+        blankKeys: Set<String> = []
     ) -> Set<String>? {
         var probe: [String: Any] = [:]
-        for key in keys { probe[key] = true }
-        let options: [String: Any] = ["subjectHasLineManager": subjectHasLineManager, "managerSigned": managerSigned]
+        for key in keys {
+            if blankKeys.contains(key) { probe[key] = NSNull() } else { probe[key] = true }
+        }
+        let options: [String: Any] = [
+            "subjectHasLineManager": subjectHasLineManager,
+            "managerSigned": managerSigned,
+            "clearsManagerSignOff": clearsManagerSignOff,
+        ]
         guard let kept = callJSON("timesheetOwnerWriteFields", arguments: [probe, options]) as? [String: Any] else {
             return nil
         }
