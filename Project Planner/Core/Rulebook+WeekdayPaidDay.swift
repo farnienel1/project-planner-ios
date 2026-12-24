@@ -269,6 +269,9 @@ nonisolated struct RulebookBookingRequest: Hashable, Sendable {
     var workStartTime: String? = nil
     var workEndTime: String? = nil
     var isBreakRemoved: Bool = false
+    /// RULEBOOK 1.125.0 (P185, owner 16 Dec): the booking's own overtime rate, as it is (or would be) stored; nil = the
+    /// organisation's. The same times at another rate are another booking, so both sides of a comparison pass it.
+    var otMultiplierOverride: Double? = nil
 
     fileprivate var scriptArgument: [String: Any] {
         var out: [String: Any] = [
@@ -279,6 +282,7 @@ nonisolated struct RulebookBookingRequest: Hashable, Sendable {
         if let customLocationName { out["customLocationName"] = customLocationName }
         if let workStartTime { out["workStartTime"] = workStartTime }
         if let workEndTime { out["workEndTime"] = workEndTime }
+        if let otMultiplierOverride { out["otMultiplierOverride"] = otMultiplierOverride }
         return out
     }
 }
@@ -299,7 +303,7 @@ extension CanonicalBusinessEngine {
     nonisolated private static let hoursLabelMemo = RulebookAnswerMemo<RulebookBookingHoursInput, String>(limit: 2048)
 
     /// RULEBOOK 1.20.2 §2 `bookingRequestIdentity(input)`: same person, day, slot, place and — for custom hours — the
-    /// same start, finish and break. Nil when the script did not answer.
+    /// same start, finish and break; and the same own overtime rate (1.125.0). Nil when the script did not answer.
     nonisolated static func bookingRequestIdentity(_ request: RulebookBookingRequest) -> String? {
         requestIdentityMemo.value(for: request) {
             callJSON("bookingRequestIdentity", arguments: [request.scriptArgument]) as? String
@@ -344,7 +348,8 @@ extension ManagerSiteBooking {
             customLocationName: customLocationName,
             workStartTime: workStartTime,
             workEndTime: workEndTime,
-            isBreakRemoved: isBreakRemoved
+            isBreakRemoved: isBreakRemoved,
+            otMultiplierOverride: otMultiplierOverride
         )
     }
 }
@@ -360,7 +365,8 @@ extension Booking {
             locationId: projectId.uuidString,
             workStartTime: workStartTime,
             workEndTime: workEndTime,
-            isBreakRemoved: isBreakRemoved
+            isBreakRemoved: isBreakRemoved,
+            otMultiplierOverride: otMultiplierOverride
         )
     }
 }

@@ -42,6 +42,12 @@ class ManagerScheduleStore: ObservableObject {
 
     var currentUserId: String? { firebaseBackend?.currentUser?.uid }
 
+    #if DEBUG
+    /// Tests only: answers the server write of `saveBookingReportingProblem` (the booking and its changed fields, nil for
+    /// a create), so a save runs its real path without a server.
+    var saveWriteTestSeam: (@MainActor (ManagerSiteBooking, Set<String>?) async throws -> Void)?
+    #endif
+
     init() {
         NotificationCenter.default.addObserver(
             forName: .syncOfflineChanges,
@@ -155,7 +161,9 @@ class ManagerScheduleStore: ObservableObject {
         BookingPendingSync.isPending(bookingId: booking.id, collection: "managerSiteBookings", documentKey: booking.documentKey)
     }
 
-    private func dropLocalBooking(id: UUID) {
+    /// `savedTo`: the organisation a save kept its copy under, so it goes from there even after a switch.
+    private func dropLocalBooking(id: UUID, savedTo: String? = nil) {
+        if let savedTo { OfflineManagerScheduleLocalStore.remove(bookingId: id, organizationId: savedTo) }
         guard managerSiteBookings.contains(where: { $0.id == id }) else { return }
         managerSiteBookings.removeAll { $0.id == id }
         if let orgId = firebaseBackend?.resolvedOrganizationIdForOfflineWrites() {
@@ -481,7 +489,15 @@ class ManagerScheduleStore: ObservableObject {
         }
 
         do {
+            #if DEBUG
+            if let seam = saveWriteTestSeam {
+                try await seam(normalizedBooking, changedFields)
+            } else {
+                try await fb.saveManagerSiteBooking(normalizedBooking, organizationId: orgId, changedFields: changedFields, session: session)
+            }
+            #else
             try await fb.saveManagerSiteBooking(normalizedBooking, organizationId: orgId, changedFields: changedFields, session: session)
+            #endif
             // RULEBOOK 1.33.0 §25 reopen: an edit may reopen the PAYE overtime line (best effort, after the write).
             if let previous {
                 // One notice per change: an older queued edit of this booking replays later, silently.
@@ -512,14 +528,18 @@ class ManagerScheduleStore: ObservableObject {
                 )
                 errorMessage = "Saved locally. Will sync when you're back online."
                 return .queued(BookingStore.pendingSyncMessage)
-            } else if BookingWritePatch.isRefusedFinal(error) {
-                // Tombstoned: deleted on another device. It cannot come back.
-                dropLocalBooking(id: normalizedBooking.id)
-                errorMessage = CanonicalBusinessEngine.bookingReplayRefusedMessage
-                return .refused(CanonicalBusinessEngine.bookingReplayRefusedMessage)
             } else {
-                errorMessage = error.localizedDescription
-                return .refused(error.localizedDescription)
+                // As a labour booking (`BookingStore.performWrites`): a refused create is never on the server, so it
+                // leaves this phone whatever the reason. A refused edit comes back from the listener with the server's
+                // values.
+                let isCreate = changedFields == nil
+                let isFinal = BookingWritePatch.isRefusedFinal(error, isCreate: isCreate)
+                if isCreate || isFinal { dropLocalBooking(id: normalizedBooking.id, savedTo: orgId) }
+                // Final for an edit: deleted on another device, or not allowed; the server's copy (or none) is shown.
+                if isFinal && !isCreate { loadData(force: true) }
+                let message = isFinal ? CanonicalBusinessEngine.bookingReplayRefusedMessage : error.localizedDescription
+                errorMessage = message
+                return .refused(message)
             }
         }
     }
@@ -714,8 +734,8 @@ class ManagerScheduleStore: ObservableObject {
     }
 
     /// RULEBOOK 1.20.2 §2: two stored bookings are the same booking only by `bookingRequestIdentity` (same person,
-    /// day, slot, place and — for custom hours — the same start, finish and break). The stored-field key below is the
-    /// fallback when the script did not answer.
+    /// day, slot, place and — for custom hours — the same start, finish and break; and the same overtime rate, 1.125.0).
+    /// The stored-field key below is the fallback when the script did not answer.
     private func semanticKey(for booking: ManagerSiteBooking) -> String {
         if let identity = CanonicalBusinessEngine.bookingRequestIdentity(booking.bookingRequest) { return identity }
         return legacySemanticKey(for: booking)
@@ -727,7 +747,8 @@ class ManagerScheduleStore: ObservableObject {
         let ws = booking.workStartTime ?? ""
         let we = booking.workEndTime ?? ""
         let br = booking.isBreakRemoved ? "1" : "0"
-        return "\(booking.userId)|\(Int(day))|\(booking.timeSlot.rawValue)|\(booking.locationType.rawValue)|\(locationKey)|\(ws)|\(we)|\(br)"
+        let rate = booking.otMultiplierOverride.map { "\($0)" } ?? ""
+        return "\(booking.userId)|\(Int(day))|\(booking.timeSlot.rawValue)|\(booking.locationType.rawValue)|\(locationKey)|\(ws)|\(we)|\(br)|\(rate)"
     }
 
     private func deduplicated(_ bookings: [ManagerSiteBooking]) -> [ManagerSiteBooking] {
@@ -753,7 +774,8 @@ class ManagerScheduleStore: ObservableObject {
         }
     }
 
-    private func duplicatesToDelete(from bookings: [ManagerSiteBooking]) -> [ManagerSiteBooking] {
+    /// The older copies of one booking (`semanticKey`) in a server read, which `loadData` deletes 45 seconds later.
+    func duplicatesToDelete(from bookings: [ManagerSiteBooking]) -> [ManagerSiteBooking] {
         var grouped: [String: [ManagerSiteBooking]] = [:]
         for booking in bookings {
             let key = semanticKey(for: booking)
