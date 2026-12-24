@@ -229,6 +229,44 @@ extension CanonicalBusinessEngine {
 
     // MARK: Wholesalers, site audits, tasks
 
+    /// `wholesalerFields(input, storedContacts, { nowIso, wholesalerId })` (1.156.0): the fields of a wholesaler save, or
+    /// the message to show. `storedContacts` is the stored `contacts` list as it is; one stored without a created time
+    /// takes the wholesaler's, as the reader shows it. Nil when the script did not answer.
+    @MainActor static func wholesalerFields(
+        _ wholesaler: Wholesaler,
+        storedContacts: Any?,
+        now: Date
+    ) -> (fields: [String: Any]?, contactTimestampFields: [String], error: String?)? {
+        let input: [String: Any] = [
+            "name": wholesaler.name,
+            "address": wholesaler.address ?? "",
+            "trade": wholesaler.trade ?? "",
+            "accountNumber": wholesaler.accountNumber ?? "",
+            "contacts": wholesaler.contacts.map { contact -> [String: Any] in
+                [
+                    "id": WorkDocumentKeys.storedId(for: contact.id),
+                    "name": contact.name,
+                    "email": contact.email,
+                    "phone": contact.phone ?? "",
+                    "isPrimary": contact.isPrimary,
+                ]
+            },
+        ]
+        let created = FirebaseBackend.firestoreJSON(wholesaler.createdAt)
+        let stored = ((storedContacts as? [Any]) ?? []).map { entry -> Any in
+            guard var row = FirebaseBackend.firestoreJSON(entry) as? [String: Any] else { return NSNull() }
+            if row["createdAt"] == nil || row["createdAt"] is NSNull { row["createdAt"] = created }
+            return row
+        }
+        let context: [String: Any] = ["nowIso": isoString(from: now), "wholesalerId": WorkDocumentKeys.storedId(for: wholesaler.id)]
+        guard let answer = callJSON("wholesalerFields", arguments: [input, stored, context]) as? [String: Any] else { return nil }
+        return (
+            answer["fields"] as? [String: Any],
+            (answer["contactTimestampFields"] as? [Any])?.compactMap { $0 as? String } ?? [],
+            answer["error"] as? String
+        )
+    }
+
     /// `parseWholesalerDocument(docId, data)`. Nil without an id or a name. Contacts without an id get
     /// `wholesalerContactId`; exactly one contact is primary.
     nonisolated static func parseWholesalerDocument(documentId: String, data: [String: Any]) -> CanonicalDocumentRow? {

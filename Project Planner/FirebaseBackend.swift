@@ -10949,7 +10949,7 @@ extension FirebaseBackend {
     }
 
     /// RULEBOOK 1.8.0 §1: a wholesaler saved with `wholesalerWriteFields` (contacts with the primary contact written
-    /// together; each contact laid over its stored row with `mergeStoredRows`, so fields web writes are kept).
+    /// together; each contact laid over its stored row with `wholesalerFields`, so fields web writes are kept).
     func saveWholesaler(_ wholesaler: Wholesaler, organizationId: String) async throws {
         let ref = db.collection("organizations").document(organizationId)
             .collection("wholesalers")
@@ -10959,45 +10959,26 @@ extension FirebaseBackend {
         }
     }
 
-    static func wholesalerPayload(_ wholesaler: Wholesaler, storedContacts: Any?, keepStoredPhone: Bool = false) throws -> [String: Any] {
-        func blank(_ value: String?) -> Any {
-            let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            return trimmed.isEmpty ? NSNull() : trimmed
+    /// RULEBOOK 1.156.0 §28 `wholesalerFields`, as native fields. `storedContacts` is the stored `contacts` list as it is:
+    /// every entry keeps its place, because a contact stored without an id is known by its position. Throws the rule's
+    /// own message when the wholesaler cannot be saved.
+    static func wholesalerPayload(_ wholesaler: Wholesaler, storedContacts: Any?, now: Date = Date()) throws -> [String: Any] {
+        guard let answer = CanonicalBusinessEngine.wholesalerFields(wholesaler, storedContacts: storedContacts, now: now) else {
+            throw CanonicalWriteUnavailableError(function: "wholesalerFields")
         }
-        let contactRows: [[String: Any]] = wholesaler.contacts.map { contact -> [String: Any] in
-            let phone = contact.phone?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            // A cleared mobile is written '' (a null would keep the stored one through `mergeStoredRows`).
-            let phoneValue: Any
-            if !phone.isEmpty {
-                phoneValue = phone
-            } else if keepStoredPhone && contact.phone == nil {
-                phoneValue = NSNull()
-            } else {
-                phoneValue = ""
+        guard var fields = answer.fields else {
+            throw NSError(domain: "WholesalerNotSaved", code: 0, userInfo: [NSLocalizedDescriptionKey: answer.error ?? "This wholesaler could not be saved."])
+        }
+        fields["contacts"] = ((fields["contacts"] as? [[String: Any]]) ?? []).map { row -> [String: Any] in
+            var contact = (ScriptFirestoreValue.native(row) as? [String: Any]) ?? row
+            for key in answer.contactTimestampFields {
+                if let timestamp = ScriptFirestoreValue.timestamp(ms: row[key]) { contact[key] = timestamp }
             }
-            return [
-                "id": WorkDocumentKeys.storedId(for: contact.id),
-                "name": contact.name,
-                "email": contact.email,
-                "createdAt": Timestamp(date: contact.createdAt),
-                "isPrimary": contact.isPrimary,
-                "phone": phoneValue,
-            ]
+            return contact
         }
-        guard let merged = CanonicalBusinessEngine.mergeStoredRows(stored: storedContacts, next: contactRows) else {
-            throw CanonicalWriteUnavailableError(function: "mergeStoredRows")
-        }
-        let primary = wholesaler.primaryContact.map { WorkDocumentKeys.storedId(for: $0.id) as Any } ?? NSNull()
-        return [
-            "id": WorkDocumentKeys.storedId(for: wholesaler.id),
-            "name": wholesaler.name,
-            "contacts": merged.map { (ScriptFirestoreValue.native($0) as? [String: Any]) ?? $0 },
-            "primaryContactId": primary,
-            "address": blank(wholesaler.address),
-            "trade": blank(wholesaler.trade),
-            "accountNumber": blank(wholesaler.accountNumber),
-            "createdAt": Timestamp(date: wholesaler.createdAt),
-        ]
+        fields["id"] = WorkDocumentKeys.storedId(for: wholesaler.id)
+        fields["createdAt"] = Timestamp(date: wholesaler.createdAt)
+        return fields
     }
 
     func deleteWholesaler(wholesalerId: UUID, organizationId: String) async throws {
@@ -11053,11 +11034,13 @@ extension FirebaseBackend {
                 throw NSError(domain: "WholesalerNotFound", code: 404, userInfo: [NSLocalizedDescriptionKey: "Wholesaler not found"])
             }
             if let index = firm.contacts.firstIndex(where: { $0.id == contact.id }) {
+                let storedPhone = firm.contacts[index].phone
                 firm.contacts[index] = contact
+                if contact.phone == nil { firm.contacts[index].phone = storedPhone }
             } else {
                 firm.contacts.append(contact)
             }
-            return try Self.wholesalerPayload(firm, storedContacts: stored["contacts"], keepStoredPhone: true)
+            return try Self.wholesalerPayload(firm, storedContacts: stored["contacts"])
         }
     }
     
