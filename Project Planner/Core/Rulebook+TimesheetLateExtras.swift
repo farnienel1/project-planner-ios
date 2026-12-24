@@ -174,6 +174,23 @@ extension CanonicalBusinessEngine {
         return RulebookLateExtrasSummary(json: callJSON("timesheetLateExtrasSummary", arguments: [sheet, options]))
     }
 
+    /// RULEBOOK 1.142.0 §8 `timesheetExportStampDecision({ stored, nextVersionExists, weeklyReportOverride, sheetDocId })`:
+    /// what Export's stamp does to one stored sheet read inside its transaction — `missing`, `already-exported`,
+    /// `superseded`, `late-extras-waiting` or `stamped`. Nil when the script did not answer (nothing is stamped).
+    nonisolated static func timesheetExportStampDecision(
+        stored: [String: Any],
+        nextVersionExists: Bool,
+        weeklyReportOverride: Any,
+        sheetDocId: String
+    ) -> String? {
+        callJSON("timesheetExportStampDecision", arguments: [[
+            "stored": stored,
+            "nextVersionExists": nextVersionExists,
+            "weeklyReportOverride": weeklyReportOverride,
+            "sheetDocId": sheetDocId,
+        ] as [String: Any]]) as? String
+    }
+
     /// RULEBOOK 1.54.0 `timesheetChangesWithLateExtras(bookingChange, late)`: the 1.47.0 booking change as it was and —
     /// when no booking change reopened the sheet — a sheet whose late extras wait reads reopened, waiting for the line
     /// manager. `bookingChange` is the raw script answer of `signedTimesheetBookingChanges` (or nil).
