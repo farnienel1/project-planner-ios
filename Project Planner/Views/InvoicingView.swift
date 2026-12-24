@@ -1641,8 +1641,23 @@ enum TimesheetDraftStore {
                 weekEnd: end,
                 payload: changed,
                 storedDocument: server,
-                documentExists: server != nil
+                documentExists: server != nil,
+                // Owner decision 24 Dec (RULEBOOK 1.151.0 §8): a line manager's signature is not saved when the person
+                // changed or signed the timesheet again meanwhile.
+                counterSign: reviewer ? TimesheetOwnerChange.counterSign(
+                    changed: changed,
+                    draft: edited,
+                    writerId: writerId,
+                    organizationId: organizationId,
+                    userId: userId,
+                    // Unknown counts as having one, as above.
+                    subjectHasLineManager: subject.map { TimesheetApprovalPolicy.requiresLineManagerCounterSign(for: $0) } ?? true,
+                    weekStart: weekStart,
+                    weekEnd: end
+                ) : nil
             )
+        } catch let refused as TimesheetCounterSignRefused {
+            return refused.message
         } catch {
             return "Couldn't save your timesheet: \(error.localizedDescription)"
         }
@@ -8578,6 +8593,11 @@ private struct OperativeTimesheetReviewView: View {
                 makingChanges: makingChangesNow
             )
             saveErrorMessage = message
+            // The sign-off was not saved because the timesheet changed meanwhile: it does not stay on the screen, which
+            // shows the timesheet as it is now with the reason (web `handleManagerSign`).
+            if let message, message == CanonicalBusinessEngine.timesheetCounterSignChangedMessage {
+                await refreshDraftFromCloud()
+            }
             return message
         }
     }
@@ -8996,7 +9016,19 @@ private struct OperativeTimesheetReviewSheetsModifier: ViewModifier {
                 let changedByReviewer = CanonicalBusinessEngine.timesheetSheetChangedByReviewer(
                     SignedTimesheetChangeInputs.sheet(draft, keys: [:])
                 ) || signedEntriesChanged
+                showingManagerSignSheet = false
+                // Feedback guide §4: once the counter-signature's save has answered (it is not delayed by this).
+                if let counterSignSave {
+                    Task {
+                        let message = await counterSignSave.value
+                        Feedback.play(FeedbackDecision.event(refusal: message, success: .timesheetSigned))
+                    }
+                } else {
+                    Feedback.play(.actionRefused)
+                }
                 Task {
+                    // Only a saved sign-off is told to anyone (web sends the notice after the save).
+                    guard let counterSignSave, await counterSignSave.value == nil else { return }
                     await notificationService.notifyTimesheetCounterSigned(
                         operative: operative,
                         signedByName: signer,
@@ -9008,16 +9040,6 @@ private struct OperativeTimesheetReviewSheetsModifier: ViewModifier {
                         changedByReviewer: changedByReviewer,
                         payChanged: payChanged && !changedByReviewer
                     )
-                }
-                showingManagerSignSheet = false
-                // Feedback guide §4: once the counter-signature's save has answered (it is not delayed by this).
-                if let counterSignSave {
-                    Task {
-                        let message = await counterSignSave.value
-                        Feedback.play(FeedbackDecision.event(refusal: message, success: .timesheetSigned))
-                    }
-                } else {
-                    Feedback.play(.actionRefused)
                 }
             }
         }

@@ -318,11 +318,7 @@ final class Rulebook1151EntryChangeTests: XCTestCase {
     /// functions the tests above call.
     func testTheSaveAndTheScreenUseTheseAnswers() throws {
         let view = try source("Project Planner/Views/InvoicingView.swift")
-        func part(_ from: String, to end: String) throws -> String {
-            let start = try XCTUnwrap(view.range(of: from), from)
-            let stop = try XCTUnwrap(view.range(of: end, range: start.upperBound..<view.endIndex), end)
-            return String(view[start.upperBound..<stop.lowerBound])
-        }
+        func part(_ from: String, to end: String) throws -> String { try self.part(of: view, from, to: end) }
 
         let save = try part("static func saveToCloud(", to: "static let rosterNotLoadedMessage")
         for line in [
@@ -353,6 +349,97 @@ final class Rulebook1151EntryChangeTests: XCTestCase {
         XCTAssertTrue(view.contains("beginEditingEntry(.expense(item.id))"))
         XCTAssertTrue(view.contains("Text(entryEditClearsSignatures || entryChangeTakesSignatureOff\n"))
         XCTAssertTrue(view.contains("draft = TimesheetOwnerChange.signaturesCleared(draft)\n"))
+    }
+
+    /// The check a line manager's save carries when they sign `screen` off, as the save makes it from the fields it writes.
+    private func signingOff(_ screen: TimesheetDraft, lineManager: Bool = true) throws -> TimesheetCounterSign {
+        var draft = screen
+        XCTAssertTrue(TimesheetDraftStore.applySignOff(
+            to: &draft, role: "manager", signedAt: managerAt, signedByName: "TEST-Manager", signedByUserId: "lm", signatureImageBase64: "BBB"
+        ))
+        return try XCTUnwrap(counterSign(changed: TimesheetDraftStore.asFirestoreMap(draft), draft: draft, lineManager: lineManager))
+    }
+
+    private func counterSign(changed: [String: Any], draft: TimesheetDraft, lineManager: Bool = true) -> TimesheetCounterSign? {
+        TimesheetOwnerChange.counterSign(
+            changed: changed, draft: draft, writerId: "lm", organizationId: "TEST-ORG", userId: "op",
+            subjectHasLineManager: lineManager, weekStart: start, weekEnd: end
+        )
+    }
+
+    /// Owner, 24 Dec ("Ok"): refused when the person changed or signed the timesheet again meanwhile.
+    func testALineManagersSignatureIsSavedOnlyBesideTheOneTheySaw() throws {
+        let screen = signedDraft()
+        func refusal(_ stored: TimesheetDraft, lineManager: Bool = true) throws -> String? {
+            try signingOff(screen, lineManager: lineManager).refusal(
+                stored: TimesheetDraftStore.asFirestoreMap(stored), documentId: "timesheet_op_1794787200"
+            )
+        }
+        let changed = "This timesheet changed while you were reviewing it, so your signature was not saved. "
+            + "Reload it: you can sign it off once the person has signed it."
+        XCTAssertEqual(CanonicalBusinessEngine.timesheetCounterSignChangedMessage, changed)
+
+        XCTAssertNil(try refusal(screen), "a normal sign-off")
+        var note = screen
+        note.managerNote = "TEST-Note"
+        XCTAssertNil(try refusal(note), "their signature is still the one on the screen")
+        var partSecond = screen
+        partSecond.operativeSignedAt = signedAt.addingTimeInterval(0.4)
+        XCTAssertNil(try refusal(partSecond), "a copy that lost part of a second")
+
+        var again = screen
+        again.operativeSignedAt = signedAt.addingTimeInterval(60)
+        XCTAssertEqual(try refusal(again), changed, "signed again")
+        XCTAssertNil(try refusal(again, lineManager: false), "a person who signs their own needs nobody else's")
+        let edited = try XCTUnwrap(TimesheetOwnerChange.applying(
+            { $0.expenseEntries[0].amount = 45 }, to: screen, selfSigned: false
+        ))
+        XCTAssertEqual(try refusal(edited), changed, "changed, not signed again yet")
+
+        // Signing off again over an older sign-off is checked too; the same sign-off already stored is not a new one.
+        var signedOff = again
+        signedOff.managerSignedAt = managerAt.addingTimeInterval(-600)
+        XCTAssertEqual(try refusal(signedOff), changed)
+        signedOff.managerSignedAt = managerAt
+        XCTAssertNil(try refusal(signedOff))
+    }
+
+    func testOnlyASaveThatSignsOffIsChecked() throws {
+        let draft = signedDraft(lineManager: true)
+        XCTAssertNil(counterSign(changed: ["managerNote": "TEST-Note"], draft: draft), "a sign-off that was there already")
+        XCTAssertNil(counterSign(changed: ["managerSignedAt": NSNull()], draft: draft))
+        XCTAssertNil(counterSign(changed: TimesheetDraftStore.asFirestoreMap(signedDraft()), draft: signedDraft()))
+        XCTAssertNotNil(counterSign(changed: TimesheetDraftStore.asFirestoreMap(draft), draft: draft))
+    }
+
+    /// The write needs a backend, so this checks the order inside its transaction and what the screen does with a refusal.
+    func testASignOffIsDecidedInItsOwnWriteAndARefusedOneIsNotShown() throws {
+        let backend = try source("Project Planner/FirebaseBackend.swift")
+        let save = try part(of: backend, "func saveTimesheetState(", to: "nonisolated private static func runTimesheetCounterSign(")
+        XCTAssertTrue(save.contains("if exists, let counterSign {\n            let refusal = try await Self.runTimesheetCounterSign("))
+        XCTAssertTrue(save.contains("if let refusal { throw TimesheetCounterSignRefused(message: refusal) }\n        } else if exists {\n            try await ref.updateData(stamped)"))
+        let write = try part(of: backend, "nonisolated private static func runTimesheetCounterSign(", to: "Export's stamp.")
+        let read = try XCTUnwrap(write.range(of: "snapshot = try transaction.getDocument(ref)"))
+        let refuse = try XCTUnwrap(write.range(of: "let refusal = counterSign.refusal(stored: stored, documentId: snapshot.documentID) {\n                return \"refused|\" + refusal"))
+        let update = try XCTUnwrap(write.range(of: "transaction.updateData(fields.object, forDocument: ref)"))
+        XCTAssertTrue(read.upperBound < refuse.lowerBound && refuse.upperBound < update.lowerBound)
+
+        let view = try source("Project Planner/Views/InvoicingView.swift")
+        let cloud = try part(of: view, "static func saveToCloud(", to: "static let rosterNotLoadedMessage")
+        XCTAssertTrue(cloud.contains("counterSign: reviewer ? TimesheetOwnerChange.counterSign(\n                    changed: changed,\n                    draft: edited,"))
+        XCTAssertTrue(cloud.contains("catch let refused as TimesheetCounterSignRefused {\n            return refused.message"))
+        let review = try part(of: view, "private struct OperativeTimesheetReviewView: View {", to: "private struct OperativeTimesheetReviewSheetsModifier")
+        XCTAssertTrue(review.contains("saveErrorMessage = message\n            // The sign-off was not saved"))
+        XCTAssertTrue(review.contains("message == CanonicalBusinessEngine.timesheetCounterSignChangedMessage {\n                await refreshDraftFromCloud()"))
+        XCTAssertTrue(view.contains(
+            "guard let counterSignSave, await counterSignSave.value == nil else { return }\n                    await notificationService.notifyTimesheetCounterSigned("
+        ))
+    }
+
+    private func part(of text: String, _ from: String, to end: String) throws -> String {
+        let start = try XCTUnwrap(text.range(of: from), from)
+        let stop = try XCTUnwrap(text.range(of: end, range: start.upperBound..<text.endIndex), end)
+        return String(text[start.upperBound..<stop.lowerBound])
     }
 
     func testARaisedAmountGoesBackToTheEntrysOwnWithTheOldSignOff() throws {

@@ -8,6 +8,7 @@
 //
 
 import Foundation
+import FirebaseFirestore
 
 /// What one save by the sheet's person does to the signatures on the stored sheet, read from `timesheetSavePlan`. Only
 /// this part of the plan is used: the save itself is still `TimesheetDraftStore.saveToCloud`.
@@ -43,7 +44,55 @@ nonisolated struct RulebookTimesheetSignatureAnswer {
     }
 }
 
+/// A line manager's new signature, as `FirebaseBackend.saveTimesheetState` checks it on the stored sheet in the transaction
+/// that writes it (owner decision 24 Dec): refused when the person's signature it would stand beside is gone, or is another
+/// one (`counterSignRefusal` in `timesheetSavePlan`). `nonisolated`: the transaction never runs on the main actor.
+nonisolated struct TimesheetCounterSign: @unchecked Sendable {
+    /// The sheet as it was on the line manager's screen, with their signature.
+    let sheet: [String: Any]
+    let writerUserId: String
+    let organizationId: String
+    let userId: String
+    let subjectHasLineManager: Bool
+    let startDayKey: String
+    let endDayKey: String
+
+    /// Why the signature is not saved, in words to show; nil when it may be. `stored` is the document as just read.
+    func refusal(stored: [String: Any], documentId: String) -> String? {
+        var sheetNow = CanonicalBusinessEngine.peopleDocumentJSON(stored)
+        sheetNow["__documentId"] = documentId
+        // No loaded copy is passed: a refresh while the signature is being sent replaces it with the changed sheet, which
+        // would hide the change. The signature compared is the one on the line manager's screen.
+        guard let answer = CanonicalBusinessEngine.timesheetSignatureAnswer(
+            stored: sheetNow,
+            loaded: nil,
+            next: sheet,
+            writerUserId: writerUserId,
+            writerIsReviewer: true,
+            organizationId: organizationId,
+            userId: userId,
+            subjectHasLineManager: subjectHasLineManager,
+            startDayKey: startDayKey,
+            endDayKey: endDayKey,
+            nowMs: Date().timeIntervalSince1970 * 1000
+        ) else { return "Couldn't save your timesheet: the timesheet rules did not load. Try again." }
+        return answer.refusal
+    }
+}
+
+/// `TimesheetCounterSign.refusal`, thrown by the save: nothing was written.
+nonisolated struct TimesheetCounterSignRefused: LocalizedError {
+    let message: String
+    var errorDescription: String? { message }
+}
+
 extension CanonicalBusinessEngine {
+    /// `TIMESHEET_COUNTER_SIGN_CHANGED_MESSAGE`: the person changed or signed the timesheet again while the line manager was
+    /// signing it off. Nil when the script did not answer.
+    nonisolated static var timesheetCounterSignChangedMessage: String? {
+        constant("TIMESHEET_COUNTER_SIGN_CHANGED_MESSAGE", as: String.self)
+    }
+
     /// `TIMESHEET_PERSON_SIGNATURE_FIELDS`, `TIMESHEET_LINE_MANAGER_SIGNATURE_FIELDS` and the signed copy. Nil when the
     /// script did not answer.
     nonisolated static var timesheetSignatureFields: [String]? {
@@ -87,14 +136,15 @@ extension CanonicalBusinessEngine {
         callJSON("timesheetEntryId", arguments: [sheetDocumentId, kind, index, peopleDocumentJSON(entry)]) as? String
     }
 
-    /// `timesheetSavePlan(…)` for the sheet's own person, asked only what the save does to the signatures (see
-    /// `RulebookTimesheetSignatureAnswer`). Every sheet is the stored field shape as JSON (`FirebaseBackend.firestoreJSON`).
-    /// Nil when the script did not answer.
+    /// `timesheetSavePlan(…)`, asked only what the save does to the signatures (see `RulebookTimesheetSignatureAnswer`): for
+    /// the sheet's own person, or for a line manager signing it off (`writerIsReviewer`). Every sheet is the stored field
+    /// shape as JSON (`FirebaseBackend.firestoreJSON`). Nil when the script did not answer.
     nonisolated static func timesheetSignatureAnswer(
         stored: [String: Any],
         loaded: [String: Any]?,
         next: [String: Any],
         writerUserId: String,
+        writerIsReviewer: Bool = false,
         organizationId: String,
         userId: String,
         subjectHasLineManager: Bool,
@@ -110,7 +160,7 @@ extension CanonicalBusinessEngine {
             "loaded": RulebookJSON.orNull(loaded),
             "next": next,
             "writerUserId": writerUserId,
-            "writerIsReviewer": false,
+            "writerIsReviewer": writerIsReviewer,
             "organizationId": organizationId,
             "userId": userId,
             "documentId": RulebookJSON.orNull(documentId),
@@ -298,6 +348,31 @@ enum TimesheetOwnerChange {
             }
         }
         return out
+    }
+
+    /// The check a reviewer's save needs in its write: only when it puts a line manager's signature on the sheet (`changed`,
+    /// the fields it writes). `draft` is the sheet as on their screen. Nil: no new signature, saved as any other change.
+    static func counterSign(
+        changed: [String: Any],
+        draft: TimesheetDraft,
+        writerId: String,
+        organizationId: String,
+        userId: String,
+        subjectHasLineManager: Bool,
+        weekStart: Date,
+        weekEnd: Date
+    ) -> TimesheetCounterSign? {
+        guard changed["managerSignedAt"] is Timestamp else { return nil }
+        return TimesheetCounterSign(
+            sheet: sheet(draft),
+            writerUserId: writerId,
+            organizationId: organizationId,
+            userId: userId,
+            subjectHasLineManager: subjectHasLineManager,
+            // The save refuses a period without its days before it writes.
+            startDayKey: CanonicalBusinessEngine.dayKeyInOrganizationZone(weekStart) ?? "",
+            endDayKey: CanonicalBusinessEngine.dayKeyInOrganizationZone(weekEnd) ?? ""
+        )
     }
 
     /// What the person's save does to the signatures on the stored sheet (`server`). Asked only when their price work or
