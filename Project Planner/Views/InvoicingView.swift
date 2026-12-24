@@ -2388,8 +2388,10 @@ private struct MyTimesheetsHubView: View {
 
     let settings: OrganizationInvoicingSettings
 
-    /// Drawn again once a signature is saved: the person may have come back here before it was.
-    @ObservedObject private var signatureSaves = TimesheetSignatureSaves.shared
+    /// Drawn again once a signature is saved: the person may have come back here before it was. Only while this list is on
+    /// the screen: drawing it under the open timesheet could take that timesheet's row away, and its page with it.
+    @State private var isOnScreen = false
+    @State private var signatureSavesSeen = 0
     @State private var pastWeeks: [WeekRange] = []
     @State private var isLoadingPastWeeks = false
     /// Guardrail 1: a pay run whose sheet is filed under another id the person goes by (a former invite id, a second
@@ -2572,6 +2574,7 @@ private struct MyTimesheetsHubView: View {
     }
 
     var body: some View {
+        let _ = signatureSavesSeen
         let pending = pendingWeeks
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
@@ -2685,7 +2688,10 @@ private struct MyTimesheetsHubView: View {
         .navigationBarTitleDisplayMode(.inline)
         .ppNavyNavigationBar()
         .attachesSignedTimesheetChanges()
+        .onReceive(TimesheetSignatureSaves.shared.objectWillChange) { _ in if isOnScreen { signatureSavesSeen += 1 } }
+        .onDisappear { isOnScreen = false }
         .onAppear {
+            isOnScreen = true
             if let userId = userStore.displayUser?.id {
                 refreshPastWeeksFromLocalCache(userId: userId)
             }
