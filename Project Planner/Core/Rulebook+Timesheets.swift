@@ -305,6 +305,25 @@ extension CanonicalBusinessEngine {
         return (callJSON("timesheetEntryEffectiveAmount", arguments: [decision, revised, amount]) as? NSNumber)?.doubleValue
     }
 
+    /// RULEBOOK 1.145.0 §8 `timesheetEntryAmountEdit({ priorDecision, originalAmount, revisedAmount })`: the decision and
+    /// revised amount a reviewer's ⚙ saves on a price work entry, an expense or a late extra. `priorDecision` is the
+    /// entry's decision before this change: a declined entry given a new amount becomes `edited`, so it pays the amount
+    /// typed. Nil when the script did not answer.
+    nonisolated static func timesheetEntryAmountEdit(
+        priorDecision: String,
+        originalAmount: Double,
+        revisedAmount: Double
+    ) -> (managerDecision: String, managerRevisedAmount: Double?)? {
+        let input: [String: Any] = [
+            "priorDecision": priorDecision,
+            "originalAmount": originalAmount,
+            "revisedAmount": revisedAmount
+        ]
+        guard let result = callJSON("timesheetEntryAmountEdit", arguments: [input]) as? [String: Any],
+              let decision = result["managerDecision"] as? String else { return nil }
+        return (decision, (result["managerRevisedAmount"] as? NSNumber)?.doubleValue)
+    }
+
     /// `timesheetEntryReviewWriteFields({ stored: parseTimesheetEntryReviews(sheet), entries, reviewedByUserId, reviewedAtMs })`:
     /// dotted `extraEntryReviews.{entryId}` update fields for every entry whose decision changed.
     /// For `updateData` only. Empty when nothing changed; nil when the script did not answer.

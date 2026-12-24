@@ -7255,7 +7255,8 @@ private struct OperativeTimesheetReviewView: View {
                 },
                 firebaseBackend: firebaseBackend,
                 isOnline: smartCache.isOnline,
-                reviewBookingNotice: $reviewBookingNotice
+                reviewBookingNotice: $reviewBookingNotice,
+                saveErrorMessage: $saveErrorMessage
             ))
             .alert(
                 pendingReviewRemoval?.warning.title ?? "",
@@ -7679,16 +7680,21 @@ private struct OperativeTimesheetReviewView: View {
         playSaved(saveDraft())
     }
 
-    /// ⚙: the reviewer's revised amount for one late extra (in pennies, `roundPennies`), as for a signed entry.
+    /// ⚙: the reviewer's revised amount for one late extra (in pennies, `roundPennies`), as for a signed entry
+    /// (`timesheetEntryAmountEdit`).
     private func applyLateExtraAmount(_ id: String, entered: Double) {
         guard let item = draft.lateExtras?.first(where: { $0.id == id }) else { return }
-        let revised = CanonicalBusinessEngine.roundPennies(entered)
-        if abs(revised - item.amount) < 0.01 {
-            updateLateExtraDecision(id, decision: .approved)
-        } else {
-            updateLateExtraDecision(id, decision: .edited, revisedAmount: revised)
-        }
         editingLateExtraId = nil
+        guard let edit = TimesheetDraftAdjustments.reviewerAmountEdit(
+            prior: item.managerDecision,
+            originalAmount: item.amount,
+            enteredAmount: entered
+        ) else {
+            saveErrorMessage = TimesheetWeeklyReportOverrideBuilder.rulebookCheckFailedMessage
+            Feedback.play(.actionRefused)
+            return
+        }
+        updateLateExtraDecision(id, decision: edit.decision, revisedAmount: edit.revisedAmount)
     }
 
     private var reviewSignaturesCard: some View {
@@ -8643,6 +8649,8 @@ private struct OperativeTimesheetReviewSheetsModifier: ViewModifier {
     let isOnline: Bool
     /// RULEBOOK 1.74.0: `TIMESHEET_REVIEW_BOOKING_UPDATED_MESSAGE` (or `_NOT_RECORDED_MESSAGE`) after a booking change.
     @Binding var reviewBookingNotice: String?
+    /// The review screen's save message: why a new amount was not saved (RULEBOOK 1.145.0 §8).
+    @Binding var saveErrorMessage: String?
 
     func body(content: Content) -> some View {
         content
@@ -8758,37 +8766,35 @@ private struct OperativeTimesheetReviewSheetsModifier: ViewModifier {
         priceWorkId: UUID?,
         revisedAmount enteredAmount: Double
     ) {
-        // RULEBOOK 1.46.0 (web `extraReviewAfterSave`): a revised amount is stored in pennies (`roundPennies`).
-        let revisedAmount = CanonicalBusinessEngine.roundPennies(enteredAmount)
+        // RULEBOOK 1.145.0 §8 `timesheetEntryAmountEdit`: the decision and amount come from the rulebook, never from a
+        // Swift copy. When the script did not answer nothing is saved and the person is told.
+        func refuse() {
+            saveErrorMessage = TimesheetWeeklyReportOverrideBuilder.rulebookCheckFailedMessage
+            Feedback.play(.actionRefused)
+        }
         if let expenseId, let index = draft.expenseEntries.firstIndex(where: { $0.id == expenseId }) {
-            var entries = draft.expenseEntries
-            let prior = entries[index].managerDecision
-            let original = entries[index].amount
-            let unchanged = abs(revisedAmount - original) < 0.01
-            if prior == .declined || unchanged {
-                entries[index].managerDecision = .approved
-                entries[index].managerRevisedAmount = unchanged ? nil : revisedAmount
-            } else {
-                entries[index].managerDecision = .edited
-                entries[index].managerRevisedAmount = revisedAmount
-            }
-            draft.expenseEntries = entries
             editingExpenseId = nil
+            var entries = draft.expenseEntries
+            guard let edit = TimesheetDraftAdjustments.reviewerAmountEdit(
+                prior: entries[index].managerDecision,
+                originalAmount: entries[index].amount,
+                enteredAmount: enteredAmount
+            ) else { return refuse() }
+            entries[index].managerDecision = edit.decision
+            entries[index].managerRevisedAmount = edit.revisedAmount
+            draft.expenseEntries = entries
         }
         if let priceWorkId, let index = draft.priceWorkEntries.firstIndex(where: { $0.id == priceWorkId }) {
-            var entries = draft.priceWorkEntries
-            let prior = entries[index].managerDecision
-            let original = entries[index].amount
-            let unchanged = abs(revisedAmount - original) < 0.01
-            if prior == .declined || unchanged {
-                entries[index].managerDecision = .approved
-                entries[index].managerRevisedAmount = unchanged ? nil : revisedAmount
-            } else {
-                entries[index].managerDecision = .edited
-                entries[index].managerRevisedAmount = revisedAmount
-            }
-            draft.priceWorkEntries = entries
             editingPriceWorkId = nil
+            var entries = draft.priceWorkEntries
+            guard let edit = TimesheetDraftAdjustments.reviewerAmountEdit(
+                prior: entries[index].managerDecision,
+                originalAmount: entries[index].amount,
+                enteredAmount: enteredAmount
+            ) else { return refuse() }
+            entries[index].managerDecision = edit.decision
+            entries[index].managerRevisedAmount = edit.revisedAmount
+            draft.priceWorkEntries = entries
         }
         onSaveDraft()
     }
