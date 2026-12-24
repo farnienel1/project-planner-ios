@@ -4644,10 +4644,12 @@ class UserStore: ObservableObject {
         }
     }
     
-    /// The `operatives` row `syncActiveOperativesWithUserAccounts` mirrors a person onto: their own row through
-    /// `OperativeStore.operativeRow(for:in:)`, never a row matched on an empty email.
+    /// The `operatives` row `syncActiveOperativesWithUserAccounts` and the trade copy write a person onto: of their own
+    /// rows (`OperativeStore.operativeRow(for:in:)`, never a row matched on an empty email), RULEBOOK 1.161.0 §11
+    /// `preferredOperativeRow`, so a row switched off on the website is not switched on beside an active one. Only
+    /// these copies: a screen still opens the row `operativeRow(for:in:)` finds.
     static func syncTargetOperativeRow(for user: AppUser, in rows: [Operative]) -> Operative? {
-        OperativeStore.operativeRow(for: user, in: rows)
+        CanonicalBusinessEngine.preferredOperativeRow(rows.filter { OperativeStore.operativeRow(for: user, in: [$0]) != nil })
     }
 
     /// Keeps roster `Operative.isActive` in sync with active operative app-user accounts so scheduling pickers include them.

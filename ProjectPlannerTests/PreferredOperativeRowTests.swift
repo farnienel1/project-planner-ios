@@ -2,8 +2,8 @@ import XCTest
 @testable import Project_Planner
 
 /// RULEBOOK 1.161.0 §11 `preferredOperativeRow`: an Operatives row switched off on the website ("Keep one row") is
-/// never the row a person is found by while they have an active one, so it is not switched on again and no
-/// qualification is saved to it.
+/// never the row the start-up copy and the trade copy write to while the person has an active one, so it is not
+/// switched on again. The screens still find the row they found before (guardrail 3: nothing shown goes away).
 @MainActor
 final class PreferredOperativeRowTests: XCTestCase {
     private let email = "test-fin@example.com"
@@ -40,8 +40,16 @@ final class PreferredOperativeRowTests: XCTestCase {
     func testTheSwitchedOffRowIsNeverTheTargetBesideAnActiveOne() {
         let rows = [row("TEST-A-OFF", email: email, active: false, qualifications: 3), row("TEST-B-ON", email: email)]
         XCTAssertEqual(target(rows, person("TEST-U", email: email)), ["TEST-B-ON", "TEST-B-ON"])
+    }
+
+    /// Qualifications held only on the switched-off row stay on My qualifications and Settings.
+    func testTheScreensStillOpenTheRowTheyOpenedBefore() {
+        let rows = [row("TEST-A-OFF", email: email, active: false, qualifications: 3), row("TEST-B-ON", email: email)]
+        let shown = OperativeStore.operativeRow(for: person("TEST-U", email: email), in: rows)
+        XCTAssertEqual(shown?.documentId, "TEST-A-OFF")
+        XCTAssertEqual(shown?.qualifications.count, 3)
         XCTAssertEqual(
-            WorkAccess.signedInOperative(email: email, firstName: nil, surname: nil, operatives: rows)?.documentId, "TEST-B-ON"
+            WorkAccess.signedInOperative(email: email, firstName: nil, surname: nil, operatives: rows)?.documentId, "TEST-A-OFF"
         )
     }
 

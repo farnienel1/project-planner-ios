@@ -230,9 +230,9 @@ struct QualificationsManagementView: View {
 
     private func operativeMatching(email: String) -> Operative? {
         let e = email.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-        return CanonicalBusinessEngine.preferredOperativeRow(operativeStore.allOperatives.filter {
+        return operativeStore.allOperatives.first {
             $0.email.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) == e
-        })
+        }
     }
 }
 

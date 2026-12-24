@@ -1878,9 +1878,9 @@ struct EditUserView: View {
         guard !key.isEmpty else {
             return operativeStore.operativeRow(for: displayedUser)
         }
-        return CanonicalBusinessEngine.preferredOperativeRow(operativeStore.allOperatives.filter {
+        return operativeStore.allOperatives.first {
             $0.email.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) == key
-        })
+        }
     }
     
     /// Fresh row from the store (e.g. after profile photo upload).
