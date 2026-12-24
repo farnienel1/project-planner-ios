@@ -8,6 +8,9 @@ import FirebaseFirestore
 final class WeeklyReportTimesheetReadsTests: XCTestCase {
     private struct NoSignal: Error {}
 
+    /// Releasing a main-actor store at the end of a test hits a Swift runtime crash in this host.
+    private static var retained: [AnyObject] = []
+
     private func day(_ key: String) throws -> Date {
         try XCTUnwrap(OrganizationRulebookContext.date(fromDayKey: key))
     }
@@ -149,6 +152,20 @@ final class WeeklyReportTimesheetReadsTests: XCTestCase {
         XCTAssertFalse(stopped.ready)
         XCTAssertEqual(stopped.message, "Could not load timesheets for Jo Smith, so this report cannot be built yet. Try again.")
         XCTAssertEqual(ReportReads.check(), ReportReads.Check(ready: true, message: nil))
+    }
+
+    /// With private pay on and the signed-in person not on the roster no history is asked for: that is a failed read, never
+    /// an empty history (£200 a day until 14 December and £250 after was priced at £250 all month).
+    func testTheRateHistoryIsNotReadWithoutTheSignedInPerson() async {
+        SecuritySwitchContext.update(config: ["privatePay": true])
+        defer { SecuritySwitchContext.reset() }
+        let backend = FirebaseBackend()
+        Self.retained.append(backend)
+        XCTAssertNil(backend.payViewerRow)
+        do {
+            _ = try await backend.loadOperativeDayRateHistory(organizationId: "TEST-ORG-HISTORY", complete: true)
+            XCTFail("an empty history counted as the whole of it")
+        } catch {}
     }
 
     /// Owner 23 Dec, D-Q1: the Weekly report and the Payrun Snapshot say everything that could not be read, in one message.

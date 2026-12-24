@@ -408,9 +408,11 @@ enum WeeklyReportExportBuilder {
 
         if let totalRow = section.totalRow {
             for (index, cell) in totalRow.enumerated() where !cell.isEmpty {
+                // One line, smaller when its column is too narrow ("Sub Contractor Total" lost its last word).
+                let font = PDFFittedText.font(cell, startingAt: .systemFont(ofSize: 9, weight: .bold), width: colWidth - 6)
                 (cell as NSString).draw(
                     in: CGRect(x: margin + CGFloat(index) * colWidth + 4, y: y + 2, width: colWidth - 6, height: 16),
-                    withAttributes: [.font: UIFont.systemFont(ofSize: 9, weight: .bold), .foregroundColor: navy]
+                    withAttributes: [.font: font, .foregroundColor: navy]
                 )
             }
             y += 20
