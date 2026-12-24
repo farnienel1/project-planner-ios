@@ -308,7 +308,8 @@ struct ClientDetailsView: View {
                 }
             }
             .sheet(isPresented: $showingEditClient) {
-                EditClientView(client: client)
+                // The client as it is now, not as first tapped: after a save, Edit opens on the saved details.
+                EditClientView(client: projectStore.clients.first(where: { $0.id == client.id }) ?? client)
                     .environmentObject(projectStore)
                     .onDisappear {
                         projectStore.loadData()
