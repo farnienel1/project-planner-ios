@@ -130749,6 +130749,3036 @@
       ]
     },
     {
+      "function": "leaveDecisionPeerNotices",
+      "name": "approved, one whole day in September",
+      "input": {
+        "kind": "approved",
+        "holidayId": "H-1",
+        "subject": {
+          "id": "u-jo"
+        },
+        "subjectName": "Jo Smith",
+        "decider": {
+          "id": "m-pat"
+        },
+        "decidedByName": "Pat Lee",
+        "startDayKey": "2026-09-08",
+        "endDayKey": "2026-09-08",
+        "timeSlot": "FULL DAY",
+        "roster": [
+          {
+            "id": "u-jo",
+            "email": "jo@x.test",
+            "isActive": true,
+            "passwordSet": true,
+            "role": "operative",
+            "operativeMode": true,
+            "assignedManagerUserIds": [
+              "m-pat",
+              "m-kim",
+              "m-gone"
+            ]
+          },
+          {
+            "id": "m-pat",
+            "email": "m-pat@x.test",
+            "isActive": true,
+            "passwordSet": true,
+            "role": "manager",
+            "manager": true
+          },
+          {
+            "id": "m-kim",
+            "email": "m-kim@x.test",
+            "isActive": true,
+            "passwordSet": true,
+            "role": "manager",
+            "manager": true
+          },
+          {
+            "id": "m-gone",
+            "email": "m-gone@x.test",
+            "isActive": false,
+            "passwordSet": true,
+            "role": "manager",
+            "manager": true
+          }
+        ]
+      },
+      "expected": [
+        {
+          "id": "1B81CE21-7C93-4E24-908F-F822730FDA30",
+          "type": "line_manager_peer_update",
+          "title": "Line manager update",
+          "message": "Pat Lee approved Jo Smith's annual leave request. 8 Sept 2026 (FULL DAY)",
+          "userId": "m-kim",
+          "relatedId": "H-1"
+        }
+      ]
+    },
+    {
+      "function": "leaveDecisionPeerNotices",
+      "name": "declined, several days",
+      "input": {
+        "kind": "declined",
+        "holidayId": "H-1",
+        "subject": {
+          "id": "u-jo"
+        },
+        "subjectName": "Jo Smith",
+        "decider": {
+          "id": "m-pat"
+        },
+        "decidedByName": "Pat Lee",
+        "startDayKey": "2026-12-21",
+        "endDayKey": "2027-01-04",
+        "timeSlot": "FULL DAY",
+        "roster": [
+          {
+            "id": "u-jo",
+            "email": "jo@x.test",
+            "isActive": true,
+            "passwordSet": true,
+            "role": "operative",
+            "operativeMode": true,
+            "assignedManagerUserIds": [
+              "m-pat",
+              "m-kim",
+              "m-gone"
+            ]
+          },
+          {
+            "id": "m-pat",
+            "email": "m-pat@x.test",
+            "isActive": true,
+            "passwordSet": true,
+            "role": "manager",
+            "manager": true
+          },
+          {
+            "id": "m-kim",
+            "email": "m-kim@x.test",
+            "isActive": true,
+            "passwordSet": true,
+            "role": "manager",
+            "manager": true
+          },
+          {
+            "id": "m-gone",
+            "email": "m-gone@x.test",
+            "isActive": false,
+            "passwordSet": true,
+            "role": "manager",
+            "manager": true
+          }
+        ]
+      },
+      "expected": [
+        {
+          "id": "66887BC0-42C8-498D-BC2D-C030A543B669",
+          "type": "line_manager_peer_update",
+          "title": "Line manager update",
+          "message": "Pat Lee declined Jo Smith's annual leave request. 21 Dec 2026 – 4 Jan 2027 (FULL DAY)",
+          "userId": "m-kim",
+          "relatedId": "H-1"
+        }
+      ]
+    },
+    {
+      "function": "leaveDecisionPeerNotices",
+      "name": "a cancellation accepted, a morning",
+      "input": {
+        "kind": "cancellationApproved",
+        "holidayId": "H-1",
+        "subject": {
+          "id": "u-jo"
+        },
+        "subjectName": "Jo Smith",
+        "decider": {
+          "id": "m-pat"
+        },
+        "decidedByName": "Pat Lee",
+        "startDayKey": "2026-09-08",
+        "endDayKey": "2026-09-08",
+        "timeSlot": "AM",
+        "roster": [
+          {
+            "id": "u-jo",
+            "email": "jo@x.test",
+            "isActive": true,
+            "passwordSet": true,
+            "role": "operative",
+            "operativeMode": true,
+            "assignedManagerUserIds": [
+              "m-pat",
+              "m-kim",
+              "m-gone"
+            ]
+          },
+          {
+            "id": "m-pat",
+            "email": "m-pat@x.test",
+            "isActive": true,
+            "passwordSet": true,
+            "role": "manager",
+            "manager": true
+          },
+          {
+            "id": "m-kim",
+            "email": "m-kim@x.test",
+            "isActive": true,
+            "passwordSet": true,
+            "role": "manager",
+            "manager": true
+          },
+          {
+            "id": "m-gone",
+            "email": "m-gone@x.test",
+            "isActive": false,
+            "passwordSet": true,
+            "role": "manager",
+            "manager": true
+          }
+        ]
+      },
+      "expected": [
+        {
+          "id": "9B00D65A-2FFF-4A0D-8A70-1FD191D330B5",
+          "type": "line_manager_peer_update",
+          "title": "Line manager update",
+          "message": "Pat Lee approved Jo Smith's annual leave cancellation. 8 Sept 2026 (AM)",
+          "userId": "m-kim",
+          "relatedId": "H-1"
+        }
+      ]
+    },
+    {
+      "function": "leaveDecisionPeerNotices",
+      "name": "a cancellation refused",
+      "input": {
+        "kind": "cancellationDeclined",
+        "holidayId": "H-1",
+        "subject": {
+          "id": "u-jo"
+        },
+        "subjectName": "Jo Smith",
+        "decider": {
+          "id": "m-pat"
+        },
+        "decidedByName": "Pat Lee",
+        "startDayKey": "2026-09-08",
+        "endDayKey": "2026-09-08",
+        "timeSlot": "FULL DAY",
+        "roster": [
+          {
+            "id": "u-jo",
+            "email": "jo@x.test",
+            "isActive": true,
+            "passwordSet": true,
+            "role": "operative",
+            "operativeMode": true,
+            "assignedManagerUserIds": [
+              "m-pat",
+              "m-kim",
+              "m-gone"
+            ]
+          },
+          {
+            "id": "m-pat",
+            "email": "m-pat@x.test",
+            "isActive": true,
+            "passwordSet": true,
+            "role": "manager",
+            "manager": true
+          },
+          {
+            "id": "m-kim",
+            "email": "m-kim@x.test",
+            "isActive": true,
+            "passwordSet": true,
+            "role": "manager",
+            "manager": true
+          },
+          {
+            "id": "m-gone",
+            "email": "m-gone@x.test",
+            "isActive": false,
+            "passwordSet": true,
+            "role": "manager",
+            "manager": true
+          }
+        ]
+      },
+      "expected": [
+        {
+          "id": "442ADBED-4EE4-4657-A29F-06EC44767CE7",
+          "type": "line_manager_peer_update",
+          "title": "Line manager update",
+          "message": "Pat Lee declined Jo Smith's annual leave cancellation. 8 Sept 2026 (FULL DAY)",
+          "userId": "m-kim",
+          "relatedId": "H-1"
+        }
+      ]
+    },
+    {
+      "function": "leaveDecisionPeerNotices",
+      "name": "decided by an admin: both line managers",
+      "input": {
+        "kind": "approved",
+        "holidayId": "H-1",
+        "subject": {
+          "id": "u-jo"
+        },
+        "subjectName": "Jo Smith",
+        "decider": {
+          "id": "a-ann"
+        },
+        "decidedByName": "Ann Admin",
+        "startDayKey": "2026-09-08",
+        "endDayKey": "2026-09-08",
+        "timeSlot": "FULL DAY",
+        "roster": [
+          {
+            "id": "u-jo",
+            "email": "jo@x.test",
+            "isActive": true,
+            "passwordSet": true,
+            "role": "operative",
+            "operativeMode": true,
+            "assignedManagerUserIds": [
+              "m-pat",
+              "m-kim",
+              "m-gone"
+            ]
+          },
+          {
+            "id": "m-pat",
+            "email": "m-pat@x.test",
+            "isActive": true,
+            "passwordSet": true,
+            "role": "manager",
+            "manager": true
+          },
+          {
+            "id": "m-kim",
+            "email": "m-kim@x.test",
+            "isActive": true,
+            "passwordSet": true,
+            "role": "manager",
+            "manager": true
+          },
+          {
+            "id": "m-gone",
+            "email": "m-gone@x.test",
+            "isActive": false,
+            "passwordSet": true,
+            "role": "manager",
+            "manager": true
+          }
+        ]
+      },
+      "expected": [
+        {
+          "id": "8789D66A-DAFD-4047-94DD-C487A61900B2",
+          "type": "line_manager_peer_update",
+          "title": "Line manager update",
+          "message": "Ann Admin approved Jo Smith's annual leave request. 8 Sept 2026 (FULL DAY)",
+          "userId": "m-pat",
+          "relatedId": "H-1"
+        },
+        {
+          "id": "CA4FCD82-3ACA-4121-84B1-619A803334A2",
+          "type": "line_manager_peer_update",
+          "title": "Line manager update",
+          "message": "Ann Admin approved Jo Smith's annual leave request. 8 Sept 2026 (FULL DAY)",
+          "userId": "m-kim",
+          "relatedId": "H-1"
+        }
+      ]
+    },
+    {
+      "function": "leaveDecisionPeerNotices",
+      "name": "no name for the decider",
+      "input": {
+        "kind": "approved",
+        "holidayId": "H-1",
+        "subject": {
+          "id": "u-jo"
+        },
+        "subjectName": "Jo Smith",
+        "decider": {
+          "id": "m-pat"
+        },
+        "decidedByName": "",
+        "startDayKey": "2026-09-08",
+        "endDayKey": "2026-09-08",
+        "timeSlot": "FULL DAY",
+        "roster": [
+          {
+            "id": "u-jo",
+            "email": "jo@x.test",
+            "isActive": true,
+            "passwordSet": true,
+            "role": "operative",
+            "operativeMode": true,
+            "assignedManagerUserIds": [
+              "m-pat",
+              "m-kim",
+              "m-gone"
+            ]
+          },
+          {
+            "id": "m-pat",
+            "email": "m-pat@x.test",
+            "isActive": true,
+            "passwordSet": true,
+            "role": "manager",
+            "manager": true
+          },
+          {
+            "id": "m-kim",
+            "email": "m-kim@x.test",
+            "isActive": true,
+            "passwordSet": true,
+            "role": "manager",
+            "manager": true
+          },
+          {
+            "id": "m-gone",
+            "email": "m-gone@x.test",
+            "isActive": false,
+            "passwordSet": true,
+            "role": "manager",
+            "manager": true
+          }
+        ]
+      },
+      "expected": [
+        {
+          "id": "F0F961F4-2962-4D0E-8CF9-BFE8CE8AFE70",
+          "type": "line_manager_peer_update",
+          "title": "Line manager update",
+          "message": "Manager approved Jo Smith's annual leave request. 8 Sept 2026 (FULL DAY)",
+          "userId": "m-kim",
+          "relatedId": "H-1"
+        }
+      ]
+    },
+    {
+      "function": "leaveDecisionPeerNotices",
+      "name": "no day: nobody",
+      "input": {
+        "kind": "approved",
+        "holidayId": "H-1",
+        "subject": {
+          "id": "u-jo"
+        },
+        "subjectName": "Jo Smith",
+        "decider": {
+          "id": "m-pat"
+        },
+        "decidedByName": "Pat Lee",
+        "startDayKey": "",
+        "endDayKey": "2026-09-08",
+        "timeSlot": "FULL DAY",
+        "roster": [
+          {
+            "id": "u-jo",
+            "email": "jo@x.test",
+            "isActive": true,
+            "passwordSet": true,
+            "role": "operative",
+            "operativeMode": true,
+            "assignedManagerUserIds": [
+              "m-pat",
+              "m-kim",
+              "m-gone"
+            ]
+          },
+          {
+            "id": "m-pat",
+            "email": "m-pat@x.test",
+            "isActive": true,
+            "passwordSet": true,
+            "role": "manager",
+            "manager": true
+          },
+          {
+            "id": "m-kim",
+            "email": "m-kim@x.test",
+            "isActive": true,
+            "passwordSet": true,
+            "role": "manager",
+            "manager": true
+          },
+          {
+            "id": "m-gone",
+            "email": "m-gone@x.test",
+            "isActive": false,
+            "passwordSet": true,
+            "role": "manager",
+            "manager": true
+          }
+        ]
+      },
+      "expected": []
+    },
+    {
+      "function": "deadlineHistoryLines",
+      "name": "every kind of line",
+      "input": null,
+      "args": [
+        {
+          "history": [
+            {
+              "dueMs": null,
+              "fromMs": null,
+              "toMs": null,
+              "reason": null,
+              "progress": null,
+              "status": null,
+              "note": null,
+              "completedOnMs": null,
+              "assignedTo": null,
+              "name": "Snagging",
+              "id": "H-9",
+              "type": "siteAuditAttached",
+              "atMs": 1788303900000,
+              "author": "Pat Lee"
+            },
+            {
+              "dueMs": null,
+              "fromMs": null,
+              "toMs": null,
+              "reason": null,
+              "progress": null,
+              "status": null,
+              "note": null,
+              "completedOnMs": null,
+              "assignedTo": null,
+              "name": "plan.pdf",
+              "id": "H-8",
+              "type": "fileAttached",
+              "atMs": 1788303900000,
+              "author": "Pat Lee"
+            },
+            {
+              "dueMs": null,
+              "fromMs": null,
+              "toMs": null,
+              "reason": null,
+              "progress": null,
+              "status": null,
+              "note": "Reopened at 50%",
+              "completedOnMs": null,
+              "assignedTo": null,
+              "name": null,
+              "id": "H-7",
+              "type": "note",
+              "atMs": 1788303900000,
+              "author": "Pat Lee"
+            },
+            {
+              "dueMs": null,
+              "fromMs": null,
+              "toMs": null,
+              "reason": null,
+              "progress": null,
+              "status": null,
+              "note": null,
+              "completedOnMs": 1795996800000,
+              "assignedTo": null,
+              "name": null,
+              "id": "H-6",
+              "type": "completed",
+              "atMs": 1788303900000,
+              "author": "Pat Lee"
+            },
+            {
+              "dueMs": null,
+              "fromMs": null,
+              "toMs": null,
+              "reason": null,
+              "progress": null,
+              "status": "inProgress",
+              "note": null,
+              "completedOnMs": null,
+              "assignedTo": null,
+              "name": null,
+              "id": "H-5",
+              "type": "status",
+              "atMs": 1788303900000,
+              "author": "Pat Lee"
+            },
+            {
+              "dueMs": null,
+              "fromMs": null,
+              "toMs": null,
+              "reason": null,
+              "progress": 50,
+              "status": null,
+              "note": null,
+              "completedOnMs": null,
+              "assignedTo": null,
+              "name": null,
+              "id": "H-4",
+              "type": "progress",
+              "atMs": 1788303900000,
+              "author": "Pat Lee"
+            },
+            {
+              "dueMs": null,
+              "fromMs": 1795737600000,
+              "toMs": 1795996800000,
+              "reason": "Weather",
+              "progress": null,
+              "status": null,
+              "note": null,
+              "completedOnMs": null,
+              "assignedTo": null,
+              "name": null,
+              "id": "H-3",
+              "type": "rescheduled",
+              "atMs": 1788303900000,
+              "author": "Pat Lee"
+            },
+            {
+              "dueMs": null,
+              "fromMs": null,
+              "toMs": 1795996800000,
+              "reason": "Access",
+              "progress": null,
+              "status": null,
+              "note": null,
+              "completedOnMs": null,
+              "assignedTo": null,
+              "name": null,
+              "id": "H-3b",
+              "type": "rescheduled",
+              "atMs": 1788303900000,
+              "author": "Pat Lee"
+            },
+            {
+              "dueMs": null,
+              "fromMs": null,
+              "toMs": null,
+              "reason": null,
+              "progress": null,
+              "status": null,
+              "note": null,
+              "completedOnMs": null,
+              "assignedTo": "Sam Lee, Al Fox",
+              "name": null,
+              "id": "H-2",
+              "type": "assigned",
+              "atMs": 1788303900000,
+              "author": "Pat Lee"
+            },
+            {
+              "dueMs": 1795737600000,
+              "fromMs": null,
+              "toMs": null,
+              "reason": null,
+              "progress": null,
+              "status": null,
+              "note": null,
+              "completedOnMs": null,
+              "assignedTo": null,
+              "name": null,
+              "id": "H-1",
+              "type": "created",
+              "atMs": 1788303900000,
+              "author": "Pat Lee"
+            },
+            {
+              "dueMs": null,
+              "fromMs": null,
+              "toMs": null,
+              "reason": null,
+              "progress": null,
+              "status": null,
+              "note": null,
+              "completedOnMs": null,
+              "assignedTo": null,
+              "name": null,
+              "id": "H-0",
+              "type": "created",
+              "atMs": 1788303900000,
+              "author": "Pat Lee"
+            }
+          ]
+        },
+        "Europe/London"
+      ],
+      "expected": [
+        {
+          "id": "H-9",
+          "text": "Attached site audit · Snagging",
+          "stamp": "Pat Lee · 2 Sept, 00:05"
+        },
+        {
+          "id": "H-8",
+          "text": "Attached file · plan.pdf",
+          "stamp": "Pat Lee · 2 Sept, 00:05"
+        },
+        {
+          "id": "H-7",
+          "text": "Reopened at 50%",
+          "stamp": "Pat Lee · 2 Sept, 00:05"
+        },
+        {
+          "id": "H-6",
+          "text": "Completed on 30 Nov",
+          "stamp": "Pat Lee · 2 Sept, 00:05"
+        },
+        {
+          "id": "H-5",
+          "text": "Marked in progress",
+          "stamp": "Pat Lee · 2 Sept, 00:05"
+        },
+        {
+          "id": "H-4",
+          "text": "Progress updated to 50%",
+          "stamp": "Pat Lee · 2 Sept, 00:05"
+        },
+        {
+          "id": "H-3",
+          "text": "Moved 3 days from 27 Nov → 30 Nov · Weather",
+          "stamp": "Pat Lee · 2 Sept, 00:05"
+        },
+        {
+          "id": "H-3b",
+          "text": "Moved → 30 Nov · Access",
+          "stamp": "Pat Lee · 2 Sept, 00:05"
+        },
+        {
+          "id": "H-2",
+          "text": "Assigned to Sam Lee, Al Fox",
+          "stamp": "Pat Lee · 2 Sept, 00:05"
+        },
+        {
+          "id": "H-1",
+          "text": "Created, due 27 Nov",
+          "stamp": "Pat Lee · 2 Sept, 00:05"
+        },
+        {
+          "id": "H-0",
+          "text": "Created",
+          "stamp": "Pat Lee · 2 Sept, 00:05"
+        }
+      ]
+    },
+    {
+      "function": "deadlineHistoryLines",
+      "name": "the company’s day and clock",
+      "input": null,
+      "args": [
+        {
+          "history": [
+            {
+              "dueMs": null,
+              "fromMs": null,
+              "toMs": null,
+              "reason": null,
+              "progress": null,
+              "status": null,
+              "note": null,
+              "completedOnMs": 1795996800000,
+              "assignedTo": null,
+              "name": null,
+              "id": "H-6",
+              "type": "completed",
+              "atMs": 1788303900000,
+              "author": "Pat Lee"
+            }
+          ]
+        },
+        "America/New_York"
+      ],
+      "expected": [
+        {
+          "id": "H-6",
+          "text": "Completed on 29 Nov",
+          "stamp": "Pat Lee · 1 Sept, 19:05"
+        }
+      ]
+    },
+    {
+      "function": "deadlineHistoryLines",
+      "name": "no history",
+      "input": null,
+      "args": [
+        {
+          "history": []
+        },
+        "Europe/London"
+      ],
+      "expected": []
+    },
+    {
+      "function": "deadlineStampText",
+      "name": "a stamp",
+      "input": null,
+      "args": [
+        1782947100000,
+        "Europe/London"
+      ],
+      "expected": "2 Jul, 00:05"
+    },
+    {
+      "function": "deadlineStatusLabel",
+      "name": "blocked",
+      "input": "blocked",
+      "expected": "Blocked"
+    },
+    {
+      "function": "deadlineStatusLabel",
+      "name": "something else",
+      "input": "something else",
+      "expected": "Not started"
+    },
+    {
+      "function": "deadlineDependants",
+      "name": "two wait on it, one with no due date",
+      "input": null,
+      "args": [
+        [
+          {
+            "id": "B",
+            "title": "Second fix",
+            "location": "Ground",
+            "locations": [
+              "Ground",
+              "First"
+            ],
+            "trade": "Electrical",
+            "detail": null,
+            "startMs": 1796083200000,
+            "startDayKey": "2026-12-01",
+            "dueMs": 1795737600000,
+            "dueDayKey": "2026-12-18",
+            "completedAtMs": null,
+            "assignees": [
+              "Olly Operative"
+            ],
+            "assigneeUserIds": [
+              "u-olly"
+            ],
+            "company": null,
+            "status": "inProgress",
+            "progress": 0.4,
+            "isCritical": true,
+            "dependsOn": [
+              "A"
+            ],
+            "blockedReason": null,
+            "reminderDaysBefore": 2,
+            "originalDueMs": null,
+            "history": [
+              {
+                "dueMs": null,
+                "fromMs": null,
+                "toMs": null,
+                "reason": null,
+                "progress": 40,
+                "status": null,
+                "note": null,
+                "completedOnMs": null,
+                "assignedTo": null,
+                "name": null,
+                "id": "P-2",
+                "atMs": 1796893200000,
+                "author": "Olly Operative",
+                "type": "progress"
+              },
+              {
+                "dueMs": 1797552000000,
+                "fromMs": null,
+                "toMs": null,
+                "reason": null,
+                "progress": null,
+                "status": null,
+                "note": null,
+                "completedOnMs": null,
+                "assignedTo": null,
+                "name": null,
+                "id": "P-1",
+                "atMs": 1796029200000,
+                "author": "Pat Lee",
+                "type": "created"
+              }
+            ],
+            "contextKind": "Project",
+            "projectId": "JOB-1",
+            "createdByUserId": "u-pat",
+            "fileURL": null,
+            "fileName": null,
+            "siteAuditId": null,
+            "siteAuditTitle": null
+          },
+          {
+            "id": "C",
+            "title": "Testing",
+            "location": "Ground",
+            "locations": [
+              "Ground",
+              "First"
+            ],
+            "trade": "Electrical",
+            "detail": null,
+            "startMs": 1796083200000,
+            "startDayKey": "2026-12-01",
+            "dueMs": null,
+            "dueDayKey": "2026-12-18",
+            "completedAtMs": null,
+            "assignees": [
+              "Olly Operative"
+            ],
+            "assigneeUserIds": [
+              "u-olly"
+            ],
+            "company": null,
+            "status": "inProgress",
+            "progress": 0.4,
+            "isCritical": true,
+            "dependsOn": [
+              "a"
+            ],
+            "blockedReason": null,
+            "reminderDaysBefore": 2,
+            "originalDueMs": null,
+            "history": [
+              {
+                "dueMs": null,
+                "fromMs": null,
+                "toMs": null,
+                "reason": null,
+                "progress": 40,
+                "status": null,
+                "note": null,
+                "completedOnMs": null,
+                "assignedTo": null,
+                "name": null,
+                "id": "P-2",
+                "atMs": 1796893200000,
+                "author": "Olly Operative",
+                "type": "progress"
+              },
+              {
+                "dueMs": 1797552000000,
+                "fromMs": null,
+                "toMs": null,
+                "reason": null,
+                "progress": null,
+                "status": null,
+                "note": null,
+                "completedOnMs": null,
+                "assignedTo": null,
+                "name": null,
+                "id": "P-1",
+                "atMs": 1796029200000,
+                "author": "Pat Lee",
+                "type": "created"
+              }
+            ],
+            "contextKind": "Project",
+            "projectId": "JOB-1",
+            "createdByUserId": "u-pat",
+            "fileURL": null,
+            "fileName": null,
+            "siteAuditId": null,
+            "siteAuditTitle": null
+          }
+        ],
+        "A",
+        "Europe/London"
+      ],
+      "expected": {
+        "heading": "2 deadlines depend on this",
+        "rows": [
+          {
+            "id": "B",
+            "text": "· Second fix — currently due 27 Nov"
+          },
+          {
+            "id": "C",
+            "text": "· Testing — no due date"
+          }
+        ],
+        "note": "They are not moved automatically. Review them after saving."
+      }
+    },
+    {
+      "function": "deadlineDependants",
+      "name": "one",
+      "input": null,
+      "args": [
+        [
+          {
+            "id": "B",
+            "title": "Second fix",
+            "location": "Ground",
+            "locations": [
+              "Ground",
+              "First"
+            ],
+            "trade": "Electrical",
+            "detail": null,
+            "startMs": 1796083200000,
+            "startDayKey": "2026-12-01",
+            "dueMs": 1795737600000,
+            "dueDayKey": "2026-12-18",
+            "completedAtMs": null,
+            "assignees": [
+              "Olly Operative"
+            ],
+            "assigneeUserIds": [
+              "u-olly"
+            ],
+            "company": null,
+            "status": "inProgress",
+            "progress": 0.4,
+            "isCritical": true,
+            "dependsOn": [
+              "A"
+            ],
+            "blockedReason": null,
+            "reminderDaysBefore": 2,
+            "originalDueMs": null,
+            "history": [
+              {
+                "dueMs": null,
+                "fromMs": null,
+                "toMs": null,
+                "reason": null,
+                "progress": 40,
+                "status": null,
+                "note": null,
+                "completedOnMs": null,
+                "assignedTo": null,
+                "name": null,
+                "id": "P-2",
+                "atMs": 1796893200000,
+                "author": "Olly Operative",
+                "type": "progress"
+              },
+              {
+                "dueMs": 1797552000000,
+                "fromMs": null,
+                "toMs": null,
+                "reason": null,
+                "progress": null,
+                "status": null,
+                "note": null,
+                "completedOnMs": null,
+                "assignedTo": null,
+                "name": null,
+                "id": "P-1",
+                "atMs": 1796029200000,
+                "author": "Pat Lee",
+                "type": "created"
+              }
+            ],
+            "contextKind": "Project",
+            "projectId": "JOB-1",
+            "createdByUserId": "u-pat",
+            "fileURL": null,
+            "fileName": null,
+            "siteAuditId": null,
+            "siteAuditTitle": null
+          }
+        ],
+        "A",
+        "Europe/London"
+      ],
+      "expected": {
+        "heading": "1 deadline depends on this",
+        "rows": [
+          {
+            "id": "B",
+            "text": "· Second fix — currently due 27 Nov"
+          }
+        ],
+        "note": "They are not moved automatically. Review them after saving."
+      }
+    },
+    {
+      "function": "deadlineDependants",
+      "name": "none",
+      "input": null,
+      "args": [
+        [
+          {
+            "id": "B",
+            "title": "Second fix",
+            "location": "Ground",
+            "locations": [
+              "Ground",
+              "First"
+            ],
+            "trade": "Electrical",
+            "detail": null,
+            "startMs": 1796083200000,
+            "startDayKey": "2026-12-01",
+            "dueMs": 1795737600000,
+            "dueDayKey": "2026-12-18",
+            "completedAtMs": null,
+            "assignees": [
+              "Olly Operative"
+            ],
+            "assigneeUserIds": [
+              "u-olly"
+            ],
+            "company": null,
+            "status": "inProgress",
+            "progress": 0.4,
+            "isCritical": true,
+            "dependsOn": [
+              "A"
+            ],
+            "blockedReason": null,
+            "reminderDaysBefore": 2,
+            "originalDueMs": null,
+            "history": [
+              {
+                "dueMs": null,
+                "fromMs": null,
+                "toMs": null,
+                "reason": null,
+                "progress": 40,
+                "status": null,
+                "note": null,
+                "completedOnMs": null,
+                "assignedTo": null,
+                "name": null,
+                "id": "P-2",
+                "atMs": 1796893200000,
+                "author": "Olly Operative",
+                "type": "progress"
+              },
+              {
+                "dueMs": 1797552000000,
+                "fromMs": null,
+                "toMs": null,
+                "reason": null,
+                "progress": null,
+                "status": null,
+                "note": null,
+                "completedOnMs": null,
+                "assignedTo": null,
+                "name": null,
+                "id": "P-1",
+                "atMs": 1796029200000,
+                "author": "Pat Lee",
+                "type": "created"
+              }
+            ],
+            "contextKind": "Project",
+            "projectId": "JOB-1",
+            "createdByUserId": "u-pat",
+            "fileURL": null,
+            "fileName": null,
+            "siteAuditId": null,
+            "siteAuditTitle": null
+          },
+          {
+            "id": "C",
+            "title": "Testing",
+            "location": "Ground",
+            "locations": [
+              "Ground",
+              "First"
+            ],
+            "trade": "Electrical",
+            "detail": null,
+            "startMs": 1796083200000,
+            "startDayKey": "2026-12-01",
+            "dueMs": null,
+            "dueDayKey": "2026-12-18",
+            "completedAtMs": null,
+            "assignees": [
+              "Olly Operative"
+            ],
+            "assigneeUserIds": [
+              "u-olly"
+            ],
+            "company": null,
+            "status": "inProgress",
+            "progress": 0.4,
+            "isCritical": true,
+            "dependsOn": [
+              "a"
+            ],
+            "blockedReason": null,
+            "reminderDaysBefore": 2,
+            "originalDueMs": null,
+            "history": [
+              {
+                "dueMs": null,
+                "fromMs": null,
+                "toMs": null,
+                "reason": null,
+                "progress": 40,
+                "status": null,
+                "note": null,
+                "completedOnMs": null,
+                "assignedTo": null,
+                "name": null,
+                "id": "P-2",
+                "atMs": 1796893200000,
+                "author": "Olly Operative",
+                "type": "progress"
+              },
+              {
+                "dueMs": 1797552000000,
+                "fromMs": null,
+                "toMs": null,
+                "reason": null,
+                "progress": null,
+                "status": null,
+                "note": null,
+                "completedOnMs": null,
+                "assignedTo": null,
+                "name": null,
+                "id": "P-1",
+                "atMs": 1796029200000,
+                "author": "Pat Lee",
+                "type": "created"
+              }
+            ],
+            "contextKind": "Project",
+            "projectId": "JOB-1",
+            "createdByUserId": "u-pat",
+            "fileURL": null,
+            "fileName": null,
+            "siteAuditId": null,
+            "siteAuditTitle": null
+          }
+        ],
+        "B",
+        "Europe/London"
+      ],
+      "expected": {
+        "heading": "",
+        "rows": [],
+        "note": ""
+      }
+    },
+    {
+      "function": "deadlineFormValues",
+      "name": "a stored deadline",
+      "input": null,
+      "args": [
+        {
+          "id": "DL-1",
+          "title": "First fix",
+          "location": "Ground",
+          "locations": [
+            "Ground",
+            "First"
+          ],
+          "trade": "Electrical",
+          "detail": null,
+          "startMs": 1796083200000,
+          "startDayKey": "2026-12-01",
+          "dueMs": 1797552000000,
+          "dueDayKey": "2026-12-18",
+          "completedAtMs": null,
+          "assignees": [
+            "Olly Operative"
+          ],
+          "assigneeUserIds": [
+            "u-olly"
+          ],
+          "company": null,
+          "status": "inProgress",
+          "progress": 0.4,
+          "isCritical": true,
+          "dependsOn": [],
+          "blockedReason": null,
+          "reminderDaysBefore": 2,
+          "originalDueMs": null,
+          "history": [
+            {
+              "dueMs": null,
+              "fromMs": null,
+              "toMs": null,
+              "reason": null,
+              "progress": 40,
+              "status": null,
+              "note": null,
+              "completedOnMs": null,
+              "assignedTo": null,
+              "name": null,
+              "id": "P-2",
+              "atMs": 1796893200000,
+              "author": "Olly Operative",
+              "type": "progress"
+            },
+            {
+              "dueMs": 1797552000000,
+              "fromMs": null,
+              "toMs": null,
+              "reason": null,
+              "progress": null,
+              "status": null,
+              "note": null,
+              "completedOnMs": null,
+              "assignedTo": null,
+              "name": null,
+              "id": "P-1",
+              "atMs": 1796029200000,
+              "author": "Pat Lee",
+              "type": "created"
+            }
+          ],
+          "contextKind": "Project",
+          "projectId": "JOB-1",
+          "createdByUserId": "u-pat",
+          "fileURL": null,
+          "fileName": null,
+          "siteAuditId": null,
+          "siteAuditTitle": null
+        },
+        {
+          "nowMs": 1795737600000,
+          "timeZone": "Europe/London"
+        }
+      ],
+      "expected": {
+        "title": "First fix",
+        "detail": "",
+        "locations": [
+          "Ground",
+          "First"
+        ],
+        "trade": "Electrical",
+        "start": "2026-12-01",
+        "due": "2026-12-18",
+        "people": [
+          "u-olly"
+        ],
+        "critical": true,
+        "reminder": true,
+        "auditId": ""
+      }
+    },
+    {
+      "function": "deadlineFormValues",
+      "name": "a new one opens on the company’s today",
+      "input": null,
+      "args": [
+        null,
+        {
+          "nowMs": 1782948600000,
+          "timeZone": "Europe/London"
+        }
+      ],
+      "expected": {
+        "title": "",
+        "detail": "",
+        "locations": [],
+        "trade": "General",
+        "start": "2026-07-02",
+        "due": "2026-07-02",
+        "people": [],
+        "critical": false,
+        "reminder": true,
+        "auditId": ""
+      }
+    },
+    {
+      "function": "deadlineFormOverNewer",
+      "name": "both changed the title, only they moved the date",
+      "input": {
+        "opened": {
+          "id": "DL-1",
+          "title": "First fix",
+          "location": "Ground",
+          "locations": [
+            "Ground",
+            "First"
+          ],
+          "trade": "Electrical",
+          "detail": null,
+          "startMs": 1796083200000,
+          "startDayKey": "2026-12-01",
+          "dueMs": 1797552000000,
+          "dueDayKey": "2026-12-18",
+          "completedAtMs": null,
+          "assignees": [
+            "Olly Operative"
+          ],
+          "assigneeUserIds": [
+            "u-olly"
+          ],
+          "company": null,
+          "status": "inProgress",
+          "progress": 0.4,
+          "isCritical": true,
+          "dependsOn": [],
+          "blockedReason": null,
+          "reminderDaysBefore": 2,
+          "originalDueMs": null,
+          "history": [
+            {
+              "dueMs": null,
+              "fromMs": null,
+              "toMs": null,
+              "reason": null,
+              "progress": 40,
+              "status": null,
+              "note": null,
+              "completedOnMs": null,
+              "assignedTo": null,
+              "name": null,
+              "id": "P-2",
+              "atMs": 1796893200000,
+              "author": "Olly Operative",
+              "type": "progress"
+            },
+            {
+              "dueMs": 1797552000000,
+              "fromMs": null,
+              "toMs": null,
+              "reason": null,
+              "progress": null,
+              "status": null,
+              "note": null,
+              "completedOnMs": null,
+              "assignedTo": null,
+              "name": null,
+              "id": "P-1",
+              "atMs": 1796029200000,
+              "author": "Pat Lee",
+              "type": "created"
+            }
+          ],
+          "contextKind": "Project",
+          "projectId": "JOB-1",
+          "createdByUserId": "u-pat",
+          "fileURL": null,
+          "fileName": null,
+          "siteAuditId": null,
+          "siteAuditTitle": null
+        },
+        "typed": {
+          "title": "Mine",
+          "detail": "",
+          "locations": [
+            "Ground",
+            "First"
+          ],
+          "trade": "Electrical",
+          "start": "2026-12-01",
+          "due": "2026-12-18",
+          "people": [
+            "u-olly"
+          ],
+          "critical": true,
+          "reminder": true,
+          "auditId": ""
+        },
+        "newer": {
+          "id": "DL-1",
+          "title": "Theirs",
+          "location": "Ground",
+          "locations": [
+            "Ground",
+            "First"
+          ],
+          "trade": "Electrical",
+          "detail": null,
+          "startMs": 1796083200000,
+          "startDayKey": "2026-12-01",
+          "dueMs": 1795996800000,
+          "dueDayKey": "2026-11-30",
+          "completedAtMs": null,
+          "assignees": [
+            "Olly Operative"
+          ],
+          "assigneeUserIds": [
+            "u-olly"
+          ],
+          "company": null,
+          "status": "inProgress",
+          "progress": 0.4,
+          "isCritical": true,
+          "dependsOn": [],
+          "blockedReason": null,
+          "reminderDaysBefore": 2,
+          "originalDueMs": null,
+          "history": [
+            {
+              "dueMs": null,
+              "fromMs": null,
+              "toMs": null,
+              "reason": null,
+              "progress": 40,
+              "status": null,
+              "note": null,
+              "completedOnMs": null,
+              "assignedTo": null,
+              "name": null,
+              "id": "P-2",
+              "atMs": 1796893200000,
+              "author": "Olly Operative",
+              "type": "progress"
+            },
+            {
+              "dueMs": 1797552000000,
+              "fromMs": null,
+              "toMs": null,
+              "reason": null,
+              "progress": null,
+              "status": null,
+              "note": null,
+              "completedOnMs": null,
+              "assignedTo": null,
+              "name": null,
+              "id": "P-1",
+              "atMs": 1796029200000,
+              "author": "Pat Lee",
+              "type": "created"
+            }
+          ],
+          "contextKind": "Project",
+          "projectId": "JOB-1",
+          "createdByUserId": "u-pat",
+          "fileURL": null,
+          "fileName": null,
+          "siteAuditId": null,
+          "siteAuditTitle": null
+        },
+        "timeZone": "Europe/London"
+      },
+      "expected": {
+        "form": {
+          "title": "Mine",
+          "detail": "",
+          "locations": [
+            "Ground",
+            "First"
+          ],
+          "trade": "Electrical",
+          "start": "2026-12-01",
+          "due": "2026-11-30",
+          "people": [
+            "u-olly"
+          ],
+          "critical": true,
+          "reminder": true,
+          "auditId": ""
+        },
+        "both": [
+          "title"
+        ],
+        "message": "Not saved yet: somebody else changed this deadline while you had it open. The form now shows their changes and keeps yours. You both changed: title. Yours is shown, and saving again replaces theirs. Check it, then save again."
+      }
+    },
+    {
+      "function": "deadlineFormOverNewer",
+      "name": "nothing in common",
+      "input": {
+        "opened": {
+          "id": "DL-1",
+          "title": "First fix",
+          "location": "Ground",
+          "locations": [
+            "Ground",
+            "First"
+          ],
+          "trade": "Electrical",
+          "detail": null,
+          "startMs": 1796083200000,
+          "startDayKey": "2026-12-01",
+          "dueMs": 1797552000000,
+          "dueDayKey": "2026-12-18",
+          "completedAtMs": null,
+          "assignees": [
+            "Olly Operative"
+          ],
+          "assigneeUserIds": [
+            "u-olly"
+          ],
+          "company": null,
+          "status": "inProgress",
+          "progress": 0.4,
+          "isCritical": true,
+          "dependsOn": [],
+          "blockedReason": null,
+          "reminderDaysBefore": 2,
+          "originalDueMs": null,
+          "history": [
+            {
+              "dueMs": null,
+              "fromMs": null,
+              "toMs": null,
+              "reason": null,
+              "progress": 40,
+              "status": null,
+              "note": null,
+              "completedOnMs": null,
+              "assignedTo": null,
+              "name": null,
+              "id": "P-2",
+              "atMs": 1796893200000,
+              "author": "Olly Operative",
+              "type": "progress"
+            },
+            {
+              "dueMs": 1797552000000,
+              "fromMs": null,
+              "toMs": null,
+              "reason": null,
+              "progress": null,
+              "status": null,
+              "note": null,
+              "completedOnMs": null,
+              "assignedTo": null,
+              "name": null,
+              "id": "P-1",
+              "atMs": 1796029200000,
+              "author": "Pat Lee",
+              "type": "created"
+            }
+          ],
+          "contextKind": "Project",
+          "projectId": "JOB-1",
+          "createdByUserId": "u-pat",
+          "fileURL": null,
+          "fileName": null,
+          "siteAuditId": null,
+          "siteAuditTitle": null
+        },
+        "typed": {
+          "title": "Mine",
+          "detail": "",
+          "locations": [
+            "Ground",
+            "First"
+          ],
+          "trade": "Electrical",
+          "start": "2026-12-01",
+          "due": "2026-12-18",
+          "people": [
+            "u-olly"
+          ],
+          "critical": true,
+          "reminder": true,
+          "auditId": ""
+        },
+        "newer": {
+          "id": "DL-1",
+          "title": "First fix",
+          "location": "Ground",
+          "locations": [
+            "Ground",
+            "First"
+          ],
+          "trade": "Electrical",
+          "detail": "Risers only",
+          "startMs": 1796083200000,
+          "startDayKey": "2026-12-01",
+          "dueMs": 1797552000000,
+          "dueDayKey": "2026-12-18",
+          "completedAtMs": null,
+          "assignees": [
+            "Olly Operative"
+          ],
+          "assigneeUserIds": [
+            "u-olly"
+          ],
+          "company": null,
+          "status": "inProgress",
+          "progress": 0.4,
+          "isCritical": true,
+          "dependsOn": [],
+          "blockedReason": null,
+          "reminderDaysBefore": 2,
+          "originalDueMs": null,
+          "history": [
+            {
+              "dueMs": null,
+              "fromMs": null,
+              "toMs": null,
+              "reason": null,
+              "progress": 40,
+              "status": null,
+              "note": null,
+              "completedOnMs": null,
+              "assignedTo": null,
+              "name": null,
+              "id": "P-2",
+              "atMs": 1796893200000,
+              "author": "Olly Operative",
+              "type": "progress"
+            },
+            {
+              "dueMs": 1797552000000,
+              "fromMs": null,
+              "toMs": null,
+              "reason": null,
+              "progress": null,
+              "status": null,
+              "note": null,
+              "completedOnMs": null,
+              "assignedTo": null,
+              "name": null,
+              "id": "P-1",
+              "atMs": 1796029200000,
+              "author": "Pat Lee",
+              "type": "created"
+            }
+          ],
+          "contextKind": "Project",
+          "projectId": "JOB-1",
+          "createdByUserId": "u-pat",
+          "fileURL": null,
+          "fileName": null,
+          "siteAuditId": null,
+          "siteAuditTitle": null
+        },
+        "timeZone": "Europe/London"
+      },
+      "expected": {
+        "form": {
+          "title": "Mine",
+          "detail": "Risers only",
+          "locations": [
+            "Ground",
+            "First"
+          ],
+          "trade": "Electrical",
+          "start": "2026-12-01",
+          "due": "2026-12-18",
+          "people": [
+            "u-olly"
+          ],
+          "critical": true,
+          "reminder": true,
+          "auditId": ""
+        },
+        "both": [],
+        "message": "Not saved yet: somebody else changed this deadline while you had it open. The form now shows their changes and keeps yours. Check it, then save again."
+      }
+    },
+    {
+      "function": "deadlineFormOverNewer",
+      "name": "a new deadline already saved",
+      "input": {
+        "opened": null,
+        "typed": {
+          "title": "Mine",
+          "detail": "",
+          "locations": [
+            "Ground",
+            "First"
+          ],
+          "trade": "Electrical",
+          "start": "2026-12-01",
+          "due": "2026-12-18",
+          "people": [
+            "u-olly"
+          ],
+          "critical": true,
+          "reminder": true,
+          "auditId": ""
+        },
+        "newer": {
+          "id": "DL-1",
+          "title": "Theirs",
+          "location": "Ground",
+          "locations": [
+            "Ground",
+            "First"
+          ],
+          "trade": "Electrical",
+          "detail": null,
+          "startMs": 1796083200000,
+          "startDayKey": "2026-12-01",
+          "dueMs": 1795996800000,
+          "dueDayKey": "2026-11-30",
+          "completedAtMs": null,
+          "assignees": [
+            "Olly Operative"
+          ],
+          "assigneeUserIds": [
+            "u-olly"
+          ],
+          "company": null,
+          "status": "inProgress",
+          "progress": 0.4,
+          "isCritical": true,
+          "dependsOn": [],
+          "blockedReason": null,
+          "reminderDaysBefore": 2,
+          "originalDueMs": null,
+          "history": [
+            {
+              "dueMs": null,
+              "fromMs": null,
+              "toMs": null,
+              "reason": null,
+              "progress": 40,
+              "status": null,
+              "note": null,
+              "completedOnMs": null,
+              "assignedTo": null,
+              "name": null,
+              "id": "P-2",
+              "atMs": 1796893200000,
+              "author": "Olly Operative",
+              "type": "progress"
+            },
+            {
+              "dueMs": 1797552000000,
+              "fromMs": null,
+              "toMs": null,
+              "reason": null,
+              "progress": null,
+              "status": null,
+              "note": null,
+              "completedOnMs": null,
+              "assignedTo": null,
+              "name": null,
+              "id": "P-1",
+              "atMs": 1796029200000,
+              "author": "Pat Lee",
+              "type": "created"
+            }
+          ],
+          "contextKind": "Project",
+          "projectId": "JOB-1",
+          "createdByUserId": "u-pat",
+          "fileURL": null,
+          "fileName": null,
+          "siteAuditId": null,
+          "siteAuditTitle": null
+        },
+        "timeZone": "Europe/London"
+      },
+      "expected": {
+        "form": {
+          "title": "Mine",
+          "detail": "",
+          "locations": [
+            "Ground",
+            "First"
+          ],
+          "trade": "Electrical",
+          "start": "2026-12-01",
+          "due": "2026-12-18",
+          "people": [
+            "u-olly"
+          ],
+          "critical": true,
+          "reminder": true,
+          "auditId": ""
+        },
+        "both": [
+          "title",
+          "due date"
+        ],
+        "message": "Not saved yet: somebody else changed this deadline while you had it open. The form now shows their changes and keeps yours. You both changed: title, due date. Yours is shown, and saving again replaces theirs. Check it, then save again."
+      }
+    },
+    {
+      "function": "deadlineFormOverNewer",
+      "name": "deleted meanwhile",
+      "input": {
+        "opened": {
+          "id": "DL-1",
+          "title": "First fix",
+          "location": "Ground",
+          "locations": [
+            "Ground",
+            "First"
+          ],
+          "trade": "Electrical",
+          "detail": null,
+          "startMs": 1796083200000,
+          "startDayKey": "2026-12-01",
+          "dueMs": 1797552000000,
+          "dueDayKey": "2026-12-18",
+          "completedAtMs": null,
+          "assignees": [
+            "Olly Operative"
+          ],
+          "assigneeUserIds": [
+            "u-olly"
+          ],
+          "company": null,
+          "status": "inProgress",
+          "progress": 0.4,
+          "isCritical": true,
+          "dependsOn": [],
+          "blockedReason": null,
+          "reminderDaysBefore": 2,
+          "originalDueMs": null,
+          "history": [
+            {
+              "dueMs": null,
+              "fromMs": null,
+              "toMs": null,
+              "reason": null,
+              "progress": 40,
+              "status": null,
+              "note": null,
+              "completedOnMs": null,
+              "assignedTo": null,
+              "name": null,
+              "id": "P-2",
+              "atMs": 1796893200000,
+              "author": "Olly Operative",
+              "type": "progress"
+            },
+            {
+              "dueMs": 1797552000000,
+              "fromMs": null,
+              "toMs": null,
+              "reason": null,
+              "progress": null,
+              "status": null,
+              "note": null,
+              "completedOnMs": null,
+              "assignedTo": null,
+              "name": null,
+              "id": "P-1",
+              "atMs": 1796029200000,
+              "author": "Pat Lee",
+              "type": "created"
+            }
+          ],
+          "contextKind": "Project",
+          "projectId": "JOB-1",
+          "createdByUserId": "u-pat",
+          "fileURL": null,
+          "fileName": null,
+          "siteAuditId": null,
+          "siteAuditTitle": null
+        },
+        "typed": {
+          "title": "Mine",
+          "detail": "",
+          "locations": [
+            "Ground",
+            "First"
+          ],
+          "trade": "Electrical",
+          "start": "2026-12-01",
+          "due": "2026-12-18",
+          "people": [
+            "u-olly"
+          ],
+          "critical": true,
+          "reminder": true,
+          "auditId": ""
+        },
+        "newer": null,
+        "timeZone": "Europe/London"
+      },
+      "expected": {
+        "form": {
+          "title": "Mine",
+          "detail": "",
+          "locations": [
+            "Ground",
+            "First"
+          ],
+          "trade": "Electrical",
+          "start": "2026-12-01",
+          "due": "2026-12-18",
+          "people": [
+            "u-olly"
+          ],
+          "critical": true,
+          "reminder": true,
+          "auditId": ""
+        },
+        "both": [],
+        "message": "This deadline was deleted on another device, so your changes cannot be saved. Copy anything you need, then close this."
+      }
+    },
+    {
+      "function": "paymentRunGlanceLines",
+      "name": "two runs a month",
+      "input": {
+        "paymentRunMode": "date_ranges",
+        "paymentDateMode": "specific_dates",
+        "recurringRunStartDay": "monday",
+        "recurringRunEndDay": "sunday",
+        "recurringPaymentDay": "friday",
+        "paymentRunDateRanges": [
+          {
+            "startDay": 1,
+            "endDay": 15
+          },
+          {
+            "startDay": 16,
+            "endDay": 31
+          }
+        ],
+        "paymentDates": [
+          "20",
+          "5"
+        ]
+      },
+      "expected": [
+        "Run 1: work from the 1st–15th, paid on the 20th",
+        "Run 2: work from the 16th–31st, paid on the 5th"
+      ]
+    },
+    {
+      "function": "paymentRunGlanceLines",
+      "name": "the second not set",
+      "input": {
+        "paymentRunMode": "date_ranges",
+        "paymentDateMode": "specific_dates",
+        "recurringRunStartDay": "monday",
+        "recurringRunEndDay": "sunday",
+        "recurringPaymentDay": "friday",
+        "paymentRunDateRanges": [
+          {
+            "startDay": 1,
+            "endDay": 15
+          },
+          {
+            "startDay": 0,
+            "endDay": 0
+          }
+        ],
+        "paymentDates": [
+          "20"
+        ]
+      },
+      "expected": [
+        "Run 1: work from the 1st–15th, paid on the 20th",
+        "Run 2: work from the not set, pay date not set"
+      ]
+    },
+    {
+      "function": "paymentRunGlanceLines",
+      "name": "weekly, paid on a weekday",
+      "input": {
+        "paymentRunMode": "recurring_timeframe",
+        "paymentDateMode": "recurring_date",
+        "recurringRunStartDay": "monday",
+        "recurringRunEndDay": "sunday",
+        "recurringPaymentDay": "friday",
+        "paymentRunDateRanges": [
+          {
+            "startDay": 1,
+            "endDay": 15
+          },
+          {
+            "startDay": 16,
+            "endDay": 31
+          }
+        ],
+        "paymentDates": [
+          "20",
+          "5"
+        ]
+      },
+      "expected": [
+        "Weekly in arrears: work Monday to Sunday",
+        "Paid on the Friday after the week ends"
+      ]
+    },
+    {
+      "function": "paymentRunGlanceLines",
+      "name": "weekly, paid on dates",
+      "input": {
+        "paymentRunMode": "recurring_timeframe",
+        "paymentDateMode": "specific_dates",
+        "recurringRunStartDay": "monday",
+        "recurringRunEndDay": "sunday",
+        "recurringPaymentDay": "friday",
+        "paymentRunDateRanges": [
+          {
+            "startDay": 1,
+            "endDay": 15
+          },
+          {
+            "startDay": 16,
+            "endDay": 31
+          }
+        ],
+        "paymentDates": [
+          "20",
+          "5"
+        ]
+      },
+      "expected": [
+        "Weekly in arrears: work Monday to Sunday",
+        "Paid on the 20th and the 5th"
+      ]
+    },
+    {
+      "function": "paymentRunGlanceLines",
+      "name": "weekly, no dates",
+      "input": {
+        "paymentRunMode": "recurring_timeframe",
+        "paymentDateMode": "specific_dates",
+        "recurringRunStartDay": "monday",
+        "recurringRunEndDay": "sunday",
+        "recurringPaymentDay": "friday",
+        "paymentRunDateRanges": [
+          {
+            "startDay": 1,
+            "endDay": 15
+          },
+          {
+            "startDay": 16,
+            "endDay": 31
+          }
+        ],
+        "paymentDates": []
+      },
+      "expected": [
+        "Weekly in arrears: work Monday to Sunday",
+        "Paid on dates not set"
+      ]
+    },
+    {
+      "function": "taskSearch",
+      "name": "a title or a person",
+      "input": null,
+      "args": [
+        [
+          {
+            "id": "T1",
+            "title": "Fit sockets",
+            "details": "Second floor",
+            "jobNumber": "C123",
+            "siteName": "Station Rd",
+            "assigneeNames": [
+              "Pat Lee"
+            ]
+          },
+          {
+            "id": "T2",
+            "title": "Ring Pat",
+            "details": null,
+            "jobNumber": "S9",
+            "siteName": "Mill Lane",
+            "assigneeNames": []
+          },
+          {
+            "id": "T3",
+            "title": "Order cable"
+          }
+        ],
+        " PAT "
+      ],
+      "expected": [
+        {
+          "id": "T1",
+          "title": "Fit sockets",
+          "details": "Second floor",
+          "jobNumber": "C123",
+          "siteName": "Station Rd",
+          "assigneeNames": [
+            "Pat Lee"
+          ]
+        },
+        {
+          "id": "T2",
+          "title": "Ring Pat",
+          "details": null,
+          "jobNumber": "S9",
+          "siteName": "Mill Lane",
+          "assigneeNames": []
+        }
+      ]
+    },
+    {
+      "function": "taskSearch",
+      "name": "the job’s number",
+      "input": null,
+      "args": [
+        [
+          {
+            "id": "T1",
+            "title": "Fit sockets",
+            "details": "Second floor",
+            "jobNumber": "C123",
+            "siteName": "Station Rd",
+            "assigneeNames": [
+              "Pat Lee"
+            ]
+          },
+          {
+            "id": "T2",
+            "title": "Ring Pat",
+            "details": null,
+            "jobNumber": "S9",
+            "siteName": "Mill Lane",
+            "assigneeNames": []
+          },
+          {
+            "id": "T3",
+            "title": "Order cable"
+          }
+        ],
+        "c12"
+      ],
+      "expected": [
+        {
+          "id": "T1",
+          "title": "Fit sockets",
+          "details": "Second floor",
+          "jobNumber": "C123",
+          "siteName": "Station Rd",
+          "assigneeNames": [
+            "Pat Lee"
+          ]
+        }
+      ]
+    },
+    {
+      "function": "taskSearch",
+      "name": "the site",
+      "input": null,
+      "args": [
+        [
+          {
+            "id": "T1",
+            "title": "Fit sockets",
+            "details": "Second floor",
+            "jobNumber": "C123",
+            "siteName": "Station Rd",
+            "assigneeNames": [
+              "Pat Lee"
+            ]
+          },
+          {
+            "id": "T2",
+            "title": "Ring Pat",
+            "details": null,
+            "jobNumber": "S9",
+            "siteName": "Mill Lane",
+            "assigneeNames": []
+          },
+          {
+            "id": "T3",
+            "title": "Order cable"
+          }
+        ],
+        "mill"
+      ],
+      "expected": [
+        {
+          "id": "T2",
+          "title": "Ring Pat",
+          "details": null,
+          "jobNumber": "S9",
+          "siteName": "Mill Lane",
+          "assigneeNames": []
+        }
+      ]
+    },
+    {
+      "function": "taskSearch",
+      "name": "the details",
+      "input": null,
+      "args": [
+        [
+          {
+            "id": "T1",
+            "title": "Fit sockets",
+            "details": "Second floor",
+            "jobNumber": "C123",
+            "siteName": "Station Rd",
+            "assigneeNames": [
+              "Pat Lee"
+            ]
+          },
+          {
+            "id": "T2",
+            "title": "Ring Pat",
+            "details": null,
+            "jobNumber": "S9",
+            "siteName": "Mill Lane",
+            "assigneeNames": []
+          },
+          {
+            "id": "T3",
+            "title": "Order cable"
+          }
+        ],
+        "floor"
+      ],
+      "expected": [
+        {
+          "id": "T1",
+          "title": "Fit sockets",
+          "details": "Second floor",
+          "jobNumber": "C123",
+          "siteName": "Station Rd",
+          "assigneeNames": [
+            "Pat Lee"
+          ]
+        }
+      ]
+    },
+    {
+      "function": "taskSearch",
+      "name": "nothing typed",
+      "input": null,
+      "args": [
+        [
+          {
+            "id": "T1",
+            "title": "Fit sockets",
+            "details": "Second floor",
+            "jobNumber": "C123",
+            "siteName": "Station Rd",
+            "assigneeNames": [
+              "Pat Lee"
+            ]
+          },
+          {
+            "id": "T2",
+            "title": "Ring Pat",
+            "details": null,
+            "jobNumber": "S9",
+            "siteName": "Mill Lane",
+            "assigneeNames": []
+          },
+          {
+            "id": "T3",
+            "title": "Order cable"
+          }
+        ],
+        " "
+      ],
+      "expected": [
+        {
+          "id": "T1",
+          "title": "Fit sockets",
+          "details": "Second floor",
+          "jobNumber": "C123",
+          "siteName": "Station Rd",
+          "assigneeNames": [
+            "Pat Lee"
+          ]
+        },
+        {
+          "id": "T2",
+          "title": "Ring Pat",
+          "details": null,
+          "jobNumber": "S9",
+          "siteName": "Mill Lane",
+          "assigneeNames": []
+        },
+        {
+          "id": "T3",
+          "title": "Order cable"
+        }
+      ]
+    },
+    {
+      "function": "taskSearch",
+      "name": "nothing found",
+      "input": null,
+      "args": [
+        [
+          {
+            "id": "T1",
+            "title": "Fit sockets",
+            "details": "Second floor",
+            "jobNumber": "C123",
+            "siteName": "Station Rd",
+            "assigneeNames": [
+              "Pat Lee"
+            ]
+          },
+          {
+            "id": "T2",
+            "title": "Ring Pat",
+            "details": null,
+            "jobNumber": "S9",
+            "siteName": "Mill Lane",
+            "assigneeNames": []
+          },
+          {
+            "id": "T3",
+            "title": "Order cable"
+          }
+        ],
+        "zz"
+      ],
+      "expected": []
+    },
+    {
+      "function": "qualificationNameCheck",
+      "name": "a new name",
+      "input": {
+        "name": " SMSTS ",
+        "library": [
+          {
+            "id": "EL-ECS-IE",
+            "name": "ECS Gold Card"
+          },
+          {
+            "id": "Q1",
+            "name": "First aid"
+          }
+        ],
+        "renamingId": null
+      },
+      "expected": {
+        "canSave": true,
+        "message": null
+      }
+    },
+    {
+      "function": "qualificationNameCheck",
+      "name": "taken, whatever the capitals and spaces",
+      "input": {
+        "name": " first AID ",
+        "library": [
+          {
+            "id": "EL-ECS-IE",
+            "name": "ECS Gold Card"
+          },
+          {
+            "id": "Q1",
+            "name": "First aid"
+          }
+        ],
+        "renamingId": null
+      },
+      "expected": {
+        "canSave": true,
+        "message": "A qualification with this name already exists."
+      }
+    },
+    {
+      "function": "qualificationNameCheck",
+      "name": "blank",
+      "input": {
+        "name": "  ",
+        "library": [
+          {
+            "id": "EL-ECS-IE",
+            "name": "ECS Gold Card"
+          },
+          {
+            "id": "Q1",
+            "name": "First aid"
+          }
+        ],
+        "renamingId": null
+      },
+      "expected": {
+        "canSave": false,
+        "message": null
+      }
+    },
+    {
+      "function": "qualificationNameCheck",
+      "name": "a rename that changes only the capitals",
+      "input": {
+        "name": "First Aid",
+        "library": [
+          {
+            "id": "EL-ECS-IE",
+            "name": "ECS Gold Card"
+          },
+          {
+            "id": "Q1",
+            "name": "First aid"
+          }
+        ],
+        "renamingId": "Q1"
+      },
+      "expected": {
+        "canSave": true,
+        "message": null
+      }
+    },
+    {
+      "function": "qualificationNameCheck",
+      "name": "a rename that changes nothing",
+      "input": {
+        "name": "First aid ",
+        "library": [
+          {
+            "id": "EL-ECS-IE",
+            "name": "ECS Gold Card"
+          },
+          {
+            "id": "Q1",
+            "name": "First aid"
+          }
+        ],
+        "renamingId": "Q1"
+      },
+      "expected": {
+        "canSave": false,
+        "message": null
+      }
+    },
+    {
+      "function": "qualificationNameCheck",
+      "name": "a rename to another entry's name",
+      "input": {
+        "name": "ecs gold card",
+        "library": [
+          {
+            "id": "EL-ECS-IE",
+            "name": "ECS Gold Card"
+          },
+          {
+            "id": "Q1",
+            "name": "First aid"
+          }
+        ],
+        "renamingId": "Q1"
+      },
+      "expected": {
+        "canSave": true,
+        "message": "A qualification with this name already exists."
+      }
+    },
+    {
+      "function": "qualificationLibraryWrite",
+      "name": "a new entry",
+      "input": {
+        "documentId": "3F2504E0-4F89-41D3-9A0C-0305E82C3301",
+        "name": " SMSTS ",
+        "stored": null,
+        "nowMs": 1798102800000
+      },
+      "expected": {
+        "ok": true,
+        "documentId": "3F2504E0-4F89-41D3-9A0C-0305E82C3301",
+        "set": {
+          "name": "SMSTS",
+          "hasEndDate": false,
+          "createdAt": 1798102800000,
+          "updatedAt": 1798102800000
+        },
+        "timestampFields": [
+          "createdAt",
+          "updatedAt"
+        ],
+        "serverTimeFields": [],
+        "withWriteMetadata": false
+      }
+    },
+    {
+      "function": "qualificationLibraryWrite",
+      "name": "a rename keeps everything the entry has",
+      "input": {
+        "documentId": "EL-ECS-IE",
+        "name": "ECS Card",
+        "stored": {
+          "hasEndDate": false,
+          "endDateMs": null,
+          "createdAtMs": 1767571200000,
+          "code": "EL-ECS-IE",
+          "section": "Electrical",
+          "subsection": "Cards",
+          "awardingBody": "JIB",
+          "level": 3,
+          "renewYears": 3,
+          "renewalType": "Required",
+          "status": "Current",
+          "notes": null
+        },
+        "nowMs": 1798102800000
+      },
+      "expected": {
+        "ok": true,
+        "documentId": "EL-ECS-IE",
+        "set": {
+          "name": "ECS Card",
+          "hasEndDate": false,
+          "createdAt": 1767571200000,
+          "updatedAt": 1798102800000,
+          "code": "EL-ECS-IE",
+          "section": "Electrical",
+          "subsection": "Cards",
+          "awardingBody": "JIB",
+          "renewalType": "Required",
+          "status": "Current",
+          "level": 3,
+          "renewYears": 3
+        },
+        "timestampFields": [
+          "createdAt",
+          "updatedAt"
+        ],
+        "serverTimeFields": [],
+        "withWriteMetadata": false
+      }
+    },
+    {
+      "function": "qualificationLibraryWrite",
+      "name": "refused with no name",
+      "input": {
+        "documentId": "Q1",
+        "name": " ",
+        "stored": null,
+        "nowMs": 1798102800000
+      },
+      "expected": {
+        "ok": false,
+        "errors": [
+          "missing_name"
+        ]
+      }
+    },
+    {
+      "function": "qualificationRowPlan",
+      "name": "the row on their email",
+      "input": {
+        "person": {
+          "id": "u-ann",
+          "email": "ann@site.test "
+        },
+        "viewerLevel": "admin",
+        "operatives": [
+          {
+            "id": "OP-1",
+            "email": "Ann@site.test"
+          },
+          {
+            "id": "u-ben",
+            "email": "old@site.test"
+          }
+        ],
+        "listLoaded": true
+      },
+      "expected": {
+        "decision": "existing",
+        "rowId": "OP-1",
+        "viewerMayCreate": true,
+        "message": null
+      }
+    },
+    {
+      "function": "qualificationRowPlan",
+      "name": "a row whose id is theirs",
+      "input": {
+        "person": {
+          "id": "u-ben",
+          "email": "ben@site.test"
+        },
+        "viewerLevel": "admin",
+        "operatives": [
+          {
+            "id": "OP-1",
+            "email": "Ann@site.test"
+          },
+          {
+            "id": "u-ben",
+            "email": "old@site.test"
+          }
+        ],
+        "listLoaded": true
+      },
+      "expected": {
+        "decision": "existing",
+        "rowId": "u-ben",
+        "viewerMayCreate": true,
+        "message": null
+      }
+    },
+    {
+      "function": "qualificationRowPlan",
+      "name": "none: their users id is the new row",
+      "input": {
+        "person": {
+          "id": "u-cal",
+          "email": "cal@site.test"
+        },
+        "viewerLevel": "admin",
+        "operatives": [
+          {
+            "id": "OP-1",
+            "email": "Ann@site.test"
+          },
+          {
+            "id": "u-ben",
+            "email": "old@site.test"
+          }
+        ],
+        "listLoaded": true
+      },
+      "expected": {
+        "decision": "create",
+        "rowId": "u-cal",
+        "viewerMayCreate": true,
+        "message": null
+      }
+    },
+    {
+      "function": "qualificationRowPlan",
+      "name": "none, seen by an operative",
+      "input": {
+        "person": {
+          "id": "u-cal",
+          "email": "cal@site.test"
+        },
+        "viewerLevel": "operative",
+        "operatives": [
+          {
+            "id": "OP-1",
+            "email": "Ann@site.test"
+          },
+          {
+            "id": "u-ben",
+            "email": "old@site.test"
+          }
+        ],
+        "listLoaded": true
+      },
+      "expected": {
+        "decision": "create",
+        "rowId": "u-cal",
+        "viewerMayCreate": false,
+        "message": null
+      }
+    },
+    {
+      "function": "qualificationRowPlan",
+      "name": "the list has not loaded",
+      "input": {
+        "person": {
+          "id": "u-cal",
+          "email": "cal@site.test"
+        },
+        "viewerLevel": "admin",
+        "operatives": [],
+        "listLoaded": false
+      },
+      "expected": {
+        "decision": "wait",
+        "rowId": null,
+        "viewerMayCreate": true,
+        "message": "The Operatives list is still loading. Wait a moment, then save again."
+      }
+    },
+    {
+      "function": "qualificationRowPlan",
+      "name": "no email",
+      "input": {
+        "person": {
+          "id": "u-cal",
+          "email": ""
+        },
+        "viewerLevel": "admin",
+        "operatives": [
+          {
+            "id": "OP-1",
+            "email": "Ann@site.test"
+          },
+          {
+            "id": "u-ben",
+            "email": "old@site.test"
+          }
+        ],
+        "listLoaded": true
+      },
+      "expected": {
+        "decision": "none",
+        "rowId": null,
+        "viewerMayCreate": true,
+        "message": "No operative record matches this email. Ask an admin to check the account email matches the operative profile."
+      }
+    },
+    {
+      "function": "qualificationRowCreateDocument",
+      "name": "pay on the row",
+      "input": {
+        "person": {
+          "id": "u-cal",
+          "email": "cal@site.test",
+          "firstName": "Cal",
+          "surname": "Cole",
+          "mobileNumber": null,
+          "payBasis": "day",
+          "dayRate": 180,
+          "hourlyRate": null,
+          "isActive": true,
+          "tradeTypePreset": "Electrician",
+          "tradeTypeCustom": null,
+          "createdAtMs": 1770112800000
+        },
+        "organizationId": "org-1",
+        "currencyCode": "GBP",
+        "privatePay": false,
+        "nowMs": 1798102800000
+      },
+      "expected": {
+        "ok": true,
+        "documentId": "u-cal",
+        "set": {
+          "id": "u-cal",
+          "firstName": "Cal",
+          "lastName": "Cole",
+          "name": "Cal Cole",
+          "email": "cal@site.test",
+          "phone": "",
+          "startDate": 1770112800000,
+          "skills": [],
+          "qualifications": [],
+          "isActive": true,
+          "currencySymbol": "£",
+          "notes": "",
+          "payBasis": "day",
+          "dayRate": 180,
+          "hourlyRate": 0,
+          "tradeTypePreset": "Electrician",
+          "tradeTypeCustom": "",
+          "organizationId": "org-1",
+          "createdAt": 1770112800000,
+          "updatedAt": 1798102800000,
+          "qualificationExpiryDates": {},
+          "qualificationCertificateURLs": {}
+        },
+        "timestampFields": [
+          "startDate",
+          "createdAt",
+          "updatedAt"
+        ],
+        "serverTimeFields": [],
+        "withWriteMetadata": false
+      }
+    },
+    {
+      "function": "qualificationRowCreateDocument",
+      "name": "private pay: no pay on the row",
+      "input": {
+        "person": {
+          "id": "u-cal",
+          "email": "cal@site.test",
+          "firstName": "Cal",
+          "surname": "Cole",
+          "mobileNumber": null,
+          "payBasis": "day",
+          "dayRate": 180,
+          "hourlyRate": null,
+          "isActive": true,
+          "tradeTypePreset": "Electrician",
+          "tradeTypeCustom": null,
+          "createdAtMs": 1770112800000
+        },
+        "organizationId": "org-1",
+        "currencyCode": "EUR",
+        "privatePay": true,
+        "nowMs": 1798102800000
+      },
+      "expected": {
+        "ok": true,
+        "documentId": "u-cal",
+        "set": {
+          "id": "u-cal",
+          "firstName": "Cal",
+          "lastName": "Cole",
+          "name": "Cal Cole",
+          "email": "cal@site.test",
+          "phone": "",
+          "startDate": 1770112800000,
+          "skills": [],
+          "qualifications": [],
+          "isActive": true,
+          "currencySymbol": "€",
+          "notes": "",
+          "tradeTypePreset": "Electrician",
+          "tradeTypeCustom": "",
+          "organizationId": "org-1",
+          "createdAt": 1770112800000,
+          "updatedAt": 1798102800000,
+          "qualificationExpiryDates": {},
+          "qualificationCertificateURLs": {}
+        },
+        "timestampFields": [
+          "startDate",
+          "createdAt",
+          "updatedAt"
+        ],
+        "serverTimeFields": [],
+        "withWriteMetadata": false
+      }
+    },
+    {
+      "function": "operativeRowRateFields",
+      "name": "an hourly rate",
+      "input": {
+        "payBasis": "hourly",
+        "hourlyRate": 21.5,
+        "dayRate": null
+      },
+      "expected": {
+        "payBasis": "hourly",
+        "hourlyRate": 21.5,
+        "dayRate": 0
+      }
+    },
+    {
+      "function": "operativeRowRateFields",
+      "name": "no rate",
+      "input": {},
+      "expected": {
+        "hourlyRate": 0,
+        "dayRate": 0
+      }
+    },
+    {
+      "function": "materialCatalogueCounts",
+      "name": "half past midnight in London is today",
+      "input": null,
+      "args": [
+        [
+          {
+            "brand": "Hager",
+            "category": "Electrical",
+            "createdAtMs": 1784071800000
+          },
+          {
+            "brand": "hager",
+            "category": "Electrical",
+            "createdAtMs": 1784068200000
+          },
+          {
+            "brand": "Custom",
+            "category": null,
+            "createdAtMs": null
+          }
+        ],
+        {
+          "nowMs": 1784102400000,
+          "timeZone": "Europe/London"
+        }
+      ],
+      "expected": {
+        "brands": 2,
+        "categories": 2,
+        "addedToday": 1
+      }
+    },
+    {
+      "function": "materialCatalogueCounts",
+      "name": "the same moment in New York is yesterday evening",
+      "input": null,
+      "args": [
+        [
+          {
+            "brand": "Hager",
+            "category": "Electrical",
+            "createdAtMs": 1784071800000
+          },
+          {
+            "brand": "hager",
+            "category": "Electrical",
+            "createdAtMs": 1784068200000
+          },
+          {
+            "brand": "Custom",
+            "category": null,
+            "createdAtMs": null
+          }
+        ],
+        {
+          "nowMs": 1784102400000,
+          "timeZone": "America/New_York"
+        }
+      ],
+      "expected": {
+        "brands": 2,
+        "categories": 2,
+        "addedToday": 0
+      }
+    },
+    {
+      "function": "materialDraftSend",
+      "name": "every line of the day on screen, ordered ones too",
+      "input": {
+        "lines": [
+          {
+            "id": "M1",
+            "dayKey": "2026-12-14",
+            "status": "ordered"
+          },
+          {
+            "id": "M2",
+            "dayKey": "2026-12-14",
+            "status": "draft"
+          },
+          {
+            "id": "M3",
+            "dayKey": "2026-12-16",
+            "status": "draft"
+          }
+        ],
+        "selectedDayKey": "2026-12-14"
+      },
+      "expected": {
+        "show": true,
+        "dayKey": "2026-12-14",
+        "lineIds": [
+          "M1",
+          "M2"
+        ]
+      }
+    },
+    {
+      "function": "materialDraftSend",
+      "name": "a day with nothing still shows it",
+      "input": {
+        "lines": [
+          {
+            "id": "M1",
+            "dayKey": "2026-12-14",
+            "status": "ordered"
+          },
+          {
+            "id": "M2",
+            "dayKey": "2026-12-14",
+            "status": "draft"
+          },
+          {
+            "id": "M3",
+            "dayKey": "2026-12-16",
+            "status": "draft"
+          }
+        ],
+        "selectedDayKey": "2026-12-15"
+      },
+      "expected": {
+        "show": true,
+        "dayKey": "2026-12-15",
+        "lineIds": []
+      }
+    },
+    {
+      "function": "materialDraftSend",
+      "name": "no drafts",
+      "input": {
+        "lines": [
+          {
+            "id": "M1",
+            "dayKey": "2026-12-14",
+            "status": "ordered"
+          }
+        ],
+        "selectedDayKey": "2026-12-14"
+      },
+      "expected": {
+        "show": false,
+        "dayKey": "2026-12-14",
+        "lineIds": [
+          "M1"
+        ]
+      }
+    },
+    {
       "function": "overtimeReopenedNotifications",
       "name": "with a change id: each row carries its id",
       "input": {
