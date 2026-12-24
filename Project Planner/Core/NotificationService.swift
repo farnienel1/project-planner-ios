@@ -1948,8 +1948,9 @@ class NotificationService: ObservableObject {
         let notification = AppNotification(
             organizationId: organizationId,
             type: .pushTest,
-            title: "Test notification",
-            message: "If you can read this on your phone, notifications are working.",
+            title: CanonicalBusinessEngine.constant("PUSH_TEST_NOTICE_TITLE", as: String.self) ?? "Test notification",
+            message: CanonicalBusinessEngine.constant("PUSH_TEST_NOTICE_MESSAGE", as: String.self)
+                ?? "If you can read this on your phone, notifications are working.",
             userId: targetId,
             // `push_test` carries no relatedId (`NOTIFICATION_RELATED_ID`); never a random id.
             relatedId: nil,

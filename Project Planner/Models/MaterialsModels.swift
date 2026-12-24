@@ -15,13 +15,12 @@ enum MaterialWorkflowStatus: String, Codable, CaseIterable {
     case sentForQuote
     case ordered
 
-    var displayLabel: String {
-        switch self {
-        case .draft: return "Draft"
-        case .sentForQuote: return "Sent for quote"
-        case .ordered: return "Ordered"
-        }
-    }
+    /// RULEBOOK 1.157.0 §16 `materialStatusLabel(raw)`, asked once per status.
+    private static let labels: [MaterialWorkflowStatus: String] = Dictionary(
+        uniqueKeysWithValues: allCases.map { ($0, CanonicalBusinessEngine.materialStatusLabel($0.rawValue)) }
+    )
+
+    var displayLabel: String { Self.labels[self] ?? "Draft" }
 
     var isSent: Bool {
         self != .draft

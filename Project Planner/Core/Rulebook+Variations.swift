@@ -260,6 +260,18 @@ extension CanonicalBusinessEngine {
         (callJSON("variationExportFileName", arguments: [jobNumber]) as? String) ?? "variations.xlsx"
     }
 
+    /// The time on the workbook's Generated line (`variationWorkbookText`, header row 3): "15 Nov 2026, 14:05". The job,
+    /// company, name and count are not part of it, so they are left blank. '' when the script did not answer.
+    nonisolated static func variationWorkbookGeneratedAtText(timeZone: String, now: Date) -> String {
+        let input: [String: Any] = [
+            "jobNumber": "", "jobName": "", "companyName": "", "generatedBy": "", "count": 0,
+            "generatedAtMs": Int64((now.timeIntervalSince1970 * 1000).rounded()), "timeZone": timeZone,
+        ]
+        let answer = callJSON("variationWorkbookText", arguments: [input]) as? [String: Any]
+        let header = answer?["header"] as? [[String: Any]] ?? []
+        return header.last?["value"] as? String ?? ""
+    }
+
     // MARK: - Tracker
 
     /// RULEBOOK 1.63.0 §22 `variationTrackerOrder(rows)`: the live ids in the one tracker order — stored `sequence`, then

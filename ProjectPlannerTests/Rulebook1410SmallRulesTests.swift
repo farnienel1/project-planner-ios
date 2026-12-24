@@ -42,4 +42,20 @@ final class Rulebook1410SmallRulesTests: XCTestCase {
         )
         XCTAssertThrowsError(try FirebaseBackend.companyLogoPath(organizationId: "", uid: "TEST-UID", objectName: "a.png", nowMs: 5))
     }
+
+    // Rulebook 1.157.0: words and timings the iPhone also typed itself.
+    @MainActor
+    func testWordsAndTimingsComeFromTheRulebook() throws {
+        XCTAssertEqual(MaterialWorkflowStatus.allCases.map(\.displayLabel), ["Draft", "Sent for quote", "Ordered"])
+        XCTAssertEqual(CanonicalBusinessEngine.constant("PUSH_TEST_NOTICE_TITLE", as: String.self), "Test notification")
+        XCTAssertEqual(
+            CanonicalBusinessEngine.constant("PUSH_TEST_NOTICE_MESSAGE", as: String.self),
+            "If you can read this on your phone, notifications are working."
+        )
+        XCTAssertEqual(LastSeenHeartbeat.intervalSeconds, 900)
+        XCTAssertEqual(LastSeenHeartbeat.minGapSeconds, 120)
+        let instant = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-09-15T13:05:00Z"))
+        XCTAssertEqual(VariationWorkbookBuilder.generatedAtText(timeZone: "Europe/London", now: instant), "15 Sept 2026, 14:05")
+        XCTAssertEqual(VariationWorkbookBuilder.generatedAtText(timeZone: "America/New_York", now: instant), "15 Sept 2026, 09:05")
+    }
 }

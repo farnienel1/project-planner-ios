@@ -220,4 +220,9 @@ extension CanonicalBusinessEngine {
         }
         return (callJSON("materialCatalogueDuplicate", arguments: [item, rows]) as? [String: Any])?["id"] as? String
     }
+
+    /// RULEBOOK 1.157.0 §16 `materialStatusLabel(raw)`: "Draft", "Sent for quote" or "Ordered".
+    nonisolated static func materialStatusLabel(_ raw: String) -> String {
+        callJSON("materialStatusLabel", arguments: [raw]) as? String ?? "Draft"
+    }
 }

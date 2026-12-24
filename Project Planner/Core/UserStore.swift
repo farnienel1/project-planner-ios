@@ -600,7 +600,7 @@ class UserStore: ObservableObject {
         guard let firebaseBackend = firebaseBackend else { return }
         guard let uid = firebaseBackend.currentUser?.uid, !uid.isEmpty else { return }
         let now = Date()
-        if let t = lastSeenAtWriteTime, now.timeIntervalSince(t) < 120 { return }
+        if let t = lastSeenAtWriteTime, now.timeIntervalSince(t) < LastSeenHeartbeat.minGapSeconds { return }
         lastSeenAtWriteTime = now
         do {
             try await firebaseBackend.updateUserLastSeenAt(userId: uid)
