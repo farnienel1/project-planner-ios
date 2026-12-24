@@ -36952,7 +36952,8 @@
         "start": "07:30",
         "end": "16:00",
         "startMoved": false,
-        "endMoved": false
+        "endMoved": false,
+        "midnightFinish": false
       }
     },
     {
@@ -36967,7 +36968,8 @@
         "start": "07:15",
         "end": "23:45",
         "startMoved": true,
-        "endMoved": true
+        "endMoved": true,
+        "midnightFinish": false
       }
     },
     {
@@ -36982,7 +36984,40 @@
         "start": "08:00",
         "end": "16:30",
         "startMoved": false,
-        "endMoved": false
+        "endMoved": false,
+        "midnightFinish": false
+      }
+    },
+    {
+      "function": "bookingWheelTimes",
+      "name": "the stored finish is midnight: 24:00 is offered too",
+      "input": null,
+      "args": [
+        "16:00",
+        "24:00"
+      ],
+      "expected": {
+        "start": "16:00",
+        "end": "23:45",
+        "startMoved": false,
+        "endMoved": true,
+        "midnightFinish": true
+      }
+    },
+    {
+      "function": "bookingWheelTimes",
+      "name": "a start at midnight does not offer it",
+      "input": null,
+      "args": [
+        "00:00",
+        "23:45"
+      ],
+      "expected": {
+        "start": "00:00",
+        "end": "23:45",
+        "startMoved": false,
+        "endMoved": false,
+        "midnightFinish": false
       }
     },
     {
@@ -44145,6 +44180,355 @@
         "selfSigned": false
       },
       "expected": null
+    },
+    {
+      "function": "signedTimesheetChangeForPeriod",
+      "name": "signed again 0.8 seconds after the counter-signature, and a pay rate changed",
+      "input": {
+        "person": {
+          "id": "U-1",
+          "email": "sam@x.com",
+          "employmentType": "self_employed",
+          "payBasis": "day",
+          "dayRate": 255
+        },
+        "aliasUserIds": [
+          "U-1"
+        ],
+        "bookings": [
+          {
+            "id": "B-1",
+            "operativeId": "u-1",
+            "projectId": "job-1",
+            "date": "2026-11-02T00:00:00.000Z",
+            "timeSlot": "FULL DAY",
+            "status": "Confirmed",
+            "createdAt": "2026-10-30T09:00:00.000Z"
+          },
+          {
+            "id": "B-2",
+            "operativeId": "R-1",
+            "projectId": "job-1",
+            "date": 1793664000000,
+            "timeSlot": "CUSTOM_HOURS",
+            "workStartTime": "07:30",
+            "workEndTime": "19:00",
+            "otMultiplierOverride": 2,
+            "status": "Confirmed"
+          },
+          {
+            "id": "B-3",
+            "operativeId": "U-2",
+            "projectId": "job-1",
+            "date": "2026-11-02T00:00:00.000Z",
+            "timeSlot": "FULL DAY",
+            "status": "Confirmed"
+          }
+        ],
+        "managerSiteBookings": [
+          {
+            "id": "M-1",
+            "userId": "U-1",
+            "date": "2026-11-04T00:00:00.000Z",
+            "timeSlot": "FULL_DAY",
+            "locationType": "working_from_home"
+          }
+        ],
+        "operatives": [
+          {
+            "id": "R-1",
+            "email": "Sam@x.com",
+            "isActive": true
+          }
+        ],
+        "jobs": [
+          {
+            "id": "job-1",
+            "jobNumber": "J-1",
+            "siteName": "Station Rd"
+          }
+        ],
+        "payRateHistory": [
+          {
+            "id": "h-1",
+            "userId": "U-1",
+            "dayRate": 270,
+            "payBasis": "day",
+            "effectiveAt": "2026-11-03T00:00:00.000Z",
+            "createdAt": "2026-11-01T00:00:00.000Z"
+          }
+        ],
+        "policyState": {
+          "current": {
+            "standardDayStart": "07:30",
+            "standardDayEnd": "16:00",
+            "unpaidBreakMinutes": 30,
+            "standardPaidHours": 8,
+            "breakWindowStart": "12:00",
+            "breakWindowEnd": "12:30",
+            "weekdayOutsideStandardMultiplier": 1.5,
+            "saturday": {
+              "allHoursAtMultiplierMode": false,
+              "allHoursMultiplier": 2,
+              "definedWindowStart": "07:30",
+              "definedWindowEnd": "13:00",
+              "countsAsStandardHours": 8,
+              "outsideWindowMultiplier": 2,
+              "sameAsSaturday": false,
+              "breakPaid": true
+            },
+            "sunday": {
+              "allHoursAtMultiplierMode": true,
+              "allHoursMultiplier": 2,
+              "definedWindowStart": "07:30",
+              "definedWindowEnd": "16:00",
+              "countsAsStandardHours": 8,
+              "outsideWindowMultiplier": 2,
+              "sameAsSaturday": false,
+              "breakPaid": true
+            },
+            "paidHoursDerived": true
+          },
+          "prior": null,
+          "effectiveFrom": null,
+          "scheduled": null
+        },
+        "period": {
+          "startDayKey": "2026-11-01",
+          "endDayKey": "2026-11-15"
+        },
+        "timeZone": "Europe/London",
+        "sheet": {
+          "operativeSignedAt": {
+            "seconds": 1794819600,
+            "nanoseconds": 900000000
+          },
+          "operativeSignedByName": "Sam Lee",
+          "managerSignedAt": {
+            "seconds": 1794819600,
+            "nanoseconds": 100000000
+          },
+          "managerSignedByName": "Pat Lee",
+          "managerSignedByUserId": "M-9",
+          "payrollLineReviews": {},
+          "extraEntryReviews": {},
+          "priceWorkEntries": [],
+          "expenseEntries": [
+            {
+              "id": "E-1",
+              "title": "Parking",
+              "details": "",
+              "jobNumber": "J-1",
+              "date": "2026-11-03T00:00:00.000Z",
+              "amount": 12,
+              "managerDecision": "approved"
+            }
+          ],
+          "operativeSignedBookings": [
+            {
+              "bookingId": "B-1",
+              "collection": "bookings",
+              "fingerprint": "2026-11-02|FULL DAY|||||confirmed",
+              "personId": "u-1",
+              "place": "job|job-1",
+              "amountPence": 25500
+            },
+            {
+              "bookingId": "B-2",
+              "collection": "bookings",
+              "fingerprint": "2026-11-03|CUSTOM HOURS|07:30|19:00|2||confirmed",
+              "personId": "R-1",
+              "place": "job|job-1",
+              "amountPence": 47250
+            },
+            {
+              "bookingId": "M-1",
+              "collection": "managerSiteBookings",
+              "fingerprint": "2026-11-04|FULL DAY|||||confirmed",
+              "personId": "U-1",
+              "place": "working_from_home||",
+              "amountPence": 27000
+            }
+          ],
+          "operativeSignedBookingsSignedAt": "2026-11-16T09:00:00.000Z",
+          "operativeSignedBookingsAt": "2026-11-16T09:00:00.000Z",
+          "weeklyReportOverride": {
+            "approvedAtMs": 1794823200000,
+            "approvedByUserId": "M-9",
+            "approvedByName": "Pat Lee",
+            "selfSigned": false,
+            "lines": [
+              {
+                "id": "op-B-1-normal",
+                "dateMs": 1793577600000,
+                "jobNumber": "J-1",
+                "projectName": "Station Rd",
+                "locationKind": "project",
+                "details": "FULL DAY",
+                "paidHours": 8,
+                "days": 1,
+                "amount": 255,
+                "payBasis": "day",
+                "isPayeDay": false,
+                "isLeave": false,
+                "isOvertime": false,
+                "otMultiplier": null,
+                "decision": "approved",
+                "bookingId": "B-1",
+                "bookingFingerprint": "2026-11-02|FULL DAY|||||confirmed",
+                "bookingHadOvertimeLine": false,
+                "appliedReviewKey": ""
+              },
+              {
+                "id": "op-B-2-normal",
+                "dateMs": 1793664000000,
+                "jobNumber": "J-1",
+                "projectName": "Station Rd",
+                "locationKind": "project",
+                "details": "07:30–16:00",
+                "paidHours": 8,
+                "days": 1,
+                "amount": 270,
+                "payBasis": "day",
+                "isPayeDay": false,
+                "isLeave": false,
+                "isOvertime": false,
+                "otMultiplier": null,
+                "decision": "approved",
+                "bookingId": "B-2",
+                "bookingFingerprint": "2026-11-03|CUSTOM HOURS|07:30|19:00|2||confirmed",
+                "bookingHadOvertimeLine": true,
+                "appliedReviewKey": ""
+              },
+              {
+                "id": "op-B-2-ot",
+                "dateMs": 1793664000000,
+                "jobNumber": "J-1",
+                "projectName": "Station Rd (Overtime)",
+                "locationKind": "project",
+                "details": "16:00–19:00",
+                "paidHours": 3,
+                "days": 0,
+                "amount": 0,
+                "payBasis": "day",
+                "isPayeDay": false,
+                "isLeave": false,
+                "isOvertime": true,
+                "otMultiplier": 2,
+                "otBaseDayRate": 270,
+                "otDayRateHours": 8,
+                "decision": "declined",
+                "bookingId": "B-2",
+                "bookingFingerprint": "2026-11-03|CUSTOM HOURS|07:30|19:00|2||confirmed",
+                "bookingHadOvertimeLine": true,
+                "appliedReviewKey": "declined||||||||"
+              },
+              {
+                "id": "mgr-M-1-normal",
+                "dateMs": 1793750400000,
+                "jobNumber": "—",
+                "projectName": "Working from home",
+                "locationKind": "working_from_home",
+                "details": "FULL DAY",
+                "paidHours": 8,
+                "days": 1,
+                "amount": 270,
+                "payBasis": "day",
+                "isPayeDay": false,
+                "isLeave": false,
+                "isOvertime": false,
+                "otMultiplier": null,
+                "decision": "approved",
+                "bookingId": "M-1",
+                "bookingFingerprint": "2026-11-04|FULL DAY|||||confirmed",
+                "bookingHadOvertimeLine": false,
+                "appliedReviewKey": ""
+              }
+            ],
+            "priceWork": [],
+            "expenses": [
+              {
+                "id": "E-1",
+                "title": "Parking",
+                "details": "",
+                "jobNumber": "J-1",
+                "dateMs": 1793664000000,
+                "amount": 12,
+                "decision": "approved"
+              }
+            ]
+          },
+          "payChangeMarker": {
+            "forSignedAtMs": 1794819600900,
+            "forManagerSignedAtMs": 0,
+            "waitingFor": "person",
+            "dayKeys": [
+              "2026-11-03"
+            ],
+            "source": "payRate",
+            "sourceId": "h-1"
+          }
+        },
+        "liveLoaded": false,
+        "selfSigned": false
+      },
+      "expected": {
+        "changed": true,
+        "exported": false,
+        "reopened": true,
+        "waitingFor": "person",
+        "basis": "none",
+        "changedBookingIds": [],
+        "addedBookingIds": [],
+        "removedBookingIds": [],
+        "message": "Your pay for one or more days changed after you signed (a rate or working-hours change). Please review and sign again.",
+        "reviewerMessage": "Pay for one or more days changed after this timesheet was signed (a rate or working-hours change). It is back with the person to review and sign again; you can counter-sign once they have.",
+        "snapshotGapBookingIds": [],
+        "snapshotGapOnly": false,
+        "payChangedBookingIds": [],
+        "lateExtrasWaiting": false,
+        "bookingsChanged": true,
+        "signedEntriesChanged": false,
+        "payChangeMarked": true,
+        "payChangeMarkerDayKeys": [
+          "2026-11-03"
+        ]
+      }
+    },
+    {
+      "function": "timesheetTimestampMs",
+      "name": "the part of the second counts",
+      "input": null,
+      "args": [
+        {
+          "seconds": 1794819600,
+          "nanoseconds": 900999999
+        }
+      ],
+      "expected": 1794819600900
+    },
+    {
+      "function": "timesheetTimestampMs",
+      "name": "the other spelling",
+      "input": null,
+      "args": [
+        {
+          "_seconds": 1794819600,
+          "_nanoseconds": 100000000
+        }
+      ],
+      "expected": 1794819600100
+    },
+    {
+      "function": "timesheetTimestampMs",
+      "name": "whole seconds only",
+      "input": null,
+      "args": [
+        {
+          "seconds": 1794819600
+        }
+      ],
+      "expected": 1794819600000
     },
     {
       "function": "payrunSnapshotSheetRun",
@@ -55532,32 +55916,6 @@
               "managerRevisedAmount": null
             }
           ],
-          "lateExtras": [
-            {
-              "id": "late-1",
-              "title": "Fuel",
-              "details": "",
-              "jobNumber": "",
-              "amount": 40,
-              "evidence": [
-                {
-                  "path": "organizations/org1/payeClaims/u1/u1_2.jpg",
-                  "name": "u1_2.jpg",
-                  "kind": "photo",
-                  "contentType": "image/jpeg",
-                  "auditId": null
-                }
-              ],
-              "reviewFingerprint": "[\"expense\",\"Fuel\",\"\",\"\",\"\",\"1795219200000\",\"\",\"\",\"40.00\",[\"organizations/org1/payeClaims/u1/u1_2.jpg\"]]",
-              "managerDecision": "pending",
-              "managerRevisedAmount": null,
-              "lateState": "pending",
-              "lateReason": "no-review",
-              "kind": "expense",
-              "date": "2026-11-21T00:00:00.000Z",
-              "receiptName": null
-            }
-          ],
           "lateExtrasUnread": [
             {
               "kind": "expense",
@@ -55708,7 +56066,33 @@
               "lateExtra": false
             }
           },
-          "revision": 0
+          "revision": 0,
+          "lateExtras": [
+            {
+              "id": "late-1",
+              "title": "Fuel",
+              "details": "",
+              "jobNumber": "",
+              "date": "2026-11-21T00:00:00.000Z",
+              "amount": 40,
+              "receiptName": null,
+              "evidence": [
+                {
+                  "path": "organizations/org1/payeClaims/u1/u1_2.jpg",
+                  "name": "u1_2.jpg",
+                  "kind": "photo",
+                  "contentType": "image/jpeg",
+                  "auditId": null
+                }
+              ],
+              "reviewFingerprint": "[\"expense\",\"Fuel\",\"\",\"\",\"\",\"1795219200000\",\"\",\"\",\"40.00\",[\"organizations/org1/payeClaims/u1/u1_2.jpg\"]]",
+              "managerDecision": "pending",
+              "managerRevisedAmount": null,
+              "lateState": "pending",
+              "lateReason": "no-review",
+              "kind": "expense"
+            }
+          ]
         },
         "next": {
           "managerNote": "Hello",
@@ -55778,65 +56162,6 @@
               "managerRevisedAmount": null
             }
           ],
-          "lateExtras": [
-            {
-              "id": "late-1",
-              "title": "Fuel",
-              "details": "",
-              "jobNumber": "",
-              "amount": 40,
-              "evidence": [
-                {
-                  "path": "organizations/org1/payeClaims/u1/u1_2.jpg",
-                  "name": "u1_2.jpg",
-                  "kind": "photo",
-                  "contentType": "image/jpeg",
-                  "auditId": null
-                }
-              ],
-              "reviewFingerprint": "[\"expense\",\"Fuel\",\"\",\"\",\"\",\"1795219200000\",\"\",\"\",\"40.00\",[\"organizations/org1/payeClaims/u1/u1_2.jpg\"]]",
-              "managerDecision": "pending",
-              "managerRevisedAmount": null,
-              "lateState": "pending",
-              "lateReason": "no-review",
-              "kind": "expense",
-              "date": "2026-11-21T00:00:00.000Z",
-              "receiptName": null
-            },
-            {
-              "id": "late-9",
-              "title": "Tube",
-              "details": "",
-              "jobNumber": "C1",
-              "date": "2026-11-20T00:00:00.000Z",
-              "amount": 6.8,
-              "receiptName": "",
-              "evidence": [
-                {
-                  "path": "organizations/org1/payeClaims/u1/u1_3.jpg",
-                  "name": "u1_3.jpg",
-                  "kind": "photo",
-                  "contentType": "image/jpeg"
-                }
-              ],
-              "managerDecision": "pending",
-              "managerRevisedAmount": null,
-              "kind": "expense"
-            },
-            {
-              "id": "late-10",
-              "title": "Second fix",
-              "details": "Kitchen",
-              "jobNumber": "C1",
-              "agreedManagerName": "Pat Lee",
-              "startDate": "2026-11-20T00:00:00.000Z",
-              "endDate": null,
-              "amount": 150,
-              "managerDecision": "pending",
-              "managerRevisedAmount": null,
-              "kind": "priceWork"
-            }
-          ],
           "lateExtrasUnread": [
             {
               "kind": "expense",
@@ -55987,7 +56312,66 @@
               "lateExtra": false
             }
           },
-          "revision": 0
+          "revision": 0,
+          "lateExtras": [
+            {
+              "id": "late-1",
+              "title": "Fuel",
+              "details": "",
+              "jobNumber": "",
+              "date": "2026-11-21T00:00:00.000Z",
+              "amount": 40,
+              "receiptName": null,
+              "evidence": [
+                {
+                  "path": "organizations/org1/payeClaims/u1/u1_2.jpg",
+                  "name": "u1_2.jpg",
+                  "kind": "photo",
+                  "contentType": "image/jpeg",
+                  "auditId": null
+                }
+              ],
+              "reviewFingerprint": "[\"expense\",\"Fuel\",\"\",\"\",\"\",\"1795219200000\",\"\",\"\",\"40.00\",[\"organizations/org1/payeClaims/u1/u1_2.jpg\"]]",
+              "managerDecision": "pending",
+              "managerRevisedAmount": null,
+              "lateState": "pending",
+              "lateReason": "no-review",
+              "kind": "expense"
+            },
+            {
+              "id": "late-9",
+              "title": "Tube",
+              "details": "",
+              "jobNumber": "C1",
+              "date": "2026-11-20T00:00:00.000Z",
+              "amount": 6.8,
+              "receiptName": "",
+              "evidence": [
+                {
+                  "path": "organizations/org1/payeClaims/u1/u1_3.jpg",
+                  "name": "u1_3.jpg",
+                  "kind": "photo",
+                  "contentType": "image/jpeg"
+                }
+              ],
+              "managerDecision": "pending",
+              "managerRevisedAmount": null,
+              "kind": "expense"
+            },
+            {
+              "id": "late-10",
+              "title": "Second fix",
+              "details": "Kitchen",
+              "jobNumber": "C1",
+              "agreedManagerName": "Pat Lee",
+              "startDate": "2026-11-20T00:00:00.000Z",
+              "endDate": null,
+              "amount": 150,
+              "managerDecision": "pending",
+              "managerRevisedAmount": null,
+              "kind": "priceWork"
+            }
+          ]
         },
         "writerUserId": "u1",
         "writerIsReviewer": false,
@@ -57588,32 +57972,6 @@
               "managerRevisedAmount": null
             }
           ],
-          "lateExtras": [
-            {
-              "id": "late-1",
-              "title": "Fuel",
-              "details": "",
-              "jobNumber": "",
-              "amount": 40,
-              "evidence": [
-                {
-                  "path": "organizations/org1/payeClaims/u1/u1_2.jpg",
-                  "name": "u1_2.jpg",
-                  "kind": "photo",
-                  "contentType": "image/jpeg",
-                  "auditId": null
-                }
-              ],
-              "reviewFingerprint": "[\"expense\",\"Fuel\",\"\",\"\",\"\",\"1795219200000\",\"\",\"\",\"40.00\",[\"organizations/org1/payeClaims/u1/u1_2.jpg\"]]",
-              "managerDecision": "pending",
-              "managerRevisedAmount": null,
-              "lateState": "pending",
-              "lateReason": "not-late-review",
-              "kind": "expense",
-              "date": "2026-11-21T00:00:00.000Z",
-              "receiptName": null
-            }
-          ],
           "payrollLineReviews": {
             "op-b1": {
               "decision": "approved",
@@ -57723,7 +58081,33 @@
               "lateExtra": true
             }
           },
-          "revision": 0
+          "revision": 0,
+          "lateExtras": [
+            {
+              "id": "late-1",
+              "title": "Fuel",
+              "details": "",
+              "jobNumber": "",
+              "date": "2026-11-21T00:00:00.000Z",
+              "amount": 40,
+              "receiptName": null,
+              "evidence": [
+                {
+                  "path": "organizations/org1/payeClaims/u1/u1_2.jpg",
+                  "name": "u1_2.jpg",
+                  "kind": "photo",
+                  "contentType": "image/jpeg",
+                  "auditId": null
+                }
+              ],
+              "reviewFingerprint": "[\"expense\",\"Fuel\",\"\",\"\",\"\",\"1795219200000\",\"\",\"\",\"40.00\",[\"organizations/org1/payeClaims/u1/u1_2.jpg\"]]",
+              "managerDecision": "pending",
+              "managerRevisedAmount": null,
+              "lateState": "pending",
+              "lateReason": "not-late-review",
+              "kind": "expense"
+            }
+          ]
         },
         "next": {
           "managerNote": "Hello",
@@ -57793,32 +58177,6 @@
               "managerRevisedAmount": null
             }
           ],
-          "lateExtras": [
-            {
-              "id": "late-1",
-              "title": "Fuel",
-              "details": "",
-              "jobNumber": "",
-              "amount": 40,
-              "evidence": [
-                {
-                  "path": "organizations/org1/payeClaims/u1/u1_2.jpg",
-                  "name": "u1_2.jpg",
-                  "kind": "photo",
-                  "contentType": "image/jpeg",
-                  "auditId": null
-                }
-              ],
-              "reviewFingerprint": "[\"expense\",\"Fuel\",\"\",\"\",\"\",\"1795219200000\",\"\",\"\",\"40.00\",[\"organizations/org1/payeClaims/u1/u1_2.jpg\"]]",
-              "managerDecision": "pending",
-              "managerRevisedAmount": null,
-              "lateState": "pending",
-              "lateReason": "not-late-review",
-              "kind": "expense",
-              "date": "2026-11-21T00:00:00.000Z",
-              "receiptName": null
-            }
-          ],
           "payrollLineReviews": {
             "op-b1": {
               "decision": "approved",
@@ -57928,7 +58286,33 @@
               "lateExtra": true
             }
           },
-          "revision": 0
+          "revision": 0,
+          "lateExtras": [
+            {
+              "id": "late-1",
+              "title": "Fuel",
+              "details": "",
+              "jobNumber": "",
+              "date": "2026-11-21T00:00:00.000Z",
+              "amount": 40,
+              "receiptName": null,
+              "evidence": [
+                {
+                  "path": "organizations/org1/payeClaims/u1/u1_2.jpg",
+                  "name": "u1_2.jpg",
+                  "kind": "photo",
+                  "contentType": "image/jpeg",
+                  "auditId": null
+                }
+              ],
+              "reviewFingerprint": "[\"expense\",\"Fuel\",\"\",\"\",\"\",\"1795219200000\",\"\",\"\",\"40.00\",[\"organizations/org1/payeClaims/u1/u1_2.jpg\"]]",
+              "managerDecision": "pending",
+              "managerRevisedAmount": null,
+              "lateState": "pending",
+              "lateReason": "not-late-review",
+              "kind": "expense"
+            }
+          ]
         },
         "writerUserId": "m1",
         "writerIsReviewer": true,
@@ -58180,7 +58564,7 @@
         "loaded": null,
         "next": {
           "managerNote": "Please check Tuesday",
-          "operativeSignedAt": "2026-11-30T17:00:00.000Z",
+          "operativeSignedAt": "2026-11-30T17:00:00.250Z",
           "operativeSignedByName": "Sam Jones",
           "operativeSignatureImageBase64": null,
           "operativeSignedBookings": null,
@@ -58345,13 +58729,10 @@
         "action": "update",
         "update": {
           "managerNote": "Please check Tuesday",
-          "operativeSignedAt": 1796058000000,
           "operativeSignedBookings": null
         },
         "deleteKeys": [],
-        "timestampFields": [
-          "operativeSignedAt"
-        ],
+        "timestampFields": [],
         "serverTimestampFields": [
           "updatedAt"
         ],
@@ -60339,32 +60720,6 @@
               "managerRevisedAmount": null
             }
           ],
-          "lateExtras": [
-            {
-              "id": "late-1",
-              "title": "Fuel",
-              "details": "",
-              "jobNumber": "",
-              "amount": 40,
-              "evidence": [
-                {
-                  "path": "organizations/org1/payeClaims/u1/u1_2.jpg",
-                  "name": "u1_2.jpg",
-                  "kind": "photo",
-                  "contentType": "image/jpeg",
-                  "auditId": null
-                }
-              ],
-              "reviewFingerprint": "[\"expense\",\"Fuel\",\"\",\"\",\"\",\"1795219200000\",\"\",\"\",\"40.00\",[\"organizations/org1/payeClaims/u1/u1_2.jpg\"]]",
-              "managerDecision": "pending",
-              "managerRevisedAmount": null,
-              "lateState": "pending",
-              "lateReason": "no-review",
-              "kind": "expense",
-              "date": "2026-11-21T00:00:00.000Z",
-              "receiptName": null
-            }
-          ],
           "payrollLineReviews": {
             "op-b1": {
               "decision": "approved",
@@ -60465,7 +60820,33 @@
               "lateExtra": false
             }
           },
-          "revision": 0
+          "revision": 0,
+          "lateExtras": [
+            {
+              "id": "late-1",
+              "title": "Fuel",
+              "details": "",
+              "jobNumber": "",
+              "date": "2026-11-21T00:00:00.000Z",
+              "amount": 40,
+              "receiptName": null,
+              "evidence": [
+                {
+                  "path": "organizations/org1/payeClaims/u1/u1_2.jpg",
+                  "name": "u1_2.jpg",
+                  "kind": "photo",
+                  "contentType": "image/jpeg",
+                  "auditId": null
+                }
+              ],
+              "reviewFingerprint": "[\"expense\",\"Fuel\",\"\",\"\",\"\",\"1795219200000\",\"\",\"\",\"40.00\",[\"organizations/org1/payeClaims/u1/u1_2.jpg\"]]",
+              "managerDecision": "pending",
+              "managerRevisedAmount": null,
+              "lateState": "pending",
+              "lateReason": "no-review",
+              "kind": "expense"
+            }
+          ]
         },
         "next": {
           "managerNote": "Hello",
@@ -60535,65 +60916,6 @@
               "managerRevisedAmount": null
             }
           ],
-          "lateExtras": [
-            {
-              "id": "late-1",
-              "title": "Fuel",
-              "details": "",
-              "jobNumber": "",
-              "amount": 40,
-              "evidence": [
-                {
-                  "path": "organizations/org1/payeClaims/u1/u1_2.jpg",
-                  "name": "u1_2.jpg",
-                  "kind": "photo",
-                  "contentType": "image/jpeg",
-                  "auditId": null
-                }
-              ],
-              "reviewFingerprint": "[\"expense\",\"Fuel\",\"\",\"\",\"\",\"1795219200000\",\"\",\"\",\"40.00\",[\"organizations/org1/payeClaims/u1/u1_2.jpg\"]]",
-              "managerDecision": "pending",
-              "managerRevisedAmount": null,
-              "lateState": "pending",
-              "lateReason": "no-review",
-              "kind": "expense",
-              "date": "2026-11-21T00:00:00.000Z",
-              "receiptName": null
-            },
-            {
-              "id": "late-9",
-              "title": "Tube",
-              "details": "",
-              "jobNumber": "C1",
-              "date": "2026-11-20T00:00:00.000Z",
-              "amount": 6.8,
-              "receiptName": "",
-              "evidence": [
-                {
-                  "path": "organizations/org1/payeClaims/u1/u1_3.jpg",
-                  "name": "u1_3.jpg",
-                  "kind": "photo",
-                  "contentType": "image/jpeg"
-                }
-              ],
-              "managerDecision": "pending",
-              "managerRevisedAmount": null,
-              "kind": "expense"
-            },
-            {
-              "id": "late-10",
-              "title": "Second fix",
-              "details": "Kitchen",
-              "jobNumber": "C1",
-              "agreedManagerName": "Pat Lee",
-              "startDate": "2026-11-20T00:00:00.000Z",
-              "endDate": null,
-              "amount": 150,
-              "managerDecision": "pending",
-              "managerRevisedAmount": null,
-              "kind": "priceWork"
-            }
-          ],
           "payrollLineReviews": {
             "op-b1": {
               "decision": "approved",
@@ -60694,7 +61016,66 @@
               "lateExtra": false
             }
           },
-          "revision": 0
+          "revision": 0,
+          "lateExtras": [
+            {
+              "id": "late-1",
+              "title": "Fuel",
+              "details": "",
+              "jobNumber": "",
+              "date": "2026-11-21T00:00:00.000Z",
+              "amount": 40,
+              "receiptName": null,
+              "evidence": [
+                {
+                  "path": "organizations/org1/payeClaims/u1/u1_2.jpg",
+                  "name": "u1_2.jpg",
+                  "kind": "photo",
+                  "contentType": "image/jpeg",
+                  "auditId": null
+                }
+              ],
+              "reviewFingerprint": "[\"expense\",\"Fuel\",\"\",\"\",\"\",\"1795219200000\",\"\",\"\",\"40.00\",[\"organizations/org1/payeClaims/u1/u1_2.jpg\"]]",
+              "managerDecision": "pending",
+              "managerRevisedAmount": null,
+              "lateState": "pending",
+              "lateReason": "no-review",
+              "kind": "expense"
+            },
+            {
+              "id": "late-9",
+              "title": "Tube",
+              "details": "",
+              "jobNumber": "C1",
+              "date": "2026-11-20T00:00:00.000Z",
+              "amount": 6.8,
+              "receiptName": "",
+              "evidence": [
+                {
+                  "path": "organizations/org1/payeClaims/u1/u1_3.jpg",
+                  "name": "u1_3.jpg",
+                  "kind": "photo",
+                  "contentType": "image/jpeg"
+                }
+              ],
+              "managerDecision": "pending",
+              "managerRevisedAmount": null,
+              "kind": "expense"
+            },
+            {
+              "id": "late-10",
+              "title": "Second fix",
+              "details": "Kitchen",
+              "jobNumber": "C1",
+              "agreedManagerName": "Pat Lee",
+              "startDate": "2026-11-20T00:00:00.000Z",
+              "endDate": null,
+              "amount": 150,
+              "managerDecision": "pending",
+              "managerRevisedAmount": null,
+              "kind": "priceWork"
+            }
+          ]
         },
         "writerUserId": "u1",
         "writerIsReviewer": false,
@@ -61110,32 +61491,6 @@
               "managerRevisedAmount": null
             }
           ],
-          "lateExtras": [
-            {
-              "id": "late-1",
-              "title": "Fuel",
-              "details": "",
-              "jobNumber": "",
-              "amount": 40,
-              "evidence": [
-                {
-                  "path": "organizations/org1/payeClaims/u1/u1_2.jpg",
-                  "name": "u1_2.jpg",
-                  "kind": "photo",
-                  "contentType": "image/jpeg",
-                  "auditId": null
-                }
-              ],
-              "reviewFingerprint": "[\"expense\",\"Fuel\",\"\",\"\",\"\",\"1795219200000\",\"\",\"\",\"40.00\",[\"organizations/org1/payeClaims/u1/u1_2.jpg\"]]",
-              "managerDecision": "pending",
-              "managerRevisedAmount": null,
-              "lateState": "pending",
-              "lateReason": "no-review",
-              "kind": "expense",
-              "date": "2026-11-21T00:00:00.000Z",
-              "receiptName": null
-            }
-          ],
           "lateExtrasUnread": [
             {
               "kind": "expense",
@@ -61286,7 +61641,33 @@
               "lateExtra": false
             }
           },
-          "revision": 0
+          "revision": 0,
+          "lateExtras": [
+            {
+              "id": "late-1",
+              "title": "Fuel",
+              "details": "",
+              "jobNumber": "",
+              "date": "2026-11-21T00:00:00.000Z",
+              "amount": 40,
+              "receiptName": null,
+              "evidence": [
+                {
+                  "path": "organizations/org1/payeClaims/u1/u1_2.jpg",
+                  "name": "u1_2.jpg",
+                  "kind": "photo",
+                  "contentType": "image/jpeg",
+                  "auditId": null
+                }
+              ],
+              "reviewFingerprint": "[\"expense\",\"Fuel\",\"\",\"\",\"\",\"1795219200000\",\"\",\"\",\"40.00\",[\"organizations/org1/payeClaims/u1/u1_2.jpg\"]]",
+              "managerDecision": "pending",
+              "managerRevisedAmount": null,
+              "lateState": "pending",
+              "lateReason": "no-review",
+              "kind": "expense"
+            }
+          ]
         },
         "next": {
           "managerNote": "Hello",
@@ -61356,65 +61737,6 @@
               "managerRevisedAmount": null
             }
           ],
-          "lateExtras": [
-            {
-              "id": "late-1",
-              "title": "Fuel",
-              "details": "",
-              "jobNumber": "",
-              "amount": 40,
-              "evidence": [
-                {
-                  "path": "organizations/org1/payeClaims/u1/u1_2.jpg",
-                  "name": "u1_2.jpg",
-                  "kind": "photo",
-                  "contentType": "image/jpeg",
-                  "auditId": null
-                }
-              ],
-              "reviewFingerprint": "[\"expense\",\"Fuel\",\"\",\"\",\"\",\"1795219200000\",\"\",\"\",\"40.00\",[\"organizations/org1/payeClaims/u1/u1_2.jpg\"]]",
-              "managerDecision": "pending",
-              "managerRevisedAmount": null,
-              "lateState": "pending",
-              "lateReason": "no-review",
-              "kind": "expense",
-              "date": "2026-11-21T00:00:00.000Z",
-              "receiptName": null
-            },
-            {
-              "id": "late-9",
-              "title": "Tube",
-              "details": "",
-              "jobNumber": "C1",
-              "date": "2026-11-20T00:00:00.000Z",
-              "amount": 6.8,
-              "receiptName": "",
-              "evidence": [
-                {
-                  "path": "organizations/org1/payeClaims/u1/u1_3.jpg",
-                  "name": "u1_3.jpg",
-                  "kind": "photo",
-                  "contentType": "image/jpeg"
-                }
-              ],
-              "managerDecision": "pending",
-              "managerRevisedAmount": null,
-              "kind": "expense"
-            },
-            {
-              "id": "late-10",
-              "title": "Second fix",
-              "details": "Kitchen",
-              "jobNumber": "C1",
-              "agreedManagerName": "Pat Lee",
-              "startDate": "2026-11-20T00:00:00.000Z",
-              "endDate": null,
-              "amount": 150,
-              "managerDecision": "pending",
-              "managerRevisedAmount": null,
-              "kind": "priceWork"
-            }
-          ],
           "lateExtrasUnread": [
             {
               "kind": "expense",
@@ -61565,7 +61887,66 @@
               "lateExtra": false
             }
           },
-          "revision": 0
+          "revision": 0,
+          "lateExtras": [
+            {
+              "id": "late-1",
+              "title": "Fuel",
+              "details": "",
+              "jobNumber": "",
+              "date": "2026-11-21T00:00:00.000Z",
+              "amount": 40,
+              "receiptName": null,
+              "evidence": [
+                {
+                  "path": "organizations/org1/payeClaims/u1/u1_2.jpg",
+                  "name": "u1_2.jpg",
+                  "kind": "photo",
+                  "contentType": "image/jpeg",
+                  "auditId": null
+                }
+              ],
+              "reviewFingerprint": "[\"expense\",\"Fuel\",\"\",\"\",\"\",\"1795219200000\",\"\",\"\",\"40.00\",[\"organizations/org1/payeClaims/u1/u1_2.jpg\"]]",
+              "managerDecision": "pending",
+              "managerRevisedAmount": null,
+              "lateState": "pending",
+              "lateReason": "no-review",
+              "kind": "expense"
+            },
+            {
+              "id": "late-9",
+              "title": "Tube",
+              "details": "",
+              "jobNumber": "C1",
+              "date": "2026-11-20T00:00:00.000Z",
+              "amount": 6.8,
+              "receiptName": "",
+              "evidence": [
+                {
+                  "path": "organizations/org1/payeClaims/u1/u1_3.jpg",
+                  "name": "u1_3.jpg",
+                  "kind": "photo",
+                  "contentType": "image/jpeg"
+                }
+              ],
+              "managerDecision": "pending",
+              "managerRevisedAmount": null,
+              "kind": "expense"
+            },
+            {
+              "id": "late-10",
+              "title": "Second fix",
+              "details": "Kitchen",
+              "jobNumber": "C1",
+              "agreedManagerName": "Pat Lee",
+              "startDate": "2026-11-20T00:00:00.000Z",
+              "endDate": null,
+              "amount": 150,
+              "managerDecision": "pending",
+              "managerRevisedAmount": null,
+              "kind": "priceWork"
+            }
+          ]
         },
         "writerUserId": "u1",
         "writerIsReviewer": false,
@@ -63878,6 +64259,1484 @@
           "operativeSignedBookingsSignedAt": 1797379200000
         },
         "signatureRemoved": false
+      }
+    },
+    {
+      "function": "timesheetOwnerEntriesNext",
+      "name": "a declined entry's title changed: not signed",
+      "input": {
+        "before": {
+          "id": "timesheet_U-1_1796083200",
+          "userId": "U-1",
+          "weekStartKey": "2026-12-01",
+          "weekEndKey": "2026-12-15",
+          "priceWorkEntries": [
+            {
+              "id": "PW-1",
+              "title": "First fix",
+              "details": "",
+              "jobNumber": "J-1",
+              "agreedManagerName": "Pat",
+              "startDate": 1796169600000,
+              "endDate": null,
+              "amount": 100,
+              "evidence": [],
+              "managerDecision": "approved",
+              "managerRevisedAmount": null
+            }
+          ],
+          "expenseEntries": [
+            {
+              "id": "EX-1",
+              "title": "Parking",
+              "details": "",
+              "jobNumber": "J-1",
+              "date": 1796256000000,
+              "amount": 160,
+              "evidence": [],
+              "managerDecision": "declined",
+              "managerRevisedAmount": null
+            }
+          ],
+          "managerNote": "Two sites",
+          "extraEntryReviews": {},
+          "payrollLineReviews": {},
+          "weeklyReportOverride": null,
+          "exportedAt": null
+        },
+        "sheet": {
+          "id": "timesheet_U-1_1796083200",
+          "userId": "U-1",
+          "weekStartKey": "2026-12-01",
+          "weekEndKey": "2026-12-15",
+          "priceWorkEntries": [
+            {
+              "id": "PW-1",
+              "title": "First fix",
+              "details": "",
+              "jobNumber": "J-1",
+              "agreedManagerName": "Pat",
+              "startDate": 1796169600000,
+              "endDate": null,
+              "amount": 100,
+              "evidence": [],
+              "managerDecision": "approved",
+              "managerRevisedAmount": null
+            }
+          ],
+          "expenseEntries": [
+            {
+              "id": "EX-1",
+              "title": "Parking at the site",
+              "details": "",
+              "jobNumber": "J-1",
+              "date": 1796256000000,
+              "amount": 160,
+              "evidence": [],
+              "managerDecision": "approved",
+              "managerRevisedAmount": null
+            }
+          ],
+          "managerNote": "Two sites",
+          "extraEntryReviews": {},
+          "payrollLineReviews": {},
+          "weeklyReportOverride": null,
+          "exportedAt": null
+        },
+        "selfSigned": false
+      },
+      "expected": {
+        "sheet": {
+          "id": "timesheet_U-1_1796083200",
+          "userId": "U-1",
+          "weekStartKey": "2026-12-01",
+          "weekEndKey": "2026-12-15",
+          "priceWorkEntries": [
+            {
+              "id": "PW-1",
+              "title": "First fix",
+              "details": "",
+              "jobNumber": "J-1",
+              "agreedManagerName": "Pat",
+              "startDate": 1796169600000,
+              "endDate": null,
+              "amount": 100,
+              "evidence": [],
+              "managerDecision": "approved",
+              "managerRevisedAmount": null
+            }
+          ],
+          "expenseEntries": [
+            {
+              "id": "EX-1",
+              "title": "Parking at the site",
+              "details": "",
+              "jobNumber": "J-1",
+              "date": 1796256000000,
+              "amount": 160,
+              "evidence": [],
+              "managerDecision": "pending",
+              "managerRevisedAmount": 0
+            }
+          ],
+          "managerNote": "Two sites",
+          "extraEntryReviews": {},
+          "payrollLineReviews": {},
+          "weeklyReportOverride": null,
+          "exportedAt": null
+        },
+        "signatureRemoved": false
+      }
+    },
+    {
+      "function": "timesheetOwnerEntriesNext",
+      "name": "a declined entry's title changed: signed",
+      "input": {
+        "before": {
+          "id": "timesheet_U-1_1796083200",
+          "userId": "U-1",
+          "weekStartKey": "2026-12-01",
+          "weekEndKey": "2026-12-15",
+          "priceWorkEntries": [
+            {
+              "id": "PW-1",
+              "title": "First fix",
+              "details": "",
+              "jobNumber": "J-1",
+              "agreedManagerName": "Pat",
+              "startDate": 1796169600000,
+              "endDate": null,
+              "amount": 100,
+              "evidence": [],
+              "managerDecision": "approved",
+              "managerRevisedAmount": null
+            }
+          ],
+          "expenseEntries": [
+            {
+              "id": "EX-1",
+              "title": "Parking",
+              "details": "",
+              "jobNumber": "J-1",
+              "date": 1796256000000,
+              "amount": 160,
+              "evidence": [],
+              "managerDecision": "declined",
+              "managerRevisedAmount": null
+            }
+          ],
+          "managerNote": "Two sites",
+          "extraEntryReviews": {},
+          "payrollLineReviews": {},
+          "weeklyReportOverride": null,
+          "exportedAt": null,
+          "operativeSignedAt": 1797379200000,
+          "operativeSignedByName": "Sam Lee"
+        },
+        "sheet": {
+          "id": "timesheet_U-1_1796083200",
+          "userId": "U-1",
+          "weekStartKey": "2026-12-01",
+          "weekEndKey": "2026-12-15",
+          "priceWorkEntries": [
+            {
+              "id": "PW-1",
+              "title": "First fix",
+              "details": "",
+              "jobNumber": "J-1",
+              "agreedManagerName": "Pat",
+              "startDate": 1796169600000,
+              "endDate": null,
+              "amount": 100,
+              "evidence": [],
+              "managerDecision": "approved",
+              "managerRevisedAmount": null
+            }
+          ],
+          "expenseEntries": [
+            {
+              "id": "EX-1",
+              "title": "Parking at the site",
+              "details": "",
+              "jobNumber": "J-1",
+              "date": 1796256000000,
+              "amount": 160,
+              "evidence": [],
+              "managerDecision": "approved",
+              "managerRevisedAmount": null
+            }
+          ],
+          "managerNote": "Two sites",
+          "extraEntryReviews": {},
+          "payrollLineReviews": {},
+          "weeklyReportOverride": null,
+          "exportedAt": null,
+          "operativeSignedAt": 1797379200000,
+          "operativeSignedByName": "Sam Lee"
+        },
+        "selfSigned": false
+      },
+      "expected": {
+        "sheet": {
+          "id": "timesheet_U-1_1796083200",
+          "userId": "U-1",
+          "weekStartKey": "2026-12-01",
+          "weekEndKey": "2026-12-15",
+          "priceWorkEntries": [
+            {
+              "id": "PW-1",
+              "title": "First fix",
+              "details": "",
+              "jobNumber": "J-1",
+              "agreedManagerName": "Pat",
+              "startDate": 1796169600000,
+              "endDate": null,
+              "amount": 100,
+              "evidence": [],
+              "managerDecision": "approved",
+              "managerRevisedAmount": null
+            }
+          ],
+          "expenseEntries": [
+            {
+              "id": "EX-1",
+              "title": "Parking at the site",
+              "details": "",
+              "jobNumber": "J-1",
+              "date": 1796256000000,
+              "amount": 160,
+              "evidence": [],
+              "managerDecision": "pending",
+              "managerRevisedAmount": 0
+            }
+          ],
+          "managerNote": "Two sites",
+          "extraEntryReviews": {},
+          "payrollLineReviews": {},
+          "weeklyReportOverride": null,
+          "exportedAt": null,
+          "operativeSignedAt": null,
+          "operativeSignedByName": null,
+          "operativeSignatureImageBase64": null,
+          "operativeSignedBookings": null,
+          "operativeSignedBookingsAt": null,
+          "operativeSignedBookingsSignedAt": null,
+          "operativeSignedBookingsAtPending": false
+        },
+        "signatureRemoved": true
+      }
+    },
+    {
+      "function": "timesheetKeepDeclinedEntries",
+      "name": "another entry added: the declined one stays declined",
+      "input": null,
+      "args": [
+        {
+          "id": "timesheet_U-1_1796083200",
+          "userId": "U-1",
+          "weekStartKey": "2026-12-01",
+          "weekEndKey": "2026-12-15",
+          "priceWorkEntries": [
+            {
+              "id": "PW-1",
+              "title": "First fix",
+              "details": "",
+              "jobNumber": "J-1",
+              "agreedManagerName": "Pat",
+              "startDate": 1796169600000,
+              "endDate": null,
+              "amount": 100,
+              "evidence": [],
+              "managerDecision": "approved",
+              "managerRevisedAmount": null
+            }
+          ],
+          "expenseEntries": [
+            {
+              "id": "EX-1",
+              "title": "Parking",
+              "details": "",
+              "jobNumber": "J-1",
+              "date": 1796256000000,
+              "amount": 160,
+              "evidence": [],
+              "managerDecision": "declined",
+              "managerRevisedAmount": null
+            }
+          ],
+          "managerNote": "Two sites",
+          "extraEntryReviews": {},
+          "payrollLineReviews": {},
+          "weeklyReportOverride": null,
+          "exportedAt": null
+        },
+        {
+          "id": "timesheet_U-1_1796083200",
+          "userId": "U-1",
+          "weekStartKey": "2026-12-01",
+          "weekEndKey": "2026-12-15",
+          "priceWorkEntries": [
+            {
+              "id": "PW-1",
+              "title": "First fix",
+              "details": "",
+              "jobNumber": "J-1",
+              "agreedManagerName": "Pat",
+              "startDate": 1796169600000,
+              "endDate": null,
+              "amount": 100,
+              "evidence": [],
+              "managerDecision": "approved",
+              "managerRevisedAmount": null
+            }
+          ],
+          "expenseEntries": [
+            {
+              "id": "EX-1",
+              "title": "Parking",
+              "details": "",
+              "jobNumber": "J-1",
+              "date": 1796256000000,
+              "amount": 160,
+              "evidence": [],
+              "managerDecision": "approved",
+              "managerRevisedAmount": null
+            },
+            {
+              "id": "EX-2",
+              "title": "Parking",
+              "details": "",
+              "jobNumber": "J-1",
+              "date": 1796256000000,
+              "amount": 160,
+              "evidence": [],
+              "managerDecision": "pending",
+              "managerRevisedAmount": null
+            }
+          ],
+          "managerNote": "Two sites",
+          "extraEntryReviews": {},
+          "payrollLineReviews": {},
+          "weeklyReportOverride": null,
+          "exportedAt": null
+        }
+      ],
+      "expected": {
+        "id": "timesheet_U-1_1796083200",
+        "userId": "U-1",
+        "weekStartKey": "2026-12-01",
+        "weekEndKey": "2026-12-15",
+        "priceWorkEntries": [
+          {
+            "id": "PW-1",
+            "title": "First fix",
+            "details": "",
+            "jobNumber": "J-1",
+            "agreedManagerName": "Pat",
+            "startDate": 1796169600000,
+            "endDate": null,
+            "amount": 100,
+            "evidence": [],
+            "managerDecision": "approved",
+            "managerRevisedAmount": null
+          }
+        ],
+        "expenseEntries": [
+          {
+            "id": "EX-1",
+            "title": "Parking",
+            "details": "",
+            "jobNumber": "J-1",
+            "date": 1796256000000,
+            "amount": 160,
+            "evidence": [],
+            "managerDecision": "declined",
+            "managerRevisedAmount": null
+          },
+          {
+            "id": "EX-2",
+            "title": "Parking",
+            "details": "",
+            "jobNumber": "J-1",
+            "date": 1796256000000,
+            "amount": 160,
+            "evidence": [],
+            "managerDecision": "pending",
+            "managerRevisedAmount": null
+          }
+        ],
+        "managerNote": "Two sites",
+        "extraEntryReviews": {},
+        "payrollLineReviews": {},
+        "weeklyReportOverride": null,
+        "exportedAt": null
+      }
+    },
+    {
+      "function": "timesheetEntryDeclinedWaiting",
+      "name": "declined, changed since",
+      "input": null,
+      "args": [
+        {
+          "managerDecision": "pending",
+          "managerRevisedAmount": 0
+        }
+      ],
+      "expected": true
+    },
+    {
+      "function": "timesheetEntryEffectiveAmount",
+      "name": "declined, changed since",
+      "input": null,
+      "args": [
+        "pending",
+        0,
+        160
+      ],
+      "expected": 0
+    },
+    {
+      "function": "timesheetEntryDeclinedWaiting",
+      "name": "a changed entry nobody declined",
+      "input": null,
+      "args": [
+        {
+          "managerDecision": "pending",
+          "managerRevisedAmount": null
+        }
+      ],
+      "expected": false
+    },
+    {
+      "function": "timesheetEntryEffectiveAmount",
+      "name": "a changed entry nobody declined",
+      "input": null,
+      "args": [
+        "pending",
+        null,
+        160
+      ],
+      "expected": 160
+    },
+    {
+      "function": "timesheetEntryDeclinedWaiting",
+      "name": "declined",
+      "input": null,
+      "args": [
+        {
+          "managerDecision": "declined",
+          "managerRevisedAmount": null
+        }
+      ],
+      "expected": false
+    },
+    {
+      "function": "timesheetEntryEffectiveAmount",
+      "name": "declined",
+      "input": null,
+      "args": [
+        "declined",
+        null,
+        160
+      ],
+      "expected": 0
+    },
+    {
+      "function": "timesheetSavePlan",
+      "name": "signing the figures on the page",
+      "input": {
+        "writerUserId": "U-1",
+        "writerIsReviewer": false,
+        "subjectHasLineManager": true,
+        "organizationId": "ORG",
+        "userId": "U-1",
+        "documentId": "timesheet_U-1_1796083200",
+        "timeZone": "Europe/London",
+        "period": {
+          "startDayKey": "2026-12-01",
+          "endDayKey": "2026-12-15"
+        },
+        "nowMs": 1797379200000,
+        "stored": {
+          "id": "timesheet_U-1_1796083200",
+          "userId": "U-1",
+          "weekStartKey": "2026-12-01",
+          "weekEndKey": "2026-12-15",
+          "priceWorkEntries": [
+            {
+              "id": "PW-1",
+              "title": "First fix",
+              "details": "",
+              "jobNumber": "J-1",
+              "agreedManagerName": "Pat",
+              "startDate": 1796169600000,
+              "endDate": null,
+              "amount": 100,
+              "evidence": [],
+              "managerDecision": "approved",
+              "managerRevisedAmount": null
+            }
+          ],
+          "expenseEntries": [
+            {
+              "id": "EX-1",
+              "title": "Parking",
+              "details": "",
+              "jobNumber": "J-1",
+              "date": 1796256000000,
+              "amount": 160,
+              "evidence": [
+                {
+                  "path": "organizations/ORG/payeClaims/U-1/U-1_1.pdf",
+                  "name": "r.pdf",
+                  "kind": "file"
+                }
+              ],
+              "managerDecision": "approved",
+              "managerRevisedAmount": null
+            }
+          ],
+          "managerNote": "Two sites",
+          "extraEntryReviews": {},
+          "payrollLineReviews": {},
+          "weeklyReportOverride": null,
+          "exportedAt": null,
+          "updatedAt": 1797379200000
+        },
+        "loaded": {
+          "id": "timesheet_U-1_1796083200",
+          "userId": "U-1",
+          "weekStartKey": "2026-12-01",
+          "weekEndKey": "2026-12-15",
+          "priceWorkEntries": [
+            {
+              "id": "PW-1",
+              "title": "First fix",
+              "details": "",
+              "jobNumber": "J-1",
+              "agreedManagerName": "Pat",
+              "startDate": 1796169600000,
+              "endDate": null,
+              "amount": 100,
+              "evidence": [],
+              "managerDecision": "approved",
+              "managerRevisedAmount": null
+            }
+          ],
+          "expenseEntries": [
+            {
+              "id": "EX-1",
+              "title": "Parking",
+              "details": "",
+              "jobNumber": "J-1",
+              "date": 1796256000000,
+              "amount": 160,
+              "evidence": [
+                {
+                  "path": "organizations/ORG/payeClaims/U-1/U-1_1.pdf",
+                  "name": "r.pdf",
+                  "kind": "file"
+                }
+              ],
+              "managerDecision": "approved",
+              "managerRevisedAmount": null
+            }
+          ],
+          "managerNote": "Two sites",
+          "extraEntryReviews": {},
+          "payrollLineReviews": {},
+          "weeklyReportOverride": null,
+          "exportedAt": null
+        },
+        "next": {
+          "id": "timesheet_U-1_1796083200",
+          "userId": "U-1",
+          "weekStartKey": "2026-12-01",
+          "weekEndKey": "2026-12-15",
+          "priceWorkEntries": [
+            {
+              "id": "PW-1",
+              "title": "First fix",
+              "details": "",
+              "jobNumber": "J-1",
+              "agreedManagerName": "Pat",
+              "startDate": 1796169600000,
+              "endDate": null,
+              "amount": 100,
+              "evidence": [],
+              "managerDecision": "approved",
+              "managerRevisedAmount": null
+            }
+          ],
+          "expenseEntries": [
+            {
+              "id": "EX-1",
+              "title": "Parking",
+              "details": "",
+              "jobNumber": "J-1",
+              "date": 1796256000000,
+              "amount": 160,
+              "evidence": [
+                {
+                  "path": "organizations/ORG/payeClaims/U-1/U-1_1.pdf",
+                  "name": "r.pdf",
+                  "kind": "file"
+                }
+              ],
+              "managerDecision": "approved",
+              "managerRevisedAmount": null
+            }
+          ],
+          "managerNote": "Two sites",
+          "extraEntryReviews": {},
+          "payrollLineReviews": {},
+          "weeklyReportOverride": null,
+          "exportedAt": null,
+          "operativeSignedAt": 1797379200000,
+          "operativeSignedByName": "Sam Lee",
+          "operativeSignatureImageBase64": "c2ln",
+          "operativeSignedBookings": [
+            {
+              "bookingId": "B-1",
+              "collection": "bookings",
+              "fingerprint": "2026-12-01|FULL DAY|||||Confirmed",
+              "personId": "U-1",
+              "place": "job:J",
+              "amountPence": 25000
+            }
+          ],
+          "operativeSignedBookingsSignedAt": 1797379200000
+        },
+        "bookingsShown": [
+          {
+            "bookingId": "B-1",
+            "collection": "bookings",
+            "fingerprint": "2026-12-01|FULL DAY|||||Confirmed",
+            "personId": "U-1",
+            "place": "job:J",
+            "amountPence": 25000
+          }
+        ]
+      },
+      "expected": {
+        "action": "update",
+        "update": {
+          "operativeSignedAt": 1797379200000,
+          "operativeSignedByName": "Sam Lee",
+          "operativeSignatureImageBase64": "c2ln",
+          "operativeSignedBookings": [
+            {
+              "bookingId": "B-1",
+              "collection": "bookings",
+              "fingerprint": "2026-12-01|FULL DAY|||||Confirmed",
+              "personId": "U-1",
+              "place": "job:J",
+              "amountPence": 25000
+            }
+          ],
+          "operativeSignedBookingsSignedAt": 1797379200000
+        },
+        "deleteKeys": [],
+        "timestampFields": [
+          "operativeSignedAt",
+          "operativeSignedBookingsSignedAt"
+        ],
+        "serverTimestampFields": [
+          "updatedAt"
+        ],
+        "withWriteMetadata": true,
+        "refusal": null,
+        "signatureRemoved": false,
+        "entryReviews": {}
+      }
+    },
+    {
+      "function": "timesheetSavePlan",
+      "name": "signing after a line manager declined an expense: refused",
+      "input": {
+        "writerUserId": "U-1",
+        "writerIsReviewer": false,
+        "subjectHasLineManager": true,
+        "organizationId": "ORG",
+        "userId": "U-1",
+        "documentId": "timesheet_U-1_1796083200",
+        "timeZone": "Europe/London",
+        "period": {
+          "startDayKey": "2026-12-01",
+          "endDayKey": "2026-12-15"
+        },
+        "nowMs": 1797379200000,
+        "stored": {
+          "id": "timesheet_U-1_1796083200",
+          "userId": "U-1",
+          "weekStartKey": "2026-12-01",
+          "weekEndKey": "2026-12-15",
+          "priceWorkEntries": [
+            {
+              "id": "PW-1",
+              "title": "First fix",
+              "details": "",
+              "jobNumber": "J-1",
+              "agreedManagerName": "Pat",
+              "startDate": 1796169600000,
+              "endDate": null,
+              "amount": 100,
+              "evidence": [],
+              "managerDecision": "approved",
+              "managerRevisedAmount": null
+            }
+          ],
+          "expenseEntries": [
+            {
+              "id": "EX-1",
+              "title": "Parking",
+              "details": "",
+              "jobNumber": "J-1",
+              "date": 1796256000000,
+              "amount": 160,
+              "evidence": [
+                {
+                  "path": "organizations/ORG/payeClaims/U-1/U-1_1.pdf",
+                  "name": "r.pdf",
+                  "kind": "file"
+                }
+              ],
+              "managerDecision": "declined",
+              "managerRevisedAmount": null
+            }
+          ],
+          "managerNote": "Two sites",
+          "extraEntryReviews": {},
+          "payrollLineReviews": {},
+          "weeklyReportOverride": null,
+          "exportedAt": null
+        },
+        "loaded": {
+          "id": "timesheet_U-1_1796083200",
+          "userId": "U-1",
+          "weekStartKey": "2026-12-01",
+          "weekEndKey": "2026-12-15",
+          "priceWorkEntries": [
+            {
+              "id": "PW-1",
+              "title": "First fix",
+              "details": "",
+              "jobNumber": "J-1",
+              "agreedManagerName": "Pat",
+              "startDate": 1796169600000,
+              "endDate": null,
+              "amount": 100,
+              "evidence": [],
+              "managerDecision": "approved",
+              "managerRevisedAmount": null
+            }
+          ],
+          "expenseEntries": [
+            {
+              "id": "EX-1",
+              "title": "Parking",
+              "details": "",
+              "jobNumber": "J-1",
+              "date": 1796256000000,
+              "amount": 160,
+              "evidence": [
+                {
+                  "path": "organizations/ORG/payeClaims/U-1/U-1_1.pdf",
+                  "name": "r.pdf",
+                  "kind": "file"
+                }
+              ],
+              "managerDecision": "approved",
+              "managerRevisedAmount": null
+            }
+          ],
+          "managerNote": "Two sites",
+          "extraEntryReviews": {},
+          "payrollLineReviews": {},
+          "weeklyReportOverride": null,
+          "exportedAt": null
+        },
+        "next": {
+          "id": "timesheet_U-1_1796083200",
+          "userId": "U-1",
+          "weekStartKey": "2026-12-01",
+          "weekEndKey": "2026-12-15",
+          "priceWorkEntries": [
+            {
+              "id": "PW-1",
+              "title": "First fix",
+              "details": "",
+              "jobNumber": "J-1",
+              "agreedManagerName": "Pat",
+              "startDate": 1796169600000,
+              "endDate": null,
+              "amount": 100,
+              "evidence": [],
+              "managerDecision": "approved",
+              "managerRevisedAmount": null
+            }
+          ],
+          "expenseEntries": [
+            {
+              "id": "EX-1",
+              "title": "Parking",
+              "details": "",
+              "jobNumber": "J-1",
+              "date": 1796256000000,
+              "amount": 160,
+              "evidence": [
+                {
+                  "path": "organizations/ORG/payeClaims/U-1/U-1_1.pdf",
+                  "name": "r.pdf",
+                  "kind": "file"
+                }
+              ],
+              "managerDecision": "approved",
+              "managerRevisedAmount": null
+            }
+          ],
+          "managerNote": "Two sites",
+          "extraEntryReviews": {},
+          "payrollLineReviews": {},
+          "weeklyReportOverride": null,
+          "exportedAt": null,
+          "operativeSignedAt": 1797379200000,
+          "operativeSignedByName": "Sam Lee",
+          "operativeSignatureImageBase64": "c2ln",
+          "operativeSignedBookings": [
+            {
+              "bookingId": "B-1",
+              "collection": "bookings",
+              "fingerprint": "2026-12-01|FULL DAY|||||Confirmed",
+              "personId": "U-1",
+              "place": "job:J",
+              "amountPence": 25000
+            }
+          ],
+          "operativeSignedBookingsSignedAt": 1797379200000
+        },
+        "bookingsShown": [
+          {
+            "bookingId": "B-1",
+            "collection": "bookings",
+            "fingerprint": "2026-12-01|FULL DAY|||||Confirmed",
+            "personId": "U-1",
+            "place": "job:J",
+            "amountPence": 25000
+          }
+        ]
+      },
+      "expected": {
+        "update": {},
+        "deleteKeys": [],
+        "serverTimestampFields": [],
+        "timestampFields": [],
+        "withWriteMetadata": false,
+        "signatureRemoved": false,
+        "action": "refused",
+        "refusal": "This timesheet changed after you opened it. Check the new figures, then sign.",
+        "entryReviews": {}
+      }
+    },
+    {
+      "function": "timesheetSavePlan",
+      "name": "signing after a booking changed: refused",
+      "input": {
+        "writerUserId": "U-1",
+        "writerIsReviewer": false,
+        "subjectHasLineManager": true,
+        "organizationId": "ORG",
+        "userId": "U-1",
+        "documentId": "timesheet_U-1_1796083200",
+        "timeZone": "Europe/London",
+        "period": {
+          "startDayKey": "2026-12-01",
+          "endDayKey": "2026-12-15"
+        },
+        "nowMs": 1797379200000,
+        "stored": {
+          "id": "timesheet_U-1_1796083200",
+          "userId": "U-1",
+          "weekStartKey": "2026-12-01",
+          "weekEndKey": "2026-12-15",
+          "priceWorkEntries": [
+            {
+              "id": "PW-1",
+              "title": "First fix",
+              "details": "",
+              "jobNumber": "J-1",
+              "agreedManagerName": "Pat",
+              "startDate": 1796169600000,
+              "endDate": null,
+              "amount": 100,
+              "evidence": [],
+              "managerDecision": "approved",
+              "managerRevisedAmount": null
+            }
+          ],
+          "expenseEntries": [
+            {
+              "id": "EX-1",
+              "title": "Parking",
+              "details": "",
+              "jobNumber": "J-1",
+              "date": 1796256000000,
+              "amount": 160,
+              "evidence": [
+                {
+                  "path": "organizations/ORG/payeClaims/U-1/U-1_1.pdf",
+                  "name": "r.pdf",
+                  "kind": "file"
+                }
+              ],
+              "managerDecision": "approved",
+              "managerRevisedAmount": null
+            }
+          ],
+          "managerNote": "Two sites",
+          "extraEntryReviews": {},
+          "payrollLineReviews": {},
+          "weeklyReportOverride": null,
+          "exportedAt": null
+        },
+        "loaded": {
+          "id": "timesheet_U-1_1796083200",
+          "userId": "U-1",
+          "weekStartKey": "2026-12-01",
+          "weekEndKey": "2026-12-15",
+          "priceWorkEntries": [
+            {
+              "id": "PW-1",
+              "title": "First fix",
+              "details": "",
+              "jobNumber": "J-1",
+              "agreedManagerName": "Pat",
+              "startDate": 1796169600000,
+              "endDate": null,
+              "amount": 100,
+              "evidence": [],
+              "managerDecision": "approved",
+              "managerRevisedAmount": null
+            }
+          ],
+          "expenseEntries": [
+            {
+              "id": "EX-1",
+              "title": "Parking",
+              "details": "",
+              "jobNumber": "J-1",
+              "date": 1796256000000,
+              "amount": 160,
+              "evidence": [
+                {
+                  "path": "organizations/ORG/payeClaims/U-1/U-1_1.pdf",
+                  "name": "r.pdf",
+                  "kind": "file"
+                }
+              ],
+              "managerDecision": "approved",
+              "managerRevisedAmount": null
+            }
+          ],
+          "managerNote": "Two sites",
+          "extraEntryReviews": {},
+          "payrollLineReviews": {},
+          "weeklyReportOverride": null,
+          "exportedAt": null
+        },
+        "next": {
+          "id": "timesheet_U-1_1796083200",
+          "userId": "U-1",
+          "weekStartKey": "2026-12-01",
+          "weekEndKey": "2026-12-15",
+          "priceWorkEntries": [
+            {
+              "id": "PW-1",
+              "title": "First fix",
+              "details": "",
+              "jobNumber": "J-1",
+              "agreedManagerName": "Pat",
+              "startDate": 1796169600000,
+              "endDate": null,
+              "amount": 100,
+              "evidence": [],
+              "managerDecision": "approved",
+              "managerRevisedAmount": null
+            }
+          ],
+          "expenseEntries": [
+            {
+              "id": "EX-1",
+              "title": "Parking",
+              "details": "",
+              "jobNumber": "J-1",
+              "date": 1796256000000,
+              "amount": 160,
+              "evidence": [
+                {
+                  "path": "organizations/ORG/payeClaims/U-1/U-1_1.pdf",
+                  "name": "r.pdf",
+                  "kind": "file"
+                }
+              ],
+              "managerDecision": "approved",
+              "managerRevisedAmount": null
+            }
+          ],
+          "managerNote": "Two sites",
+          "extraEntryReviews": {},
+          "payrollLineReviews": {},
+          "weeklyReportOverride": null,
+          "exportedAt": null,
+          "operativeSignedAt": 1797379200000,
+          "operativeSignedByName": "Sam Lee",
+          "operativeSignatureImageBase64": "c2ln",
+          "operativeSignedBookings": [
+            {
+              "bookingId": "B-1",
+              "collection": "bookings",
+              "fingerprint": "2026-12-01|FULL DAY|||||Confirmed",
+              "personId": "U-1",
+              "place": "job:J",
+              "amountPence": 25000
+            }
+          ],
+          "operativeSignedBookingsSignedAt": 1797379200000
+        },
+        "bookingsShown": [
+          {
+            "bookingId": "B-1",
+            "collection": "bookings",
+            "fingerprint": "2026-12-01|AM|||||Confirmed",
+            "personId": "U-1",
+            "place": "job:J",
+            "amountPence": 12500
+          }
+        ]
+      },
+      "expected": {
+        "update": {},
+        "deleteKeys": [],
+        "serverTimestampFields": [],
+        "timestampFields": [],
+        "withWriteMetadata": false,
+        "signatureRemoved": false,
+        "action": "refused",
+        "refusal": "This timesheet changed after you opened it. Check the new figures, then sign.",
+        "entryReviews": {}
+      }
+    },
+    {
+      "function": "timesheetSavePlan",
+      "name": "the same signature sent again",
+      "input": {
+        "writerUserId": "U-1",
+        "writerIsReviewer": false,
+        "subjectHasLineManager": true,
+        "organizationId": "ORG",
+        "userId": "U-1",
+        "documentId": "timesheet_U-1_1796083200",
+        "timeZone": "Europe/London",
+        "period": {
+          "startDayKey": "2026-12-01",
+          "endDayKey": "2026-12-15"
+        },
+        "nowMs": 1797379200000,
+        "stored": {
+          "id": "timesheet_U-1_1796083200",
+          "userId": "U-1",
+          "weekStartKey": "2026-12-01",
+          "weekEndKey": "2026-12-15",
+          "priceWorkEntries": [
+            {
+              "id": "PW-1",
+              "title": "First fix",
+              "details": "",
+              "jobNumber": "J-1",
+              "agreedManagerName": "Pat",
+              "startDate": 1796169600000,
+              "endDate": null,
+              "amount": 100,
+              "evidence": [],
+              "managerDecision": "approved",
+              "managerRevisedAmount": null
+            }
+          ],
+          "expenseEntries": [
+            {
+              "id": "EX-1",
+              "title": "Parking",
+              "details": "",
+              "jobNumber": "J-1",
+              "date": 1796256000000,
+              "amount": 160,
+              "evidence": [
+                {
+                  "path": "organizations/ORG/payeClaims/U-1/U-1_1.pdf",
+                  "name": "r.pdf",
+                  "kind": "file"
+                }
+              ],
+              "managerDecision": "declined",
+              "managerRevisedAmount": null
+            }
+          ],
+          "managerNote": "Two sites",
+          "extraEntryReviews": {},
+          "payrollLineReviews": {},
+          "weeklyReportOverride": null,
+          "exportedAt": null,
+          "operativeSignedAt": 1797379200000,
+          "operativeSignedByName": "Sam Lee",
+          "operativeSignatureImageBase64": "c2ln",
+          "operativeSignedBookings": [
+            {
+              "bookingId": "B-1",
+              "collection": "bookings",
+              "fingerprint": "2026-12-01|FULL DAY|||||Confirmed",
+              "personId": "U-1",
+              "place": "job:J",
+              "amountPence": 25000
+            }
+          ],
+          "operativeSignedBookingsSignedAt": 1797379200000
+        },
+        "loaded": {
+          "id": "timesheet_U-1_1796083200",
+          "userId": "U-1",
+          "weekStartKey": "2026-12-01",
+          "weekEndKey": "2026-12-15",
+          "priceWorkEntries": [
+            {
+              "id": "PW-1",
+              "title": "First fix",
+              "details": "",
+              "jobNumber": "J-1",
+              "agreedManagerName": "Pat",
+              "startDate": 1796169600000,
+              "endDate": null,
+              "amount": 100,
+              "evidence": [],
+              "managerDecision": "approved",
+              "managerRevisedAmount": null
+            }
+          ],
+          "expenseEntries": [
+            {
+              "id": "EX-1",
+              "title": "Parking",
+              "details": "",
+              "jobNumber": "J-1",
+              "date": 1796256000000,
+              "amount": 160,
+              "evidence": [
+                {
+                  "path": "organizations/ORG/payeClaims/U-1/U-1_1.pdf",
+                  "name": "r.pdf",
+                  "kind": "file"
+                }
+              ],
+              "managerDecision": "approved",
+              "managerRevisedAmount": null
+            }
+          ],
+          "managerNote": "Two sites",
+          "extraEntryReviews": {},
+          "payrollLineReviews": {},
+          "weeklyReportOverride": null,
+          "exportedAt": null
+        },
+        "next": {
+          "id": "timesheet_U-1_1796083200",
+          "userId": "U-1",
+          "weekStartKey": "2026-12-01",
+          "weekEndKey": "2026-12-15",
+          "priceWorkEntries": [
+            {
+              "id": "PW-1",
+              "title": "First fix",
+              "details": "",
+              "jobNumber": "J-1",
+              "agreedManagerName": "Pat",
+              "startDate": 1796169600000,
+              "endDate": null,
+              "amount": 100,
+              "evidence": [],
+              "managerDecision": "approved",
+              "managerRevisedAmount": null
+            }
+          ],
+          "expenseEntries": [
+            {
+              "id": "EX-1",
+              "title": "Parking",
+              "details": "",
+              "jobNumber": "J-1",
+              "date": 1796256000000,
+              "amount": 160,
+              "evidence": [
+                {
+                  "path": "organizations/ORG/payeClaims/U-1/U-1_1.pdf",
+                  "name": "r.pdf",
+                  "kind": "file"
+                }
+              ],
+              "managerDecision": "approved",
+              "managerRevisedAmount": null
+            }
+          ],
+          "managerNote": "Two sites",
+          "extraEntryReviews": {},
+          "payrollLineReviews": {},
+          "weeklyReportOverride": null,
+          "exportedAt": null,
+          "operativeSignedAt": 1797379200000,
+          "operativeSignedByName": "Sam Lee",
+          "operativeSignatureImageBase64": "c2ln",
+          "operativeSignedBookings": [
+            {
+              "bookingId": "B-1",
+              "collection": "bookings",
+              "fingerprint": "2026-12-01|FULL DAY|||||Confirmed",
+              "personId": "U-1",
+              "place": "job:J",
+              "amountPence": 25000
+            }
+          ],
+          "operativeSignedBookingsSignedAt": 1797379200000
+        },
+        "bookingsShown": null
+      },
+      "expected": {
+        "action": "update",
+        "update": {
+          "operativeSignedAt": 1797379200000,
+          "operativeSignedByName": "Sam Lee",
+          "operativeSignatureImageBase64": "c2ln",
+          "operativeSignedBookings": [
+            {
+              "bookingId": "B-1",
+              "collection": "bookings",
+              "fingerprint": "2026-12-01|FULL DAY|||||Confirmed",
+              "personId": "U-1",
+              "place": "job:J",
+              "amountPence": 25000
+            }
+          ],
+          "operativeSignedBookingsSignedAt": 1797379200000
+        },
+        "deleteKeys": [],
+        "timestampFields": [
+          "operativeSignedAt",
+          "operativeSignedBookingsSignedAt"
+        ],
+        "serverTimestampFields": [
+          "updatedAt"
+        ],
+        "withWriteMetadata": true,
+        "refusal": null,
+        "signatureRemoved": false,
+        "entryReviews": {}
+      }
+    },
+    {
+      "function": "signedTimesheetBookingRecordsDiffer",
+      "name": "the pay changed",
+      "input": null,
+      "args": [
+        [
+          {
+            "bookingId": "B-1",
+            "collection": "bookings",
+            "fingerprint": "2026-12-01|FULL DAY|||||Confirmed",
+            "personId": "U-1",
+            "place": "job:J",
+            "amountPence": 25000
+          }
+        ],
+        [
+          {
+            "bookingId": "B-1",
+            "collection": "bookings",
+            "fingerprint": "2026-12-01|FULL DAY|||||Confirmed",
+            "personId": "U-1",
+            "place": "job:J",
+            "amountPence": 20000
+          }
+        ]
+      ],
+      "expected": true
+    },
+    {
+      "function": "signedTimesheetBookingRecordsDiffer",
+      "name": "the same bookings",
+      "input": null,
+      "args": [
+        [
+          {
+            "bookingId": "B-1",
+            "collection": "bookings",
+            "fingerprint": "2026-12-01|FULL DAY|||||Confirmed",
+            "personId": "U-1",
+            "place": "job:J",
+            "amountPence": 25000
+          }
+        ],
+        [
+          {
+            "bookingId": "B-1",
+            "collection": "bookings",
+            "fingerprint": "2026-12-01|FULL DAY|||||Confirmed",
+            "personId": "U-1",
+            "place": "job:J",
+            "amountPence": 25000
+          }
+        ]
+      ],
+      "expected": false
+    },
+    {
+      "function": "overtimeEditValidationError",
+      "name": "07:40 typed",
+      "input": null,
+      "args": [
+        {
+          "start": "07:40",
+          "end": "17:00",
+          "multiplier": null
+        },
+        [
+          {
+            "start": "07:30",
+            "end": "17:00"
+          }
+        ]
+      ],
+      "expected": "Start and finish times go in quarter hours (for example 07:30 or 07:45)."
+    },
+    {
+      "function": "overtimeEditValidationError",
+      "name": "07:45",
+      "input": null,
+      "args": [
+        {
+          "start": "07:45",
+          "end": "17:00",
+          "multiplier": null
+        },
+        [
+          {
+            "start": "07:30",
+            "end": "17:00"
+          }
+        ]
+      ],
+      "expected": null
+    },
+    {
+      "function": "overtimeEditValidationError",
+      "name": "only the rate, on an old booking at 07:40",
+      "input": null,
+      "args": [
+        {
+          "start": "07:40",
+          "end": "17:10",
+          "multiplier": 2
+        },
+        [
+          {
+            "start": "07:40",
+            "end": "17:10"
+          }
+        ]
+      ],
+      "expected": null
+    },
+    {
+      "function": "overtimeEditValidationError",
+      "name": "the finish only, the old start left at 07:40",
+      "input": null,
+      "args": [
+        {
+          "start": "07:40",
+          "end": "17:15",
+          "multiplier": null
+        },
+        [
+          {
+            "start": "07:40",
+            "end": "17:10"
+          }
+        ]
+      ],
+      "expected": null
+    },
+    {
+      "function": "overtimeEditValidationError",
+      "name": "no kept times given",
+      "input": null,
+      "args": [
+        {
+          "start": "07:40",
+          "end": "17:00",
+          "multiplier": null
+        },
+        []
+      ],
+      "expected": "Start and finish times go in quarter hours (for example 07:30 or 07:45)."
+    },
+    {
+      "function": "overtimeChoiceAfter",
+      "name": "the cog at 07:40: nothing changes",
+      "input": null,
+      "args": [
+        {
+          "mark": "tick",
+          "edit": null
+        },
+        {
+          "kind": "cog",
+          "start": "07:40",
+          "end": "17:00",
+          "multiplier": null,
+          "booking": {
+            "workStartTime": "07:30",
+            "workEndTime": "17:00"
+          }
+        }
+      ],
+      "expected": {
+        "mark": "tick",
+        "edit": null
+      }
+    },
+    {
+      "function": "overtimeChoiceAfter",
+      "name": "the cog at 07:45",
+      "input": null,
+      "args": [
+        {
+          "mark": "tick",
+          "edit": null
+        },
+        {
+          "kind": "cog",
+          "start": "07:45",
+          "end": "17:00",
+          "multiplier": null,
+          "booking": {
+            "workStartTime": "07:30",
+            "workEndTime": "17:00"
+          }
+        }
+      ],
+      "expected": {
+        "mark": "none",
+        "edit": {
+          "start": "07:45",
+          "end": "17:00",
+          "multiplier": null
+        }
       }
     },
     {
@@ -67918,6 +69777,55 @@
         "16.09.26 30.09.26"
       ],
       "expected": "Ada Booked timesheet for payment run date 16.09.26 30.09.26.pdf"
+    },
+    {
+      "function": "timesheetExportFileName",
+      "name": "a slash and a backslash in the name",
+      "input": null,
+      "args": [
+        "A/B Fox \\ Sons",
+        "16.09.26 30.09.26"
+      ],
+      "expected": "A-B Fox - Sons timesheet for payment run date 16.09.26 30.09.26.pdf"
+    },
+    {
+      "function": "timesheetExportFileName",
+      "name": "a nickname in double quotes",
+      "input": null,
+      "args": [
+        "Ada \"Ace\"  Booked",
+        "16.09.26 30.09.26"
+      ],
+      "expected": "Ada -Ace-  Booked timesheet for payment run date 16.09.26 30.09.26.pdf"
+    },
+    {
+      "function": "timesheetExportFileName",
+      "name": "a pasted line break",
+      "input": null,
+      "args": [
+        "Ada\nBooked",
+        "16.09.26 30.09.26"
+      ],
+      "expected": "Ada Booked timesheet for payment run date 16.09.26 30.09.26.pdf"
+    },
+    {
+      "function": "timesheetExportFileName",
+      "name": "a very long name: the pay run stays",
+      "input": null,
+      "args": [
+        "Ada Booked Ada Booked Ada Booked Ada Booked Ada Booked Ada Booked Ada Booked Ada Booked Ada Booked Ada Booked Ada Booked Ada Booked Ada Booked Ada Booked Ada Booked Ada Booked Ada Booked Ada Booked Ada Booked Ada Booked Ada Booked Ada Booked Ada Booked Ada Booked Ada Booked Ada Booked Ada Booked Ada Booked Ada Booked Ada Booked ",
+        "16.09.26 30.09.26"
+      ],
+      "expected": "Ada Booked Ada Booked Ada Booked Ada Booked Ada Booked Ada Booked Ada Booked Ada Booked Ada Booked Ada Booked Ada Booked Ada Booked Ada Booked Ada timesheet for payment run date 16.09.26 30.09.26.pdf"
+    },
+    {
+      "function": "fileNameSafeText",
+      "name": "every character a file name cannot hold",
+      "input": null,
+      "args": [
+        "a/b\\c:d?e%f*g|h<i>j\"k l"
+      ],
+      "expected": "a-b-c-d-e-f-g-h-i-j-k l"
     },
     {
       "function": "timesheetGeneratedFileName",
@@ -72624,6 +74532,598 @@
       "expected": "WeeklyReport-20261116.xlsx"
     },
     {
+      "function": "documentDayKey",
+      "name": "a plain day",
+      "input": null,
+      "args": [
+        "2026-10-12",
+        "Europe/London"
+      ],
+      "expected": "2026-10-12"
+    },
+    {
+      "function": "documentDayKey",
+      "name": "a plain day in New Zealand",
+      "input": null,
+      "args": [
+        "2026-10-12",
+        "Pacific/Auckland"
+      ],
+      "expected": "2026-10-12"
+    },
+    {
+      "function": "documentDayKey",
+      "name": "a plain day in Fiji",
+      "input": null,
+      "args": [
+        " 2026-10-12 ",
+        "Pacific/Fiji"
+      ],
+      "expected": "2026-10-12"
+    },
+    {
+      "function": "documentDayKey",
+      "name": "an instant in New Zealand",
+      "input": null,
+      "args": [
+        "2026-10-11T11:00:00.000Z",
+        "Pacific/Auckland"
+      ],
+      "expected": "2026-10-12"
+    },
+    {
+      "function": "documentDayKey",
+      "name": "a stored time in Hawaii",
+      "input": null,
+      "args": [
+        {
+          "seconds": 1791795600,
+          "nanoseconds": 0
+        },
+        "Pacific/Honolulu"
+      ],
+      "expected": "2026-10-11"
+    },
+    {
+      "function": "documentDayKey",
+      "name": "not a real day: read as a date",
+      "input": null,
+      "args": [
+        "2026-02-30",
+        "Europe/London"
+      ],
+      "expected": "2026-03-02"
+    },
+    {
+      "function": "documentDayKey",
+      "name": "no date",
+      "input": null,
+      "args": [
+        "soon",
+        "Europe/London"
+      ],
+      "expected": null
+    },
+    {
+      "function": "canManageDeadlines",
+      "name": "an admin",
+      "input": null,
+      "args": [
+        {
+          "role": "admin"
+        }
+      ],
+      "expected": true
+    },
+    {
+      "function": "canManageDeadlines",
+      "name": "a manager",
+      "input": null,
+      "args": [
+        {
+          "role": "manager"
+        }
+      ],
+      "expected": true
+    },
+    {
+      "function": "canManageDeadlines",
+      "name": "no level stored",
+      "input": null,
+      "args": [
+        {
+          "role": "viewer"
+        }
+      ],
+      "expected": true
+    },
+    {
+      "function": "canManageDeadlines",
+      "name": "an operative",
+      "input": null,
+      "args": [
+        {
+          "role": "operative"
+        }
+      ],
+      "expected": false
+    },
+    {
+      "function": "canManageDeadlines",
+      "name": "a manager in operative mode",
+      "input": null,
+      "args": [
+        {
+          "role": "manager",
+          "permissions": {
+            "operativeMode": true
+          }
+        }
+      ],
+      "expected": false
+    },
+    {
+      "function": "canManageDeadlines",
+      "name": "an admin with a stray operative mode",
+      "input": null,
+      "args": [
+        {
+          "role": "viewer",
+          "permissions": {
+            "adminAccess": true,
+            "operativeMode": true
+          }
+        }
+      ],
+      "expected": true
+    },
+    {
+      "function": "weeklyReportTimesheetFeed",
+      "name": "a New Zealand company, plain days: the whole week",
+      "input": {
+        "weeks": [
+          {
+            "userId": "U-1",
+            "weekStart": "2026-10-12",
+            "weekEnd": "2026-10-16",
+            "override": {
+              "lines": [
+                {
+                  "id": "L-2026-10-12",
+                  "date": "2026-10-12",
+                  "days": 1,
+                  "amount": 200,
+                  "decision": "approved"
+                },
+                {
+                  "id": "L-2026-10-13",
+                  "date": "2026-10-13",
+                  "days": 1,
+                  "amount": 200,
+                  "decision": "approved"
+                },
+                {
+                  "id": "L-2026-10-14",
+                  "date": "2026-10-14",
+                  "days": 1,
+                  "amount": 200,
+                  "decision": "approved"
+                },
+                {
+                  "id": "L-2026-10-15",
+                  "date": "2026-10-15",
+                  "days": 1,
+                  "amount": 200,
+                  "decision": "approved"
+                },
+                {
+                  "id": "L-2026-10-16",
+                  "date": "2026-10-16",
+                  "days": 1,
+                  "amount": 200,
+                  "decision": "approved"
+                }
+              ],
+              "priceWork": [],
+              "expenses": [
+                {
+                  "id": "E-1",
+                  "date": "2026-10-12",
+                  "amount": 12,
+                  "title": "Parking",
+                  "decision": "approved"
+                }
+              ]
+            }
+          }
+        ],
+        "people": [
+          {
+            "id": "U-1",
+            "email": "sam@x.com"
+          }
+        ],
+        "range": {
+          "start": "2026-10-12",
+          "end": "2026-10-16"
+        },
+        "timeZone": "Pacific/Auckland"
+      },
+      "expected": {
+        "weeks": [
+          {
+            "userId": "U-1",
+            "weekStart": "2026-10-12",
+            "weekEnd": "2026-10-16",
+            "override": {
+              "lines": [
+                {
+                  "id": "L-2026-10-12",
+                  "date": "2026-10-12",
+                  "days": 1,
+                  "amount": 200,
+                  "decision": "approved"
+                },
+                {
+                  "id": "L-2026-10-13",
+                  "date": "2026-10-13",
+                  "days": 1,
+                  "amount": 200,
+                  "decision": "approved"
+                },
+                {
+                  "id": "L-2026-10-14",
+                  "date": "2026-10-14",
+                  "days": 1,
+                  "amount": 200,
+                  "decision": "approved"
+                },
+                {
+                  "id": "L-2026-10-15",
+                  "date": "2026-10-15",
+                  "days": 1,
+                  "amount": 200,
+                  "decision": "approved"
+                },
+                {
+                  "id": "L-2026-10-16",
+                  "date": "2026-10-16",
+                  "days": 1,
+                  "amount": 200,
+                  "decision": "approved"
+                }
+              ],
+              "priceWork": [],
+              "expenses": [
+                {
+                  "id": "E-1",
+                  "date": "2026-10-12",
+                  "amount": 12,
+                  "title": "Parking",
+                  "decision": "approved"
+                }
+              ]
+            }
+          }
+        ],
+        "labour": [
+          {
+            "weekIndex": 0,
+            "line": {
+              "id": "L-2026-10-12",
+              "date": "2026-10-12",
+              "days": 1,
+              "amount": 200,
+              "decision": "approved"
+            }
+          },
+          {
+            "weekIndex": 0,
+            "line": {
+              "id": "L-2026-10-13",
+              "date": "2026-10-13",
+              "days": 1,
+              "amount": 200,
+              "decision": "approved"
+            }
+          },
+          {
+            "weekIndex": 0,
+            "line": {
+              "id": "L-2026-10-14",
+              "date": "2026-10-14",
+              "days": 1,
+              "amount": 200,
+              "decision": "approved"
+            }
+          },
+          {
+            "weekIndex": 0,
+            "line": {
+              "id": "L-2026-10-15",
+              "date": "2026-10-15",
+              "days": 1,
+              "amount": 200,
+              "decision": "approved"
+            }
+          },
+          {
+            "weekIndex": 0,
+            "line": {
+              "id": "L-2026-10-16",
+              "date": "2026-10-16",
+              "days": 1,
+              "amount": 200,
+              "decision": "approved"
+            }
+          }
+        ],
+        "priceWork": [],
+        "expenses": [
+          {
+            "weekIndex": 0,
+            "line": {
+              "id": "E-1",
+              "date": "2026-10-12",
+              "amount": 12,
+              "title": "Parking",
+              "decision": "approved"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "function": "weeklyReportPayRows",
+      "name": "a New Zealand company: Monday of the signed week is paid too",
+      "input": {
+        "people": [
+          {
+            "id": "U-1",
+            "name": "Sam Lee",
+            "ids": [
+              "U-1"
+            ],
+            "user": {
+              "id": "U-1",
+              "payBasis": "day",
+              "dayRate": 200,
+              "employmentType": "self_employed"
+            },
+            "hasLineManager": true
+          }
+        ],
+        "bookings": [],
+        "timesheetWeeks": [
+          {
+            "userId": "U-1",
+            "weekStart": {
+              "seconds": 1791716400,
+              "nanoseconds": 0
+            },
+            "weekEnd": {
+              "seconds": 1792062000,
+              "nanoseconds": 0
+            },
+            "override": {
+              "lines": [
+                {
+                  "id": "L-2026-10-12",
+                  "date": {
+                    "seconds": 1791716400,
+                    "nanoseconds": 0
+                  },
+                  "days": 1,
+                  "amount": 200,
+                  "decision": "approved"
+                },
+                {
+                  "id": "L-2026-10-13",
+                  "date": {
+                    "seconds": 1791802800,
+                    "nanoseconds": 0
+                  },
+                  "days": 1,
+                  "amount": 200,
+                  "decision": "approved"
+                },
+                {
+                  "id": "L-2026-10-14",
+                  "date": {
+                    "seconds": 1791889200,
+                    "nanoseconds": 0
+                  },
+                  "days": 1,
+                  "amount": 200,
+                  "decision": "approved"
+                },
+                {
+                  "id": "L-2026-10-15",
+                  "date": {
+                    "seconds": 1791975600,
+                    "nanoseconds": 0
+                  },
+                  "days": 1,
+                  "amount": 200,
+                  "decision": "approved"
+                },
+                {
+                  "id": "L-2026-10-16",
+                  "date": {
+                    "seconds": 1792062000,
+                    "nanoseconds": 0
+                  },
+                  "days": 1,
+                  "amount": 200,
+                  "decision": "approved"
+                }
+              ],
+              "priceWork": [],
+              "expenses": []
+            }
+          }
+        ],
+        "organization": {
+          "standardDayStart": "07:30",
+          "standardDayEnd": "16:00",
+          "unpaidBreakMinutes": 30,
+          "standardPaidHours": 8,
+          "breakWindowStart": "12:00",
+          "breakWindowEnd": "12:30",
+          "weekdayOutsideStandardMultiplier": 1.5,
+          "saturday": {
+            "allHoursAtMultiplierMode": false,
+            "allHoursMultiplier": 2,
+            "definedWindowStart": "07:30",
+            "definedWindowEnd": "13:00",
+            "countsAsStandardHours": 8,
+            "outsideWindowMultiplier": 2,
+            "sameAsSaturday": false,
+            "breakPaid": true
+          },
+          "sunday": {
+            "allHoursAtMultiplierMode": true,
+            "allHoursMultiplier": 2,
+            "definedWindowStart": "07:30",
+            "definedWindowEnd": "16:00",
+            "countsAsStandardHours": 8,
+            "outsideWindowMultiplier": 2,
+            "sameAsSaturday": false,
+            "breakPaid": true
+          },
+          "paidHoursDerived": true
+        },
+        "payRateHistory": [],
+        "range": {
+          "start": "2026-10-12",
+          "end": "2026-10-16"
+        },
+        "timeZone": "Pacific/Auckland",
+        "currency": "NZD",
+        "showAllPay": true
+      },
+      "expected": {
+        "people": [
+          {
+            "personId": "U-1",
+            "person": "Sam Lee",
+            "lines": [
+              {
+                "kind": "weekdayStandard",
+                "payBasis": "day",
+                "dates": "12–16 Oct",
+                "startDayKey": "2026-10-12",
+                "endDayKey": "2026-10-16",
+                "line": "Weekday standard · signed timesheet",
+                "hours": 0,
+                "days": 0,
+                "daysExact": 0,
+                "rate": 0,
+                "rateText": "NZ$0.00/day",
+                "pay": 1000,
+                "isPaye": false,
+                "source": "signed",
+                "divisor": 8,
+                "multiplier": null
+              }
+            ],
+            "personTotal": 1000,
+            "personTotalLabel": null,
+            "paySubject": null,
+            "check": {
+              "state": "notStarted",
+              "stateLabel": "Timesheet: Not started",
+              "label": "Timesheet: Not started · no timesheet yet",
+              "tone": "neutral",
+              "invoiceTotal": null,
+              "reportTotal": null,
+              "awaitingClaims": null,
+              "matches": false,
+              "changedSinceSigned": false,
+              "partialRun": false,
+              "showingSignedFigures": false,
+              "awaitingResign": false
+            }
+          }
+        ],
+        "grandTotal": 1000,
+        "hiddenPeople": 0,
+        "paidDays": [
+          {
+            "personId": "U-1",
+            "bookingPersonId": "U-1",
+            "dayKey": "2026-10-12",
+            "jobId": null,
+            "jobNumber": "",
+            "jobName": "",
+            "locationKind": "",
+            "hours": 0,
+            "days": 0,
+            "source": "signed",
+            "bookingId": "",
+            "time": "Timesheet"
+          },
+          {
+            "personId": "U-1",
+            "bookingPersonId": "U-1",
+            "dayKey": "2026-10-13",
+            "jobId": null,
+            "jobNumber": "",
+            "jobName": "",
+            "locationKind": "",
+            "hours": 0,
+            "days": 0,
+            "source": "signed",
+            "bookingId": "",
+            "time": "Timesheet"
+          },
+          {
+            "personId": "U-1",
+            "bookingPersonId": "U-1",
+            "dayKey": "2026-10-14",
+            "jobId": null,
+            "jobNumber": "",
+            "jobName": "",
+            "locationKind": "",
+            "hours": 0,
+            "days": 0,
+            "source": "signed",
+            "bookingId": "",
+            "time": "Timesheet"
+          },
+          {
+            "personId": "U-1",
+            "bookingPersonId": "U-1",
+            "dayKey": "2026-10-15",
+            "jobId": null,
+            "jobNumber": "",
+            "jobName": "",
+            "locationKind": "",
+            "hours": 0,
+            "days": 0,
+            "source": "signed",
+            "bookingId": "",
+            "time": "Timesheet"
+          },
+          {
+            "personId": "U-1",
+            "bookingPersonId": "U-1",
+            "dayKey": "2026-10-16",
+            "jobId": null,
+            "jobNumber": "",
+            "jobName": "",
+            "locationKind": "",
+            "hours": 0,
+            "days": 0,
+            "source": "signed",
+            "bookingId": "",
+            "time": "Timesheet"
+          }
+        ],
+        "unmatchedBookingIds": []
+      }
+    },
+    {
       "function": "weeklyReportPeriodText",
       "name": "across two years",
       "input": {
@@ -75019,6 +77519,35 @@
         "ready": false,
         "failedNames": [],
         "message": "Could not load overtime, price work and expense records, so this report cannot be built yet. Try again."
+      }
+    },
+    {
+      "function": "reportReadsCheck",
+      "name": "bookings and jobs only from the phone's own copy",
+      "input": {
+        "bookingsFailed": true
+      },
+      "expected": {
+        "ready": false,
+        "failedNames": [],
+        "message": "Could not load bookings and jobs, so this report cannot be built yet. Try again."
+      }
+    },
+    {
+      "function": "reportReadsCheck",
+      "name": "bookings and one person’s timesheets",
+      "input": {
+        "bookingsFailed": true,
+        "timesheetsFailedNames": [
+          "Jo Lee"
+        ]
+      },
+      "expected": {
+        "ready": false,
+        "failedNames": [
+          "Jo Lee"
+        ],
+        "message": "Could not load bookings and jobs and timesheets for Jo Lee, so this report cannot be built yet. Try again."
       }
     },
     {
@@ -90921,6 +93450,11 @@
             "relatedId": "job-1",
             "catalogue": "projects"
           }
+        ],
+        "sameTalk": true,
+        "notOnIssueUserIds": [
+          "U-2",
+          "U-3"
         ]
       }
     },
@@ -91098,7 +93632,374 @@
             "relatedId": "job-1",
             "catalogue": "projects"
           }
+        ],
+        "sameTalk": true,
+        "notOnIssueUserIds": [
+          "U-1",
+          "U-4",
+          "U-3"
         ]
+      }
+    },
+    {
+      "function": "toolboxTalkIssueWrite",
+      "name": "a retry with more people: who the stored talk does not hold",
+      "input": {
+        "jobId": "job-1",
+        "jobCollection": "projects",
+        "siteName": "Station Road",
+        "roster": [
+          {
+            "id": "U-1",
+            "email": "u-1@site.test",
+            "firstName": "Ann",
+            "surname": "Test",
+            "role": "operative",
+            "operativeMode": true,
+            "isActive": true,
+            "passwordSet": true,
+            "tradeTypePreset": "Electrician",
+            "formerUserIds": [
+              "old-ann"
+            ]
+          },
+          {
+            "id": "U-1B",
+            "email": "U-1@site.test",
+            "firstName": "Ann",
+            "surname": "Test",
+            "role": "operative",
+            "operativeMode": true,
+            "isActive": false,
+            "passwordSet": true
+          },
+          {
+            "id": "U-2",
+            "email": "u-2@site.test",
+            "firstName": "Bo",
+            "surname": "Test",
+            "role": "operative",
+            "operativeMode": true,
+            "isActive": true,
+            "passwordSet": true,
+            "tradeTypePreset": "Other",
+            "tradeTypeCustom": "Glazier"
+          },
+          {
+            "id": "U-3",
+            "email": "u-3@site.test",
+            "firstName": "Cy",
+            "surname": "Test",
+            "role": "manager",
+            "operativeMode": false,
+            "isActive": true,
+            "passwordSet": true,
+            "manager": true
+          },
+          {
+            "id": "U-4",
+            "email": "u-4@site.test",
+            "firstName": "Di",
+            "surname": "Test",
+            "role": "admin",
+            "operativeMode": false,
+            "isActive": true,
+            "passwordSet": true,
+            "adminAccess": true
+          },
+          {
+            "id": "U-5",
+            "email": "u-5@site.test",
+            "firstName": "Not signed up",
+            "surname": "Test",
+            "role": "operative",
+            "operativeMode": true,
+            "isActive": true,
+            "passwordSet": false
+          },
+          {
+            "id": "U-6",
+            "email": "u-6@site.test",
+            "firstName": "Left",
+            "surname": "Test",
+            "role": "operative",
+            "operativeMode": true,
+            "isActive": false,
+            "passwordSet": true
+          },
+          {
+            "id": "U-7",
+            "email": "",
+            "firstName": "Ghost",
+            "surname": "Test",
+            "role": "operative",
+            "operativeMode": true,
+            "isActive": true,
+            "passwordSet": false,
+            "ghost": true
+          },
+          {
+            "id": "U-8",
+            "email": "",
+            "firstName": "Deleted user",
+            "surname": "",
+            "role": "operative",
+            "operativeMode": true,
+            "isActive": true,
+            "passwordSet": true
+          }
+        ],
+        "nowMs": 1798104600000,
+        "timeZone": "Europe/London",
+        "issueId": "issue-1",
+        "talk": {
+          "id": "TBT-GEN-001",
+          "referenceCode": "TBT-GEN-001",
+          "title": "Ladders",
+          "category": "General",
+          "isGeneral": true,
+          "trades": [],
+          "purpose": "Why: Ladders",
+          "keyPoints": [
+            "One",
+            "Two"
+          ],
+          "source": "library",
+          "status": "approved",
+          "fileURL": null
+        },
+        "issuer": {
+          "id": "U-3",
+          "email": "u-3@site.test",
+          "firstName": "Cy",
+          "surname": "Test",
+          "role": "manager",
+          "operativeMode": false,
+          "isActive": true,
+          "passwordSet": true,
+          "manager": true
+        },
+        "recipientUserIds": [
+          "old-ann",
+          "U-1",
+          "U-2"
+        ],
+        "includeIssuer": true,
+        "stored": {
+          "issues": [
+            {
+              "id": "ISSUE-1",
+              "talkId": "tbt-gen-001",
+              "recipientUserIds": [
+                "U-2"
+              ]
+            }
+          ]
+        }
+      },
+      "expected": {
+        "action": "none",
+        "update": {},
+        "deleteKeys": [],
+        "timestampFields": [],
+        "serverTimestampFields": [],
+        "withWriteMetadata": false,
+        "refusal": null,
+        "message": null,
+        "notices": [
+          {
+            "id": "E4E1B638-9A88-4DD1-9447-FB8C6556D8FA",
+            "type": "toolbox_talk_issued",
+            "title": "Toolbox talk issued",
+            "message": "Cy Test issued Ladders on Station Road.",
+            "userId": "U-2",
+            "relatedId": "job-1",
+            "catalogue": "projects"
+          }
+        ],
+        "sameTalk": true,
+        "notOnIssueUserIds": [
+          "old-ann",
+          "U-3"
+        ]
+      }
+    },
+    {
+      "function": "toolboxTalkIssueWrite",
+      "name": "a retry with another talk",
+      "input": {
+        "jobId": "job-1",
+        "jobCollection": "projects",
+        "siteName": "Station Road",
+        "roster": [
+          {
+            "id": "U-1",
+            "email": "u-1@site.test",
+            "firstName": "Ann",
+            "surname": "Test",
+            "role": "operative",
+            "operativeMode": true,
+            "isActive": true,
+            "passwordSet": true,
+            "tradeTypePreset": "Electrician",
+            "formerUserIds": [
+              "old-ann"
+            ]
+          },
+          {
+            "id": "U-1B",
+            "email": "U-1@site.test",
+            "firstName": "Ann",
+            "surname": "Test",
+            "role": "operative",
+            "operativeMode": true,
+            "isActive": false,
+            "passwordSet": true
+          },
+          {
+            "id": "U-2",
+            "email": "u-2@site.test",
+            "firstName": "Bo",
+            "surname": "Test",
+            "role": "operative",
+            "operativeMode": true,
+            "isActive": true,
+            "passwordSet": true,
+            "tradeTypePreset": "Other",
+            "tradeTypeCustom": "Glazier"
+          },
+          {
+            "id": "U-3",
+            "email": "u-3@site.test",
+            "firstName": "Cy",
+            "surname": "Test",
+            "role": "manager",
+            "operativeMode": false,
+            "isActive": true,
+            "passwordSet": true,
+            "manager": true
+          },
+          {
+            "id": "U-4",
+            "email": "u-4@site.test",
+            "firstName": "Di",
+            "surname": "Test",
+            "role": "admin",
+            "operativeMode": false,
+            "isActive": true,
+            "passwordSet": true,
+            "adminAccess": true
+          },
+          {
+            "id": "U-5",
+            "email": "u-5@site.test",
+            "firstName": "Not signed up",
+            "surname": "Test",
+            "role": "operative",
+            "operativeMode": true,
+            "isActive": true,
+            "passwordSet": false
+          },
+          {
+            "id": "U-6",
+            "email": "u-6@site.test",
+            "firstName": "Left",
+            "surname": "Test",
+            "role": "operative",
+            "operativeMode": true,
+            "isActive": false,
+            "passwordSet": true
+          },
+          {
+            "id": "U-7",
+            "email": "",
+            "firstName": "Ghost",
+            "surname": "Test",
+            "role": "operative",
+            "operativeMode": true,
+            "isActive": true,
+            "passwordSet": false,
+            "ghost": true
+          },
+          {
+            "id": "U-8",
+            "email": "",
+            "firstName": "Deleted user",
+            "surname": "",
+            "role": "operative",
+            "operativeMode": true,
+            "isActive": true,
+            "passwordSet": true
+          }
+        ],
+        "nowMs": 1798104600000,
+        "timeZone": "Europe/London",
+        "issueId": "issue-1",
+        "talk": {
+          "id": "TBT-GEN-099",
+          "referenceCode": "TBT-GEN-099",
+          "title": "Ladders",
+          "category": "General",
+          "isGeneral": true,
+          "trades": [],
+          "purpose": "Why: Ladders",
+          "keyPoints": [
+            "One",
+            "Two"
+          ],
+          "source": "library",
+          "status": "approved",
+          "fileURL": null
+        },
+        "issuer": {
+          "id": "U-3",
+          "email": "u-3@site.test",
+          "firstName": "Cy",
+          "surname": "Test",
+          "role": "manager",
+          "operativeMode": false,
+          "isActive": true,
+          "passwordSet": true,
+          "manager": true
+        },
+        "recipientUserIds": [
+          "U-2"
+        ],
+        "includeIssuer": false,
+        "stored": {
+          "issues": [
+            {
+              "id": "ISSUE-1",
+              "talkId": "tbt-gen-001",
+              "recipientUserIds": [
+                "U-2"
+              ]
+            }
+          ]
+        }
+      },
+      "expected": {
+        "action": "none",
+        "update": {},
+        "deleteKeys": [],
+        "timestampFields": [],
+        "serverTimestampFields": [],
+        "withWriteMetadata": false,
+        "refusal": null,
+        "message": null,
+        "notices": [
+          {
+            "id": "E4E1B638-9A88-4DD1-9447-FB8C6556D8FA",
+            "type": "toolbox_talk_issued",
+            "title": "Toolbox talk issued",
+            "message": "Cy Test issued Toolbox talk on Station Road.",
+            "userId": "U-2",
+            "relatedId": "job-1",
+            "catalogue": "projects"
+          }
+        ],
+        "sameTalk": false,
+        "notOnIssueUserIds": []
       }
     },
     {
@@ -92091,6 +94992,10 @@
             "relatedId": "job-1",
             "catalogue": "projects"
           }
+        ],
+        "addedUserIds": [
+          "U-2",
+          "U-4"
         ]
       }
     },
@@ -92273,8 +95178,660 @@
         "withWriteMetadata": false,
         "refusal": null,
         "message": null,
-        "notices": []
+        "notices": [],
+        "addedUserIds": []
       }
+    },
+    {
+      "function": "toolboxTalkAddRecipientsWrite",
+      "name": "the same people again",
+      "input": {
+        "jobId": "job-1",
+        "jobCollection": "projects",
+        "siteName": "Station Road",
+        "roster": [
+          {
+            "id": "U-1",
+            "email": "u-1@site.test",
+            "firstName": "Ann",
+            "surname": "Test",
+            "role": "operative",
+            "operativeMode": true,
+            "isActive": true,
+            "passwordSet": true,
+            "tradeTypePreset": "Electrician",
+            "formerUserIds": [
+              "old-ann"
+            ]
+          },
+          {
+            "id": "U-1B",
+            "email": "U-1@site.test",
+            "firstName": "Ann",
+            "surname": "Test",
+            "role": "operative",
+            "operativeMode": true,
+            "isActive": false,
+            "passwordSet": true
+          },
+          {
+            "id": "U-2",
+            "email": "u-2@site.test",
+            "firstName": "Bo",
+            "surname": "Test",
+            "role": "operative",
+            "operativeMode": true,
+            "isActive": true,
+            "passwordSet": true,
+            "tradeTypePreset": "Other",
+            "tradeTypeCustom": "Glazier"
+          },
+          {
+            "id": "U-3",
+            "email": "u-3@site.test",
+            "firstName": "Cy",
+            "surname": "Test",
+            "role": "manager",
+            "operativeMode": false,
+            "isActive": true,
+            "passwordSet": true,
+            "manager": true
+          },
+          {
+            "id": "U-4",
+            "email": "u-4@site.test",
+            "firstName": "Di",
+            "surname": "Test",
+            "role": "admin",
+            "operativeMode": false,
+            "isActive": true,
+            "passwordSet": true,
+            "adminAccess": true
+          },
+          {
+            "id": "U-5",
+            "email": "u-5@site.test",
+            "firstName": "Not signed up",
+            "surname": "Test",
+            "role": "operative",
+            "operativeMode": true,
+            "isActive": true,
+            "passwordSet": false
+          },
+          {
+            "id": "U-6",
+            "email": "u-6@site.test",
+            "firstName": "Left",
+            "surname": "Test",
+            "role": "operative",
+            "operativeMode": true,
+            "isActive": false,
+            "passwordSet": true
+          },
+          {
+            "id": "U-7",
+            "email": "",
+            "firstName": "Ghost",
+            "surname": "Test",
+            "role": "operative",
+            "operativeMode": true,
+            "isActive": true,
+            "passwordSet": false,
+            "ghost": true
+          },
+          {
+            "id": "U-8",
+            "email": "",
+            "firstName": "Deleted user",
+            "surname": "",
+            "role": "operative",
+            "operativeMode": true,
+            "isActive": true,
+            "passwordSet": true
+          }
+        ],
+        "nowMs": 1798104660000,
+        "timeZone": "Europe/London",
+        "stored": {
+          "parentId": "job-1",
+          "talks": [
+            {
+              "id": "TBT-GEN-001",
+              "title": "Ladders"
+            }
+          ],
+          "issues": [
+            {
+              "id": "ISSUE-1",
+              "projectId": "job-1",
+              "talkId": "TBT-GEN-001",
+              "weekCommencing": {
+                "seconds": 1765756800,
+                "nanoseconds": 0
+              },
+              "issuedByUserId": "U-3",
+              "issuedAt": {
+                "seconds": 1765789200,
+                "nanoseconds": 0
+              },
+              "recipientUserIds": [
+                "old-ann",
+                "U-2"
+              ],
+              "status": "awaiting"
+            }
+          ],
+          "signatures": [
+            {
+              "id": "C144C0F8-9135-4418-81E8-4797DDEB42A9",
+              "issueId": "ISSUE-1",
+              "userId": "U-2",
+              "status": "pending",
+              "readConfirmed": false
+            },
+            {
+              "id": "SIG-1",
+              "issueId": "ISSUE-1",
+              "userId": "old-ann",
+              "status": "signed",
+              "readConfirmed": true,
+              "signedAt": {
+                "seconds": 1765800000,
+                "nanoseconds": 0
+              }
+            }
+          ]
+        },
+        "issueId": "issue-1",
+        "sender": {
+          "id": "U-2",
+          "email": "u-2@site.test",
+          "firstName": "Bo",
+          "surname": "Test",
+          "role": "operative",
+          "operativeMode": true,
+          "isActive": true,
+          "passwordSet": true,
+          "tradeTypePreset": "Other",
+          "tradeTypeCustom": "Glazier"
+        },
+        "talkTitle": "Ladders",
+        "addedUserIds": [
+          "U-2"
+        ]
+      },
+      "expected": {
+        "action": "none",
+        "update": {},
+        "deleteKeys": [],
+        "timestampFields": [],
+        "serverTimestampFields": [],
+        "withWriteMetadata": false,
+        "refusal": null,
+        "message": null,
+        "notices": [],
+        "addedUserIds": []
+      }
+    },
+    {
+      "function": "toolboxTalkAddRecipientsWrite",
+      "name": "a try again after a lost answer: told under the ids of the first try",
+      "input": {
+        "jobId": "job-1",
+        "jobCollection": "projects",
+        "siteName": "Station Road",
+        "roster": [
+          {
+            "id": "U-1",
+            "email": "u-1@site.test",
+            "firstName": "Ann",
+            "surname": "Test",
+            "role": "operative",
+            "operativeMode": true,
+            "isActive": true,
+            "passwordSet": true,
+            "tradeTypePreset": "Electrician",
+            "formerUserIds": [
+              "old-ann"
+            ]
+          },
+          {
+            "id": "U-1B",
+            "email": "U-1@site.test",
+            "firstName": "Ann",
+            "surname": "Test",
+            "role": "operative",
+            "operativeMode": true,
+            "isActive": false,
+            "passwordSet": true
+          },
+          {
+            "id": "U-2",
+            "email": "u-2@site.test",
+            "firstName": "Bo",
+            "surname": "Test",
+            "role": "operative",
+            "operativeMode": true,
+            "isActive": true,
+            "passwordSet": true,
+            "tradeTypePreset": "Other",
+            "tradeTypeCustom": "Glazier"
+          },
+          {
+            "id": "U-3",
+            "email": "u-3@site.test",
+            "firstName": "Cy",
+            "surname": "Test",
+            "role": "manager",
+            "operativeMode": false,
+            "isActive": true,
+            "passwordSet": true,
+            "manager": true
+          },
+          {
+            "id": "U-4",
+            "email": "u-4@site.test",
+            "firstName": "Di",
+            "surname": "Test",
+            "role": "admin",
+            "operativeMode": false,
+            "isActive": true,
+            "passwordSet": true,
+            "adminAccess": true
+          },
+          {
+            "id": "U-5",
+            "email": "u-5@site.test",
+            "firstName": "Not signed up",
+            "surname": "Test",
+            "role": "operative",
+            "operativeMode": true,
+            "isActive": true,
+            "passwordSet": false
+          },
+          {
+            "id": "U-6",
+            "email": "u-6@site.test",
+            "firstName": "Left",
+            "surname": "Test",
+            "role": "operative",
+            "operativeMode": true,
+            "isActive": false,
+            "passwordSet": true
+          },
+          {
+            "id": "U-7",
+            "email": "",
+            "firstName": "Ghost",
+            "surname": "Test",
+            "role": "operative",
+            "operativeMode": true,
+            "isActive": true,
+            "passwordSet": false,
+            "ghost": true
+          },
+          {
+            "id": "U-8",
+            "email": "",
+            "firstName": "Deleted user",
+            "surname": "",
+            "role": "operative",
+            "operativeMode": true,
+            "isActive": true,
+            "passwordSet": true
+          }
+        ],
+        "nowMs": 1798104660000,
+        "timeZone": "Europe/London",
+        "stored": {
+          "parentId": "job-1",
+          "talks": [
+            {
+              "id": "TBT-GEN-001",
+              "title": "Ladders"
+            }
+          ],
+          "issues": [
+            {
+              "id": "ISSUE-1",
+              "projectId": "job-1",
+              "talkId": "TBT-GEN-001",
+              "weekCommencing": {
+                "seconds": 1765756800,
+                "nanoseconds": 0
+              },
+              "issuedByUserId": "U-3",
+              "issuedAt": {
+                "seconds": 1765789200,
+                "nanoseconds": 0
+              },
+              "recipientUserIds": [
+                "old-ann",
+                "U-2"
+              ],
+              "status": "awaiting"
+            }
+          ],
+          "signatures": [
+            {
+              "id": "C144C0F8-9135-4418-81E8-4797DDEB42A9",
+              "issueId": "ISSUE-1",
+              "userId": "U-2",
+              "status": "pending",
+              "readConfirmed": false
+            },
+            {
+              "id": "SIG-1",
+              "issueId": "ISSUE-1",
+              "userId": "old-ann",
+              "status": "signed",
+              "readConfirmed": true,
+              "signedAt": {
+                "seconds": 1765800000,
+                "nanoseconds": 0
+              }
+            }
+          ]
+        },
+        "issueId": "issue-1",
+        "sender": {
+          "id": "U-2",
+          "email": "u-2@site.test",
+          "firstName": "Bo",
+          "surname": "Test",
+          "role": "operative",
+          "operativeMode": true,
+          "isActive": true,
+          "passwordSet": true,
+          "tradeTypePreset": "Other",
+          "tradeTypeCustom": "Glazier"
+        },
+        "talkTitle": "Ladders",
+        "addedUserIds": [
+          "U-2"
+        ],
+        "earlierTry": {
+          "nowMs": 1798104600000,
+          "addedUserIds": [
+            "U-2"
+          ]
+        }
+      },
+      "expected": {
+        "action": "none",
+        "update": {},
+        "deleteKeys": [],
+        "timestampFields": [],
+        "serverTimestampFields": [],
+        "withWriteMetadata": false,
+        "refusal": null,
+        "message": null,
+        "notices": [],
+        "addedUserIds": []
+      }
+    },
+    {
+      "function": "toolboxTalkAddRecipientsWrite",
+      "name": "a try again that was never stored",
+      "input": {
+        "jobId": "job-1",
+        "jobCollection": "projects",
+        "siteName": "Station Road",
+        "roster": [
+          {
+            "id": "U-1",
+            "email": "u-1@site.test",
+            "firstName": "Ann",
+            "surname": "Test",
+            "role": "operative",
+            "operativeMode": true,
+            "isActive": true,
+            "passwordSet": true,
+            "tradeTypePreset": "Electrician",
+            "formerUserIds": [
+              "old-ann"
+            ]
+          },
+          {
+            "id": "U-1B",
+            "email": "U-1@site.test",
+            "firstName": "Ann",
+            "surname": "Test",
+            "role": "operative",
+            "operativeMode": true,
+            "isActive": false,
+            "passwordSet": true
+          },
+          {
+            "id": "U-2",
+            "email": "u-2@site.test",
+            "firstName": "Bo",
+            "surname": "Test",
+            "role": "operative",
+            "operativeMode": true,
+            "isActive": true,
+            "passwordSet": true,
+            "tradeTypePreset": "Other",
+            "tradeTypeCustom": "Glazier"
+          },
+          {
+            "id": "U-3",
+            "email": "u-3@site.test",
+            "firstName": "Cy",
+            "surname": "Test",
+            "role": "manager",
+            "operativeMode": false,
+            "isActive": true,
+            "passwordSet": true,
+            "manager": true
+          },
+          {
+            "id": "U-4",
+            "email": "u-4@site.test",
+            "firstName": "Di",
+            "surname": "Test",
+            "role": "admin",
+            "operativeMode": false,
+            "isActive": true,
+            "passwordSet": true,
+            "adminAccess": true
+          },
+          {
+            "id": "U-5",
+            "email": "u-5@site.test",
+            "firstName": "Not signed up",
+            "surname": "Test",
+            "role": "operative",
+            "operativeMode": true,
+            "isActive": true,
+            "passwordSet": false
+          },
+          {
+            "id": "U-6",
+            "email": "u-6@site.test",
+            "firstName": "Left",
+            "surname": "Test",
+            "role": "operative",
+            "operativeMode": true,
+            "isActive": false,
+            "passwordSet": true
+          },
+          {
+            "id": "U-7",
+            "email": "",
+            "firstName": "Ghost",
+            "surname": "Test",
+            "role": "operative",
+            "operativeMode": true,
+            "isActive": true,
+            "passwordSet": false,
+            "ghost": true
+          },
+          {
+            "id": "U-8",
+            "email": "",
+            "firstName": "Deleted user",
+            "surname": "",
+            "role": "operative",
+            "operativeMode": true,
+            "isActive": true,
+            "passwordSet": true
+          }
+        ],
+        "nowMs": 1798104660000,
+        "timeZone": "Europe/London",
+        "stored": {
+          "parentId": "job-1",
+          "talks": [
+            {
+              "id": "TBT-GEN-001",
+              "title": "Ladders"
+            }
+          ],
+          "issues": [
+            {
+              "id": "ISSUE-1",
+              "projectId": "job-1",
+              "talkId": "TBT-GEN-001",
+              "weekCommencing": {
+                "seconds": 1765756800,
+                "nanoseconds": 0
+              },
+              "issuedByUserId": "U-3",
+              "issuedAt": {
+                "seconds": 1765789200,
+                "nanoseconds": 0
+              },
+              "recipientUserIds": [
+                "old-ann"
+              ],
+              "status": "completed"
+            }
+          ],
+          "signatures": [
+            {
+              "id": "SIG-1",
+              "issueId": "ISSUE-1",
+              "userId": "old-ann",
+              "status": "signed",
+              "readConfirmed": true,
+              "signedAt": {
+                "seconds": 1765800000,
+                "nanoseconds": 0
+              }
+            }
+          ]
+        },
+        "issueId": "issue-1",
+        "sender": {
+          "id": "U-2",
+          "email": "u-2@site.test",
+          "firstName": "Bo",
+          "surname": "Test",
+          "role": "operative",
+          "operativeMode": true,
+          "isActive": true,
+          "passwordSet": true,
+          "tradeTypePreset": "Other",
+          "tradeTypeCustom": "Glazier"
+        },
+        "talkTitle": "Ladders",
+        "addedUserIds": [
+          "U-2"
+        ],
+        "earlierTry": {
+          "nowMs": 1798104600000,
+          "addedUserIds": [
+            "U-2"
+          ]
+        }
+      },
+      "expected": {
+        "action": "update",
+        "update": {
+          "issues": [
+            {
+              "id": "ISSUE-1",
+              "projectId": "job-1",
+              "talkId": "TBT-GEN-001",
+              "weekCommencing": {
+                "seconds": 1765756800,
+                "nanoseconds": 0
+              },
+              "issuedByUserId": "U-3",
+              "issuedAt": {
+                "seconds": 1765789200,
+                "nanoseconds": 0
+              },
+              "recipientUserIds": [
+                "old-ann",
+                "U-2"
+              ],
+              "status": "awaiting"
+            }
+          ],
+          "signatures": [
+            {
+              "id": "C144C0F8-9135-4418-81E8-4797DDEB42A9",
+              "issueId": "ISSUE-1",
+              "userId": "U-2",
+              "status": "pending",
+              "readConfirmed": false
+            },
+            {
+              "id": "SIG-1",
+              "issueId": "ISSUE-1",
+              "userId": "old-ann",
+              "status": "signed",
+              "readConfirmed": true,
+              "signedAt": {
+                "seconds": 1765800000,
+                "nanoseconds": 0
+              }
+            }
+          ]
+        },
+        "deleteKeys": [],
+        "timestampFields": [
+          "issues.0.weekCommencing",
+          "issues.0.issuedAt",
+          "signatures.1.signedAt"
+        ],
+        "serverTimestampFields": [
+          "updatedAt"
+        ],
+        "withWriteMetadata": true,
+        "refusal": null,
+        "message": null,
+        "notices": [],
+        "addedUserIds": [
+          "U-2"
+        ]
+      }
+    },
+    {
+      "function": "toolboxTalkNotNotifiedText",
+      "name": "nobody",
+      "input": 0,
+      "expected": ""
+    },
+    {
+      "function": "toolboxTalkNotNotifiedText",
+      "name": "one person",
+      "input": 1,
+      "expected": "The talk is saved, but 1 person could not be notified. They will still see it to sign in the app."
+    },
+    {
+      "function": "toolboxTalkNotNotifiedText",
+      "name": "a scheduled talk",
+      "input": null,
+      "args": [
+        2,
+        {
+          "scheduled": true
+        }
+      ],
+      "expected": "The talk is scheduled, but 2 people could not be notified. They will see it to sign in the app once it goes out."
     },
     {
       "function": "toolboxTalkAddRecipientsWrite",
