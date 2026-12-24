@@ -35274,6 +35274,262 @@
       ]
     },
     {
+      "function": "schedulablePeople",
+      "name": "managers: on the job, on another job, in the office",
+      "input": {
+        "jobId": "job-1",
+        "bookings": [
+          {
+            "operativeId": "U-PIP",
+            "projectId": "job-1"
+          }
+        ],
+        "managerSiteBookings": [
+          {
+            "userId": "u-mo",
+            "locationType": "project",
+            "locationId": "JOB-1",
+            "status": "Confirmed"
+          },
+          {
+            "userId": "U-NAT",
+            "locationType": "project",
+            "locationId": "job-2"
+          },
+          {
+            "userId": "U-OLA",
+            "locationType": "office",
+            "locationId": "job-1"
+          }
+        ],
+        "users": [
+          {
+            "id": "U-MO",
+            "email": "mo@x.test",
+            "firstName": "Mo",
+            "surname": "Lee",
+            "role": "manager",
+            "manager": true,
+            "formerUserIds": [
+              "U-MO-OLD"
+            ]
+          },
+          {
+            "id": "U-NAT",
+            "email": "nat@x.test",
+            "firstName": "Nat",
+            "surname": "Orr",
+            "role": "admin",
+            "adminAccess": true
+          },
+          {
+            "id": "U-OLA",
+            "email": "ola@x.test",
+            "firstName": "Ola",
+            "surname": "Pye",
+            "role": "manager",
+            "manager": true
+          },
+          {
+            "id": "U-PIP",
+            "email": "pip@x.test",
+            "firstName": "Pip",
+            "surname": "Quin",
+            "role": "manager",
+            "manager": true
+          }
+        ],
+        "operatives": []
+      },
+      "expected": [
+        {
+          "id": "U-MO",
+          "userId": "U-MO",
+          "kind": "manager",
+          "name": "Mo Lee",
+          "email": "mo@x.test",
+          "badge": "Manager",
+          "ghostBadge": null,
+          "trade": "—",
+          "bookingIds": [
+            "U-MO",
+            "U-MO-OLD"
+          ],
+          "hasBookingOnJob": true
+        },
+        {
+          "id": "U-NAT",
+          "userId": "U-NAT",
+          "kind": "manager",
+          "name": "Nat Orr",
+          "email": "nat@x.test",
+          "badge": "Admin",
+          "ghostBadge": null,
+          "trade": "—",
+          "bookingIds": [
+            "U-NAT"
+          ],
+          "hasBookingOnJob": false
+        },
+        {
+          "id": "U-OLA",
+          "userId": "U-OLA",
+          "kind": "manager",
+          "name": "Ola Pye",
+          "email": "ola@x.test",
+          "badge": "Manager",
+          "ghostBadge": null,
+          "trade": "—",
+          "bookingIds": [
+            "U-OLA"
+          ],
+          "hasBookingOnJob": false
+        },
+        {
+          "id": "U-PIP",
+          "userId": "U-PIP",
+          "kind": "manager",
+          "name": "Pip Quin",
+          "email": "pip@x.test",
+          "badge": "Manager",
+          "ghostBadge": null,
+          "trade": "—",
+          "bookingIds": [
+            "U-PIP"
+          ],
+          "hasBookingOnJob": true
+        }
+      ]
+    },
+    {
+      "function": "schedulablePeople",
+      "name": "managers: a former login on small works, a cancelled booking, a working-from-home day",
+      "input": {
+        "jobId": "job-1",
+        "bookings": [
+          {
+            "operativeId": "U-PIP",
+            "projectId": "job-1"
+          }
+        ],
+        "managerSiteBookings": [
+          {
+            "userId": "U-MO-OLD",
+            "locationType": "small_work",
+            "locationId": "job-1"
+          },
+          {
+            "userId": "U-NAT",
+            "locationType": "small_work",
+            "locationId": "job-1",
+            "status": "Cancelled"
+          },
+          {
+            "userId": "U-OLA",
+            "locationType": "working_from_home",
+            "locationId": null
+          }
+        ],
+        "users": [
+          {
+            "id": "U-MO",
+            "email": "mo@x.test",
+            "firstName": "Mo",
+            "surname": "Lee",
+            "role": "manager",
+            "manager": true,
+            "formerUserIds": [
+              "U-MO-OLD"
+            ]
+          },
+          {
+            "id": "U-NAT",
+            "email": "nat@x.test",
+            "firstName": "Nat",
+            "surname": "Orr",
+            "role": "admin",
+            "adminAccess": true
+          },
+          {
+            "id": "U-OLA",
+            "email": "ola@x.test",
+            "firstName": "Ola",
+            "surname": "Pye",
+            "role": "manager",
+            "manager": true
+          },
+          {
+            "id": "U-PIP",
+            "email": "pip@x.test",
+            "firstName": "Pip",
+            "surname": "Quin",
+            "role": "manager",
+            "manager": true
+          }
+        ],
+        "operatives": []
+      },
+      "expected": [
+        {
+          "id": "U-MO",
+          "userId": "U-MO",
+          "kind": "manager",
+          "name": "Mo Lee",
+          "email": "mo@x.test",
+          "badge": "Manager",
+          "ghostBadge": null,
+          "trade": "—",
+          "bookingIds": [
+            "U-MO",
+            "U-MO-OLD"
+          ],
+          "hasBookingOnJob": true
+        },
+        {
+          "id": "U-NAT",
+          "userId": "U-NAT",
+          "kind": "manager",
+          "name": "Nat Orr",
+          "email": "nat@x.test",
+          "badge": "Admin",
+          "ghostBadge": null,
+          "trade": "—",
+          "bookingIds": [
+            "U-NAT"
+          ],
+          "hasBookingOnJob": false
+        },
+        {
+          "id": "U-OLA",
+          "userId": "U-OLA",
+          "kind": "manager",
+          "name": "Ola Pye",
+          "email": "ola@x.test",
+          "badge": "Manager",
+          "ghostBadge": null,
+          "trade": "—",
+          "bookingIds": [
+            "U-OLA"
+          ],
+          "hasBookingOnJob": false
+        },
+        {
+          "id": "U-PIP",
+          "userId": "U-PIP",
+          "kind": "manager",
+          "name": "Pip Quin",
+          "email": "pip@x.test",
+          "badge": "Manager",
+          "ghostBadge": null,
+          "trade": "—",
+          "bookingIds": [
+            "U-PIP"
+          ],
+          "hasBookingOnJob": true
+        }
+      ]
+    },
+    {
       "function": "canBookStandardDayWindow",
       "name": "weekdays",
       "input": null,
@@ -90914,28 +91170,48 @@
                 "reference": "",
                 "title": "Hot works",
                 "detailText": "uploaded · General",
-                "hasFile": true
+                "hasFile": true,
+                "purpose": "Why: Untitled",
+                "tradeText": "General",
+                "statusText": "Approved",
+                "approved": true,
+                "uploaded": true
               },
               {
                 "id": "TBT-GEN-001",
                 "reference": "TBT-GEN-001",
                 "title": "Ladders",
                 "detailText": "TBT-GEN-001 · library · General",
-                "hasFile": false
+                "hasFile": false,
+                "purpose": "Why: Ladders",
+                "tradeText": "General",
+                "statusText": "Approved",
+                "approved": true,
+                "uploaded": false
               },
               {
                 "id": "TBT-GEN-002",
                 "reference": "TBT-GEN-002",
                 "title": "Manual handling",
                 "detailText": "TBT-GEN-002 · library · General",
-                "hasFile": false
+                "hasFile": false,
+                "purpose": "Why: Manual handling",
+                "tradeText": "General",
+                "statusText": "Approved",
+                "approved": true,
+                "uploaded": false
               },
               {
                 "id": "TBT-GEN-900",
                 "reference": "TBT-GEN-900",
                 "title": "Winter driving",
                 "detailText": "TBT-GEN-900 · library · General",
-                "hasFile": false
+                "hasFile": false,
+                "purpose": "Why: Winter driving",
+                "tradeText": "General",
+                "statusText": "Approved",
+                "approved": true,
+                "uploaded": false
               }
             ]
           },
@@ -90947,7 +91223,12 @@
                 "reference": "TBT-ELE-001",
                 "title": "Isolation",
                 "detailText": "TBT-ELE-001 · library · Electrical",
-                "hasFile": false
+                "hasFile": false,
+                "purpose": "Why: Isolation",
+                "tradeText": "Electrical",
+                "statusText": "Approved",
+                "approved": true,
+                "uploaded": false
               }
             ]
           }
@@ -91114,7 +91395,12 @@
                 "reference": "TBT-GEN-001",
                 "title": "Ladders",
                 "detailText": "TBT-GEN-001 · library · General",
-                "hasFile": false
+                "hasFile": false,
+                "purpose": "Why: Ladders",
+                "tradeText": "General",
+                "statusText": "Approved",
+                "approved": true,
+                "uploaded": false
               }
             ]
           }
@@ -91199,7 +91485,12 @@
                 "reference": "TBT-ELE-001",
                 "title": "Isolation",
                 "detailText": "TBT-ELE-001 · library · Electrical",
-                "hasFile": false
+                "hasFile": false,
+                "purpose": "Why: Isolation",
+                "tradeText": "Electrical",
+                "statusText": "Approved",
+                "approved": true,
+                "uploaded": false
               }
             ]
           }
@@ -91301,28 +91592,48 @@
                 "reference": "",
                 "title": "Cold weather",
                 "detailText": "library · General",
-                "hasFile": false
+                "hasFile": false,
+                "purpose": "",
+                "tradeText": "General",
+                "statusText": "Approved",
+                "approved": true,
+                "uploaded": false
               },
               {
                 "id": "TBT-GEN-001",
                 "reference": "",
                 "title": "Ladders",
                 "detailText": "library · General",
-                "hasFile": false
+                "hasFile": false,
+                "purpose": "Why: Ladders",
+                "tradeText": "General",
+                "statusText": "Approved",
+                "approved": true,
+                "uploaded": false
               },
               {
                 "id": "TBT-GEN-002",
                 "reference": "TBT-GEN-002",
                 "title": "Manual handling",
                 "detailText": "TBT-GEN-002 · library · General",
-                "hasFile": false
+                "hasFile": false,
+                "purpose": "Why: Manual handling",
+                "tradeText": "General",
+                "statusText": "Approved",
+                "approved": true,
+                "uploaded": false
               },
               {
                 "id": "own-1",
                 "reference": "",
                 "title": "Site rules",
                 "detailText": "library · General",
-                "hasFile": false
+                "hasFile": false,
+                "purpose": "",
+                "tradeText": "General",
+                "statusText": "Approved",
+                "approved": true,
+                "uploaded": false
               }
             ]
           },
@@ -91334,7 +91645,103 @@
                 "reference": "TBT-ELE-001",
                 "title": "Isolation",
                 "detailText": "TBT-ELE-001 · library · Electrical",
-                "hasFile": false
+                "hasFile": false,
+                "purpose": "Why: Isolation",
+                "tradeText": "Electrical",
+                "statusText": "Approved",
+                "approved": true,
+                "uploaded": false
+              }
+            ]
+          }
+        ],
+        "searchPlaceholder": "Search toolbox talks",
+        "emptyText": "No talks match this search."
+      }
+    },
+    {
+      "function": "toolboxTalkPicker",
+      "name": "P667: a draft upload, one for everybody that also names a trade",
+      "input": {
+        "library": [],
+        "storedTalks": [
+          {
+            "id": "up-2",
+            "referenceCode": "up-2",
+            "title": "Site rules",
+            "category": "General",
+            "isGeneral": true,
+            "trades": [
+              "Joinery"
+            ],
+            "purpose": "",
+            "keyPoints": [
+              "One",
+              "Two"
+            ],
+            "source": "uploaded",
+            "status": "draft",
+            "fileURL": null
+          },
+          {
+            "id": "up-3",
+            "referenceCode": "up-3",
+            "title": "Lifting plan",
+            "category": "General",
+            "isGeneral": false,
+            "trades": [
+              "Plant",
+              "Steel Fixing"
+            ],
+            "purpose": "Why: Lifting plan",
+            "keyPoints": [
+              "One",
+              "Two"
+            ],
+            "source": "library",
+            "status": "approved",
+            "fileURL": "https://x.test/lift.pdf"
+          }
+        ]
+      },
+      "expected": {
+        "total": 2,
+        "count": 2,
+        "countText": "2 talks",
+        "trades": [
+          "All",
+          "General",
+          "Joinery",
+          "Steel Fixing",
+          "Plant"
+        ],
+        "groups": [
+          {
+            "category": "General",
+            "talks": [
+              {
+                "id": "up-3",
+                "reference": "up-3",
+                "title": "Lifting plan",
+                "detailText": "up-3 · uploaded · Plant, Steel Fixing",
+                "hasFile": true,
+                "purpose": "Why: Lifting plan",
+                "tradeText": "Plant, Steel Fixing",
+                "statusText": "Approved",
+                "approved": true,
+                "uploaded": true
+              },
+              {
+                "id": "up-2",
+                "reference": "up-2",
+                "title": "Site rules",
+                "detailText": "up-2 · uploaded · Joinery",
+                "hasFile": false,
+                "purpose": "",
+                "tradeText": "General",
+                "statusText": "Draft",
+                "approved": false,
+                "uploaded": true
               }
             ]
           }
@@ -130204,7 +130611,8 @@
           "expiryDayKey": "2026-05-31",
           "title": "Qualification expiring in 3 months",
           "body": "IPAF expires on 31 May 2026. Please renew before the expiry date.",
-          "fireAtMs": 1772269200000
+          "fireAtMs": 1772269200000,
+          "endsAtMs": 1777536000000
         },
         {
           "key": "r-op-q1-1m-op",
@@ -130215,7 +130623,8 @@
           "expiryDayKey": "2026-05-31",
           "title": "Qualification expiring in 1 month",
           "body": "IPAF expires on 31 May 2026. Please renew before the expiry date.",
-          "fireAtMs": 1777536000000
+          "fireAtMs": 1777536000000,
+          "endsAtMs": 1779609600000
         },
         {
           "key": "r-op-q1-1w-op",
@@ -130226,7 +130635,8 @@
           "expiryDayKey": "2026-05-31",
           "title": "Qualification expiring in 1 week",
           "body": "IPAF expires on 31 May 2026. Please renew before the expiry date.",
-          "fireAtMs": 1779609600000
+          "fireAtMs": 1779609600000,
+          "endsAtMs": 1780128000000
         },
         {
           "key": "r-op-q1-1d-op",
@@ -130237,7 +130647,8 @@
           "expiryDayKey": "2026-05-31",
           "title": "Qualification expiring in 1 day",
           "body": "IPAF expires on 31 May 2026. Please renew before the expiry date.",
-          "fireAtMs": 1780128000000
+          "fireAtMs": 1780128000000,
+          "endsAtMs": 1780268400000
         },
         {
           "key": "r-op-q2-1d-op",
@@ -130248,7 +130659,8 @@
           "expiryDayKey": "2026-03-02",
           "title": "Qualification expiring in 1 day",
           "body": "Qualification expires on 2 Mar 2026. Please renew before the expiry date.",
-          "fireAtMs": 1772355600000
+          "fireAtMs": 1772355600000,
+          "endsAtMs": 1772496000000
         }
       ]
     },
@@ -130344,7 +130756,8 @@
           "expiryDayKey": "2026-05-31",
           "title": "Qualification expiring in 3 months",
           "body": "Pat Lee: IPAF expires on 31 May 2026.",
-          "fireAtMs": 1772269200000
+          "fireAtMs": 1772269200000,
+          "endsAtMs": 1777536000000
         },
         {
           "key": "r-op-q1-1m-lm",
@@ -130355,7 +130768,8 @@
           "expiryDayKey": "2026-05-31",
           "title": "Qualification expiring in 1 month",
           "body": "Pat Lee: IPAF expires on 31 May 2026.",
-          "fireAtMs": 1777536000000
+          "fireAtMs": 1777536000000,
+          "endsAtMs": 1779609600000
         },
         {
           "key": "r-op-q1-1w-lm",
@@ -130366,7 +130780,8 @@
           "expiryDayKey": "2026-05-31",
           "title": "Qualification expiring in 1 week",
           "body": "Pat Lee: IPAF expires on 31 May 2026.",
-          "fireAtMs": 1779609600000
+          "fireAtMs": 1779609600000,
+          "endsAtMs": 1780128000000
         },
         {
           "key": "r-op-q1-1d-lm",
@@ -130377,7 +130792,8 @@
           "expiryDayKey": "2026-05-31",
           "title": "Qualification expiring in 1 day",
           "body": "Pat Lee: IPAF expires on 31 May 2026.",
-          "fireAtMs": 1780128000000
+          "fireAtMs": 1780128000000,
+          "endsAtMs": 1780268400000
         },
         {
           "key": "r-op-q2-1d-lm",
@@ -130388,7 +130804,8 @@
           "expiryDayKey": "2026-03-02",
           "title": "Qualification expiring in 1 day",
           "body": "Pat Lee: Qualification expires on 2 Mar 2026.",
-          "fireAtMs": 1772355600000
+          "fireAtMs": 1772355600000,
+          "endsAtMs": 1772496000000
         }
       ]
     },
@@ -130478,7 +130895,8 @@
           "expiryDayKey": "2026-10-26",
           "title": "Qualification expiring in 1 week",
           "body": "Pat Lee: IPAF expires on 26 Oct 2026.",
-          "fireAtMs": 1792396800000
+          "fireAtMs": 1792396800000,
+          "endsAtMs": 1792918800000
         },
         {
           "key": "r-a-q1-1d-lm",
@@ -130489,7 +130907,8 @@
           "expiryDayKey": "2026-10-26",
           "title": "Qualification expiring in 1 day",
           "body": "Pat Lee: IPAF expires on 26 Oct 2026.",
-          "fireAtMs": 1792918800000
+          "fireAtMs": 1792918800000,
+          "endsAtMs": 1793059200000
         },
         {
           "key": "r-b-q1-1w-lm",
@@ -130500,7 +130919,8 @@
           "expiryDayKey": "2026-10-26",
           "title": "Qualification expiring in 1 week",
           "body": "Someone: IPAF expires on 26 Oct 2026.",
-          "fireAtMs": 1792396800000
+          "fireAtMs": 1792396800000,
+          "endsAtMs": 1792918800000
         },
         {
           "key": "r-b-q1-1d-lm",
@@ -130511,7 +130931,8 @@
           "expiryDayKey": "2026-10-26",
           "title": "Qualification expiring in 1 day",
           "body": "Someone: IPAF expires on 26 Oct 2026.",
-          "fireAtMs": 1792918800000
+          "fireAtMs": 1792918800000,
+          "endsAtMs": 1793059200000
         }
       ]
     },
@@ -130592,7 +131013,8 @@
           "expiryDayKey": "2026-11-01",
           "title": "Qualification expiring in 1 week",
           "body": "IPAF expires on 1 Nov 2026. Please renew before the expiry date.",
-          "fireAtMs": 1792933200000
+          "fireAtMs": 1792933200000,
+          "endsAtMs": 1793451600000
         },
         {
           "key": "r-a-q1-1d-op",
@@ -130603,7 +131025,8 @@
           "expiryDayKey": "2026-11-01",
           "title": "Qualification expiring in 1 day",
           "body": "IPAF expires on 1 Nov 2026. Please renew before the expiry date.",
-          "fireAtMs": 1793451600000
+          "fireAtMs": 1793451600000,
+          "endsAtMs": 1793595600000
         }
       ]
     },
@@ -130629,13 +131052,15 @@
           "type": "deadline_reminder",
           "title": "Deadline reminder",
           "message": "Lancelot Place · Level 2: First fix is due 30 Mar",
-          "fireAtMs": 1774684800000
+          "fireAtMs": 1774684800000,
+          "endsAtMs": 1774854000000
         },
         {
           "type": "deadline_due",
           "title": "Deadline due today",
           "message": "Lancelot Place · Level 2: First fix",
-          "fireAtMs": 1774854000000
+          "fireAtMs": 1774854000000,
+          "endsAtMs": 1774911600000
         }
       ]
     },
@@ -130661,7 +131086,8 @@
           "type": "deadline_due",
           "title": "Deadline due today",
           "message": "First fix",
-          "fireAtMs": 1774854000000
+          "fireAtMs": 1774854000000,
+          "endsAtMs": 1774911600000
         }
       ]
     },
@@ -130706,13 +131132,15 @@
           "type": "deadline_reminder",
           "title": "Deadline reminder",
           "message": "Lancelot Place · Level 2: First fix is due 26 Oct",
-          "fireAtMs": 1792915200000
+          "fireAtMs": 1792915200000,
+          "endsAtMs": 1793001600000
         },
         {
           "type": "deadline_due",
           "title": "Deadline due today",
           "message": "Lancelot Place · Level 2: First fix",
-          "fireAtMs": 1793001600000
+          "fireAtMs": 1793001600000,
+          "endsAtMs": 1793059200000
         }
       ]
     },
@@ -130738,15 +131166,642 @@
           "type": "deadline_reminder",
           "title": "Deadline reminder",
           "message": "Lancelot Place · Level 2: First fix is due 2 Nov",
-          "fireAtMs": 1793448000000
+          "fireAtMs": 1793448000000,
+          "endsAtMs": 1793624400000
         },
         {
           "type": "deadline_due",
           "title": "Deadline due today",
           "message": "Lancelot Place · Level 2: First fix",
-          "fireAtMs": 1793624400000
+          "fireAtMs": 1793624400000,
+          "endsAtMs": 1793682000000
         }
       ]
+    },
+    {
+      "function": "deadlineReminderNotices",
+      "name": "the reminder on the due day itself ends with that day",
+      "args": [
+        {
+          "deadline": {
+            "title": "First fix",
+            "location": "Level 2",
+            "status": "inProgress",
+            "dueDayKey": "2026-10-25",
+            "dueMs": null,
+            "reminderDaysBefore": 0
+          },
+          "jobName": "Lancelot Place",
+          "timeZone": "Europe/London"
+        }
+      ],
+      "expected": [
+        {
+          "type": "deadline_reminder",
+          "title": "Deadline reminder",
+          "message": "Lancelot Place · Level 2: First fix is due 25 Oct",
+          "fireAtMs": 1792915200000,
+          "endsAtMs": 1792972800000
+        },
+        {
+          "type": "deadline_due",
+          "title": "Deadline due today",
+          "message": "Lancelot Place · Level 2: First fix",
+          "fireAtMs": 1792915200000,
+          "endsAtMs": 1792972800000
+        }
+      ]
+    },
+    {
+      "function": "materialCutOffReminderInstants",
+      "name": "a week across the clocks going forward",
+      "args": [
+        {
+          "plan": {
+            "title": "Material order cut off",
+            "body": "Material order cut off",
+            "hour": 16,
+            "minute": 0,
+            "isoWeekdays": [
+              1,
+              2,
+              3,
+              4,
+              5
+            ]
+          },
+          "timeZone": "Europe/London",
+          "count": 6,
+          "nowMs": 1774526400000
+        }
+      ],
+      "expected": [
+        {
+          "fireAtMs": 1774540800000,
+          "endsAtMs": 1774569600000
+        },
+        {
+          "fireAtMs": 1774627200000,
+          "endsAtMs": 1774656000000
+        },
+        {
+          "fireAtMs": 1774882800000,
+          "endsAtMs": 1774911600000
+        },
+        {
+          "fireAtMs": 1774969200000,
+          "endsAtMs": 1774998000000
+        },
+        {
+          "fireAtMs": 1775055600000,
+          "endsAtMs": 1775084400000
+        },
+        {
+          "fireAtMs": 1775142000000,
+          "endsAtMs": 1775170800000
+        }
+      ]
+    },
+    {
+      "function": "materialCutOffReminderInstants",
+      "name": "Sunday 29 March itself, at 09:30",
+      "args": [
+        {
+          "plan": {
+            "title": "Material order cut off",
+            "body": "Material order cut off",
+            "hour": 9,
+            "minute": 30,
+            "isoWeekdays": [
+              1,
+              2,
+              3,
+              4,
+              5,
+              7
+            ]
+          },
+          "timeZone": "Europe/London",
+          "count": 2,
+          "nowMs": 1774699200000
+        }
+      ],
+      "expected": [
+        {
+          "fireAtMs": 1774773000000,
+          "endsAtMs": 1774825200000
+        },
+        {
+          "fireAtMs": 1774859400000,
+          "endsAtMs": 1774911600000
+        }
+      ]
+    },
+    {
+      "function": "materialCutOffReminderInstants",
+      "name": "a week across the clocks going back, Sunday on",
+      "args": [
+        {
+          "plan": {
+            "title": "Material order cut off",
+            "body": "Material order cut off",
+            "hour": 16,
+            "minute": 0,
+            "isoWeekdays": [
+              1,
+              2,
+              3,
+              4,
+              5,
+              7
+            ]
+          },
+          "timeZone": "Europe/London",
+          "count": 6,
+          "nowMs": 1792670400000
+        }
+      ],
+      "expected": [
+        {
+          "fireAtMs": 1792681200000,
+          "endsAtMs": 1792710000000
+        },
+        {
+          "fireAtMs": 1792767600000,
+          "endsAtMs": 1792796400000
+        },
+        {
+          "fireAtMs": 1792944000000,
+          "endsAtMs": 1792972800000
+        },
+        {
+          "fireAtMs": 1793030400000,
+          "endsAtMs": 1793059200000
+        },
+        {
+          "fireAtMs": 1793116800000,
+          "endsAtMs": 1793145600000
+        },
+        {
+          "fireAtMs": 1793203200000,
+          "endsAtMs": 1793232000000
+        }
+      ]
+    },
+    {
+      "function": "materialCutOffReminderInstants",
+      "name": "Saturday on",
+      "args": [
+        {
+          "plan": {
+            "title": "Material order cut off",
+            "body": "Material order cut off",
+            "hour": 16,
+            "minute": 0,
+            "isoWeekdays": [
+              1,
+              2,
+              3,
+              4,
+              5,
+              6
+            ]
+          },
+          "timeZone": "Europe/London",
+          "count": 6,
+          "nowMs": 1796990400000
+        }
+      ],
+      "expected": [
+        {
+          "fireAtMs": 1797004800000,
+          "endsAtMs": 1797033600000
+        },
+        {
+          "fireAtMs": 1797091200000,
+          "endsAtMs": 1797120000000
+        },
+        {
+          "fireAtMs": 1797264000000,
+          "endsAtMs": 1797292800000
+        },
+        {
+          "fireAtMs": 1797350400000,
+          "endsAtMs": 1797379200000
+        },
+        {
+          "fireAtMs": 1797436800000,
+          "endsAtMs": 1797465600000
+        },
+        {
+          "fireAtMs": 1797523200000,
+          "endsAtMs": 1797552000000
+        }
+      ]
+    },
+    {
+      "function": "materialCutOffReminderInstants",
+      "name": "Saturday only",
+      "args": [
+        {
+          "plan": {
+            "title": "Material order cut off",
+            "body": "Material order cut off",
+            "hour": 16,
+            "minute": 0,
+            "isoWeekdays": [
+              6
+            ]
+          },
+          "timeZone": "Europe/London",
+          "count": 2,
+          "nowMs": 1797098400000
+        }
+      ],
+      "expected": [
+        {
+          "fireAtMs": 1797696000000,
+          "endsAtMs": 1797724800000
+        },
+        {
+          "fireAtMs": 1798300800000,
+          "endsAtMs": 1798329600000
+        }
+      ]
+    },
+    {
+      "function": "materialCutOffReminderInstants",
+      "name": "New York, either side of its clock change",
+      "args": [
+        {
+          "plan": {
+            "title": "Material order cut off",
+            "body": "Material order cut off",
+            "hour": 16,
+            "minute": 0,
+            "isoWeekdays": [
+              1,
+              2,
+              3,
+              4,
+              5
+            ]
+          },
+          "timeZone": "America/New_York",
+          "count": 3,
+          "nowMs": 1793361600000
+        }
+      ],
+      "expected": [
+        {
+          "fireAtMs": 1793390400000,
+          "endsAtMs": 1793419200000
+        },
+        {
+          "fireAtMs": 1793653200000,
+          "endsAtMs": 1793682000000
+        },
+        {
+          "fireAtMs": 1793739600000,
+          "endsAtMs": 1793768400000
+        }
+      ]
+    },
+    {
+      "function": "materialCutOffReminderInstants",
+      "name": "exactly on a moment: that one is left out",
+      "args": [
+        {
+          "plan": {
+            "title": "Material order cut off",
+            "body": "Material order cut off",
+            "hour": 16,
+            "minute": 0,
+            "isoWeekdays": [
+              1,
+              2,
+              3,
+              4,
+              5
+            ]
+          },
+          "timeZone": "Europe/London",
+          "count": 2,
+          "nowMs": 1797264000000
+        }
+      ],
+      "expected": [
+        {
+          "fireAtMs": 1797350400000,
+          "endsAtMs": 1797379200000
+        },
+        {
+          "fireAtMs": 1797436800000,
+          "endsAtMs": 1797465600000
+        }
+      ]
+    },
+    {
+      "function": "materialCutOffReminderInstants",
+      "name": "no plan",
+      "args": [
+        {
+          "plan": null,
+          "timeZone": "Europe/London",
+          "count": 6,
+          "nowMs": 1797264000000
+        }
+      ],
+      "expected": []
+    },
+    {
+      "function": "superAdminSuccessors",
+      "name": "other administrators, by email",
+      "args": [
+        [
+          {
+            "id": "u-me",
+            "email": "me@x.test",
+            "role": "admin",
+            "isActive": true,
+            "passwordSet": true,
+            "isSuperAdmin": true,
+            "permissions": {
+              "adminAccess": true,
+              "operativeMode": false
+            }
+          },
+          {
+            "id": "u-zed",
+            "email": "Zed@x.test",
+            "role": "admin",
+            "isActive": true,
+            "passwordSet": true,
+            "isSuperAdmin": false,
+            "permissions": {
+              "adminAccess": true,
+              "operativeMode": false
+            }
+          },
+          {
+            "id": "u-ann",
+            "email": "ann@x.test",
+            "role": "admin",
+            "isActive": true,
+            "passwordSet": true,
+            "isSuperAdmin": false,
+            "permissions": {
+              "adminAccess": true,
+              "operativeMode": false
+            }
+          },
+          {
+            "id": "u-new",
+            "email": "new@x.test",
+            "role": "admin",
+            "isActive": true,
+            "passwordSet": false,
+            "isSuperAdmin": false,
+            "permissions": {
+              "adminAccess": true,
+              "operativeMode": false
+            }
+          },
+          {
+            "id": "u-off",
+            "email": "off@x.test",
+            "role": "admin",
+            "isActive": false,
+            "passwordSet": true,
+            "isSuperAdmin": false,
+            "permissions": {
+              "adminAccess": true,
+              "operativeMode": false
+            }
+          },
+          {
+            "id": "u-man",
+            "email": "man@x.test",
+            "role": "manager",
+            "isActive": true,
+            "passwordSet": true,
+            "isSuperAdmin": false,
+            "permissions": {
+              "adminAccess": false,
+              "operativeMode": false
+            }
+          },
+          {
+            "id": "u-op",
+            "email": "op@x.test",
+            "role": "operative",
+            "isActive": true,
+            "passwordSet": true,
+            "isSuperAdmin": false,
+            "permissions": {
+              "adminAccess": false,
+              "operativeMode": true
+            }
+          }
+        ],
+        "u-me"
+      ],
+      "expected": [
+        {
+          "id": "u-ann",
+          "email": "ann@x.test",
+          "role": "admin",
+          "isActive": true,
+          "passwordSet": true,
+          "isSuperAdmin": false,
+          "permissions": {
+            "adminAccess": true,
+            "operativeMode": false
+          }
+        },
+        {
+          "id": "u-zed",
+          "email": "Zed@x.test",
+          "role": "admin",
+          "isActive": true,
+          "passwordSet": true,
+          "isSuperAdmin": false,
+          "permissions": {
+            "adminAccess": true,
+            "operativeMode": false
+          }
+        }
+      ]
+    },
+    {
+      "function": "superAdminSuccessors",
+      "name": "nobody",
+      "args": [
+        [
+          {
+            "id": "u-me",
+            "email": "me@x.test",
+            "role": "admin",
+            "isActive": true,
+            "passwordSet": true,
+            "isSuperAdmin": true,
+            "permissions": {
+              "adminAccess": true,
+              "operativeMode": false
+            }
+          },
+          {
+            "id": "u-man",
+            "email": "man@x.test",
+            "role": "manager",
+            "isActive": true,
+            "passwordSet": true,
+            "isSuperAdmin": false,
+            "permissions": {
+              "adminAccess": false,
+              "operativeMode": false
+            }
+          }
+        ],
+        "u-me"
+      ],
+      "expected": []
+    },
+    {
+      "function": "canChangeSuperAdmin",
+      "name": "the Super Admin on their own page",
+      "args": [
+        {
+          "id": "u-me",
+          "email": "me@x.test",
+          "role": "admin",
+          "isActive": true,
+          "passwordSet": true,
+          "isSuperAdmin": true,
+          "permissions": {
+            "adminAccess": true,
+            "operativeMode": false
+          }
+        },
+        {
+          "id": "u-me",
+          "email": "me@x.test",
+          "role": "admin",
+          "isActive": true,
+          "passwordSet": true,
+          "isSuperAdmin": true,
+          "permissions": {
+            "adminAccess": true,
+            "operativeMode": false
+          }
+        },
+        {
+          "creatorUserId": "u-me"
+        }
+      ],
+      "expected": true
+    },
+    {
+      "function": "canChangeSuperAdmin",
+      "name": "the creator, with no flag stored",
+      "args": [
+        {
+          "id": "u-ann",
+          "email": "ann@x.test",
+          "role": "admin",
+          "isActive": true,
+          "passwordSet": true,
+          "isSuperAdmin": false,
+          "permissions": {
+            "adminAccess": true,
+            "operativeMode": false
+          }
+        },
+        {
+          "id": "u-ann",
+          "email": "ann@x.test",
+          "role": "admin",
+          "isActive": true,
+          "passwordSet": true,
+          "isSuperAdmin": false,
+          "permissions": {
+            "adminAccess": true,
+            "operativeMode": false
+          }
+        },
+        {
+          "creatorUserId": "u-ann"
+        }
+      ],
+      "expected": true
+    },
+    {
+      "function": "canChangeSuperAdmin",
+      "name": "the Super Admin on somebody else’s page",
+      "args": [
+        {
+          "id": "u-me",
+          "email": "me@x.test",
+          "role": "admin",
+          "isActive": true,
+          "passwordSet": true,
+          "isSuperAdmin": true,
+          "permissions": {
+            "adminAccess": true,
+            "operativeMode": false
+          }
+        },
+        {
+          "id": "u-ann",
+          "email": "ann@x.test",
+          "role": "admin",
+          "isActive": true,
+          "passwordSet": true,
+          "isSuperAdmin": false,
+          "permissions": {
+            "adminAccess": true,
+            "operativeMode": false
+          }
+        },
+        {
+          "creatorUserId": "u-me"
+        }
+      ],
+      "expected": false
+    },
+    {
+      "function": "canChangeSuperAdmin",
+      "name": "another administrator",
+      "args": [
+        {
+          "id": "u-ann",
+          "email": "ann@x.test",
+          "role": "admin",
+          "isActive": true,
+          "passwordSet": true,
+          "isSuperAdmin": false,
+          "permissions": {
+            "adminAccess": true,
+            "operativeMode": false
+          }
+        },
+        {
+          "id": "u-ann",
+          "email": "ann@x.test",
+          "role": "admin",
+          "isActive": true,
+          "passwordSet": true,
+          "isSuperAdmin": false,
+          "permissions": {
+            "adminAccess": true,
+            "operativeMode": false
+          }
+        },
+        {
+          "creatorUserId": "u-me"
+        }
+      ],
+      "expected": false
     },
     {
       "function": "leaveDecisionPeerNotices",
@@ -132730,6 +133785,41 @@
       ]
     },
     {
+      "function": "paymentRunScheduleRows",
+      "name": "two runs a month",
+      "input": {
+        "paymentRunMode": "date_ranges",
+        "paymentDateMode": "specific_dates",
+        "recurringRunStartDay": "monday",
+        "recurringRunEndDay": "sunday",
+        "recurringPaymentDay": "friday",
+        "paymentRunDateRanges": [
+          {
+            "startDay": 1,
+            "endDay": 15
+          },
+          {
+            "startDay": 16,
+            "endDay": 31
+          }
+        ],
+        "paymentDates": [
+          "20",
+          "5"
+        ]
+      },
+      "expected": [
+        {
+          "label": "Period 1",
+          "text": "1st – 15th of each month"
+        },
+        {
+          "label": "Period 2",
+          "text": "16th – 31st of each month"
+        }
+      ]
+    },
+    {
       "function": "paymentRunGlanceLines",
       "name": "the second not set",
       "input": {
@@ -132755,6 +133845,36 @@
       "expected": [
         "Run 1: work from the 1st–15th, paid on the 20th",
         "Run 2: work from the not set, pay date not set"
+      ]
+    },
+    {
+      "function": "paymentRunScheduleRows",
+      "name": "the second not set",
+      "input": {
+        "paymentRunMode": "date_ranges",
+        "paymentDateMode": "specific_dates",
+        "recurringRunStartDay": "monday",
+        "recurringRunEndDay": "sunday",
+        "recurringPaymentDay": "friday",
+        "paymentRunDateRanges": [
+          {
+            "startDay": 1,
+            "endDay": 15
+          },
+          {
+            "startDay": 0,
+            "endDay": 0
+          }
+        ],
+        "paymentDates": [
+          "20"
+        ]
+      },
+      "expected": [
+        {
+          "label": "Period 1",
+          "text": "1st – 15th of each month"
+        }
       ]
     },
     {
@@ -132787,6 +133907,37 @@
       ]
     },
     {
+      "function": "paymentRunScheduleRows",
+      "name": "weekly, paid on a weekday",
+      "input": {
+        "paymentRunMode": "recurring_timeframe",
+        "paymentDateMode": "recurring_date",
+        "recurringRunStartDay": "monday",
+        "recurringRunEndDay": "sunday",
+        "recurringPaymentDay": "friday",
+        "paymentRunDateRanges": [
+          {
+            "startDay": 1,
+            "endDay": 15
+          },
+          {
+            "startDay": 16,
+            "endDay": 31
+          }
+        ],
+        "paymentDates": [
+          "20",
+          "5"
+        ]
+      },
+      "expected": [
+        {
+          "label": "Schedule",
+          "text": "In arrears: Monday to Sunday (of the previous week)"
+        }
+      ]
+    },
+    {
       "function": "paymentRunGlanceLines",
       "name": "weekly, paid on dates",
       "input": {
@@ -132816,6 +133967,37 @@
       ]
     },
     {
+      "function": "paymentRunScheduleRows",
+      "name": "weekly, paid on dates",
+      "input": {
+        "paymentRunMode": "recurring_timeframe",
+        "paymentDateMode": "specific_dates",
+        "recurringRunStartDay": "monday",
+        "recurringRunEndDay": "sunday",
+        "recurringPaymentDay": "friday",
+        "paymentRunDateRanges": [
+          {
+            "startDay": 1,
+            "endDay": 15
+          },
+          {
+            "startDay": 16,
+            "endDay": 31
+          }
+        ],
+        "paymentDates": [
+          "20",
+          "5"
+        ]
+      },
+      "expected": [
+        {
+          "label": "Schedule",
+          "text": "In arrears: Monday to Sunday (of the previous week)"
+        }
+      ]
+    },
+    {
       "function": "paymentRunGlanceLines",
       "name": "weekly, no dates",
       "input": {
@@ -132839,6 +134021,98 @@
       "expected": [
         "Weekly in arrears: work Monday to Sunday",
         "Paid on dates not set"
+      ]
+    },
+    {
+      "function": "paymentRunScheduleRows",
+      "name": "weekly, no dates",
+      "input": {
+        "paymentRunMode": "recurring_timeframe",
+        "paymentDateMode": "specific_dates",
+        "recurringRunStartDay": "monday",
+        "recurringRunEndDay": "sunday",
+        "recurringPaymentDay": "friday",
+        "paymentRunDateRanges": [
+          {
+            "startDay": 1,
+            "endDay": 15
+          },
+          {
+            "startDay": 16,
+            "endDay": 31
+          }
+        ],
+        "paymentDates": []
+      },
+      "expected": [
+        {
+          "label": "Schedule",
+          "text": "In arrears: Monday to Sunday (of the previous week)"
+        }
+      ]
+    },
+    {
+      "function": "paymentRunGlanceLines",
+      "name": "a run into the next month",
+      "input": {
+        "paymentRunMode": "date_ranges",
+        "paymentDateMode": "specific_dates",
+        "recurringRunStartDay": "monday",
+        "recurringRunEndDay": "sunday",
+        "recurringPaymentDay": "friday",
+        "paymentRunDateRanges": [
+          {
+            "startDay": 1,
+            "endDay": 25
+          },
+          {
+            "startDay": 26,
+            "endDay": 2
+          }
+        ],
+        "paymentDates": [
+          "20",
+          "5"
+        ]
+      },
+      "expected": [
+        "Run 1: work from the 1st–25th, paid on the 20th",
+        "Run 2: work from the 26th–2nd, paid on the 5th"
+      ]
+    },
+    {
+      "function": "paymentRunScheduleRows",
+      "name": "a run into the next month",
+      "input": {
+        "paymentRunMode": "date_ranges",
+        "paymentDateMode": "specific_dates",
+        "recurringRunStartDay": "monday",
+        "recurringRunEndDay": "sunday",
+        "recurringPaymentDay": "friday",
+        "paymentRunDateRanges": [
+          {
+            "startDay": 1,
+            "endDay": 25
+          },
+          {
+            "startDay": 26,
+            "endDay": 2
+          }
+        ],
+        "paymentDates": [
+          "20",
+          "5"
+        ]
+      },
+      "expected": [
+        {
+          "label": "Period 1",
+          "text": "1st – 25th of each month"
+        },
+        {
+          "label": "Period 2",
+          "text": "26th – 2nd of the following month"
+        }
       ]
     },
     {
@@ -133777,6 +135051,2222 @@
           "M1"
         ]
       }
+    },
+    {
+      "function": "notificationInboxQueryPlan",
+      "name": "uid \"U-JO\"",
+      "input": "U-JO",
+      "expected": {
+        "queries": [
+          {
+            "collection": "notifications",
+            "kind": "own",
+            "field": "userId",
+            "op": "==",
+            "values": [
+              "U-JO"
+            ],
+            "orderBy": "createdAt",
+            "direction": "desc",
+            "limit": 150
+          }
+        ]
+      }
+    },
+    {
+      "function": "notificationInboxQueryPlan",
+      "name": "uid \" U-JO \"",
+      "input": " U-JO ",
+      "expected": {
+        "queries": [
+          {
+            "collection": "notifications",
+            "kind": "own",
+            "field": "userId",
+            "op": "==",
+            "values": [
+              "U-JO"
+            ],
+            "orderBy": "createdAt",
+            "direction": "desc",
+            "limit": 150
+          }
+        ]
+      }
+    },
+    {
+      "function": "notificationInboxQueryPlan",
+      "name": "uid \"\"",
+      "input": "",
+      "expected": {
+        "queries": []
+      }
+    },
+    {
+      "function": "notificationInboxQueryPlan",
+      "name": "uid null",
+      "input": null,
+      "expected": {
+        "queries": []
+      }
+    },
+    {
+      "function": "ownReadIdsForAccount",
+      "name": "her home company, switch on",
+      "input": null,
+      "args": [
+        {
+          "id": "U-JO",
+          "email": "jo@x.test",
+          "formerIds": [
+            "U-JO-OLD",
+            "G-JO"
+          ],
+          "aliasIds": [
+            "U-JO-2"
+          ],
+          "homeOrganizationId": "ORG-A"
+        },
+        [
+          {
+            "id": "ROW-JO",
+            "email": "Jo@x.test"
+          },
+          {
+            "id": "g-jo",
+            "email": "jo@x.test"
+          },
+          {
+            "id": "ROW-AL",
+            "email": "al@x.test"
+          }
+        ],
+        {
+          "organizationId": "org-a",
+          "ownReadsOnly": true
+        }
+      ],
+      "expected": [
+        "U-JO",
+        "U-JO-OLD",
+        "G-JO",
+        "U-JO-2",
+        "ROW-JO"
+      ]
+    },
+    {
+      "function": "bookingQueryPlan",
+      "name": "her home company, switch on",
+      "input": null,
+      "args": [
+        {
+          "role": {
+            "isOperativeMode": true
+          },
+          "uid": "U-JO",
+          "ids": [
+            "U-JO",
+            "U-JO-OLD",
+            "G-JO"
+          ],
+          "email": "jo@x.test"
+        },
+        [],
+        {
+          "ownBookingIds": [
+            "U-JO",
+            "U-JO-OLD",
+            "G-JO",
+            "U-JO-2",
+            "ROW-JO"
+          ],
+          "enforced": true
+        }
+      ],
+      "expected": {
+        "readsEveryBooking": false,
+        "queries": [
+          {
+            "collection": "bookings",
+            "kind": "own",
+            "field": "operativeId",
+            "op": "in",
+            "values": [
+              "U-JO",
+              "U-JO-OLD",
+              "G-JO",
+              "U-JO-2"
+            ]
+          },
+          {
+            "collection": "bookings",
+            "kind": "own",
+            "field": "operativeId",
+            "op": "in",
+            "values": [
+              "ROW-JO"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "function": "leaveQueryPlan",
+      "name": "her home company, switch on",
+      "input": null,
+      "args": [
+        {
+          "role": {
+            "isOperativeMode": true
+          },
+          "uid": "U-JO",
+          "ids": [
+            "U-JO",
+            "U-JO-OLD",
+            "G-JO"
+          ],
+          "email": "jo@x.test"
+        },
+        {
+          "ownIds": [
+            "U-JO",
+            "U-JO-OLD",
+            "G-JO",
+            "U-JO-2",
+            "ROW-JO"
+          ],
+          "email": "jo@x.test",
+          "operativeOwnLeave": true
+        }
+      ],
+      "expected": {
+        "readsEveryLeave": false,
+        "queries": [
+          {
+            "collection": "holidayBookings",
+            "kind": "own",
+            "anyOf": [
+              {
+                "field": "userId",
+                "op": "in",
+                "values": [
+                  "U-JO",
+                  "U-JO-OLD",
+                  "G-JO",
+                  "U-JO-2",
+                  "ROW-JO",
+                  "jo@x.test"
+                ]
+              },
+              {
+                "field": "operativeId",
+                "op": "in",
+                "values": [
+                  "U-JO",
+                  "U-JO-OLD",
+                  "G-JO",
+                  "U-JO-2",
+                  "ROW-JO"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "function": "ownReadIdsForAccount",
+      "name": "her home company, switch off",
+      "input": null,
+      "args": [
+        {
+          "id": "U-JO",
+          "email": "jo@x.test",
+          "formerIds": [
+            "U-JO-OLD",
+            "G-JO"
+          ],
+          "aliasIds": [
+            "U-JO-2"
+          ],
+          "homeOrganizationId": "ORG-A"
+        },
+        [
+          {
+            "id": "ROW-JO",
+            "email": "Jo@x.test"
+          },
+          {
+            "id": "g-jo",
+            "email": "jo@x.test"
+          },
+          {
+            "id": "ROW-AL",
+            "email": "al@x.test"
+          }
+        ],
+        {
+          "organizationId": "org-a",
+          "ownReadsOnly": false
+        }
+      ],
+      "expected": [
+        "U-JO",
+        "U-JO-OLD",
+        "G-JO",
+        "U-JO-2",
+        "ROW-JO"
+      ]
+    },
+    {
+      "function": "bookingQueryPlan",
+      "name": "her home company, switch off",
+      "input": null,
+      "args": [
+        {
+          "role": {
+            "isOperativeMode": true
+          },
+          "uid": "U-JO",
+          "ids": [
+            "U-JO",
+            "U-JO-OLD",
+            "G-JO"
+          ],
+          "email": "jo@x.test"
+        },
+        [],
+        {
+          "ownBookingIds": [
+            "U-JO",
+            "U-JO-OLD",
+            "G-JO",
+            "U-JO-2",
+            "ROW-JO"
+          ],
+          "enforced": false
+        }
+      ],
+      "expected": {
+        "readsEveryBooking": false,
+        "queries": [
+          {
+            "collection": "bookings",
+            "kind": "own",
+            "field": "operativeId",
+            "op": "in",
+            "values": [
+              "U-JO",
+              "U-JO-OLD",
+              "G-JO",
+              "U-JO-2"
+            ]
+          },
+          {
+            "collection": "bookings",
+            "kind": "own",
+            "field": "operativeId",
+            "op": "in",
+            "values": [
+              "ROW-JO"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "function": "leaveQueryPlan",
+      "name": "her home company, switch off",
+      "input": null,
+      "args": [
+        {
+          "role": {
+            "isOperativeMode": true
+          },
+          "uid": "U-JO",
+          "ids": [
+            "U-JO",
+            "U-JO-OLD",
+            "G-JO"
+          ],
+          "email": "jo@x.test"
+        },
+        {
+          "ownIds": [
+            "U-JO",
+            "U-JO-OLD",
+            "G-JO",
+            "U-JO-2",
+            "ROW-JO"
+          ],
+          "email": "jo@x.test",
+          "operativeOwnLeave": false
+        }
+      ],
+      "expected": {
+        "readsEveryLeave": true,
+        "queries": [
+          {
+            "collection": "holidayBookings",
+            "kind": "all"
+          }
+        ]
+      }
+    },
+    {
+      "function": "ownReadIdsForAccount",
+      "name": "another company, switch on",
+      "input": null,
+      "args": [
+        {
+          "id": "U-JO",
+          "email": "jo@x.test",
+          "formerIds": [
+            "U-JO-OLD",
+            "G-JO"
+          ],
+          "aliasIds": [
+            "U-JO-2"
+          ],
+          "homeOrganizationId": "ORG-A"
+        },
+        [
+          {
+            "id": "ROW-JO",
+            "email": "Jo@x.test"
+          },
+          {
+            "id": "g-jo",
+            "email": "jo@x.test"
+          },
+          {
+            "id": "ROW-AL",
+            "email": "al@x.test"
+          }
+        ],
+        {
+          "organizationId": "ORG-B",
+          "ownReadsOnly": true
+        }
+      ],
+      "expected": [
+        "U-JO",
+        "ROW-JO",
+        "g-jo"
+      ]
+    },
+    {
+      "function": "bookingQueryPlan",
+      "name": "another company, switch on",
+      "input": null,
+      "args": [
+        {
+          "role": {
+            "isOperativeMode": true
+          },
+          "uid": "U-JO",
+          "ids": [
+            "U-JO",
+            "U-JO-OLD",
+            "G-JO"
+          ],
+          "email": "jo@x.test"
+        },
+        [],
+        {
+          "ownBookingIds": [
+            "U-JO",
+            "ROW-JO",
+            "g-jo"
+          ],
+          "enforced": true
+        }
+      ],
+      "expected": {
+        "readsEveryBooking": false,
+        "queries": [
+          {
+            "collection": "bookings",
+            "kind": "own",
+            "field": "operativeId",
+            "op": "in",
+            "values": [
+              "U-JO",
+              "ROW-JO",
+              "g-jo"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "function": "leaveQueryPlan",
+      "name": "another company, switch on",
+      "input": null,
+      "args": [
+        {
+          "role": {
+            "isOperativeMode": true
+          },
+          "uid": "U-JO",
+          "ids": [
+            "U-JO",
+            "U-JO-OLD",
+            "G-JO"
+          ],
+          "email": "jo@x.test"
+        },
+        {
+          "ownIds": [
+            "U-JO",
+            "ROW-JO",
+            "g-jo"
+          ],
+          "email": "jo@x.test",
+          "operativeOwnLeave": true
+        }
+      ],
+      "expected": {
+        "readsEveryLeave": false,
+        "queries": [
+          {
+            "collection": "holidayBookings",
+            "kind": "own",
+            "anyOf": [
+              {
+                "field": "userId",
+                "op": "in",
+                "values": [
+                  "U-JO",
+                  "ROW-JO",
+                  "g-jo",
+                  "jo@x.test"
+                ]
+              },
+              {
+                "field": "operativeId",
+                "op": "in",
+                "values": [
+                  "U-JO",
+                  "ROW-JO",
+                  "g-jo"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "function": "ownReadIdsForAccount",
+      "name": "another company, switch off",
+      "input": null,
+      "args": [
+        {
+          "id": "U-JO",
+          "email": "jo@x.test",
+          "formerIds": [
+            "U-JO-OLD",
+            "G-JO"
+          ],
+          "aliasIds": [
+            "U-JO-2"
+          ],
+          "homeOrganizationId": "ORG-A"
+        },
+        [
+          {
+            "id": "ROW-JO",
+            "email": "Jo@x.test"
+          },
+          {
+            "id": "g-jo",
+            "email": "jo@x.test"
+          },
+          {
+            "id": "ROW-AL",
+            "email": "al@x.test"
+          }
+        ],
+        {
+          "organizationId": "ORG-B",
+          "ownReadsOnly": false
+        }
+      ],
+      "expected": [
+        "U-JO",
+        "U-JO-OLD",
+        "G-JO",
+        "U-JO-2",
+        "ROW-JO"
+      ]
+    },
+    {
+      "function": "bookingQueryPlan",
+      "name": "another company, switch off",
+      "input": null,
+      "args": [
+        {
+          "role": {
+            "isOperativeMode": true
+          },
+          "uid": "U-JO",
+          "ids": [
+            "U-JO",
+            "U-JO-OLD",
+            "G-JO"
+          ],
+          "email": "jo@x.test"
+        },
+        [],
+        {
+          "ownBookingIds": [
+            "U-JO",
+            "U-JO-OLD",
+            "G-JO",
+            "U-JO-2",
+            "ROW-JO"
+          ],
+          "enforced": false
+        }
+      ],
+      "expected": {
+        "readsEveryBooking": false,
+        "queries": [
+          {
+            "collection": "bookings",
+            "kind": "own",
+            "field": "operativeId",
+            "op": "in",
+            "values": [
+              "U-JO",
+              "U-JO-OLD",
+              "G-JO",
+              "U-JO-2"
+            ]
+          },
+          {
+            "collection": "bookings",
+            "kind": "own",
+            "field": "operativeId",
+            "op": "in",
+            "values": [
+              "ROW-JO"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "function": "leaveQueryPlan",
+      "name": "another company, switch off",
+      "input": null,
+      "args": [
+        {
+          "role": {
+            "isOperativeMode": true
+          },
+          "uid": "U-JO",
+          "ids": [
+            "U-JO",
+            "U-JO-OLD",
+            "G-JO"
+          ],
+          "email": "jo@x.test"
+        },
+        {
+          "ownIds": [
+            "U-JO",
+            "U-JO-OLD",
+            "G-JO",
+            "U-JO-2",
+            "ROW-JO"
+          ],
+          "email": "jo@x.test",
+          "operativeOwnLeave": false
+        }
+      ],
+      "expected": {
+        "readsEveryLeave": true,
+        "queries": [
+          {
+            "collection": "holidayBookings",
+            "kind": "all"
+          }
+        ]
+      }
+    },
+    {
+      "function": "ownReadIdsForAccount",
+      "name": "a home company stored as a path, switch on",
+      "input": null,
+      "args": [
+        {
+          "id": "U-JO",
+          "email": "jo@x.test",
+          "formerIds": [
+            "U-JO-OLD",
+            "G-JO"
+          ],
+          "aliasIds": [
+            "U-JO-2"
+          ],
+          "homeOrganizationId": "/organizations/ORG-B"
+        },
+        [
+          {
+            "id": "ROW-JO",
+            "email": "Jo@x.test"
+          },
+          {
+            "id": "g-jo",
+            "email": "jo@x.test"
+          },
+          {
+            "id": "ROW-AL",
+            "email": "al@x.test"
+          }
+        ],
+        {
+          "organizationId": "ORG-B",
+          "ownReadsOnly": true
+        }
+      ],
+      "expected": [
+        "U-JO",
+        "U-JO-OLD",
+        "G-JO",
+        "U-JO-2",
+        "ROW-JO"
+      ]
+    },
+    {
+      "function": "bookingQueryPlan",
+      "name": "a home company stored as a path, switch on",
+      "input": null,
+      "args": [
+        {
+          "role": {
+            "isOperativeMode": true
+          },
+          "uid": "U-JO",
+          "ids": [
+            "U-JO",
+            "U-JO-OLD",
+            "G-JO"
+          ],
+          "email": "jo@x.test"
+        },
+        [],
+        {
+          "ownBookingIds": [
+            "U-JO",
+            "U-JO-OLD",
+            "G-JO",
+            "U-JO-2",
+            "ROW-JO"
+          ],
+          "enforced": true
+        }
+      ],
+      "expected": {
+        "readsEveryBooking": false,
+        "queries": [
+          {
+            "collection": "bookings",
+            "kind": "own",
+            "field": "operativeId",
+            "op": "in",
+            "values": [
+              "U-JO",
+              "U-JO-OLD",
+              "G-JO",
+              "U-JO-2"
+            ]
+          },
+          {
+            "collection": "bookings",
+            "kind": "own",
+            "field": "operativeId",
+            "op": "in",
+            "values": [
+              "ROW-JO"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "function": "leaveQueryPlan",
+      "name": "a home company stored as a path, switch on",
+      "input": null,
+      "args": [
+        {
+          "role": {
+            "isOperativeMode": true
+          },
+          "uid": "U-JO",
+          "ids": [
+            "U-JO",
+            "U-JO-OLD",
+            "G-JO"
+          ],
+          "email": "jo@x.test"
+        },
+        {
+          "ownIds": [
+            "U-JO",
+            "U-JO-OLD",
+            "G-JO",
+            "U-JO-2",
+            "ROW-JO"
+          ],
+          "email": "jo@x.test",
+          "operativeOwnLeave": true
+        }
+      ],
+      "expected": {
+        "readsEveryLeave": false,
+        "queries": [
+          {
+            "collection": "holidayBookings",
+            "kind": "own",
+            "anyOf": [
+              {
+                "field": "userId",
+                "op": "in",
+                "values": [
+                  "U-JO",
+                  "U-JO-OLD",
+                  "G-JO",
+                  "U-JO-2",
+                  "ROW-JO",
+                  "jo@x.test"
+                ]
+              },
+              {
+                "field": "operativeId",
+                "op": "in",
+                "values": [
+                  "U-JO",
+                  "U-JO-OLD",
+                  "G-JO",
+                  "U-JO-2",
+                  "ROW-JO"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "function": "ownReadIdsForAccount",
+      "name": "a home company stored as a path, switch off",
+      "input": null,
+      "args": [
+        {
+          "id": "U-JO",
+          "email": "jo@x.test",
+          "formerIds": [
+            "U-JO-OLD",
+            "G-JO"
+          ],
+          "aliasIds": [
+            "U-JO-2"
+          ],
+          "homeOrganizationId": "/organizations/ORG-B"
+        },
+        [
+          {
+            "id": "ROW-JO",
+            "email": "Jo@x.test"
+          },
+          {
+            "id": "g-jo",
+            "email": "jo@x.test"
+          },
+          {
+            "id": "ROW-AL",
+            "email": "al@x.test"
+          }
+        ],
+        {
+          "organizationId": "ORG-B",
+          "ownReadsOnly": false
+        }
+      ],
+      "expected": [
+        "U-JO",
+        "U-JO-OLD",
+        "G-JO",
+        "U-JO-2",
+        "ROW-JO"
+      ]
+    },
+    {
+      "function": "bookingQueryPlan",
+      "name": "a home company stored as a path, switch off",
+      "input": null,
+      "args": [
+        {
+          "role": {
+            "isOperativeMode": true
+          },
+          "uid": "U-JO",
+          "ids": [
+            "U-JO",
+            "U-JO-OLD",
+            "G-JO"
+          ],
+          "email": "jo@x.test"
+        },
+        [],
+        {
+          "ownBookingIds": [
+            "U-JO",
+            "U-JO-OLD",
+            "G-JO",
+            "U-JO-2",
+            "ROW-JO"
+          ],
+          "enforced": false
+        }
+      ],
+      "expected": {
+        "readsEveryBooking": false,
+        "queries": [
+          {
+            "collection": "bookings",
+            "kind": "own",
+            "field": "operativeId",
+            "op": "in",
+            "values": [
+              "U-JO",
+              "U-JO-OLD",
+              "G-JO",
+              "U-JO-2"
+            ]
+          },
+          {
+            "collection": "bookings",
+            "kind": "own",
+            "field": "operativeId",
+            "op": "in",
+            "values": [
+              "ROW-JO"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "function": "leaveQueryPlan",
+      "name": "a home company stored as a path, switch off",
+      "input": null,
+      "args": [
+        {
+          "role": {
+            "isOperativeMode": true
+          },
+          "uid": "U-JO",
+          "ids": [
+            "U-JO",
+            "U-JO-OLD",
+            "G-JO"
+          ],
+          "email": "jo@x.test"
+        },
+        {
+          "ownIds": [
+            "U-JO",
+            "U-JO-OLD",
+            "G-JO",
+            "U-JO-2",
+            "ROW-JO"
+          ],
+          "email": "jo@x.test",
+          "operativeOwnLeave": false
+        }
+      ],
+      "expected": {
+        "readsEveryLeave": true,
+        "queries": [
+          {
+            "collection": "holidayBookings",
+            "kind": "all"
+          }
+        ]
+      }
+    },
+    {
+      "function": "ownReadIdsForAccount",
+      "name": "no home company stored, switch on",
+      "input": null,
+      "args": [
+        {
+          "id": "U-JO",
+          "email": "jo@x.test",
+          "formerIds": [
+            "U-JO-OLD",
+            "G-JO"
+          ],
+          "aliasIds": [
+            "U-JO-2"
+          ],
+          "homeOrganizationId": null
+        },
+        [
+          {
+            "id": "ROW-JO",
+            "email": "Jo@x.test"
+          },
+          {
+            "id": "g-jo",
+            "email": "jo@x.test"
+          },
+          {
+            "id": "ROW-AL",
+            "email": "al@x.test"
+          }
+        ],
+        {
+          "organizationId": "ORG-B",
+          "ownReadsOnly": true
+        }
+      ],
+      "expected": [
+        "U-JO",
+        "ROW-JO",
+        "g-jo"
+      ]
+    },
+    {
+      "function": "bookingQueryPlan",
+      "name": "no home company stored, switch on",
+      "input": null,
+      "args": [
+        {
+          "role": {
+            "isOperativeMode": true
+          },
+          "uid": "U-JO",
+          "ids": [
+            "U-JO",
+            "U-JO-OLD",
+            "G-JO"
+          ],
+          "email": "jo@x.test"
+        },
+        [],
+        {
+          "ownBookingIds": [
+            "U-JO",
+            "ROW-JO",
+            "g-jo"
+          ],
+          "enforced": true
+        }
+      ],
+      "expected": {
+        "readsEveryBooking": false,
+        "queries": [
+          {
+            "collection": "bookings",
+            "kind": "own",
+            "field": "operativeId",
+            "op": "in",
+            "values": [
+              "U-JO",
+              "ROW-JO",
+              "g-jo"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "function": "leaveQueryPlan",
+      "name": "no home company stored, switch on",
+      "input": null,
+      "args": [
+        {
+          "role": {
+            "isOperativeMode": true
+          },
+          "uid": "U-JO",
+          "ids": [
+            "U-JO",
+            "U-JO-OLD",
+            "G-JO"
+          ],
+          "email": "jo@x.test"
+        },
+        {
+          "ownIds": [
+            "U-JO",
+            "ROW-JO",
+            "g-jo"
+          ],
+          "email": "jo@x.test",
+          "operativeOwnLeave": true
+        }
+      ],
+      "expected": {
+        "readsEveryLeave": false,
+        "queries": [
+          {
+            "collection": "holidayBookings",
+            "kind": "own",
+            "anyOf": [
+              {
+                "field": "userId",
+                "op": "in",
+                "values": [
+                  "U-JO",
+                  "ROW-JO",
+                  "g-jo",
+                  "jo@x.test"
+                ]
+              },
+              {
+                "field": "operativeId",
+                "op": "in",
+                "values": [
+                  "U-JO",
+                  "ROW-JO",
+                  "g-jo"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "function": "ownReadIdsForAccount",
+      "name": "no home company stored, switch off",
+      "input": null,
+      "args": [
+        {
+          "id": "U-JO",
+          "email": "jo@x.test",
+          "formerIds": [
+            "U-JO-OLD",
+            "G-JO"
+          ],
+          "aliasIds": [
+            "U-JO-2"
+          ],
+          "homeOrganizationId": null
+        },
+        [
+          {
+            "id": "ROW-JO",
+            "email": "Jo@x.test"
+          },
+          {
+            "id": "g-jo",
+            "email": "jo@x.test"
+          },
+          {
+            "id": "ROW-AL",
+            "email": "al@x.test"
+          }
+        ],
+        {
+          "organizationId": "ORG-B",
+          "ownReadsOnly": false
+        }
+      ],
+      "expected": [
+        "U-JO",
+        "U-JO-OLD",
+        "G-JO",
+        "U-JO-2",
+        "ROW-JO"
+      ]
+    },
+    {
+      "function": "bookingQueryPlan",
+      "name": "no home company stored, switch off",
+      "input": null,
+      "args": [
+        {
+          "role": {
+            "isOperativeMode": true
+          },
+          "uid": "U-JO",
+          "ids": [
+            "U-JO",
+            "U-JO-OLD",
+            "G-JO"
+          ],
+          "email": "jo@x.test"
+        },
+        [],
+        {
+          "ownBookingIds": [
+            "U-JO",
+            "U-JO-OLD",
+            "G-JO",
+            "U-JO-2",
+            "ROW-JO"
+          ],
+          "enforced": false
+        }
+      ],
+      "expected": {
+        "readsEveryBooking": false,
+        "queries": [
+          {
+            "collection": "bookings",
+            "kind": "own",
+            "field": "operativeId",
+            "op": "in",
+            "values": [
+              "U-JO",
+              "U-JO-OLD",
+              "G-JO",
+              "U-JO-2"
+            ]
+          },
+          {
+            "collection": "bookings",
+            "kind": "own",
+            "field": "operativeId",
+            "op": "in",
+            "values": [
+              "ROW-JO"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "function": "leaveQueryPlan",
+      "name": "no home company stored, switch off",
+      "input": null,
+      "args": [
+        {
+          "role": {
+            "isOperativeMode": true
+          },
+          "uid": "U-JO",
+          "ids": [
+            "U-JO",
+            "U-JO-OLD",
+            "G-JO"
+          ],
+          "email": "jo@x.test"
+        },
+        {
+          "ownIds": [
+            "U-JO",
+            "U-JO-OLD",
+            "G-JO",
+            "U-JO-2",
+            "ROW-JO"
+          ],
+          "email": "jo@x.test",
+          "operativeOwnLeave": false
+        }
+      ],
+      "expected": {
+        "readsEveryLeave": true,
+        "queries": [
+          {
+            "collection": "holidayBookings",
+            "kind": "all"
+          }
+        ]
+      }
+    },
+    {
+      "function": "annualLeaveBalance",
+      "name": "allowance: no adjustment: the days per year",
+      "input": {
+        "annualLeaveEnabled": true,
+        "daysPerYear": 25,
+        "orgDaysPerYear": 28,
+        "startMonth": 1,
+        "endMonth": 12,
+        "orgStartMonth": 1,
+        "orgEndMonth": 12,
+        "onDayKey": "2026-12-24",
+        "timeZone": "Europe/London",
+        "bookings": [],
+        "nonWorkingDayKeys": []
+      },
+      "expected": {
+        "hasAllowance": true,
+        "startDayKey": "2026-01-01",
+        "endDayKey": "2026-12-31",
+        "yearKey": "2026-01-01",
+        "taken": 0,
+        "pending": 0,
+        "usedThisYear": 0,
+        "daysPerYear": 25,
+        "yearEntitlement": 25,
+        "proRata": false,
+        "carriedForward": 0,
+        "yearAllowance": null,
+        "allowanceTaken": 0,
+        "allowancePending": 0,
+        "adjustmentDays": 0,
+        "allowanceBeforeAdjustments": 25,
+        "allowance": 25,
+        "remaining": 25,
+        "shownTaken": 0,
+        "shownPending": 0,
+        "notCountedTaken": 0,
+        "notCountedPending": 0
+      }
+    },
+    {
+      "function": "annualLeaveBalance",
+      "name": "allowance: two days added and half a day taken off this year, one last year",
+      "input": {
+        "annualLeaveEnabled": true,
+        "daysPerYear": 25,
+        "orgDaysPerYear": 28,
+        "startMonth": 1,
+        "endMonth": 12,
+        "orgStartMonth": 1,
+        "orgEndMonth": 12,
+        "onDayKey": "2026-12-24",
+        "timeZone": "Europe/London",
+        "bookings": [],
+        "nonWorkingDayKeys": [],
+        "adjustments": [
+          {
+            "days": 2,
+            "yearKey": "2026-01-01"
+          },
+          {
+            "days": -0.5,
+            "yearKey": "2026-01-01"
+          },
+          {
+            "days": 5,
+            "yearKey": "2025-01-01"
+          }
+        ]
+      },
+      "expected": {
+        "hasAllowance": true,
+        "startDayKey": "2026-01-01",
+        "endDayKey": "2026-12-31",
+        "yearKey": "2026-01-01",
+        "taken": 0,
+        "pending": 0,
+        "usedThisYear": 0,
+        "daysPerYear": 25,
+        "yearEntitlement": 25,
+        "proRata": false,
+        "carriedForward": 0,
+        "yearAllowance": null,
+        "allowanceTaken": 0,
+        "allowancePending": 0,
+        "adjustmentDays": 1.5,
+        "allowanceBeforeAdjustments": 25,
+        "allowance": 26.5,
+        "remaining": 26.5,
+        "shownTaken": 0,
+        "shownPending": 0,
+        "notCountedTaken": 0,
+        "notCountedPending": 0
+      }
+    },
+    {
+      "function": "annualLeaveBalance",
+      "name": "allowance: this year’s own allowance, adjusted",
+      "input": {
+        "annualLeaveEnabled": true,
+        "daysPerYear": 25,
+        "orgDaysPerYear": 28,
+        "startMonth": 1,
+        "endMonth": 12,
+        "orgStartMonth": 1,
+        "orgEndMonth": 12,
+        "onDayKey": "2026-12-24",
+        "timeZone": "Europe/London",
+        "bookings": [],
+        "nonWorkingDayKeys": [],
+        "yearAllowance": 10,
+        "yearAllowanceKey": "2026-01-01",
+        "adjustments": [
+          {
+            "days": 1,
+            "yearKey": "2026-01-01"
+          }
+        ]
+      },
+      "expected": {
+        "hasAllowance": true,
+        "startDayKey": "2026-01-01",
+        "endDayKey": "2026-12-31",
+        "yearKey": "2026-01-01",
+        "taken": 0,
+        "pending": 0,
+        "usedThisYear": 0,
+        "daysPerYear": 25,
+        "yearEntitlement": 25,
+        "proRata": false,
+        "carriedForward": 0,
+        "yearAllowance": 10,
+        "allowanceTaken": 0,
+        "allowancePending": 0,
+        "adjustmentDays": 1,
+        "allowanceBeforeAdjustments": 10,
+        "allowance": 11,
+        "remaining": 11,
+        "shownTaken": 0,
+        "shownPending": 0,
+        "notCountedTaken": 0,
+        "notCountedPending": 0
+      }
+    },
+    {
+      "function": "annualLeaveBalance",
+      "name": "allowance: leave carried over",
+      "input": {
+        "annualLeaveEnabled": true,
+        "daysPerYear": 25,
+        "orgDaysPerYear": 28,
+        "startMonth": 1,
+        "endMonth": 12,
+        "orgStartMonth": 1,
+        "orgEndMonth": 12,
+        "onDayKey": "2026-12-24",
+        "timeZone": "Europe/London",
+        "bookings": [],
+        "nonWorkingDayKeys": [],
+        "carriesOver": true,
+        "maxCarryOverDays": 5,
+        "adjustments": [
+          {
+            "days": 1,
+            "yearKey": "2026-01-01"
+          }
+        ]
+      },
+      "expected": {
+        "hasAllowance": true,
+        "startDayKey": "2026-01-01",
+        "endDayKey": "2026-12-31",
+        "yearKey": "2026-01-01",
+        "taken": 0,
+        "pending": 0,
+        "usedThisYear": 0,
+        "daysPerYear": 25,
+        "yearEntitlement": 25,
+        "proRata": false,
+        "carriedForward": 5,
+        "yearAllowance": null,
+        "allowanceTaken": 0,
+        "allowancePending": 0,
+        "adjustmentDays": 1,
+        "allowanceBeforeAdjustments": 30,
+        "allowance": 31,
+        "remaining": 31,
+        "shownTaken": 0,
+        "shownPending": 0,
+        "notCountedTaken": 0,
+        "notCountedPending": 0
+      }
+    },
+    {
+      "function": "annualLeaveBalance",
+      "name": "allowance: no allowance",
+      "input": {
+        "annualLeaveEnabled": false,
+        "daysPerYear": 25,
+        "orgDaysPerYear": 28,
+        "startMonth": 1,
+        "endMonth": 12,
+        "orgStartMonth": 1,
+        "orgEndMonth": 12,
+        "onDayKey": "2026-12-24",
+        "timeZone": "Europe/London",
+        "bookings": [],
+        "nonWorkingDayKeys": [],
+        "adjustments": [
+          {
+            "days": 2,
+            "yearKey": "2026-01-01"
+          }
+        ]
+      },
+      "expected": {
+        "hasAllowance": false,
+        "startDayKey": "2026-01-01",
+        "endDayKey": "2026-12-31",
+        "yearKey": "2026-01-01",
+        "taken": 0,
+        "pending": 0,
+        "usedThisYear": 0,
+        "daysPerYear": 0,
+        "yearEntitlement": 0,
+        "proRata": false,
+        "carriedForward": 0,
+        "yearAllowance": null,
+        "allowanceTaken": 0,
+        "allowancePending": 0,
+        "adjustmentDays": 0,
+        "allowanceBeforeAdjustments": 0,
+        "allowance": 0,
+        "remaining": null,
+        "shownTaken": 0,
+        "shownPending": 0,
+        "notCountedTaken": 0,
+        "notCountedPending": 0
+      }
+    },
+    {
+      "function": "offlinePendingBookingOverlay",
+      "name": "nothing waiting",
+      "input": {
+        "stored": [
+          {
+            "id": "B1",
+            "operativeId": "SAM",
+            "day": "2026-12-28"
+          },
+          {
+            "id": "b2",
+            "operativeId": "KIM",
+            "day": "2026-12-28"
+          },
+          {
+            "id": "B3",
+            "operativeId": "LEE",
+            "day": "2026-12-29"
+          }
+        ],
+        "queue": [],
+        "collection": "bookings",
+        "organizationId": "org-a",
+        "userId": "U-JO"
+      },
+      "expected": [
+        {
+          "id": "B1",
+          "operativeId": "SAM",
+          "day": "2026-12-28"
+        },
+        {
+          "id": "b2",
+          "operativeId": "KIM",
+          "day": "2026-12-28"
+        },
+        {
+          "id": "B3",
+          "operativeId": "LEE",
+          "day": "2026-12-29"
+        }
+      ]
+    },
+    {
+      "function": "offlinePendingBookingOverlay",
+      "name": "a create, an edit, a delete and a Replace",
+      "input": {
+        "stored": [
+          {
+            "id": "B1",
+            "operativeId": "SAM",
+            "day": "2026-12-28"
+          },
+          {
+            "id": "b2",
+            "operativeId": "KIM",
+            "day": "2026-12-28"
+          },
+          {
+            "id": "B3",
+            "operativeId": "LEE",
+            "day": "2026-12-29"
+          }
+        ],
+        "queue": [
+          {
+            "organizationId": "ORG-A",
+            "userId": "U-JO",
+            "collection": "bookings",
+            "operation": "save",
+            "bookingId": "N1",
+            "booking": {
+              "operativeId": "SAM",
+              "day": "2026-12-30"
+            }
+          },
+          {
+            "organizationId": "ORG-A",
+            "userId": "U-JO",
+            "collection": "bookings",
+            "operation": "save",
+            "bookingId": "B2",
+            "booking": {
+              "operativeId": "KIM",
+              "day": "2026-12-31"
+            }
+          },
+          {
+            "organizationId": "ORG-A",
+            "userId": "U-JO",
+            "collection": "bookings",
+            "operation": "delete",
+            "bookingId": "b3"
+          },
+          {
+            "organizationId": "ORG-A",
+            "userId": "U-JO",
+            "collection": "bookings",
+            "operation": "replace",
+            "bookingId": "N2",
+            "booking": {
+              "operativeId": "SAM",
+              "day": "2026-12-28"
+            },
+            "replaced": [
+              {
+                "collection": "bookings",
+                "bookingId": "B1"
+              },
+              {
+                "collection": "managerSiteBookings",
+                "bookingId": "M1"
+              }
+            ]
+          },
+          {
+            "organizationId": "ORG-A",
+            "userId": "U-AL",
+            "collection": "bookings",
+            "operation": "save",
+            "bookingId": "X1",
+            "booking": {
+              "operativeId": "SAM"
+            }
+          },
+          {
+            "organizationId": "ORG-B",
+            "userId": "U-JO",
+            "collection": "bookings",
+            "operation": "save",
+            "bookingId": "X2",
+            "booking": {
+              "operativeId": "SAM"
+            }
+          },
+          {
+            "organizationId": "ORG-A",
+            "userId": "U-JO",
+            "collection": "managerSiteBookings",
+            "operation": "save",
+            "bookingId": "M2",
+            "booking": {
+              "userId": "AL"
+            }
+          }
+        ],
+        "collection": "bookings",
+        "organizationId": "org-a",
+        "userId": "U-JO"
+      },
+      "expected": [
+        {
+          "operativeId": "SAM",
+          "day": "2026-12-30",
+          "id": "N1"
+        },
+        {
+          "operativeId": "KIM",
+          "day": "2026-12-31",
+          "id": "b2"
+        },
+        {
+          "operativeId": "SAM",
+          "day": "2026-12-28",
+          "id": "N2"
+        }
+      ]
+    },
+    {
+      "function": "offlinePendingBookingOverlay",
+      "name": "manager bookings",
+      "input": {
+        "stored": [
+          {
+            "id": "M1",
+            "userId": "AL"
+          },
+          {
+            "id": "M3",
+            "userId": "JO"
+          }
+        ],
+        "queue": [
+          {
+            "organizationId": "ORG-A",
+            "userId": "U-JO",
+            "collection": "bookings",
+            "operation": "save",
+            "bookingId": "N1",
+            "booking": {
+              "operativeId": "SAM",
+              "day": "2026-12-30"
+            }
+          },
+          {
+            "organizationId": "ORG-A",
+            "userId": "U-JO",
+            "collection": "bookings",
+            "operation": "save",
+            "bookingId": "B2",
+            "booking": {
+              "operativeId": "KIM",
+              "day": "2026-12-31"
+            }
+          },
+          {
+            "organizationId": "ORG-A",
+            "userId": "U-JO",
+            "collection": "bookings",
+            "operation": "delete",
+            "bookingId": "b3"
+          },
+          {
+            "organizationId": "ORG-A",
+            "userId": "U-JO",
+            "collection": "bookings",
+            "operation": "replace",
+            "bookingId": "N2",
+            "booking": {
+              "operativeId": "SAM",
+              "day": "2026-12-28"
+            },
+            "replaced": [
+              {
+                "collection": "bookings",
+                "bookingId": "B1"
+              },
+              {
+                "collection": "managerSiteBookings",
+                "bookingId": "M1"
+              }
+            ]
+          },
+          {
+            "organizationId": "ORG-A",
+            "userId": "U-AL",
+            "collection": "bookings",
+            "operation": "save",
+            "bookingId": "X1",
+            "booking": {
+              "operativeId": "SAM"
+            }
+          },
+          {
+            "organizationId": "ORG-B",
+            "userId": "U-JO",
+            "collection": "bookings",
+            "operation": "save",
+            "bookingId": "X2",
+            "booking": {
+              "operativeId": "SAM"
+            }
+          },
+          {
+            "organizationId": "ORG-A",
+            "userId": "U-JO",
+            "collection": "managerSiteBookings",
+            "operation": "save",
+            "bookingId": "M2",
+            "booking": {
+              "userId": "AL"
+            }
+          }
+        ],
+        "collection": "managerSiteBookings",
+        "organizationId": "org-a",
+        "userId": "U-JO"
+      },
+      "expected": [
+        {
+          "id": "M3",
+          "userId": "JO"
+        },
+        {
+          "userId": "AL",
+          "id": "M2"
+        }
+      ]
+    },
+    {
+      "function": "offlinePendingBookingOverlay",
+      "name": "another account on the phone",
+      "input": {
+        "stored": [
+          {
+            "id": "B1",
+            "operativeId": "SAM",
+            "day": "2026-12-28"
+          },
+          {
+            "id": "b2",
+            "operativeId": "KIM",
+            "day": "2026-12-28"
+          },
+          {
+            "id": "B3",
+            "operativeId": "LEE",
+            "day": "2026-12-29"
+          }
+        ],
+        "queue": [
+          {
+            "organizationId": "ORG-A",
+            "userId": "U-JO",
+            "collection": "bookings",
+            "operation": "save",
+            "bookingId": "N1",
+            "booking": {
+              "operativeId": "SAM",
+              "day": "2026-12-30"
+            }
+          },
+          {
+            "organizationId": "ORG-A",
+            "userId": "U-JO",
+            "collection": "bookings",
+            "operation": "save",
+            "bookingId": "B2",
+            "booking": {
+              "operativeId": "KIM",
+              "day": "2026-12-31"
+            }
+          },
+          {
+            "organizationId": "ORG-A",
+            "userId": "U-JO",
+            "collection": "bookings",
+            "operation": "delete",
+            "bookingId": "b3"
+          },
+          {
+            "organizationId": "ORG-A",
+            "userId": "U-JO",
+            "collection": "bookings",
+            "operation": "replace",
+            "bookingId": "N2",
+            "booking": {
+              "operativeId": "SAM",
+              "day": "2026-12-28"
+            },
+            "replaced": [
+              {
+                "collection": "bookings",
+                "bookingId": "B1"
+              },
+              {
+                "collection": "managerSiteBookings",
+                "bookingId": "M1"
+              }
+            ]
+          },
+          {
+            "organizationId": "ORG-A",
+            "userId": "U-AL",
+            "collection": "bookings",
+            "operation": "save",
+            "bookingId": "X1",
+            "booking": {
+              "operativeId": "SAM"
+            }
+          },
+          {
+            "organizationId": "ORG-B",
+            "userId": "U-JO",
+            "collection": "bookings",
+            "operation": "save",
+            "bookingId": "X2",
+            "booking": {
+              "operativeId": "SAM"
+            }
+          },
+          {
+            "organizationId": "ORG-A",
+            "userId": "U-JO",
+            "collection": "managerSiteBookings",
+            "operation": "save",
+            "bookingId": "M2",
+            "booking": {
+              "userId": "AL"
+            }
+          }
+        ],
+        "collection": "bookings",
+        "organizationId": "ORG-A",
+        "userId": "U-AL"
+      },
+      "expected": [
+        {
+          "id": "B1",
+          "operativeId": "SAM",
+          "day": "2026-12-28"
+        },
+        {
+          "id": "b2",
+          "operativeId": "KIM",
+          "day": "2026-12-28"
+        },
+        {
+          "id": "B3",
+          "operativeId": "LEE",
+          "day": "2026-12-29"
+        },
+        {
+          "operativeId": "SAM",
+          "id": "X1"
+        }
+      ]
+    },
+    {
+      "function": "offlinePendingBookingOverlay",
+      "name": "another company open",
+      "input": {
+        "stored": [],
+        "queue": [
+          {
+            "organizationId": "ORG-A",
+            "userId": "U-JO",
+            "collection": "bookings",
+            "operation": "save",
+            "bookingId": "N1",
+            "booking": {
+              "operativeId": "SAM",
+              "day": "2026-12-30"
+            }
+          },
+          {
+            "organizationId": "ORG-A",
+            "userId": "U-JO",
+            "collection": "bookings",
+            "operation": "save",
+            "bookingId": "B2",
+            "booking": {
+              "operativeId": "KIM",
+              "day": "2026-12-31"
+            }
+          },
+          {
+            "organizationId": "ORG-A",
+            "userId": "U-JO",
+            "collection": "bookings",
+            "operation": "delete",
+            "bookingId": "b3"
+          },
+          {
+            "organizationId": "ORG-A",
+            "userId": "U-JO",
+            "collection": "bookings",
+            "operation": "replace",
+            "bookingId": "N2",
+            "booking": {
+              "operativeId": "SAM",
+              "day": "2026-12-28"
+            },
+            "replaced": [
+              {
+                "collection": "bookings",
+                "bookingId": "B1"
+              },
+              {
+                "collection": "managerSiteBookings",
+                "bookingId": "M1"
+              }
+            ]
+          },
+          {
+            "organizationId": "ORG-A",
+            "userId": "U-AL",
+            "collection": "bookings",
+            "operation": "save",
+            "bookingId": "X1",
+            "booking": {
+              "operativeId": "SAM"
+            }
+          },
+          {
+            "organizationId": "ORG-B",
+            "userId": "U-JO",
+            "collection": "bookings",
+            "operation": "save",
+            "bookingId": "X2",
+            "booking": {
+              "operativeId": "SAM"
+            }
+          },
+          {
+            "organizationId": "ORG-A",
+            "userId": "U-JO",
+            "collection": "managerSiteBookings",
+            "operation": "save",
+            "bookingId": "M2",
+            "booking": {
+              "userId": "AL"
+            }
+          }
+        ],
+        "collection": "bookings",
+        "organizationId": "ORG-B",
+        "userId": "U-JO"
+      },
+      "expected": [
+        {
+          "operativeId": "SAM",
+          "id": "X2"
+        }
+      ]
+    },
+    {
+      "function": "offlinePendingBookingOverlay",
+      "name": "no account given",
+      "input": {
+        "stored": [
+          {
+            "id": "B1",
+            "operativeId": "SAM",
+            "day": "2026-12-28"
+          },
+          {
+            "id": "b2",
+            "operativeId": "KIM",
+            "day": "2026-12-28"
+          },
+          {
+            "id": "B3",
+            "operativeId": "LEE",
+            "day": "2026-12-29"
+          }
+        ],
+        "queue": [
+          {
+            "organizationId": "ORG-A",
+            "userId": "U-JO",
+            "collection": "bookings",
+            "operation": "save",
+            "bookingId": "N1",
+            "booking": {
+              "operativeId": "SAM",
+              "day": "2026-12-30"
+            }
+          },
+          {
+            "organizationId": "ORG-A",
+            "userId": "U-JO",
+            "collection": "bookings",
+            "operation": "save",
+            "bookingId": "B2",
+            "booking": {
+              "operativeId": "KIM",
+              "day": "2026-12-31"
+            }
+          },
+          {
+            "organizationId": "ORG-A",
+            "userId": "U-JO",
+            "collection": "bookings",
+            "operation": "delete",
+            "bookingId": "b3"
+          },
+          {
+            "organizationId": "ORG-A",
+            "userId": "U-JO",
+            "collection": "bookings",
+            "operation": "replace",
+            "bookingId": "N2",
+            "booking": {
+              "operativeId": "SAM",
+              "day": "2026-12-28"
+            },
+            "replaced": [
+              {
+                "collection": "bookings",
+                "bookingId": "B1"
+              },
+              {
+                "collection": "managerSiteBookings",
+                "bookingId": "M1"
+              }
+            ]
+          },
+          {
+            "organizationId": "ORG-A",
+            "userId": "U-AL",
+            "collection": "bookings",
+            "operation": "save",
+            "bookingId": "X1",
+            "booking": {
+              "operativeId": "SAM"
+            }
+          },
+          {
+            "organizationId": "ORG-B",
+            "userId": "U-JO",
+            "collection": "bookings",
+            "operation": "save",
+            "bookingId": "X2",
+            "booking": {
+              "operativeId": "SAM"
+            }
+          },
+          {
+            "organizationId": "ORG-A",
+            "userId": "U-JO",
+            "collection": "managerSiteBookings",
+            "operation": "save",
+            "bookingId": "M2",
+            "booking": {
+              "userId": "AL"
+            }
+          }
+        ],
+        "collection": "bookings",
+        "organizationId": "ORG-A",
+        "userId": null
+      },
+      "expected": [
+        {
+          "operativeId": "SAM",
+          "day": "2026-12-30",
+          "id": "N1"
+        },
+        {
+          "operativeId": "KIM",
+          "day": "2026-12-31",
+          "id": "b2"
+        },
+        {
+          "operativeId": "SAM",
+          "day": "2026-12-28",
+          "id": "N2"
+        },
+        {
+          "operativeId": "SAM",
+          "id": "X1"
+        }
+      ]
+    },
+    {
+      "function": "offlinePendingBookingOverlay",
+      "name": "no stored rows yet",
+      "input": {
+        "stored": null,
+        "queue": [
+          {
+            "organizationId": "ORG-A",
+            "userId": "U-JO",
+            "collection": "bookings",
+            "operation": "save",
+            "bookingId": "N1",
+            "booking": {
+              "operativeId": "SAM",
+              "day": "2026-12-30"
+            }
+          },
+          {
+            "organizationId": "ORG-A",
+            "userId": "U-JO",
+            "collection": "bookings",
+            "operation": "save",
+            "bookingId": "B2",
+            "booking": {
+              "operativeId": "KIM",
+              "day": "2026-12-31"
+            }
+          },
+          {
+            "organizationId": "ORG-A",
+            "userId": "U-JO",
+            "collection": "bookings",
+            "operation": "delete",
+            "bookingId": "b3"
+          },
+          {
+            "organizationId": "ORG-A",
+            "userId": "U-JO",
+            "collection": "bookings",
+            "operation": "replace",
+            "bookingId": "N2",
+            "booking": {
+              "operativeId": "SAM",
+              "day": "2026-12-28"
+            },
+            "replaced": [
+              {
+                "collection": "bookings",
+                "bookingId": "B1"
+              },
+              {
+                "collection": "managerSiteBookings",
+                "bookingId": "M1"
+              }
+            ]
+          },
+          {
+            "organizationId": "ORG-A",
+            "userId": "U-AL",
+            "collection": "bookings",
+            "operation": "save",
+            "bookingId": "X1",
+            "booking": {
+              "operativeId": "SAM"
+            }
+          },
+          {
+            "organizationId": "ORG-B",
+            "userId": "U-JO",
+            "collection": "bookings",
+            "operation": "save",
+            "bookingId": "X2",
+            "booking": {
+              "operativeId": "SAM"
+            }
+          },
+          {
+            "organizationId": "ORG-A",
+            "userId": "U-JO",
+            "collection": "managerSiteBookings",
+            "operation": "save",
+            "bookingId": "M2",
+            "booking": {
+              "userId": "AL"
+            }
+          }
+        ],
+        "collection": "bookings",
+        "organizationId": "org-a",
+        "userId": "U-JO"
+      },
+      "expected": [
+        {
+          "operativeId": "SAM",
+          "day": "2026-12-30",
+          "id": "N1"
+        },
+        {
+          "operativeId": "KIM",
+          "day": "2026-12-31",
+          "id": "B2"
+        },
+        {
+          "operativeId": "SAM",
+          "day": "2026-12-28",
+          "id": "N2"
+        }
+      ]
     },
     {
       "function": "overtimeReopenedNotifications",
