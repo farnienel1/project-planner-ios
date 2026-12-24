@@ -87,7 +87,53 @@ nonisolated struct RulebookToolboxWrite {
     let notices: [RulebookToolboxNotice]
 }
 
+/// The order the website lists talks in (owner, 24 Dec): trades in its fixed order, A to Z inside each.
+nonisolated struct RulebookToolboxOrder: Sendable {
+    /// Trade names in order. A trade it does not name comes after these.
+    var trades: [String] = []
+    /// Where each talk id comes in the whole list.
+    var position: [String: Int] = [:]
+
+    /// `talks` in this order; one the rulebook does not list keeps its place after the rest.
+    func sorted<Talk>(_ talks: [Talk], id: (Talk) -> String) -> [Talk] {
+        let places = talks.map { position[id($0)] ?? Int.max }
+        return talks.indices.sorted { first, second in
+            places[first] == places[second] ? first < second : places[first] < places[second]
+        }.map { talks[$0] }
+    }
+}
+
 extension CanonicalBusinessEngine {
+    /// `toolboxTalkPicker`'s order for the built-in talks (they are in the packed script) and the job's own `talks`.
+    /// `trade` is the section a talk is listed under: one an iPhone stored says only "general" or "trade" as its category.
+    nonisolated static func toolboxTalkOrder(_ talks: [(id: String, title: String, trade: String, uploaded: Bool)]) -> RulebookToolboxOrder {
+        let rows = talks.map { talk -> [String: Any] in
+            [
+                "id": talk.id,
+                "title": talk.title,
+                "category": talk.trade,
+                "isGeneral": talk.trade == "General",
+                "trades": talk.trade == "General" ? [String]() : [talk.trade],
+                "purpose": "",
+                "keyPoints": [String](),
+                "source": talk.uploaded ? "uploaded" : "library",
+                "status": "approved",
+                "version": 1,
+            ]
+        }
+        let input: [String: Any] = ["platformTalks": [Any](), "storedTalks": rows]
+        guard let answer = callJSON("toolboxTalkPicker", arguments: [input]) as? [String: Any],
+              let groups = answer["groups"] as? [[String: Any]] else { return RulebookToolboxOrder() }
+        var order = RulebookToolboxOrder()
+        for group in groups {
+            if let trade = group["category"] as? String { order.trades.append(trade) }
+            for row in group["talks"] as? [[String: Any]] ?? [] {
+                if let id = row["id"] as? String { order.position[id] = order.position.count }
+            }
+        }
+        return order
+    }
+
     /// What one press writes, from the job's Health & Safety document as it is stored now (nil: none yet). Nil when the
     /// script did not answer: write nothing.
     nonisolated static func toolboxTalkWrite(_ change: RulebookToolboxChange, stored: [String: Any]?) -> RulebookToolboxWrite? {
