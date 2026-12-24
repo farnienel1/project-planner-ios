@@ -262,7 +262,8 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
         }
         let signature = signatures[idx ?? 0]
         // RULEBOOK 1.8.0 §1: the signature is its own per-signer write (`healthSafetySignatureWriteFields`), so a
-        // colleague signing at the same moment is never overwritten; only the issue statuses are saved as a list.
+        // colleague signing at the same moment is never overwritten; only the issue statuses are saved as a list, over
+        // the talks as they are stored now.
         guard let orgId = organizationId(firebaseBackend: firebaseBackend, userStore: userStore) else {
             errorMessage = "Your signature was not saved: the organisation is not available. Try again."
             return false
@@ -279,7 +280,7 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
         }
         data.signatures = signatures
         recalculateIssueStatuses()
-        await persist(firebaseBackend: firebaseBackend, userStore: userStore, fields: ["issues"])
+        await saveChange(.issueStatuses, firebaseBackend: firebaseBackend, userStore: userStore)
         return true
     }
 
@@ -312,7 +313,7 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
                     self.errorMessage = "Your signature made offline was not saved. \(error.localizedDescription) Please sign again."
                     Task { await self.load(firebaseBackend: firebaseBackend, userStore: userStore) }
                 } else {
-                    Task { await self.persist(firebaseBackend: firebaseBackend, userStore: userStore, fields: ["issues"]) }
+                    Task { await self.saveChange(.issueStatuses, firebaseBackend: firebaseBackend, userStore: userStore) }
                 }
             }
         } catch {
