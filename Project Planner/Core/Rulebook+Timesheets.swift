@@ -262,14 +262,24 @@ extension CanonicalBusinessEngine {
     /// The keys `timesheetOwnerWriteFields(fields, { subjectHasLineManager, managerSigned })` keeps.
     /// The function only removes keys, so it is asked with placeholder values and the caller keeps
     /// its own (non-JSON) Firestore values for the returned keys. Nil when the script did not answer.
+    /// RULEBOOK 1.151.0 `clearsManagerSignOff`: a self-signed person's save takes an older line manager's sign-off off;
+    /// `blankKeys` are the fields that save blanks (the function keeps a sign-off field only when its value is blank).
     nonisolated static func timesheetOwnerWritableKeys(
         _ keys: [String],
         subjectHasLineManager: Bool,
-        managerSigned: Bool
+        managerSigned: Bool,
+        clearsManagerSignOff: Bool = false,
+        blankKeys: Set<String> = []
     ) -> Set<String>? {
         var probe: [String: Any] = [:]
-        for key in keys { probe[key] = true }
-        let options: [String: Any] = ["subjectHasLineManager": subjectHasLineManager, "managerSigned": managerSigned]
+        for key in keys {
+            if blankKeys.contains(key) { probe[key] = NSNull() } else { probe[key] = true }
+        }
+        let options: [String: Any] = [
+            "subjectHasLineManager": subjectHasLineManager,
+            "managerSigned": managerSigned,
+            "clearsManagerSignOff": clearsManagerSignOff,
+        ]
         guard let kept = callJSON("timesheetOwnerWriteFields", arguments: [probe, options]) as? [String: Any] else {
             return nil
         }
@@ -303,6 +313,25 @@ extension CanonicalBusinessEngine {
     ) -> Double? {
         let revised: Any = revisedAmount.map { $0 as Any } ?? NSNull()
         return (callJSON("timesheetEntryEffectiveAmount", arguments: [decision, revised, amount]) as? NSNumber)?.doubleValue
+    }
+
+    /// RULEBOOK 1.145.0 §8 `timesheetEntryAmountEdit({ priorDecision, originalAmount, revisedAmount })`: the decision and
+    /// revised amount a reviewer's ⚙ saves on a price work entry, an expense or a late extra. `priorDecision` is the
+    /// entry's decision before this change: a declined entry given a new amount becomes `edited`, so it pays the amount
+    /// typed. Nil when the script did not answer.
+    nonisolated static func timesheetEntryAmountEdit(
+        priorDecision: String,
+        originalAmount: Double,
+        revisedAmount: Double
+    ) -> (managerDecision: String, managerRevisedAmount: Double?)? {
+        let input: [String: Any] = [
+            "priorDecision": priorDecision,
+            "originalAmount": originalAmount,
+            "revisedAmount": revisedAmount
+        ]
+        guard let result = callJSON("timesheetEntryAmountEdit", arguments: [input]) as? [String: Any],
+              let decision = result["managerDecision"] as? String else { return nil }
+        return (decision, (result["managerRevisedAmount"] as? NSNumber)?.doubleValue)
     }
 
     /// `timesheetEntryReviewWriteFields({ stored: parseTimesheetEntryReviews(sheet), entries, reviewedByUserId, reviewedAtMs })`:
