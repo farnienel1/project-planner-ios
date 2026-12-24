@@ -300,9 +300,6 @@ extension DLDeadline {
         return answer.phrase
     }
 
-    /// Where the deadline comes in an order by due date: one with no due date last.
-    var dueOrder: Date { due ?? .distantFuture }
-
     /// When the deadline was added (its "created" history entry), else nil. Read by `deadlineDisplay` as the start of
     /// the pace line when the deadline has no start date.
     var createdAt: Date? {
@@ -602,6 +599,23 @@ struct DLDeadlineEdit {
     let to: DLDeadline
 }
 
+/// The timeline of the tab and filters on screen (`deadlineList` `timeline`).
+struct DLTimeline {
+    struct Row: Identifiable {
+        let item: DLDeadline
+        let whenText: String
+        /// Nil: none of it is in the six weeks, so it is listed with no bar (owner 24 Dec).
+        let bar: (from: Double, days: Double)?
+        var id: UUID { item.id }
+    }
+
+    let days: Int
+    let start: Date
+    /// Where today begins, in days from the left edge: the teal line.
+    let todayFrom: Double
+    let rows: [Row]
+}
+
 // MARK: - Store
 //
 // Swap the sample array for your real source. Everything below the `items`
@@ -758,11 +772,21 @@ final class DLStore: ObservableObject {
         }
     }
 
-    /// Timeline rows: every deadline the chosen filter lists (complete ones included under All and Complete, drawn
-    /// marked complete), sorted by start then due. The segment filter alone decides what shows, as in the list, except
-    /// that a deadline with no due date is off the timeline (owner 24 Dec).
-    func timelineItems() -> [DLDeadline] {
-        filtered.filter { $0.due != nil }.sorted { ($0.start ?? $0.dueOrder) < ($1.start ?? $1.dueOrder) }
+    /// The six-week timeline: every deadline the chosen filter lists (complete ones included under All and Complete,
+    /// drawn marked complete), by start then due, except one with no due date (owner 24 Dec). Nil when the script did
+    /// not answer.
+    func timeline() -> DLTimeline? {
+        let list = filtered
+        guard let answer = rulebookList(list, tab: filter)?.timeline,
+              let start = OrganizationRulebookContext.date(fromDayKey: answer.startDayKey) else { return nil }
+        let byId = Dictionary(list.map { (WorkDocumentKeys.storedId(for: $0.id), $0) }, uniquingKeysWith: { first, _ in first })
+        let rows = answer.rows.compactMap { row -> DLTimeline.Row? in
+            guard let item = byId[row.id] else { return nil }
+            var bar: (from: Double, days: Double)?
+            if let from = row.barFrom, let days = row.barDays { bar = (from, days) }
+            return DLTimeline.Row(item: item, whenText: row.whenText, bar: bar)
+        }
+        return DLTimeline(days: answer.days, start: start, todayFrom: answer.todayAt - 0.5, rows: rows)
     }
 
     func predecessors(of item: DLDeadline) -> [DLDeadline] {

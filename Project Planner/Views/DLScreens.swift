@@ -50,8 +50,6 @@ struct DLDeadlinesScreen: View {
     /// The Completed section's Hide / Show (owner 24 Dec): it opens shown.
     @State private var showsCompleted = true
 
-    private let cal = OrganizationRulebookContext.calendar
-
     /// Project name and code, the subtitle of every deadline sheet (FIXES I6).
     private var contextTitle: String { [contextName, contextRef].filter { !$0.isEmpty }.joined(separator: " · ") }
 
@@ -247,38 +245,26 @@ struct DLDeadlinesScreen: View {
 
     // MARK: Timeline
 
-    private var timelineWindowStart: Date {
-        cal.date(byAdding: .day, value: -7, to: cal.startOfDay(for: Date())) ?? Date()
-    }
-
     @ViewBuilder
     private var timelineBody: some View {
-        let items = store.timelineItems()
-        let windowDays = 42
+        let timeline = store.timeline()
 
         VStack(alignment: .leading, spacing: 10) {
             HSSectionHeader(title: "Six week view")
                 .hsGutter()
 
-            if items.isEmpty {
-                HSEmptyState(icon: "chart.bar.doc.horizontal",
-                             title: "Nothing to plot",
-                             message: "Deadlines with a start and due date appear here as bars.")
-                    .hsGutter()
-                    .padding(.top, 20)
-            } else {
+            if let timeline, !timeline.rows.isEmpty {
                 VStack(alignment: .leading, spacing: 0) {
-                    DLTimelineScale(windowStart: timelineWindowStart, windowDays: windowDays)
+                    DLTimelineScale(windowStart: timeline.start, windowDays: timeline.days)
                         .padding(.horizontal, 12)
                         .padding(.top, 12)
                         .padding(.bottom, 4)
 
-                    ForEach(Array(items.enumerated()), id: \.element.id) { idx, item in
-                        DLTimelineRow(item: item,
-                                      windowStart: timelineWindowStart,
-                                      windowDays: windowDays,
-                                      onOpen: { openItem = item })
-                        if idx < items.count - 1 { HSDivider(inset: 12) }
+                    ForEach(Array(timeline.rows.enumerated()), id: \.element.id) { idx, row in
+                        DLTimelineRow(row: row,
+                                      windowDays: timeline.days,
+                                      onOpen: { openItem = row.item })
+                        if idx < timeline.rows.count - 1 { HSDivider(inset: 12) }
                     }
                 }
                 .background(HS.card)
@@ -291,7 +277,7 @@ struct DLDeadlinesScreen: View {
                     // "Today" line drawn across every row.
                     GeometryReader { geo in
                         let usable = geo.size.width - 24
-                        let x = 12 + usable * (7.0 / CGFloat(windowDays))
+                        let x = 12 + usable * CGFloat(timeline.todayFrom / Double(timeline.days))
                         Rectangle()
                             .fill(HS.teal.opacity(0.55))
                             .frame(width: 1.5)
@@ -307,6 +293,12 @@ struct DLDeadlinesScreen: View {
                     .hsNoClip(3)
                     .hsGutter()
                     .padding(.top, 8)
+            } else {
+                HSEmptyState(icon: "chart.bar.doc.horizontal",
+                             title: "Nothing to plot",
+                             message: "Deadlines with a start and due date appear here as bars.")
+                    .hsGutter()
+                    .padding(.top, 20)
             }
         }
         .padding(.top, HSMetric.sectionGapTop)

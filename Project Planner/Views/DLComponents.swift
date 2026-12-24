@@ -392,27 +392,16 @@ struct DLGroupHeader: View {
 // today marked with a vertical line across the whole view.
 
 struct DLTimelineRow: View {
-    let item: DLDeadline
-    let windowStart: Date
+    /// RULEBOOK 1.163.0 §23 `deadlineList` `timeline`: the words beside the title and where the bar goes.
+    let row: DLTimeline.Row
     let windowDays: Int
     var now: Date = Date()
     var onOpen: () -> Void
 
-    private let cal = OrganizationRulebookContext.calendar
-
-    private func offsetDays(_ date: Date) -> Double {
-        Double(cal.dateComponents([.day], from: cal.startOfDay(for: windowStart),
-                                  to: cal.startOfDay(for: date)).day ?? 0)
-    }
+    private var item: DLDeadline { row.item }
 
     var body: some View {
         let tone = DLTone.color(item.display(now: now).tone)
-        // `DLStore.timelineItems` leaves out a deadline with no due date, so `due` is always its own.
-        let due = item.due ?? now
-        // Clamped to the six-week window, so a deadline before or after it still draws at the edge.
-        let s = min(max(offsetDays(item.start ?? due), 0), Double(windowDays) - 0.6)
-        let e = min(offsetDays(due) + 1, Double(windowDays))
-        let span = max(e - s, 0.6)
 
         Button {
             HSHaptic.tap(); onOpen()
@@ -435,7 +424,7 @@ struct DLTimelineRow: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                     Spacer(minLength: 6)
-                    Text(DLFormat.day(due))
+                    Text(row.whenText)
                         .font(.system(size: 11.5, weight: .bold))
                         .foregroundStyle(tone)
                         .fixedSize()
@@ -449,19 +438,21 @@ struct DLTimelineRow: View {
                             .fill(HS.fill)
                             .frame(height: 18)
 
-                        // The bar
-                        RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .fill(LinearGradient(colors: [tone.opacity(0.80), tone],
-                                                 startPoint: .leading, endPoint: .trailing))
-                            .frame(width: max(unit * CGFloat(span), 10), height: 18)
-                            .overlay(alignment: .leading) {
-                                // Progress shading inside the bar
-                                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                    .fill(HS.onAccent.opacity(0.28))
-                                    .frame(width: max(unit * CGFloat(span), 10) * (1 - item.progress))
-                                    .frame(maxWidth: .infinity, alignment: .trailing)
-                            }
-                            .offset(x: unit * CGFloat(s))
+                        // The bar; none when none of it is in the six weeks.
+                        if let bar = row.bar {
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                .fill(LinearGradient(colors: [tone.opacity(0.80), tone],
+                                                     startPoint: .leading, endPoint: .trailing))
+                                .frame(width: max(unit * CGFloat(bar.days), 10), height: 18)
+                                .overlay(alignment: .leading) {
+                                    // Progress shading inside the bar
+                                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                        .fill(HS.onAccent.opacity(0.28))
+                                        .frame(width: max(unit * CGFloat(bar.days), 10) * (1 - item.progress))
+                                        .frame(maxWidth: .infinity, alignment: .trailing)
+                                }
+                                .offset(x: unit * CGFloat(bar.from))
+                        }
                     }
                 }
                 .frame(height: 18)

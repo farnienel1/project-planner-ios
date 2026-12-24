@@ -81,6 +81,26 @@ final class DeadlineFilterSortTests: XCTestCase {
         XCTAssertTrue(store.summaryLine.contains("Next: apron"), "the heading names the one listed first")
     }
 
+    /// Owner 24 Dec: the timeline says "2 days overdue" or "Met on time", else the due day; a deadline outside the six
+    /// weeks is listed with no bar. Before, it always gave the due day and drew such a bar at the edge.
+    func testTimelineWordsAndBars() throws {
+        var done = item("Done", dayOffset: -20)
+        done.status = .complete
+        done.completedAt = base.addingTimeInterval(-21 * 86_400)
+        var soon = item("Soon", dayOffset: 3)
+        soon.start = base.addingTimeInterval(-30 * 86_400)
+        let store = DLStore(items: [item("Far", dayOffset: 60), soon, item("Late", dayOffset: -2), done])
+        store.now = base
+        let timeline = try XCTUnwrap(store.timeline())
+        XCTAssertEqual(timeline.rows.map(\.item.title), ["Soon", "Done", "Late", "Far"], "by start, else due day")
+        XCTAssertEqual(timeline.rows.map(\.whenText), ["Mon 18 Jan", "Met on time", "2 days overdue", "Tue 16 Mar"])
+        XCTAssertEqual(timeline.rows.map { $0.bar?.from }, [0, nil, 5, nil])
+        XCTAssertEqual(timeline.rows.map { $0.bar?.days }, [11, nil, 1, nil])
+        XCTAssertEqual(timeline.days, 42)
+        XCTAssertEqual(timeline.todayFrom, 7, "today's line stays where it was")
+        XCTAssertEqual(OrganizationRulebookContext.dayKey(timeline.start), "2027-01-08")
+    }
+
     /// Owner 24 Dec: Completed has Hide / Show, on All by due date only.
     func testOnlyCompletedOnAllByDueDateCanBeHidden() {
         var done = item("Done", dayOffset: -3)

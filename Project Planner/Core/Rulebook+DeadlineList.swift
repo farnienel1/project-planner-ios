@@ -14,11 +14,33 @@ nonisolated struct RulebookDeadlineSection: Hashable, Sendable {
     var rowIds: [String]
 }
 
+/// One row of `deadlineList`'s six-week timeline.
+nonisolated struct RulebookDeadlineTimelineRow: Hashable, Sendable {
+    /// The deadline's stored id.
+    var id: String
+    /// Beside the title: "2 days overdue", "Met on time", else the due day ("Fri 27 Nov").
+    var whenText: String
+    /// Where the bar starts and how long it is, in days from the left edge; nil when none of it is in the six weeks.
+    var barFrom: Double?
+    var barDays: Double?
+}
+
+nonisolated struct RulebookDeadlineTimeline: Hashable, Sendable {
+    var days: Int
+    /// The day at the left edge.
+    var startDayKey: String
+    /// The middle of today, in days from the left edge.
+    var todayAt: Double
+    var rows: [RulebookDeadlineTimelineRow]
+}
+
 /// The parts of a `deadlineList` answer the Deadlines screen draws.
 nonisolated struct RulebookDeadlineList: Hashable, Sendable {
     /// `deadlineSummaryLine` over every deadline given, in the list's order.
     var summary: String
     var sections: [RulebookDeadlineSection]
+    /// Of the deadlines given that have a due date.
+    var timeline: RulebookDeadlineTimeline
 }
 
 extension CanonicalBusinessEngine {
@@ -41,7 +63,9 @@ extension CanonicalBusinessEngine {
             "timeZone": timeZone,
         ]
         guard let answer = callJSON("deadlineList", arguments: [input]) as? [String: Any],
-              let groups = answer["groups"] as? [[String: Any]] else { return nil }
+              let groups = answer["groups"] as? [[String: Any]],
+              let timeline = answer["timeline"] as? [String: Any],
+              let timelineRows = timeline["rows"] as? [[String: Any]] else { return nil }
         return RulebookDeadlineList(
             summary: answer["summary"] as? String ?? "",
             sections: groups.compactMap { group -> RulebookDeadlineSection? in
@@ -52,7 +76,22 @@ extension CanonicalBusinessEngine {
                     canCollapse: (group["canCollapse"] as? NSNumber)?.boolValue ?? false,
                     rowIds: rows.compactMap { $0["id"] as? String }
                 )
-            }
+            },
+            timeline: RulebookDeadlineTimeline(
+                days: (timeline["days"] as? NSNumber)?.intValue ?? 42,
+                startDayKey: timeline["startDayKey"] as? String ?? "",
+                todayAt: (timeline["todayAt"] as? NSNumber)?.doubleValue ?? 7.5,
+                rows: timelineRows.compactMap { row -> RulebookDeadlineTimelineRow? in
+                    guard let id = row["id"] as? String else { return nil }
+                    let bar = row["bar"] as? [String: Any]
+                    return RulebookDeadlineTimelineRow(
+                        id: id,
+                        whenText: row["whenText"] as? String ?? "",
+                        barFrom: (bar?["from"] as? NSNumber)?.doubleValue,
+                        barDays: (bar?["days"] as? NSNumber)?.doubleValue
+                    )
+                }
+            )
         )
     }
 }
