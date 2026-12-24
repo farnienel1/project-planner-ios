@@ -164,9 +164,16 @@ enum LinkedRosterRowContext {
         return document
     }
 
-    /// The `operatives` rows as `{ id, data: { id, email, linkedUserId, isActive } }` (as web passes them).
+    /// The `operatives` rows as `{ id, data }`: `{ id, email, linkedUserId, isActive }` and, since RULEBOOK 1.161.0,
+    /// what `linkedRosterRowFor` picks between several matching rows by (qualifications, expiry dates, certificates,
+    /// `updatedAt`), so a save reaches the same row as on web.
     static func rowDocuments(_ operatives: [Operative]) -> [[String: Any]] {
-        operatives.compactMap { BookingPersonIdContext.operativeDocument($0.catalogueOperativeRow) }
+        operatives.compactMap { operative -> [String: Any]? in
+            var row = operative.catalogueOperativeRow
+            row.merge(operative.rulebookQualificationOperativeRow) { current, _ in current }
+            row["updatedAt"] = CanonicalBusinessEngine.epochMilliseconds(operative.updatedAt)
+            return BookingPersonIdContext.operativeDocument(row)
+        }
     }
 
     /// The emails whose `userEmails` claims a save can match a row on (web `linkedRowEmailClaims`): the signed-in

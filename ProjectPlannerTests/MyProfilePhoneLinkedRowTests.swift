@@ -125,6 +125,32 @@ final class MyProfilePhoneLinkedRowTests: XCTestCase {
         )
     }
 
+    /// RULEBOOK 1.161.0 §11 ("One preferred row"): several rows on the person's email give the active row, then the one
+    /// with the most qualifications, then the lowest id, whatever the order of the list.
+    func testSeveralRowsOnTheEmailGiveThePreferredRow() {
+        let day = Date(timeIntervalSince1970: 1_790_000_000)
+        func row(_ id: String, isActive: Bool = true, qualifications: [Qualification] = []) -> Operative {
+            var operative = Operative(
+                firstName: "TEST-Jo", lastName: "Nel", email: "jo@example.test", startDate: day,
+                qualifications: qualifications, isActive: isActive, createdAt: day, updatedAt: day
+            )
+            operative.firestoreDocumentId = id
+            return operative
+        }
+        func expect(_ id: String, _ rows: [Operative], line: UInt = #line) {
+            for list in [rows, Array(rows.reversed())] {
+                let documents = LinkedRosterRowContext.rowDocuments(list)
+                XCTAssertEqual(
+                    find(person(), rows: documents, actor: .selfSave, signedInEmail: "jo@example.test"), .row(id), line: line
+                )
+            }
+        }
+        let firstAid = Qualification(id: "Q-1", name: "First aid", createdAt: day, updatedAt: day)
+        expect("R-b", [row("R-a", isActive: false, qualifications: [firstAid]), row("R-b")])
+        expect("R-b", [row("R-a"), row("R-b", qualifications: [firstAid])])
+        expect("R-a", [row("R-b"), row("R-a")])
+    }
+
     func testNoRowMeansNothingIsWrittenNeverCreated() {
         XCTAssertEqual(find(person(), rows: [], actor: .selfSave, signedInEmail: "jo@example.test"), .none)
         XCTAssertEqual(find(person(), rows: [], actor: .staff), .none)

@@ -674,6 +674,17 @@ nonisolated struct CanonicalDailyOverviewDay: Codable, Hashable, Sendable {
         var rows: [PersonRow]
     }
 
+    /// RULEBOOK 1.161.0 §6: one person of `unbookedNames`, in the same order, with the missing hours on their own.
+    struct UnbookedRow: Codable, Hashable, Sendable {
+        var personId: String
+        var personKey: String
+        var name: String
+        var missingHours: Double
+        var missingHoursText: String
+        /// "Nothing booked" or "Not fully booked".
+        var bookingText: String
+    }
+
     var dayKey: String
     var dayLabel: String
     var isToday: Bool
@@ -693,6 +704,7 @@ nonisolated struct CanonicalDailyOverviewDay: Codable, Hashable, Sendable {
     var bookedPeopleCount: Int
     var unbookedCount: Int
     var unbookedNames: [String]
+    var unbookedRows: [UnbookedRow]
     var leaveCoverRows: [CanonicalLeaveCoverageRow]
     var officeCount: Int
     var wfhCount: Int
