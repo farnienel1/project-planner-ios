@@ -3,6 +3,7 @@ import XCTest
 
 /// RULEBOOK 1.156.0 §28: a typed material keeps its order unit when it is added to the catalogue, and the quote and order
 /// history reads the materials day in the company's time zone. Expected values checked in node.
+@MainActor
 final class WholesalerHistoryAndCatalogueLineTests: XCTestCase {
     private let admin = CanonicalBusinessEngine.CanonicalStaffAccountRole(
         isSuperAdmin: false, isAdmin: true, isManager: false, isOperativeMode: false

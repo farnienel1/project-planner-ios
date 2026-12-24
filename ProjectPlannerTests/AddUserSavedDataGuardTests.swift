@@ -41,6 +41,11 @@ import XCTest
 /// check of the inviter's home-company users document (read twice) for that one open-organisation level
 /// (`FirebaseBackend.inviterIsAdmin`): it refuses when the level cannot be read and lets a non-admin add only an
 /// operative. Both hashes were recomputed with this test's own extraction. Every other recorded hash is unchanged.
+///
+/// New baseline (RULEBOOK 1.160.0 §11, owner decision 23 Dec — a deliberate behaviour change): an admin's invitation
+/// saves no trade (`inviteNeedsTrade`, `inviteTradeFields`); the iPhone saved "Electrician" although the form shows an
+/// admin no trade. `tradeRequiredAndValid` and `createUser()` were recomputed with this test's own extraction. Every
+/// other recorded hash is unchanged.
 final class AddUserSavedDataGuardTests: XCTestCase {
     private var repoRoot: URL {
         URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
@@ -65,10 +70,10 @@ final class AddUserSavedDataGuardTests: XCTestCase {
         ("Project Planner/Views/AddUserView.swift", "private func invitePermissionRows(mode: RulebookPermissionToggleMode) -> [RulebookPermissionToggleRow] {", "910fdef4f9e2573cca0c245b6ec921c4c765ffb06788929adb3680df701a9887"),
         ("Project Planner/Views/AddUserView.swift", "private func invitePermissionBinding(_ row: RulebookPermissionToggleRow) -> Binding<Bool> {", "589261d2eb8c1a5dcf0e7a866d9b3d80d0ee3e42731c89f57cdd9b91ae4a57ac"),
         ("Project Planner/Views/AddUserView.swift", "private var invitePermissionsToWrite: UserPermissions {", "6e4ff469d9b2fb7b94ddc07927a1dee85b27c93155bd239c45cea4cbe56da4fe"),
-        ("Project Planner/Views/AddUserView.swift", "private var tradeRequiredAndValid: Bool {", "daefbd43eb0126d1b33bae743904a37098bd1fa98fed61a7027fd4f7a71c3c5c"),
+        ("Project Planner/Views/AddUserView.swift", "private var tradeRequiredAndValid: Bool {", "29d7a270a7d58f742f3483064ff5572dbfdafdaf5d8e5f4ccb62f27982ba5f0b"),
         ("Project Planner/Views/AddUserView.swift", "private var canProceed: Bool {", "f761028506ed7bc29bc0fd97fc2a9c2b601288218e751ce7fb51659aab2d6edb"),
         ("Project Planner/Views/AddUserView.swift", "private var permissionItems: [(title: String, isEnabled: Bool)] {", "5f76ebc97e2930051e69ce0887f282e12163a915c3790fd5e91506a4244fa8de"),
-        ("Project Planner/Views/AddUserView.swift", "private func createUser() {", "d7cf88aa8e391912702f0abd8a5f089c63bd5027d0d2331c4178dee1c22e6f05"),
+        ("Project Planner/Views/AddUserView.swift", "private func createUser() {", "8f5500f756e34c993426920f55a2f6b627a1e8b6dff36cd8bcbee7df6c631c84"),
         ("Project Planner/Views/AddUserView.swift", "private func selectAccountType(_ type: InvitedAccountType) {", "a846baaaebb8e47e6ec8c2bedc84cb80b245c804d8ac41033a4a47324a5b7f46"),
         ("Project Planner/Views/AddUserView.swift", "private func isValidEmail(_ email: String) -> Bool {", "ac5ea654949375615d90976779a1e2f18161b42a663942ca9619b587cb7dd855"),
         ("Project Planner/Views/AddUserView.swift", "private var dayRateBindingForSelectedType: Binding<String> {", "1f7fc10c322c040b92c27ab0caeb97182b6f0a1456cdb6f2a7928f32d8f6cffa"),
