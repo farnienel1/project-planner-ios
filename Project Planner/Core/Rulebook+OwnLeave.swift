@@ -81,6 +81,45 @@ extension CanonicalBusinessEngine {
         return RulebookOwnLeaveRowAction(rawValue: raw) ?? .none
     }
 
+    /// RULEBOOK 1.160.0 §9 (owner 23 Dec) `leavePhoneLists`: the person's own records in "Upcoming leave" (earliest first)
+    /// and "Your requests" (newest first), one row per record, never joined because their days run on. Nil when the
+    /// script did not answer.
+    nonisolated static func leavePhoneLists(
+        _ records: [HolidayBooking],
+        selfBooks: Bool,
+        todayDayKey: String
+    ) -> (upcoming: [HolidayBooking], requests: [HolidayBooking])? {
+        let rows: [[String: Any]] = records.enumerated().map { index, record in
+            let requested = record.cancellationRequestedAt != nil
+                || !(record.cancellationRequestedByUserId ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            return [
+                "id": String(index),
+                "startDayKey": record.startDayKey,
+                "endDayKey": record.endDayKey,
+                "startMs": record.startDate.timeIntervalSince1970 * 1000,
+                "timeSlot": record.timeSlot.rawValue,
+                "status": record.status.rawValue,
+                "cancellationRequested": requested,
+            ]
+        }
+        let input: [String: Any] = [
+            "records": rows,
+            "todayDayKey": todayDayKey,
+            "timeZone": OrganizationRulebookContext.timeZoneIdentifier,
+            "nonWorkingDayKeys": OrganizationBankHolidays.dayKeys,
+            "selfBooks": selfBooks,
+        ]
+        guard let answer = callJSON("leavePhoneLists", arguments: [input]) as? [String: Any] else { return nil }
+        func list(_ key: String) -> [HolidayBooking] {
+            let shown = (answer[key] as? [String: Any])?["rows"] as? [[String: Any]] ?? []
+            return shown.compactMap { row in
+                guard let index = (row["id"] as? String).flatMap({ Int($0) }), records.indices.contains(index) else { return nil }
+                return records[index]
+            }
+        }
+        return (list("upcoming"), list("requests"))
+    }
+
     /// `OWN_LEAVE_REMOVE_COPY`. Read once.
     nonisolated static let ownLeaveRemoveCopy: RulebookOwnLeaveRemoveCopy =
         constant("OWN_LEAVE_REMOVE_COPY", as: RulebookOwnLeaveRemoveCopy.self) ?? .fallback

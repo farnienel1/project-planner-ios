@@ -136,63 +136,6 @@ enum AnnualLeaveDateFormat {
             nonWorkingDayKeys: OrganizationBankHolidays.dayKeys
         ) ?? 0
     }
-
-    /// Collapses consecutive per-day records of the same status and portion for display only.
-    static func displaySpans(from bookings: [HolidayBooking], calendar: Calendar = OrganizationRulebookContext.calendar) -> [AnnualLeaveDisplaySpan] {
-        let sorted = bookings.sorted { $0.startDate < $1.startDate }
-        var spans: [AnnualLeaveDisplaySpan] = []
-        for booking in sorted {
-            if var last = spans.last,
-               last.canMerge(booking, calendar: calendar) {
-                last.bookings.append(booking)
-                spans[spans.count - 1] = last
-            } else {
-                spans.append(AnnualLeaveDisplaySpan(bookings: [booking]))
-            }
-        }
-        return spans
-    }
-}
-
-struct AnnualLeaveDisplaySpan: Identifiable {
-    var bookings: [HolidayBooking]
-
-    var id: String { bookings.map(\.id.uuidString).joined(separator: "-") }
-
-    var primary: HolidayBooking { bookings[0] }
-
-    var dayTotal: Double {
-        bookings.reduce(0) { partial, booking in
-            partial + AnnualLeaveDateFormat.leaveDays(booking)
-        }
-    }
-
-    var title: String {
-        let calendar = OrganizationRulebookContext.calendar
-        guard let first = bookings.first, let last = bookings.last else { return "" }
-        if bookings.count == 1 {
-            return AnnualLeaveDateFormat.bookingTitle(first, calendar: calendar)
-        }
-        let sameSlot = bookings.allSatisfy { $0.timeSlot == first.timeSlot }
-        let start = AnnualLeaveDateFormat.singleDay(first.startDate)
-        let end = AnnualLeaveDateFormat.singleDay(last.endDate)
-        var title = "\(start) – \(end) · \(AnnualLeaveDateFormat.dayCount(dayTotal))"
-        if sameSlot, first.timeSlot != .fullDay {
-            title += " · \(first.timeSlot.rawValue)"
-        }
-        return title
-    }
-
-    func canMerge(_ next: HolidayBooking, calendar: Calendar) -> Bool {
-        guard let last = bookings.last else { return false }
-        guard last.status == next.status,
-              last.timeSlot == next.timeSlot,
-              (last.cancellationRequestedAt == nil) == (next.cancellationRequestedAt == nil) else { return false }
-        let lastEnd = calendar.startOfDay(for: last.endDate)
-        let nextStart = calendar.startOfDay(for: next.startDate)
-        guard let following = calendar.date(byAdding: .day, value: 1, to: lastEnd) else { return false }
-        return calendar.isDate(following, inSameDayAs: nextStart)
-    }
 }
 
 struct AnnualLeaveLegend: View {
