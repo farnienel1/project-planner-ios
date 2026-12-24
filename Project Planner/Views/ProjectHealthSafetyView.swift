@@ -790,6 +790,30 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
         return true
     }
 
+    /// Saves one change from the job's document as it is stored now (`saveHealthSafetyChange`). The change is already on
+    /// screen: when it is not saved the stored copy is read back and the reason shown. Returns whether it was stored.
+    @discardableResult
+    private func saveChange(
+        _ change: HealthSafetyListChange,
+        firebaseBackend: FirebaseBackend,
+        userStore: UserStore
+    ) async -> Bool {
+        guard let orgId = organizationId(firebaseBackend: firebaseBackend, userStore: userStore) else {
+            errorMessage = "Cannot save without organization."
+            return false
+        }
+        data.updatedAt = Date()
+        do {
+            try await firebaseBackend.saveHealthSafetyChange(change, project: project, organizationId: orgId)
+        } catch {
+            let reason = error.localizedDescription
+            await load(firebaseBackend: firebaseBackend, userStore: userStore)
+            errorMessage = "Your change was not saved. \(reason) Try again."
+            return false
+        }
+        return true
+    }
+
     private func organizationId(firebaseBackend: FirebaseBackend, userStore: UserStore) -> String? {
         // AGENTS rule 2: the open organisation only, never the home company in `users/{uid}.organizationId`.
         let orgId = firebaseBackend.currentOrganization?.firestoreDocumentId

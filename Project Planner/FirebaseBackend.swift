@@ -12480,7 +12480,7 @@ extension FirebaseBackend {
         return map
     }
 
-    private func hsIssueMap(_ issue: HSToolboxIssue, jobId: String) -> [String: Any] {
+    func hsIssueMap(_ issue: HSToolboxIssue, jobId: String) -> [String: Any] {
         var map: [String: Any] = [
             "id": issue.id,
             "projectId": jobId,
@@ -12496,7 +12496,7 @@ extension FirebaseBackend {
         return map
     }
 
-    private func hsSignatureMap(_ signature: HSToolboxSignature) -> [String: Any] {
+    func hsSignatureMap(_ signature: HSToolboxSignature) -> [String: Any] {
         var map: [String: Any] = [
             "id": signature.id,
             "issueId": signature.issueId,
@@ -12510,7 +12510,7 @@ extension FirebaseBackend {
         return map
     }
 
-    private func hsRamsMap(_ doc: HSRamsDocument) -> [String: Any] {
+    func hsRamsMap(_ doc: HSRamsDocument) -> [String: Any] {
         var map: [String: Any] = [
             "id": doc.id,
             "title": doc.title,
@@ -12526,7 +12526,7 @@ extension FirebaseBackend {
         return map
     }
 
-    private func hsOtherDocMap(_ doc: HSOtherDocument) -> [String: Any] {
+    func hsOtherDocMap(_ doc: HSOtherDocument) -> [String: Any] {
         var map: [String: Any] = [
             "id": doc.id,
             "title": doc.title,
@@ -12768,6 +12768,65 @@ extension FirebaseBackend {
             try await ref.updateData(update)
         } else {
             try await ref.setData(stamped.filter { !($0.value is FieldValue) || $0.key == "updatedAt" }, merge: true)
+        }
+    }
+
+    /// RULEBOOK §1 (1.8.0, 1.9.0): one press that changes a job's Health & Safety lists, worked out from the document as
+    /// it is stored at that moment and written in the same transaction (`healthSafetyListWrite`).
+    func saveHealthSafetyChange(_ change: HealthSafetyListChange, project: Project, organizationId: String) async throws {
+        let orgId = try await healthSafetyWriteOrganization(organizationId)
+        try await Self.runHealthSafetyTransaction(
+            db: db,
+            refs: hsStateDocumentRefs(organizationId: orgId, project: project),
+            change: change,
+            userId: currentUser?.uid
+        )
+    }
+
+    /// The read, plan and write of `saveHealthSafetyChange`. `nonisolated` so the transaction block never runs on the main
+    /// actor; it calls only the packed script.
+    nonisolated private static func runHealthSafetyTransaction(
+        db: Firestore,
+        refs: [DocumentReference],
+        change: HealthSafetyListChange,
+        userId: String?
+    ) async throws {
+        _ = try await db.runTransaction { transaction, errorPointer -> Any? in
+            let snapshot: DocumentSnapshot
+            do {
+                snapshot = try transaction.getDocument(refs[0])
+            } catch {
+                errorPointer?.pointee = error as NSError
+                return nil
+            }
+            var olderCopies: [[String: Any]] = []
+            if change.readsOlderCopies {
+                // An older copy that cannot be read is skipped, as in `loadHealthSafetyData`.
+                for ref in refs.dropFirst() {
+                    if let older = (try? transaction.getDocument(ref))?.data() { olderCopies.append(older) }
+                }
+            }
+            guard let write = CanonicalBusinessEngine.healthSafetyListWrite(
+                change,
+                stored: snapshot.exists ? snapshot.data() : nil,
+                olderCopies: olderCopies
+            ) else {
+                errorPointer?.pointee = CanonicalWriteUnavailableError(function: "healthSafetyDocumentWriteFields") as NSError
+                return nil
+            }
+            guard !write.isEmpty else { return nil }
+            var fields = write.set
+            for key in write.deleteKeys { fields[key] = FieldValue.delete() }
+            let stamped = WriteMetadata.stamped(fields, userId: userId)
+            if snapshot.exists {
+                var update: [AnyHashable: Any] = [:]
+                for (key, value) in stamped { update[key] = value }
+                for path in write.removeFieldPaths { update[FieldPath(path)] = FieldValue.delete() }
+                transaction.updateData(update, forDocument: refs[0])
+            } else {
+                transaction.setData(stamped, forDocument: refs[0], merge: true)
+            }
+            return nil
         }
     }
 
