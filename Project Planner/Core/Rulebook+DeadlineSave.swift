@@ -181,3 +181,99 @@ extension DLChange {
         return line
     }
 }
+
+extension DLDeadline {
+    /// What a form changed (`opened` to this copy), on the person's own newer copy of the deadline.
+    func changes(since opened: DLDeadline, on newer: DLDeadline) -> DLDeadline {
+        var out = newer
+        func carry<Value: Equatable>(_ field: WritableKeyPath<DLDeadline, Value>) {
+            if self[keyPath: field] != opened[keyPath: field] { out[keyPath: field] = self[keyPath: field] }
+        }
+        carry(\.title)
+        carry(\.location)
+        carry(\.locations)
+        carry(\.trade)
+        carry(\.detail)
+        carry(\.start)
+        carry(\.due)
+        carry(\.completedAt)
+        carry(\.assignees)
+        carry(\.assigneeUserIds)
+        carry(\.company)
+        carry(\.status)
+        carry(\.progress)
+        carry(\.isCritical)
+        carry(\.dependsOn)
+        carry(\.blockedReason)
+        carry(\.reminderDaysBefore)
+        carry(\.originalDue)
+        carry(\.contextKind)
+        carry(\.projectId)
+        carry(\.createdByUserId)
+        carry(\.fileURL)
+        carry(\.fileName)
+        carry(\.siteAuditId)
+        carry(\.siteAuditTitle)
+        out.history = history.filter { !opened.history.contains($0) } + newer.history
+        return out
+    }
+}
+
+/// One person's own changes on a job's deadlines screen, from one copy to the next.
+struct DeadlineOwnEdits {
+    /// Not known to be saved: the changed copy, and the copy it was made on.
+    private var madeOn: [DLDeadline: DLDeadline] = [:]
+    /// A copy, and what this person changed it to.
+    private var newer: [DLDeadline: DLDeadline] = [:]
+    /// Deadlines this person added that are not known to be stored.
+    private var added: Set<UUID> = []
+
+    mutating func made(_ edit: DLDeadlineEdit) {
+        guard let from = edit.from else {
+            added.insert(edit.to.id)
+            return
+        }
+        guard from != edit.to else { return }
+        madeOn[edit.to] = from
+        newer[from] = edit.to
+        newer[edit.to] = nil
+    }
+
+    /// `stored` is the deadline as read back after the save.
+    mutating func saved(_ edit: DLDeadlineEdit, as stored: DLDeadline?) {
+        added.remove(edit.to.id)
+        madeOn[edit.to] = nil
+        if let stored, stored != edit.to, newer[edit.to] == nil {
+            newer[edit.to] = stored
+            newer[stored] = nil
+        }
+    }
+
+    mutating func notSaved(_ edit: DLDeadlineEdit) {
+        // A later change made on top of this one carries it, so the way to that one stays.
+        guard let from = edit.from, newer[from] == edit.to, newer[edit.to] == nil else { return }
+        newer[from] = nil
+    }
+
+    /// The copy a change was made on, then the copies of the person's own unsaved changes that led to it: when a first
+    /// press did not save, the second is compared with the copy before both. Nil comes last when the deadline may never
+    /// have been stored, so it is added. Empty for a new deadline.
+    func opened(by edit: DLDeadlineEdit) -> [DLDeadline?] {
+        var copies: [DLDeadline?] = []
+        var next = edit.from
+        while let copy = next, copies.count < 20 {
+            copies.append(copy)
+            next = madeOn[copy]
+        }
+        if !copies.isEmpty, added.contains(edit.to.id) { copies.append(nil) }
+        return copies
+    }
+
+    /// The person's own newest copy of what a form opened; the same copy when they changed nothing since.
+    func newest(of opened: DLDeadline) -> DLDeadline {
+        var copy = opened
+        var seen: Set<DLDeadline> = [opened]
+        while let next = newer[copy], seen.insert(next).inserted { copy = next }
+        return copy
+    }
+}

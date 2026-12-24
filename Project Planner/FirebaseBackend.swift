@@ -13157,7 +13157,8 @@ extension FirebaseBackend {
 
     /// A copy of a deadline a person had open: what their change is compared with.
     struct DeadlineOpenedCopy {
-        var item: DLDeadline
+        /// Nil: before this person added it, so it may not be stored at all.
+        var item: DLDeadline?
         /// The stored row it was read from; nil for a copy this device made itself.
         var storedRow: RulebookJSONBox?
     }
@@ -13177,8 +13178,8 @@ extension FirebaseBackend {
     ///
     /// `next` is only what the person changed. `opened` is the copy they changed, then any earlier copy of their own
     /// that led to it and may still be the stored one (a first press that did not save); empty for a new deadline. Nil
-    /// is a list an older build queued without it: when the stored list changed after `baseUpdatedAt` only its new
-    /// deadlines are added.
+    /// is a list an older build queued without it: when the stored list changed after `baseUpdatedAt`, or that is
+    /// missing, only its new deadlines are added.
     @discardableResult
     func saveDeadlineChanges(
         opened: [DeadlineOpenedCopy]?,
@@ -13219,7 +13220,7 @@ extension FirebaseBackend {
         var values: [String: Any] = ["next": items.map(\.saveDocument)]
         if let opened {
             values["opened"] = opened.map { copy -> [String: Any] in
-                var value: [String: Any] = ["base": [copy.item.saveDocument]]
+                var value: [String: Any] = ["base": copy.item.map { [$0.saveDocument] } ?? []]
                 if let row = copy.storedRow { value["loaded"] = [row.object] }
                 return value
             }
@@ -13299,7 +13300,8 @@ extension FirebaseBackend {
             if let opened = input.object["opened"] as? [[String: Any]] {
                 planned = FirebaseBackend.deadlineSavePlan(projectKey: jobKey, stored: stored, opened: opened, next: next)
             } else {
-                var addOnly = false
+                // Without the time it was loaded nothing shows that the list has not changed since: only add.
+                var addOnly = !(input.object["baseUpdatedAtMs"] is Double)
                 if let baseMs = input.object["baseUpdatedAtMs"] as? Double,
                    let remote = (data["updatedAt"] as? Timestamp)?.dateValue(),
                    remote.timeIntervalSince1970 * 1000 > baseMs + 400 {
