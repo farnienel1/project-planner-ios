@@ -131,6 +131,21 @@ final class ClientsRulebookTests: XCTestCase {
         XCTAssertEqual(refusal, RecordDeletedElsewhereError.message)
     }
 
+    /// A save that did not reach the server is said, and the list keeps the client as it was. The message is this save's
+    /// own, never one a failed load left on the store.
+    func testARefusedClientSaveIsSaidAndTheListKeepsTheClient() async {
+        let store = ProjectStore()
+        let acme = client("TEST-Acme")
+        store.clients = [acme]
+        store.errorMessage = "TEST-a load failed"
+        var form = acme
+        form.name = "TEST-Acme Ltd"
+        let refusal = await store.updateClient(form, openedAs: acme)
+        XCTAssertEqual(refusal, "Not saved: your company has not loaded yet. Please try again.")
+        XCTAssertEqual(store.clients, [acme])
+        XCTAssertEqual(store.errorMessage, "TEST-a load failed")
+    }
+
     // MARK: The clients list
 
     func testTheClientsListIsInNameOrderIgnoringCapitals() {
@@ -144,5 +159,36 @@ final class ClientsRulebookTests: XCTestCase {
         let first = Client(id: UUID(), name: "Acme", firestoreDocumentId: "C1")
         let second = Client(id: UUID(), name: "ACME", firestoreDocumentId: "C2")
         XCTAssertEqual(CanonicalBusinessEngine.clientsListOrder([second, first]).map(\.documentId), ["C1", "C2"])
+    }
+
+    // MARK: The screens (checked in the source: a test cannot open them)
+
+    private func source(_ path: String) throws -> String {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        return try String(contentsOf: root.appendingPathComponent("Project Planner/\(path)"), encoding: .utf8)
+    }
+
+    func testOnlyAnAdminSeesTheDeleteButton() throws {
+        let edit = try source("Views/EditClientView.swift")
+        let shown = try XCTUnwrap(AddUserSavedDataGuardTests.declaration(startingAt: "if userStore.canDeleteClient() {", in: edit))
+        XCTAssertTrue(shown.contains("\"editClient.deleteClient\""))
+        XCTAssertEqual(edit.components(separatedBy: "\"editClient.deleteClient\"").count, 2, "the only Delete button")
+    }
+
+    func testEditClientClosesOnlyAfterAGoodSave() throws {
+        let edit = try source("Views/EditClientView.swift")
+        let save = try XCTUnwrap(AddUserSavedDataGuardTests.declaration(startingAt: "private func saveClient() {", in: edit))
+        XCTAssertTrue(save.contains("updateClient(updatedClient, openedAs: opened)"))
+        let refused = try XCTUnwrap(AddUserSavedDataGuardTests.declaration(startingAt: "if let refusal {", in: String(save)))
+        XCTAssertTrue(refused.contains("saveRefusal = refusal"))
+        XCTAssertFalse(refused.contains("dismiss()"), "what was typed stays")
+        XCTAssertEqual(save.components(separatedBy: "dismiss()").count, 2, "closed in one place, once it is saved")
+    }
+
+    func testTheClientsScreenShowsTheListInOrderAndEditsTheClientAsItIsNow() throws {
+        let screen = try source("Views/ClientsView.swift")
+        XCTAssertTrue(screen.contains("ForEach(CanonicalBusinessEngine.clientsListOrder(projectStore.clients)) { client in"))
+        XCTAssertFalse(screen.contains("ForEach(projectStore.clients)"))
+        XCTAssertTrue(screen.contains("EditClientView(client: projectStore.clients.first(where: { $0.id == client.id }) ?? client)"))
     }
 }

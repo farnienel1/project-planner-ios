@@ -405,6 +405,16 @@ final class MyProfilePhoneLinkedRowTests: XCTestCase {
         XCTAssertNil(LinkedRowCopyResult.written("r").message(actor: .staff, name: "TEST-Ann Lee"))
     }
 
+    /// Edit User stays open with that message, and closes when there is none (checked in the source).
+    func testEditUserStaysOpenWhenTheOperativesRowWasNotUpdated() throws {
+        let screen = try source("Project Planner/Views/ManageUsersView.swift")
+        let shown = try XCTUnwrap(AddUserSavedDataGuardTests.declaration(startingAt: "if let rowCopyFailure {", in: screen))
+        XCTAssertTrue(shown.contains("saveErrorMessage = rowCopyFailure"))
+        XCTAssertFalse(shown.contains("dismiss()"))
+        XCTAssertTrue(screen.contains("if tradeSuccess { rowCopyFailure = userStore.lastLinkedRowCopyError }"))
+        XCTAssertTrue(screen.contains("if identitySuccess, let failure = userStore.lastLinkedRowCopyError { rowCopyFailure = failure }"))
+    }
+
     func testAnUnansweredRulebookIsShownNotSaved() {
         let message = LinkedRowCopyResult.rulebookUnavailable.errorMessage
         XCTAssertNotNil(message)

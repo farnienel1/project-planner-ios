@@ -76,4 +76,29 @@ final class SubcontractorFirmSaveTests: XCTestCase {
         XCTAssertTrue(rows[2]["createdAt"] is Timestamp)
         XCTAssertEqual(rows[2]["position"] as? String, "Supervisor")
     }
+
+    // MARK: The save (checked in the source: it needs the server and a screen)
+
+    private func source(_ path: String) throws -> String {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        return try String(contentsOf: root.appendingPathComponent("Project Planner/\(path)"), encoding: .utf8)
+    }
+
+    /// An edit is laid over the list the server holds, read in the same save, never over the list in memory.
+    func testAnEditIsLaidOverTheStoredList() throws {
+        let save = try XCTUnwrap(AddUserSavedDataGuardTests.declaration(
+            startingAt: "func saveSubcontractor(_ subcontractor: Subcontractor, opened: Subcontractor?,",
+            in: try source("FirebaseBackend.swift")
+        ))
+        XCTAssertTrue(save.contains("writeOperationsDocument(ref, writeFields: \"subcontractorWriteFields\") { stored in"))
+        XCTAssertTrue(save.contains("subcontractorEditPayload(subcontractor, opened: opened, storedContacts: stored[\"contacts\"])"))
+        XCTAssertTrue(save.contains("RecordDeletedElsewhereError("), "a firm deleted elsewhere is not made again")
+    }
+
+    /// Both saves send the firm as it was opened and clear the message an earlier refused save left.
+    func testBothScreensSendTheOpenedFirmAndClearTheOldMessage() throws {
+        let screen = try source("Views/SubcontractorsView.swift")
+        XCTAssertEqual(screen.components(separatedBy: "saveSubcontractor(subcontractor, opened: opened, mode:").count, 3)
+        XCTAssertEqual(screen.components(separatedBy: "subcontractorStore.errorMessage = nil").count, 3)
+    }
 }
