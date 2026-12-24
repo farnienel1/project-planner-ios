@@ -7,8 +7,9 @@
 //  signature part of `timesheetSavePlan`. Swift passes the sheet and takes the answer back; nothing is decided here.
 //
 
-import Foundation
+import Combine
 import FirebaseFirestore
+import Foundation
 
 /// What one save by the sheet's person does to the signatures on the stored sheet, read from `timesheetSavePlan`. Only
 /// this part of the plan is used: the save itself is still `TimesheetDraftStore.saveToCloud`.
@@ -61,6 +62,65 @@ struct TimesheetSigningSeen {
     let sheet: TimesheetDraft
     /// The bookings behind the labour lines on the page (`signedTimesheetBookingRecord`).
     let bookings: [TimesheetSignedBookingRow]
+}
+
+/// The person's signatures on their way to the stored sheet (RULEBOOK 1.167.0 §8), by timesheet (`TimesheetDraftStore.key`).
+/// Until one is saved it is only here, not on the sheet on the page or its copy on this phone: nothing says the sheet is
+/// signed, and no other save can carry the signature. Shared, so a page left and opened again meanwhile does not offer Sign.
+final class TimesheetSignatureSaves: ObservableObject {
+    static let shared = TimesheetSignatureSaves()
+
+    private struct Save {
+        let signed: TimesheetDraft
+        let answer: Task<String?, Never>
+        var hasHeldChange = false
+    }
+
+    @Published private var saves: [String: Save] = [:]
+    /// How many signatures of each sheet were sent.
+    private var sent: [String: Int] = [:]
+
+    func begin(_ signed: TimesheetDraft, for key: String, answer: Task<String?, Never>) {
+        saves[key] = Save(signed: signed, answer: answer)
+        sent[key, default: 0] += 1
+    }
+
+    /// The sheet with the signature being saved. Nil: none is. (The key is worked out only while one is: a page asks this
+    /// each time it is drawn.)
+    func signed(for key: @autoclosure () -> String?) -> TimesheetDraft? {
+        saves.isEmpty ? nil : key().flatMap { saves[$0]?.signed }
+    }
+
+    /// Why the signature being saved was refused, nil once it is saved.
+    func answer(for key: String?) -> Task<String?, Never>? { key.flatMap { saves[$0]?.answer } }
+
+    func sentCount(for key: String?) -> Int { key.flatMap { sent[$0] } ?? 0 }
+
+    /// Whether a read of the stored sheet that began when `count` signatures had been sent may go on the page. One that began
+    /// before the person signed knows nothing of the signature.
+    func takesRead(for key: String?, begunAt count: Int) -> Bool {
+        signed(for: key) == nil && sentCount(for: key) == count
+    }
+
+    /// Whether another save of the sheet waits for the signature's answer; it is then remembered (`sendsHeldChange`).
+    func holdsBack(for key: String?) -> Bool {
+        guard let key, let save = saves[key] else { return false }
+        if !save.hasHeldChange { saves[key]?.hasHeldChange = true }
+        return true
+    }
+
+    /// The signature has its answer. `page`: the sheet to show, signed only when it was `saved`, with the note the person typed
+    /// meanwhile, as kept on this phone (`onPhone`; a change to an entry waits for the answer). Nil: the page stays as it is.
+    /// `sendsHeldChange`: a save was held back, and goes now.
+    func end(for key: String, saved: Bool, onPhone: TimesheetDraft) -> (page: TimesheetDraft?, sendsHeldChange: Bool) {
+        guard let save = saves.removeValue(forKey: key) else { return (nil, false) }
+        guard saved else { return (save.hasHeldChange ? onPhone : nil, save.hasHeldChange) }
+        var sheet = save.signed
+        // Its server time went with the signature; a later save never writes it again.
+        sheet.operativeSignedBookingsAtPending = nil
+        if save.hasHeldChange { sheet.managerNote = onPhone.managerNote }
+        return (sheet, save.hasHeldChange)
+    }
 }
 
 /// A new signature, as `FirebaseBackend.saveTimesheetState` checks it on the stored sheet in the transaction that writes it

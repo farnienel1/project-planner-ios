@@ -121,22 +121,10 @@ enum PayInputsLoad {
         managerScheduleStore.loadData(force: true)
     }
 
-    /// RULEBOOK 1.167.0 §8: the period's bookings read again from the server just before a timesheet is signed, and waited
-    /// for. The caller then asks `blockMessage`: a read that failed or did not finish leaves the period not loaded.
-    static func rereadPeriodBookings(
-        firebaseBackend: FirebaseBackend,
-        bookingStore: BookingStore,
-        managerScheduleStore: ManagerScheduleStore,
-        from periodStart: Date
-    ) async {
-        _ = firebaseBackend.noteScheduleNeedsDate(periodStart)
-        await reloadBookings(bookingStore: bookingStore, managerScheduleStore: managerScheduleStore)
-    }
-
-    /// Both booking lists read again from the server, and waited for.
+    /// Both booking lists read again from the server, and waited for (a report, never a signature).
     static func reloadBookings(bookingStore: BookingStore, managerScheduleStore: ManagerScheduleStore) async {
         func waitForLoads() async {
-            for _ in 0..<Int(signingReadWaitSeconds / 0.1) {
+            for _ in 0..<Int(reloadWaitSeconds / 0.1) {
                 if !bookingStore.isLoading && !managerScheduleStore.isLoading { return }
                 try? await Task.sleep(nanoseconds: 100_000_000)
             }
@@ -149,7 +137,7 @@ enum PayInputsLoad {
     }
 
     /// The longest each wait above lasts.
-    nonisolated static let signingReadWaitSeconds: Double = 30
+    nonisolated static let reloadWaitSeconds: Double = 30
 
     /// The periods with a queued re-check (review r318: per period, so a second period's request is never dropped),
     /// each with whether the re-check must re-run a failed load (`retryFailed`, kept while it waits — review #231).

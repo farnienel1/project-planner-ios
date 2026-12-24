@@ -343,7 +343,7 @@ final class Rulebook1151EntryChangeTests: XCTestCase {
         XCTAssertTrue(change.contains("draft = next\n"))
 
         let question = try part("private var entryChangeTakesSignatureOff: Bool {", to: "private func beginEditingEntry(")
-        XCTAssertTrue(question.contains("return TimesheetOwnerChange.takesSignatureOff(draft, selfSigned: selfSigned)"))
+        XCTAssertTrue(question.contains("return TimesheetOwnerChange.takesSignatureOff(signatureBeingSaved ?? draft, selfSigned: selfSigned)"))
         let adding = try part("private func beginAddingExtra(", to: "private var signedSheetFullyApproved")
         XCTAssertTrue(adding.contains("if signedSheetFullyApproved || entryChangeTakesSignatureOff {\n            showPostSignExtraWarning = true\n            return"))
         let editing = try part("private func beginEditingEntry(", to: "private func openEntryEditor(")

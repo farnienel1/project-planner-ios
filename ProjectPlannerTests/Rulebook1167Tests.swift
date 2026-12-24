@@ -112,6 +112,106 @@ final class Rulebook1167Tests: XCTestCase {
         XCTAssertEqual(signature.refusal(stored: TimesheetDraftStore.asFirestoreMap(declined), documentId: documentId), changedMessage)
     }
 
+    /// A read of the stored sheet still running when the person signs is not taken: it knows nothing of the signature.
+    func testAReadThatBeganBeforeTheSignatureNeverReplacesTheSheet() throws {
+        let saves = TimesheetSignatureSaves()
+        let begunAt = saves.sentCount(for: "TEST-K")
+        XCTAssertTrue(saves.takesRead(for: "TEST-K", begunAt: begunAt))
+        saves.begin(signed(TimesheetDraft()), for: "TEST-K", answer: Task { nil })
+        XCTAssertFalse(saves.takesRead(for: "TEST-K", begunAt: begunAt))
+        XCTAssertTrue(saves.takesRead(for: "TEST-OTHER", begunAt: 0))
+        _ = saves.end(for: "TEST-K", saved: true, onPhone: TimesheetDraft())
+        XCTAssertFalse(saves.takesRead(for: "TEST-K", begunAt: begunAt), "it ended after the signature was saved")
+        XCTAssertTrue(saves.takesRead(for: "TEST-K", begunAt: saves.sentCount(for: "TEST-K")))
+
+        // Asked once the read has ended, before anything it answered is kept or shown.
+        let view = try invoicingView()
+        let read = try part(of: view, "static func refreshFromCloudReporting(", to: "private static let managerSignOffKeys")
+        let asked = try XCTUnwrap(read.range(of: "guard takes() else { return (nil, false, true) }"))
+        for kept in ["clear(userId:", "save(decoded,", "rememberLoadedCopy(decoded,"] {
+            XCTAssertLessThan(asked.upperBound, try XCTUnwrap(read.range(of: kept), kept).lowerBound)
+        }
+        let page = try part(of: myTimesheet(view), "private func refreshDraftFromCloud() async {", to: "private func loadDayRateHistory()")
+        XCTAssertTrue(page.contains("takes: { signingSeen == nil && signatureSaves.takesRead(for: key, begunAt: signaturesSent) }"))
+        let left = try XCTUnwrap(page.range(of: "guard !read.leftAlone else {"))
+        XCTAssertFalse(page[left.upperBound...].contains("await "), "nobody can sign between the answer and the page")
+    }
+
+    /// Nothing says "Signed" before it is saved, and signing waits for no read of the bookings.
+    func testTheSheetIsSignedOnlyOnceTheSignatureIsSaved() throws {
+        let saves = TimesheetSignatureSaves()
+        var sent = signed(TimesheetDraft())
+        sent.operativeSignedBookingsAtPending = true
+        XCTAssertNil(saves.signed(for: "TEST-K"))
+        saves.begin(sent, for: "TEST-K", answer: Task { nil })
+        XCTAssertEqual(saves.signed(for: "TEST-K")?.operativeSignedAt, signedAt)
+        XCTAssertNil(saves.signed(for: "TEST-OTHER"))
+        let refused = saves.end(for: "TEST-K", saved: false, onPhone: TimesheetDraft())
+        XCTAssertNil(refused.page, "the page keeps the sheet without the signature")
+        XCTAssertNil(saves.signed(for: "TEST-K"))
+
+        saves.begin(sent, for: "TEST-K", answer: Task { nil })
+        let page = try XCTUnwrap(saves.end(for: "TEST-K", saved: true, onPhone: TimesheetDraft()).page)
+        XCTAssertEqual(page.operativeSignedAt, signedAt)
+        XCTAssertNil(page.operativeSignedBookingsAtPending)
+
+        let view = try myTimesheet(invoicingView())
+        let press = try part(of: view, "private func markTimesheetSigned(", to: "private func saveSignature(")
+        XCTAssertFalse(press.contains("draft = "), "the sheet on the page is not signed here")
+        XCTAssertFalse(press.contains("&draft"))
+        let save = try part(of: view, "private func saveSignature(", to: "private var entryEditPermission")
+        for read in ["PayInputsLoad", "loadData(", "ensurePeriodBookings("] { XCTAssertFalse(save.contains(read), read) }
+        XCTAssertTrue(view.contains("} else if let signedAt = draft.operativeSignedAt {"))
+    }
+
+    /// A note typed while the signature is being saved is kept, and goes after it without the signature unless that was saved.
+    func testNoOtherSaveCarriesASignatureBeingSaved() throws {
+        let saves = TimesheetSignatureSaves()
+        XCTAssertFalse(saves.holdsBack(for: "TEST-K"))
+        var typed = TimesheetDraft()
+        typed.managerNote = "TEST-Note"
+        for saved in [true, false] {
+            saves.begin(signed(TimesheetDraft()), for: "TEST-K", answer: Task { nil })
+            XCTAssertTrue(saves.holdsBack(for: "TEST-K"))
+            XCTAssertFalse(saves.holdsBack(for: "TEST-OTHER"))
+            let after = saves.end(for: "TEST-K", saved: saved, onPhone: typed)
+            XCTAssertTrue(after.sendsHeldChange)
+            XCTAssertEqual(after.page?.managerNote, "TEST-Note")
+            XCTAssertEqual(after.page?.operativeSignedAt, saved ? signedAt : nil)
+            XCTAssertFalse(saves.holdsBack(for: "TEST-K"))
+        }
+        saves.begin(signed(TimesheetDraft()), for: "TEST-K", answer: Task { nil })
+        XCTAssertFalse(saves.end(for: "TEST-K", saved: true, onPhone: typed).sendsHeldChange)
+
+        // Every save of the page goes through `saveDraft`, except the signature's own with what they were shown.
+        let view = try myTimesheet(invoicingView())
+        let other = try part(of: view, "private func saveDraft() -> Task<String?, Never>? {", to: "private func prepareForSave(")
+        XCTAssertTrue(other.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("guard !signatureSaves.holdsBack(for: sheetKey) else {"))
+        XCTAssertEqual(view.components(separatedBy: "TimesheetDraftStore.saveToCloud(").count, 2)
+        XCTAssertEqual(view.components(separatedBy: " send(draft, organizationId: orgId)").count, 2)
+        XCTAssertEqual(view.components(separatedBy: " send(signed, organizationId: organizationId, signing: seen)").count, 2)
+        let entry = try part(of: view, "private func applyEntryChangeSaving(", to: "private func saveDraft(")
+        XCTAssertLessThan(
+            try XCTUnwrap(entry.range(of: "await signatureSaves.answer(for: sheetKey)?.value")).upperBound,
+            try XCTUnwrap(entry.range(of: "let previous = draft")).lowerBound
+        )
+    }
+
+    private func invoicingView() throws -> String {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        return try String(contentsOf: root.appendingPathComponent("Project Planner/Views/InvoicingView.swift"), encoding: .utf8)
+    }
+
+    private func myTimesheet(_ view: String) throws -> String {
+        try part(of: view, "struct MyTimesheetView: View {", to: "private struct OperativeTimesheetReviewView: View {")
+    }
+
+    private func part(of text: String, _ from: String, to end: String) throws -> String {
+        let start = try XCTUnwrap(text.range(of: from), from)
+        let stop = try XCTUnwrap(text.range(of: end, range: start.upperBound..<text.endIndex), end)
+        return String(text[start.upperBound..<stop.lowerBound])
+    }
+
     // MARK: Declined, then changed
 
     /// An older app changed the entry: the decline no longer matches it and the entry says nothing. The signature stores it at
