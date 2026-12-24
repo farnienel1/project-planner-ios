@@ -667,7 +667,16 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
             )
         }
         recalculateIssueStatuses()
-        return await persist(firebaseBackend: firebaseBackend, userStore: userStore)
+        // The document goes with it: this is also how a new upload is saved. One already stored stays as stored.
+        return await saveChange(
+            .adding([
+                "ramsDocuments": [firebaseBackend.hsRamsMap(document)],
+                "issues": [firebaseBackend.hsIssueMap(issue, jobId: project.documentId)],
+                "signatures": signatures(for: issueId).map { firebaseBackend.hsSignatureMap($0) },
+            ]),
+            firebaseBackend: firebaseBackend,
+            userStore: userStore
+        )
     }
 
     /// Returns whether the upload and the save went through.
