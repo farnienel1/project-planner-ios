@@ -46,4 +46,13 @@ final class DeadlineDisplayRulebookTests: XCTestCase {
         XCTAssertEqual(CanonicalBusinessEngine.deadlineTabs()?.map(\.label), ["All", "Overdue", "This week", "Behind pace", "Completed"])
         XCTAssertEqual(DLFilter.allCases.map(\.rawValue), CanonicalBusinessEngine.deadlineTabs()?.map(\.key))
     }
+
+    /// Owner 24 Dec: "Due date", "Add deadline" and "Everyone" on every app (the iPhone said "Date", "Add a deadline"
+    /// and "Anyone").
+    func testListWordsAreTheRulebooks() {
+        XCTAssertEqual(DLGrouping.allCases.map(\.rawValue), CanonicalBusinessEngine.deadlineGroupings()?.map(\.key))
+        XCTAssertEqual(DLGrouping.allCases.map(\.label), ["Due date", "Floor / area", "Trade", "Who"])
+        XCTAssertEqual(CanonicalBusinessEngine.deadlineAddLabel(), "Add deadline")
+        XCTAssertEqual(CanonicalBusinessEngine.deadlineEveryoneLabel(), "Everyone")
+    }
 }

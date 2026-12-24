@@ -193,7 +193,7 @@ struct DLDeadlinesScreen: View {
                 HSEmptyState(icon: "calendar.badge.checkmark",
                              title: emptyTitle,
                              message: emptyMessage,
-                             actionTitle: canManage && store.filter == .all ? "Add a deadline" : nil,
+                             actionTitle: canManage && store.filter == .all ? CanonicalBusinessEngine.deadlineAddLabel() : nil,
                              action: canManage && store.filter == .all ? { HSHaptic.tap(); showingAdd = true } : nil)
                 .hsGutter()
                 .padding(.top, 30)

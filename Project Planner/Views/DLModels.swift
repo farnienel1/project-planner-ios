@@ -421,13 +421,16 @@ enum DLGrouping: String, CaseIterable, Identifiable, Hashable {
     case date, location, trade, assignee
 
     var id: String { rawValue }
+    /// RULEBOOK 1.163.0 §23 `DEADLINE_GROUPINGS` (owner 24 Dec: "Due date" on every app).
     var label: String {
-        switch self {
-        case .date:     return "Date"
-        case .location: return "Floor / area"
-        case .trade:    return "Trade"
-        case .assignee: return "Who"
-        }
+        CanonicalBusinessEngine.deadlineGroupings()?.first(where: { $0.key == rawValue })?.label ?? {
+            switch self {
+            case .date:     return "Due date"
+            case .location: return "Floor / area"
+            case .trade:    return "Trade"
+            case .assignee: return "Who"
+            }
+        }()
     }
     var icon: String {
         switch self {
@@ -637,7 +640,7 @@ final class DLStore: ObservableObject {
     @Published var filter: DLFilter = .all
     @Published var search: String = ""
     @Published var tradeFilter: String = "All trades"
-    /// Filter sheet: a floor ("" = every location), a person (`DLResponsibleOption.id`, "" = anyone), critical path
+    /// Filter sheet: a floor ("" = every location), a person (`DLResponsibleOption.id`, "" = everyone), critical path
     /// only, and the sort. They narrow the list and timeline only; counts and the summary read `scopedItems`.
     @Published var locationFilter: String = ""
     @Published var responsibleFilter: String = ""

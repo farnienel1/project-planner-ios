@@ -136,6 +136,21 @@ extension CanonicalBusinessEngine {
     nonisolated static func deadlineTabs() -> [(key: String, label: String)]? { keyLabelList("DEADLINE_TABS") }
     nonisolated static func deadlineGroups() -> [(key: String, label: String)]? { keyLabelList("DEADLINE_GROUPS") }
 
+    /// RULEBOOK 1.163.0 §23 `DEADLINE_GROUPINGS` as `(key, label)`: "Due date", "Floor / area", "Trade", "Who".
+    nonisolated static func deadlineGroupings() -> [(key: String, label: String)]? { keyLabelList("DEADLINE_GROUPINGS") }
+
+    /// RULEBOOK 1.163.0 §23 `DEADLINE_LIST_COPY.addDeadline`: the button of an empty list.
+    nonisolated static func deadlineAddLabel() -> String { deadlineListCopy("addDeadline") ?? "Add deadline" }
+
+    /// RULEBOOK 1.163.0 §23 `DEADLINE_EVERYONE`: the Responsible filter when it is off.
+    nonisolated static func deadlineEveryoneLabel() -> String {
+        constant("DEADLINE_EVERYONE", as: String.self) ?? "Everyone"
+    }
+
+    nonisolated private static func deadlineListCopy(_ key: String) -> String? {
+        constant("DEADLINE_LIST_COPY", as: [String: String].self)?[key]
+    }
+
     nonisolated private static func keyLabelList(_ name: String) -> [(key: String, label: String)]? {
         guard let rows = constant(name, as: [RulebookDeadlineKeyLabel].self) else { return nil }
         return rows.map { ($0.key, $0.label) }

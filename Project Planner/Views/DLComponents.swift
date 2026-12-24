@@ -771,7 +771,7 @@ struct DLFilterSheet: View {
                 }
                 Section("Responsible") {
                     Picker("Responsible", selection: $store.responsibleFilter) {
-                        Text("Anyone").tag("")
+                        Text(CanonicalBusinessEngine.deadlineEveryoneLabel()).tag("")
                         ForEach(people) { Text($0.name).tag($0.id) }
                         if !store.responsibleFilter.isEmpty, !people.contains(where: { $0.id == store.responsibleFilter }) {
                             Text("Selected").tag(store.responsibleFilter)
