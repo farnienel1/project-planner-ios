@@ -12715,62 +12715,6 @@ extension FirebaseBackend {
         return []
     }
 
-    func saveHealthSafetyData(
-        _ safetyData: HSProjectSafetyData,
-        project: Project,
-        organizationId: String,
-        fields: Set<String> = ["talks", "issues", "signatures", "ramsDocuments", "otherDocuments"],
-        removedIds: [String: [String]] = [:],
-        signatureRemovals: [(issueId: String, userId: String?)] = []
-    ) async throws {
-        let orgId = try await healthSafetyWriteOrganization(organizationId)
-
-        // RULEBOOK 1.8.0 §1: `healthSafetyDocumentWriteFields` — only the arrays named in `fields`, each row laid over
-        // its stored row by id (the other app's fields kept), issue status written `completed`, an empty list never
-        // replacing a stored one, unchanged arrays not written, `signatureRecords` never touched (signing is
-        // `saveHealthSafetySignature`).
-        let ref = hsStateDocumentRef(organizationId: orgId, project: project)
-        let snapshot = try await ref.getDocument(source: .server)
-        let stored = snapshot.exists ? snapshot.data() : nil
-        let jobId = project.documentId
-        var next: [String: [[String: Any]]] = [:]
-        if fields.contains("talks") { next["talks"] = safetyData.talks.map(hsTalkMap) }
-        if fields.contains("issues") { next["issues"] = safetyData.issues.map { hsIssueMap($0, jobId: jobId) } }
-        if fields.contains("signatures") { next["signatures"] = safetyData.signatures.map(hsSignatureMap) }
-        if fields.contains("ramsDocuments") { next["ramsDocuments"] = safetyData.ramsDocuments.map(hsRamsMap) }
-        if fields.contains("otherDocuments") { next["otherDocuments"] = safetyData.otherDocuments.map(hsOtherDocMap) }
-        guard let write = CanonicalBusinessEngine.healthSafetyDocumentWriteFields(stored: stored, next: next, removedIds: removedIds) else {
-            throw CanonicalWriteUnavailableError(function: "healthSafetyDocumentWriteFields")
-        }
-        var changes: [String: Any] = [:]
-        for (key, value) in write.set { changes[key] = ScriptFirestoreValue.native(value) }
-        for key in write.remove { changes[key] = FieldValue.delete() }
-        // RULEBOOK 1.9.0: removing a recipient or an issue removes its signatures (`healthSafetySignatureRemovalWrites`),
-        // in the same update: each matching `signatureRecords.{key}` entry is deleted by field path.
-        var signatureRecordDeletes: [[String]] = []
-        if !signatureRemovals.isEmpty, snapshot.exists {
-            guard let removal = CanonicalBusinessEngine.healthSafetySignatureRemovalWrites(stored: stored, removals: signatureRemovals) else {
-                throw CanonicalWriteUnavailableError(function: "healthSafetySignatureRemovalWrites")
-            }
-            if let removal {
-                signatureRecordDeletes = removal.removeFieldPaths
-                if changes["signatures"] == nil, let signatures = removal.signatures {
-                    changes["signatures"] = signatures.map { (ScriptFirestoreValue.native($0) as? [String: Any]) ?? $0 }
-                }
-            }
-        }
-        guard !changes.isEmpty || !signatureRecordDeletes.isEmpty else { return }
-        let stamped = WriteMetadata.stamped(changes, userId: currentUser?.uid)
-        if snapshot.exists {
-            var update: [AnyHashable: Any] = [:]
-            for (key, value) in stamped { update[key] = value }
-            for path in signatureRecordDeletes { update[FieldPath(path)] = FieldValue.delete() }
-            try await ref.updateData(update)
-        } else {
-            try await ref.setData(stamped.filter { !($0.value is FieldValue) || $0.key == "updatedAt" }, merge: true)
-        }
-    }
-
     /// RULEBOOK §1 (1.8.0, 1.9.0): one press that changes a job's Health & Safety lists, worked out from the document as
     /// it is stored at that moment and written in the same transaction (`healthSafetyListWrite`).
     func saveHealthSafetyChange(_ change: HealthSafetyListChange, project: Project, organizationId: String) async throws {
@@ -12852,7 +12796,7 @@ extension FirebaseBackend {
         do {
             try await ensureUserDocumentLinked(organizationId: orgId)
         } catch {
-            print("🔥🔥🔥 DEBUG: [saveHealthSafetyData] ensureUserDocumentLinked: \(error.localizedDescription)")
+            print("🔥🔥🔥 DEBUG: [healthSafetyWriteOrganization] ensureUserDocumentLinked: \(error.localizedDescription)")
         }
         await repairCurrentUserOrganizationAccess(organizationId: orgId)
         try await validateDataIntegrity(organizationId: orgId)

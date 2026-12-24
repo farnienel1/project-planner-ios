@@ -493,7 +493,7 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
 
     /// Saves an issued talk, or the people added to one, from the job's stored document (`saveToolboxTalkChange`), then
     /// shows that talk as it was stored. The change is already on screen: when it is not saved the stored copy is read
-    /// back and the reason shown, as in `persist`. Nil: nobody was new.
+    /// back and the reason shown, as in `saveChange`. Nil: nobody was new.
     private func saveToolboxChange(
         _ change: RulebookToolboxChange,
         issueId: String,
@@ -765,40 +765,6 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
             }
             return updated
         }
-    }
-
-    /// Returns whether the save was stored.
-    @discardableResult
-    private func persist(
-        firebaseBackend: FirebaseBackend,
-        userStore: UserStore,
-        fields: Set<String> = ["talks", "issues", "signatures", "ramsDocuments", "otherDocuments"],
-        removedIds: [String: [String]] = [:],
-        signatureRemovals: [(issueId: String, userId: String?)] = []
-    ) async -> Bool {
-        guard let orgId = organizationId(firebaseBackend: firebaseBackend, userStore: userStore) else {
-            errorMessage = "Cannot save without organization."
-            return false
-        }
-        data.updatedAt = Date()
-        do {
-            try await firebaseBackend.saveHealthSafetyData(
-                data,
-                project: project,
-                organizationId: orgId,
-                fields: fields,
-                removedIds: removedIds,
-                signatureRemovals: signatureRemovals
-            )
-        } catch {
-            // The change was shown before the save; it was not stored, so read the stored copy back (the screen
-            // never keeps showing something that is not saved) and say so plainly.
-            let reason = error.localizedDescription
-            await load(firebaseBackend: firebaseBackend, userStore: userStore)
-            errorMessage = "Your change was not saved. \(reason) Try again."
-            return false
-        }
-        return true
     }
 
     /// Saves one change from the job's document as it is stored now (`saveHealthSafetyChange`). The change is already on

@@ -405,6 +405,8 @@ final class IOSScanFixesTests: XCTestCase {
         let load = try functionBody("load", in: screen)
         XCTAssertTrue(load.contains("loadHealthSafetyData"))
         XCTAssertFalse(load.contains("saveHealthSafetyData"))
+        XCTAssertFalse(load.contains("saveHealthSafetyChange"))
+        XCTAssertFalse(load.contains("saveChange"))
         XCTAssertFalse(screen.contains("data.talks += "))
     }
 
