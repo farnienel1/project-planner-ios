@@ -9,6 +9,7 @@ import SwiftUI
 
 struct EditClientView: View {
     @EnvironmentObject var projectStore: ProjectStore
+    @EnvironmentObject var userStore: UserStore
     @Environment(\.dismiss) private var dismiss
     
     let client: Client
@@ -19,6 +20,8 @@ struct EditClientView: View {
     @State private var clientAddress: String
     @State private var isLoading = false
     @State private var showingDeleteAlert = false
+    /// Why the client was not deleted; nil when nothing was refused.
+    @State private var deleteRefusal: String?
     
     init(client: Client) {
         self.client = client
@@ -73,24 +76,27 @@ struct EditClientView: View {
                 }
                 .listRowBackground(Color.clear)
                 
-                Section {
-                    Button(action: {
-                        showingDeleteAlert = true
-                    }) {
-                        HStack {
-                            Spacer()
-                            Text("Delete Client")
-                                .fontWeight(.semibold)
-                                .foregroundStyle(PPColor.danger)
-                            Spacer()
+                // RULEBOOK 1.158.0 §35 `canDeleteClient` (owner 23 Dec): only admins see Delete client.
+                if userStore.canDeleteClient() {
+                    Section {
+                        Button(action: {
+                            showingDeleteAlert = true
+                        }) {
+                            HStack {
+                                Spacer()
+                                Text("Delete Client")
+                                    .fontWeight(.semibold)
+                                    .foregroundStyle(PPColor.danger)
+                                Spacer()
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding()
+                            .background(PPColor.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                         }
-                        .frame(maxWidth: .infinity)
-                        .padding()
-                        .background(PPColor.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .accessibilityIdentifier("editClient.deleteClient")
                     }
-                        .accessibilityIdentifier("editClient.deleteClient")
+                    .listRowBackground(Color.clear)
                 }
-                .listRowBackground(Color.clear)
             }
             .scrollContentBackground(.hidden)
             .background(PPColor.page.ignoresSafeArea())
@@ -116,6 +122,12 @@ struct EditClientView: View {
                     .accessibilityIdentifier("editClient.delete")
             } message: {
                 Text("Are you sure you want to delete \(client.name)? This action cannot be undone.")
+            }
+            .alert("Not deleted", isPresented: Binding(get: { deleteRefusal != nil }, set: { if !$0 { deleteRefusal = nil } })) {
+                Button("OK", role: .cancel) { deleteRefusal = nil }
+                    .accessibilityIdentifier("editClient.notDeletedOk")
+            } message: {
+                Text(deleteRefusal ?? "")
             }
         }
     }
@@ -152,11 +164,15 @@ struct EditClientView: View {
     
     private func deleteClient() {
         Task {
-            await projectStore.deleteClient(client)
+            let refusal = await projectStore.deleteClient(client, by: userStore.displayUser)
             await MainActor.run {
-                dismiss()
-                // Local result: deleteClient reports no failure; the store keeps and retries the write.
-                Feedback.saved(true)
+                // Said to be deleted only once the server confirmed it; a refusal is shown and the client stays.
+                if let refusal {
+                    deleteRefusal = refusal
+                } else {
+                    dismiss()
+                }
+                Feedback.saved(refusal: refusal)
             }
         }
     }

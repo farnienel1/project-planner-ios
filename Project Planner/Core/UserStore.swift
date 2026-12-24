@@ -1771,6 +1771,11 @@ class UserStore: ObservableObject {
         return hasAdminAccess() || hasPermission { $0.permissions.adminAccess }
     }
     
+    /// RULEBOOK 1.158.0 §35 `canDeleteClient(user)`: admin level; false until the person is known.
+    func canDeleteClient() -> Bool {
+        CanonicalBusinessEngine.canDeleteClient(displayUser?.permissionSubject)
+    }
+
     /// Operatives page (§35, owner Q1): the Super Admin, else `canManageOperatives`.
     func canViewOperatives() -> Bool {
         canOpenPage(.operatives)

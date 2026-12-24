@@ -71,6 +71,8 @@ class ProjectStore: ObservableObject {
     /// Reads one job document from the server (never the device cache). Tests replace it; the app uses
     /// `FirebaseBackend.readJobDocumentFromServer`.
     var serverJobRead: ((_ smallWorks: Bool, _ documentId: String) async -> ServerJobRead)?
+    /// Deletes one client on the server. Tests replace it; the app uses `FirebaseBackend.deleteClient`.
+    var serverClientDelete: ((_ client: Client) async throws -> Void)?
     /// The last removal check, so tests can wait for it.
     private(set) var removalCheckTask: Task<Void, Never>?
     /// Whether this viewer's job listener reads the whole collection (`jobQueryPlan` "all"). Tests replace it; the app
@@ -1253,30 +1255,53 @@ class ProjectStore: ObservableObject {
         }
     }
     
-    func deleteClient(_ client: Client) async {
+    /// RULEBOOK 1.158.0 §35 `canDeleteClient` for `person`, then the delete. Nil once the server confirmed it, else why
+    /// the client was not deleted: the client is then still in `clients` (put back when the server refused, for example
+    /// an admin here whose home company is another one), and nobody is told it is deleted.
+    func deleteClient(_ client: Client, by person: AppUser?) async -> String? {
         let clientName = client.name
+        guard CanonicalBusinessEngine.canDeleteClient(person?.permissionSubject) else {
+            return "Only admins can delete a client."
+        }
+        let deleteOnServer: (Client) async throws -> Void
+        if let serverClientDelete {
+            deleteOnServer = serverClientDelete
+        } else if let firebaseBackend,
+                  firebaseBackend.isAuthenticated,
+                  let organizationId = firebaseBackend.currentOrganization?.firestoreDocumentId {
+            deleteOnServer = { try await firebaseBackend.deleteClient($0, organizationId: organizationId) }
+        } else {
+            return "\(clientName) was not deleted: your company has not loaded yet. Please try again."
+        }
+
+        let epoch = organizationEpoch
+        let position = clients.firstIndex(where: { $0.id == client.id }) ?? clients.count
+        let held = clients.first(where: { $0.id == client.id }) ?? client
         clients.removeAll { $0.id == client.id }
-        
-        // Delete from Firebase if available
-        if let firebaseBackend = firebaseBackend,
-           firebaseBackend.isAuthenticated,
-           let organizationId = firebaseBackend.currentOrganization?.firestoreDocumentId {
-            _ = await DataPersistenceManager.shared.saveWithRetry(
-                operation: {
-                    try await firebaseBackend.deleteClient(client, organizationId: organizationId)
-                },
-                description: "deleting client \(clientName)",
-                onSuccess: { _ in
-                    print("🔥🔥🔥 DEBUG: ✅ Client \(clientName) deleted from Firebase")
-                },
-                onFailure: { error in
-                    print("🔥🔥🔥 DEBUG: ❌ Failed to delete client \(clientName) from Firebase: \(error.localizedDescription)")
-                }
-            )
+
+        let result = await DataPersistenceManager.shared.saveWithRetry(
+            operation: {
+                try await deleteOnServer(client)
+            },
+            description: "deleting client \(clientName)",
+            onSuccess: { _ in
+                print("🔥🔥🔥 DEBUG: ✅ Client \(clientName) deleted from Firebase")
+            },
+            onFailure: { error in
+                print("🔥🔥🔥 DEBUG: ❌ Failed to delete client \(clientName) from Firebase: \(error.localizedDescription)")
+            }
+        )
+        if case .failure(let error) = result {
+            // The server still holds it. Never put into another company's list after a switch.
+            if epoch == organizationEpoch, !clients.contains(where: { $0.id == client.id }) {
+                clients.insert(held, at: min(position, clients.count))
+            }
+            return "\(clientName) was not deleted: \(error.localizedDescription)"
         }
         
         // CRITICAL: Save state immediately
         _ = await saveDataWithRetry(.localOnly, description: "saving state after deleting client \(clientName)")
+        return nil
     }
     
     // MARK: - Computed Properties
