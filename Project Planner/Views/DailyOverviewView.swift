@@ -1292,13 +1292,14 @@ private extension DailyOverviewView {
             || updated.workStartTime != booking.workStartTime
             || updated.workEndTime != booking.workEndTime
             || asksOnWheels
+        let personName = rosterNameForLabourBooking(
+            operativeId: booking.operativeId,
+            operatives: operativeStore.allOperatives,
+            users: userStore.bookingNameUsers
+        )
         let rows = timesChanged ? BookingLeaveConflictItems.items(
             for: updated,
-            personName: rosterNameForLabourBooking(
-                operativeId: booking.operativeId,
-                operatives: operativeStore.allOperatives,
-                users: userStore.bookingNameUsers
-            ),
+            personName: personName,
             holidays: holidayStore.bookings,
             operatives: operativeStore.allOperatives,
             users: userStore.organizationUsers,
@@ -1308,7 +1309,9 @@ private extension DailyOverviewView {
             Task {
                 let result = await bookingStore.updateBooking(updated)
                 Feedback.play(result, success: .bookingEdited)
-                if case .refused(let message) = result { bookingEditRefusalMessage = message }
+                if case .refused(let message) = result {
+                    bookingEditRefusalMessage = BookingNotSavedOnceUncovered.text(message, person: personName, day: booking.date)
+                }
             }
         }
     }
@@ -1362,7 +1365,9 @@ private extension DailyOverviewView {
             Task {
                 let result = await managerScheduleStore.saveBooking(updated)
                 Feedback.play(result, success: .bookingEdited)
-                if case .refused(let message) = result { bookingEditRefusalMessage = message }
+                if case .refused(let message) = result {
+                    bookingEditRefusalMessage = BookingNotSavedOnceUncovered.text(message, person: personName, day: booking.date)
+                }
             }
         }
     }

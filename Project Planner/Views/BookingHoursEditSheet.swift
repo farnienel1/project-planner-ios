@@ -2573,6 +2573,11 @@ struct BookingNotSavedOnceUncovered: ViewModifier {
     let screenCovered: Bool
     @State private var shown: String?
 
+    /// Why, after the booking it is about ("Sam Lee, 7 Nov 2026"): a slow refusal can show after another booking's sheet.
+    static func text(_ message: String, person: String, day: Date) -> String {
+        "\(person), \(ScheduleConflictRow.dayTitle(day))\n\(message)"
+    }
+
     /// The message to show now: none while the screen is covered or another one is being read.
     nonisolated static func due(message: String?, shown: String?, screenCovered: Bool) -> String? {
         screenCovered || shown != nil ? nil : message

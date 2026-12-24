@@ -1210,7 +1210,9 @@ struct ManagerScheduleContentView: View {
                         Task {
                             let result = await managerScheduleStore.saveBooking(updated)
                             Feedback.play(result, success: .bookingEdited)
-                            if case .refused(let message) = result { bookingEditRefusalMessage = message }
+                            if case .refused(let message) = result {
+                                bookingEditRefusalMessage = BookingNotSavedOnceUncovered.text(message, person: personName, day: booking.date)
+                            }
                         }
                     }
                 },
@@ -1275,7 +1277,9 @@ struct ManagerScheduleContentView: View {
                             let result = await bookingStore.updateBooking(updated)
                             ScheduleChangeNotifier.postBookingStoreDidChange()
                             Feedback.play(result, success: .bookingEdited)
-                            if case .refused(let message) = result { bookingEditRefusalMessage = message }
+                            if case .refused(let message) = result {
+                                bookingEditRefusalMessage = BookingNotSavedOnceUncovered.text(message, person: personName, day: booking.date)
+                            }
                         }
                     }
                 },

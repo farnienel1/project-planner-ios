@@ -16,6 +16,14 @@ final class BookingNotSavedAlertTests: XCTestCase {
         XCTAssertNil(due(nil, covered: false))
     }
 
+    func testTheMessageNamesItsBooking() throws {
+        let day = try XCTUnwrap(OrganizationRulebookContext.calendar.date(from: DateComponents(year: 2026, month: 11, day: 7, hour: 12)))
+        XCTAssertEqual(
+            BookingNotSavedOnceUncovered.text("Not yours", person: "Sam Lee", day: day),
+            "Sam Lee, \(ScheduleConflictRow.dayTitle(day))\nNot yours"
+        )
+    }
+
     func testBothScreensHoldTheMessageWhileTheirSheetsAreUp() throws {
         for (file, states) in [
             ("MyScheduleView.swift", ["managerBookingEditTarget != nil", "operativeBookingEditTarget != nil", "leaveGate.pending != nil"]),
@@ -25,6 +33,9 @@ final class BookingNotSavedAlertTests: XCTestCase {
                 .appendingPathComponent("Project Planner/Views").appendingPathComponent(file)
             let text = try String(contentsOf: url, encoding: .utf8)
             XCTAssertTrue(text.contains(".bookingNotSavedAlert($bookingEditRefusalMessage, screenCovered: bookingRefusalCovered)"), file)
+            let named = "bookingEditRefusalMessage = BookingNotSavedOnceUncovered.text(message, person: personName, day: booking.date)"
+            XCTAssertEqual(text.components(separatedBy: named).count - 1, 2, "\(file): a labour and a manager's booking")
+            XCTAssertFalse(text.contains("bookingEditRefusalMessage = message"), file)
             let start = try XCTUnwrap(text.range(of: "private var bookingRefusalCovered: Bool {"))
             let end = try XCTUnwrap(text.range(of: "\n    }", range: start.upperBound..<text.endIndex))
             for state in states {
