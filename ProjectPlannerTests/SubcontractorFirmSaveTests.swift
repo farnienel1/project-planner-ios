@@ -100,5 +100,8 @@ final class SubcontractorFirmSaveTests: XCTestCase {
         let screen = try source("Views/SubcontractorsView.swift")
         XCTAssertEqual(screen.components(separatedBy: "saveSubcontractor(subcontractor, opened: opened, mode:").count, 3)
         XCTAssertEqual(screen.components(separatedBy: "subcontractorStore.errorMessage = nil").count, 3)
+        // One id per form: a second tap on Save writes the same firm again, never another one.
+        XCTAssertTrue(screen.contains("@State private var newFirmId = UUID()"))
+        XCTAssertTrue(screen.contains("existingSubcontractor?.id ?? newFirmId"))
     }
 }

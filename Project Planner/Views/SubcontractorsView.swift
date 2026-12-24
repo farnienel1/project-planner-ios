@@ -623,6 +623,8 @@ private struct SubcontractorFirmEditorView: View {
     @State private var contacts: [SubcontractorContact] = []
     /// The firm as this sheet opened it: `existingSubcontractor` follows the live list while the sheet is open.
     @State private var opened: Subcontractor?
+    /// One id for the whole form, so tapping Save twice writes one firm.
+    @State private var newFirmId = UUID()
     @State private var showingAddOperative = false
     @State private var saveErrorMessage: String?
 
@@ -839,7 +841,7 @@ private struct SubcontractorFirmEditorView: View {
     }
 
     private func save() {
-        let id = existingSubcontractor?.id ?? UUID()
+        let id = existingSubcontractor?.id ?? newFirmId
         let createdAt = existingSubcontractor?.createdAt ?? Date()
         let subcontractor = Subcontractor(
             id: id,
