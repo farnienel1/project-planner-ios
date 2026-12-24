@@ -20724,8 +20724,9 @@ var ProjectPlannerCanonical = (() => {
     }
     if (days && days.size === 0) return rows3;
     const decided = input.extrasMode === "decided";
-    const managerSigned = parseTimesheetStatusFields(sheet).managerSignedAtMs != null;
-    const labourReviews = input.applyLabourReviews == null ? managerSigned : input.applyLabourReviews === true;
+    const { managerSignedAtMs, exportedAtMs } = parseTimesheetStatusFields(sheet);
+    const exported = exportedAtMs != null;
+    const labourReviews = input.applyLabourReviews ?? (managerSignedAtMs != null || !exported);
     const groupOf = (line) => payrollLineBookingKey(line);
     const groupsWithOvertime = new Set(lines.filter((line) => line && line.isOvertimeLine === true).map(groupOf));
     for (const line of invoiceLines(lines)) {
@@ -20754,7 +20755,7 @@ var ProjectPlannerCanonical = (() => {
         if (!onCountedDay(entryDay(entry))) continue;
         const own = amountOf(entry.amount);
         let amount = own;
-        if (decided || input.asSubmitted !== true) {
+        if (decided || input.asSubmitted !== true && (!exported || timesheetEntryDeclinedWaiting(entry))) {
           const decision = timesheetEntryDecision(sheet, entry, kind, timesheetTrustedFingerprint(input.entryFingerprints, entry.id));
           if (decision.decision === "declined" || timesheetEntryDeclinedWaiting({ managerDecision: decision.decision, managerRevisedAmount: decision.revisedAmount })) continue;
           if (decided) amount = timesheetEntryEffectiveAmount(decision.decision, decision.revisedAmount, own);
@@ -21076,7 +21077,7 @@ var ProjectPlannerCanonical = (() => {
   function rulebookStamp() {
     return {
       version: true ? "1.167.0" : "",
-      sha256: true ? "cae297fd138c9d2bda2bf104d1e699462c464069dbf86aa422e71b21c3953b72" : ""
+      sha256: true ? "ed840ce9dbe9728365f7488b00af6a822e84f3fe1cdef7c075af74929727e9da" : ""
     };
   }
   function rulebookVersionLabel(version) {
@@ -35595,7 +35596,7 @@ var ProjectPlannerCanonical = (() => {
     } else {
       set = changedFirestoreFields(payload, json ? alignInstants(payload, stored) : stored);
     }
-    if (!reviewer && selfSigned && !timesheetSheetIsRevision(stored) && isNewPersonSignature(next, loaded, stored)) {
+    if (!reviewer && !timesheetSheetIsRevision(stored) && isNewPersonSignature(next, loaded, stored)) {
       for (const key10 of ["priceWorkEntries", "expenseEntries"]) {
         const held = rowsById(rowsOf5(stored[key10]));
         const unsaid = rowsOf5(next[key10]).some((row4) => timesheetEntryDeclinedWaiting(row4) && !timesheetEntryDeclinedWaiting(held.get(normalizeDocumentId(row4.id))));
@@ -48495,7 +48496,6 @@ Add: ${secondBookingTimeLabel(request)}?`
       sheet: input.sheet,
       payrollLines: input.lines ?? [],
       extrasMode,
-      applyLabourReviews: input.applyLabourReviews ?? null,
       timesheetDays: input.timesheetDays ?? null,
       timeZone,
       entryFingerprints: input.entryFingerprints ?? null,

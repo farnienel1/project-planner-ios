@@ -70503,16 +70503,26 @@
     },
     {
       "function": "timesheetDocumentLines",
-      "name": "a declined line, no line manager's signature: still on it",
+      "name": "declined with no line manager's signature: left out",
       "input": {
         "sheet": {
           "userId": "u1",
+          "exportedAt": null,
           "payrollLineReviews": {
             "op-9": {
               "decision": "declined",
               "revisedAmount": null
             }
-          }
+          },
+          "expenseEntries": [
+            {
+              "id": "e1",
+              "title": "Parking",
+              "date": 1789516800000,
+              "amount": 40,
+              "managerDecision": "declined"
+            }
+          ]
         },
         "lines": [
           {
@@ -70608,8 +70618,339 @@
           "effectiveFrom": null,
           "scheduled": null,
           "history": []
+        }
+      },
+      "expected": [
+        {
+          "date": "Wed 16 Sept",
+          "jobNumber": "J-1",
+          "projectName": "Site One",
+          "details": "16:00–19:00 · 3h × 1.5 = 4.5h · 4.5h × £30.00/h = £135.00 (£240.00/day ÷ 8h)",
+          "description": "J-1 Site One · 16:00–19:00 · 3h × 1.5 = 4.5h · 4.5h × £30.00/h = £135.00 (£240.00/day ÷ 8h)",
+          "amount": 135,
+          "kind": "labour",
+          "entryId": "op-9-ot"
+        }
+      ]
+    },
+    {
+      "function": "timesheetTotals",
+      "name": "declined with no line manager's signature: left out (raw)",
+      "input": {
+        "sheet": {
+          "userId": "u1",
+          "exportedAt": null,
+          "payrollLineReviews": {
+            "op-9": {
+              "decision": "declined",
+              "revisedAmount": null
+            }
+          },
+          "expenseEntries": [
+            {
+              "id": "e1",
+              "title": "Parking",
+              "date": 1789516800000,
+              "amount": 40,
+              "managerDecision": "declined"
+            }
+          ]
         },
-        "applyLabourReviews": null
+        "payrollLines": [
+          {
+            "id": "op-9",
+            "bookingId": "op-9",
+            "dateMs": 1789516800000,
+            "dayKey": "2026-09-16",
+            "jobNumber": "J-1",
+            "projectName": "Site One",
+            "details": "FULL DAY",
+            "paidHours": 8,
+            "payrollBasis": "dayRate",
+            "dayRate": 240,
+            "standardDayHours": 8,
+            "amount": 240,
+            "isPayeDay": false,
+            "isOvertimeLine": false,
+            "hasRate": true
+          },
+          {
+            "id": "op-9-ot",
+            "bookingId": "op-9",
+            "dateMs": 1789516800000,
+            "dayKey": "2026-09-16",
+            "jobNumber": "J-1",
+            "projectName": "Site One",
+            "details": "16:00–19:00 · OT 3h",
+            "paidHours": 3,
+            "payrollBasis": "dayRate",
+            "dayRate": 360,
+            "standardDayHours": 8,
+            "amount": 135,
+            "isPayeDay": false,
+            "isOvertimeLine": true,
+            "hasRate": true,
+            "otMultiplier": 1.5,
+            "otClockHours": 3,
+            "otBaseRate": 240
+          },
+          {
+            "id": "op-10",
+            "bookingId": "op-10",
+            "dateMs": 1789603200000,
+            "dayKey": "2026-09-17",
+            "jobNumber": "J-1",
+            "projectName": "Site One",
+            "details": "FULL DAY",
+            "paidHours": 8,
+            "payrollBasis": "dayRate",
+            "dayRate": 240,
+            "standardDayHours": 8,
+            "amount": 0,
+            "isPayeDay": true,
+            "isOvertimeLine": false,
+            "hasRate": true
+          }
+        ],
+        "extrasMode": "raw"
+      },
+      "expected": {
+        "hours": 20.5,
+        "standardHours": 16,
+        "overtimeHours": 3,
+        "labour": 375,
+        "standardLabour": 240,
+        "overtimeLabour": 135,
+        "priceWork": 0,
+        "expenses": 0,
+        "extras": 0,
+        "total": 375,
+        "submittedPriceWork": 0,
+        "submittedExpenses": 40,
+        "submittedExtras": 40,
+        "pendingEntries": 0,
+        "source": "live",
+        "invoiceRowCount": 2
+      }
+    },
+    {
+      "function": "timesheetTotals",
+      "name": "declined with no line manager's signature: left out (decided)",
+      "input": {
+        "sheet": {
+          "userId": "u1",
+          "exportedAt": null,
+          "payrollLineReviews": {
+            "op-9": {
+              "decision": "declined",
+              "revisedAmount": null
+            }
+          },
+          "expenseEntries": [
+            {
+              "id": "e1",
+              "title": "Parking",
+              "date": 1789516800000,
+              "amount": 40,
+              "managerDecision": "declined"
+            }
+          ]
+        },
+        "payrollLines": [
+          {
+            "id": "op-9",
+            "bookingId": "op-9",
+            "dateMs": 1789516800000,
+            "dayKey": "2026-09-16",
+            "jobNumber": "J-1",
+            "projectName": "Site One",
+            "details": "FULL DAY",
+            "paidHours": 8,
+            "payrollBasis": "dayRate",
+            "dayRate": 240,
+            "standardDayHours": 8,
+            "amount": 240,
+            "isPayeDay": false,
+            "isOvertimeLine": false,
+            "hasRate": true
+          },
+          {
+            "id": "op-9-ot",
+            "bookingId": "op-9",
+            "dateMs": 1789516800000,
+            "dayKey": "2026-09-16",
+            "jobNumber": "J-1",
+            "projectName": "Site One",
+            "details": "16:00–19:00 · OT 3h",
+            "paidHours": 3,
+            "payrollBasis": "dayRate",
+            "dayRate": 360,
+            "standardDayHours": 8,
+            "amount": 135,
+            "isPayeDay": false,
+            "isOvertimeLine": true,
+            "hasRate": true,
+            "otMultiplier": 1.5,
+            "otClockHours": 3,
+            "otBaseRate": 240
+          },
+          {
+            "id": "op-10",
+            "bookingId": "op-10",
+            "dateMs": 1789603200000,
+            "dayKey": "2026-09-17",
+            "jobNumber": "J-1",
+            "projectName": "Site One",
+            "details": "FULL DAY",
+            "paidHours": 8,
+            "payrollBasis": "dayRate",
+            "dayRate": 240,
+            "standardDayHours": 8,
+            "amount": 0,
+            "isPayeDay": true,
+            "isOvertimeLine": false,
+            "hasRate": true
+          }
+        ],
+        "extrasMode": "decided"
+      },
+      "expected": {
+        "hours": 12.5,
+        "standardHours": 8,
+        "overtimeHours": 3,
+        "labour": 135,
+        "standardLabour": 0,
+        "overtimeLabour": 135,
+        "priceWork": 0,
+        "expenses": 0,
+        "extras": 0,
+        "total": 135,
+        "submittedPriceWork": 0,
+        "submittedExpenses": 40,
+        "submittedExtras": 40,
+        "pendingEntries": 0,
+        "source": "live",
+        "invoiceRowCount": 1
+      }
+    },
+    {
+      "function": "timesheetDocumentLines",
+      "name": "declined with no line manager's signature, exported: as it was exported",
+      "input": {
+        "sheet": {
+          "userId": "u1",
+          "exportedAt": 1791158400000,
+          "payrollLineReviews": {
+            "op-9": {
+              "decision": "declined",
+              "revisedAmount": null
+            }
+          },
+          "expenseEntries": [
+            {
+              "id": "e1",
+              "title": "Parking",
+              "date": 1789516800000,
+              "amount": 40,
+              "managerDecision": "declined"
+            }
+          ]
+        },
+        "lines": [
+          {
+            "id": "op-9",
+            "bookingId": "op-9",
+            "dateMs": 1789516800000,
+            "dayKey": "2026-09-16",
+            "jobNumber": "J-1",
+            "projectName": "Site One",
+            "details": "FULL DAY",
+            "paidHours": 8,
+            "payrollBasis": "dayRate",
+            "dayRate": 240,
+            "standardDayHours": 8,
+            "amount": 240,
+            "isPayeDay": false,
+            "isOvertimeLine": false,
+            "hasRate": true
+          },
+          {
+            "id": "op-9-ot",
+            "bookingId": "op-9",
+            "dateMs": 1789516800000,
+            "dayKey": "2026-09-16",
+            "jobNumber": "J-1",
+            "projectName": "Site One",
+            "details": "16:00–19:00 · OT 3h",
+            "paidHours": 3,
+            "payrollBasis": "dayRate",
+            "dayRate": 360,
+            "standardDayHours": 8,
+            "amount": 135,
+            "isPayeDay": false,
+            "isOvertimeLine": true,
+            "hasRate": true,
+            "otMultiplier": 1.5,
+            "otClockHours": 3,
+            "otBaseRate": 240
+          },
+          {
+            "id": "op-10",
+            "bookingId": "op-10",
+            "dateMs": 1789603200000,
+            "dayKey": "2026-09-17",
+            "jobNumber": "J-1",
+            "projectName": "Site One",
+            "details": "FULL DAY",
+            "paidHours": 8,
+            "payrollBasis": "dayRate",
+            "dayRate": 240,
+            "standardDayHours": 8,
+            "amount": 0,
+            "isPayeDay": true,
+            "isOvertimeLine": false,
+            "hasRate": true
+          }
+        ],
+        "timeZone": "Europe/London",
+        "extrasMode": "decided",
+        "currency": "GBP",
+        "policyState": {
+          "current": {
+            "standardDayStart": "07:30",
+            "standardDayEnd": "16:00",
+            "unpaidBreakMinutes": 30,
+            "standardPaidHours": 8,
+            "breakWindowStart": "12:00",
+            "breakWindowEnd": "12:30",
+            "weekdayOutsideStandardMultiplier": 1.5,
+            "saturday": {
+              "allHoursAtMultiplierMode": false,
+              "allHoursMultiplier": 2,
+              "definedWindowStart": "07:30",
+              "definedWindowEnd": "13:00",
+              "countsAsStandardHours": 8,
+              "outsideWindowMultiplier": 2,
+              "sameAsSaturday": false,
+              "breakPaid": true
+            },
+            "sunday": {
+              "allHoursAtMultiplierMode": true,
+              "allHoursMultiplier": 2,
+              "definedWindowStart": "07:30",
+              "definedWindowEnd": "16:00",
+              "countsAsStandardHours": 8,
+              "outsideWindowMultiplier": 2,
+              "sameAsSaturday": false,
+              "breakPaid": true
+            },
+            "paidHoursDerived": true
+          },
+          "prior": null,
+          "effectiveFrom": null,
+          "scheduled": null,
+          "history": []
+        }
       },
       "expected": [
         {
@@ -70635,19 +70976,29 @@
       ]
     },
     {
-      "function": "timesheetDocumentLines",
-      "name": "a declined line, no line manager's signature, fully signed: left out",
+      "function": "timesheetTotals",
+      "name": "declined with no line manager's signature, exported: as it was exported (raw)",
       "input": {
         "sheet": {
           "userId": "u1",
+          "exportedAt": 1791158400000,
           "payrollLineReviews": {
             "op-9": {
               "decision": "declined",
               "revisedAmount": null
             }
-          }
+          },
+          "expenseEntries": [
+            {
+              "id": "e1",
+              "title": "Parking",
+              "date": 1789516800000,
+              "amount": 40,
+              "managerDecision": "declined"
+            }
+          ]
         },
-        "lines": [
+        "payrollLines": [
           {
             "id": "op-9",
             "bookingId": "op-9",
@@ -70703,59 +71054,126 @@
             "hasRate": true
           }
         ],
-        "timeZone": "Europe/London",
-        "extrasMode": "decided",
-        "currency": "GBP",
-        "policyState": {
-          "current": {
-            "standardDayStart": "07:30",
-            "standardDayEnd": "16:00",
-            "unpaidBreakMinutes": 30,
-            "standardPaidHours": 8,
-            "breakWindowStart": "12:00",
-            "breakWindowEnd": "12:30",
-            "weekdayOutsideStandardMultiplier": 1.5,
-            "saturday": {
-              "allHoursAtMultiplierMode": false,
-              "allHoursMultiplier": 2,
-              "definedWindowStart": "07:30",
-              "definedWindowEnd": "13:00",
-              "countsAsStandardHours": 8,
-              "outsideWindowMultiplier": 2,
-              "sameAsSaturday": false,
-              "breakPaid": true
-            },
-            "sunday": {
-              "allHoursAtMultiplierMode": true,
-              "allHoursMultiplier": 2,
-              "definedWindowStart": "07:30",
-              "definedWindowEnd": "16:00",
-              "countsAsStandardHours": 8,
-              "outsideWindowMultiplier": 2,
-              "sameAsSaturday": false,
-              "breakPaid": true
-            },
-            "paidHoursDerived": true
-          },
-          "prior": null,
-          "effectiveFrom": null,
-          "scheduled": null,
-          "history": []
-        },
-        "applyLabourReviews": true
+        "extrasMode": "raw"
       },
-      "expected": [
-        {
-          "date": "Wed 16 Sept",
-          "jobNumber": "J-1",
-          "projectName": "Site One",
-          "details": "16:00–19:00 · 3h × 1.5 = 4.5h · 4.5h × £30.00/h = £135.00 (£240.00/day ÷ 8h)",
-          "description": "J-1 Site One · 16:00–19:00 · 3h × 1.5 = 4.5h · 4.5h × £30.00/h = £135.00 (£240.00/day ÷ 8h)",
-          "amount": 135,
-          "kind": "labour",
-          "entryId": "op-9-ot"
-        }
-      ]
+      "expected": {
+        "hours": 20.5,
+        "standardHours": 16,
+        "overtimeHours": 3,
+        "labour": 375,
+        "standardLabour": 240,
+        "overtimeLabour": 135,
+        "priceWork": 0,
+        "expenses": 40,
+        "extras": 40,
+        "total": 415,
+        "submittedPriceWork": 0,
+        "submittedExpenses": 40,
+        "submittedExtras": 40,
+        "pendingEntries": 0,
+        "source": "live",
+        "invoiceRowCount": 3
+      }
+    },
+    {
+      "function": "timesheetTotals",
+      "name": "declined with no line manager's signature, exported: as it was exported (decided)",
+      "input": {
+        "sheet": {
+          "userId": "u1",
+          "exportedAt": 1791158400000,
+          "payrollLineReviews": {
+            "op-9": {
+              "decision": "declined",
+              "revisedAmount": null
+            }
+          },
+          "expenseEntries": [
+            {
+              "id": "e1",
+              "title": "Parking",
+              "date": 1789516800000,
+              "amount": 40,
+              "managerDecision": "declined"
+            }
+          ]
+        },
+        "payrollLines": [
+          {
+            "id": "op-9",
+            "bookingId": "op-9",
+            "dateMs": 1789516800000,
+            "dayKey": "2026-09-16",
+            "jobNumber": "J-1",
+            "projectName": "Site One",
+            "details": "FULL DAY",
+            "paidHours": 8,
+            "payrollBasis": "dayRate",
+            "dayRate": 240,
+            "standardDayHours": 8,
+            "amount": 240,
+            "isPayeDay": false,
+            "isOvertimeLine": false,
+            "hasRate": true
+          },
+          {
+            "id": "op-9-ot",
+            "bookingId": "op-9",
+            "dateMs": 1789516800000,
+            "dayKey": "2026-09-16",
+            "jobNumber": "J-1",
+            "projectName": "Site One",
+            "details": "16:00–19:00 · OT 3h",
+            "paidHours": 3,
+            "payrollBasis": "dayRate",
+            "dayRate": 360,
+            "standardDayHours": 8,
+            "amount": 135,
+            "isPayeDay": false,
+            "isOvertimeLine": true,
+            "hasRate": true,
+            "otMultiplier": 1.5,
+            "otClockHours": 3,
+            "otBaseRate": 240
+          },
+          {
+            "id": "op-10",
+            "bookingId": "op-10",
+            "dateMs": 1789603200000,
+            "dayKey": "2026-09-17",
+            "jobNumber": "J-1",
+            "projectName": "Site One",
+            "details": "FULL DAY",
+            "paidHours": 8,
+            "payrollBasis": "dayRate",
+            "dayRate": 240,
+            "standardDayHours": 8,
+            "amount": 0,
+            "isPayeDay": true,
+            "isOvertimeLine": false,
+            "hasRate": true
+          }
+        ],
+        "extrasMode": "decided"
+      },
+      "expected": {
+        "hours": 20.5,
+        "standardHours": 16,
+        "overtimeHours": 3,
+        "labour": 375,
+        "standardLabour": 240,
+        "overtimeLabour": 135,
+        "priceWork": 0,
+        "expenses": 0,
+        "extras": 0,
+        "total": 375,
+        "submittedPriceWork": 0,
+        "submittedExpenses": 40,
+        "submittedExtras": 40,
+        "pendingEntries": 0,
+        "source": "live",
+        "invoiceRowCount": 2
+      }
     },
     {
       "function": "timesheetDocumentTotal",
