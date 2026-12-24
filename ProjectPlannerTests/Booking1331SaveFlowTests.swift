@@ -714,7 +714,8 @@ final class Booking1331SaveFlowTests: XCTestCase {
         // The wiring: one session for the whole Confirm, passed to every edit and create, and to the backend writes.
         let wizard = try source("Views/ScheduleOperativeView.swift")
         XCTAssertEqual(wizard.components(separatedBy: "BookingWriteSession(organizationId: savingOrganizationId)").count - 1, 1)
-        XCTAssertEqual(wizard.components(separatedBy: "session: writeSession").count - 1, 2)
+        // Edits, new labour bookings, and manager bookings (a manager with no Operatives row).
+        XCTAssertEqual(wizard.components(separatedBy: "session: writeSession").count - 1, 3)
         let store = try source("Core/BookingStore.swift")
         XCTAssertTrue(store.contains("ackTimeoutSeconds: ackTimeout,\n                        session: session"))
         let backend = try source("FirebaseBackend.swift")

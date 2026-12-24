@@ -177,6 +177,15 @@ enum ScheduleBookablePersonBuilder {
         return rows
     }
 
+    /// The people of `build` booked as labour (`bookings`): the active rows, or every row when none is active. A manager
+    /// or admin on the people list who is not here is a manager booking (`ScheduleBookingSavePeople`).
+    @MainActor
+    static func labourRows(operatives: [Operative], users: [AppUser]) -> [Operative] {
+        let current = operativesForScheduling(operatives: operatives, users: users)
+        let active = current.filter(\.isActive)
+        return active.isEmpty ? current : active
+    }
+
     @MainActor
     static func build(
         operatives sourceOperatives: [Operative],
