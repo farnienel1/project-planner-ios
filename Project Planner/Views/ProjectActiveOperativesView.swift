@@ -127,7 +127,7 @@ struct ProjectActiveOperativesView: View {
                 Text(summary.subtitle)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
-                Text("\(summary.bookingCount) day\(summary.bookingCount == 1 ? "" : "s") · \(summary.hoursText)h")
+                Text("\(summary.days) day\(summary.days == 1 ? "" : "s") · \(summary.hoursText)h")
                     .font(.caption)
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
@@ -219,7 +219,7 @@ private struct ProjectBookedPersonHistoryView: View {
                 HStack {
                     Text("Days booked")
                     Spacer()
-                    Text("\(dayRows.count)")
+                    Text("\(person.days)")
                         .fontWeight(.semibold)
                 }
                 HStack {

@@ -38,6 +38,8 @@ final class JobActiveUsersTests: XCTestCase {
         let maxRow = try XCTUnwrap(rows.first { $0.name == "Max Mann" })
         XCTAssertEqual(maxRow.kind, .staff)
         XCTAssertEqual(maxRow.bookingCount, 2)
+        // Both bookings are on one day, so the row reads "1 day".
+        XCTAssertEqual(maxRow.days, 1)
         XCTAssertEqual(Set(maxRow.dayRows.map(\.bookingId)), Set([bookings[0].id.uuidString, schedule[0].id.uuidString]))
         XCTAssertFalse(maxRow.unresolved)
         // A person nobody knows, and a firm that is gone, are listed too.

@@ -27,6 +27,8 @@ nonisolated struct RulebookJobActiveUser: Decodable, Hashable, Sendable, Identif
     let name: String
     let subtitle: String
     let bookingCount: Int
+    /// Different days booked: two bookings on one day are one day.
+    let days: Int
     /// Paid hours to the nearest half hour ("12.5").
     let hoursText: String
     let firstDateMs: Double
