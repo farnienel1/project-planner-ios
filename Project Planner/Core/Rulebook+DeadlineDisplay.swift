@@ -1,7 +1,7 @@
 import Foundation
 
 // RULEBOOK 1.94.0–1.95.0 §23 "How a deadline reads": `deadlineDisplay(item, nowMs, timeZone)`, `deadlineTabCounts`,
-// `deadlineSummaryLine`, `deadlineMovedNote`, `deadlineCard`, `DEADLINE_TABS`, `DEADLINE_GROUPS`. Display only:
+// `deadlineSummaryLine`, `deadlineMovedNote`, `deadlineCard`, `DEADLINE_TABS`. Display only:
 // nothing here is stored. Every day is the organisation-zone day (`OrganizationRulebookContext`), never the phone's.
 
 /// One deadline as the rulebook reads it (`deadlineDisplay`).
@@ -25,7 +25,7 @@ nonisolated struct RulebookDeadlineDisplay: Hashable, Sendable {
     var isCompleted: Bool { group == "completed" }
 }
 
-/// One `{ key, label }` row of `DEADLINE_TABS` / `DEADLINE_GROUPS`.
+/// One `{ key, label }` row of `DEADLINE_TABS` / `DEADLINE_GROUPINGS`.
 nonisolated private struct RulebookDeadlineKeyLabel: Decodable, Sendable {
     let key: String
     let label: String
@@ -158,9 +158,8 @@ extension CanonicalBusinessEngine {
         return callJSON("deadlineMovedNote", arguments: [nowMs(from), nowMs(to), timeZone]) as? String
     }
 
-    /// RULEBOOK 1.94.0 §23 `DEADLINE_TABS` / `DEADLINE_GROUPS` as `(key, label)` in order. Nil when the script did not load.
+    /// RULEBOOK 1.94.0 §23 `DEADLINE_TABS` as `(key, label)` in order. Nil when the script did not load.
     nonisolated static func deadlineTabs() -> [(key: String, label: String)]? { keyLabelList("DEADLINE_TABS") }
-    nonisolated static func deadlineGroups() -> [(key: String, label: String)]? { keyLabelList("DEADLINE_GROUPS") }
 
     /// RULEBOOK 1.163.0 §23 `DEADLINE_GROUPINGS` as `(key, label)`: "Due date", "Floor / area", "Trade", "Who".
     nonisolated static func deadlineGroupings() -> [(key: String, label: String)]? { keyLabelList("DEADLINE_GROUPINGS") }
