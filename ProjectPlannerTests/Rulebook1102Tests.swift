@@ -150,8 +150,11 @@ final class Rulebook1102Tests: XCTestCase {
         let labour = try source("Project Planner/Views/BookLabourFlowView.swift")
         XCTAssertTrue(labour.contains("BookablePeople.preferBookableAccount(users, found)"))
         XCTAssertTrue(labour.contains("BookablePeople.isBookable(account)"))
+        // Leave cover: the rulebook leaves them out since 1.148.0 (`leaveCoverageRowsForDays`, `leavePeopleFrom`), given
+        // each person's `bookablePersonRow`; `WarningRowsWordsTests` checks the rows themselves.
         let warnings = try source("Project Planner/Core/WarningsComputation.swift")
-        XCTAssertTrue(warnings.contains("CanonicalBusinessEngine.isBookablePerson(row: CanonicalBusinessEngine.bookablePersonRow("))
+        XCTAssertTrue(warnings.contains("CanonicalBusinessEngine.leaveCoverageRowsForDays("))
+        XCTAssertTrue(warnings.contains("CanonicalBusinessEngine.bookablePersonRow("))
     }
 
     // MARK: Export compares pay itself

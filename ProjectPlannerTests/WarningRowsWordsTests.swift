@@ -119,6 +119,27 @@ final class WarningRowsWordsTests: XCTestCase {
         )
     }
 
+    /// RULEBOOK 1.102.0 §5: somebody who cannot be booked (invite pending, or made inactive) has no leave row; the same
+    /// booking and leave of somebody who can be booked has one.
+    func testSomebodyWhoCannotBeBookedHasNoLeaveRow() {
+        let station = job("C123", "Station Rd")
+        let ann = Operative(firstName: "Ann", lastName: "Able", email: "ann@site.test", startDate: day)
+        func leaveRows(_ change: (inout AppUser) -> Void) -> Int {
+            var account = person("TEST-ANN", "Ann", "Able", email: "ann@site.test")
+            change(&account)
+            return scan(
+                users: [account],
+                operatives: [ann],
+                projects: [station],
+                bookings: [labour(ann.id, station.id, "07:30", "16:00")],
+                leave: fullDayLeave("TEST-ANN")
+            ).filter { $0.type == .annualLeave }.count
+        }
+        XCTAssertEqual(leaveRows { _ in }, 1)
+        XCTAssertEqual(leaveRows { $0.passwordSet = false }, 0, "invite pending")
+        XCTAssertEqual(leaveRows { $0.isActive = false }, 0, "inactive")
+    }
+
     // MARK: - Erased people (`isAnonymisedDeletedProfile`, as `operativeClashRows` / `managerClashRows`)
 
     func testAnErasedPersonsDoubleBookingIsNoWarningAndEverybodyElsesStays() {
