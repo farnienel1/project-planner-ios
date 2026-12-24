@@ -98,4 +98,31 @@ extension CanonicalBusinessEngine {
         ]
         return RulebookEditSlotSave(callJSON("editHoursOnlySave", arguments: [input]))
     }
+
+    /// `editSlotChoices({ storedTimeSlot, workStartTime, workEndTime, dayKey, timeZone, policyState }).openedTimes`: the
+    /// start and finish an Edit booking screen opens on — the booking's own times, else its slot's on that day (the half's
+    /// for AM and PM). The working hours are the open organisation's, else `fallbackPolicy`. Nil when the script did not
+    /// answer.
+    nonisolated static func editSlotOpenedTimes(
+        storedTimeSlot: String,
+        workStartTime: String?,
+        workEndTime: String?,
+        on day: Date,
+        fallbackPolicy: OrgPayrollTimePolicy
+    ) -> (start: String, end: String)? {
+        let state: Any? = openOrganizationPayrollPolicyState ?? payrollPolicyJSON(fallbackPolicy)
+        let input: [String: Any] = [
+            "storedTimeSlot": storedTimeSlot,
+            "workStartTime": RulebookJSON.orNull(workStartTime),
+            "workEndTime": RulebookJSON.orNull(workEndTime),
+            "dayKey": bookingDayKey(day),
+            "timeZone": OrganizationRulebookContext.timeZoneIdentifier,
+            "policyState": RulebookJSON.orNull(state),
+        ]
+        guard let answer = callJSON("editSlotChoices", arguments: [input]) as? [String: Any],
+              let opened = answer["openedTimes"] as? [String: Any],
+              let start = opened["start"] as? String,
+              let end = opened["end"] as? String else { return nil }
+        return (start, end)
+    }
 }

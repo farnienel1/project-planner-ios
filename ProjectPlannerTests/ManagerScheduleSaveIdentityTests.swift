@@ -3,8 +3,8 @@ import XCTest
 
 /// `ManagerScheduleStore.saveBookingReportingProblem` on its real path, with only the server's answer replaced
 /// (`saveWriteTestSeam`). RULEBOOK 1.125.0 (P185, owner 16 Dec): the same times at another overtime rate are another
-/// booking — before, the second was refused as "already on the schedule" and `duplicatesToDelete` named the older one
-/// for deletion. And a create the server refuses leaves the phone, as a labour booking does.
+/// booking — before, the second was refused as "already on the schedule". And a create the server refuses leaves the phone,
+/// as a labour booking does. Two stored bookings that look the same are both shown and neither is deleted (fault 90).
 @MainActor
 final class ManagerScheduleSaveIdentityTests: XCTestCase {
     /// The app's stores observe notifications and hop actors; they are kept alive as in the other store tests.
@@ -86,7 +86,7 @@ final class ManagerScheduleSaveIdentityTests: XCTestCase {
             XCTAssertNil(try XCTUnwrap(writes.first).changedFields, "a new booking, not an edit of the first")
             XCTAssertEqual(writes.first?.booking.otMultiplierOverride, wanted)
             XCTAssertEqual(writes.first?.onPhone, [first.id, second.id], "both on the schedule")
-            XCTAssertTrue(store.duplicatesToDelete(from: [first, second]).isEmpty, "the older one is never deleted")
+            XCTAssertEqual(Set(store.sortedOnce([first, second]).map(\.id)), [first.id, second.id], "neither is hidden")
         }
     }
 
@@ -101,36 +101,69 @@ final class ManagerScheduleSaveIdentityTests: XCTestCase {
             XCTAssertEqual(result, .refused("This booking is already on the schedule for that day and slot."))
             XCTAssertTrue(writes.isEmpty)
             XCTAssertEqual(store.managerSiteBookings.map(\.id), [first.id])
-            XCTAssertEqual(store.duplicatesToDelete(from: [first, second]).map(\.id), [first.id], "unchanged: the older copy")
         }
     }
 
-    /// Every other part of `bookingRequestIdentity`, as the website's `managerBookingIdentityInput`: a difference in any
-    /// one of them is never a duplicate to delete.
-    func testEveryPartOfTheIdentityKeepsTwoBookingsApart() throws {
-        let base = try booking()
-        var otherPerson = try booking()
-        otherPerson.userId = "mgr-2"
-        var otherDay = try booking()
-        otherDay.date = try XCTUnwrap(CanonicalBusinessEngine.date(fromDayKey: "2026-11-08"))
-        let others: [(String, ManagerSiteBooking)] = [
-            ("start", try booking(start: "09:00")),
-            ("finish", try booking(end: "13:00")),
-            ("break off", try booking(breakRemoved: true)),
-            ("rate", try booking(rate: 2)),
-            ("job", try booking(place: UUID())),
-            ("kind of place", try booking(type: .smallWork)),
-            ("office", try booking(type: .office)),
-            ("person", otherPerson),
-            ("day", otherDay),
-        ]
+    /// Fault 90 (owner 24 Dec): two stored bookings that look the same (made on two devices) were shown as one, and the
+    /// older was deleted for everybody 45 seconds after a load. Both are shown, in the same order each time.
+    func testTwoStoredBookingsThatLookTheSameAreBothShown() throws {
+        let old = Date(timeIntervalSince1970: 1_790_000_000)
+        let first = try booking(updatedAt: old)
+        let second = try booking()
+        XCTAssertEqual(
+            CanonicalBusinessEngine.bookingRequestIdentity(first.bookingRequest),
+            CanonicalBusinessEngine.bookingRequestIdentity(second.bookingRequest), "a real double"
+        )
         let store = makeStore(existing: [])
-        for (name, other) in others {
-            XCTAssertTrue(store.duplicatesToDelete(from: [base, other]).isEmpty, name)
+        let shown = store.sortedOnce([first, second]).map(\.id)
+        XCTAssertEqual(Set(shown), [first.id, second.id])
+        XCTAssertEqual(store.sortedOnce([second, first]).map(\.id), shown)
+    }
+
+    /// One stored booking read twice (the list, then the live listener) is still one row: its newest copy.
+    func testOneStoredBookingIsShownOnce() throws {
+        let old = Date(timeIntervalSince1970: 1_790_000_000)
+        let stored = try booking(updatedAt: old)
+        var newer = stored
+        newer.workEndTime = "13:00"
+        newer.updatedAt = old.addingTimeInterval(60)
+        let store = makeStore(existing: [])
+        for read in [[stored, newer], [newer, stored]] {
+            XCTAssertEqual(store.sortedOnce(read).map(\.workEndTime), ["13:00"])
         }
-        let yard = try booking(type: .custom, custom: "TEST-Yard")
-        XCTAssertTrue(store.duplicatesToDelete(from: [yard, try booking(type: .custom, custom: "TEST-Depot")]).isEmpty)
-        XCTAssertEqual(store.duplicatesToDelete(from: [yard, try booking(type: .custom, custom: "test-yard")]).count, 1)
+        let later = try booking(start: "13:00", end: "16:00", updatedAt: old)
+        XCTAssertEqual(store.sortedOnce([later, stored]).map(\.id), [stored.id, later.id], "by day and time, as before")
+    }
+
+    /// With both on the phone, one of them is still edited; making a booking the same as another is still refused.
+    func testOneOfTwoThatLookTheSameCanStillBeEdited() async throws {
+        let first = try booking()
+        let second = try booking()
+        var edited = first
+        edited.locationId = nil
+        edited.locationType = .custom
+        edited.customLocationName = "TEST-Yard"
+        var writes: [Write] = []
+        let store = makeStore(existing: [first, second]) { writes.append($0) }
+        let unchanged = await store.saveBookingReportingProblem(first, organizationId: org)
+        XCTAssertEqual(unchanged, .saved, "it was not refused as already on the schedule")
+        let moved = await store.saveBookingReportingProblem(edited, organizationId: org)
+        XCTAssertEqual(moved, .saved)
+        XCTAssertEqual(writes.map(\.booking.id), [first.id])
+        // A save reads the list again, and nobody is signed in here: a fresh store holds the two as they now are.
+        let after = makeStore(existing: [edited, second])
+        let back = await after.saveBookingReportingProblem(first, organizationId: org)
+        XCTAssertEqual(back, .refused("This booking is already on the schedule for that day and slot."))
+    }
+
+    /// The app deletes a manager booking only when a person asks for it.
+    func testNoBookingIsDeletedByItself() throws {
+        let path = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Project Planner/Core/ManagerScheduleStore.swift")
+        let store = try String(contentsOf: path, encoding: .utf8)
+        let start = try XCTUnwrap(store.range(of: "func loadData(force: Bool = false) {"))
+        let end = try XCTUnwrap(store.range(of: "private func writeRefusal(", range: start.upperBound..<store.endIndex))
+        XCTAssertFalse(store[start.lowerBound..<end.lowerBound].contains("deleteManagerSiteBooking("))
     }
 
     func testALabourBookingCarriesItsRateToo() {

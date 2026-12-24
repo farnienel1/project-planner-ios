@@ -52,13 +52,19 @@ extension UserStore {
     /// deactivated, deleted — `changeRemovesJobManager`), every job naming any of their ids loses them (the job stays,
     /// with no manager when none is left) and the admins are told (`job_manager_removed`). Reads every job of the open
     /// organisation, as web `removeFromManagedJobs` does. Returns the number of jobs changed (0 when nothing changed or a
-    /// read failed). `roster` is the unfolded roster as it was before the change.
+    /// read failed). `roster` is the unfolded roster as it was before the change. `onFailure`: why it could not be done, for a
+    /// caller that says so itself; without it `errorMessage` is set.
     @discardableResult
     func removeFromManagedJobs(
         _ person: AppUser,
         change: RulebookPersonAccessChange,
-        roster: [[String: Any]]? = nil
+        roster: [[String: Any]]? = nil,
+        onFailure: ((Error) -> Void)? = nil
     ) async -> Int {
+        func failed(_ error: Error) {
+            if let onFailure { return onFailure(error) }
+            errorMessage = "Saved, but removing them from their jobs failed: \(error.localizedDescription)"
+        }
         let personRow = peopleAccessPerson(person)
         guard CanonicalBusinessEngine.changeRemovesJobManager(person: personRow, change: change),
               let orgId = firebaseBackend?.currentOrganization?.firestoreDocumentId,
@@ -85,7 +91,7 @@ extension UserStore {
             }
         } catch {
             NSLog("JOB_MANAGER_REMOVAL_READ_FAILED %@", error.localizedDescription)
-            errorMessage = "Saved, but removing them from their jobs failed: \(error.localizedDescription)"
+            failed(error)
             return 0
         }
         let managers = (try? await orgRef.collection("managers").getDocuments(source: .server))?.documents.map {
@@ -115,7 +121,7 @@ extension UserStore {
             }
         } catch {
             NSLog("JOB_MANAGER_REMOVAL_REFUSED %@", error.localizedDescription)
-            errorMessage = "Saved, but removing them from their jobs failed: \(error.localizedDescription)"
+            failed(error)
             return 0
         }
         let name = person.fullName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? person.email : person.fullName

@@ -93,10 +93,59 @@ final class Rulebook1151EntryChangeTests: XCTestCase {
         XCTAssertNil(result.cleared["managerSignedAt"])
 
         // Signed on another device: this screen had loaded it unsigned.
-        var unsigned = before
-        TimesheetApprovalPolicy.clearSignatures(draft: &unsigned)
+        let unsigned = TimesheetOwnerChange.clearing(["operativeSignedAt", "operativeSignedByName", "operativeSignatureImageBase64"], in: before)
         let elsewhere = try XCTUnwrap(answer(adding(to: unsigned), stored: stored(before), loaded: unsigned, lineManager: true))
         XCTAssertTrue(elsewhere.cleared["operativeSignedAt"] is NSNull)
+
+        // Fault 32 (owner 24 Dec): it was taken off without a word. They were not asked, so they are told once it is saved,
+        // in the rulebook's words; on this device they were asked first.
+        XCTAssertTrue(result.signatureRemoved)
+        XCTAssertNil(TimesheetOwnerChange.signatureRemovedNotice(result, loaded: before))
+        XCTAssertTrue(elsewhere.signatureRemoved)
+        XCTAssertEqual(
+            TimesheetOwnerChange.signatureRemovedNotice(elsewhere, loaded: unsigned),
+            "Your change is saved. You had signed this timesheet on another device, so that signature was removed. Please sign it again."
+        )
+        let unsignedEverywhere = try XCTUnwrap(answer(adding(to: unsigned), stored: stored(unsigned), loaded: unsigned, lineManager: true))
+        XCTAssertFalse(unsignedEverywhere.signatureRemoved)
+        XCTAssertNil(TimesheetOwnerChange.signatureRemovedNotice(unsignedEverywhere, loaded: unsigned))
+    }
+
+    /// Fault 32: a line manager's signature that was not saved stayed on the screen and on the phone. It comes off; what
+    /// they decided stays, and an earlier sign-off is back.
+    func testAFailedSignOffComesOffTheScreen() throws {
+        for earlier in [false, true] {
+            let before = signedDraft(lineManager: earlier)
+            var signed = before
+            XCTAssertTrue(TimesheetDraftStore.applySignOff(
+                to: &signed, role: "manager", signedAt: managerAt.addingTimeInterval(3_600), signedByName: "TEST-Second",
+                signedByUserId: "lm2", signatureImageBase64: "CCC"
+            ))
+            signed.weeklyReportOverride = TimesheetWeeklyReportOverride(
+                approvedAt: managerAt, approvedByUserId: "lm2", approvedByName: "TEST-Second", selfSigned: false, lines: [],
+                priceWork: [], expenses: []
+            )
+            var shown = signed
+            shown.expenseEntries[0].managerDecision = .declined
+            let after = TimesheetDraftStore.withoutFailedSignOff(shown, signed: signed, before: before)
+            XCTAssertEqual(after.managerSignedAt, before.managerSignedAt)
+            XCTAssertEqual(after.managerSignedByName, before.managerSignedByName)
+            XCTAssertEqual(after.managerSignedByUserId, before.managerSignedByUserId)
+            XCTAssertEqual(after.managerSignatureImageBase64, before.managerSignatureImageBase64)
+            XCTAssertNil(after.weeklyReportOverride)
+            XCTAssertEqual(after.operativeSignedAt, signedAt, "the person's own stays")
+            XCTAssertEqual(after.expenseEntries[0].managerDecision, .declined)
+
+            // Read again meanwhile: what the server has stays.
+            let readAgain = TimesheetDraftStore.withoutFailedSignOff(before, signed: signed, before: signedDraft())
+            XCTAssertEqual(readAgain.managerSignedAt, before.managerSignedAt)
+        }
+        let view = try source("Project Planner/Views/InvoicingView.swift")
+        XCTAssertTrue(view.contains(
+            "let message = await counterSignSave.value\n                        if message != nil { takeOffFailedSignOff(signed: signedDraft, before: beforeSigning) }"
+        ))
+        XCTAssertTrue(view.contains("if signatures.signatureRemoved { onSignatureRemoved?(signatureRemovedNotice) }"))
+        XCTAssertTrue(view.contains("TimesheetNoticeRow(id: \"signatureRemoved\", tone: \"amber\", text: notice.text)"))
     }
 
     func testASaveThatChangesNoEntryTouchesNoSignature() throws {
@@ -214,11 +263,6 @@ final class Rulebook1151EntryChangeTests: XCTestCase {
         )]
         before.payrollLineReviews = ["L1": TimesheetPayrollLineReview(decision: .declined, revisedAmount: nil)]
 
-        let accepted = TimesheetOwnerChange.signaturesCleared(before)
-        XCTAssertNil(accepted.operativeSignedAt)
-        XCTAssertEqual(accepted.expenseEntries[0].managerDecision, .declined)
-        XCTAssertEqual(accepted.payrollLineReviews["L1"]?.decision, .declined)
-
         let changes: [(inout TimesheetDraft) -> Void] = [
             { $0.priceWorkEntries[0].amount = 350 },
             { $0.priceWorkEntries.removeAll() },
@@ -326,7 +370,7 @@ final class Rulebook1151EntryChangeTests: XCTestCase {
 
         let save = try part("static func saveToCloud(", to: "static let rosterNotLoadedMessage")
         for line in [
-            "if !reviewer {\n            guard let answer = TimesheetOwnerChange.signatureAnswer(\n                draft: edited,",
+            "if !reviewer {\n            let loaded = loadedCopy(userId: userId, weekStart: weekStart, organizationId: organizationId)\n            guard let answer = TimesheetOwnerChange.signatureAnswer(\n                draft: edited,",
             "if let refusal = answer.refusal { return refusal }\n            signatures = answer",
             "for (key, blank) in signatures.cleared { fields[key] = blank }",
             "guard let changedEntryIds = TimesheetOwnerChange.changedEntryIds(from: entriesBefore, to: asFirestoreMap(edited)) else {",
@@ -352,7 +396,31 @@ final class Rulebook1151EntryChangeTests: XCTestCase {
         XCTAssertTrue(view.contains("beginEditingEntry(.priceWork(item.id))"))
         XCTAssertTrue(view.contains("beginEditingEntry(.expense(item.id))"))
         XCTAssertTrue(view.contains("Text(entryEditClearsSignatures || entryChangeTakesSignatureOff\n"))
-        XCTAssertTrue(view.contains("draft = TimesheetOwnerChange.signaturesCleared(draft)\n"))
+    }
+
+    /// Fault 31 (owner 24 Dec): Accept on "Re-sign required" took the signature off and saved, then opened the form, so
+    /// Cancel on the form left the sheet unsigned. It only opens the form; the new entry's own save takes it off.
+    func testAcceptOnlyOpensTheForm() throws {
+        let view = try source("Project Planner/Views/InvoicingView.swift")
+        let start = try XCTUnwrap(view.range(of: "Button(pendingEntryEdit == nil ? \"Accept — add anyway\" : \"Accept\") {"))
+        let end = try XCTUnwrap(view.range(of: "Button(\"Decline\", role: .cancel) {", range: start.upperBound..<view.endIndex))
+        let accept = view[start.upperBound..<end.lowerBound]
+        XCTAssertTrue(accept.contains("openPendingExtraSheet()"))
+        XCTAssertTrue(accept.contains("guard extrasPermission.allowed else {"), "still never once the line manager signed")
+        for write in ["saveDraft(", "draft = ", "TimesheetDraftStore.save("] {
+            XCTAssertFalse(accept.contains(write), write)
+        }
+        // The save of the new entry takes every signature off a sheet signed off in full (a person who signs their own).
+        var approved = signedDraft(lineManager: true)
+        approved.approvedAt = managerAt
+        let after = try XCTUnwrap(TimesheetOwnerChange.applying(
+            { $0.expenseEntries.append(self.expense("TEST-Fuel", 25)) }, to: approved, selfSigned: true
+        ))
+        XCTAssertNil(after.operativeSignedAt)
+        XCTAssertNil(after.managerSignedAt)
+        XCTAssertNil(after.approvedAt)
+        XCTAssertNil(after.weeklyReportOverride)
+        XCTAssertEqual(after.expenseEntries.count, 2)
     }
 
     /// The check a line manager's save carries when they sign `screen` off, as the save makes it from the fields it writes.

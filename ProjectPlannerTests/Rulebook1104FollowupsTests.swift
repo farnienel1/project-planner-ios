@@ -166,6 +166,49 @@ final class Rulebook1104FollowupsTests: XCTestCase {
         XCTAssertNil(UserStore.userDeleteRetryWithoutOptional([["op": "delete", "path": "users/u-1"]]))
     }
 
+    /// Fault 77 (owner 24 Dec): the account was gone and a later step was refused; the app said "deleted" and the person's
+    /// future bookings stayed on the schedule. It says what was not removed, in the website's sentence.
+    func testADeleteThatStoppedPartWaySaysWhatIsLeft() throws {
+        let error = NSError(domain: "FIRFirestoreErrorDomain", code: 7, userInfo: [NSLocalizedDescriptionKey: "Missing or insufficient permissions."])
+        let input = UserStore.userDeleteInput(
+            organizationId: org, user: account("u-1", email: "jane@x.test"), actorUserId: "admin-1", roster: [],
+            bookings: [["id": "b-1", "operativeId": "u-1", "dateMs": Date().addingTimeInterval(864_000).timeIntervalSince1970 * 1000]],
+            managerSiteBookings: [],
+            operativeRows: [["id": "op-1", "email": "jane@x.test", "userId": ""]],
+            managerRows: [], invitations: [["id": "i-1", "email": "jane@x.test"]],
+            actorManagesOperatives: false, members: nil
+        )
+        let steps = try XCTUnwrap(CanonicalBusinessEngine.callJSON("userDeleteWrites", arguments: [input]) as? [[String: Any]])
+        XCTAssertEqual(steps.map { $0["step"] as? String }, ["account", "bookings", "rosterRows", "invitations"])
+        func said(_ index: Int) -> String? {
+            PersonDeleteStopped.after(name: "TEST-Jane Smith", steps: steps, refusedAt: index, error: error)?.message
+        }
+        XCTAssertEqual(said(1), "TEST-Jane Smith was deleted, but removing their future bookings, their row in the Operatives and Managers "
+            + "lists and their invitation failed: Missing or insufficient permissions. Check the schedule.")
+        XCTAssertEqual(said(2), "TEST-Jane Smith was deleted, but removing their row in the Operatives and Managers lists and their "
+            + "invitation failed: Missing or insufficient permissions.")
+        XCTAssertEqual(said(3), "TEST-Jane Smith was deleted, but removing their invitation failed: Missing or insufficient permissions.")
+        XCTAssertNil(said(4), "every step ran")
+        XCTAssertEqual(
+            PersonDeleteStopped.jobsLeft(name: "TEST-Jane Smith", error: error).message,
+            "TEST-Jane Smith was deleted, but removing them from their jobs failed: Missing or insufficient permissions. Check their jobs' managers.",
+            "the website's words"
+        )
+        XCTAssertEqual(
+            PersonDeleteStopped.notDeleted(name: "TEST-Jane Smith", error: error),
+            PersonDeleteStopped(title: "Could not delete", message: "TEST-Jane Smith was not deleted: Missing or insufficient permissions.")
+        )
+
+        let store = try source("Project Planner/Core/UserStore.swift")
+        XCTAssertTrue(store.contains("stopped = PersonDeleteStopped.after(name: shownName, steps: steps, refusedAt: index, error: error)\n                            break"))
+        XCTAssertTrue(store.contains("return stopped"))
+        let screens = try source("Project Planner/Views/ManageUsersView.swift")
+        XCTAssertEqual(screens.components(separatedBy: "let stopped = await userStore.deleteUser(").count - 1, 2, "the list and Edit user")
+        XCTAssertEqual(screens.components(separatedBy: "PersonDeleteStoppedAlert(stopped: $deleteStopped").count - 1, 2)
+        let operatives = try source("Project Planner/Views/OperativesView.swift")
+        XCTAssertEqual(operatives.components(separatedBy: "PersonDeleteStoppedAlert(stopped: $deleteStopped").count - 1, 2)
+    }
+
     func testRecordDueButNotBuiltIsReported() throws {
         let store = try source("Project Planner/Core/UserStore.swift")
         XCTAssertTrue(store.contains("if personRecordDue && formerPerson == nil { formerRecordSkipped = true }"))

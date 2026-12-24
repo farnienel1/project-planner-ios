@@ -46,6 +46,11 @@ import XCTest
 /// saves no trade (`inviteNeedsTrade`, `inviteTradeFields`); the iPhone saved "Electrician" although the form shows an
 /// admin no trade. `tradeRequiredAndValid` and `createUser()` were recomputed with this test's own extraction. Every
 /// other recorded hash is unchanged.
+///
+/// New baseline (owner decision 24 Dec, fault 76 — a deliberate behaviour change): when the app cannot read whether the
+/// email already belongs to somebody, nobody is invited and the screen says why (`InviteEmailCheckFailure`).
+/// `createUser()` and `UserStore.inviteUser` show that sentence; nothing that is saved changed. Both hashes were recomputed
+/// with this test's own extraction. Every other recorded hash is unchanged.
 final class AddUserSavedDataGuardTests: XCTestCase {
     private var repoRoot: URL {
         URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
@@ -73,7 +78,7 @@ final class AddUserSavedDataGuardTests: XCTestCase {
         ("Project Planner/Views/AddUserView.swift", "private var tradeRequiredAndValid: Bool {", "29d7a270a7d58f742f3483064ff5572dbfdafdaf5d8e5f4ccb62f27982ba5f0b"),
         ("Project Planner/Views/AddUserView.swift", "private var canProceed: Bool {", "f761028506ed7bc29bc0fd97fc2a9c2b601288218e751ce7fb51659aab2d6edb"),
         ("Project Planner/Views/AddUserView.swift", "private var permissionItems: [(title: String, isEnabled: Bool)] {", "5f76ebc97e2930051e69ce0887f282e12163a915c3790fd5e91506a4244fa8de"),
-        ("Project Planner/Views/AddUserView.swift", "private func createUser() {", "8f5500f756e34c993426920f55a2f6b627a1e8b6dff36cd8bcbee7df6c631c84"),
+        ("Project Planner/Views/AddUserView.swift", "private func createUser() {", "15ca3cedc3ebb49a87f98a6eadc4d28ae3013d80742bd008f980142d00326f42"),
         ("Project Planner/Views/AddUserView.swift", "private func selectAccountType(_ type: InvitedAccountType) {", "a846baaaebb8e47e6ec8c2bedc84cb80b245c804d8ac41033a4a47324a5b7f46"),
         ("Project Planner/Views/AddUserView.swift", "private func isValidEmail(_ email: String) -> Bool {", "ac5ea654949375615d90976779a1e2f18161b42a663942ca9619b587cb7dd855"),
         ("Project Planner/Views/AddUserView.swift", "private var dayRateBindingForSelectedType: Binding<String> {", "1f7fc10c322c040b92c27ab0caeb97182b6f0a1456cdb6f2a7928f32d8f6cffa"),
@@ -90,7 +95,7 @@ final class AddUserSavedDataGuardTests: XCTestCase {
         ("Project Planner/Views/AddUserView.swift", ".onChange(of: utrNumber) { _, newValue in", "8afb250c477bd0f7c77cc43adfdb2ea6ef1fa5742986d583dda31625a679fdb2"),
         ("Project Planner/FirebaseBackend.swift", "func createUserInvitation(email: String,", "68f0ee260d971337a99c24413826396e594df4d9112a9930be712e53f8dae1ac"), // mass-assignment audit 17 Nov (#263): `inviterIsAdmin` required and the placeholder never carries `isSuperAdmin`
         ("Project Planner/FirebaseBackend.swift", "static func inviteUserRateFields(dayRate: Double?) -> InviteUserRateFields? {", "d048aab66526037ceaf3e3e6e90702c98ffc043e60b942f63a1bd7d19d1feffa"),
-        ("Project Planner/Core/UserStore.swift", "func inviteUser(firstName: String,", "d9ad961778243fb8483e3283ce28db45cbb24c058962075d7066c720b04a518f"), // mass-assignment audit 17 Nov (#263): one check, the inviter's level in the open organisation
+        ("Project Planner/Core/UserStore.swift", "func inviteUser(firstName: String,", "8cd7565284d571fa29e5091cdb0457734d323acbd1b0f73a84a1cc5874b74d10"), // mass-assignment audit 17 Nov (#263): one check, the inviter's level in the open organisation
         ("Project Planner/Core/AddUserPermissionSeeding.swift", "static func select(", "18c09df467b70a01b69c82b87b9025dff0b3e6ab8864ed2e6af52d0a1322dc23"),
     ]
 

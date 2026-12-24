@@ -411,7 +411,7 @@ final class Rulebook1470Tests: XCTestCase {
         XCTAssertEqual(back.operativeSignedBookingsAt, draft.operativeSignedBookingsAt)
 
         // Clearing the signature clears the record with it (written as null on the person's own save).
-        TimesheetApprovalPolicy.clearSignatures(draft: &draft)
+        draft = TimesheetOwnerChange.clearing(["operativeSignedAt", "operativeSignedBookings", "operativeSignedBookingsSignedAt", "operativeSignedBookingsAt"], in: draft)
         XCTAssertNil(draft.operativeSignedBookings)
         let cleared = TimesheetDraftStore.asFirestoreMap(draft)
         XCTAssertTrue(cleared["operativeSignedBookings"] is NSNull)

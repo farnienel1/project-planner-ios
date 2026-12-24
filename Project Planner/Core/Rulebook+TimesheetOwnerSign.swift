@@ -21,11 +21,19 @@ nonisolated struct RulebookTimesheetSignatureAnswer {
     /// The entry lists the plan writes, by stored key (`expenseEntries`, `priceWorkEntries`): lowercased entry id → the row,
     /// whose decision is the one to store.
     let entries: [String: [String: [String: Any]]]
+    /// This save takes a signature off the stored sheet (`signatureRemoved` of the plan).
+    let signatureRemoved: Bool
 
-    init(refusal: String? = nil, cleared: [String: Any] = [:], entries: [String: [String: [String: Any]]] = [:]) {
+    init(
+        refusal: String? = nil,
+        cleared: [String: Any] = [:],
+        entries: [String: [String: [String: Any]]] = [:],
+        signatureRemoved: Bool = false
+    ) {
         self.refusal = refusal
         self.cleared = cleared
         self.entries = entries
+        self.signatureRemoved = signatureRemoved
     }
 
     init?(plan value: Any?, signatureFields: [String]) {
@@ -51,7 +59,7 @@ nonisolated struct RulebookTimesheetSignatureAnswer {
                 if let id = row["id"] as? String { entries[key, default: [:]][id.lowercased()] = row }
             }
         }
-        self.init(cleared: cleared, entries: entries)
+        self.init(cleared: cleared, entries: entries, signatureRemoved: plan["signatureRemoved"] as? Bool ?? false)
     }
 }
 
@@ -185,6 +193,12 @@ extension CanonicalBusinessEngine {
         constant("TIMESHEET_SIGN_CHANGED_MESSAGE", as: String.self)
     }
 
+    /// `TIMESHEET_SIGNATURE_REMOVED_MESSAGE` (1.151.0): the person's change took off a signature they gave on another device.
+    /// Nil when the script did not answer.
+    nonisolated static var timesheetSignatureRemovedMessage: String? {
+        constant("TIMESHEET_SIGNATURE_REMOVED_MESSAGE", as: String.self)
+    }
+
     /// `timesheetEntryDeclinedWaiting(entry)` (1.167.0): a price work or expense entry a line manager declined and the person
     /// changed since. It pays nothing until a reviewer approves it.
     nonisolated static func timesheetEntryDeclinedWaiting(decision: String, revisedAmount: Double?) -> Bool {
@@ -228,12 +242,6 @@ extension CanonicalBusinessEngine {
         let arguments: [Any] = [FirebaseBackend.firestoreJSON(previous), FirebaseBackend.firestoreJSON(next), kind]
         guard let rows = callJSON("timesheetOwnerTouchedEntries", arguments: arguments) as? [[String: Any]] else { return nil }
         return Set(rows.compactMap { ($0["id"] as? String)?.lowercased() })
-    }
-
-    /// `timesheetClearedSignatures(sheet)`: the sheet with every signature cleared; the decisions a line manager made stay.
-    /// Nil when the script did not answer.
-    nonisolated static func timesheetClearedSignatures(_ sheet: [String: Any]) -> [String: Any]? {
-        callJSON("timesheetClearedSignatures", arguments: [sheet]) as? [String: Any]
     }
 
     /// `timesheetEntryId(sheetDocId, kind, index, entry)`: a stored entry's id, or the one it is read under when it was
@@ -425,17 +433,6 @@ enum TimesheetOwnerChange {
         return afterEntryChange(before: before, after: after, selfSigned: selfSigned)
     }
 
-    /// The sheet with its signatures cleared, before a change to a signed sheet. The line manager's decisions stay, each
-    /// as `timesheetClearedSignatures` reads it.
-    static func signaturesCleared(_ draft: TimesheetDraft) -> TimesheetDraft {
-        var out = draft
-        TimesheetApprovalPolicy.clearSignatures(draft: &out)
-        out.payrollLineReviews = draft.payrollLineReviews
-        out.expenseEntries = draft.expenseEntries
-        out.priceWorkEntries = draft.priceWorkEntries
-        return takingDecisions(from: CanonicalBusinessEngine.timesheetClearedSignatures(sheet(draft)), in: out)
-    }
-
     /// The draft with each entry's decision as `sheet` (this draft, answered by the rulebook) has it.
     private static func takingDecisions(from sheet: [String: Any]?, in draft: TimesheetDraft) -> TimesheetDraft {
         func decision(_ row: [String: Any]) -> (decision: TimesheetManagerDecision, revised: Double?)? {
@@ -540,6 +537,13 @@ enum TimesheetOwnerChange {
 
     private static func bookingRows(_ rows: [TimesheetSignedBookingRow]) -> [[String: Any]] {
         rows.map { FirebaseBackend.firestoreJSON($0.storedMap) as? [String: Any] ?? [:] }
+    }
+
+    /// What to say once the person's change is saved and took a signature off that this device had not loaded: they gave it
+    /// on another device, so the screen could not ask first (fault 32). Nil when none was taken off, or it had loaded it.
+    static func signatureRemovedNotice(_ answer: RulebookTimesheetSignatureAnswer, loaded: TimesheetDraft?) -> String? {
+        guard answer.signatureRemoved, loaded?.operativeSignedAt == nil, loaded?.managerSignedAt == nil else { return nil }
+        return CanonicalBusinessEngine.timesheetSignatureRemovedMessage
     }
 
     /// What the person's save does to the signatures on the stored sheet (`server`, nil when there is none yet). Asked when

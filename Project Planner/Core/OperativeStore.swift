@@ -831,8 +831,13 @@ class OperativeStore: ObservableObject {
         return true
     }
     
-    func deleteOperative(_ operative: Operative, bookingStore: BookingStore?) async {
+    /// Returns what was not removed when the delete stopped part-way or did not happen (fault 77), for the screen to show;
+    /// nil when it is all gone.
+    @discardableResult
+    func deleteOperative(_ operative: Operative, bookingStore: BookingStore?) async -> PersonDeleteStopped? {
+        var stopped: PersonDeleteStopped?
         let operativeName = operative.name
+        let shownName = operativeName.isEmpty ? operative.email : operativeName
         let operativeId = operative.id
         
         // This operative's bookings from today on (`bookingsToRemoveOnOperativeDelete`). Past days stay as history.
@@ -851,6 +856,7 @@ class OperativeStore: ObservableObject {
         }
         
         // Remove from local array
+        let place = operatives.firstIndex { $0.id == operative.id }
         operatives.removeAll { $0.id == operative.id }
         
         // Update cache
@@ -874,13 +880,29 @@ class OperativeStore: ObservableObject {
                     print("🔥🔥🔥 DEBUG: ❌ Failed to delete operative \(operativeName) from Firebase: \(error.localizedDescription)")
                 }
             )
-            if case .success(true) = result {
-                deleteNotice = CanonicalBusinessEngine.formerPersonRecordSkippedMessage
+            switch result {
+            case .success(let done):
+                stopped = done.bookingsLeft.flatMap { PersonDeleteStopped.bookingsLeft(name: shownName, error: $0) }
+                if done.formerRecordSkipped {
+                    if let shown = stopped {
+                        stopped = shown.adding(CanonicalBusinessEngine.formerPersonRecordSkippedMessage)
+                    } else {
+                        deleteNotice = CanonicalBusinessEngine.formerPersonRecordSkippedMessage
+                    }
+                }
+            case .failure(let error):
+                stopped = PersonDeleteStopped.notDeleted(name: shownName, error: error)
+                // Still on the server, so still in the list.
+                if let place, !operatives.contains(where: { $0.id == operative.id }) {
+                    operatives.insert(operative, at: min(place, operatives.count))
+                    smartCache?.cacheOperatives(operatives)
+                }
             }
         }
         
         // The delete above is the only write; the rest of the roster is not re-saved.
         print("🔥🔥🔥 DEBUG: Deleted operative: \(operativeName)")
+        return stopped
     }
     
     func toggleOperativeStatus(_ operative: Operative) async {

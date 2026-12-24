@@ -2028,7 +2028,8 @@ struct ScheduleOperativeView: View {
                 }
                 for date in dates {
                     let ovKey = operativeOverrideKey(person.listId, date)
-                    var choice = resolvedChoice(operativeId: person.listId, date: date)
+                    let picked = resolvedChoice(operativeId: person.listId, date: date)
+                    var choice = picked
                     // RULEBOOK 1.32.0 §25 (decision A): `otMultiplierOverride` is stored only when the rate differs
                     // from the organisation's for that date (`overtimeMultiplierCreateFields`); custom hours only.
                     choice.otMultiplierOverride = choice.timeSlot == .customHours
@@ -2051,7 +2052,7 @@ struct ScheduleOperativeView: View {
                         replaced.workStartTime = choice.workStartTime
                         replaced.workEndTime = choice.workEndTime
                         replaced.isBreakRemoved = choice.isBreakRemoved
-                        replaced.otMultiplierOverride = choice.otMultiplierOverride
+                        replaced.otMultiplierOverride = ScheduleEditPrefill.savedRate(existing: existing, choice: picked, on: date)
                         replaced.bookingGroupId = groupId
                         replaced.status = .confirmed
                         replaced.updatedAt = Date()

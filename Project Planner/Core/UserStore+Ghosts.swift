@@ -105,7 +105,7 @@ extension UserStore {
                 return (nil, "A user with the email address '\(email)' already exists in this organization. Each email address can only be used once per organization.")
             }
         } catch {
-            return (nil, "Could not check whether this email is already in the organisation. Try again.")
+            return (nil, InviteEmailCheckFailure.message(for: error))
         }
         let invitationId = UUID().uuidString
         let invitedBy = Auth.auth().currentUser?.email ?? viewer.email
