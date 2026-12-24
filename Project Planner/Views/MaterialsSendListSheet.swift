@@ -710,7 +710,7 @@ struct MaterialsSendListSheet: View {
             requiredDeliveryDate: orderDeliveryInstant(for: type)
         )
         let recipientSnapshots = buildRecipientSnapshots(for: contacts)
-        let calendar = Calendar.current
+        let calendar = OrganizationRulebookContext.calendar
         let dayForHistory: Date = {
             if let materialsDay {
                 return calendar.startOfDay(for: materialsDay)

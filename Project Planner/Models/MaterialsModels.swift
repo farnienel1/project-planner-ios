@@ -395,8 +395,8 @@ struct MaterialSendRecord: Identifiable, Codable, Hashable {
         return "Required \(label)"
     }
 
-    /// Day used for per-day history. This is the materials-list day, not `deliveryRequiredAt`.
-    func historyDay(calendar: Calendar = .current) -> Date {
+    /// Day used for per-day history, the company's. This is the materials-list day, not `deliveryRequiredAt`.
+    func historyDay(calendar: Calendar = OrganizationRulebookContext.calendar) -> Date {
         let raw = materialsDate ?? sentAt
         return calendar.startOfDay(for: raw)
     }

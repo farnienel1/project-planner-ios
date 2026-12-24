@@ -111,4 +111,53 @@ extension CanonicalBusinessEngine {
         let order = kept.compactMap { ($0["place"] as? NSNumber)?.intValue }.filter { (0...listed.count).contains($0) }
         return (order, answer["message"] as? String)
     }
+
+    /// RULEBOOK 1.156.0 §28 `materialCatalogueItemFromLine(input)`: the stored shape of the catalogue item a typed line adds
+    /// (JSON values, `createdAt` in milliseconds). Nil when nothing is added: a line picked from the catalogue, a row with
+    /// that name or code already there, or a viewer who may not manage the catalogue.
+    nonisolated static func materialCatalogueItemFromLine(
+        _ line: [String: Any],
+        catalogue: [[String: Any]],
+        viewer: CanonicalStaffAccountRole,
+        newId: String,
+        createdAt: Date,
+        createdByUserId: String,
+        createdByName: String
+    ) -> [String: Any]? {
+        let input: [String: Any] = [
+            "line": line,
+            "catalogue": catalogue,
+            "viewer": [
+                "isSuperAdmin": viewer.isSuperAdmin,
+                "isAdmin": viewer.isAdmin,
+                "isManager": viewer.isManager,
+                "isOperativeMode": viewer.isOperativeMode,
+            ],
+            "newId": newId,
+            "nowMs": createdAt.timeIntervalSince1970 * 1000,
+            "createdByUserId": createdByUserId,
+            "createdByName": createdByName,
+        ]
+        let answer = callJSON("materialCatalogueItemFromLine", arguments: [input]) as? [String: Any]
+        return answer?["set"] as? [String: Any]
+    }
+
+    /// RULEBOOK 1.156.0 §28 `wholesalerHistoryMatches(record, filter)` for the picked materials day: the company's day of the
+    /// materials list, or of the send when the record has none.
+    nonisolated static func wholesalerSendIsOnDay(
+        requestType: String,
+        sentAt: Date,
+        materialsDate: Date?,
+        dayKey: String,
+        timeZone: String = OrganizationRulebookContext.timeZoneIdentifier
+    ) -> Bool {
+        let record: [String: Any] = [
+            "requestType": requestType,
+            "sentAtMs": sentAt.timeIntervalSince1970 * 1000,
+            "materialsDateMs": RulebookJSON.orNull(materialsDate.map { $0.timeIntervalSince1970 * 1000 }),
+            "lines": [[String: Any]](),
+        ]
+        let filter: [String: Any] = ["requestType": requestType, "dayKey": dayKey, "timeZone": timeZone]
+        return callJSON("wholesalerHistoryMatches", arguments: [record, filter]) as? Bool ?? false
+    }
 }

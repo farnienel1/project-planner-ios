@@ -10533,14 +10533,12 @@ extension FirebaseBackend {
 
         // RULEBOOK 1.33.0 §16 `canManageMaterialCatalogue`: only admins and super admins add catalogue items (the
         // rules refuse anyone else), so a manager's or operative's material line never tries to.
-        let mayAddToCatalogue = JobAccessContext.readViewer.map {
-            CanonicalBusinessEngine.canManageMaterialCatalogue($0.role)
-        } ?? false
-        if material.catalogueItemId == nil && mayAddToCatalogue {
+        if material.catalogueItemId == nil, let role = JobAccessContext.readViewer?.role,
+           CanonicalBusinessEngine.canManageMaterialCatalogue(role) {
             // Reads the whole catalogue first. The material line is already saved, so this must not hold the sheet open.
             Task {
                 do {
-                    try await self.upsertMaterialCatalogueFromMaterial(material, organizationId: orgId)
+                    try await self.upsertMaterialCatalogueFromMaterial(material, viewer: role, organizationId: orgId)
                 } catch {
                     logAndReportError("⚠️ [FirebaseBackend] Catalogue upsert from material failed: \(error.localizedDescription)")
                 }
@@ -10550,38 +10548,57 @@ extension FirebaseBackend {
         print("✅ [FirebaseBackend] Material saved successfully to Firebase")
     }
 
-    private func upsertMaterialCatalogueFromMaterial(_ material: MaterialItem, organizationId: String) async throws {
-        let trimmedName = material.material.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedName.isEmpty else { return }
-
-        let catalogItems = (try? await loadMaterialCatalogue(organizationId: organizationId)) ?? []
-        let normalizedName = MaterialCatalogDuplicateDetection.normalizeName(trimmedName)
-        let normalizedCode = MaterialCatalogDuplicateDetection.normalizeCode(material.productCode)
-        let existing = catalogItems.first { item in
-            MaterialCatalogDuplicateDetection.normalizeName(item.name) == normalizedName
-                || (!normalizedCode.isEmpty && MaterialCatalogDuplicateDetection.normalizeCode(item.productCode) == normalizedCode)
-        }
-        guard existing == nil else { return }
-
-        let creatorName = currentUser?.displayName ?? currentUser?.email ?? material.addedBy
-        let catalogItem = MaterialCatalogItem(
-            name: trimmedName,
-            brand: CanonicalBusinessEngine.materialBrandStored(material.brand), // RULEBOOK 1.58.0: none is ''
-            productCode: material.productCode,
-            defaultUnit: material.unit,
-            size: material.size,
-            length: material.length,
-            lengthUnit: material.lengthUnit,
-            category: normalizedMaterialCategory(material.category),
+    /// RULEBOOK 1.156.0 §28 `materialCatalogueItemFromLine`: the catalogue item a typed line adds, with its order unit and
+    /// what is in one (a Reel stays a Reel); nil when a row already has the name or the code. A catalogue that did not load
+    /// throws, so nothing is added.
+    private func upsertMaterialCatalogueFromMaterial(
+        _ material: MaterialItem,
+        viewer: CanonicalBusinessEngine.CanonicalStaffAccountRole,
+        organizationId: String
+    ) async throws {
+        guard !material.material.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        let catalogItems = try await loadMaterialCatalogue(organizationId: organizationId)
+        let itemId = WorkDocumentKeys.storedId(for: UUID())
+        let now = Date()
+        guard let answer = CanonicalBusinessEngine.materialCatalogueItemFromLine(
+            Self.materialCatalogueLineInput(material),
+            catalogue: catalogItems.map { ["name": $0.name, "productCode": RulebookJSON.orNull($0.productCode)] },
+            viewer: viewer,
+            newId: itemId,
+            createdAt: now,
             createdByUserId: currentUser?.uid ?? material.addedByUserId ?? "unknown",
-            createdByName: creatorName
-        )
-        try await saveMaterialCatalogueItem(catalogItem, organizationId: organizationId, mode: .create)
+            createdByName: currentUser?.displayName ?? currentUser?.email ?? material.addedBy
+        ) else { return }
+        var payload = (ScriptFirestoreValue.native(answer) as? [String: Any]) ?? [:]
+        payload["createdAt"] = Timestamp(date: now)
+        let orgId = try await resolvedOrganizationIdForMaterialCatalogueWrite(organizationId)
+        let ref = db.collection("organizations").document(orgId).collection("materialCatalogue").document(itemId)
+        try await writeChangedRosterRow(ref, payload: payload, previousPayload: nil, writeFields: "materialCatalogueItemWriteFields", mode: .create)
+    }
+
+    /// The `line` of `materialCatalogueItemFromLine`, from a job's material line.
+    static func materialCatalogueLineInput(_ material: MaterialItem) -> [String: Any] {
+        let model = material.effectiveQuantityModel
+        return [
+            "material": material.material,
+            "catalogueItemId": RulebookJSON.orNull(material.catalogueItemId.map { WorkDocumentKeys.storedId(for: $0) }),
+            "brand": RulebookJSON.orNull(material.brand),
+            "productCode": RulebookJSON.orNull(material.productCode),
+            "unit": material.unit.rawValue,
+            "orderUnit": model.orderUnit,
+            "contentAmount": RulebookJSON.orNull(model.contentAmount),
+            "contentMeasure": RulebookJSON.orNull(model.contentMeasure),
+            "size": RulebookJSON.orNull(material.size),
+            "length": RulebookJSON.orNull(material.length),
+            "lengthUnit": RulebookJSON.orNull(material.lengthUnit?.rawValue),
+            "category": RulebookJSON.orNull(material.category),
+        ]
     }
 
     func backfillMaterialCatalogueFromExistingMaterials(organizationId: String) async throws {
         let orgId = try await resolveOrganizationIdForMaterials(preferredOrganizationId: organizationId)
-        let existingCatalogue = (try? await loadMaterialCatalogue(organizationId: orgId)) ?? []
+        // A catalogue that did not load is not an empty one: throw, so its rows are never written a second time.
+        let existingCatalogue = try await loadMaterialCatalogue(organizationId: orgId)
         // One-time historical bootstrap only.
         // Ongoing additions should come from save-time upsert, so we do not recreate deleted catalogue rows.
         guard existingCatalogue.isEmpty else { return }
@@ -10598,11 +10615,15 @@ extension FirebaseBackend {
             let key = materialCatalogueNameKey(name: normalizedName)
             guard !knownKeys.contains(key) else { continue }
             let creatorName = currentUser?.displayName ?? currentUser?.email ?? material.addedBy
+            let model = material.effectiveQuantityModel
             let entry = MaterialCatalogItem(
                 name: normalizedName,
                 brand: CanonicalBusinessEngine.materialBrandStored(material.brand), // RULEBOOK 1.58.0: none is ''
                 productCode: material.productCode,
                 defaultUnit: material.unit,
+                orderUnit: model.orderUnit, // RULEBOOK 1.156.0 §28: a Reel stays a Reel, with what is in one
+                contentAmount: model.contentAmount,
+                contentMeasure: model.contentMeasure,
                 size: material.size,
                 length: material.length,
                 lengthUnit: material.lengthUnit,
