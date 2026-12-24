@@ -395,6 +395,26 @@ final class MyProfilePhoneLinkedRowTests: XCTestCase {
         XCTAssertEqual(failed.errorMessage, "Saved. Updating your Operatives record failed: Missing or insufficient permissions.")
     }
 
+    /// RULEBOOK 1.159.0 §11 `profileSaveStepFailedText`: Edit User names the person whose Operatives row was not updated.
+    func testAStaffSaveSaysWhoseOperativesRowWasNotUpdated() {
+        let failed = LinkedRowCopyResult.failed("Missing or insufficient permissions.")
+        XCTAssertEqual(
+            failed.message(actor: .staff, name: "TEST-Ann Lee"),
+            "TEST-Ann Lee's profile was saved, but updating their Operatives record failed: Missing or insufficient permissions. Open their profile and check it."
+        )
+        XCTAssertNil(LinkedRowCopyResult.written("r").message(actor: .staff, name: "TEST-Ann Lee"))
+    }
+
+    /// Edit User stays open with that message, and closes when there is none (checked in the source).
+    func testEditUserStaysOpenWhenTheOperativesRowWasNotUpdated() throws {
+        let screen = try source("Project Planner/Views/ManageUsersView.swift")
+        let shown = try XCTUnwrap(AddUserSavedDataGuardTests.declaration(startingAt: "if let rowCopyFailure {", in: screen))
+        XCTAssertTrue(shown.contains("saveErrorMessage = rowCopyFailure"))
+        XCTAssertFalse(shown.contains("dismiss()"))
+        XCTAssertTrue(screen.contains("if tradeSuccess { rowCopyFailure = userStore.lastLinkedRowCopyError }"))
+        XCTAssertTrue(screen.contains("if identitySuccess, let failure = userStore.lastLinkedRowCopyError { rowCopyFailure = failure }"))
+    }
+
     func testAnUnansweredRulebookIsShownNotSaved() {
         let message = LinkedRowCopyResult.rulebookUnavailable.errorMessage
         XCTAssertNotNil(message)

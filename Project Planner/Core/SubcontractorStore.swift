@@ -100,18 +100,22 @@ class SubcontractorStore: ObservableObject {
         isLoading = false
     }
     
-    func saveSubcontractor(_ subcontractor: Subcontractor, mode: RecordSaveMode) async {
+    /// `opened` is the firm as the editor opened it (nil for a new one).
+    func saveSubcontractor(_ subcontractor: Subcontractor, opened: Subcontractor?, mode: RecordSaveMode) async {
         guard let firebaseBackend,
               let orgId = firebaseBackend.currentOrganization?.firestoreDocumentId else {
             errorMessage = "Organization is not loaded yet. Please try again."
             return
         }
         do {
-            try await firebaseBackend.saveSubcontractor(subcontractor, organizationId: orgId, mode: mode)
+            var saved = try await firebaseBackend.saveSubcontractor(subcontractor, opened: opened, organizationId: orgId, mode: mode)
+            // Duplicate contact ids crash SwiftUI ForEach (same as loadData).
+            var seen = Set<UUID>()
+            saved.contacts = saved.contacts.filter { seen.insert($0.id).inserted }
             if let idx = subcontractors.firstIndex(where: { $0.id == subcontractor.id }) {
-                subcontractors[idx] = subcontractor
+                subcontractors[idx] = saved
             } else {
-                subcontractors.append(subcontractor)
+                subcontractors.append(saved)
             }
         } catch {
             errorMessage = error.localizedDescription

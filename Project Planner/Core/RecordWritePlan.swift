@@ -68,7 +68,10 @@ struct ProjectStoreChangeSet {
     struct ClientChange {
         let id: UUID
         let mode: RecordSaveMode
+        /// An edit: the client as the form opened it (`clientEditFields`).
         let previous: Client?
+        /// An edit: the client as typed. Nil (a create) saves the row in memory.
+        var form: Client? = nil
     }
 
     var works: [Work] = []
@@ -92,8 +95,8 @@ struct ProjectStoreChangeSet {
         ProjectStoreChangeSet(clients: [ClientChange(id: client.id, mode: .create, previous: nil)])
     }
 
-    static func updateClient(_ client: Client, previous: Client?) -> ProjectStoreChangeSet {
-        ProjectStoreChangeSet(clients: [ClientChange(id: client.id, mode: .update, previous: previous)])
+    static func updateClient(_ client: Client, openedAs opened: Client) -> ProjectStoreChangeSet {
+        ProjectStoreChangeSet(clients: [ClientChange(id: client.id, mode: .update, previous: opened, form: client)])
     }
 
     var isEmpty: Bool { works.isEmpty && clients.isEmpty }
@@ -124,7 +127,7 @@ struct ProjectStoreChangeSet {
         let keep = Self.kept(recordIds: all.map(\.id), changedIds: clients.map(\.id))
         return clients.compactMap { change in
             guard keep.contains(change.id.uuidString.lowercased()) else { return nil }
-            return all.first(where: { $0.id == change.id }).map { (client: $0, mode: change.mode, previous: change.previous) }
+            return all.first(where: { $0.id == change.id }).map { (client: change.form ?? $0, mode: change.mode, previous: change.previous) }
         }
     }
 }
