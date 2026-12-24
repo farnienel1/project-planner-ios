@@ -412,12 +412,7 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
         data.signatures.removeAll { $0.issueId == issueId }
         recalculateIssueStatuses()
         // RULEBOOK 1.9.0: a deliberate removal (the last issue can be removed) and its signatures go with it.
-        return await persist(
-            firebaseBackend: firebaseBackend,
-            userStore: userStore,
-            removedIds: ["issues": [issueId]],
-            signatureRemovals: [(issueId: issueId, userId: nil)]
-        )
+        return await saveChange(.removeIssue(issueId: issueId), firebaseBackend: firebaseBackend, userStore: userStore)
     }
 
     func isIssueScheduled(_ issue: HSToolboxIssue, now: Date = Date()) -> Bool {
