@@ -63,6 +63,18 @@ extension CanonicalBusinessEngine {
         return CanonicalClientEdit(callJSON("clientEditFields", arguments: [before, boxes(form)]))
     }
 
+    /// `clientsListOrder(clients)` (owner 23 Dec: "The clients list is in name order, ignoring capitals"): by name, then
+    /// by id. The list as given when the script did not answer.
+    @MainActor static func clientsListOrder(_ clients: [Client]) -> [Client] {
+        let rows: [[String: Any]] = clients.enumerated().map { ["id": $0.element.documentId, "name": $0.element.name, "_i": $0.offset] }
+        guard let answer = worksValue("clientsListOrder", [rows]) as? [[String: Any]] else { return clients }
+        let ordered = answer.compactMap { row -> Client? in
+            guard let index = (row["_i"] as? NSNumber)?.intValue, clients.indices.contains(index) else { return nil }
+            return clients[index]
+        }
+        return ordered.count == clients.count ? ordered : clients
+    }
+
     /// `canDeleteClient(user)` (§35, owner 23 Dec: "Only admins see Delete client."): admin level, never before the
     /// person is known. `subject` is `AppUser.permissionSubject`. False when the script did not answer.
     nonisolated static func canDeleteClient(_ subject: [String: Any]?) -> Bool {

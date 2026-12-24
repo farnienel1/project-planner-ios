@@ -54,7 +54,8 @@ struct ClientsView: View {
                             VStack(spacing: 10) {
                                 PPGroupLabel(text: "Clients")
                                     .padding(.top, -8)
-                                ForEach(projectStore.clients) { client in
+                                // Owner 23 Dec: the clients list is in name order, ignoring capitals.
+                                ForEach(CanonicalBusinessEngine.clientsListOrder(projectStore.clients)) { client in
                                     ClientCardView(client: client)
                                         
                                         .accessibilityIdentifier("clients.tap").onTapGesture {

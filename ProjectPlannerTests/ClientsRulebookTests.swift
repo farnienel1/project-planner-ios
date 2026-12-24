@@ -130,4 +130,19 @@ final class ClientsRulebookTests: XCTestCase {
         let refusal = await store.updateClient(gone, openedAs: gone)
         XCTAssertEqual(refusal, RecordDeletedElsewhereError.message)
     }
+
+    // MARK: The clients list
+
+    func testTheClientsListIsInNameOrderIgnoringCapitals() {
+        let rows = ["zed Homes", "Beta", "acme ltd", "Élan"].map { client($0) }
+        XCTAssertEqual(CanonicalBusinessEngine.clientsListOrder(rows).map(\.name), ["acme ltd", "Beta", "Élan", "zed Homes"])
+        XCTAssertEqual(CanonicalBusinessEngine.clientsListOrder([]), [])
+    }
+
+    /// Two clients with one name both stay, in the order of their ids.
+    func testTwoClientsWithOneNameBothStay() {
+        let first = Client(id: UUID(), name: "Acme", firestoreDocumentId: "C1")
+        let second = Client(id: UUID(), name: "ACME", firestoreDocumentId: "C2")
+        XCTAssertEqual(CanonicalBusinessEngine.clientsListOrder([second, first]).map(\.documentId), ["C1", "C2"])
+    }
 }
