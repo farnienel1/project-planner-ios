@@ -2324,12 +2324,7 @@ struct HolidayView: View {
         guard request.cancellationRequestedAt == nil else { return [] }
         guard let myManagerId = assignedApproverUserId(for: request) else { return [] }
         return holidayStore.bookings
-            .filter { $0.id != request.id && $0.status == .approved && $0.cancellationRequestedAt == nil }
-            .filter { booking in
-                assignedApproverUserId(for: booking) == myManagerId &&
-                booking.startDate <= request.endDate &&
-                booking.endDate >= request.startDate
-            }
+            .filter { LeaveAlsoOff.counts($0, beside: request) && assignedApproverUserId(for: $0) == myManagerId }
             .compactMap { booking in
                 if let uid = booking.userId,
                    let user = userStore.organizationUsers.first(where: { $0.id == uid }) {
@@ -2341,6 +2336,16 @@ struct HolidayView: View {
                 }
                 return nil
             }
+    }
+}
+
+/// The leave beside a request in "Also off".
+enum LeaveAlsoOff {
+    /// Approved leave on the request's dates. RULEBOOK §9 (register 23 Dec): leave with a cancellation still waiting is
+    /// approved leave until the cancellation is agreed, so it counts.
+    static func counts(_ booking: HolidayBooking, beside request: HolidayBooking) -> Bool {
+        booking.id != request.id && booking.status == .approved &&
+            booking.startDate <= request.endDate && booking.endDate >= request.startDate
     }
 }
 
