@@ -1191,7 +1191,8 @@ struct ProjectHealthSafetyView: View {
                 heading: "Send to further operatives",
                 intro: "Select additional recipients for this toolbox talk. Existing recipients are excluded.",
                 currentRecipientUserIds: Set(issue.recipientUserIds),
-                liveRecipientUserIds: liveRecipientUserIds
+                liveRecipientUserIds: liveRecipientUserIds,
+                isTalk: issue.ramsDocumentId == nil
             ) { selectedUserIds in
                 Task {
                     guard let added = await vm.addRecipients(
@@ -1273,7 +1274,8 @@ struct ProjectHealthSafetyView: View {
                 heading: "Send RAMS for signatures",
                 intro: "Choose everyone who must sign this RAMS. Tracking uses signed signatures out of everyone it was sent to.",
                 currentRecipientUserIds: Set(vm.data.issues.first(where: { $0.ramsDocumentId == doc.id })?.recipientUserIds ?? []),
-                liveRecipientUserIds: liveRecipientUserIds
+                liveRecipientUserIds: liveRecipientUserIds,
+                isTalk: false
             ) { selectedUserIds in
                 Task {
                     let issued = await vm.issueRams(
@@ -2125,7 +2127,7 @@ private struct HSIssueTalkSheet: View {
     private var availableTrades: [String] {
         let set = Set(
             userStore.organizationUsers
-                .filter { $0.isActive && isEligibleRecipient($0) }
+                .filter { $0.isActive && isEligibleRecipient($0) && ToolboxRecipients.canBeSentATalk($0) }
                 .map { StaffTradeType.displayLabel(presetRaw: $0.tradeTypePreset, custom: $0.tradeTypeCustom) }
         )
         return ["All", "Live"] + set.sorted()
@@ -2133,7 +2135,7 @@ private struct HSIssueTalkSheet: View {
 
     private var filteredRecipients: [AppUser] {
         userStore.organizationUsers.filter { user in
-            guard user.isActive && isEligibleRecipient(user) else { return false }
+            guard user.isActive && isEligibleRecipient(user) && ToolboxRecipients.canBeSentATalk(user) else { return false }
             let trade = StaffTradeType.displayLabel(presetRaw: user.tradeTypePreset, custom: user.tradeTypeCustom)
             let tradeMatch: Bool
             if selectedTrade == "All" {
@@ -2639,7 +2641,7 @@ private struct HSScheduledTalkDetailView: View {
     private var availableTrades: [String] {
         let set = Set(
             userStore.organizationUsers
-                .filter { $0.isActive }
+                .filter { $0.isActive && ToolboxRecipients.canBeSentATalk($0) }
                 .map { StaffTradeType.displayLabel(presetRaw: $0.tradeTypePreset, custom: $0.tradeTypeCustom) }
         )
         return ["All", "Live"] + set.sorted()
@@ -2647,7 +2649,7 @@ private struct HSScheduledTalkDetailView: View {
 
     private var candidateUsers: [AppUser] {
         userStore.organizationUsers
-            .filter { $0.isActive }
+            .filter { $0.isActive && ToolboxRecipients.canBeSentATalk($0) }
             .filter { !issue.recipientUserIds.contains($0.id) }
             .filter { user in
                 if selectedTrade == "All" { return true }
@@ -2765,6 +2767,8 @@ private struct HSAddRecipientsSheet: View {
     var intro: String = "Select additional recipients for this toolbox talk. Existing recipients are excluded."
     let currentRecipientUserIds: Set<String>
     let liveRecipientUserIds: Set<String>
+    /// False when sending RAMS: everybody active is listed, as before.
+    var isTalk = true
     let onSave: ([String]) -> Void
 
     @EnvironmentObject var userStore: UserStore
@@ -2776,7 +2780,7 @@ private struct HSAddRecipientsSheet: View {
     private var availableTrades: [String] {
         let set = Set(
             userStore.organizationUsers
-                .filter { $0.isActive }
+                .filter { $0.isActive && (!isTalk || ToolboxRecipients.canBeSentATalk($0)) }
                 .map { StaffTradeType.displayLabel(presetRaw: $0.tradeTypePreset, custom: $0.tradeTypeCustom) }
         )
         return ["All", "Live"] + set.sorted()
@@ -2784,7 +2788,7 @@ private struct HSAddRecipientsSheet: View {
 
     private var candidates: [AppUser] {
         userStore.organizationUsers.filter { user in
-            guard user.isActive else { return false }
+            guard user.isActive, !isTalk || ToolboxRecipients.canBeSentATalk(user) else { return false }
             guard !currentRecipientUserIds.contains(user.id) else { return false }
             let searchMatch = searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 || user.fullName.localizedCaseInsensitiveContains(searchText)

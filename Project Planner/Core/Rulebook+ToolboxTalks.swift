@@ -249,3 +249,21 @@ extension CanonicalBusinessEngine {
         return RulebookToolboxNotice(userId: userId, title: title, message: message, relatedId: row["relatedId"] as? String)
     }
 }
+
+/// Who can be sent a toolbox talk. Not a rule: the rulebook answers.
+enum ToolboxRecipients {
+    private static let memo = RulebookAnswerMemo<String, Bool>(limit: 2048)
+
+    /// `toolboxTalkRecipientEligible`: never somebody who has not finished signing up (owner, 24 Dec) or has no app login
+    /// (owner, 7 Nov); neither could sign. Listed when the script does not answer.
+    static func canBeSentATalk(_ user: AppUser) -> Bool {
+        var row = BookablePeople.row(user).merging(RulebookPeople.person(user)) { _, person in person }
+        // A person with no access level at all reads as manager level (RULEBOOK §11, 1.23.1), so they stay listed.
+        if user.rosterListKind == .managers { row["manager"] = true }
+        guard let data = try? JSONSerialization.data(withJSONObject: row, options: [.sortedKeys]),
+              let key = String(data: data, encoding: .utf8) else { return true }
+        return memo.value(for: key) {
+            CanonicalBusinessEngine.callJSON("toolboxTalkRecipientEligible", arguments: [row]) as? Bool
+        } ?? true
+    }
+}
