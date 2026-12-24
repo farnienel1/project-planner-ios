@@ -398,14 +398,35 @@ final class IOSScanFixesTests: XCTestCase {
         var own = try XCTUnwrap(builtIn.last)
         own.title = "Our own words"
         let listed = ToolboxTalkLibrary.listed(stored: [own])
-        XCTAssertEqual(listed.first?.title, "Our own words", "the job's stored talk stays first and as stored")
-        XCTAssertEqual(listed.count, builtIn.count, "and is not listed twice")
+        XCTAssertEqual(listed.last?.title, "Our own words", "the job's copy is shown as stored")
+        XCTAssertEqual(listed.map(\.id), builtIn.map(\.id), "in its usual place, and not listed twice")
 
         let screen = try source("Project Planner/Views/ProjectHealthSafetyView.swift")
         let load = try functionBody("load", in: screen)
         XCTAssertTrue(load.contains("loadHealthSafetyData"))
         XCTAssertFalse(load.contains("saveHealthSafetyData"))
         XCTAssertFalse(screen.contains("data.talks += "))
+    }
+
+    /// The Issue screen opens on the first talk listed. A built-in talk is dated when this phone reads the library, so by
+    /// date alone it would beat a manager's upload, and the wrong talk would be the one already chosen.
+    func testUploadsAreListedFirstAndAnIssuedTalkKeepsItsPlace() throws {
+        let builtIn = ToolboxTalkLibrary.bundledTalks()
+        func upload(_ id: String, daysAgo: Double) -> HSToolboxTalk {
+            HSToolboxTalk(
+                id: id, title: id, category: .trade, isGeneral: false, trades: [], purpose: "", keyPoints: [],
+                source: .uploaded, ownerOrganizationId: nil, status: .approved, version: 1,
+                updatedAt: Date().addingTimeInterval(-daysAgo * 86_400), fileURL: nil
+            )
+        }
+        var issued = builtIn[5]
+        issued.updatedAt = Date().addingTimeInterval(86_400)
+        let listed = ToolboxTalkLibrary.listed(stored: [issued, upload("OLD", daysAgo: 9), upload("NEW", daysAgo: 1)])
+        XCTAssertEqual(ToolboxTalkLibrary.uploadsFirst(listed).map(\.id), ["NEW", "OLD"] + builtIn.map(\.id))
+
+        let screen = try source("Project Planner/Views/ProjectHealthSafetyView.swift")
+        XCTAssertTrue(screen.contains("ToolboxTalkLibrary.uploadsFirst(vm.libraryTalks.filter"))
+        XCTAssertTrue(screen.contains("ToolboxTalkLibrary.uploadsFirst(talks.filter"))
     }
 
     // MARK: 6. "Assigned to me" is the rulebook's `tasksAssignedToViewer`

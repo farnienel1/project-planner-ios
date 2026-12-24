@@ -872,7 +872,7 @@ struct ProjectHealthSafetyView: View {
     }
 
     private var filteredLibraryTalks: [HSToolboxTalk] {
-        vm.libraryTalks.filter { talk in
+        ToolboxTalkLibrary.uploadsFirst(vm.libraryTalks.filter { talk in
             let matchesSearch: Bool = talkSearchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 || talk.displayTitle.localizedCaseInsensitiveContains(talkSearchText)
                 || talk.purpose.localizedCaseInsensitiveContains(talkSearchText)
@@ -888,8 +888,7 @@ struct ProjectHealthSafetyView: View {
             default:
                 return talk.trades.contains(where: { $0.caseInsensitiveCompare(selectedTradeFilter) == .orderedSame })
             }
-        }
-        .sorted { $0.updatedAt > $1.updatedAt }
+        })
     }
 
     private var filteredRamsDocuments: [HSRamsDocument] {
@@ -2090,7 +2089,7 @@ private struct HSIssueTalkSheet: View {
     }
 
     private var filteredTalks: [HSToolboxTalk] {
-        talks.filter { talk in
+        ToolboxTalkLibrary.uploadsFirst(talks.filter { talk in
             let search = talkSearch.trimmingCharacters(in: .whitespacesAndNewlines)
             let matchesSearch = search.isEmpty
                 || talk.displayTitle.localizedCaseInsensitiveContains(search)
@@ -2104,8 +2103,7 @@ private struct HSIssueTalkSheet: View {
             default:
                 return talk.trades.contains(where: { $0.caseInsensitiveCompare(selectedTalkTrade) == .orderedSame })
             }
-        }
-        .sorted { $0.updatedAt > $1.updatedAt }
+        })
     }
 
     private var availableTrades: [String] {
