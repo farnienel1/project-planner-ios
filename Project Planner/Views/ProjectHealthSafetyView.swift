@@ -29,6 +29,9 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
     @Published var data: HSProjectSafetyData = .empty
     /// The talks the screens list (`ToolboxTalkLibrary.listed`): never saved.
     @Published private(set) var libraryTalks: [HSToolboxTalk] = []
+    /// The order they are listed in, and the job's own talks it was worked out for.
+    @Published private(set) var libraryOrder = RulebookToolboxOrder()
+    private var orderedOwnTalks: [HSToolboxTalk] = []
     @Published var isLoading = false
     @Published var errorMessage: String?
     /// Signatures made on this device while offline that the server does not have yet (`PendingToolboxSignature.key`).
@@ -62,10 +65,20 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
             // Opening the screen saves nothing (RULEBOOK §1, 1.162.0 §39): the built-in talks are only listed.
             data = try await firebaseBackend.loadHealthSafetyData(project: project, organizationId: orgId)
             libraryTalks = ToolboxTalkLibrary.listed(stored: data.talks)
+            updateLibraryOrder()
             applyPendingSignatures(organizationId: orgId)
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    /// RULEBOOK 1.162.0 §39 `toolboxTalkPicker`, asked again only when the job's own talks changed.
+    private func updateLibraryOrder() {
+        guard libraryOrder.position.isEmpty || data.talks != orderedOwnTalks else { return }
+        orderedOwnTalks = data.talks
+        libraryOrder = CanonicalBusinessEngine.toolboxTalkOrder(data.talks.map { talk in
+            (id: talk.id, title: talk.displayTitle, trade: ToolboxTalkLibrary.sectionTrade(talk), uploaded: talk.source == .uploaded)
+        })
     }
 
     /// Lays this device's offline signatures over the loaded copy (`PendingToolboxSignatureRules.overlay`): one queued
@@ -212,6 +225,7 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
         )
         data.talks.insert(talk, at: 0)
         libraryTalks.insert(talk, at: 0)
+        updateLibraryOrder()
         return await saveChange(
             .adding(["talks": [firebaseBackend.hsTalkMap(talk)]]),
             firebaseBackend: firebaseBackend,
@@ -876,7 +890,7 @@ struct ProjectHealthSafetyView: View {
     }
 
     private var filteredLibraryTalks: [HSToolboxTalk] {
-        ToolboxTalkLibrary.uploadsFirst(vm.libraryTalks.filter { talk in
+        let talks = vm.libraryTalks.filter { talk in
             let matchesSearch: Bool = talkSearchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 || talk.displayTitle.localizedCaseInsensitiveContains(talkSearchText)
                 || talk.purpose.localizedCaseInsensitiveContains(talkSearchText)
@@ -892,7 +906,11 @@ struct ProjectHealthSafetyView: View {
             default:
                 return talk.trades.contains(where: { $0.caseInsensitiveCompare(selectedTradeFilter) == .orderedSame })
             }
-        })
+        }
+        // By trade, A to Z inside each, as the website lists them (owner, 24 Dec); "My uploads" newest first.
+        return selectedTradeFilter == "My uploads"
+            ? ToolboxTalkLibrary.uploadsFirst(talks)
+            : vm.libraryOrder.sorted(talks, id: { $0.id })
     }
 
     private var filteredRamsDocuments: [HSRamsDocument] {
@@ -925,22 +943,6 @@ struct ProjectHealthSafetyView: View {
         if selectedTradeFilter != "All" {
             return [(selectedTradeFilter, filteredLibraryTalks)]
         }
-        let preferredOrder = [
-            "General",
-            "Electrical",
-            "Groundworks",
-            "Joinery",
-            "Mechanical / HVAC",
-            "Plumbing & Gas",
-            "Scaffolding",
-            "Brick & Block",
-            "Drylining",
-            "Painting",
-            "Roofing",
-            "Demolition",
-            "Steel Fixing",
-            "Plant"
-        ]
         var grouped: [String: [HSToolboxTalk]] = [:]
         for talk in filteredLibraryTalks {
             if talk.source == .uploaded {
@@ -958,11 +960,18 @@ struct ProjectHealthSafetyView: View {
                 grouped["Other", default: []].append(talk)
             }
         }
-        let ordered = preferredOrder + grouped.keys.filter { !preferredOrder.contains($0) && $0 != "My uploads" }.sorted() + ["My uploads"]
-        return ordered.compactMap { name in
-            let talks = grouped[name] ?? []
-            return talks.isEmpty ? nil : (name, talks)
+        let trades = vm.libraryOrder.trades
+        let place = { (name: String) -> Int in
+            trades.firstIndex { $0.caseInsensitiveCompare(ToolboxTalkLibrary.websiteTrade(name)) == .orderedSame } ?? trades.count
         }
+        let names = grouped.keys.filter { $0 != "My uploads" }.sorted { first, second in
+            let a = place(first)
+            let b = place(second)
+            return a == b ? first < second : a < b
+        }
+        var sections: [(title: String, talks: [HSToolboxTalk])] = names.map { (title: $0, talks: grouped[$0] ?? []) }
+        if let uploads = grouped["My uploads"] { sections.append((title: "My uploads", talks: ToolboxTalkLibrary.uploadsFirst(uploads))) }
+        return sections
     }
 
     private var availableOperativeWeeks: [Date] {
@@ -1003,8 +1012,38 @@ struct ProjectHealthSafetyView: View {
         project.isSmallWorksDocument ? "Small Work" : "Project"
     }
 
+    /// Everyone's unsigned rows, a scheduled talk's included as before (Q8, 23 Dec, is open). Somebody who signed under
+    /// another of their ids is not waited for (RULEBOOK §1, 1.157.0).
     private var pendingSignatureCount: Int {
-        vm.data.signatures.filter { $0.status == .pending }.count
+        ToolboxRecipients.stillToSign(vm.data.signatures, users: userStore.organizationUsers)
+    }
+
+    /// What the signed-in person is asked to sign here (RULEBOOK 1.152.0 §39): one talk sent to two of their ids is one,
+    /// and signed once it is signed under either.
+    private func talksToSign(_ mine: Set<String>) -> (count: Int, signatureIds: [String: String])? {
+        CanonicalBusinessEngine.toolboxTalksToSign(
+            issues: vm.data.issues.map { (id: $0.id, publishAt: $0.publishAt, issuedAt: $0.issuedAt) },
+            signatures: vm.data.signatures.map { (id: $0.id, issueId: $0.issueId, userId: $0.userId, status: $0.status.rawValue) },
+            personIds: Array(mine),
+            now: Date(),
+            timeZone: OrganizationRulebookContext.timeZoneIdentifier
+        )
+    }
+
+    /// How many talks the signed-in person still has to sign. Their unsigned rows when the script does not answer, so a
+    /// talk to sign is never kept from them.
+    private var talksToSignCount: Int {
+        let mine = myIdKeys
+        if let answer = talksToSign(mine) { return answer.count }
+        return vm.data.signatures.filter {
+            mine.contains(ProjectHealthSafetyViewModel.idKey($0.userId)) && $0.status == .pending
+        }.count
+    }
+
+    /// The signed-in person's signature row on a talk: the one `talksToSign` names, else their first.
+    private func mySignature(on issueId: String, mine: Set<String>, signatureIds: [String: String]) -> HSToolboxSignature? {
+        let rows = vm.signatures(for: issueId).filter { mine.contains(ProjectHealthSafetyViewModel.idKey($0.userId)) }
+        return rows.first(where: { $0.id == signatureIds[issueId] }) ?? rows.first
     }
 
     /// Navy header context (same site name, job number and kind the old blue hero card showed).
@@ -1110,6 +1149,7 @@ struct ProjectHealthSafetyView: View {
         .sheet(isPresented: $showingIssueSheet) {
             HSIssueTalkSheet(
                 talks: vm.libraryTalks,
+                order: vm.libraryOrder,
                 preselectedTalkId: selectedTalkForIssue?.id,
                 liveRecipientUserIds: liveRecipientUserIds
             ) { selectedTalk, weekCommencing, recipients in
@@ -1181,7 +1221,8 @@ struct ProjectHealthSafetyView: View {
                 heading: "Send to further operatives",
                 intro: "Select additional recipients for this toolbox talk. Existing recipients are excluded.",
                 currentRecipientUserIds: Set(issue.recipientUserIds),
-                liveRecipientUserIds: liveRecipientUserIds
+                liveRecipientUserIds: liveRecipientUserIds,
+                isTalk: issue.ramsDocumentId == nil
             ) { selectedUserIds in
                 Task {
                     guard let added = await vm.addRecipients(
@@ -1224,14 +1265,13 @@ struct ProjectHealthSafetyView: View {
         }
         .sheet(item: $selectedIssueToView) { issue in
             let mine = myIdKeys
+            let signature = mySignature(on: issue.id, mine: mine, signatureIds: talksToSign(mine)?.signatureIds ?? [:])
             HSSignedTalkView(
                 issue: issue,
                 talk: vm.libraryTalks.first(where: { $0.id == issue.talkId }),
                 rams: vm.data.ramsDocuments.first(where: { $0.id == issue.ramsDocumentId }),
-                signature: vm.signatures(for: issue.id).first(where: { mine.contains(ProjectHealthSafetyViewModel.idKey($0.userId)) }),
-                isPendingSync: vm.signatures(for: issue.id)
-                    .first(where: { mine.contains(ProjectHealthSafetyViewModel.idKey($0.userId)) })
-                    .map(vm.isPendingSync) ?? false
+                signature: signature,
+                isPendingSync: signature.map(vm.isPendingSync) ?? false
             )
         }
         .sheet(item: $selectedTalkForPreview) { talk in
@@ -1263,7 +1303,8 @@ struct ProjectHealthSafetyView: View {
                 heading: "Send RAMS for signatures",
                 intro: "Choose everyone who must sign this RAMS. Tracking uses signed signatures out of everyone it was sent to.",
                 currentRecipientUserIds: Set(vm.data.issues.first(where: { $0.ramsDocumentId == doc.id })?.recipientUserIds ?? []),
-                liveRecipientUserIds: liveRecipientUserIds
+                liveRecipientUserIds: liveRecipientUserIds,
+                isTalk: false
             ) { selectedUserIds in
                 Task {
                     let issued = await vm.issueRams(
@@ -1389,8 +1430,7 @@ struct ProjectHealthSafetyView: View {
     }
 
     private var operativeSegments: [HSSegmented<HSOperativeTab>.Item] {
-        let mine = myIdKeys
-        let pendingMine = vm.data.signatures.filter { mine.contains(ProjectHealthSafetyViewModel.idKey($0.userId)) && $0.status == .pending }.count
+        let pendingMine = talksToSignCount
         return [
             .init(id: .toolbox, title: "Toolbox", icon: "checkmark.seal.fill", count: pendingMine),
             .init(id: .rams, title: "RAMS", icon: "doc.richtext.fill", count: vm.data.ramsDocuments.count),
@@ -1479,8 +1519,9 @@ struct ProjectHealthSafetyView: View {
         let myUserId = userStore.currentUser?.id ?? ""
         guard !myUserId.isEmpty else { return [] }
         let mine = myIdKeys
+        let signatureIds = talksToSign(mine)?.signatureIds ?? [:]
         return vm.visibleIssues().compactMap { issue in
-            guard let signature = vm.signatures(for: issue.id).first(where: { mine.contains(ProjectHealthSafetyViewModel.idKey($0.userId)) }) else { return nil }
+            guard let signature = mySignature(on: issue.id, mine: mine, signatureIds: signatureIds) else { return nil }
             return (issue, signature)
         }
         .sorted { $0.issue.issuedAt > $1.issue.issuedAt }
@@ -1976,8 +2017,7 @@ struct ProjectHealthSafetyView: View {
 
     private var operativeContent: some View {
         VStack(alignment: .leading, spacing: 0) {
-            let mine = myIdKeys
-            let pendingCount = vm.data.signatures.filter { mine.contains(ProjectHealthSafetyViewModel.idKey($0.userId)) && $0.status == .pending }.count
+            let pendingCount = talksToSignCount
             if pendingCount > 0 {
                 HStack(spacing: 10) {
                     Image(systemName: "exclamationmark.circle.fill")
@@ -2018,6 +2058,7 @@ struct ProjectHealthSafetyView: View {
             }
 
             let mine = myIdKeys
+            let signatureIds = talksToSign(mine)?.signatureIds ?? [:]
             let filteredIssues = vm.visibleIssues().filter { issue in
                 let assigned = vm.signatures(for: issue.id).contains(where: { mine.contains(ProjectHealthSafetyViewModel.idKey($0.userId)) })
                 guard assigned else { return false }
@@ -2037,8 +2078,7 @@ struct ProjectHealthSafetyView: View {
                 VStack(spacing: HSMetric.rowGap) {
                     ForEach(filteredIssues, id: \.id) { issue in
                         let talk = vm.libraryTalks.first(where: { $0.id == issue.talkId })
-                        let mySignature = vm.signatures(for: issue.id).first(where: { mine.contains(ProjectHealthSafetyViewModel.idKey($0.userId)) })
-                        let isPending = mySignature?.status != .signed
+                        let isPending = mySignature(on: issue.id, mine: mine, signatureIds: signatureIds)?.status != .signed
                         let overdue = isPending && isIssueOverdue(issue)
                         HSTalkCard(
                             title: vm.issueDisplayTitle(issue),
@@ -2067,6 +2107,7 @@ struct ProjectHealthSafetyView: View {
 
 private struct HSIssueTalkSheet: View {
     let talks: [HSToolboxTalk]
+    let order: RulebookToolboxOrder
     let preselectedTalkId: String?
     let liveRecipientUserIds: Set<String>
     let onIssue: (HSToolboxTalk, Date, [String]) -> Void
@@ -2093,7 +2134,7 @@ private struct HSIssueTalkSheet: View {
     }
 
     private var filteredTalks: [HSToolboxTalk] {
-        ToolboxTalkLibrary.uploadsFirst(talks.filter { talk in
+        let found = talks.filter { talk in
             let search = talkSearch.trimmingCharacters(in: .whitespacesAndNewlines)
             let matchesSearch = search.isEmpty
                 || talk.displayTitle.localizedCaseInsensitiveContains(search)
@@ -2107,13 +2148,14 @@ private struct HSIssueTalkSheet: View {
             default:
                 return talk.trades.contains(where: { $0.caseInsensitiveCompare(selectedTalkTrade) == .orderedSame })
             }
-        })
+        }
+        return order.sorted(found, id: { $0.id })
     }
 
     private var availableTrades: [String] {
         let set = Set(
             userStore.organizationUsers
-                .filter { $0.isActive && isEligibleRecipient($0) }
+                .filter { $0.isActive && isEligibleRecipient($0) && ToolboxRecipients.canBeSentATalk($0) }
                 .map { StaffTradeType.displayLabel(presetRaw: $0.tradeTypePreset, custom: $0.tradeTypeCustom) }
         )
         return ["All", "Live"] + set.sorted()
@@ -2121,7 +2163,7 @@ private struct HSIssueTalkSheet: View {
 
     private var filteredRecipients: [AppUser] {
         userStore.organizationUsers.filter { user in
-            guard user.isActive && isEligibleRecipient(user) else { return false }
+            guard user.isActive && isEligibleRecipient(user) && ToolboxRecipients.canBeSentATalk(user) else { return false }
             let trade = StaffTradeType.displayLabel(presetRaw: user.tradeTypePreset, custom: user.tradeTypeCustom)
             let tradeMatch: Bool
             if selectedTrade == "All" {
@@ -2396,7 +2438,9 @@ private struct HSIssueTalkSheet: View {
             .ppNavyNavigationBar()
             .onAppear {
                 if selectedTalkId == nil {
-                    selectedTalkId = preselectedTalkId ?? filteredTalks.first?.id ?? talks.first?.id
+                    // The talk chosen on opening is still the newest upload (else the first built-in talk), not the
+                    // first in the list.
+                    selectedTalkId = preselectedTalkId ?? ToolboxTalkLibrary.uploadsFirst(talks).first?.id
                 }
                 showLibraryPicker = false
                 if selectedTalkTrade == "All",
@@ -2625,7 +2669,7 @@ private struct HSScheduledTalkDetailView: View {
     private var availableTrades: [String] {
         let set = Set(
             userStore.organizationUsers
-                .filter { $0.isActive }
+                .filter { $0.isActive && ToolboxRecipients.canBeSentATalk($0) }
                 .map { StaffTradeType.displayLabel(presetRaw: $0.tradeTypePreset, custom: $0.tradeTypeCustom) }
         )
         return ["All", "Live"] + set.sorted()
@@ -2633,7 +2677,7 @@ private struct HSScheduledTalkDetailView: View {
 
     private var candidateUsers: [AppUser] {
         userStore.organizationUsers
-            .filter { $0.isActive }
+            .filter { $0.isActive && ToolboxRecipients.canBeSentATalk($0) }
             .filter { !issue.recipientUserIds.contains($0.id) }
             .filter { user in
                 if selectedTrade == "All" { return true }
@@ -2751,6 +2795,8 @@ private struct HSAddRecipientsSheet: View {
     var intro: String = "Select additional recipients for this toolbox talk. Existing recipients are excluded."
     let currentRecipientUserIds: Set<String>
     let liveRecipientUserIds: Set<String>
+    /// False when sending RAMS: everybody active is listed, as before.
+    var isTalk = true
     let onSave: ([String]) -> Void
 
     @EnvironmentObject var userStore: UserStore
@@ -2762,7 +2808,7 @@ private struct HSAddRecipientsSheet: View {
     private var availableTrades: [String] {
         let set = Set(
             userStore.organizationUsers
-                .filter { $0.isActive }
+                .filter { $0.isActive && (!isTalk || ToolboxRecipients.canBeSentATalk($0)) }
                 .map { StaffTradeType.displayLabel(presetRaw: $0.tradeTypePreset, custom: $0.tradeTypeCustom) }
         )
         return ["All", "Live"] + set.sorted()
@@ -2770,7 +2816,7 @@ private struct HSAddRecipientsSheet: View {
 
     private var candidates: [AppUser] {
         userStore.organizationUsers.filter { user in
-            guard user.isActive else { return false }
+            guard user.isActive, !isTalk || ToolboxRecipients.canBeSentATalk(user) else { return false }
             guard !currentRecipientUserIds.contains(user.id) else { return false }
             let searchMatch = searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 || user.fullName.localizedCaseInsensitiveContains(searchText)

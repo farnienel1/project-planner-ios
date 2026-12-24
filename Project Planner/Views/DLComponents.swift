@@ -221,12 +221,11 @@ struct DLDeadlineCard: View {
     // gesture: a DragGesture(minimumDistance: 0) on every card took the finger before the ScrollView,
     // so the Deadlines list could not be scrolled by dragging on a card.
 
-    /// Words first, then the day: "Due in 2 days · Fri 27 Nov 2026"; completed "Met on time" / "Done 3 days late".
+    /// Words first, then the day: "Due in 2 days · Fri 27 Nov 2026"; completed "Met on time · Thu 26 Nov", the day it
+    /// was finished (owner 24 Dec); the words alone when no finish day is stored.
     private var dueLine: String {
-        guard let due = item.due else { return view.dueText } // "No due date"
-        if view.isCompleted || view.dueText.isEmpty { return view.dueText.isEmpty ? DLFormat.full(due) : view.dueText }
-        let day = CanonicalBusinessEngine.deadlineDayText(due, withYear: true) ?? DLFormat.full(due)
-        return "\(view.dueText) · \(day)"
+        if view.isCompleted, item.completedAt == nil, !view.dueText.isEmpty { return view.dueText }
+        return [view.dueText, item.dayText(now: now)].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
     var body: some View {
@@ -344,6 +343,9 @@ struct DLGroupHeader: View {
     let title: String
     let count: Int
     var accent: Color? = nil
+    /// Whether the section's cards show, for a section with a Hide / Show button; nil for one without.
+    var isShown: Bool? = nil
+    var onToggle: () -> Void = {}
 
     var body: some View {
         HStack(spacing: 7) {
@@ -365,6 +367,18 @@ struct DLGroupHeader: View {
                 .background(PPColor.well)
                 .clipShape(Capsule())
             Spacer(minLength: 0)
+            if let isShown {
+                Button {
+                    HSHaptic.select(); onToggle()
+                } label: {
+                    Text(CanonicalBusinessEngine.deadlineCollapseLabel(isShown: isShown))
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(PPColor.brand)
+                }
+                .buttonStyle(HSPressStyle())
+                .accessibilityLabel("\(CanonicalBusinessEngine.deadlineCollapseLabel(isShown: isShown)) \(title.lowercased()) deadlines")
+                .accessibilityIdentifier("dlDeadlinesScreen.toggleCompleted")
+            }
         }
     }
 }
@@ -378,27 +392,16 @@ struct DLGroupHeader: View {
 // today marked with a vertical line across the whole view.
 
 struct DLTimelineRow: View {
-    let item: DLDeadline
-    let windowStart: Date
+    /// RULEBOOK 1.163.0 §23 `deadlineList` `timeline`: the words beside the title and where the bar goes.
+    let row: DLTimeline.Row
     let windowDays: Int
     var now: Date = Date()
     var onOpen: () -> Void
 
-    private let cal = OrganizationRulebookContext.calendar
-
-    private func offsetDays(_ date: Date) -> Double {
-        Double(cal.dateComponents([.day], from: cal.startOfDay(for: windowStart),
-                                  to: cal.startOfDay(for: date)).day ?? 0)
-    }
+    private var item: DLDeadline { row.item }
 
     var body: some View {
         let tone = DLTone.color(item.display(now: now).tone)
-        // `DLStore.timelineItems` leaves out a deadline with no due date, so `due` is always its own.
-        let due = item.due ?? now
-        // Clamped to the six-week window, so a deadline before or after it still draws at the edge.
-        let s = min(max(offsetDays(item.start ?? due), 0), Double(windowDays) - 0.6)
-        let e = min(offsetDays(due) + 1, Double(windowDays))
-        let span = max(e - s, 0.6)
 
         Button {
             HSHaptic.tap(); onOpen()
@@ -421,7 +424,7 @@ struct DLTimelineRow: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                     Spacer(minLength: 6)
-                    Text(DLFormat.day(due))
+                    Text(row.whenText)
                         .font(.system(size: 11.5, weight: .bold))
                         .foregroundStyle(tone)
                         .fixedSize()
@@ -435,19 +438,21 @@ struct DLTimelineRow: View {
                             .fill(HS.fill)
                             .frame(height: 18)
 
-                        // The bar
-                        RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .fill(LinearGradient(colors: [tone.opacity(0.80), tone],
-                                                 startPoint: .leading, endPoint: .trailing))
-                            .frame(width: max(unit * CGFloat(span), 10), height: 18)
-                            .overlay(alignment: .leading) {
-                                // Progress shading inside the bar
-                                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                    .fill(HS.onAccent.opacity(0.28))
-                                    .frame(width: max(unit * CGFloat(span), 10) * (1 - item.progress))
-                                    .frame(maxWidth: .infinity, alignment: .trailing)
-                            }
-                            .offset(x: unit * CGFloat(s))
+                        // The bar; none when none of it is in the six weeks.
+                        if let bar = row.bar {
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                .fill(LinearGradient(colors: [tone.opacity(0.80), tone],
+                                                     startPoint: .leading, endPoint: .trailing))
+                                .frame(width: max(unit * CGFloat(bar.days), 10), height: 18)
+                                .overlay(alignment: .leading) {
+                                    // Progress shading inside the bar
+                                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                        .fill(HS.onAccent.opacity(0.28))
+                                        .frame(width: max(unit * CGFloat(bar.days), 10) * (1 - item.progress))
+                                        .frame(maxWidth: .infinity, alignment: .trailing)
+                                }
+                                .offset(x: unit * CGFloat(bar.from))
+                        }
                     }
                 }
                 .frame(height: 18)
@@ -771,7 +776,7 @@ struct DLFilterSheet: View {
                 }
                 Section("Responsible") {
                     Picker("Responsible", selection: $store.responsibleFilter) {
-                        Text("Anyone").tag("")
+                        Text(CanonicalBusinessEngine.deadlineEveryoneLabel()).tag("")
                         ForEach(people) { Text($0.name).tag($0.id) }
                         if !store.responsibleFilter.isEmpty, !people.contains(where: { $0.id == store.responsibleFilter }) {
                             Text("Selected").tag(store.responsibleFilter)
@@ -881,8 +886,6 @@ struct DLDetailHero: View {
     var body: some View {
         let view = item.display(now: now)
         let moved = item.movedNote
-        // Nil: `view.dueText` says "No due date".
-        let day = item.due.map { CanonicalBusinessEngine.deadlineDayText($0, withYear: true) ?? DLFormat.full($0) }
 
         HStack(alignment: .center, spacing: 16) {
             VStack(alignment: .leading, spacing: 7) {
@@ -902,7 +905,7 @@ struct DLDetailHero: View {
                     .foregroundStyle(.white)
                     .hsNoClip(3, minScale: 0.7)
 
-                Text([view.dueText, day ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
+                Text([view.dueText, item.dayText(now: now)].filter { !$0.isEmpty }.joined(separator: " · "))
                     .font(HSFont.heroSub)
                     .foregroundStyle(.white.opacity(0.88))
                     .hsNoClip(2)
