@@ -66,6 +66,18 @@ extension CanonicalBusinessEngine {
         return answer?["sheet"] as? [String: Any]
     }
 
+    /// `timesheetClearedSignatures(sheet)`: the sheet with every signature cleared; the decisions a line manager made stay.
+    /// Nil when the script did not answer.
+    nonisolated static func timesheetClearedSignatures(_ sheet: [String: Any]) -> [String: Any]? {
+        callJSON("timesheetClearedSignatures", arguments: [sheet]) as? [String: Any]
+    }
+
+    /// `timesheetEntryId(sheetDocId, kind, index, entry)`: a stored entry's id, or the one it is read under when it was
+    /// stored without one. `entry` is the stored row (Firestore values), `kind` "expense" or "priceWork".
+    nonisolated static func timesheetEntryId(sheetDocumentId: String, kind: String, index: Int, entry: [String: Any]) -> String? {
+        callJSON("timesheetEntryId", arguments: [sheetDocumentId, kind, index, peopleDocumentJSON(entry)]) as? String
+    }
+
     /// `timesheetSavePlan(…)` for the sheet's own person, asked only what the save does to the signatures (see
     /// `RulebookTimesheetSignatureAnswer`). Every sheet is the stored field shape as JSON (`FirebaseBackend.firestoreJSON`).
     /// Nil when the script did not answer.
@@ -151,25 +163,96 @@ enum TimesheetOwnerChange {
             sheet: sheet(after),
             selfSigned: selfSigned
         ) else { return nil }
-        return clearing(Set(next.keys.filter { next[$0] is NSNull }), in: after)
+        return takingDecisions(from: next, in: clearing(Set(next.keys.filter { next[$0] is NSNull }), in: after))
     }
 
-    /// `entries` (stored shape) with the decision each one has on the stored sheet. An older sheet keeps the line manager's
-    /// decision inside the entry; the person's save never changes it. An entry not stored yet stays as it is.
-    static func keepingStoredDecisions(_ entries: Any?, stored: Any?) -> Any? {
-        guard let rows = entries as? [[String: Any]], let storedRows = stored as? [[String: Any]] else { return entries }
-        var storedById: [String: [String: Any]] = [:]
-        for row in storedRows {
-            if let id = row["id"] as? String { storedById[id.lowercased()] = row }
+    /// Whether the person's own change and save leave every decision a line manager made as it is stored: for a person who
+    /// signs their own timesheet, always. For a person with a line manager it is as before 1.151.0; the owner is being
+    /// asked. A yes is this one line: `true`.
+    static func keepsStoredDecisions(subjectHasLineManager: Bool) -> Bool {
+        !subjectHasLineManager
+    }
+
+    /// `before` after the person added, edited or deleted price work or an expense (`change`), without the signatures that
+    /// takes off. `clearingSignatures`: an edit or delete on a sheet the person has signed. Nil when the script did not
+    /// answer: nothing may then be saved.
+    static func applying(
+        _ change: (inout TimesheetDraft) -> Void,
+        to before: TimesheetDraft,
+        clearingSignatures: Bool,
+        selfSigned: Bool
+    ) -> TimesheetDraft? {
+        guard clearingSignatures, !keepsStoredDecisions(subjectHasLineManager: !selfSigned) else {
+            var after = before
+            change(&after)
+            return afterEntryChange(before: before, after: after, selfSigned: selfSigned)
         }
-        return rows.map { row -> [String: Any] in
-            guard let id = row["id"] as? String, let old = storedById[id.lowercased()],
-                  let decision = old["managerDecision"] as? String else { return row }
-            var out = row
-            out["managerDecision"] = decision
-            out["managerRevisedAmount"] = old["managerRevisedAmount"] ?? NSNull()
-            return out
+        var after = signaturesCleared(before, selfSigned: selfSigned)
+        change(&after)
+        return after
+    }
+
+    /// The sheet with its signatures cleared, before a change to a signed sheet. The line manager's decisions go with them
+    /// except where `keepsStoredDecisions` keeps them; kept, each reads as `timesheetClearedSignatures` reads it.
+    static func signaturesCleared(_ draft: TimesheetDraft, selfSigned: Bool) -> TimesheetDraft {
+        var out = draft
+        TimesheetApprovalPolicy.clearSignatures(draft: &out)
+        guard keepsStoredDecisions(subjectHasLineManager: !selfSigned) else { return out }
+        out.payrollLineReviews = draft.payrollLineReviews
+        out.expenseEntries = draft.expenseEntries
+        out.priceWorkEntries = draft.priceWorkEntries
+        return takingDecisions(from: CanonicalBusinessEngine.timesheetClearedSignatures(sheet(draft)), in: out)
+    }
+
+    /// The draft with each entry's decision as `sheet` (this draft, answered by the rulebook) has it.
+    private static func takingDecisions(from sheet: [String: Any]?, in draft: TimesheetDraft) -> TimesheetDraft {
+        func decision(_ row: [String: Any]) -> (decision: TimesheetManagerDecision, revised: Double?)? {
+            guard let text = row["managerDecision"] as? String,
+                  let decision = TimesheetManagerDecision(rawValue: text) else { return nil }
+            return (decision, (row["managerRevisedAmount"] as? NSNumber)?.doubleValue)
         }
+        var out = draft
+        let expenses = sheet?["expenseEntries"] as? [[String: Any]] ?? []
+        for (index, row) in expenses.enumerated() where index < out.expenseEntries.count {
+            guard let read = decision(row) else { continue }
+            out.expenseEntries[index].managerDecision = read.decision
+            out.expenseEntries[index].managerRevisedAmount = read.revised
+        }
+        let priceWork = sheet?["priceWorkEntries"] as? [[String: Any]] ?? []
+        for (index, row) in priceWork.enumerated() where index < out.priceWorkEntries.count {
+            guard let read = decision(row) else { continue }
+            out.priceWorkEntries[index].managerDecision = read.decision
+            out.priceWorkEntries[index].managerRevisedAmount = read.revised
+        }
+        return out
+    }
+
+    /// `fields` (stored shape) with each price work and expense entry's decision exactly as on the stored sheet (`server`).
+    /// An older sheet keeps the line manager's decision inside the entry. An entry stored without an id is found by the id
+    /// it is read under. An entry not stored yet stays as it is.
+    static func keepingStoredDecisions(in fields: [String: Any], stored server: [String: Any]?) -> [String: Any] {
+        guard let server else { return fields }
+        let sheetDocumentId = TimesheetDraftStore.timesheetSheetDocumentId(server)
+        var out = fields
+        for (key, kind) in [("expenseEntries", "expense"), ("priceWorkEntries", "priceWork")] {
+            guard let rows = fields[key] as? [[String: Any]], let storedRows = server[key] as? [[String: Any]] else { continue }
+            var storedById: [String: [String: Any]] = [:]
+            for (index, row) in storedRows.enumerated() {
+                guard let id = CanonicalBusinessEngine.timesheetEntryId(
+                    sheetDocumentId: sheetDocumentId, kind: kind, index: index, entry: row
+                ) else { continue }
+                storedById[id.lowercased()] = row
+            }
+            out[key] = rows.map { row -> [String: Any] in
+                guard let id = row["id"] as? String, let old = storedById[id.lowercased()],
+                      let decision = old["managerDecision"] as? String else { return row }
+                var kept = row
+                kept["managerDecision"] = decision
+                kept["managerRevisedAmount"] = old["managerRevisedAmount"] ?? NSNull()
+                return kept
+            }
+        }
+        return out
     }
 
     /// What the person's save does to the signatures on the stored sheet (`server`). Asked only when their price work or

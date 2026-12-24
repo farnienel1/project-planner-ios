@@ -1373,6 +1373,7 @@ enum TimesheetDraftStore {
         // same write, judged on the stored sheet; for a self-signed person an earlier line manager's sign-off goes too. A
         // change the stored sheet cannot take (signed off, exported, a revision) is refused and nothing is written.
         var signatures = RulebookTimesheetSignatureAnswer()
+        var keepsStoredDecisions = false
         if !reviewer, let server {
             guard let answer = TimesheetOwnerChange.signatureAnswer(
                 draft: edited,
@@ -1422,12 +1423,9 @@ enum TimesheetDraftStore {
                 return !firestoreValuesEqual(value, server?[key])
             }
             fields = fields.filter { keep.contains($0.key) }
-            if clearsManagerSignOff {
-                // The earlier line manager's decisions stay as stored: an entry they declined is not paid by this save.
-                for key in ["expenseEntries", "priceWorkEntries"] {
-                    fields[key] = TimesheetOwnerChange.keepingStoredDecisions(fields[key], stored: server?[key])
-                }
-            }
+            // An earlier line manager's decisions stay as stored: an entry they declined is not paid by the person's save.
+            keepsStoredDecisions = TimesheetOwnerChange.keepsStoredDecisions(subjectHasLineManager: subjectHasLineManager)
+            if keepsStoredDecisions { fields = TimesheetOwnerChange.keepingStoredDecisions(in: fields, stored: server) }
             // RULEBOOK 1.55.0 §8 (review of #344): a revision carries the entries exactly as exported — the person never
             // changes price work, expenses or late extras on it (the rules refuse it); they go on the next timesheet.
             if (CanonicalBusinessEngine.parseTimesheetRevisionDocId(server?["__documentId"] as? String)?.revision ?? 0) > 0 {
@@ -1534,6 +1532,8 @@ enum TimesheetDraftStore {
             // loaded the sheet. A reviewer never resends the owner's signature, expenses or price work, and the owner
             // never resends the manager's fields.
             var base = asFirestoreMap(loaded).filter { fields[$0.key] != nil }
+            // Kept the same way in both, so entries the person did not change are never sent again.
+            if keepsStoredDecisions { base = TimesheetOwnerChange.keepingStoredDecisions(in: base, stored: server) }
             // RULEBOOK 1.151.0 §8: the signatures taken off are the stored ones, whatever this device had loaded.
             for key in signatures.cleared.keys where fields[key] != nil {
                 if let stored = server?[key], !(stored is NSNull) { base[key] = stored }
@@ -2066,7 +2066,7 @@ enum TimesheetDraftStore {
 
     /// The sheet document id entry ids derive from: the id a read attached (`__documentId`), else
     /// `timesheetDocumentId(userId, weekStartKey)` from the stored period fields.
-    private static func timesheetSheetDocumentId(_ map: [String: Any]) -> String {
+    static func timesheetSheetDocumentId(_ map: [String: Any]) -> String {
         if let id = (map["__documentId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty {
             return id
         }
@@ -3957,7 +3957,8 @@ struct MyTimesheetView: View {
                     openPendingExtraSheet()
                     return
                 }
-                TimesheetApprovalPolicy.clearSignatures(draft: &draft)
+                let selfSigned = userStore.displayUser.map { !TimesheetApprovalPolicy.requiresLineManagerCounterSign(for: $0) } ?? false
+                draft = TimesheetOwnerChange.signaturesCleared(draft, selfSigned: selfSigned)
                 if let save = saveDraft() {
                     Task { Feedback.saved(refusal: await save.value) }
                 } else if firebaseBackend.currentOrganization?.firestoreDocumentId != nil {
@@ -4706,16 +4707,15 @@ struct MyTimesheetView: View {
     ) async -> String? {
         guard !periodLoadFailed else { return TimesheetDraftStore.periodReadFailedMessage }
         let previous = draft
-        if clearingSignatures { TimesheetApprovalPolicy.clearSignatures(draft: &draft) }
-        change(&draft)
-        // RULEBOOK 1.151.0 §8 (owner decision 23 Dec) `timesheetOwnerEntriesNext`: adding price work or an expense takes the
-        // signature off too, as an edit or delete does. A late extra never does (1.54.0).
-        if !clearingSignatures, !lateExtra {
+        if lateExtra {
+            change(&draft)
+        } else {
+            // RULEBOOK 1.151.0 §8 (owner decision 23 Dec) `timesheetOwnerEntriesNext`: adding price work or an expense takes
+            // the signature off too, as an edit or delete does. A late extra never does (1.54.0).
             let selfSigned = userStore.displayUser.map { !TimesheetApprovalPolicy.requiresLineManagerCounterSign(for: $0) } ?? false
-            guard let next = TimesheetOwnerChange.afterEntryChange(before: previous, after: draft, selfSigned: selfSigned) else {
-                draft = previous
-                return TimesheetWeeklyReportOverrideBuilder.rulebookCheckFailedMessage
-            }
+            guard let next = TimesheetOwnerChange.applying(
+                change, to: previous, clearingSignatures: clearingSignatures, selfSigned: selfSigned
+            ) else { return TimesheetWeeklyReportOverrideBuilder.rulebookCheckFailedMessage }
             draft = next
         }
         guard let task = saveDraft() else { return saveErrorMessage }

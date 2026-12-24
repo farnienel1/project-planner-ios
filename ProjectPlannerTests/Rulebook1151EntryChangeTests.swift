@@ -146,15 +146,92 @@ final class Rulebook1151EntryChangeTests: XCTestCase {
         XCTAssertFalse(warns(exported, selfSigned: true))
     }
 
+    /// The stored sheet, an earlier line manager's decision inside its only expense.
+    private func storedWithDecision(_ decision: String, revised: Double? = nil, withId: Bool = true) -> [String: Any] {
+        var row: [String: Any] = [
+            "title": "TEST-Parking", "details": "", "jobNumber": "J1", "date": ["seconds": 1_796_000_000, "nanoseconds": 0],
+            "amount": 40.0, "managerDecision": decision,
+        ]
+        if withId { row["id"] = "EX1" }
+        if let revised { row["managerRevisedAmount"] = revised }
+        return ["__documentId": "timesheet_op_1794787200", "userId": "op", "expenseEntries": [row]]
+    }
+
     func testAnEarlierLineManagersDecisionStaysOnTheStoredEntry() throws {
-        let storedRows: [[String: Any]] = [["id": "EX1", "amount": 40.0, "managerDecision": "declined"]]
-        let next: [[String: Any]] = [
+        let next: [String: Any] = ["managerNote": "TEST-Note", "expenseEntries": [
             ["id": "ex1", "amount": 40.0, "managerDecision": "approved"],
             ["id": "EX2", "amount": 25.0, "managerDecision": "approved"],
-        ]
-        let rows = try XCTUnwrap(TimesheetOwnerChange.keepingStoredDecisions(next, stored: storedRows) as? [[String: Any]])
+        ] as [[String: Any]]]
+        let kept = TimesheetOwnerChange.keepingStoredDecisions(in: next, stored: storedWithDecision("declined"))
+        let rows = try XCTUnwrap(kept["expenseEntries"] as? [[String: Any]])
         XCTAssertEqual(rows.count, 2)
         XCTAssertEqual(rows[0]["managerDecision"] as? String, "declined", "a declined £40.00 is not paid by the person's own save")
         XCTAssertEqual(rows[1]["managerDecision"] as? String, "approved")
+        XCTAssertEqual(kept["managerNote"] as? String, "TEST-Note")
+    }
+
+    func testADecisionOnAnEntryStoredWithoutAnIdStays() throws {
+        let server = storedWithDecision("edited", revised: 20, withId: false)
+        let storedRow = try XCTUnwrap((server["expenseEntries"] as? [[String: Any]])?.first)
+        let id = try XCTUnwrap(CanonicalBusinessEngine.timesheetEntryId(
+            sheetDocumentId: "timesheet_op_1794787200", kind: "expense", index: 0, entry: storedRow
+        ))
+        let read = try XCTUnwrap(CanonicalBusinessEngine.parseTimesheetEntries(
+            sheetDocumentId: "timesheet_op_1794787200", sheet: server, ownerUserIds: ["op"]
+        )?.rows("expenseEntries").first)
+        XCTAssertEqual(read.id, id, "the id this app reads the entry under, and saves it with")
+
+        let next: [String: Any] = ["expenseEntries": [["id": id, "amount": 40.0, "managerDecision": "approved"]] as [[String: Any]]]
+        let kept = TimesheetOwnerChange.keepingStoredDecisions(in: next, stored: server)
+        let row = try XCTUnwrap((kept["expenseEntries"] as? [[String: Any]])?.first)
+        XCTAssertEqual(row["managerDecision"] as? String, "edited")
+        XCTAssertEqual(row["managerRevisedAmount"] as? Double, 20)
+    }
+
+    func testASelfSignedPersonsLaterChangeNeverPaysADeclinedEntry() throws {
+        // They changed the older sheet and signed again: only their own signature is on it now.
+        var before = signedDraft()
+        before.expenseEntries[0].managerDecision = .declined
+        before.priceWorkEntries = [TimesheetPriceWorkEntry(
+            id: UUID(), title: "TEST-Doors", details: "", jobNumber: "J1", agreedManagerName: "TEST-Manager", startDate: signedAt, amount: 300
+        )]
+        before.payrollLineReviews = ["L1": TimesheetPayrollLineReview(decision: .declined, revisedAmount: nil)]
+
+        let accepted = TimesheetOwnerChange.signaturesCleared(before, selfSigned: true)
+        XCTAssertNil(accepted.operativeSignedAt)
+        XCTAssertEqual(accepted.expenseEntries[0].managerDecision, .declined)
+        XCTAssertEqual(accepted.payrollLineReviews["L1"]?.decision, .declined)
+
+        let changes: [(inout TimesheetDraft) -> Void] = [
+            { $0.priceWorkEntries[0].amount = 350 },
+            { $0.priceWorkEntries.removeAll() },
+        ]
+        for change in changes {
+            let after = try XCTUnwrap(TimesheetOwnerChange.applying(change, to: before, clearingSignatures: true, selfSigned: true))
+            XCTAssertNil(after.operativeSignedAt)
+            XCTAssertEqual(after.expenseEntries[0].managerDecision, .declined)
+            XCTAssertEqual(after.payrollLineReviews["L1"]?.decision, .declined)
+        }
+
+        // A person with a line manager: as before 1.151.0 (a question for the owner).
+        let managed = try XCTUnwrap(TimesheetOwnerChange.applying(changes[0], to: before, clearingSignatures: true, selfSigned: false))
+        XCTAssertNil(managed.operativeSignedAt)
+        XCTAssertEqual(managed.expenseEntries[0].managerDecision, .approved)
+        XCTAssertEqual(managed.priceWorkEntries[0].amount, 350)
+        XCTAssertTrue(TimesheetOwnerChange.keepsStoredDecisions(subjectHasLineManager: false))
+        XCTAssertFalse(TimesheetOwnerChange.keepsStoredDecisions(subjectHasLineManager: true))
+    }
+
+    func testARaisedAmountGoesBackToTheEntrysOwnWithTheOldSignOff() throws {
+        var before = signedDraft(lineManager: true)
+        before.expenseEntries[0].managerDecision = .edited
+        before.expenseEntries[0].managerRevisedAmount = 60
+        let after = try XCTUnwrap(TimesheetOwnerChange.applying(
+            { $0.expenseEntries.append(self.expense("TEST-Fuel", 25)) }, to: before, clearingSignatures: false, selfSigned: true
+        ))
+        XCTAssertNil(after.managerSignedAt)
+        XCTAssertEqual(after.expenseEntries[0].managerDecision, .approved, "as the sheet reads once it is saved")
+        XCTAssertNil(after.expenseEntries[0].managerRevisedAmount)
+        XCTAssertEqual(after.expenseEntries.map(\.amount), [40, 25])
     }
 }
