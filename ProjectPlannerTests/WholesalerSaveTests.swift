@@ -46,6 +46,18 @@ final class WholesalerSaveTests: XCTestCase {
         XCTAssertTrue(saved[2]["createdAt"] is Timestamp)
     }
 
+    /// A time goes back to the server exactly: whole seconds and whole milliseconds, not the nearest `Date`.
+    func testATimeInMillisecondsKeepsItsMillisecond() {
+        for ms in 0..<1000 {
+            let stamp = ScriptFirestoreValue.timestamp(ms: 1_700_000_000_000 + ms)
+            XCTAssertEqual(stamp, Timestamp(seconds: 1_700_000_000, nanoseconds: Int32(ms) * 1_000_000), "\(ms) ms")
+        }
+        XCTAssertEqual(ScriptFirestoreValue.timestamp(ms: -1), Timestamp(seconds: -1, nanoseconds: 999_000_000), "before 1970")
+        XCTAssertNil(ScriptFirestoreValue.timestamp(ms: 1e18), "Firestore holds no such year")
+        XCTAssertNil(ScriptFirestoreValue.timestamp(ms: true))
+        XCTAssertNil(ScriptFirestoreValue.timestamp(ms: nil))
+    }
+
     func testAClearedMobileIsStoredEmpty() throws {
         let stored: [[String: Any]] = [["id": "TEST-A", "name": "TEST-Sam", "email": "sam@test.com", "phone": "1", "createdAt": made, "isPrimary": true]]
         var item = try wholesaler(stored)

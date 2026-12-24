@@ -86,12 +86,15 @@ nonisolated enum ScriptFirestoreValue {
         return value
     }
 
-    /// Epoch milliseconds as a Timestamp (what a script `…Ms` / `date` instant field stores).
+    /// Epoch milliseconds as a Timestamp (what a script `…Ms` / `date` instant field stores). Whole seconds and whole
+    /// milliseconds, never through `Date`: .123 s would be stored as 122,999,906 ns, which the script reads back as
+    /// 122 ms, so a time would move back 1 ms at a save. Nil outside the years 1 to 9999, which Firestore refuses.
     static func timestamp(ms value: Any?) -> Timestamp? {
         guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
-        let ms = number.doubleValue
-        guard ms.isFinite else { return nil }
-        return Timestamp(date: Date(timeIntervalSince1970: ms / 1000))
+        let ms = number.doubleValue.rounded()
+        guard ms.isFinite, ms >= -62_135_596_800_000, ms <= 253_402_300_799_999 else { return nil }
+        let seconds = (ms / 1000).rounded(.down)
+        return Timestamp(seconds: Int64(seconds), nanoseconds: Int32(ms - seconds * 1000) * 1_000_000)
     }
 }
 
