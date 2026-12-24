@@ -33,6 +33,31 @@ final class ScheduleCalendarTests: XCTestCase {
         )
     }
 
+    private func instants(_ key: String) throws -> [String?] {
+        let booking = LogicFixtures.booking(on: try day(key), slot: .customHours, start: "07:30", end: "16:00")
+        let week = try XCTUnwrap(ScheduleCalendarInput.week(bookings: [booking], managerBookings: [], jobs: []))
+        let event = try XCTUnwrap(week.events.first)
+        XCTAssertEqual(event.startLocal, "\(key)T07:30")
+        XCTAssertEqual(event.endLocal, "\(key)T16:00")
+        return [event.start, event.end].map { $0.map { ISO8601DateFormatter().string(from: $0) } }
+    }
+
+    /// 07:30 to 16:00 on both clock-change Sundays, and the days either side, in a UK company.
+    func testTheClockChangeDays() throws {
+        XCTAssertEqual(try instants("2026-03-28"), ["2026-03-28T07:30:00Z", "2026-03-28T16:00:00Z"])
+        XCTAssertEqual(try instants("2026-03-29"), ["2026-03-29T06:30:00Z", "2026-03-29T15:00:00Z"])
+        XCTAssertEqual(try instants("2026-10-24"), ["2026-10-24T06:30:00Z", "2026-10-24T15:00:00Z"])
+        XCTAssertEqual(try instants("2026-10-25"), ["2026-10-25T07:30:00Z", "2026-10-25T16:00:00Z"])
+    }
+
+    /// The company's own time zone, not London's or the phone's: Sydney is 11 hours ahead in December.
+    func testACompanyOutsideTheUK() throws {
+        OrganizationRulebookContext.update(from: Organization(firestoreDocumentId: "TEST-ORG-AU", name: "TEST-Company AU", countryCode: "AU"))
+        defer { OrganizationRulebookContext.update(from: nil) }
+        XCTAssertEqual(OrganizationRulebookContext.timeZoneIdentifier, "Australia/Sydney")
+        XCTAssertEqual(try instants("2026-12-21"), ["2026-12-20T20:30:00Z", "2026-12-21T05:00:00Z"])
+    }
+
     /// With no script answer the button says so, never "No bookings this week to add."
     func testNoScriptAnswerIsNotAnEmptyWeek() {
         XCTAssertNil(CanonicalBusinessEngine.scheduleCalendarEvents(["timeZone": Date()])) // not JSON: never asked
