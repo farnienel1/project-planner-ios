@@ -2663,7 +2663,17 @@ class FirebaseBackend: ObservableObject {
         
         // RULEBOOK 1.6.0 §1, §11: a partial update of the fields `clientWriteFields` names (a new client is
         // created whole). `id`, `createdAt` and `organizationId` are written on create only.
-        let data = Self.clientDocumentPayload(client, organizationId: orgId)
+        // RULEBOOK 1.158.0 §1 `clientCreateDocument`: a new client's fields, the same eight as before.
+        let data: [String: Any]
+        if mode == .create {
+            guard var created = CanonicalBusinessEngine.clientCreateFields(client, organizationId: orgId) else {
+                throw CanonicalWriteUnavailableError(function: "clientCreateDocument")
+            }
+            created["createdAt"] = Timestamp(date: client.createdAt)
+            data = created
+        } else {
+            data = Self.clientDocumentPayload(client, organizationId: orgId)
+        }
         
         print("🔥🔥🔥 DEBUG: Saving client to organizations/\(orgId)/clients/\(client.documentId)")
         

@@ -306,11 +306,11 @@ nonisolated enum VariationNumbering {
     }
 
     static func parentName(jobNumber: String, siteName: String) -> String {
-        let job = jobNumber.trimmingCharacters(in: .whitespacesAndNewlines)
-        let site = siteName.trimmingCharacters(in: .whitespacesAndNewlines)
-        if job.isEmpty { return site }
-        if site.isEmpty { return job }
-        return "\(job) · \(site)"
+        // RULEBOOK 1.158.0 §22 `variationParentName`. With neither a number nor a name the rule says "Job"; the owner has
+        // not chosen that yet, so this app keeps its blank.
+        guard !(jobNumber + siteName).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return "" }
+        let job: [String: Any] = ["jobNumber": jobNumber, "siteName": siteName]
+        return CanonicalBusinessEngine.callJSON("variationParentName", arguments: [job]) as? String ?? siteName
     }
 }
 
