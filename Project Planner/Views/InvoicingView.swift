@@ -1366,7 +1366,7 @@ enum TimesheetDraftStore {
             loaded: loadedCopy(userId: userId, weekStart: weekStart, organizationId: organizationId),
             rosterLoaded: RulebookRosterSnapshot.hasLoaded
         )
-        // The sheet as the person left it, before unseen evidence is added back: that is not their change.
+        // The sheet as the editor left it, before unseen evidence is added back: that is not their change.
         let edited = draft
         guard let draft = prepared.draft else { return prepared.refusal ?? rosterNotLoadedMessage }
         // RULEBOOK 1.151.0 §8 (owner decisions 23 Dec): changing price work or an expense takes the signature off in the
@@ -1644,8 +1644,9 @@ enum TimesheetDraftStore {
         }
         // What this device wrote is now its loaded copy (the base of the next save). RULEBOOK 1.47.0 §8 (web third review
         // #325): the record's server time was written once with this save, so the flag is cleared — a later save never
-        // re-stamps it.
-        var written = TimesheetOwnerChange.clearing(Set(signatures.cleared.keys), in: draft)
+        // re-stamps it. The sheet as this editor has it (`edited`): evidence only the save added back is still unseen here, so
+        // the next save neither takes it off nor reads it as the person's change.
+        var written = TimesheetOwnerChange.clearing(Set(signatures.cleared.keys), in: edited)
         if changed["operativeSignedBookingsAt"] != nil { written.operativeSignedBookingsAtPending = nil }
         rememberLoadedCopy(written, userId: userId, weekStart: weekStart, organizationId: organizationId)
         if changed["operativeSignedBookingsAt"] != nil {

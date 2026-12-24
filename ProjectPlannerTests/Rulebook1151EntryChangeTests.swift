@@ -48,6 +48,11 @@ final class Rulebook1151EntryChangeTests: XCTestCase {
         return sheet
     }
 
+    private func source(_ path: String) throws -> String {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        return try String(contentsOf: root.appendingPathComponent(path), encoding: .utf8)
+    }
+
     private func answer(
         _ next: TimesheetDraft,
         stored server: [String: Any],
@@ -241,6 +246,33 @@ final class Rulebook1151EntryChangeTests: XCTestCase {
             XCTAssertNil(edited.operativeSignedAt)
             XCTAssertEqual(edited.expenseEntries[0].amount, 41)
         }
+    }
+
+    func testASecondSaveKeepsAFileThisScreenNeverSawAndTheSignature() throws {
+        // Opened before the people list loaded: the stored expense has a file under the person's other id, not shown here.
+        let screen = signedDraft()
+        var withFile = screen
+        let file = PayeClaimEvidence(
+            path: "organizations/TEST-ORG/payeClaims/older-id/TEST-a.jpg", name: "TEST-a.jpg", kind: "photo", contentType: nil, auditId: nil
+        )
+        withFile.expenseEntries[0].evidence = [file]
+        let server = stored(withFile)
+        var note = screen
+        note.managerNote = "TEST-Note"
+
+        // What a save remembers is the sheet as this screen has it (`edited`), so the next save starts from the same place.
+        let view = try source("Project Planner/Views/InvoicingView.swift")
+        XCTAssertTrue(view.contains("var written = TimesheetOwnerChange.clearing(Set(signatures.cleared.keys), in: edited)"))
+        let second = TimesheetDraftStore.preparedForSave(note, server: server, loaded: screen, rosterLoaded: true)
+        XCTAssertEqual(second.draft?.expenseEntries[0].evidence.map(\.path), [file.path], "the file stays on the sheet")
+        let result = try XCTUnwrap(answer(note, stored: server, loaded: screen, lineManager: true))
+        XCTAssertNil(result.refusal)
+        XCTAssertTrue(result.cleared.isEmpty, "a note is not an entry change")
+
+        // Remembering the sheet with the file added back did both.
+        let before = TimesheetDraftStore.preparedForSave(note, server: server, loaded: withFile, rosterLoaded: true)
+        XCTAssertEqual(before.draft?.expenseEntries[0].evidence, [])
+        XCTAssertEqual(answer(note, stored: server, loaded: withFile, lineManager: true)?.cleared.isEmpty, false)
     }
 
     func testARaisedAmountGoesBackToTheEntrysOwnWithTheOldSignOff() throws {
