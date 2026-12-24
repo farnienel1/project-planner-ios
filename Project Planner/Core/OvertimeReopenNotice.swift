@@ -5,7 +5,7 @@
 //  RULEBOOK 1.33.0 §25 (owner 6 Nov, reopen), the iOS counterpart of web `lib/overtime/overtimeReopenNotice.ts` and its
 //  callers in `bookingStore.ts` / `managerScheduleStore.ts`: after a labour or manager site booking is changed or deleted
 //  on this phone, the PAYE overtime line it carried reopens and the person (and their line manager when the line had been
-//  returned) is told. The rules are `overtimeLineReopened`, `overtimeReopenedRecipients` and `overtimeReopenedMessage`
+//  returned) is told. The rule is `overtimeReopenedNotifications`
 //  (`NotificationService.notifyOvertimeLineReopened`); this file only turns the store rows into the rulebook's booking
 //  inputs and sends the notice after the write. Best effort: it never blocks or undoes the booking edit.
 //
@@ -19,20 +19,26 @@ enum OvertimeReopenNotice {
 
     /// A labour booking changed (`after`) or deleted (`after` nil) on this phone. `organizationId` is the company the
     /// write went to (an outbox replay passes its entry's); nil means the open one (an online edit on screen).
-    static func labour(before: Booking, after: Booking?, organizationId: String? = nil) {
+    /// `changeId`: the outbox entry's id on a replay, so the same queued change never tells anyone twice (RULEBOOK 1.159.0).
+    static func labour(before: Booking, after: Booking?, organizationId: String? = nil, changeId: String? = nil) {
         send(
             before: OvertimeBookingInputs.labour(before),
             after: after.map { OvertimeBookingInputs.labour($0) },
-            organizationId: organizationId
+            organizationId: organizationId,
+            changeId: changeId
         )
     }
 
-    /// A manager site booking changed (`after`) or deleted (`after` nil) on this phone. `organizationId` as `labour`.
-    static func managerSite(before: ManagerSiteBooking, after: ManagerSiteBooking?, organizationId: String? = nil) {
+    /// A manager site booking changed (`after`) or deleted (`after` nil) on this phone. `organizationId` and `changeId`
+    /// as `labour`.
+    static func managerSite(
+        before: ManagerSiteBooking, after: ManagerSiteBooking?, organizationId: String? = nil, changeId: String? = nil
+    ) {
         send(
             before: OvertimeBookingInputs.managerSite(before),
             after: after.map { OvertimeBookingInputs.managerSite($0) },
-            organizationId: organizationId
+            organizationId: organizationId,
+            changeId: changeId
         )
     }
 
@@ -45,10 +51,12 @@ enum OvertimeReopenNotice {
         return organizationIdsMatch(writtenOrganizationId, openOrganizationId)
     }
 
-    private static func send(before: OvertimeBookingInput, after: OvertimeBookingInput?, organizationId: String?) {
+    private static func send(before: OvertimeBookingInput, after: OvertimeBookingInput?, organizationId: String?, changeId: String?) {
         guard let service else { return }
         Task { @MainActor in
-            await service.notifyOvertimeLineReopened(before: before, after: after, organizationId: organizationId)
+            await service.notifyOvertimeLineReopened(
+                before: before, after: after, organizationId: organizationId, changeId: changeId
+            )
         }
     }
 }

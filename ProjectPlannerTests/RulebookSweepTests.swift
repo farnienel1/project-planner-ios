@@ -30,8 +30,10 @@ final class RulebookSweepTests: XCTestCase {
         let saturday = LogicFixtures.holiday(userId: "user-1", start: orgDay("2026-11-07"), end: orgDay("2026-11-07"))
         XCTAssertEqual(AnnualLeaveDateFormat.leaveDays(saturday), 1)
 
-        let span = AnnualLeaveDisplaySpan(bookings: [request, saturday])
-        XCTAssertEqual(span.dayTotal, 3)
+        // Booked back to back they are two rows, each with its own days (RULEBOOK 1.160.0: "never joined"), 3 in all.
+        let lists = CanonicalBusinessEngine.leavePhoneLists([saturday, request], selfBooks: false, todayDayKey: "2026-11-01")
+        XCTAssertEqual(lists?.upcoming.map(\.id), [request.id, saturday.id])
+        XCTAssertEqual(lists?.upcoming.reduce(0.0) { $0 + AnnualLeaveDateFormat.leaveDays($1) }, 3)
     }
 
     // MARK: 2. Leave balance matching (`leaveRecordsForAccount`)

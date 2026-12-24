@@ -1341,9 +1341,10 @@ struct ManagerScheduleContentView: View {
             Text(weekendMixMessage ?? "")
         }
         .sheet(isPresented: $showingCalendarDestinationPicker) {
+            let week = calendarWeek
             ScheduleCalendarDestinationPicker(
-                events: weekExportEvents,
-                onResult: { addToCalendarMessage = $0 },
+                events: week.events,
+                onResult: { addToCalendarMessage = week.adding(leftOutTo: $0) },
                 onDismiss: { showingCalendarDestinationPicker = false }
             )
         }
@@ -2218,35 +2219,20 @@ struct ManagerScheduleContentView: View {
         weekDates.flatMap { myOperativeBookings(on: $0) }
     }
 
-    private var weekExportEvents: [ScheduleCalendarEvent] {
-        var events: [ScheduleCalendarEvent] = []
-        for b in myManagerBookingsThisWeek {
-            let policy = payrollPolicy(for: b.date)
-            let block = b.calendarBlock(on: b.date, policy: policy)
-            events.append(ScheduleCalendarEvent(
-                title: "\(locationNameString(for: b)) – \(b.scheduleLabel(policy: policy))",
-                start: block.start,
-                end: block.end
-            ))
-        }
-        for b in myOperativeBookingsThisWeek {
-            guard let project = projectStore.projects.first(where: { $0.id == b.projectId }) ??
-                    projectStore.smallWorks.first(where: { $0.id == b.projectId }) else { continue }
-            let policy = payrollPolicy(for: b.date)
-            let block = b.calendarBlock(on: b.date, policy: policy)
-            events.append(ScheduleCalendarEvent(
-                title: "\(project.jobNumber) \(project.siteName) – \(b.scheduleLabel(policy: policy))",
-                start: block.start,
-                end: block.end
-            ))
-        }
-        return events
+    /// RULEBOOK 1.153.0 §10 `scheduleCalendarEvents` over the week's bookings shown here.
+    private var calendarWeek: ScheduleCalendarWeek {
+        ScheduleCalendarInput.week(
+            bookings: myOperativeBookingsThisWeek,
+            managerBookings: myManagerBookingsThisWeek,
+            jobs: projectStore.projects + projectStore.smallWorks
+        )
     }
 
     private var addManagerWeekToCalendarButton: some View {
         Button {
-            if weekExportEvents.isEmpty {
-                addToCalendarMessage = "No bookings this week to add."
+            let week = calendarWeek
+            if week.events.isEmpty {
+                addToCalendarMessage = week.adding(leftOutTo: "No bookings this week to add.")
             } else {
                 showingCalendarDestinationPicker = true
             }
@@ -3062,9 +3048,10 @@ struct OperativeScheduleContentView: View {
             if let msg = addToCalendarMessage { Text(msg) }
         }
         .sheet(isPresented: $showingCalendarDestinationPicker) {
+            let week = calendarWeek
             ScheduleCalendarDestinationPicker(
-                events: weekExportEvents,
-                onResult: { addToCalendarMessage = $0 },
+                events: week.events,
+                onResult: { addToCalendarMessage = week.adding(leftOutTo: $0) },
                 onDismiss: { showingCalendarDestinationPicker = false }
             )
         }
@@ -3283,35 +3270,20 @@ struct OperativeScheduleContentView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private var weekExportEvents: [ScheduleCalendarEvent] {
-        var events: [ScheduleCalendarEvent] = []
-        for b in myBookingsThisWeek {
-            guard let project = projectStore.projects.first(where: { $0.id == b.projectId }) ??
-                    projectStore.smallWorks.first(where: { $0.id == b.projectId }) else { continue }
-            let policy = payrollPolicy(for: b.date)
-            let block = b.calendarBlock(on: b.date, policy: policy)
-            events.append(ScheduleCalendarEvent(
-                title: "\(project.jobNumber) \(project.siteName) – \(b.scheduleLabel(policy: policy))",
-                start: block.start,
-                end: block.end
-            ))
-        }
-        for b in myManagerAttendanceThisWeek {
-            let policy = payrollPolicy(for: b.date)
-            let block = b.calendarBlock(on: b.date, policy: policy)
-            events.append(ScheduleCalendarEvent(
-                title: "\(managerSelfBookingTitle(b)) – \(b.scheduleLabel(policy: policy))",
-                start: block.start,
-                end: block.end
-            ))
-        }
-        return events
+    /// RULEBOOK 1.153.0 §10 `scheduleCalendarEvents` over the week's bookings shown here.
+    private var calendarWeek: ScheduleCalendarWeek {
+        ScheduleCalendarInput.week(
+            bookings: myBookingsThisWeek,
+            managerBookings: myManagerAttendanceThisWeek,
+            jobs: projectStore.projects + projectStore.smallWorks
+        )
     }
 
     private var addToCalendarButton: some View {
         Button {
-            if weekExportEvents.isEmpty {
-                addToCalendarMessage = "No bookings this week to add."
+            let week = calendarWeek
+            if week.events.isEmpty {
+                addToCalendarMessage = week.adding(leftOutTo: "No bookings this week to add.")
             } else {
                 showingCalendarDestinationPicker = true
             }

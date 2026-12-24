@@ -347,8 +347,9 @@ enum OfflineSyncCoordinator {
                 if FirestoreWriteAck.isPendingInSDK(error), payload.changedFields != nil, let previous = payload.previousBooking {
                     let after = payload.booking
                     let organizationId = entry.organizationId
+                    let changeId = entry.id.uuidString
                     SDKPendingWrites.shared.whenConfirmed(ticket: FirestoreWriteAck.pendingTicket(error)) {
-                        OvertimeReopenNotice.labour(before: previous, after: after, organizationId: organizationId)
+                        OvertimeReopenNotice.labour(before: previous, after: after, organizationId: organizationId, changeId: changeId)
                     }
                 }
                 throw error
@@ -357,7 +358,7 @@ enum OfflineSyncCoordinator {
             // (web notifies after its online write; best effort).
             // Only judged in the company it was written to (skipped when another company is open now).
             if payload.changedFields != nil, let previous = payload.previousBooking {
-                OvertimeReopenNotice.labour(before: previous, after: payload.booking, organizationId: entry.organizationId)
+                OvertimeReopenNotice.labour(before: previous, after: payload.booking, organizationId: entry.organizationId, changeId: entry.id.uuidString)
             }
 
         case .deleteBooking, .deleteManagerSiteBooking:
@@ -379,14 +380,15 @@ enum OfflineSyncCoordinator {
                 if FirestoreWriteAck.isPendingInSDK(error), payload.changedFields != nil, let previous = payload.previousBooking {
                     let after = payload.booking
                     let organizationId = entry.organizationId
+                    let changeId = entry.id.uuidString
                     SDKPendingWrites.shared.whenConfirmed(ticket: FirestoreWriteAck.pendingTicket(error)) {
-                        OvertimeReopenNotice.managerSite(before: previous, after: after, organizationId: organizationId)
+                        OvertimeReopenNotice.managerSite(before: previous, after: after, organizationId: organizationId, changeId: changeId)
                     }
                 }
                 throw error
             }
             if payload.changedFields != nil, let previous = payload.previousBooking {
-                OvertimeReopenNotice.managerSite(before: previous, after: payload.booking, organizationId: entry.organizationId)
+                OvertimeReopenNotice.managerSite(before: previous, after: payload.booking, organizationId: entry.organizationId, changeId: entry.id.uuidString)
             }
 
         case .saveMaterialItem:
@@ -498,9 +500,9 @@ enum OfflineSyncCoordinator {
         case "apply":
             // RULEBOOK 1.33.0 §25 reopen: the queued delete was written now (best effort, after the write).
             if let booking = payload.labourBooking {
-                OvertimeReopenNotice.labour(before: booking, after: nil, organizationId: entry.organizationId)
+                OvertimeReopenNotice.labour(before: booking, after: nil, organizationId: entry.organizationId, changeId: entry.id.uuidString)
             } else if let booking = payload.managerBooking {
-                OvertimeReopenNotice.managerSite(before: booking, after: nil, organizationId: entry.organizationId)
+                OvertimeReopenNotice.managerSite(before: booking, after: nil, organizationId: entry.organizationId, changeId: entry.id.uuidString)
             }
             return
         case "alreadyGone", "dropLocal":
@@ -546,10 +548,10 @@ enum OfflineSyncCoordinator {
             let deleted = Set(result.deletes.map { "\($0.collection)/\($0.bookingId.lowercased())" })
             for row in payload.replaced where deleted.contains("\(row.collection)/\(row.documentId.lowercased())") {
                 if let booking = row.labourBooking {
-                    OvertimeReopenNotice.labour(before: booking, after: nil, organizationId: entry.organizationId)
+                    OvertimeReopenNotice.labour(before: booking, after: nil, organizationId: entry.organizationId, changeId: entry.id.uuidString)
                     BookingCancelledNotice.labour(booking, organizationId: entry.organizationId)
                 } else if let booking = row.managerBooking {
-                    OvertimeReopenNotice.managerSite(before: booking, after: nil, organizationId: entry.organizationId)
+                    OvertimeReopenNotice.managerSite(before: booking, after: nil, organizationId: entry.organizationId, changeId: entry.id.uuidString)
                     BookingCancelledNotice.managerSite(booking, organizationId: entry.organizationId)
                 }
             }

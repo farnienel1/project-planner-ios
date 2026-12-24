@@ -266,6 +266,28 @@ final class Rulebook1330OvertimeTests: XCTestCase {
         XCTAssertTrue(direct.hoursChanged)
     }
 
+    /// RULEBOOK 1.159.0 (P573): the same queued change replayed twice gives the same row, so nobody is told twice.
+    func testAReplayedChangeGivesTheSameReopenRow() throws {
+        let b1 = booking("TEST-B1", "2026-11-04", "06:30", "14:00")
+        let review = try XCTUnwrap(CanonicalBusinessEngine.parseOvertimeReviewDocument(docId: "TEST-sam_TEST-B1", data: [
+            "userId": "TEST-sam", "bookingId": "TEST-B1", "decision": "approved",
+            "fingerprint": CanonicalBusinessEngine.overtimeBookingFingerprint(b1), "requestId": "TEST-R1",
+        ]))
+        func rows(_ changeId: String) -> [OvertimeReopenedNotificationRow] {
+            CanonicalBusinessEngine.overtimeReopenedNotifications(
+                organizationId: "TEST-ORG", before: b1, after: nil, organization: org, roster: roster, operatives: [],
+                actorUserId: "TEST-adm", personName: "Sam Test", reviews: [review], requests: [], changeId: changeId
+            )
+        }
+        let first = rows("TEST-ENTRY-1")
+        XCTAssertEqual(first.map(\.userId), ["TEST-sam", "TEST-lm"])
+        XCTAssertEqual(first.map(\.type), ["overtime_request_reviewed", "overtime_request_submitted"])
+        XCTAssertEqual(first.map(\.deepLinkUserId), [nil, "TEST-sam"])
+        XCTAssertTrue(first.allSatisfy { UUID(uuidString: $0.id ?? "") != nil })
+        XCTAssertEqual(rows("TEST-ENTRY-1"), first)
+        XCTAssertNotEqual(rows("TEST-ENTRY-2").map(\.id), first.map(\.id))
+    }
+
     // MARK: Notices and where they open
 
     func testSendReturnAndReopenNotices() throws {

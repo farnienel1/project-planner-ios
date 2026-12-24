@@ -36,7 +36,7 @@ final class RulebookBypassGuardTests: XCTestCase {
 
     /// Files the ratchet does not count, with the reason.
     private static let allowList: [String: String] = [
-        "Views/ScheduleCalendarExport.swift": "Event instants come from the organisation zone (`calendarBlock`); only the text and the stamps handed to the phone's own Calendar app are written in the device zone, by design.",
+        "Views/ScheduleCalendarExport.swift": "Events come from the rulebook in the organisation's zone (`scheduleCalendarEvents`); only the Outlook link, which has no time zone, writes the event's instant on the phone's own clock.",
         "Core/PlaygroundDemoSeeder.swift": "Builds TEST demo data for the playground and UI tests; never a business answer.",
         "Core/MondayFirstCalendarSupport.swift": "The Monday-first month-grid helper itself (display layout only).",
         "PPDesign/PPReferencePreviews.swift": "SwiftUI preview code; not shipped behaviour.",
@@ -121,7 +121,7 @@ final class RulebookBypassGuardTests: XCTestCase {
             "Views/OperativeAnnualLeaveViews.swift": 4,
             "Views/OrganisationSettingsHubView.swift": 2,
             "Views/Overtime/OvertimeViews.swift": 2,
-            "Views/ProjectDetailView.swift": 3,
+            "Views/ProjectDetailView.swift": 1,
             "Views/ProjectHealthSafetyView.swift": 4,
             "Views/SettingsView.swift": 5,
             "Views/TasksDetailView.swift": 2,
@@ -141,7 +141,7 @@ final class RulebookBypassGuardTests: XCTestCase {
             "Views/MyScheduleView.swift": 1,
             "Views/OperativeAnnualLeaveViews.swift": 2,
             "Views/OperativesView.swift": 1,
-            "Views/ProjectDetailView.swift": 2,
+            "Views/ProjectDetailView.swift": 1,
             "Views/ProjectsView.swift": 1,
             "Views/QualificationsManagementView.swift": 1,
             "Views/ScheduleOperativeView.swift": 1,

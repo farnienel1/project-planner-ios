@@ -1321,7 +1321,7 @@ struct BookLabourFlowView: View {
                         draftTimePicker(
                             title: "Start",
                             value: draft.startMinutes,
-                            allowedRange: 0...(max(0, draft.endMinutes - 30))
+                            allowedRange: BookLabourClockWheels.startRange(end: draft.endMinutes)
                         ) { value in
                             setOperativeDraft(
                                 for: project.id,
@@ -1331,7 +1331,7 @@ struct BookLabourFlowView: View {
                         draftTimePicker(
                             title: "End",
                             value: draft.endMinutes,
-                            allowedRange: (draft.startMinutes + 30)...(24 * 60)
+                            allowedRange: BookLabourClockWheels.endRange(start: draft.startMinutes)
                         ) { value in
                             setOperativeDraft(
                                 for: project.id,
@@ -1497,8 +1497,9 @@ struct BookLabourFlowView: View {
 
     private func setOperativeDraft(for projectId: UUID, draft: OperativeRectifyDraft) {
         var adjusted = draft
-        adjusted.startMinutes = max(0, min(adjusted.startMinutes, 24 * 60))
-        adjusted.endMinutes = max(adjusted.startMinutes + 30, min(adjusted.endMinutes, 24 * 60))
+        let kept = BookLabourClockWheels.kept(start: draft.startMinutes, end: draft.endMinutes)
+        adjusted.startMinutes = kept.start
+        adjusted.endMinutes = kept.end
         operativeDraftByProjectId[projectId] = adjusted
     }
 
@@ -1518,7 +1519,9 @@ struct BookLabourFlowView: View {
         let latestEnd = intervals.map(\.1).max() ?? defaultStart
         let start = max(defaultStart, latestEnd)
         let end = start < defaultEnd ? defaultEnd : min(24 * 60, start + 60)
-        return .init(startMinutes: start, endMinutes: max(start + 30, end), breakRemoved: timeline.allHoursAtMultiplier)
+        // Kept inside the day: with somebody booked up to midnight or past it, the page opened on times no wheel has.
+        let opened = BookLabourClockWheels.kept(start: start, end: end)
+        return .init(startMinutes: opened.start, endMinutes: opened.end, breakRemoved: timeline.allHoursAtMultiplier)
     }
 
     /// The picked person's ids (`resolveBookingPerson`, `bookingIdsForAccount`), so a booking under their old catalogue
@@ -1574,7 +1577,8 @@ struct BookLabourFlowView: View {
                 get: { safeValue },
                 set: { onChange($0) }
             )) {
-                ForEach(Array(stride(from: 0, through: 24 * 60, by: 30)), id: \.self) { minute in
+                // RULEBOOK §37: quarter hours, 00:00 to 23:45 (`BOOKING_TIME_STEP_MINUTES`, `BOOKING_WHEEL_LATEST`).
+                ForEach(BookLabourClockWheels.minutes, id: \.self) { minute in
                     if minute >= allowedRange.lowerBound && minute <= allowedRange.upperBound {
                         Text(timeText(from: minute)).tag(minute)
                     }

@@ -126,6 +126,18 @@ struct WarningsComputationSnapshot: Sendable {
         case workingFromHome
         case siteSurvey
         case custom
+
+        /// The stored `locationType`, as the rulebook reads it (`managerSiteBookingDisplayTitle`).
+        nonisolated var storedType: String {
+            switch self {
+            case .project: return "project"
+            case .smallWork: return "small_work"
+            case .office: return "office"
+            case .workingFromHome: return "working_from_home"
+            case .siteSurvey: return "site_survey"
+            case .custom: return "custom"
+            }
+        }
     }
 
     struct ManagerBookingSnapshot: Sendable {
@@ -618,6 +630,8 @@ enum WarningsComputation {
                     isActive: true,
                     qualificationExpiries: []
                 )
+                // RULEBOOK 1.159.0 §5 (owner 23 Dec, P598): an erased person has no double-booking card; their bookings stay.
+                if CanonicalBusinessEngine.isErasedPersonName(operative.name) { continue }
                 // RULEBOOK 1.53.0: dated on the group's own day (an overnight booking ending this morning clashes here).
                 let day = CanonicalBusinessEngine.date(fromDayKey: group.dayKey, calendar: cal) ?? sortedCluster[0].dayStart
                 let entries = sortedCluster.map { booking in
@@ -668,6 +682,8 @@ enum WarningsComputation {
                 let user = usersById[userId]
                 let kind = clashPersonKind(for: user)
                 let person = user?.displayName ?? userId
+                // RULEBOOK 1.159.0 §5 (owner 23 Dec, P598): an erased person has no double-booking card; their bookings stay.
+                if CanonicalBusinessEngine.isErasedPersonName(person) { return }
                 // RULEBOOK 1.53.0: dated on the group's own day (organisation zone), never its first booking's.
                 let day = CanonicalBusinessEngine.date(fromDayKey: dayKey, calendar: cal) ?? sortedCluster[0].date
                 let entries = sortedCluster.map { $0.timelineEntry(projectsById: projectById) }
@@ -1376,8 +1392,7 @@ enum WarningsComputation {
     }
 
     /// `leave_clash` and `leave_cover` rows for approved leave inside the coverage window.
-    /// People are one entry per user (that user id, every alias id, and every operative id on the
-    /// email) plus a roster operative who has no user account. The script chooses the rows.
+    /// The script decides who each person is, what each booking is called and which rows there are.
     nonisolated private static func leaveRows(
         _ input: WarningsComputationSnapshot,
         coverageStart: Date,
@@ -1388,27 +1403,12 @@ enum WarningsComputation {
         let startKey = dayKeyString(coverageStart, calendar: calendar)
         let endKey = dayKeyString(coverageEnd, calendar: calendar)
 
-        var operativeIdsByEmail: [String: [String]] = [:]
-        for operative in input.operatives where !operative.emailLowercased.isEmpty {
-            let id = Booking.operativeMatchKey(for: operative.id)
-            if operativeIdsByEmail[operative.emailLowercased]?.contains(id) != true {
-                operativeIdsByEmail[operative.emailLowercased, default: []].append(id)
-            }
-        }
-
-        // RULEBOOK 1.53.0 (A3): one leave person per users document, with every other users id they go by
-        // (`formerUserIds`, `sameEmailUserIds`) as `aliasUserIds` — no copied rows under the alias ids.
-        var people: [CanonicalLeavePerson] = []
-        var aliasUserIds: [String: [String]] = [:]
-        var claimedEmails = Set<String>()
-        for user in input.users {
-            let email = user.emailLowercased
-            // RULEBOOK 1.102.0 §11 (review of #486, N2; web `leavePeopleFrom`): only people who can be booked
-            // (`isBookablePerson`) — a leave-cover row's "Book the AM / PM" opens Book labour, which lists only them.
-            // Their email is still claimed, so an Operatives row on it is not listed as a second person. Fails open.
-            let bookable = CanonicalBusinessEngine.isBookablePerson(row: CanonicalBusinessEngine.bookablePersonRow(
+        // RULEBOOK 1.148.0 §5, §9 `leaveCoverageRowsForDays`: who each person is (`leavePeopleFrom`: only people who can be
+        // booked, every id they go by), which bookings count, and what each one is called. Swift passes the lists.
+        let users: [[String: Any]] = input.users.map { user in
+            var row = CanonicalBusinessEngine.bookablePersonRow(
                 email: user.emailLowercased,
-                firstName: "",
+                firstName: user.displayName,
                 surname: "",
                 name: user.displayName,
                 displayName: user.displayName,
@@ -1416,102 +1416,90 @@ enum WarningsComputation {
                 status: user.status,
                 ghost: user.isGhost,
                 isActive: user.isActive
-            )) ?? true
-            if !bookable {
-                if !email.isEmpty { claimedEmails.insert(email) }
-                continue
-            }
-            let operativeIds = email.isEmpty ? [] : (operativeIdsByEmail[email] ?? [])
-            people.append(CanonicalLeavePerson(
-                personKey: user.id,
-                name: user.displayName,
-                userId: user.id,
-                operativeIds: operativeIds
-            ))
-            let aliases = (user.formerUserIds + user.sameEmailUserIds).filter { !$0.isEmpty && $0 != user.id }
-            if !aliases.isEmpty { aliasUserIds[user.id] = aliases }
-            if !email.isEmpty { claimedEmails.insert(email) }
+            )
+            row["id"] = user.id
+            row["formerUserIds"] = user.formerUserIds
+            row["sameEmailUserIds"] = user.sameEmailUserIds
+            return row
         }
-        for operative in input.operatives where !operative.isPlaceholder {
-            let email = operative.emailLowercased
-            if !email.isEmpty && claimedEmails.contains(email) { continue }
-            if !email.isEmpty { claimedEmails.insert(email) }
-            let ids = email.isEmpty
-                ? [Booking.operativeMatchKey(for: operative.id)]
-                : (operativeIdsByEmail[email] ?? [Booking.operativeMatchKey(for: operative.id)])
-            people.append(CanonicalLeavePerson(
-                personKey: Booking.operativeMatchKey(for: operative.id),
-                name: operative.name,
-                userId: nil,
-                operativeIds: ids
-            ))
+        let operatives: [[String: Any]] = input.operatives.map { operative in
+            [
+                "id": Booking.operativeMatchKey(for: operative.id),
+                "firstName": operative.name,
+                "lastName": "",
+                "email": operative.emailLowercased,
+            ]
         }
-
+        let projects: [[String: Any]] = input.projects.map { project in
+            ["id": project.id.uuidString, "jobNumber": project.jobNumber, "siteName": project.siteName]
+        }
         let excluded = storedExcludedUserIds(input.warningDetection.excludedUserIdsFromUnbookedWarnings)
 
-        var bookings: [CanonicalLeaveBooking] = []
+        var bookings: [[String: Any]] = []
         for booking in input.bookings where booking.isActiveStatus && booking.dayStart >= coverageStart && booking.dayStart <= coverageEnd {
-            bookings.append(CanonicalLeaveBooking(
-                id: booking.id.uuidString,
-                personId: Booking.operativeMatchKey(for: booking.operativeId),
-                kind: "operative",
-                dayKey: dayKeyString(booking.dayStart, calendar: calendar),
-                timeSlot: booking.timeSlot,
-                workStartTime: booking.workStart,
-                workEndTime: booking.workEnd,
-                label: booking.scheduleLabel
-            ))
+            bookings.append([
+                "id": booking.id.uuidString,
+                "operativeId": Booking.operativeMatchKey(for: booking.operativeId),
+                "projectId": booking.projectId.uuidString,
+                "status": BookingStatus.confirmed.rawValue,
+                "dayKey": dayKeyString(booking.dayStart, calendar: calendar),
+                "timeSlot": booking.timeSlot,
+                "workStartTime": booking.workStart ?? NSNull(),
+                "workEndTime": booking.workEnd ?? NSNull(),
+            ])
         }
+        var managerSiteBookings: [[String: Any]] = []
         for booking in input.managerSiteBookings where booking.dayStart >= coverageStart && booking.dayStart <= coverageEnd {
-            bookings.append(CanonicalLeaveBooking(
-                id: booking.id.uuidString,
-                personId: booking.userId,
-                kind: "manager",
-                dayKey: dayKeyString(booking.dayStart, calendar: calendar),
-                timeSlot: booking.timeSlot,
-                workStartTime: booking.workStart,
-                workEndTime: booking.workEnd,
-                label: booking.scheduleLabel
-            ))
+            managerSiteBookings.append([
+                "id": booking.id.uuidString,
+                "userId": booking.userId,
+                "dayKey": dayKeyString(booking.dayStart, calendar: calendar),
+                "timeSlot": booking.timeSlot,
+                "workStartTime": booking.workStart ?? NSNull(),
+                "workEndTime": booking.workEnd ?? NSNull(),
+                "locationType": booking.locationKind.storedType,
+                "locationId": booking.locationId?.uuidString ?? NSNull(),
+                "customLocationName": booking.customLocationName ?? NSNull(),
+            ])
         }
 
-        let leave: [CanonicalLeaveRecord] = input.holidayBookings.map { holiday in
-            CanonicalLeaveRecord(
-                id: holiday.id,
-                userId: holiday.userId,
-                operativeId: holiday.operativeId,
-                startDayKey: holiday.startDayKey,
-                endDayKey: holiday.endDayKey,
-                timeSlot: holiday.timeSlot,
-                approved: holiday.isApproved
-            )
+        let leave: [[String: Any]] = input.holidayBookings.map { holiday in
+            [
+                "id": holiday.id,
+                "userId": holiday.userId ?? NSNull(),
+                "operativeId": holiday.operativeId ?? NSNull(),
+                "startDayKey": holiday.startDayKey,
+                "endDayKey": holiday.endDayKey,
+                "timeSlot": holiday.timeSlot,
+                "approved": holiday.isApproved,
+            ]
         }
 
         let policy = input.payrollTimePolicy
-        let inputPayload = CanonicalLeaveCoverageInput(
-            timeZone: OrganizationRulebookContext.timeZoneIdentifier,
-            startDayKey: startKey,
-            endDayKey: endKey,
-            day: CanonicalStandardDayInput(
-                standardDayStart: policy.standardDayStart,
-                standardDayEnd: policy.standardDayEnd,
-                breakWindowStart: policy.breakWindowStart,
-                breakWindowEnd: policy.breakWindowEnd
-            ),
-            includeWeekends: input.warningDetection.includeWeekendsForUnbookedLabour,
-            excludedUserIds: excluded,
-            people: people,
-            leave: leave,
-            bookings: bookings,
+        let standardDay: [String: Any] = [
+            "standardDayStart": policy.standardDayStart,
+            "standardDayEnd": policy.standardDayEnd,
+            "breakWindowStart": policy.breakWindowStart,
+            "breakWindowEnd": policy.breakWindowEnd,
+        ]
+        // RULEBOOK 1.23.0 §5, §9: each day under its own working hours (the policy state, else this scan's standard day).
+        let windowDay: Any = input.payrollPolicyState ?? standardDay
+        guard let rows = CanonicalBusinessEngine.leaveCoverageRowsForDays([
+            "timeZone": OrganizationRulebookContext.timeZoneIdentifier,
+            "startDayKey": startKey,
+            "endDayKey": endKey,
+            "payrollPolicyState": windowDay,
+            "includeWeekends": input.warningDetection.includeWeekendsForUnbookedLabour,
+            "excludedUserIds": excluded,
+            "users": users,
+            "operatives": operatives,
+            "projects": projects,
+            "bookings": bookings,
+            "managerSiteBookings": managerSiteBookings,
+            "leave": leave,
             // RULEBOOK 1.120.0 §5: a half day on a bank holiday gives no `leave_cover` row.
-            bankHolidayDayKeys: input.bankHolidayDayKeys
-        )
-        // RULEBOOK 1.23.0 §5, §9: each day under its own working hours (`day` = the policy state, `standardDayOn`).
-        guard let rows = CanonicalBusinessEngine.leaveCoverageRows(
-            inputPayload,
-            day: input.payrollPolicyState,
-            aliasUserIds: aliasUserIds
-        ) else { return nil }
+            "bankHolidayDayKeys": input.bankHolidayDayKeys,
+        ]) else { return nil }
         // RULEBOOK 1.31.0 §5 `isWarningRowInScope`: the person (any id) or a job of a clashing booking.
         var jobOfBooking: [String: String] = [:]
         if scope != nil {
@@ -1527,13 +1515,6 @@ enum WarningsComputation {
                 personIds: [row.userId, row.operativeId, row.personKey].compactMap { $0 }
             )
         }
-        // The same working-hours input the rows were built with (the policy state, else this scan's standard day).
-        let windowDay: Any? = input.payrollPolicyState ?? [
-            "standardDayStart": policy.standardDayStart,
-            "standardDayEnd": policy.standardDayEnd,
-            "breakWindowStart": policy.breakWindowStart,
-            "breakWindowEnd": policy.breakWindowEnd,
-        ]
         return scopedRows.compactMap { row in
             guard let date = CanonicalBusinessEngine.date(fromDayKey: row.dayKey, calendar: calendar) else { return nil }
             let severity: Warning.WarningSeverity = row.kind == "leave_clash" || row.severity == "high" ? .high : .medium

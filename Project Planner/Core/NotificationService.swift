@@ -955,28 +955,18 @@ class NotificationService: ObservableObject {
     }
     
     /// Notifies the admins (`companyActivityRecipients`, never the person who dismissed it) when a warning is
-    /// dismissed. Appears in their notification centre.
-    func notifyWarningRemoved(warning: Warning, removedBy: String) async {
-        let detail = warning.removalNotificationDetail
-        let typeLabel: String = {
-            switch warning.type {
-            case .operativeBookingClash: return "Operative booking clash"
-            case .managerLocationClash: return warning.clashPersonKind?.bookingClashTitle ?? "Manager booking clash"
-            case .unbookedLabour: return "Unbooked labour"
-            case .annualLeave: return "Annual leave"
-            case .materialsCutoff: return "Materials cut-off"
-            case .qualificationExpiry: return "Qualification expiry"
-            case .operativeNotVerified: return "Operative not verified"
-            }
-        }()
-        // Unique per dismiss so repeated dismissals of different warnings never collapse in the inbox.
-        let dismissId = UUID()
+    /// dismissed. Appears in their notification centre. RULEBOOK 1.149.0 §5 `warningRemovedNotice`: its words, the
+    /// warning's own key, and one row per dismissal, so a retry never tells an admin twice.
+    /// `request` is the card's `warningDismissRequest` (`Warning.dismissRequest`).
+    func notifyWarningRemoved(request: [String: Any], removedBy: String) async {
+        guard let notice = CanonicalBusinessEngine.warningRemovedNotice(actorName: removedBy, request: request) else { return }
         await saveCompanyActivityNotice(
             type: .warningRemoved,
-            title: "Warning dismissed by \(removedBy)",
-            message: "\(removedBy) dismissed a \(typeLabel.lowercased()) warning. Dismissed warnings do not reappear.\n\n\(detail)",
+            title: notice.title,
+            message: notice.message,
             relatedId: nil,
-            dedupeKey: "warningRemoved|\(dismissId.uuidString)"
+            relatedKey: notice.relatedId,
+            dedupeKey: notice.dedupeKey ?? "warningRemoved|\(UUID().uuidString)"
         )
     }
     
@@ -1315,20 +1305,10 @@ class NotificationService: ObservableObject {
               let organizationId = firebaseBackend.currentOrganization?.firestoreDocumentId else { return }
         guard let targetId = holidayDecisionTarget(userId) else { return }
         let dateText = annualLeaveDateText(for: booking)
-        let message = "\(managerName) has cancelled your annual leave request for \(dateText)."
-        let dedupeId = syntheticNotificationId(from: "annualLeaveCancelled|\(booking.id.uuidString)|\(targetId)")
-        let notification = AppNotification(
-            id: dedupeId,
-            organizationId: organizationId,
-            // RULEBOOK 1.10.0 §13: its own type (was `holiday_request_declined`), to `holidayDecisionRecipients`.
-            type: .holidayCancelledByManager,
-            title: "Annual Leave Cancelled",
-            message: message,
-            userId: targetId,
-            relatedId: booking.id,
-            requiresPermission: nil
-        )
-        await saveNotification(notification)
+        // RULEBOOK 1.152.0 §13 `holidayCancelledByManagerNotice`: a blank name reads "Manager" (owner 21 Dec, P410).
+        var input = leaveNoticeInput(booking, recipientUserId: targetId)
+        input["managerName"] = managerName
+        await saveLeaveNotice(CanonicalBusinessEngine.leaveChangedNotice("holidayCancelledByManagerNotice", input: input))
         let email = userStore?.organizationUsers.first(where: { $0.id == targetId })?.email
             ?? userStore?.organizationUsers.first(where: { $0.id == userId })?.email
         let trimmedEmail = email?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -1387,38 +1367,45 @@ class NotificationService: ObservableObject {
         AnnualLeaveNoticeText.decisionDateText(booking)
     }
 
-    /// Sent when a manager/admin books approved annual leave on behalf of a team member.
-    func notifyAnnualLeaveBookingConfirmation(
-        userId: String,
-        bookingId: UUID,
-        bookedByName: String,
-        startDate: Date,
-        endDate: Date,
-        timeSlot: HolidayTimeSlot
-    ) async {
-        guard let firebaseBackend = firebaseBackend,
-              let organizationId = firebaseBackend.currentOrganization?.firestoreDocumentId else { return }
+    /// Sent when a manager/admin books approved annual leave on behalf of a team member, or changes its slot.
+    /// RULEBOOK 1.152.0 §13 `holidayBookedForYouNotice`: the words, the company's days, and the row's id. The signed-in
+    /// person's name, else their email, else "Your manager" (owner 21 Dec, P410).
+    func notifyAnnualLeaveBookingConfirmation(userId: String, booking: HolidayBooking) async {
         // `holidayDecisionRecipients`: the person whose leave was booked, unless they booked it themselves.
         guard let targetId = holidayDecisionTarget(userId) else { return }
-        let dateRange: String
-        if OrganizationRulebookContext.calendar.isDate(startDate, inSameDayAs: endDate) {
-            dateRange = startDate.formatted(date: .abbreviated, time: .omitted)
-        } else {
-            dateRange = "\(startDate.formatted(date: .abbreviated, time: .omitted)) – \(endDate.formatted(date: .abbreviated, time: .omitted))"
-        }
-        let dedupeId = syntheticNotificationId(from: "annualLeaveBooked|\(bookingId.uuidString)|\(targetId)")
-        let notification = AppNotification(
-            id: dedupeId,
+        var input = leaveNoticeInput(booking, recipientUserId: targetId)
+        input["bookedBy"] = userStore?.currentUser.map { Self.noticeActor($0) } ?? NSNull()
+        await saveLeaveNotice(CanonicalBusinessEngine.leaveChangedNotice("holidayBookedForYouNotice", input: input))
+    }
+
+    /// What `holidayBookedForYouNotice` and `holidayCancelledByManagerNotice` read about the leave and its person.
+    private func leaveNoticeInput(_ booking: HolidayBooking, recipientUserId: String) -> [String: Any] {
+        [
+            "holidayId": booking.documentId,
+            "recipientUserId": recipientUserId,
+            "startDayKey": booking.startDayKey,
+            "endDayKey": booking.endDayKey,
+            "timeSlot": booking.timeSlot.rawValue,
+            "person": ["ghost": userStore?.organizationUsers.first(where: { $0.id == recipientUserId })?.isGhost ?? false],
+        ]
+    }
+
+    private static func noticeActor(_ user: AppUser) -> [String: Any] {
+        ["firstName": user.firstName, "surname": user.surname, "email": user.email]
+    }
+
+    private func saveLeaveNotice(_ notice: LeaveChangedNoticeRow?) async {
+        guard let notice, let type = AppNotification.NotificationType(rawValue: notice.type),
+              let organizationId = firebaseBackend?.currentOrganization?.firestoreDocumentId else { return }
+        await saveNotification(AppNotification(
+            id: UUID(uuidString: notice.id) ?? UUID(),
             organizationId: organizationId,
-            // RULEBOOK 1.10.0 §13: its own type (was `holiday_request_approved`), to `holidayDecisionRecipients`.
-            type: .holidayBookedForYou,
-            title: "Annual Leave Booking Confirmation",
-            message: "\(bookedByName) booked your annual leave for \(dateRange) (\(timeSlot.rawValue)). Tap to view your annual leave.",
-            userId: targetId,
-            relatedId: bookingId,
-            requiresPermission: nil
-        )
-        await saveNotification(notification)
+            type: type,
+            title: notice.title,
+            message: notice.message,
+            userId: notice.userId,
+            relatedKey: notice.relatedId
+        ))
     }
 
     /// Sent when a user signs their timesheet (RULEBOOK §13): one row per `timesheetSubmittedRecipients(subject,
@@ -1704,10 +1691,12 @@ class NotificationService: ObservableObject {
     /// opens Users' → that person (`overtime_request_submitted`), as web. Best effort: never blocks the booking edit.
     /// `organizationId` is the company the booking write went to (nil: the open one). A write to another company is
     /// skipped (`OvertimeReopenNotice.noticeMayBeSent`): every input below is the open company's.
+    /// `changeId`: the outbox entry's id for a queued change; nil gives this change an id of its own.
     func notifyOvertimeLineReopened(
         before rawBefore: OvertimeBookingInput,
         after rawAfter: OvertimeBookingInput?,
-        organizationId writtenOrganizationId: String? = nil
+        organizationId writtenOrganizationId: String? = nil,
+        changeId: String? = nil
     ) async {
         guard let backend = firebaseBackend,
               let organizationId = backend.currentOrganization?.firestoreDocumentId,
@@ -1728,42 +1717,35 @@ class NotificationService: ObservableObject {
         // The editor may not read another person's overtime (only admins, the person and their line manager may).
         let records = await backend.readOvertimeRecords(userId: accountId)
         let organization = OvertimeOrganizationDocument.document(backend.currentOrganization)
-        let outcome = CanonicalBusinessEngine.overtimeLineReopened(
+        // RULEBOOK 1.146.0, 1.159.0 §25 `overtimeReopenedNotifications`: who is told, the words, where each row opens, and
+        // the row's id from this change, so the same queued change replayed twice tells them once.
+        let rows = CanonicalBusinessEngine.overtimeReopenedNotifications(
+            organizationId: organizationId,
             before: before,
             after: after,
             organization: organization,
-            reviews: records?.reviews,
-            requests: records?.requests
-        )
-        guard outcome.reopened else { return }
-        let recipients = CanonicalBusinessEngine.overtimeReopenedRecipients(
-            bookedId: before.personId,
-            actor: actorPerson,
             roster: recipientRoster,
             operatives: (operativeStore?.allOperatives ?? []).map { ["id": $0.documentId, "email": $0.email] as [String: Any] },
-            returned: outcome.returned
+            actorUserId: userStore?.currentUser?.id ?? Auth.auth().currentUser?.uid ?? "",
+            // RULEBOOK 1.134.0 §13 (row 14): `noticePersonName`.
+            personName: person.noticeName,
+            reviews: records?.reviews,
+            requests: records?.requests,
+            changeId: changeId ?? UUID().uuidString
         )
-        // RULEBOOK 1.134.0 §13 (row 14): `noticePersonName`.
-        let personName = person.noticeName
-        for userId in recipients {
-            let forPerson = userId == accountId
-            guard let notice = CanonicalBusinessEngine.overtimeReopenedMessage(
-                dayKey: before.dayKey,
-                jobNumber: before.jobNumber,
-                forLineManager: !forPerson,
-                personName: personName
-            ) else { continue }
-            let notification = AppNotification(
+        for row in rows {
+            guard let type = AppNotification.NotificationType(rawValue: row.type) else { continue }
+            await saveNotification(AppNotification(
+                id: row.id.flatMap { UUID(uuidString: $0) } ?? UUID(),
                 organizationId: organizationId,
-                type: forPerson ? .overtimeRequestReviewed : .overtimeRequestSubmitted,
-                title: notice.title,
-                message: notice.message,
-                userId: userId,
-                relatedKey: before.id,
-                deepLinkUserId: forPerson ? nil : accountId,
-                dayKey: before.dayKey
-            )
-            await saveNotification(notification)
+                type: type,
+                title: row.title,
+                message: row.message,
+                userId: row.userId,
+                relatedKey: row.relatedId,
+                deepLinkUserId: row.deepLinkUserId,
+                dayKey: row.dayKey
+            ))
         }
     }
 

@@ -1190,17 +1190,19 @@ struct WarningsDetailView: View {
 
     private func confirmRemoveWarning(_ warning: Warning) {
         warningPendingDismiss = nil
-        let removedBy = userStore.currentUser?.fullName
-            ?? userStore.currentUser?.email
-            ?? "An admin"
+        // The name, else the email (`fullName`); `warningRemovedNotice` says "Someone" for a blank one.
+        let removedBy = userStore.currentUser?.fullName ?? ""
+        let items = warningsToDismiss(warning)
+        let request = warning.dismissRequest(unbookedRows: items)
         // The admins' notice goes once every dismissal write has answered and at least one was accepted, never
         // before (a refused or failed write sends nothing).
         let service = notificationService
         let gate = WarningDismissNoticeGate {
-            Task { await service.notifyWarningRemoved(warning: warning, removedBy: removedBy) }
+            guard let request else { return }
+            Task { await service.notifyWarningRemoved(request: request, removedBy: removedBy) }
         }
         var dismissedAny = false
-        for item in warningsToDismiss(warning) {
+        for item in items {
             gate.begin()
             if warningsService.dismissWarning(item, completion: { gate.finish(succeeded: $0) }) {
                 dismissedAny = true
@@ -1227,6 +1229,10 @@ struct WarningsDetailView: View {
             guard other.type == .unbookedLabour,
                   let otherDay = other.occurrenceDate ?? other.unbookedLabour?.date else { return false }
             return londonDayKey(otherDay) == key
+        }.sorted {
+            // By name, as the card lists them (`mergeUnbooked`), so the notice names the card's first row.
+            unbookedPersonSortName($0.unbookedLabour?.names.first ?? "")
+                .localizedCaseInsensitiveCompare(unbookedPersonSortName($1.unbookedLabour?.names.first ?? "")) == .orderedAscending
         }
         return matches.isEmpty ? [warning] : matches
     }

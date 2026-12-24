@@ -602,6 +602,22 @@ nonisolated struct OvertimeNotice: Codable, Hashable, Sendable {
     var message: String
 }
 
+/// One `overtimeReopenedNotifications` row, ready for the inbox.
+nonisolated struct OvertimeReopenedNotificationRow: Codable, Hashable, Sendable {
+    /// The document id of this change's row for this recipient (`changeId`).
+    var id: String?
+    /// `overtime_request_reviewed` for the person, `overtime_request_submitted` for their line managers.
+    var type: String
+    var title: String
+    var message: String
+    var userId: String
+    /// The booking.
+    var relatedId: String?
+    /// The person, on a line manager's row.
+    var deepLinkUserId: String?
+    var dayKey: String?
+}
+
 /// One `weeklyReportPayeOvertime` row. RULEBOOK 1.32.0 §7: one row per PAYE person, job and multiplier, with the
 /// clock hours priced at `multiplier`, the organisation's rate on those days, whether the bookings carry their own rate
 /// different from it (`changedFromOrganization`), `multiplierText` ("2h at ×1.5 = 3h", `overtimeMultiplierText`) and
@@ -1275,6 +1291,42 @@ extension CanonicalBusinessEngine {
             "personName": RulebookJSON.orNull(personName),
         ]
         return RulebookJSON.decode(OvertimeNotice.self, from: callJSON("overtimeReopenedMessage", arguments: [input]))
+    }
+
+    /// RULEBOOK 1.146.0, 1.159.0 (P573) §25 `overtimeReopenedNotifications(input)`: the inbox rows a booking change writes
+    /// when it reopens an overtime line, one per recipient; none when nothing reopened. `changeId` is one id for this
+    /// change (a queued change's outbox entry id), so a second replay of it gives the same row ids. Empty when the script
+    /// did not answer.
+    nonisolated static func overtimeReopenedNotifications(
+        organizationId: String,
+        before: OvertimeBookingInput,
+        after: OvertimeBookingInput?,
+        organization: [String: Any],
+        roster: [[String: Any]],
+        operatives: [[String: Any]],
+        actorUserId: String,
+        personName: String?,
+        reviews: [OvertimeReviewRecord]?,
+        requests: [OvertimeRequestRecord]?,
+        changeId: String
+    ) -> [OvertimeReopenedNotificationRow] {
+        let input: [String: Any] = [
+            "organizationId": organizationId,
+            "before": before.json,
+            "after": RulebookJSON.orNull(after?.json),
+            "organization": organization,
+            "timeZone": overtimeTimeZone,
+            "roster": roster,
+            "operatives": operatives,
+            "actorUserId": actorUserId,
+            "personName": RulebookJSON.orNull(personName),
+            "reviews": RulebookJSON.orNull(reviews?.map(\.raw)),
+            "requests": RulebookJSON.orNull(requests?.map(\.raw)),
+            "changeId": changeId,
+        ]
+        return RulebookJSON.decode(
+            [OvertimeReopenedNotificationRow].self, from: callJSON("overtimeReopenedNotifications", arguments: [input])
+        ) ?? []
     }
 
     /// `overtimeNotificationRange({ organization, todayKey, rangeStart, rangeEnd, dayKey })`: the payrun an overtime
