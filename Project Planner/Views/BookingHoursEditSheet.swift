@@ -579,9 +579,6 @@ struct OperativeCustomHoursSheet: View {
     var onSaveNamedSlot: ((_ slot: TimeSlot, _ isBreakRemoved: Bool, _ otMultiplier: Double?) -> Void)? = nil
     /// The slot chip picked on screen; nil until one is tapped (the stored slot then shows).
     @State private var pickedSlot: TimeSlot? = nil
-    /// The custom times on the wheels when a named slot chip was tapped, put back when Custom is tapped again
-    /// (RULEBOOK 1.160.0 §4.3: picking another chip and coming back is not a change of hours).
-    @State private var customTimesBehindChip: (start: String, end: String)? = nil
 
     @State private var startHour: Int
     @State private var startMinute: Int
@@ -1339,16 +1336,9 @@ struct OperativeCustomHoursSheet: View {
     }
 
     private func selectSlot(_ slot: TimeSlot) {
-        let wasCustom = currentSlot == .customHours
         pickedSlot = slot
-        let times: (start: String, end: String)
-        if slot == .customHours {
-            guard !wasCustom, let kept = customTimesBehindChip else { return }
-            times = kept
-        } else {
-            if wasCustom { customTimesBehindChip = (start: startText, end: endText) }
-            times = namedSlotTimes(slot)
-        }
+        guard slot != .customHours else { return }
+        let times = namedSlotTimes(slot)
         let start = BookingHMTimePickerSupport.clampToQuarterHour(times.start, fallbackHour: 8, fallbackMinute: 0)
         let end = BookingHMTimePickerSupport.clampToQuarterHour(times.end, fallbackHour: 16, fallbackMinute: 30)
         startHour = start.hour
@@ -2502,6 +2492,20 @@ enum ScheduleBookingEditSave {
         initialChoice: OperativeDayBookingChoice?
     ) -> (start: String, end: String)? {
         guard CanonicalBusinessEngine.rulebookSlot(storedTimeSlot) == nil else { return nil }
+        return OperativeCustomHoursSheet.openingTimes(policy: policy, referenceDay: referenceDay, initialChoice: initialChoice)
+    }
+
+    /// `openedTimes` for My Schedule, whose Edit booking has no slot chips and opens an AM, PM, Evening or Overtime on the
+    /// day's own times: with nothing changed the booking stays as stored. A break switched on one of those is saved with
+    /// the times on screen (nil), as before.
+    static func openedTimesWithoutChips(
+        stored: TimeSlot,
+        breakChanged: Bool,
+        policy: OrgPayrollTimePolicy,
+        referenceDay: Date,
+        initialChoice: OperativeDayBookingChoice?
+    ) -> (start: String, end: String)? {
+        if breakChanged && stored != .fullDay && stored != .customHours { return nil }
         return OperativeCustomHoursSheet.openingTimes(policy: policy, referenceDay: referenceDay, initialChoice: initialChoice)
     }
 
