@@ -485,8 +485,14 @@ class NotificationService: ObservableObject {
         }
     }
 
-    /// The expiry date as the reminder text shows it, on the organisation's day (never the phone's).
+    /// The expiry date as the reminder text shows it, on the organisation's day (never the phone's): "30 Sept 2026" on
+    /// every phone (`englishDayKeyText`, RULEBOOK §1; owner 8 Dec: "Sept").
     static func qualificationExpiryDateText(_ expiry: Date, timeZoneIdentifier: String) -> String {
+        if let key = CanonicalBusinessEngine.dayKeyInOrganizationZone(expiry, timeZone: timeZoneIdentifier),
+           let text = CanonicalBusinessEngine.callJSON("englishDayKeyText", arguments: [key, "dayShortMonthYear"]) as? String,
+           !text.isEmpty {
+            return text
+        }
         let zone = TimeZone(identifier: timeZoneIdentifier) ?? OrganizationRulebookContext.timeZone
         return expiry.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, timeZone: zone))
     }
@@ -1132,6 +1138,8 @@ class NotificationService: ObservableObject {
 
         for item in items {
             guard item.status != .complete else { continue }
+            // When they fire and in what words: `deadlineReminderNotices` (RULEBOOK §13), the organisation's day.
+            let notices = DeadlineLocalNotifications.notices(for: item, projectName: projectName)
             for rawId in item.assigneeUserIds {
                 // Scheduled notice (nobody caused it): `notificationRecipientAccountId` — the assignee's signed-in
                 // account; an id the roster cannot resolve is dropped (RULEBOOK 1.16.0 §13).
@@ -1141,31 +1149,17 @@ class NotificationService: ObservableObject {
                     catalogue: recipientCatalogue
                 ) else { continue }
 
-                if let fireAt = DeadlineLocalNotifications.reminderFireDate(for: item) {
+                for notice in notices {
+                    let kind = notice.isDue ? "deadlineDue" : "deadlineReminder"
                     let notification = AppNotification(
-                        id: syntheticNotificationId(from: "deadlineReminder|\(item.id.uuidString)|\(canonicalUserId)"),
+                        id: syntheticNotificationId(from: "\(kind)|\(item.id.uuidString)|\(canonicalUserId)"),
                         organizationId: organizationId,
-                        type: .deadlineReminder,
-                        title: DeadlineNotificationCopy.reminderTitle(),
-                        message: DeadlineNotificationCopy.reminderBody(projectName: projectName, item: item),
+                        type: notice.isDue ? .deadlineDue : .deadlineReminder,
+                        title: notice.title,
+                        message: notice.message,
                         userId: canonicalUserId,
                         relatedId: item.id,
-                        createdAt: fireAt,
-                        requiresPermission: nil
-                    )
-                    await saveNotification(notification, deliverLocalPush: false, preserveExistingReadState: true, stampsActor: false)
-                }
-
-                if let dueMorning = DeadlineLocalNotifications.dueFireDate(for: item) {
-                    let notification = AppNotification(
-                        id: syntheticNotificationId(from: "deadlineDue|\(item.id.uuidString)|\(canonicalUserId)"),
-                        organizationId: organizationId,
-                        type: .deadlineDue,
-                        title: DeadlineNotificationCopy.dueTitle(),
-                        message: DeadlineNotificationCopy.dueBody(projectName: projectName, item: item),
-                        userId: canonicalUserId,
-                        relatedId: item.id,
-                        createdAt: dueMorning,
+                        createdAt: notice.fireAt,
                         requiresPermission: nil
                     )
                     await saveNotification(notification, deliverLocalPush: false, preserveExistingReadState: true, stampsActor: false)

@@ -311,34 +311,6 @@ enum WorkAccess {
     }
 }
 
-enum DeadlineNotificationCopy {
-    static func headline(projectName: String, item: DLDeadline) -> String {
-        let project = projectName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let location = item.location?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        var prefix = project
-        if !location.isEmpty {
-            prefix = prefix.isEmpty ? location : "\(prefix) · \(location)"
-        }
-        if prefix.isEmpty { return item.title }
-        return "\(prefix): \(item.title)"
-    }
-
-    static func reminderTitle() -> String { "Deadline reminder" }
-
-    /// Absolute due date — never "due today" / "tomorrow", which go stale if baked at schedule time.
-    static func reminderBody(projectName: String, item: DLDeadline) -> String {
-        let subject = headline(projectName: projectName, item: item)
-        guard let due = item.due else { return subject }
-        return "\(subject) is due \(DLFormat.day(due))"
-    }
-
-    static func dueTitle() -> String { "Deadline due today" }
-
-    static func dueBody(projectName: String, item: DLDeadline) -> String {
-        headline(projectName: projectName, item: item)
-    }
-}
-
 enum DeadlineLocalNotifications {
     static let idPrefix = "deadline."
 
@@ -364,25 +336,31 @@ enum DeadlineLocalNotifications {
         return nil
     }
 
-    /// Deadlines are organisation business days: reminder and due times use the organisation zone.
-    static func deadlineCalendar() -> Calendar {
-        OrganizationRulebookContext.calendar
+    /// A deadline's reminder and due-morning notices, in the rulebook's words and at its times
+    /// (`deadlineReminderNotices`, RULEBOOK §13). None when it is complete or has no due date.
+    static func notices(for item: DLDeadline, projectName: String) -> [RulebookDeadlineNotice] {
+        CanonicalBusinessEngine.deadlineReminderNotices(
+            title: item.title,
+            location: item.location,
+            status: item.status.rawValue,
+            due: item.due,
+            reminderDaysBefore: item.reminderDaysBefore,
+            jobName: projectName
+        )
     }
 
-    /// Nil when the deadline has no due date: nothing to remind about (as web's `deadlineReminderNotices`).
     static func reminderFireDate(for item: DLDeadline) -> Date? {
-        let cal = deadlineCalendar()
-        guard let days = item.reminderDaysBefore, let due = item.due,
-              let reminderDay = cal.date(byAdding: .day, value: -days, to: cal.startOfDay(for: due)) else {
-            return nil
-        }
-        return cal.date(bySettingHour: 8, minute: 0, second: 0, of: reminderDay)
+        notices(for: item, projectName: "").first { !$0.isDue }?.fireAt
     }
 
     static func dueFireDate(for item: DLDeadline) -> Date? {
-        guard let due = item.due else { return nil }
-        let cal = deadlineCalendar()
-        return cal.date(bySettingHour: 8, minute: 0, second: 0, of: cal.startOfDay(for: due))
+        notices(for: item, projectName: "").first { $0.isDue }?.fireAt
+    }
+
+    /// Whether a deadline is assigned to the person, by any id they go by, without case (as the inbox rows match them).
+    static func isAssigned(_ item: DLDeadline, personIds: [String]) -> Bool {
+        let mine = Set(personIds.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() })
+        return item.assigneeUserIds.contains { mine.contains($0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()) }
     }
 
     static func cancel(deadlineId: UUID) async {
@@ -396,8 +374,8 @@ enum DeadlineLocalNotifications {
         }
     }
 
-    /// Schedules reminder + due-morning local alerts for open deadlines assigned to `userId`.
-    /// Body copy is computed for the fire date (not "now"), and always includes the project name.
+    /// Schedules reminder + due-morning local alerts for open deadlines assigned to the signed-in person.
+    /// The words name the due day (not "now") and always include the project name.
     static func sync(items: [DLDeadline], currentUserId: String?, projectName: String) async {
         let center = UNUserNotificationCenter.current()
         let pending = await center.pendingNotificationRequests()
@@ -405,35 +383,18 @@ enum DeadlineLocalNotifications {
         center.removePendingNotificationRequests(withIdentifiers: stale)
 
         guard let currentUserId, !currentUserId.isEmpty else { return }
+        let personIds = [currentUserId] + RulebookRosterSnapshot.personIds(forUserId: currentUserId)
 
         for item in items {
-            guard item.status != .complete else { continue }
-            guard item.assigneeUserIds.contains(currentUserId) else { continue }
-            if let fireAt = reminderFireDate(for: item) {
-                let title = DeadlineNotificationCopy.reminderTitle()
-                let body = DeadlineNotificationCopy.reminderBody(projectName: projectName, item: item)
+            guard item.status != .complete, isAssigned(item, personIds: personIds) else { continue }
+            for notice in notices(for: item, projectName: projectName) {
                 await LocalNotificationService.shared.scheduleQualificationExpiryOneShot(
-                    identifier: reminderIdentifier(deadlineId: item.id),
-                    title: title,
-                    body: body,
-                    fireAt: fireAt,
+                    identifier: notice.isDue ? dueIdentifier(deadlineId: item.id) : reminderIdentifier(deadlineId: item.id),
+                    title: notice.title,
+                    body: notice.message,
+                    fireAt: notice.fireAt,
                     userInfo: NotificationDeepLink.userInfo(
-                        type: .deadlineReminder,
-                        relatedId: item.id,
-                        userId: currentUserId
-                    )
-                )
-            }
-            if let dueMorning = dueFireDate(for: item) {
-                let title = DeadlineNotificationCopy.dueTitle()
-                let body = DeadlineNotificationCopy.dueBody(projectName: projectName, item: item)
-                await LocalNotificationService.shared.scheduleQualificationExpiryOneShot(
-                    identifier: dueIdentifier(deadlineId: item.id),
-                    title: title,
-                    body: body,
-                    fireAt: dueMorning,
-                    userInfo: NotificationDeepLink.userInfo(
-                        type: .deadlineDue,
+                        type: notice.isDue ? .deadlineDue : .deadlineReminder,
                         relatedId: item.id,
                         userId: currentUserId
                     )
