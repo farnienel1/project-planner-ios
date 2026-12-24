@@ -963,8 +963,8 @@ struct WeeklyReportView: View {
                 let exports = try WeeklyReportExportBuilder.makeExports(
                     context: WeeklyReportExportBuilder.Context(
                         organizationName: organizationName,
-                        periodStart: startDate,
-                        periodEnd: endDate,
+                        periodStart: reportStartDay,
+                        periodEnd: reportEndDay,
                         invoicingPeriodLabel: invoicingPeriod.currentPeriodLabel,
                         logoImage: logoImage,
                         sections: sections
@@ -1112,23 +1112,24 @@ struct WeeklyReportView: View {
                 groupHours += row.hours
                 groupDays += row.days
             }
-            projectGroups.append(ProjectBreakdownGroup(lines: lines, hours: groupHours, days: groupDays))
+            projectGroups.append(ProjectBreakdownGroup(projectName: group[0].projectName, lines: lines, hours: groupHours, days: groupDays))
         }
-        sections.append(Self.projectBreakdownSection(projectGroups))
+        sections.append(contentsOf: Self.projectBreakdownSections(projectGroups))
 
         var subcontractorTotal = 0.0
         let subRows = try subcontractorRows().map { row -> [String] in
             subcontractorTotal += row.days
-            return [row.projectName, row.jobNumber, row.subcontractorName, row.subcontractorType, row.timeSlotLabel, daysText(row.days)]
+            return [row.projectName, row.jobNumber, row.subcontractorName, row.people, row.subcontractorType, row.timeSlotLabel, daysText(row.days)]
         }
-        sections.append(
-            WeeklyReportExportBuilder.Section(
-                title: "🔧  Sub Contractors",
-                headers: ["Project", "Job No.", "Sub Contractor", "Type", "Time", "Days"],
-                rows: subRows,
-                totalRow: ["", "", "", "", "Sub Contractor Total", daysText(subcontractorTotal)]
-            )
+        // RULEBOOK 1.143.0 §7 (owner 20 Dec, row 17 e): who from the firm was booked.
+        var subcontractorSection = WeeklyReportExportBuilder.Section(
+            title: "🔧  Sub Contractors",
+            headers: ["Project", "Job No.", "Sub Contractor", "People", "Type", "Time", "Days"],
+            rows: subRows,
+            totalRow: ["", "", "", "", "", "Sub Contractor Total", daysText(subcontractorTotal)]
         )
+        subcontractorSection.growsRows = true
+        sections.append(subcontractorSection)
 
         // RULEBOOK 1.51.0 §7 (Q4b): `weeklyReportLeaveRows` — per person under every id and email.
         let leave = CanonicalBusinessEngine.weeklyReportLeaveRows(
@@ -1236,34 +1237,43 @@ struct WeeklyReportView: View {
 
     /// One project's rows in the Project Breakdown: its person lines and the hours and paid days they add up to.
     struct ProjectBreakdownGroup {
+        let projectName: String
         let lines: [[String]]
         let hours: Double
         let days: Double
     }
 
-    /// The Project Breakdown: each project's lines, then its "Project Total" row, then "All Project Work Total".
-    /// Each "Project Total" is a total row (bold in the PDF and Excel, web tone 'total'; owner 8 Dec 2026, checklist
-    /// 1.214). Layout only: the figures are the sums the caller passes.
-    static func projectBreakdownSection(_ groups: [ProjectBreakdownGroup]) -> WeeklyReportExportBuilder.Section {
-        var rows: [[String]] = []
-        var totalRows = Set<Int>()
-        var allHours = 0.0
-        var allDays = 0.0
-        for group in groups {
-            rows.append(contentsOf: group.lines)
-            totalRows.insert(rows.count)
-            rows.append(["", "", "", "", "Project Total", reportHoursText(group.hours), reportDaysText(group.days)])
-            allHours += group.hours
-            allDays += group.days
+    /// RULEBOOK 1.143.0 §7 (owner 20 Dec, row 17 b), as web `weeklyReportSections`: one Project Breakdown per project (its
+    /// lines, then its "Project Total" row), then "All Project Work". Each total is a total row (bold in the PDF and
+    /// Excel, web tone 'total'; owner 8 Dec 2026, checklist 1.214). The figures are the sums the caller passes.
+    static func projectBreakdownSections(_ groups: [ProjectBreakdownGroup]) -> [WeeklyReportExportBuilder.Section] {
+        let headers = ["Project", "Job No.", "Person", "Trade", "Role", "Hours", "Paid days"]
+        var sections = groups.map { group -> WeeklyReportExportBuilder.Section in
+            var section = WeeklyReportExportBuilder.Section(
+                title: "🏗  Project Breakdown — \(group.projectName)",
+                headers: headers,
+                rows: group.lines + [["", "", "", "", "Project Total", reportHoursText(group.hours), reportDaysText(group.days)]],
+                totalRow: nil
+            )
+            section.totalRows = [group.lines.count]
+            return section
         }
-        var section = WeeklyReportExportBuilder.Section(
-            title: "🏗  Project Breakdown",
-            headers: ["Project", "Job No.", "Person", "Trade", "Role", "Hours", "Paid days"],
-            rows: rows,
-            totalRow: ["", "", "", "", "All Project Work Total", reportHoursText(allHours), reportDaysText(allDays)]
+        if sections.isEmpty {
+            sections.append(WeeklyReportExportBuilder.Section(title: "🏗  Project Breakdown", headers: headers, rows: [], totalRow: nil))
+        }
+        var all = WeeklyReportExportBuilder.Section(
+            title: "🏗  All Project Work",
+            headers: ["", "Hours", "Paid days"],
+            rows: [[
+                "All Project Work",
+                reportHoursText(groups.reduce(0) { $0 + $1.hours }),
+                reportDaysText(groups.reduce(0) { $0 + $1.days }),
+            ]],
+            totalRow: nil
         )
-        section.totalRows = totalRows
-        return section
+        all.totalRows = [0]
+        sections.append(all)
+        return sections
     }
 
     /// RULEBOOK 1.51.0 §7 (Q1–Q3): the Pay Summary as `weeklyReportPayRows` returns it — Person | Role | Dates | Line |
@@ -1470,6 +1480,11 @@ struct WeeklyReportView: View {
                 projectName: CanonicalBusinessEngine.bookingJobLabel(jobName),
                 jobNumber: project.map { $0.jobNumber.isEmpty ? "—" : $0.jobNumber } ?? "—",
                 subcontractorName: subcontractor?.name ?? "Sub contractor",
+                people: CanonicalBusinessEngine.subcontractorBookingPeopleText(
+                    contactIds: booking.bookedContactIds.map(\.uuidString),
+                    operativeNames: booking.storedOperativeNames,
+                    firmContacts: (subcontractor?.contacts ?? []).map { (id: $0.id.uuidString, name: $0.name) }
+                ),
                 subcontractorType: subcontractor.map { $0.subcontractorType.isEmpty ? "—" : $0.subcontractorType } ?? "—",
                 timeSlotLabel: booking.timeSlot.displayName,
                 days: try subcontractorDayValue(booking)
@@ -1682,6 +1697,8 @@ private struct SubcontractorWorkRow {
     let projectName: String
     let jobNumber: String
     let subcontractorName: String
+    /// The people of the firm on the booking ("—" when none were named).
+    let people: String
     let subcontractorType: String
     let timeSlotLabel: String
     let days: Double
