@@ -110,7 +110,7 @@ final class RulebookBypassGuardTests: XCTestCase {
             "FirebaseBackend.swift": 13,
             "Models/AppModels.swift": 2,
             "Models/UserRoleTransitionPolicy.swift": 1,
-            "Views/AddUserView.swift": 6,
+            "Views/AddUserView.swift": 5,
             "Views/BookLabourFlowView.swift": 1,
             "Views/InvoicingView.swift": 4,
             "Views/ManageUsersView.swift": 60,
