@@ -8,7 +8,7 @@ final class SubcontractorBookingEditTests: XCTestCase {
     private let policy = OrgPayrollTimePolicy.default
 
     private func booking(
-        _ slot: TimeSlot, start: String? = nil, end: String? = nil, breakRemoved: Bool = false, contacts: [UUID] = []
+        _ slot: TimeSlot, start: String? = nil, end: String? = nil, breakRemoved: Bool = false
     ) throws -> SubcontractorBooking {
         SubcontractorBooking(
             subcontractorId: UUID(),
@@ -18,8 +18,7 @@ final class SubcontractorBookingEditTests: XCTestCase {
             workStartTime: start,
             workEndTime: end,
             isBreakRemoved: breakRemoved,
-            bookedBy: "TEST",
-            bookedContactIds: contacts
+            bookedBy: "TEST"
         )
     }
 
@@ -65,5 +64,42 @@ final class SubcontractorBookingEditTests: XCTestCase {
         XCTAssertEqual(saved.workStartTime, times.start)
         XCTAssertEqual(saved.workEndTime, "18:00")
         XCTAssertTrue(saved.isBreakRemoved, "as a new sub contractor booking")
+    }
+
+    // MARK: People (`subcontractorBookingPeopleWriteFields`)
+
+    private let firm = [(id: "A", name: "Ann"), (id: "B", name: "Bob")]
+
+    /// Owner 23 Dec, "keep the names": the same people picked writes neither the ids nor the names, in any order, before
+    /// the firm has loaded, for names stored with no ids and for a person the firm no longer lists.
+    func testTheSamePeopleAreNotWritten() throws {
+        let cases: [(picked: [String], firm: [(id: String, name: String)]?, ids: [String], names: [String])] = [
+            (["B", "A"], firm, ["A", "B"], ["Ann", "Bob"]),
+            (["A"], nil, ["A"], ["Ann"]),
+            ([], firm, [], ["Ann"]),
+            (["G"], firm, ["G"], ["Gail"]),
+        ]
+        for one in cases {
+            let answer = CanonicalBusinessEngine.subcontractorBookingPeopleNames(
+                contactIds: one.picked, firmContacts: one.firm, stored: (contactIds: one.ids, operativeNames: one.names)
+            )
+            let names = try XCTUnwrap(answer, "the script answered")
+            XCTAssertNil(names, "\(one.picked)")
+        }
+    }
+
+    func testOtherPeopleAreWrittenWithTheirNames() throws {
+        let added = try XCTUnwrap(CanonicalBusinessEngine.subcontractorBookingPeopleNames(
+            contactIds: ["A", "B"], firmContacts: firm, stored: (contactIds: ["A"], operativeNames: ["Ann"])
+        ))
+        XCTAssertEqual(added, ["Ann", "Bob"])
+        let nobody = try XCTUnwrap(CanonicalBusinessEngine.subcontractorBookingPeopleNames(
+            contactIds: [], firmContacts: firm, stored: (contactIds: ["A"], operativeNames: ["Ann"])
+        ))
+        XCTAssertEqual(nobody, [])
+        let created = try XCTUnwrap(CanonicalBusinessEngine.subcontractorBookingPeopleNames(
+            contactIds: ["A"], firmContacts: firm, stored: nil
+        ))
+        XCTAssertEqual(created, ["Ann"])
     }
 }
