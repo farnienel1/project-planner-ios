@@ -10508,7 +10508,8 @@ private struct InvoicingShareSheet: UIViewControllerRepresentable {
     func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }
 
-private enum InvoicePDFBuilder {
+/// Not private: `TimesheetPDFLayoutTests` reads a finished page.
+enum InvoicePDFBuilder {
     struct Context {
         let organizationName: String
         let userName: String
@@ -10603,7 +10604,8 @@ private enum InvoicePDFBuilder {
             (value as NSString).draw(
                 in: CGRect(x: x, y: y + 12, width: colWidth, height: 30),
                 withAttributes: [
-                    .font: UIFont.systemFont(ofSize: 12.5, weight: .semibold),
+                    // Two lines, then smaller (web P597): the end of a long value is never lost.
+                    .font: PDFFittedText.font(value, startingAt: .systemFont(ofSize: 12.5, weight: .semibold), width: colWidth, height: 30),
                     .foregroundColor: navy
                 ]
             )
@@ -10682,6 +10684,7 @@ private enum InvoicePDFBuilder {
 
         let nameAttributes: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 11.5, weight: .semibold), .foregroundColor: navy]
         let detailAttributes: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 9.5), .foregroundColor: slate]
+        let jobAttributes: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 9.5, weight: .medium), .foregroundColor: slate]
         for item in context.lineItems {
             let detail: String
             if let description = item.moneyDescription {
@@ -10703,7 +10706,9 @@ private enum InvoicePDFBuilder {
             let nameHeight = wrappedHeight(item.projectName, width: 190, attributes: nameAttributes)
             let detailHeight = wrappedHeight(detail, width: 190, attributes: detailAttributes)
             let detailOffset = 7 + max(15, nameHeight)
-            let rowHeight = max(50, detailOffset + detailHeight + 6)
+            // Web 1.159.0 (P597): a long job number wraps in its own column, never over the project name.
+            let jobHeight = wrappedHeight(item.jobNumber, width: 70, attributes: jobAttributes)
+            let rowHeight = max(50, detailOffset + detailHeight + 6, 22 + jobHeight + 6)
             if y > pageRect.height - 110 || (y + rowHeight > pageRect.height - 60 && y > margin) {
                 pdf.beginPage()
                 y = margin
@@ -10720,8 +10725,8 @@ private enum InvoicePDFBuilder {
                 withAttributes: [.font: UIFont.systemFont(ofSize: 10.5, weight: .bold), .foregroundColor: navy]
             )
             (item.jobNumber as NSString).draw(
-                at: CGPoint(x: leftX, y: y + 22),
-                withAttributes: [.font: UIFont.systemFont(ofSize: 9.5, weight: .medium), .foregroundColor: slate]
+                in: CGRect(x: leftX, y: y + 22, width: 70, height: jobHeight + 2),
+                withAttributes: jobAttributes
             )
             (item.projectName as NSString).draw(
                 in: CGRect(x: middleX, y: y + 7, width: 190, height: nameHeight + 2),
@@ -10732,9 +10737,14 @@ private enum InvoicePDFBuilder {
                 withAttributes: detailAttributes
             )
 
-            (currency(item.amount) as NSString).draw(
-                in: CGRect(x: amountX, y: y + 16, width: 56, height: 18),
-                withAttributes: [.font: UIFont.systemFont(ofSize: 11.5, weight: .bold), .foregroundColor: navy]
+            // Web 1.159.0 (P597): always the whole amount on one line — it was cut at 56 points ("kr 12,345.67" read "kr").
+            let amountText = currency(item.amount)
+            let amount = PDFFittedText.amount(
+                amountText, x: amountX, width: 56, leftLimit: middleX + 200, font: .systemFont(ofSize: 11.5, weight: .bold)
+            )
+            (amountText as NSString).draw(
+                at: CGPoint(x: amount.x, y: y + 16),
+                withAttributes: [.font: amount.font, .foregroundColor: navy]
             )
             y += rowHeight
         }
@@ -10758,13 +10768,23 @@ private enum InvoicePDFBuilder {
             ctx.drawLinearGradient(grad, start: CGPoint(x: boxRect.minX, y: boxRect.midY), end: CGPoint(x: boxRect.maxX, y: boxRect.midY), options: [])
             ctx.restoreGState()
         }
+        let labelFont = UIFont.systemFont(ofSize: 11, weight: .medium)
         (context.totalLabel as NSString).draw(
             at: CGPoint(x: boxRect.minX + 14, y: boxRect.minY + 16),
-            withAttributes: [.font: UIFont.systemFont(ofSize: 11, weight: .medium), .foregroundColor: UIColor(red: 0.62, green: 0.72, blue: 0.82, alpha: 1)]
+            withAttributes: [.font: labelFont, .foregroundColor: UIColor(red: 0.62, green: 0.72, blue: 0.82, alpha: 1)]
         )
-        (currency(context.totalAmount) as NSString).draw(
-            at: CGPoint(x: boxRect.maxX - 108, y: boxRect.minY + 11),
-            withAttributes: [.font: UIFont.systemFont(ofSize: 20, weight: .bold), .foregroundColor: UIColor.white]
+        // Web 1.159.0 (P597): a total too wide for its place ends inside the box, never past it.
+        let totalText = currency(context.totalAmount)
+        let total = PDFFittedText.amount(
+            totalText,
+            x: boxRect.maxX - 108,
+            width: 94,
+            leftLimit: boxRect.minX + 14 + PDFFittedText.width(context.totalLabel, font: labelFont) + 12,
+            font: .systemFont(ofSize: 20, weight: .bold)
+        )
+        (totalText as NSString).draw(
+            at: CGPoint(x: total.x, y: boxRect.minY + 11),
+            withAttributes: [.font: total.font, .foregroundColor: UIColor.white]
         )
         return boxRect.maxY
     }
@@ -10778,22 +10798,30 @@ private enum InvoicePDFBuilder {
         pageRect: CGRect
     ) -> CGFloat {
         var y = startY
+        // The heading and the first note stay together: under a total at the foot of a page the heading was lost.
+        if y > pageRect.height - 90 {
+            pdf.beginPage()
+            y = margin
+        }
+        let noteAttributes: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 10), .foregroundColor: UIColor.darkGray]
         ("Rate change notes" as NSString).draw(in: CGRect(x: margin, y: y, width: contentWidth, height: 20), withAttributes: [
             .font: UIFont.systemFont(ofSize: 12, weight: .semibold),
             .foregroundColor: UIColor.black
         ])
         y += 20
         for note in context.rateChangeNotes {
-            if y > pageRect.height - 70 {
+            // Web 1.159.0 (P597): a long note takes the lines it needs, and the next one starts under it.
+            let line = "• \(note)"
+            let noteHeight = wrappedHeight(line, width: contentWidth, attributes: noteAttributes)
+            if y > pageRect.height - 70 || (y + noteHeight > pageRect.height - margin && y > margin) {
                 pdf.beginPage()
                 y = margin
             }
-            let line = "• \(note)"
-            (line as NSString).draw(in: CGRect(x: margin, y: y, width: contentWidth, height: 30), withAttributes: [
-                .font: UIFont.systemFont(ofSize: 10),
-                .foregroundColor: UIColor.darkGray
-            ])
-            y += 20
+            (line as NSString).draw(
+                in: CGRect(x: margin, y: y, width: contentWidth, height: noteHeight + 2),
+                withAttributes: noteAttributes
+            )
+            y += max(20, noteHeight + 8)
         }
         return y
     }
