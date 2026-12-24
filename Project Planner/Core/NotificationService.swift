@@ -955,28 +955,18 @@ class NotificationService: ObservableObject {
     }
     
     /// Notifies the admins (`companyActivityRecipients`, never the person who dismissed it) when a warning is
-    /// dismissed. Appears in their notification centre.
-    func notifyWarningRemoved(warning: Warning, removedBy: String) async {
-        let detail = warning.removalNotificationDetail
-        let typeLabel: String = {
-            switch warning.type {
-            case .operativeBookingClash: return "Operative booking clash"
-            case .managerLocationClash: return warning.clashPersonKind?.bookingClashTitle ?? "Manager booking clash"
-            case .unbookedLabour: return "Unbooked labour"
-            case .annualLeave: return "Annual leave"
-            case .materialsCutoff: return "Materials cut-off"
-            case .qualificationExpiry: return "Qualification expiry"
-            case .operativeNotVerified: return "Operative not verified"
-            }
-        }()
-        // Unique per dismiss so repeated dismissals of different warnings never collapse in the inbox.
-        let dismissId = UUID()
+    /// dismissed. Appears in their notification centre. RULEBOOK 1.149.0 §5 `warningRemovedNotice`: its words, the
+    /// warning's own key, and one row per dismissal, so a retry never tells an admin twice.
+    /// `request` is the card's `warningDismissRequest` (`Warning.dismissRequest`).
+    func notifyWarningRemoved(request: [String: Any], removedBy: String) async {
+        guard let notice = CanonicalBusinessEngine.warningRemovedNotice(actorName: removedBy, request: request) else { return }
         await saveCompanyActivityNotice(
             type: .warningRemoved,
-            title: "Warning dismissed by \(removedBy)",
-            message: "\(removedBy) dismissed a \(typeLabel.lowercased()) warning. Dismissed warnings do not reappear.\n\n\(detail)",
+            title: notice.title,
+            message: notice.message,
             relatedId: nil,
-            dedupeKey: "warningRemoved|\(dismissId.uuidString)"
+            relatedKey: notice.relatedId,
+            dedupeKey: notice.dedupeKey ?? "warningRemoved|\(UUID().uuidString)"
         )
     }
     

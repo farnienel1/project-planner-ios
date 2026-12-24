@@ -9362,27 +9362,21 @@ class FirebaseBackend: ObservableObject {
         guard let uid = auth.currentUser?.uid, !uid.isEmpty else {
             throw NSError(domain: "FirebaseBackend", code: 401, userInfo: [NSLocalizedDescriptionKey: "No user signed in"])
         }
-        let key = dismissKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !key.isEmpty,
-              key == CanonicalBusinessEngine.qualificationDismissKey(
-                operativeId: operativeId,
-                qualificationId: qualificationId,
-                expiryDayKey: expiryDayKey
-              ) else {
+        // RULEBOOK 1.149.0 §5 `qualificationDismissWriteFields`: the document id and its fields.
+        guard let write = CanonicalBusinessEngine.qualificationDismissWriteFields(
+            operativeId: operativeId,
+            qualificationId: qualificationId,
+            expiryDayKey: expiryDayKey,
+            dismissedByUserId: uid
+        ), write.documentId == dismissKey.trimmingCharacters(in: .whitespacesAndNewlines) else {
             throw NSError(domain: "FirebaseBackend", code: 400, userInfo: [NSLocalizedDescriptionKey: "This qualification warning cannot be dismissed."])
         }
+        var fields = WriteMetadata.stamped(write.fields, userId: uid)
+        fields["dismissedAt"] = FieldValue.serverTimestamp()
         try await db.collection("organizations").document(orgId)
             .collection("dismissedWarnings")
-            .document(key)
-            .setData([
-                "kind": "qualification_expired",
-                "dismissKey": key,
-                "operativeId": operativeId,
-                "qualificationId": qualificationId,
-                "expiryDayKey": expiryDayKey,
-                "dismissedAt": FieldValue.serverTimestamp(),
-                "dismissedByUserId": uid,
-            ], merge: true)
+            .document(write.documentId)
+            .setData(fields, merge: true)
     }
 
     /// RULEBOOK 1.56.0 §9, §17: `decision` is `leaveReadDecision(organizationId:)` — the whole collection (as before,
