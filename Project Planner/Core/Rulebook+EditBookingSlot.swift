@@ -81,4 +81,46 @@ extension CanonicalBusinessEngine {
         if let openedTimes { input["openedTimes"] = ["start": openedTimes.start, "end": openedTimes.end] }
         return RulebookEditSlotSave(callJSON("editSlotSave", arguments: [input]))
     }
+
+    /// `editSlotChoices(…).openedTimes`: the times an Edit booking screen shows for a stored booking on its day: its own
+    /// clock times, else a named slot's window (an AM or PM its own half), else the day's custom-hours prefill. `policy`
+    /// is the one in effect on `date`. Nil when the script did not answer.
+    nonisolated static func editSlotOpenedTimes(
+        storedTimeSlot: String,
+        workStartTime: String?,
+        workEndTime: String?,
+        on date: Date,
+        policy: OrgPayrollTimePolicy
+    ) -> (start: String, end: String)? {
+        let input: [String: Any] = [
+            "storedTimeSlot": storedTimeSlot,
+            "workStartTime": workStartTime ?? NSNull(),
+            "workEndTime": workEndTime ?? NSNull(),
+            "dayKey": bookingDayKey(date),
+            "timeZone": OrganizationRulebookContext.timeZoneIdentifier,
+            "policyState": payrollPolicyJSON(policy) ?? NSNull(),
+        ]
+        guard let row = callJSON("editSlotChoices", arguments: [input]) as? [String: Any],
+              let times = row["openedTimes"] as? [String: Any],
+              let start = times["start"] as? String,
+              let end = times["end"] as? String else { return nil }
+        return (start, end)
+    }
+
+    /// `editHoursOnlySave({ times, openedTimes, stored })`: the hours of an edit on a screen with a start and a finish
+    /// only (a sub contractor booking). The times it opened on keep the booking's own hours; other times are custom hours
+    /// with no unpaid break. Nil when the script did not answer.
+    nonisolated static func editHoursOnlySave(
+        start: String,
+        end: String,
+        openedTimes: (start: String, end: String),
+        stored: RulebookEditSlotStored
+    ) -> RulebookEditSlotSave? {
+        let input: [String: Any] = [
+            "times": ["start": start, "end": end],
+            "openedTimes": ["start": openedTimes.start, "end": openedTimes.end],
+            "stored": stored.json,
+        ]
+        return RulebookEditSlotSave(callJSON("editHoursOnlySave", arguments: [input]))
+    }
 }

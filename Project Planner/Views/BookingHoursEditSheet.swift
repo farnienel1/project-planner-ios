@@ -32,8 +32,15 @@ enum BookingHMTimePickerSupport {
         hour * 60 + minute
     }
 
+    /// The wheel position for a clock time: the time itself, or the nearest quarter hour (07:40 → 07:45). The fallback is
+    /// only for a text that is no clock time.
     static func clampToQuarterHour(_ hhmm: String, fallbackHour: Int, fallbackMinute: Int) -> (hour: Int, minute: Int) {
         if let p = parse(hhmm) { return p }
+        let parts = hhmm.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: ":")
+        if parts.count == 2, let h = Int(parts[0]), let m = Int(parts[1]), hourRange.contains(h), (0..<60).contains(m) {
+            let nearest = min((h * 60 + m + 7) / 15 * 15, dayMinutes - 15)
+            return (nearest / 60, nearest % 60)
+        }
         let m = minuteChoices.min(by: { abs($0 - fallbackMinute) < abs($1 - fallbackMinute) }) ?? 0
         return (fallbackHour, m)
     }
@@ -2279,7 +2286,7 @@ enum ScheduleBookingEditSave {
 
     /// RULEBOOK 1.160.0 §4.3 (owner 23 Dec) `editSlotSave`: the hours a Save on the start and finish wheels writes. Times
     /// left as the sheet opened them are the booking's own slot, sent with its stored times: the wheels hold quarter hours
-    /// only, so a stored 07:40–16:10 opens on 08:00–16:30, which must not be written. Any other times are Custom.
+    /// only, so a stored 07:40–16:10 opens on 07:45–16:15, which must not be written. Any other times are Custom.
     private static func hoursOnWheels(
         _ stored: RulebookEditSlotStored,
         start: String,

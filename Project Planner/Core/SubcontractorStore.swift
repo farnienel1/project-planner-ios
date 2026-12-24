@@ -136,8 +136,16 @@ class SubcontractorStore: ObservableObject {
         let firm = subcontractors.first { $0.id == booking.subcontractorId }
         let names = booking.bookedOperativeNames(subcontractor: firm)
         let operativeNames: [String]? = firm == nil && !booking.bookedContactIds.isEmpty ? nil : names
+        // RULEBOOK 1.160.0 §4.3 (`hoursChanged` false): hours left as this phone loaded them are not written.
+        let loaded = bookings.first { $0.id == booking.id }
+        let writesHours = booking.firestoreDocumentId == nil || loaded?.hasSameHours(as: booking) != true
         do {
-            try await firebaseBackend.saveSubcontractorBooking(booking, organizationId: orgId, operativeNames: operativeNames)
+            try await firebaseBackend.saveSubcontractorBooking(
+                booking,
+                organizationId: orgId,
+                operativeNames: operativeNames,
+                writesHours: writesHours
+            )
             var saved = booking
             // Saved: from now on this booking is edited in place at its document, never created again.
             saved.firestoreDocumentId = booking.documentId
