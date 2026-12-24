@@ -2289,6 +2289,7 @@ var ProjectPlannerCanonical = (() => {
     overtimeChoiceView: () => overtimeChoiceView,
     overtimeChoicesEqual: () => overtimeChoicesEqual,
     overtimeCogPreview: () => overtimeCogPreview,
+    overtimeCogStart: () => overtimeCogStart,
     overtimeDeciderIsLineManager: () => overtimeDeciderIsLineManager,
     overtimeDeciderMayWriteBooking: () => overtimeDeciderMayWriteBooking,
     overtimeDirectWrites: () => overtimeDirectWrites,
@@ -15076,6 +15077,76 @@ var ProjectPlannerCanonical = (() => {
     };
   }
 
+  // lib/canonical/timesheetSnapshot.ts
+  var TIMESHEET_SNAPSHOT_LOADING_MESSAGE = "Loading bookings\u2026";
+  var TIMESHEET_SNAPSHOT_FAILED_MESSAGE = "Could not load the bookings for this timesheet, so it cannot be signed yet. Check your connection and try again.";
+  var TIMESHEET_PAY_INPUTS_LOADING_MESSAGE = "Loading pay settings and rate history\u2026";
+  var TIMESHEET_SIGNED_OFF_EXTRAS_MESSAGE = "This timesheet is signed off \u2014 add it to your next timesheet.";
+  var TIMESHEET_EXPORTED_EXTRAS_MESSAGE = "This timesheet has been exported \u2014 add it to your next timesheet.";
+  var TIMESHEET_REVISION_EXTRAS_MESSAGE = "This is a revision of an exported timesheet \u2014 add price work or expenses to your next timesheet.";
+  function timesheetSheetIsRevision(sheet) {
+    const n = typeof sheet?.revision === "number" ? sheet.revision : Number(sheet?.revision);
+    return Number.isFinite(n) && n > 0 || typeof sheet?.revisionOf === "string" && sheet.revisionOf.trim() !== "";
+  }
+  function timesheetSnapshotReady(input) {
+    if (input.bookingsFailed === true && input.bookingsLoaded !== true) {
+      return { ready: false, failed: true, message: TIMESHEET_SNAPSHOT_FAILED_MESSAGE };
+    }
+    if (input.bookingsLoaded !== true) return { ready: false, failed: false, message: TIMESHEET_SNAPSHOT_LOADING_MESSAGE };
+    if (input.payProfileLoaded === false || input.rateHistoryLoaded === false) {
+      return { ready: false, failed: false, message: TIMESHEET_PAY_INPUTS_LOADING_MESSAGE };
+    }
+    return { ready: true, failed: false, message: null };
+  }
+  function present(value) {
+    if (value == null || value === "" || value === false) return false;
+    if (value instanceof Date) return !Number.isNaN(value.getTime());
+    return true;
+  }
+  function timesheetSnapshotNeedsRebuild(sheet, liveLabourLines) {
+    const override = sheet?.weeklyReportOverride;
+    if (!override) return false;
+    if (present(sheet?.exportedAt)) return false;
+    const stored = Array.isArray(override.lines) ? override.lines.length : 0;
+    if (stored > 0) return false;
+    const approvedMs = documentInstantMs(override.approvedAt) ?? documentInstantMs(sheet?.managerSignedAt) ?? documentInstantMs(sheet?.approvedAt);
+    if (approvedMs == null) return false;
+    return (liveLabourLines ?? []).some((line) => {
+      if (!line || line.isPayeDay === true || line.scheduleOptionPlace === true) return false;
+      const created = documentInstantMs(line.bookingCreatedAt);
+      const updated = documentInstantMs(line.bookingUpdatedAt);
+      if (created == null || updated == null) return false;
+      return Math.max(created, updated) <= approvedMs;
+    });
+  }
+  function timesheetExportedFieldSet(value) {
+    if (value == null) return false;
+    if (typeof value === "number") return Number.isFinite(value);
+    if (value instanceof Date) return !Number.isNaN(value.getTime());
+    if (typeof value === "object") {
+      const row4 = value;
+      return typeof row4.toMillis === "function" || typeof row4.seconds === "number" || typeof row4._seconds === "number";
+    }
+    if (typeof value === "string") return value.trim() !== "" && !Number.isNaN(Date.parse(value));
+    return false;
+  }
+  function timesheetOwnerCanAddExtras(sheet, options = {}) {
+    if (timesheetSheetIsRevision(sheet)) return { allowed: false, message: TIMESHEET_REVISION_EXTRAS_MESSAGE };
+    if (options.selfSigned === true) return { allowed: true, message: null };
+    if (present(sheet?.managerSignedAt) || present(sheet?.approvedAt)) {
+      return { allowed: false, message: TIMESHEET_SIGNED_OFF_EXTRAS_MESSAGE };
+    }
+    return { allowed: true, message: null };
+  }
+  function timesheetOwnerCanAddLateExtras(sheet, options = {}) {
+    if (timesheetSheetIsRevision(sheet)) return { allowed: false, message: TIMESHEET_REVISION_EXTRAS_MESSAGE };
+    if (options.selfSigned === true) return { allowed: false, message: null };
+    if (!present(sheet?.managerSignedAt) && !present(sheet?.approvedAt)) return { allowed: false, message: null };
+    const exported = typeof sheet?.exportedAtStored === "boolean" ? sheet.exportedAtStored : timesheetExportedFieldSet(sheet?.exportedAt);
+    if (exported) return { allowed: false, message: TIMESHEET_EXPORTED_EXTRAS_MESSAGE };
+    return { allowed: true, message: null };
+  }
+
   // lib/canonical/bookingFingerprint.ts
   function text12(value) {
     return typeof value === "string" ? value.trim() : value == null ? "" : String(value).trim();
@@ -16073,7 +16144,7 @@ var ProjectPlannerCanonical = (() => {
     const status = parseTimesheetStatusFields(sheet || {});
     const staleReview = (review) => {
       const declined = review.decision === "declined" || review.decision === "pending" && review.revisedAmount === 0;
-      const settled = status.managerSignedAtMs != null || status.exportedAtMs != null || signedCopyPaysEntry(sheet, id2);
+      const settled = status.managerSignedAtMs != null || status.exportedAtMs != null || timesheetSheetIsRevision(sheet) || signedCopyPaysEntry(sheet, id2);
       return { decision: "pending", revisedAmount: declined && !settled ? 0 : null, source: "stale-review" };
     };
     let base;
@@ -16293,76 +16364,6 @@ var ProjectPlannerCanonical = (() => {
     }
     if (storedFingerprint) review.reviewedBookingFingerprint = storedFingerprint;
     return review;
-  }
-
-  // lib/canonical/timesheetSnapshot.ts
-  var TIMESHEET_SNAPSHOT_LOADING_MESSAGE = "Loading bookings\u2026";
-  var TIMESHEET_SNAPSHOT_FAILED_MESSAGE = "Could not load the bookings for this timesheet, so it cannot be signed yet. Check your connection and try again.";
-  var TIMESHEET_PAY_INPUTS_LOADING_MESSAGE = "Loading pay settings and rate history\u2026";
-  var TIMESHEET_SIGNED_OFF_EXTRAS_MESSAGE = "This timesheet is signed off \u2014 add it to your next timesheet.";
-  var TIMESHEET_EXPORTED_EXTRAS_MESSAGE = "This timesheet has been exported \u2014 add it to your next timesheet.";
-  var TIMESHEET_REVISION_EXTRAS_MESSAGE = "This is a revision of an exported timesheet \u2014 add price work or expenses to your next timesheet.";
-  function timesheetSheetIsRevision(sheet) {
-    const n = typeof sheet?.revision === "number" ? sheet.revision : Number(sheet?.revision);
-    return Number.isFinite(n) && n > 0 || typeof sheet?.revisionOf === "string" && sheet.revisionOf.trim() !== "";
-  }
-  function timesheetSnapshotReady(input) {
-    if (input.bookingsFailed === true && input.bookingsLoaded !== true) {
-      return { ready: false, failed: true, message: TIMESHEET_SNAPSHOT_FAILED_MESSAGE };
-    }
-    if (input.bookingsLoaded !== true) return { ready: false, failed: false, message: TIMESHEET_SNAPSHOT_LOADING_MESSAGE };
-    if (input.payProfileLoaded === false || input.rateHistoryLoaded === false) {
-      return { ready: false, failed: false, message: TIMESHEET_PAY_INPUTS_LOADING_MESSAGE };
-    }
-    return { ready: true, failed: false, message: null };
-  }
-  function present(value) {
-    if (value == null || value === "" || value === false) return false;
-    if (value instanceof Date) return !Number.isNaN(value.getTime());
-    return true;
-  }
-  function timesheetSnapshotNeedsRebuild(sheet, liveLabourLines) {
-    const override = sheet?.weeklyReportOverride;
-    if (!override) return false;
-    if (present(sheet?.exportedAt)) return false;
-    const stored = Array.isArray(override.lines) ? override.lines.length : 0;
-    if (stored > 0) return false;
-    const approvedMs = documentInstantMs(override.approvedAt) ?? documentInstantMs(sheet?.managerSignedAt) ?? documentInstantMs(sheet?.approvedAt);
-    if (approvedMs == null) return false;
-    return (liveLabourLines ?? []).some((line) => {
-      if (!line || line.isPayeDay === true || line.scheduleOptionPlace === true) return false;
-      const created = documentInstantMs(line.bookingCreatedAt);
-      const updated = documentInstantMs(line.bookingUpdatedAt);
-      if (created == null || updated == null) return false;
-      return Math.max(created, updated) <= approvedMs;
-    });
-  }
-  function timesheetExportedFieldSet(value) {
-    if (value == null) return false;
-    if (typeof value === "number") return Number.isFinite(value);
-    if (value instanceof Date) return !Number.isNaN(value.getTime());
-    if (typeof value === "object") {
-      const row4 = value;
-      return typeof row4.toMillis === "function" || typeof row4.seconds === "number" || typeof row4._seconds === "number";
-    }
-    if (typeof value === "string") return value.trim() !== "" && !Number.isNaN(Date.parse(value));
-    return false;
-  }
-  function timesheetOwnerCanAddExtras(sheet, options = {}) {
-    if (timesheetSheetIsRevision(sheet)) return { allowed: false, message: TIMESHEET_REVISION_EXTRAS_MESSAGE };
-    if (options.selfSigned === true) return { allowed: true, message: null };
-    if (present(sheet?.managerSignedAt) || present(sheet?.approvedAt)) {
-      return { allowed: false, message: TIMESHEET_SIGNED_OFF_EXTRAS_MESSAGE };
-    }
-    return { allowed: true, message: null };
-  }
-  function timesheetOwnerCanAddLateExtras(sheet, options = {}) {
-    if (timesheetSheetIsRevision(sheet)) return { allowed: false, message: TIMESHEET_REVISION_EXTRAS_MESSAGE };
-    if (options.selfSigned === true) return { allowed: false, message: null };
-    if (!present(sheet?.managerSignedAt) && !present(sheet?.approvedAt)) return { allowed: false, message: null };
-    const exported = typeof sheet?.exportedAtStored === "boolean" ? sheet.exportedAtStored : timesheetExportedFieldSet(sheet?.exportedAt);
-    if (exported) return { allowed: false, message: TIMESHEET_EXPORTED_EXTRAS_MESSAGE };
-    return { allowed: true, message: null };
   }
 
   // lib/canonical/timesheetLateExtras.ts
@@ -18271,6 +18272,19 @@ var ProjectPlannerCanonical = (() => {
     start: booking?.workStartTime,
     end: booking?.workEndTime
   });
+  var requestTimes = (line) => ({
+    start: line?.proposedStart,
+    end: line?.proposedEnd
+  });
+  function overtimeCogStart(input) {
+    const { booking, requestLine } = input;
+    const asked = requestLine?.action === "edit" && clockOf(requestLine.proposedStart) && clockOf(requestLine.proposedEnd) ? requestLine : null;
+    return {
+      start: clockOf(asked ? asked.proposedStart : booking.workStartTime) || "07:30",
+      end: clockOf(asked ? asked.proposedEnd : booking.workEndTime) || "16:00",
+      multiplier: multiplierOf(asked ? asked.proposedMultiplier : booking.otMultiplierOverride)
+    };
+  }
   function overtimeEditValidationError(change, kept = []) {
     const start = clockOf(change.start);
     const end = clockOf(change.end);
@@ -18282,7 +18296,7 @@ var ProjectPlannerCanonical = (() => {
   }
   function overtimeCogPreview(input) {
     const before = overtimeForBooking({ booking: input.booking, organization: input.organization, timeZone: input.timeZone, minMinutes: 0 });
-    const error = overtimeEditValidationError(input, [bookingTimes(input.booking)]);
+    const error = overtimeEditValidationError(input, [bookingTimes(input.booking), requestTimes(input.requestLine)]);
     const nextBooking = error && error !== OVERTIME_QUARTER_HOUR_MESSAGE ? input.booking : overtimeBookingAfter(input.booking, { kind: "edit", start: input.start, end: input.end, multiplier: input.multiplier });
     const after = overtimeForBooking({ booking: nextBooking, organization: input.organization, timeZone: input.timeZone, minMinutes: 0 });
     const beforeText = before ? before.text : "No overtime";
@@ -18606,7 +18620,7 @@ var ProjectPlannerCanonical = (() => {
       let change = null;
       let reviewDecision = "approved";
       if (decision.action === "edit") {
-        if (overtimeEditValidationError(decision, [bookingTimes(booking), { start: line.proposedStart, end: line.proposedEnd }])) {
+        if (overtimeEditValidationError(decision, [bookingTimes(booking), requestTimes(line)])) {
           undecided.push(line.bookingId);
           continue;
         }
@@ -21062,7 +21076,7 @@ var ProjectPlannerCanonical = (() => {
   function rulebookStamp() {
     return {
       version: true ? "1.167.0" : "",
-      sha256: true ? "af32ec065f7625c3cf02da12abee23d78434f03d16253f4b91243a22028cbeed" : ""
+      sha256: true ? "cae297fd138c9d2bda2bf104d1e699462c464069dbf86aa422e71b21c3953b72" : ""
     };
   }
   function rulebookVersionLabel(version) {
@@ -29196,7 +29210,11 @@ var ProjectPlannerCanonical = (() => {
       case "cross":
         return now.mark === "cross" ? { mark: "none", edit: null } : { mark: "cross", edit: null };
       case "cog": {
-        const error = overtimeEditValidationError(event, [{ start: event.booking?.workStartTime, end: event.booking?.workEndTime }, now.edit]);
+        const error = overtimeEditValidationError(event, [
+          { start: event.booking?.workStartTime, end: event.booking?.workEndTime },
+          { start: event.requestLine?.proposedStart, end: event.requestLine?.proposedEnd },
+          now.edit
+        ]);
         if (error && (event.booking || error !== OVERTIME_QUARTER_HOUR_MESSAGE)) return now;
         return { mark: "none", edit: { start: clock3(event.start), end: clock3(event.end), multiplier: multiplierOf3(event.multiplier) } };
       }
@@ -34220,7 +34238,7 @@ var ProjectPlannerCanonical = (() => {
       amount: line.amount
     }));
   }
-  var LATE_VIEW_FIELDS = ["weeklyReportOverride", "payrollLineReviews", "extraEntryReviews", "priceWorkEntries", "expenseEntries", "managerSignedAt"];
+  var LATE_VIEW_FIELDS = ["weeklyReportOverride", "payrollLineReviews", "extraEntryReviews", "priceWorkEntries", "expenseEntries", "managerSignedAt", "exportedAt", "revision"];
   function lateView(sheet) {
     const out = {};
     for (const key10 of LATE_VIEW_FIELDS) out[key10] = sheet[key10] ?? null;
@@ -35369,6 +35387,10 @@ var ProjectPlannerCanonical = (() => {
     if (signing == null || sameSignature(signing, managerAt(loaded)) || sameSignature(signing, managerAt(stored))) return null;
     return sameSignature(personSignedAtMs(stored), personSignedAtMs(loaded ?? next)) ? null : TIMESHEET_COUNTER_SIGN_CHANGED_MESSAGE;
   }
+  function isNewPersonSignature(next, loaded, stored) {
+    const signing = personSignedAtMs(next);
+    return signing != null && !sameSignature(signing, personSignedAtMs(loaded)) && !sameSignature(signing, personSignedAtMs(stored));
+  }
   var TIMESHEET_SIGN_CHANGED_MESSAGE = "This timesheet changed after you opened it. Check the new figures, then sign.";
   var rowsById = (rows3) => {
     const out = /* @__PURE__ */ new Map();
@@ -35387,8 +35409,7 @@ var ProjectPlannerCanonical = (() => {
   }
   function ownerSignRefusal(input) {
     const { stored, loaded, next, read, readLateExtras } = input;
-    const signing = personSignedAtMs(next);
-    if (signing == null || sameSignature(signing, personSignedAtMs(loaded)) || sameSignature(signing, personSignedAtMs(stored))) return null;
+    if (!isNewPersonSignature(next, loaded, stored)) return null;
     if (signedTimesheetBookingRecordsDiffer(input.bookingsShown, next.operativeSignedBookings)) return TIMESHEET_SIGN_CHANGED_MESSAGE;
     if (!stored) return null;
     const sameFields = (now, other, kindOf) => {
@@ -35573,6 +35594,13 @@ var ProjectPlannerCanonical = (() => {
       for (const key10 of Object.keys(periodFields)) if (payload[key10] !== void 0 && stored[key10] === void 0) set[key10] = payload[key10];
     } else {
       set = changedFirestoreFields(payload, json ? alignInstants(payload, stored) : stored);
+    }
+    if (!reviewer && selfSigned && !timesheetSheetIsRevision(stored) && isNewPersonSignature(next, loaded, stored)) {
+      for (const key10 of ["priceWorkEntries", "expenseEntries"]) {
+        const held = rowsById(rowsOf5(stored[key10]));
+        const unsaid = rowsOf5(next[key10]).some((row4) => timesheetEntryDeclinedWaiting(row4) && !timesheetEntryDeclinedWaiting(held.get(normalizeDocumentId(row4.id))));
+        if (unsaid && payload[key10] !== void 0) set[key10] = payload[key10];
+      }
     }
     if (Object.keys(set).length === 0 && remove.length === 0 && !hasReviews) return { ...nothing, action: "none", refusal: null, entryReviews };
     return planned("update", { ...set, ...reviewFields, ...undoRecords }, remove);
@@ -36043,7 +36071,10 @@ var ProjectPlannerCanonical = (() => {
       priceWorkEntries: sheet.priceWorkEntries,
       expenseEntries: sheet.expenseEntries,
       ...sheet.lateExtras ? { lateExtras: sheet.lateExtras } : {},
-      managerSignedAt: sheet.managerSignedAt
+      managerSignedAt: sheet.managerSignedAt,
+      // What an exported sheet and its revision pay is settled (`timesheetEntryDecision`).
+      ...sheet.exportedAt ? { exportedAt: sheet.exportedAt } : {},
+      ...sheet.revision ? { revision: sheet.revision } : {}
     };
   }
   function storedExported(sheet) {
@@ -48464,6 +48495,7 @@ Add: ${secondBookingTimeLabel(request)}?`
       sheet: input.sheet,
       payrollLines: input.lines ?? [],
       extrasMode,
+      applyLabourReviews: input.applyLabourReviews ?? null,
       timesheetDays: input.timesheetDays ?? null,
       timeZone,
       entryFingerprints: input.entryFingerprints ?? null,

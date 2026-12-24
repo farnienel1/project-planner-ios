@@ -65740,6 +65740,258 @@
       }
     },
     {
+      "function": "overtimeCogStart",
+      "name": "the person's own: the booking",
+      "input": {
+        "booking": {
+          "id": "B-1",
+          "collection": "bookings",
+          "personId": "U-1",
+          "dayKey": "2026-12-01",
+          "timeSlot": "CUSTOM_HOURS",
+          "workStartTime": "07:30",
+          "workEndTime": "17:00",
+          "otMultiplierOverride": null,
+          "status": "Confirmed"
+        }
+      },
+      "expected": {
+        "start": "07:30",
+        "end": "17:00",
+        "multiplier": null
+      }
+    },
+    {
+      "function": "overtimeCogStart",
+      "name": "deciding a request: what they asked for",
+      "input": {
+        "booking": {
+          "id": "B-1",
+          "collection": "bookings",
+          "personId": "U-1",
+          "dayKey": "2026-12-01",
+          "timeSlot": "CUSTOM_HOURS",
+          "workStartTime": "07:30",
+          "workEndTime": "17:00",
+          "otMultiplierOverride": null,
+          "status": "Confirmed"
+        },
+        "requestLine": {
+          "action": "edit",
+          "proposedStart": "07:10",
+          "proposedEnd": "18:50",
+          "proposedMultiplier": 1.5
+        }
+      },
+      "expected": {
+        "start": "07:10",
+        "end": "18:50",
+        "multiplier": 1.5
+      }
+    },
+    {
+      "function": "overtimeCogStart",
+      "name": "deciding a line kept as booked",
+      "input": {
+        "booking": {
+          "id": "B-1",
+          "collection": "bookings",
+          "personId": "U-1",
+          "dayKey": "2026-12-01",
+          "timeSlot": "CUSTOM_HOURS",
+          "workStartTime": "07:30",
+          "workEndTime": "17:00",
+          "otMultiplierOverride": null,
+          "status": "Confirmed"
+        },
+        "requestLine": {
+          "action": "keep",
+          "proposedStart": null,
+          "proposedEnd": null,
+          "proposedMultiplier": null
+        }
+      },
+      "expected": {
+        "start": "07:30",
+        "end": "17:00",
+        "multiplier": null
+      }
+    },
+    {
+      "function": "overtimeCogPreview",
+      "name": "07:10 as the request asked, only the rate changed",
+      "input": {
+        "booking": {
+          "id": "B-1",
+          "collection": "bookings",
+          "personId": "U-1",
+          "dayKey": "2026-12-01",
+          "timeSlot": "CUSTOM_HOURS",
+          "workStartTime": "07:30",
+          "workEndTime": "17:00",
+          "otMultiplierOverride": null,
+          "status": "Confirmed"
+        },
+        "organization": {
+          "countryCode": "GB",
+          "payrollTimePolicy": {
+            "standardDayStart": "07:30",
+            "standardDayEnd": "16:00",
+            "unpaidBreakMinutes": 30,
+            "breakWindowStart": "12:00"
+          }
+        },
+        "timeZone": "Europe/London",
+        "start": "07:10",
+        "end": "18:50",
+        "multiplier": 2,
+        "requestLine": {
+          "action": "edit",
+          "proposedStart": "07:10",
+          "proposedEnd": "18:50",
+          "proposedMultiplier": 1.5
+        }
+      },
+      "expected": {
+        "before": {
+          "clockHours": 1,
+          "multiplier": 1.5,
+          "breakHours": 0,
+          "overtimeHours": 1.5,
+          "text": "1h × 1.5 = 1.5h",
+          "dayWindow": "07:30–16:00",
+          "organizationMultiplier": 1.5,
+          "customMultiplier": null
+        },
+        "after": {
+          "clockHours": 3.17,
+          "multiplier": 2,
+          "breakHours": 0,
+          "overtimeHours": 6.33,
+          "text": "3.17h × 2 = 6.33h",
+          "dayWindow": "07:30–16:00",
+          "organizationMultiplier": 1.5,
+          "customMultiplier": 2
+        },
+        "beforeText": "1h × 1.5 = 1.5h",
+        "afterText": "3.17h × 2 = 6.33h",
+        "changed": true,
+        "error": null
+      }
+    },
+    {
+      "function": "overtimeChoiceAfter",
+      "name": "07:10 as the request asked, only the rate changed",
+      "input": null,
+      "args": [
+        null,
+        {
+          "kind": "cog",
+          "start": "07:10",
+          "end": "18:50",
+          "multiplier": 2,
+          "booking": {
+            "workStartTime": "07:30",
+            "workEndTime": "17:00"
+          },
+          "requestLine": {
+            "action": "edit",
+            "proposedStart": "07:10",
+            "proposedEnd": "18:50",
+            "proposedMultiplier": 1.5
+          }
+        }
+      ],
+      "expected": {
+        "mark": "none",
+        "edit": {
+          "start": "07:10",
+          "end": "18:50",
+          "multiplier": 2
+        }
+      }
+    },
+    {
+      "function": "overtimeCogPreview",
+      "name": "07:10 typed on a booking at 07:30",
+      "input": {
+        "booking": {
+          "id": "B-1",
+          "collection": "bookings",
+          "personId": "U-1",
+          "dayKey": "2026-12-01",
+          "timeSlot": "CUSTOM_HOURS",
+          "workStartTime": "07:30",
+          "workEndTime": "17:00",
+          "otMultiplierOverride": null,
+          "status": "Confirmed"
+        },
+        "organization": {
+          "countryCode": "GB",
+          "payrollTimePolicy": {
+            "standardDayStart": "07:30",
+            "standardDayEnd": "16:00",
+            "unpaidBreakMinutes": 30,
+            "breakWindowStart": "12:00"
+          }
+        },
+        "timeZone": "Europe/London",
+        "start": "07:10",
+        "end": "18:50",
+        "multiplier": 2,
+        "requestLine": null
+      },
+      "expected": {
+        "before": {
+          "clockHours": 1,
+          "multiplier": 1.5,
+          "breakHours": 0,
+          "overtimeHours": 1.5,
+          "text": "1h × 1.5 = 1.5h",
+          "dayWindow": "07:30–16:00",
+          "organizationMultiplier": 1.5,
+          "customMultiplier": null
+        },
+        "after": {
+          "clockHours": 3.17,
+          "multiplier": 2,
+          "breakHours": 0,
+          "overtimeHours": 6.33,
+          "text": "3.17h × 2 = 6.33h",
+          "dayWindow": "07:30–16:00",
+          "organizationMultiplier": 1.5,
+          "customMultiplier": 2
+        },
+        "beforeText": "1h × 1.5 = 1.5h",
+        "afterText": "3.17h × 2 = 6.33h",
+        "changed": false,
+        "error": "Start and finish times go in quarter hours (for example 07:30 or 07:45)."
+      }
+    },
+    {
+      "function": "overtimeChoiceAfter",
+      "name": "07:10 typed on a booking at 07:30",
+      "input": null,
+      "args": [
+        null,
+        {
+          "kind": "cog",
+          "start": "07:10",
+          "end": "18:50",
+          "multiplier": 2,
+          "booking": {
+            "workStartTime": "07:30",
+            "workEndTime": "17:00"
+          },
+          "requestLine": null
+        }
+      ],
+      "expected": {
+        "mark": "none",
+        "edit": null
+      }
+    },
+    {
       "function": "timesheetOwnerEntriesChanged",
       "name": "an amount changed",
       "input": null,
@@ -70237,6 +70489,262 @@
           "kind": "labour",
           "entryId": "op-9"
         },
+        {
+          "date": "Wed 16 Sept",
+          "jobNumber": "J-1",
+          "projectName": "Site One",
+          "details": "16:00–19:00 · 3h × 1.5 = 4.5h · 4.5h × £30.00/h = £135.00 (£240.00/day ÷ 8h)",
+          "description": "J-1 Site One · 16:00–19:00 · 3h × 1.5 = 4.5h · 4.5h × £30.00/h = £135.00 (£240.00/day ÷ 8h)",
+          "amount": 135,
+          "kind": "labour",
+          "entryId": "op-9-ot"
+        }
+      ]
+    },
+    {
+      "function": "timesheetDocumentLines",
+      "name": "a declined line, no line manager's signature: still on it",
+      "input": {
+        "sheet": {
+          "userId": "u1",
+          "payrollLineReviews": {
+            "op-9": {
+              "decision": "declined",
+              "revisedAmount": null
+            }
+          }
+        },
+        "lines": [
+          {
+            "id": "op-9",
+            "bookingId": "op-9",
+            "dateMs": 1789516800000,
+            "dayKey": "2026-09-16",
+            "jobNumber": "J-1",
+            "projectName": "Site One",
+            "details": "FULL DAY",
+            "paidHours": 8,
+            "payrollBasis": "dayRate",
+            "dayRate": 240,
+            "standardDayHours": 8,
+            "amount": 240,
+            "isPayeDay": false,
+            "isOvertimeLine": false,
+            "hasRate": true
+          },
+          {
+            "id": "op-9-ot",
+            "bookingId": "op-9",
+            "dateMs": 1789516800000,
+            "dayKey": "2026-09-16",
+            "jobNumber": "J-1",
+            "projectName": "Site One",
+            "details": "16:00–19:00 · OT 3h",
+            "paidHours": 3,
+            "payrollBasis": "dayRate",
+            "dayRate": 360,
+            "standardDayHours": 8,
+            "amount": 135,
+            "isPayeDay": false,
+            "isOvertimeLine": true,
+            "hasRate": true,
+            "otMultiplier": 1.5,
+            "otClockHours": 3,
+            "otBaseRate": 240
+          },
+          {
+            "id": "op-10",
+            "bookingId": "op-10",
+            "dateMs": 1789603200000,
+            "dayKey": "2026-09-17",
+            "jobNumber": "J-1",
+            "projectName": "Site One",
+            "details": "FULL DAY",
+            "paidHours": 8,
+            "payrollBasis": "dayRate",
+            "dayRate": 240,
+            "standardDayHours": 8,
+            "amount": 0,
+            "isPayeDay": true,
+            "isOvertimeLine": false,
+            "hasRate": true
+          }
+        ],
+        "timeZone": "Europe/London",
+        "extrasMode": "decided",
+        "currency": "GBP",
+        "policyState": {
+          "current": {
+            "standardDayStart": "07:30",
+            "standardDayEnd": "16:00",
+            "unpaidBreakMinutes": 30,
+            "standardPaidHours": 8,
+            "breakWindowStart": "12:00",
+            "breakWindowEnd": "12:30",
+            "weekdayOutsideStandardMultiplier": 1.5,
+            "saturday": {
+              "allHoursAtMultiplierMode": false,
+              "allHoursMultiplier": 2,
+              "definedWindowStart": "07:30",
+              "definedWindowEnd": "13:00",
+              "countsAsStandardHours": 8,
+              "outsideWindowMultiplier": 2,
+              "sameAsSaturday": false,
+              "breakPaid": true
+            },
+            "sunday": {
+              "allHoursAtMultiplierMode": true,
+              "allHoursMultiplier": 2,
+              "definedWindowStart": "07:30",
+              "definedWindowEnd": "16:00",
+              "countsAsStandardHours": 8,
+              "outsideWindowMultiplier": 2,
+              "sameAsSaturday": false,
+              "breakPaid": true
+            },
+            "paidHoursDerived": true
+          },
+          "prior": null,
+          "effectiveFrom": null,
+          "scheduled": null,
+          "history": []
+        },
+        "applyLabourReviews": null
+      },
+      "expected": [
+        {
+          "date": "Wed 16 Sept",
+          "jobNumber": "J-1",
+          "projectName": "Site One",
+          "details": "Full day 07:30–16:00 · 1.00 day × £240.00/day = £240.00",
+          "description": "J-1 Site One · Full day 07:30–16:00 · 1.00 day × £240.00/day = £240.00",
+          "amount": 240,
+          "kind": "labour",
+          "entryId": "op-9"
+        },
+        {
+          "date": "Wed 16 Sept",
+          "jobNumber": "J-1",
+          "projectName": "Site One",
+          "details": "16:00–19:00 · 3h × 1.5 = 4.5h · 4.5h × £30.00/h = £135.00 (£240.00/day ÷ 8h)",
+          "description": "J-1 Site One · 16:00–19:00 · 3h × 1.5 = 4.5h · 4.5h × £30.00/h = £135.00 (£240.00/day ÷ 8h)",
+          "amount": 135,
+          "kind": "labour",
+          "entryId": "op-9-ot"
+        }
+      ]
+    },
+    {
+      "function": "timesheetDocumentLines",
+      "name": "a declined line, no line manager's signature, fully signed: left out",
+      "input": {
+        "sheet": {
+          "userId": "u1",
+          "payrollLineReviews": {
+            "op-9": {
+              "decision": "declined",
+              "revisedAmount": null
+            }
+          }
+        },
+        "lines": [
+          {
+            "id": "op-9",
+            "bookingId": "op-9",
+            "dateMs": 1789516800000,
+            "dayKey": "2026-09-16",
+            "jobNumber": "J-1",
+            "projectName": "Site One",
+            "details": "FULL DAY",
+            "paidHours": 8,
+            "payrollBasis": "dayRate",
+            "dayRate": 240,
+            "standardDayHours": 8,
+            "amount": 240,
+            "isPayeDay": false,
+            "isOvertimeLine": false,
+            "hasRate": true
+          },
+          {
+            "id": "op-9-ot",
+            "bookingId": "op-9",
+            "dateMs": 1789516800000,
+            "dayKey": "2026-09-16",
+            "jobNumber": "J-1",
+            "projectName": "Site One",
+            "details": "16:00–19:00 · OT 3h",
+            "paidHours": 3,
+            "payrollBasis": "dayRate",
+            "dayRate": 360,
+            "standardDayHours": 8,
+            "amount": 135,
+            "isPayeDay": false,
+            "isOvertimeLine": true,
+            "hasRate": true,
+            "otMultiplier": 1.5,
+            "otClockHours": 3,
+            "otBaseRate": 240
+          },
+          {
+            "id": "op-10",
+            "bookingId": "op-10",
+            "dateMs": 1789603200000,
+            "dayKey": "2026-09-17",
+            "jobNumber": "J-1",
+            "projectName": "Site One",
+            "details": "FULL DAY",
+            "paidHours": 8,
+            "payrollBasis": "dayRate",
+            "dayRate": 240,
+            "standardDayHours": 8,
+            "amount": 0,
+            "isPayeDay": true,
+            "isOvertimeLine": false,
+            "hasRate": true
+          }
+        ],
+        "timeZone": "Europe/London",
+        "extrasMode": "decided",
+        "currency": "GBP",
+        "policyState": {
+          "current": {
+            "standardDayStart": "07:30",
+            "standardDayEnd": "16:00",
+            "unpaidBreakMinutes": 30,
+            "standardPaidHours": 8,
+            "breakWindowStart": "12:00",
+            "breakWindowEnd": "12:30",
+            "weekdayOutsideStandardMultiplier": 1.5,
+            "saturday": {
+              "allHoursAtMultiplierMode": false,
+              "allHoursMultiplier": 2,
+              "definedWindowStart": "07:30",
+              "definedWindowEnd": "13:00",
+              "countsAsStandardHours": 8,
+              "outsideWindowMultiplier": 2,
+              "sameAsSaturday": false,
+              "breakPaid": true
+            },
+            "sunday": {
+              "allHoursAtMultiplierMode": true,
+              "allHoursMultiplier": 2,
+              "definedWindowStart": "07:30",
+              "definedWindowEnd": "16:00",
+              "countsAsStandardHours": 8,
+              "outsideWindowMultiplier": 2,
+              "sameAsSaturday": false,
+              "breakPaid": true
+            },
+            "paidHoursDerived": true
+          },
+          "prior": null,
+          "effectiveFrom": null,
+          "scheduled": null,
+          "history": []
+        },
+        "applyLabourReviews": true
+      },
+      "expected": [
         {
           "date": "Wed 16 Sept",
           "jobNumber": "J-1",
@@ -76008,7 +76516,8 @@
               "extraEntryReviews": null,
               "priceWorkEntries": [],
               "expenseEntries": [],
-              "managerSignedAt": "2026-11-23T09:00:00.000Z"
+              "managerSignedAt": "2026-11-23T09:00:00.000Z",
+              "revision": 1
             },
             "status": {
               "operativeSignedAtMs": 1795370400000,
