@@ -103,9 +103,11 @@ enum TimesheetDraftAdjustments {
 
     /// RULEBOOK 1.167.0 §8: whether the decisions on labour and entries count on the page and its invoice: before anybody
     /// signs too, as in the copy a signature makes. An exported sheet no line manager signed keeps the figures it was
-    /// exported with (web `decisionsApply`; `timesheetInvoiceRows` does the same for every other reader).
+    /// exported with: the decided ones when it holds a signed copy (web `decisionsApply`; `timesheetInvoiceRows` does the
+    /// same for every other reader).
     static func decisionsApply(_ draft: TimesheetDraft) -> Bool {
         TimesheetApprovalPolicy.recordedSignatureDate(draft.managerSignedAt) != nil || draft.exportedAt == nil
+            || draft.weeklyReportOverride != nil
     }
 
     /// The same for one price work or expense entry: a declined one the person changed since waits at 0 on any sheet.

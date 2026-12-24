@@ -21077,7 +21077,7 @@ var ProjectPlannerCanonical = (() => {
   function rulebookStamp() {
     return {
       version: true ? "1.167.0" : "",
-      sha256: true ? "ed840ce9dbe9728365f7488b00af6a822e84f3fe1cdef7c075af74929727e9da" : ""
+      sha256: true ? "b1c45134cee6e4b42967574d5df3ead2842d9910e1429ecaeb4cce67f83683c6" : ""
     };
   }
   function rulebookVersionLabel(version) {
@@ -38142,7 +38142,8 @@ var ProjectPlannerCanonical = (() => {
       else if (waiting === "lineManager") awaitingApproval = true;
       const days = eachDayKey(row4.startDayKey, row4.endDayKey, zone3).filter((day) => counted.has(day));
       const approved = ctx.approvedRun(row4);
-      const invoiceRows = timesheetInvoiceRows({ sheet: row4.sheet ?? null, payrollLines: row4.payrollLines ?? [], extrasMode: "decided", timesheetDays: days, timeZone: zone3, entryFingerprints: row4.entryFingerprints ?? null });
+      const applyLabourReviews = fields.managerSignedAtMs != null || bucket === "signed" || bucket === "exported" ? null : false;
+      const invoiceRows = timesheetInvoiceRows({ sheet: row4.sheet ?? null, payrollLines: row4.payrollLines ?? [], extrasMode: "decided", applyLabourReviews, timesheetDays: days, timeZone: zone3, entryFingerprints: row4.entryFingerprints ?? null });
       for (const invoiceRow of invoiceRows) {
         if (invoiceRow.source === "override") {
           const storedRow = invoiceRow.stored ?? {};
