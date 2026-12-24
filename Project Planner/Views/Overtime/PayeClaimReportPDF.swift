@@ -339,11 +339,8 @@ enum PayeClaimReportPDF {
     }
 
     static func notice(_ made: Made) -> String {
-        // RULEBOOK 1.134.0 (row 13): `PAYE_CLAIM_REPORT_PDF_FAILED_MESSAGE`, the same sentence as web.
-        guard made.url != nil else { return CanonicalBusinessEngine.payeClaimReportPDFFailedMessage }
-        return made.notDrawn > 0
-            ? "Report ready. \(made.notDrawn) piece(s) of evidence could not be shown in the PDF and are listed instead."
-            : "Report ready. Send it to payroll yourself."
+        // RULEBOOK 1.154.0 `payeClaimReportNotice` (a phone shares the report).
+        CanonicalBusinessEngine.payeClaimReportNotice(pdfMade: made.url != nil, notDrawn: made.notDrawn)
     }
 
     static func makeFile(
@@ -646,7 +643,7 @@ enum PayeClaimReportPDF {
         case .image(let image):
             drawImage(image, canvas: canvas)
         case .pdf(let document, let pages):
-            canvas.paragraph(pages == 1 ? "The file's page follows." : "The file's \(pages) pages follow.",
+            canvas.paragraph(CanonicalBusinessEngine.payeClaimEvidencePagesText(pages),
                              font: .systemFont(ofSize: 10, weight: .medium), color: PayeClaimPDFStyle.slate)
             canvas.append(document)
         case .notDrawn:

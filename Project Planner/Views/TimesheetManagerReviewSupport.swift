@@ -664,26 +664,30 @@ struct TimesheetAdjustedAmountText: View {
     let managerHasSigned: Bool
     var applyLiveReview: Bool = false
 
-    private var showsAdjustment: Bool {
-        (managerHasSigned || applyLiveReview)
-            && decision != .approved
-            && decision != .pending
-            && (original != effective || decision == .declined)
+    /// RULEBOOK 1.150.0 §8 `timesheetLineAmountShown`.
+    private var shown: (amount: Double, was: Double?) {
+        CanonicalBusinessEngine.timesheetLineAmountShown(
+            amount: original,
+            paidAmount: effective,
+            decision: decision.rawValue,
+            decisionsApply: managerHasSigned || applyLiveReview
+        )
     }
 
     var body: some View {
-        if showsAdjustment {
+        let line = shown
+        if let was = line.was {
             VStack(alignment: .trailing, spacing: 2) {
-                Text(OrgMoney.format(original))
+                Text(OrgMoney.format(was))
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                    .strikethrough(decision == .declined || decision == .edited, color: .secondary)
-                Text(OrgMoney.format(effective))
+                    .strikethrough(true, color: .secondary)
+                Text(OrgMoney.format(line.amount))
                     .font(.subheadline.weight(.bold))
                     .foregroundStyle(decision.tint)
             }
         } else {
-            Text(OrgMoney.format(original))
+            Text(OrgMoney.format(line.amount))
                 .font(.subheadline.weight(.bold))
         }
     }
