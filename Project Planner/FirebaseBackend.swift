@@ -10961,12 +10961,12 @@ extension FirebaseBackend {
 
     /// RULEBOOK 1.156.0 §28 `wholesalerFields`, as native fields. `storedContacts` is the stored `contacts` list as it is:
     /// every entry keeps its place, because a contact stored without an id is known by its position. Throws the rule's
-    /// own message when the wholesaler cannot be saved.
+    /// own message for a wholesaler without a name; one with no usable contact is saved with none, as this app always did.
     static func wholesalerPayload(_ wholesaler: Wholesaler, storedContacts: Any?, now: Date = Date()) throws -> [String: Any] {
         guard let answer = CanonicalBusinessEngine.wholesalerFields(wholesaler, storedContacts: storedContacts, now: now) else {
             throw CanonicalWriteUnavailableError(function: "wholesalerFields")
         }
-        guard var fields = answer.fields else {
+        guard var fields = answer.fields ?? wholesalerFieldsWithoutContacts(wholesaler) else {
             throw NSError(domain: "WholesalerNotSaved", code: 0, userInfo: [NSLocalizedDescriptionKey: answer.error ?? "This wholesaler could not be saved."])
         }
         fields["contacts"] = ((fields["contacts"] as? [[String: Any]]) ?? []).map { row -> [String: Any] in
@@ -10979,6 +10979,25 @@ extension FirebaseBackend {
         fields["id"] = WorkDocumentKeys.storedId(for: wholesaler.id)
         fields["createdAt"] = Timestamp(date: wholesaler.createdAt)
         return fields
+    }
+
+    /// Only spaces typed as the contact, or the last contact removed: `wholesalerFields` refuses both, and these screens
+    /// have no place to say so. Nil without a name.
+    private static func wholesalerFieldsWithoutContacts(_ wholesaler: Wholesaler) -> [String: Any]? {
+        func textOrNull(_ value: String?) -> Any {
+            let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return trimmed.isEmpty ? NSNull() : trimmed
+        }
+        let name = wholesaler.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return nil }
+        return [
+            "name": name,
+            "address": textOrNull(wholesaler.address),
+            "trade": textOrNull(wholesaler.trade),
+            "accountNumber": textOrNull(wholesaler.accountNumber),
+            "contacts": [[String: Any]](),
+            "primaryContactId": NSNull(),
+        ]
     }
 
     func deleteWholesaler(wholesalerId: UUID, organizationId: String) async throws {

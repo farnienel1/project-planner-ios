@@ -46,6 +46,26 @@ final class WholesalerSaveTests: XCTestCase {
         XCTAssertTrue(saved[2]["createdAt"] is Timestamp)
     }
 
+    /// Only spaces typed as the contact, or the last contact removed: saved with no contacts, as before.
+    func testAWholesalerWithNoUsableContactIsSavedWithNone() throws {
+        let stored: [[String: Any]] = [["id": "TEST-A", "name": "TEST-Sam", "email": "sam@test.com", "createdAt": made, "isPrimary": true]]
+        var blank = try wholesaler(stored)
+        blank.trade = " Electrical "
+        blank.contacts[0].name = " "
+        blank.contacts[0].email = " "
+        var removed = try wholesaler(stored)
+        removed.contacts = []
+        for item in [blank, removed] {
+            let payload = try FirebaseBackend.wholesalerPayload(item, storedContacts: stored)
+            XCTAssertEqual(payload["name"] as? String, "TEST-Supplies")
+            XCTAssertEqual(try rows(payload).count, 0)
+            XCTAssertTrue(payload["primaryContactId"] is NSNull)
+        }
+        XCTAssertEqual(try FirebaseBackend.wholesalerPayload(blank, storedContacts: stored)["trade"] as? String, "Electrical")
+        blank.name = " "
+        XCTAssertThrowsError(try FirebaseBackend.wholesalerPayload(blank, storedContacts: stored))
+    }
+
     /// A time goes back to the server exactly: whole seconds and whole milliseconds, not the nearest `Date`.
     func testATimeInMillisecondsKeepsItsMillisecond() {
         for ms in 0..<1000 {
