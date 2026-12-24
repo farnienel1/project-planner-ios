@@ -11,4 +11,17 @@ final class StaffTradeRulebookTests: XCTestCase {
         XCTAssertNil(CanonicalBusinessEngine.editUserTradeError(before: (nil, nil), after: ("", "")), "stored with none, not touched")
         XCTAssertNil(CanonicalBusinessEngine.editUserTradeError(before: ("Other", nil), after: ("Other", "")), "not touched")
     }
+
+    func testAnAdminInvitationSavesNoTrade() {
+        XCTAssertFalse(CanonicalBusinessEngine.inviteNeedsTrade(.admin))
+        XCTAssertTrue(CanonicalBusinessEngine.inviteNeedsTrade(.manager))
+        XCTAssertTrue(CanonicalBusinessEngine.inviteNeedsTrade(.operative))
+        let admin = CanonicalBusinessEngine.inviteTradeFields(.admin, preset: "Electrician", custom: "")
+        XCTAssertNil(admin.preset)
+        XCTAssertNil(admin.custom)
+        let manager = CanonicalBusinessEngine.inviteTradeFields(.manager, preset: "Electrician", custom: "Tiler")
+        XCTAssertEqual(manager.preset, "Electrician")
+        XCTAssertNil(manager.custom, "the typed trade goes only with Other")
+        XCTAssertEqual(CanonicalBusinessEngine.inviteTradeFields(.operative, preset: "Other", custom: " Tiler ").custom, "Tiler")
+    }
 }
