@@ -87,6 +87,8 @@ struct ProjectDetailView: View {
     /// 1.33.1: the save Edit booking asked for, run once its sheet has gone, so the leave check (when there is one) is
     /// never presented while that sheet is still closing.
     @State private var afterBookingEditDismiss: (() -> Void)?
+    /// The booking whose Edit booking was opened from inside its group: it leaves the group when that edit is saved.
+    @State private var groupMemberEditId: UUID?
     /// Why a labour booking delete did not happen (refused or offline), shown once the edit sheet has closed.
     @State private var labourDeleteRefusalMessage: String?
     /// 1.33.1 review item 2: the outcome of an Edit booking save (saved, Pending sync, or not saved with why), shown
@@ -249,6 +251,7 @@ struct ProjectDetailView: View {
                 .preference(key: HideBottomMenuKey.self, value: true)
         }
         .sheet(item: $bookingEditTarget, onDismiss: {
+            groupMemberEditId = nil
             let pending = afterBookingEditDismiss
             afterBookingEditDismiss = nil
             pending?()
@@ -2016,7 +2019,9 @@ struct ProjectDetailView: View {
 
     /// Edit booking (Scheduling) Save for a labour booking: leave is checked only when the slot or times change
     /// (RULEBOOK 1.16.0 §5, §9), then the write runs once the sheet has closed.
-    private func saveScheduleLabourEdit(original booking: Booking, updated: Booking, personName: String) {
+    private func saveScheduleLabourEdit(original booking: Booking, updated edited: Booking, personName: String) {
+        // RULEBOOK 1.160.0 §21 (owner 23 Dec): out of its group only with the saved edit, in the same update.
+        let updated = groupMemberEditId == booking.id ? Self.withoutGroup(edited) : edited
         let timesChanged = updated.timeSlot != booking.timeSlot
             || updated.workStartTime != booking.workStartTime
             || updated.workEndTime != booking.workEndTime
@@ -2045,6 +2050,13 @@ struct ProjectDetailView: View {
             }
         }
         bookingEditTarget = nil
+    }
+
+    static func withoutGroup(_ booking: Booking) -> Booking {
+        guard CanonicalBusinessEngine.bookingLeavesGroupOnSave(bookingGroupId: booking.bookingGroupId) else { return booking }
+        var updated = booking
+        updated.bookingGroupId = nil
+        return updated
     }
 
     /// Edit booking (Scheduling) Save for a manager schedule booking, as `saveScheduleLabourEdit`.
@@ -2328,9 +2340,8 @@ struct ProjectDetailView: View {
                     .buttonStyle(.plain)
                     ForEach(rows, id: \.id) { booking in
                         schedulingOperativeBookingRow(booking: booking) {
-                            // Detaching writes the booking: only when the save would be allowed.
                             guard schedulingTapAction(.labourBooking) == .edit else { return }
-                            Task { await detachBookingFromGroupAndEdit(booking) }
+                            editGroupMember(booking)
                         }
                     }
                 }
@@ -2354,17 +2365,15 @@ struct ProjectDetailView: View {
         }
     }
 
-    private func detachBookingFromGroupAndEdit(_ booking: Booking) async {
-        var updated = booking
-        updated.bookingGroupId = nil
-        updated.updatedAt = Date()
-        await bookingStore.updateBooking(updated)
+    /// Edit booking for one person of a group. Opening or cancelling it writes nothing.
+    private func editGroupMember(_ booking: Booking) {
         let name = rosterNameForLabourBooking(
             operativeId: booking.operativeId,
             operatives: operativeStore.allOperatives,
             users: userStore.bookingNameUsers
         )
-        bookingEditTarget = .operative(booking: updated, project: project, personName: name)
+        groupMemberEditId = booking.id
+        bookingEditTarget = .operative(booking: booking, project: project, personName: name)
     }
 
     private func schedulingOperativeBookingRow(booking: Booking, onTap: @escaping () -> Void) -> some View {

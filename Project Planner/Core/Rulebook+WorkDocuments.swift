@@ -180,6 +180,14 @@ extension CanonicalBusinessEngine {
         return fields
     }
 
+    /// RULEBOOK 1.160.0 §21 `bookingLeaveGroupWriteFields(booking)`: whether a saved edit of this booking, opened from
+    /// inside its group, takes `bookingGroupId` off it (false for a booking in no group).
+    nonisolated static func bookingLeavesGroupOnSave(bookingGroupId: String?) -> Bool {
+        let booking: [String: Any] = ["bookingGroupId": bookingGroupId.map { $0 as Any } ?? NSNull()]
+        let write = CanonicalDocumentWrite(callJSON("bookingLeaveGroupWriteFields", arguments: [booking]))
+        return write?.removeKeys.contains("bookingGroupId") ?? false
+    }
+
     /// RULEBOOK 1.160.0 §1 `subcontractorBookingPeopleWriteFields(contactIds, firm, stored)`: the names written with the
     /// contacts picked on a sub contractor booking. `.some(nil)`: the same people as `stored` — neither the contact ids nor
     /// the names are written. Ids are the app's own on every side (as `DailyOverviewInput`); `firmContacts` nil = the firm is
