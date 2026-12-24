@@ -1,0 +1,84 @@
+//
+//  Rulebook+EditBookingSlot.swift
+//  Project Planner
+//
+//  RULEBOOK 1.160.0 §4.3 (owner 23 Dec; web `lib/canonical/editBookingSlot.ts`): what a save on an Edit booking screen
+//  writes for the booking's hours. A booking saved without changing its hours keeps its stored slot, start, finish and
+//  "No unpaid break" exactly, so its pay cannot change. Swift passes what is on screen and stored, and writes the answer.
+//
+
+import Foundation
+
+/// A booking's hours as stored, for `editSlotSave` / `editHoursOnlySave`.
+nonisolated struct RulebookEditSlotStored: Equatable, Sendable {
+    /// `bookings` or `managerSiteBookings` (a sub contractor booking has no slot choice and goes as `bookings`).
+    let collection: String
+    let timeSlot: String
+    let workStartTime: String?
+    let workEndTime: String?
+    let isBreakRemoved: Bool
+
+    fileprivate var json: [String: Any] {
+        [
+            "collection": collection,
+            "timeSlot": timeSlot,
+            "workStartTime": workStartTime ?? NSNull(),
+            "workEndTime": workEndTime ?? NSNull(),
+            "isBreakRemoved": isBreakRemoved,
+        ]
+    }
+}
+
+/// The hours a save writes. `hoursChanged` false: the save leaves these four fields out, nothing about the hours is
+/// written. A nil time is a field to remove.
+nonisolated struct RulebookEditSlotSave: Equatable, Sendable {
+    let timeSlot: String
+    let workStartTime: String?
+    let workEndTime: String?
+    let isBreakRemoved: Bool
+    let hoursChanged: Bool
+
+    fileprivate init?(_ answer: Any?) {
+        guard let row = answer as? [String: Any],
+              let timeSlot = row["timeSlot"] as? String,
+              let isBreakRemoved = row["isBreakRemoved"] as? Bool,
+              let hoursChanged = row["hoursChanged"] as? Bool else { return nil }
+        self.timeSlot = timeSlot
+        self.workStartTime = row["workStartTime"] as? String
+        self.workEndTime = row["workEndTime"] as? String
+        self.isBreakRemoved = isBreakRemoved
+        self.hoursChanged = hoursChanged
+    }
+}
+
+extension CanonicalBusinessEngine {
+    /// `editSlotSave({ chip, collection, times, fullDayBreakRemoved, timesChanged, openedTimes, stored })`: the slot, times
+    /// and break an Edit booking save writes. `openedTimes` is what the screen opened on (nil = the stored times).
+    /// Nil when the script did not answer.
+    nonisolated static func editSlotSave(
+        chip: RulebookBookingSlot,
+        stored: RulebookEditSlotStored,
+        start: String,
+        end: String,
+        isBreakRemoved: Bool,
+        fullDayBreakRemoved: Bool? = nil,
+        timesChanged: Bool? = nil,
+        openedTimes: (start: String, end: String)? = nil
+    ) -> RulebookEditSlotSave? {
+        let times: [String: Any] = [
+            "workStartTime": start,
+            "workEndTime": end,
+            "isBreakRemoved": isBreakRemoved,
+        ]
+        var input: [String: Any] = [
+            "chip": chip.rawValue,
+            "collection": stored.collection,
+            "times": times,
+            "stored": stored.json,
+        ]
+        if let fullDayBreakRemoved { input["fullDayBreakRemoved"] = fullDayBreakRemoved }
+        if let timesChanged { input["timesChanged"] = timesChanged }
+        if let openedTimes { input["openedTimes"] = ["start": openedTimes.start, "end": openedTimes.end] }
+        return RulebookEditSlotSave(callJSON("editSlotSave", arguments: [input]))
+    }
+}

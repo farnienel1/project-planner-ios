@@ -572,6 +572,9 @@ struct OperativeCustomHoursSheet: View {
     var onSaveNamedSlot: ((_ slot: TimeSlot, _ isBreakRemoved: Bool, _ otMultiplier: Double?) -> Void)? = nil
     /// The slot chip picked on screen; nil until one is tapped (the stored slot then shows).
     @State private var pickedSlot: TimeSlot? = nil
+    /// The custom times on the wheels when a named slot chip was tapped, put back when Custom is tapped again
+    /// (RULEBOOK 1.160.0 §4.3: picking another chip and coming back is not a change of hours).
+    @State private var customTimesBehindChip: (start: String, end: String)? = nil
 
     @State private var startHour: Int
     @State private var startMinute: Int
@@ -1329,9 +1332,16 @@ struct OperativeCustomHoursSheet: View {
     }
 
     private func selectSlot(_ slot: TimeSlot) {
+        let wasCustom = currentSlot == .customHours
         pickedSlot = slot
-        guard slot != .customHours else { return }
-        let times = namedSlotTimes(slot)
+        let times: (start: String, end: String)
+        if slot == .customHours {
+            guard !wasCustom, let kept = customTimesBehindChip else { return }
+            times = kept
+        } else {
+            if wasCustom { customTimesBehindChip = (start: startText, end: endText) }
+            times = namedSlotTimes(slot)
+        }
         let start = BookingHMTimePickerSupport.clampToQuarterHour(times.start, fallbackHour: 8, fallbackMinute: 0)
         let end = BookingHMTimePickerSupport.clampToQuarterHour(times.end, fallbackHour: 16, fallbackMinute: 30)
         startHour = start.hour
@@ -2256,20 +2266,104 @@ private struct UnpaidBreakWarningSheet: View {
 /// 1.33.1: what Edit booking (Scheduling) writes onto the booking it opened, for the times, break and rate on the
 /// sheet — the mapping the inline save closures had, moved here unchanged so a test can hold it. The store then writes
 /// only the fields that differ (`BookingWritePatch.changedLabourFields` / `changedManagerFields`, RULEBOOK §1).
-/// 1.33.1 review item 6: a Full day (or other named slot) saved with the times the sheet opened on — Save with no
-/// change — keeps its slot and stored times; only a real change of times makes it custom hours. `openedTimes` is
-/// `OperativeCustomHoursSheet.openingTimes` for the same booking; nil keeps the earlier mapping (always custom hours).
+/// RULEBOOK 1.160.0 §4.3 `editSlotSave` (owner 23 Dec): a booking saved without changing its hours keeps its stored slot,
+/// start, finish and "No unpaid break"; only a real change is written. `openedTimes` is
+/// `OperativeCustomHoursSheet.openingTimes` for the same booking (`openedTimes(storedTimeSlot:…)`); nil means the times
+/// on Save are the person's own (custom hours).
 enum ScheduleBookingEditSave {
-    /// Whether the stored named slot stays: the booking is not custom hours and the times on Save are the ones the
-    /// sheet opened on.
-    static func keepsNamedSlot(
-        storedIsCustomHours: Bool,
+    /// Whether the times on Save are the ones the sheet opened on (never when the caller has no opened times).
+    static func timesUntouched(start: String, end: String, openedTimes: (start: String, end: String)?) -> Bool {
+        guard let openedTimes else { return false }
+        return openedTimes.start == start && openedTimes.end == end
+    }
+
+    /// RULEBOOK 1.160.0 §4.3 (owner 23 Dec) `editSlotSave`: the hours a Save on the start and finish wheels writes. Times
+    /// left as the sheet opened them are the booking's own slot, sent with its stored times: the wheels hold quarter hours
+    /// only, so a stored 07:40–16:10 opens on 08:00–16:30, which must not be written. Any other times are Custom.
+    private static func hoursOnWheels(
+        _ stored: RulebookEditSlotStored,
         start: String,
         end: String,
+        isBreakRemoved: Bool,
         openedTimes: (start: String, end: String)?
-    ) -> Bool {
-        guard !storedIsCustomHours, let openedTimes else { return false }
-        return openedTimes.start == start && openedTimes.end == end
+    ) -> RulebookEditSlotSave? {
+        guard timesUntouched(start: start, end: end, openedTimes: openedTimes) else {
+            return CanonicalBusinessEngine.editSlotSave(
+                chip: .custom,
+                stored: stored,
+                start: start,
+                end: end,
+                isBreakRemoved: isBreakRemoved,
+                openedTimes: openedTimes
+            )
+        }
+        // Evening / Overtime have no chip: the caller keeps the slot and times, with the break on screen.
+        guard let chip = CanonicalBusinessEngine.rulebookSlot(stored.timeSlot) else { return nil }
+        var own = (start: start, end: end)
+        if let storedStart = stored.workStartTime, !storedStart.isEmpty, let storedEnd = stored.workEndTime, !storedEnd.isEmpty {
+            own = (start: storedStart, end: storedEnd)
+        }
+        return CanonicalBusinessEngine.editSlotSave(
+            chip: chip,
+            stored: stored,
+            start: own.start,
+            end: own.end,
+            isBreakRemoved: isBreakRemoved,
+            fullDayBreakRemoved: isBreakRemoved,
+            openedTimes: own
+        )
+    }
+
+    /// `editSlotSave` for a slot chip. The wheels show a named slot's own window, so its times are never "changed";
+    /// Full day picked on an Evening / Overtime booking is another slot.
+    private static func hoursForChip(_ stored: RulebookEditSlotStored, slot: TimeSlot, isBreakRemoved: Bool) -> RulebookEditSlotSave? {
+        guard let chip = CanonicalBusinessEngine.rulebookSlot(slot.rawValue) else { return nil }
+        return CanonicalBusinessEngine.editSlotSave(
+            chip: chip,
+            stored: stored,
+            start: stored.workStartTime ?? "",
+            end: stored.workEndTime ?? "",
+            isBreakRemoved: isBreakRemoved,
+            fullDayBreakRemoved: isBreakRemoved,
+            timesChanged: CanonicalBusinessEngine.rulebookSlot(stored.timeSlot) != chip
+        )
+    }
+
+    private static func storedHours(_ booking: Booking) -> RulebookEditSlotStored {
+        RulebookEditSlotStored(
+            collection: "bookings",
+            timeSlot: booking.timeSlot.rawValue,
+            workStartTime: booking.workStartTime,
+            workEndTime: booking.workEndTime,
+            isBreakRemoved: booking.isBreakRemoved
+        )
+    }
+
+    private static func storedHours(_ booking: ManagerSiteBooking) -> RulebookEditSlotStored {
+        RulebookEditSlotStored(
+            collection: "managerSiteBookings",
+            timeSlot: booking.timeSlot.rawValue,
+            workStartTime: booking.workStartTime,
+            workEndTime: booking.workEndTime,
+            isBreakRemoved: booking.isBreakRemoved
+        )
+    }
+
+    /// Hours not changed: the four fields stay as stored, so the store writes none of them.
+    private static func apply(_ hours: RulebookEditSlotSave, to booking: inout Booking) {
+        guard hours.hoursChanged else { return }
+        booking.timeSlot = TimeSlot.fromStored(hours.timeSlot) ?? booking.timeSlot
+        booking.workStartTime = hours.workStartTime
+        booking.workEndTime = hours.workEndTime
+        booking.isBreakRemoved = hours.isBreakRemoved
+    }
+
+    private static func apply(_ hours: RulebookEditSlotSave, to booking: inout ManagerSiteBooking) {
+        guard hours.hoursChanged else { return }
+        booking.timeSlot = ManagerTimeSlot.fromStored(hours.timeSlot) ?? booking.timeSlot
+        booking.workStartTime = hours.workStartTime
+        booking.workEndTime = hours.workEndTime
+        booking.isBreakRemoved = hours.isBreakRemoved
     }
 
     static func labour(
@@ -2282,12 +2376,17 @@ enum ScheduleBookingEditSave {
         now: Date = Date()
     ) -> Booking {
         var updated = booking
-        if !keepsNamedSlot(storedIsCustomHours: booking.timeSlot == .customHours, start: start, end: end, openedTimes: openedTimes) {
-            updated.timeSlot = .customHours
-            updated.workStartTime = start
-            updated.workEndTime = end
+        if let hours = hoursOnWheels(storedHours(booking), start: start, end: end, isBreakRemoved: isBreakRemoved, openedTimes: openedTimes) {
+            apply(hours, to: &updated)
+        } else {
+            // No chip for the stored slot, or the script did not answer: untouched times keep the slot and times.
+            if !timesUntouched(start: start, end: end, openedTimes: openedTimes) {
+                updated.timeSlot = .customHours
+                updated.workStartTime = start
+                updated.workEndTime = end
+            }
+            updated.isBreakRemoved = isBreakRemoved
         }
-        updated.isBreakRemoved = isBreakRemoved
         updated.otMultiplierOverride = otMultiplierOverride
         updated.updatedAt = now
         return updated
@@ -2302,19 +2401,23 @@ enum ScheduleBookingEditSave {
         now: Date = Date()
     ) -> ManagerSiteBooking {
         var updated = booking
-        if !keepsNamedSlot(storedIsCustomHours: booking.timeSlot == .customHours, start: start, end: end, openedTimes: openedTimes) {
-            updated.timeSlot = .customHours
-            updated.workStartTime = start
-            updated.workEndTime = end
+        if let hours = hoursOnWheels(storedHours(booking), start: start, end: end, isBreakRemoved: isBreakRemoved, openedTimes: openedTimes) {
+            apply(hours, to: &updated)
+        } else {
+            if !timesUntouched(start: start, end: end, openedTimes: openedTimes) {
+                updated.timeSlot = .customHours
+                updated.workStartTime = start
+                updated.workEndTime = end
+            }
+            updated.isBreakRemoved = isBreakRemoved
         }
-        updated.isBreakRemoved = isBreakRemoved
         updated.updatedAt = now
         return updated
     }
 
-    /// Owner 23 Nov: a named slot (Full day, or the stored AM / PM) chosen on Edit booking. The stored slot keeps its
-    /// stored times (Save unchanged changes nothing); another named slot is written as the scheduling wizard writes it,
-    /// the slot with no clock times (`OperativeDayBookingChoice.legacy`).
+    /// Owner 23 Nov: a named slot (Full day, or the stored AM / PM) chosen on Edit booking (`editSlotSave`). The stored
+    /// slot keeps its stored times (Save unchanged changes nothing); another named slot is written as the scheduling
+    /// wizard writes it, the slot with no clock times (`OperativeDayBookingChoice.legacy`).
     static func labourNamedSlot(
         _ booking: Booking,
         slot: TimeSlot,
@@ -2323,12 +2426,16 @@ enum ScheduleBookingEditSave {
         now: Date = Date()
     ) -> Booking {
         var updated = booking
-        if booking.timeSlot != slot {
-            updated.timeSlot = slot
-            updated.workStartTime = nil
-            updated.workEndTime = nil
+        if let hours = hoursForChip(storedHours(booking), slot: slot, isBreakRemoved: isBreakRemoved) {
+            apply(hours, to: &updated)
+        } else {
+            if booking.timeSlot != slot {
+                updated.timeSlot = slot
+                updated.workStartTime = nil
+                updated.workEndTime = nil
+            }
+            updated.isBreakRemoved = isBreakRemoved
         }
-        updated.isBreakRemoved = isBreakRemoved
         updated.otMultiplierOverride = otMultiplierOverride
         updated.updatedAt = now
         return updated
@@ -2342,15 +2449,39 @@ enum ScheduleBookingEditSave {
         now: Date = Date()
     ) -> ManagerSiteBooking {
         var updated = booking
-        let managerSlot = managerTimeSlot(slot)
-        if booking.timeSlot != managerSlot {
-            updated.timeSlot = managerSlot
-            updated.workStartTime = nil
-            updated.workEndTime = nil
+        if let hours = hoursForChip(storedHours(booking), slot: slot, isBreakRemoved: isBreakRemoved) {
+            apply(hours, to: &updated)
+        } else {
+            let managerSlot = managerTimeSlot(slot)
+            if booking.timeSlot != managerSlot {
+                updated.timeSlot = managerSlot
+                updated.workStartTime = nil
+                updated.workEndTime = nil
+            }
+            updated.isBreakRemoved = isBreakRemoved
         }
-        updated.isBreakRemoved = isBreakRemoved
         updated.updatedAt = now
         return updated
+    }
+
+    /// RULEBOOK 1.160.0 §4.3: the times Edit booking opened on, for the booking whose unchanged Save comes back through
+    /// the wheels: custom hours (no other chip stands for it) and the slots with no chip (`openedTimesForChiplessSlot`).
+    /// Nil for Full day / AM / PM, whose unchanged Save comes back through its own chip.
+    static func openedTimes(
+        storedTimeSlot: String,
+        policy: OrgPayrollTimePolicy,
+        referenceDay: Date,
+        initialChoice: OperativeDayBookingChoice?
+    ) -> (start: String, end: String)? {
+        if CanonicalBusinessEngine.rulebookSlot(storedTimeSlot) == .custom {
+            return OperativeCustomHoursSheet.openingTimes(policy: policy, referenceDay: referenceDay, initialChoice: initialChoice)
+        }
+        return openedTimesForChiplessSlot(
+            storedTimeSlot: storedTimeSlot,
+            policy: policy,
+            referenceDay: referenceDay,
+            initialChoice: initialChoice
+        )
     }
 
     /// The times Edit booking opened on, for a stored slot the sheet shows no chip for (Evening, Overtime, unknown — and
@@ -2384,6 +2515,24 @@ enum ScheduleBookingEditSave {
         case .afternoon: return .afternoon
         case .fullDay: return .fullDay
         case .customHours: return .customHours
+        }
+    }
+}
+
+extension View {
+    /// "Booking not saved" with why, for a screen whose Edit booking sheet closes before the save answers.
+    func bookingNotSavedAlert(_ message: Binding<String?>) -> some View {
+        alert(
+            "Booking not saved",
+            isPresented: Binding(
+                get: { message.wrappedValue != nil },
+                set: { if !$0 { message.wrappedValue = nil } }
+            )
+        ) {
+            Button("OK", role: .cancel) { message.wrappedValue = nil }
+                .accessibilityIdentifier("bookingEdit.saveRefused.ok")
+        } message: {
+            Text(message.wrappedValue ?? "")
         }
     }
 }

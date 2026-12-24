@@ -2085,9 +2085,9 @@ struct ProjectDetailView: View {
             // booking's stored break (`OperativeCustomHoursSheet.initialBreakIncluded`), so Save keeps it.
             let options = LabourBookingEditOptions.forOperative(isPaye: isPayeOperativeBooking(booking))
             let labourChoice = OperativeDayBookingChoice(from: booking)
-            // An Evening / Overtime (chip-less) slot — or any named slot when the rulebook script does not answer —
-            // saved with the times it opened on stays exactly as stored (the 1.33.1 guard).
-            let labourOpened = ScheduleBookingEditSave.openedTimesForChiplessSlot(
+            // RULEBOOK 1.160.0 §4.3: custom hours, an Evening / Overtime (chip-less) slot — or any named slot when the
+            // rulebook script does not answer — saved with the times it opened on stay exactly as stored.
+            let labourOpened = ScheduleBookingEditSave.openedTimes(
                 storedTimeSlot: booking.timeSlot.rawValue,
                 policy: firebaseBackend.payrollPolicy(for: booking.date),
                 referenceDay: booking.date,
@@ -2138,9 +2138,8 @@ struct ProjectDetailView: View {
             }
         case .manager(let booking, _, let personName):
             let managerChoice = booking.hoursEditChoice(policy: firebaseBackend.payrollPolicy(for: booking.date))
-            // 1.33.1 guard: when the rulebook script does not answer (no slot chips for the stored slot), an unchanged
-            // save keeps the stored named slot instead of becoming custom hours.
-            let managerOpened = booking.timeSlot == .customHours ? nil : ScheduleBookingEditSave.openedTimesForChiplessSlot(
+            // As the labour booking above: an unchanged save keeps the stored slot and times.
+            let managerOpened = ScheduleBookingEditSave.openedTimes(
                 storedTimeSlot: ScheduleBookingEditSave.labourTimeSlot(booking.timeSlot).rawValue,
                 policy: firebaseBackend.payrollPolicy(for: booking.date),
                 referenceDay: booking.date,

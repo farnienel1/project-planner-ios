@@ -831,6 +831,8 @@ struct ManagerScheduleContentView: View {
     @State private var operativeBookingEditTarget: Booking?
     /// Why a labour booking delete did not happen (refused or offline), shown once the edit sheet has closed.
     @State private var labourDeleteRefusalMessage: String?
+    /// Why an Edit booking save did not happen, shown once the sheet has closed.
+    @State private var bookingEditRefusalMessage: String?
     @EnvironmentObject private var smartCache: SmartCacheService
 
     /// Delete on a labour booking only when the rulebook allows it (`canDeleteBooking` via
@@ -848,6 +850,157 @@ struct ManagerScheduleContentView: View {
             }
         }
     }
+
+    /// Edit booking for a manager schedule booking: the slot chips and save of Scheduling and Daily Overview, so a booking
+    /// saved without changing its hours keeps its slot, times and break (RULEBOOK 1.160.0 §4.3 `editSlotSave`).
+    @ViewBuilder
+    private func managerBookingEditSheet(for booking: ManagerSiteBooking) -> some View {
+        let personName = managerBookingPersonName(booking)
+        let policy = payrollPolicy(for: booking.date)
+        let managerChoice = booking.hoursEditChoice(policy: policy)
+        let managerOpened = ScheduleBookingEditSave.openedTimes(
+            storedTimeSlot: ScheduleBookingEditSave.labourTimeSlot(booking.timeSlot).rawValue,
+            policy: policy,
+            referenceDay: booking.date,
+            initialChoice: managerChoice
+        )
+        OperativeCustomHoursSheet(
+            policy: policy,
+            referenceDay: booking.date,
+            title: "Edit booking",
+            subtitle: myScheduleEditSubtitle(date: booking.date, locationTitle: locationNameString(for: booking)),
+            headerName: personName,
+            headerInitials: PlannerUIInitials.from(personName),
+            allowsOtMultiplierOverride: false,
+            initialChoice: managerChoice,
+            onSave: { start, end, breakRemoved, _ in
+                let updated = ScheduleBookingEditSave.managerSite(
+                    booking,
+                    start: start,
+                    end: end,
+                    isBreakRemoved: breakRemoved,
+                    openedTimes: managerOpened
+                )
+                saveManagerBookingEdit(original: booking, updated: updated, personName: personName)
+            },
+            onCancel: { managerBookingEditTarget = nil },
+            // RULEBOOK 1.33.0 §2 `bookingRemoveAction`: Delete only for the people who may delete it.
+            onDelete: managerScheduleStore.canDeleteBooking(booking) ? {
+                managerBookingEditTarget = nil
+                Task {
+                    await managerScheduleStore.deleteBooking(booking)
+                    Feedback.play(managerScheduleStore.deleteOutcome(of: booking), success: .bookingDeleted)
+                }
+            } : nil
+        )
+        .withSlotChoice(stored: ScheduleBookingEditSave.labourTimeSlot(booking.timeSlot)) { slot, breakRemoved, _ in
+            let updated = ScheduleBookingEditSave.managerSiteNamedSlot(
+                booking,
+                slot: slot,
+                isBreakRemoved: breakRemoved
+            )
+            saveManagerBookingEdit(original: booking, updated: updated, personName: personName)
+        }
+    }
+
+    /// `managerBookingEditSheet` for a labour booking.
+    @ViewBuilder
+    private func operativeBookingEditSheet(for booking: Booking) -> some View {
+        let p = projectStore.projects.first(where: { $0.id == booking.projectId }) ??
+            projectStore.smallWorks.first(where: { $0.id == booking.projectId })
+        // A booking saved under a users id (no Operatives-list row, web Book labour #262) shows that account's name.
+        let personName = operativeStore.allOperatives.first { $0.id == booking.operativeId }?.name
+            ?? AccountLabourBooking.account(forOperativeId: booking.operativeId, users: userStore.organizationUsers)?.fullName
+            ?? "Booking"
+        let labourChoice = OperativeDayBookingChoice(from: booking)
+        let labourOpened = ScheduleBookingEditSave.openedTimes(
+            storedTimeSlot: booking.timeSlot.rawValue,
+            policy: firebaseBackend.payrollPolicy(for: booking.date),
+            referenceDay: booking.date,
+            initialChoice: labourChoice
+        )
+        OperativeCustomHoursSheet(
+            policy: firebaseBackend.payrollPolicy(for: booking.date),
+            referenceDay: booking.date,
+            title: "Edit booking",
+            subtitle: p.map { "\($0.jobNumber) \($0.siteName)" } ?? "Project booking",
+            headerName: personName,
+            headerInitials: PlannerUIInitials.from(personName),
+            allowsOtMultiplierOverride: true,
+            initialChoice: labourChoice,
+            onSave: { start, end, isBreakRemoved, otMult in
+                let updated = ScheduleBookingEditSave.labour(
+                    booking,
+                    start: start,
+                    end: end,
+                    isBreakRemoved: isBreakRemoved,
+                    otMultiplierOverride: otMult,
+                    openedTimes: labourOpened
+                )
+                saveOperativeBookingEdit(original: booking, updated: updated, personName: personName)
+            },
+            onCancel: { operativeBookingEditTarget = nil },
+            onDelete: labourBookingDeleteAction(booking),
+            deleteDisabledReason: OfflinePolicy.isEnabled(.deleteBooking, isOnline: smartCache.isOnline)
+                ? nil : OfflinePolicy.onlineOnlyMessage
+        )
+        .withSlotChoice(stored: booking.timeSlot) { slot, isBreakRemoved, otMult in
+            let updated = ScheduleBookingEditSave.labourNamedSlot(
+                booking,
+                slot: slot,
+                isBreakRemoved: isBreakRemoved,
+                otMultiplierOverride: otMult
+            )
+            saveOperativeBookingEdit(original: booking, updated: updated, personName: personName)
+        }
+    }
+
+    /// Closes the sheet; leave is checked only when the slot or times change (RULEBOOK 1.16.0 §5, §9), then the write.
+    private func saveManagerBookingEdit(original booking: ManagerSiteBooking, updated: ManagerSiteBooking, personName: String) {
+        managerBookingEditTarget = nil
+        let timesChanged = updated.timeSlot != booking.timeSlot
+            || updated.workStartTime != booking.workStartTime
+            || updated.workEndTime != booking.workEndTime
+        let rows = timesChanged ? BookingLeaveConflictItems.items(
+            for: updated,
+            personName: personName,
+            holidays: holidayStore.bookings,
+            operatives: operativeStore.allOperatives,
+            users: userStore.organizationUsers,
+            policy: payrollPolicy(for: updated.date)
+        ) : []
+        leaveGate.runSingle(rows: rows, afterDismiss: true) {
+            Task {
+                let result = await managerScheduleStore.saveBooking(updated)
+                Feedback.play(result, success: .bookingEdited)
+                if case .refused(let message) = result { bookingEditRefusalMessage = message }
+            }
+        }
+    }
+
+    private func saveOperativeBookingEdit(original booking: Booking, updated: Booking, personName: String) {
+        operativeBookingEditTarget = nil
+        let timesChanged = updated.timeSlot != booking.timeSlot
+            || updated.workStartTime != booking.workStartTime
+            || updated.workEndTime != booking.workEndTime
+        let rows = timesChanged ? BookingLeaveConflictItems.items(
+            for: updated,
+            personName: personName,
+            holidays: holidayStore.bookings,
+            operatives: operativeStore.allOperatives,
+            users: userStore.organizationUsers,
+            policy: firebaseBackend.payrollPolicy(for: updated.date)
+        ) : []
+        leaveGate.runSingle(rows: rows, afterDismiss: true) {
+            Task {
+                let result = await bookingStore.updateBooking(updated)
+                ScheduleChangeNotifier.postBookingStoreDidChange()
+                Feedback.play(result, success: .bookingEdited)
+                if case .refused(let message) = result { bookingEditRefusalMessage = message }
+            }
+        }
+    }
+
     /// RULEBOOK 1.16.0 `bookingLeaveConflicts`: annual leave on the booked days is ticked or dropped first.
     @StateObject private var leaveGate = BookingConflictGate()
     @State private var secondBookingDialog: SecondBookingDialog?
@@ -1151,104 +1304,12 @@ struct ManagerScheduleContentView: View {
         }
         .bookingConflictSheet(leaveGate)
         .sheet(item: $managerBookingEditTarget) { booking in
-            let personName = managerBookingPersonName(booking)
-            let policy = payrollPolicy(for: booking.date)
-            OperativeCustomHoursSheet(
-                policy: policy,
-                referenceDay: booking.date,
-                title: "Edit booking",
-                subtitle: myScheduleEditSubtitle(date: booking.date, locationTitle: locationNameString(for: booking)),
-                headerName: personName,
-                headerInitials: PlannerUIInitials.from(personName),
-                allowsOtMultiplierOverride: false,
-                initialChoice: booking.hoursEditChoice(policy: policy),
-                onSave: { start, end, breakRemoved, _ in
-                    managerBookingEditTarget = nil
-                    var updated = booking
-                    updated.timeSlot = .customHours
-                    updated.workStartTime = start
-                    updated.workEndTime = end
-                    updated.isBreakRemoved = breakRemoved
-                    updated.updatedAt = Date()
-                    let timesChanged = updated.timeSlot != booking.timeSlot
-                        || updated.workStartTime != booking.workStartTime
-                        || updated.workEndTime != booking.workEndTime
-                    let rows = timesChanged ? BookingLeaveConflictItems.items(
-                        for: updated,
-                        personName: personName,
-                        holidays: holidayStore.bookings,
-                        operatives: operativeStore.allOperatives,
-                        users: userStore.organizationUsers,
-                        policy: policy
-                    ) : []
-                    leaveGate.runSingle(rows: rows, afterDismiss: true) {
-                        Task {
-                            let result = await managerScheduleStore.saveBooking(updated)
-                            Feedback.play(result, success: .bookingEdited)
-                        }
-                    }
-                },
-                onCancel: { managerBookingEditTarget = nil },
-                // RULEBOOK 1.33.0 §2 `bookingRemoveAction`: Delete only for the people who may delete it.
-                onDelete: managerScheduleStore.canDeleteBooking(booking) ? {
-                    managerBookingEditTarget = nil
-                    Task {
-                        await managerScheduleStore.deleteBooking(booking)
-                        Feedback.play(managerScheduleStore.deleteOutcome(of: booking), success: .bookingDeleted)
-                    }
-                } : nil
-            )
+            managerBookingEditSheet(for: booking)
         }
         .sheet(item: $operativeBookingEditTarget) { booking in
-            let p = projectStore.projects.first(where: { $0.id == booking.projectId }) ??
-                projectStore.smallWorks.first(where: { $0.id == booking.projectId })
-            // A booking saved under a users id (no Operatives-list row, web Book labour #262) shows that account's name.
-            let personName = operativeStore.allOperatives.first { $0.id == booking.operativeId }?.name
-                ?? AccountLabourBooking.account(forOperativeId: booking.operativeId, users: userStore.organizationUsers)?.fullName
-                ?? "Booking"
-            OperativeCustomHoursSheet(
-                policy: firebaseBackend.payrollPolicy(for: booking.date),
-                referenceDay: booking.date,
-                title: "Edit booking",
-                subtitle: p.map { "\($0.jobNumber) \($0.siteName)" } ?? "Project booking",
-                headerName: personName,
-                headerInitials: PlannerUIInitials.from(personName),
-                allowsOtMultiplierOverride: true,
-                initialChoice: OperativeDayBookingChoice(from: booking),
-                onSave: { start, end, isBreakRemoved, otMult in
-                    operativeBookingEditTarget = nil
-                    var updated = booking
-                    updated.timeSlot = .customHours
-                    updated.workStartTime = start
-                    updated.workEndTime = end
-                    updated.isBreakRemoved = isBreakRemoved
-                    updated.otMultiplierOverride = otMult
-                    updated.updatedAt = Date()
-                    let timesChanged = updated.timeSlot != booking.timeSlot
-                        || updated.workStartTime != booking.workStartTime
-                        || updated.workEndTime != booking.workEndTime
-                    let rows = timesChanged ? BookingLeaveConflictItems.items(
-                        for: updated,
-                        personName: personName,
-                        holidays: holidayStore.bookings,
-                        operatives: operativeStore.allOperatives,
-                        users: userStore.organizationUsers,
-                        policy: firebaseBackend.payrollPolicy(for: updated.date)
-                    ) : []
-                    leaveGate.runSingle(rows: rows, afterDismiss: true) {
-                        Task {
-                            let result = await bookingStore.updateBooking(updated)
-                            ScheduleChangeNotifier.postBookingStoreDidChange()
-                            Feedback.play(result, success: .bookingEdited)
-                        }
-                    }
-                },
-                onCancel: { operativeBookingEditTarget = nil },
-                onDelete: labourBookingDeleteAction(booking),
-                deleteDisabledReason: OfflinePolicy.isEnabled(.deleteBooking, isOnline: smartCache.isOnline)
-                    ? nil : OfflinePolicy.onlineOnlyMessage
-            )
+            operativeBookingEditSheet(for: booking)
         }
+        .bookingNotSavedAlert($bookingEditRefusalMessage)
         .alert(
             "Booking not deleted",
             isPresented: Binding(
