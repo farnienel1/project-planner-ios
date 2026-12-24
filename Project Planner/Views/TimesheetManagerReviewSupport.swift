@@ -160,6 +160,23 @@ enum TimesheetDraftAdjustments {
         }
     }
 
+    /// RULEBOOK 1.145.0 §8 `timesheetEntryAmountEdit` (owner decision 23 Dec): what the ⚙ saves on a price work entry, an
+    /// expense or a late extra. £40.00 declined, then £25.00 typed, is `edited` and pays £25.00. `prior` is the entry's
+    /// decision before this change. The amount goes in already in pennies (`roundPennies`), as before: how more than two
+    /// decimals round is still an open owner question. Nil when the script did not answer: nothing is saved.
+    static func reviewerAmountEdit(
+        prior: TimesheetManagerDecision,
+        originalAmount: Double,
+        enteredAmount: Double
+    ) -> (decision: TimesheetManagerDecision, revisedAmount: Double?)? {
+        guard let edit = CanonicalBusinessEngine.timesheetEntryAmountEdit(
+            priorDecision: prior.rawValue,
+            originalAmount: originalAmount,
+            revisedAmount: CanonicalBusinessEngine.roundPennies(enteredAmount)
+        ), let decision = TimesheetManagerDecision(rawValue: edit.managerDecision) else { return nil }
+        return (decision, edit.managerRevisedAmount)
+    }
+
     static func extrasPendingReview(in draft: TimesheetDraft) -> Bool {
         draft.expenseEntries.contains { $0.managerDecision == .pending }
             || draft.priceWorkEntries.contains { $0.managerDecision == .pending }
