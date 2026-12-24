@@ -854,6 +854,8 @@ private struct SubcontractorFirmEditorView: View {
         )
         Task {
             TradeTypeInventory.register(subcontractor.subcontractorType)
+            // Only this save's own message counts: one left from a refused save would keep a saved firm's form open.
+            subcontractorStore.errorMessage = nil
             await subcontractorStore.saveSubcontractor(subcontractor, opened: opened, mode: existingSubcontractor == nil ? .create : .update)
             if let message = subcontractorStore.errorMessage, !message.isEmpty {
                 await MainActor.run {
