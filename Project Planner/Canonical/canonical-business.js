@@ -20987,7 +20987,7 @@ var ProjectPlannerCanonical = (() => {
   function rulebookStamp() {
     return {
       version: true ? "1.164.0" : "",
-      sha256: true ? "001afc1104f88de1760c4e7e03145249cd4fbf9678b07e0d4823319cfba2327b" : ""
+      sha256: true ? "0aeabecbf9e4461651cae7aa230a24bd624647926431739beb139aec8175a01b" : ""
     };
   }
   function rulebookVersionLabel(version) {
