@@ -13553,7 +13553,10 @@ extension FirebaseBackend {
             // without case. Keys are upper case (`deadlineProjectKey`); a UUID key is the job's in-app id.
             let keys = CanonicalBusinessEngine.deadlineAssignedProjectIds(data, personIds: personIds) ?? []
             // RULEBOOK §21: with `enforcedReads` on, an operative's job reads name these jobs too (`jobDocumentIds`).
-            JobAccessContext.updateOperativeJobIds(deadlineJobIds: keys)
+            // Not when another company was opened while this was loading: its jobs are not the open company's.
+            if normalizedOrganizationId(currentOrganization?.firestoreDocumentId ?? "") == normalizedOrganizationId(orgId) {
+                JobAccessContext.updateOperativeJobIds(deadlineJobIds: keys)
+            }
             if let jobIds, !jobIds.isEmpty {
                 let stored = CanonicalBusinessEngine.deadlineAssignedProjectIds(data, personIds: personIds, jobIds: jobIds) ?? []
                 let named = Set(stored.map { WorkDocumentKeys.inAppId(for: $0) })
