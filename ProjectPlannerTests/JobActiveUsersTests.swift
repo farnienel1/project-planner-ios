@@ -85,4 +85,34 @@ final class JobActiveUsersTests: XCTestCase {
         XCTAssertFalse(mayOpen(max, ["managerUserIds": ["TEST-OTHER"]]))
         XCTAssertFalse(mayOpen(user("TEST-OP", "Olly", "Oper"), ["managerUserIds": ["TEST-OP"]]))
     }
+
+    /// The rulebook refuses an operative. A manager in operative mode, an operative with the Manager switch and an admin in
+    /// operative mode opened Active users before it, so they still do.
+    func testNobodyWhoCouldOpenItLosesIt() {
+        func person(_ role: UserRole, _ permissions: UserPermissions) -> AppUser {
+            AppUser(
+                id: "TEST-MAX", email: "max@site.test", organizationId: "TEST-org",
+                role: role, firstName: "Max", surname: "Mann", permissions: permissions
+            )
+        }
+        let row = Manager(firstName: "Max", lastName: "Mann", email: "Max@site.test", mobileNumber: "")
+        func project(managerIds: [UUID]) -> Project {
+            Project(
+                jobNumber: "C1", siteName: "Mill", addressLine1: "", townCity: "", postcode: "",
+                client: Client(name: "TEST-Client"), startDate: Date(), endDate: Date(), jobType: .catA,
+                manager: .na, managerIds: managerIds
+            )
+        }
+        func mayOpen(_ user: AppUser, _ project: Project) -> Bool {
+            JobActiveUsersAccess.mayOpen(user, project: project, managers: [row], users: [user])
+        }
+        let theirs = project(managerIds: [row.id])
+        let both = UserPermissions(manager: true, operativeMode: true)
+        XCTAssertTrue(mayOpen(person(.manager, both), theirs))
+        XCTAssertTrue(mayOpen(person(.operative, both), theirs))
+        XCTAssertTrue(mayOpen(person(.operative, UserPermissions(adminAccess: true, operativeMode: true)), theirs))
+        // Not on this job, or an operative only: refused, as before.
+        XCTAssertFalse(mayOpen(person(.manager, both), project(managerIds: [])))
+        XCTAssertFalse(mayOpen(person(.operative, UserPermissions(operativeMode: true)), theirs))
+    }
 }

@@ -2548,17 +2548,10 @@ struct ProjectDetailView: View {
     
     // MARK: - Site Location Section
 
-    /// RULEBOOK 1.160.0 §21 (owner 23 Dec) `canViewJobActiveUsers`: admins, and any manager of the job linked by any id
-    /// they go by, their account included.
     private var canViewActiveOperatives: Bool {
         guard let user = userStore.displayUser else { return false }
-        return CanonicalBusinessEngine.canViewJobActiveUsers(
-            viewer: RulebookRosterLists.levelRow(user),
-            job: project.jobAccessFields,
-            managers: operativeStore.allManagers.map { ["id": $0.firestoreDocumentId, "email": $0.email] },
-            roster: userStore.organizationUsers.map {
-                ["id": $0.id, "email": $0.email, "formerUserIds": $0.formerUserIds, "sameEmailUserIds": $0.sameEmailUserIds] as [String: Any]
-            }
+        return JobActiveUsersAccess.mayOpen(
+            user, project: project, managers: operativeStore.allManagers, users: userStore.organizationUsers
         )
     }
 
@@ -7419,4 +7412,33 @@ private struct TaskPersonMultiSelectView: View {
 enum JobSchedulingAccessCopy {
     static let noAccessTitle = "You can't open scheduling"
     static let noAccessMessage = "Scheduling is for admins and managers. Your own bookings are on My Schedule."
+}
+
+/// Who opens a job's Active users: its tile, and the button on the job's Location page.
+enum JobActiveUsersAccess {
+    /// RULEBOOK 1.160.0 §21 (owner 23 Dec) `canViewJobActiveUsers`: admins, and any manager of the job linked by any id
+    /// they go by, their account included; or whoever could already open it here.
+    static func mayOpen(_ user: AppUser, project: Project, managers: [Manager], users: [AppUser]) -> Bool {
+        let rulebookAllows = CanonicalBusinessEngine.canViewJobActiveUsers(
+            viewer: RulebookRosterLists.levelRow(user),
+            job: project.jobAccessFields,
+            managers: managers.map { ["id": $0.firestoreDocumentId, "email": $0.email] },
+            roster: users.map {
+                ["id": $0.id, "email": $0.email, "formerUserIds": $0.formerUserIds, "sameEmailUserIds": $0.sameEmailUserIds] as [String: Any]
+            }
+        )
+        return rulebookAllows || couldAlreadyOpen(user, project: project, managers: managers)
+    }
+
+    /// This app's check before 1.160.0. The rulebook refuses a manager or admin who is also in operative mode ("never an
+    /// operative"); they keep their way in here until the owner decides.
+    private static func couldAlreadyOpen(_ user: AppUser, project: Project, managers: [Manager]) -> Bool {
+        if user.isSuperAdmin || user.permissions.adminAccess || user.role == .admin { return true }
+        guard user.permissions.manager else { return false }
+        let email = user.email.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        return managers.contains { manager in
+            manager.email.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) == email
+                && project.allAssignedManagerIds.contains(manager.id)
+        }
+    }
 }
