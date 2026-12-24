@@ -474,22 +474,6 @@ extension ManagerSiteBooking {
 // MARK: - Weekly Report approved-timesheet feed (§7, `weeklyReportTimesheetFeed.ts`)
 
 extension CanonicalBusinessEngine {
-    /// RULEBOOK 1.22.0 `mergeTimesheetFeedWeeks(weeks, people, timeZone)`: one approved week per person and week start
-    /// (input order decides the primary week). Nil when the script did not answer.
-    nonisolated static func mergeTimesheetFeedWeeks(weeks: [[String: Any]], people: [[String: Any]], timeZone: String) -> [[String: Any]]? {
-        callJSON("mergeTimesheetFeedWeeks", arguments: [weeks, people, timeZone]) as? [[String: Any]]
-    }
-
-    /// RULEBOOK 1.22.0 `timesheetFeedCovers(weeks, userIds, day, timeZone)`. Nil when the script did not answer.
-    nonisolated static func timesheetFeedCovers(weeks: [[String: Any]], userIds: [String], dayKey: String, timeZone: String) -> Bool? {
-        (callJSON("timesheetFeedCovers", arguments: [weeks, userIds, dayKey, timeZone]) as? NSNumber)?.boolValue
-    }
-
-    /// RULEBOOK 1.22.0 `timesheetFeedLabourLines(weeks, range, timeZone)` → `[{ weekIndex, line }]`.
-    nonisolated static func timesheetFeedLabourLines(weeks: [[String: Any]], startDayKey: String, endDayKey: String, timeZone: String) -> [[String: Any]]? {
-        callJSON("timesheetFeedLabourLines", arguments: [weeks, ["start": startDayKey, "end": endDayKey], timeZone]) as? [[String: Any]]
-    }
-
     /// RULEBOOK 1.22.0 `timesheetFeedMoneyLines(weeks, kind, range, timeZone)` → `[{ weekIndex, line }]`.
     nonisolated static func timesheetFeedMoneyLines(weeks: [[String: Any]], kind: String, startDayKey: String, endDayKey: String, timeZone: String) -> [[String: Any]]? {
         callJSON("timesheetFeedMoneyLines", arguments: [weeks, kind, ["start": startDayKey, "end": endDayKey], timeZone]) as? [[String: Any]]

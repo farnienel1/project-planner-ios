@@ -12260,6 +12260,18 @@ extension FirebaseBackend {
         return Array(sorted.prefix(max(1, limit)))
     }
 
+    /// RULEBOOK 1.150.0 §7 (web `readStoredTimesheets`): one person's stored timesheet documents for a report, whole.
+    /// From the server: with no signal the saved copy would answer "none" (owner 23 Dec, D-Q1). Throws when the read
+    /// failed; an empty list means the person has no timesheet.
+    func readStoredTimesheets(organizationId: String, userId: String) async throws -> [StoredReportDocument] {
+        let snapshot = try await db.collection("organizations")
+            .document(organizationId)
+            .collection("settings")
+            .whereField("userId", isEqualTo: userId)
+            .getDocuments(source: .server)
+        return snapshot.documents.map { StoredReportDocument(id: $0.documentID, data: $0.data()) }
+    }
+
     /// RULEBOOK 1.66.0 §8 (web `loadTimesheetQueueSheets`): every stored timesheet of `userIds`, however old, grouped by the
     /// stored `userId` — one `userId in` query per 10 ids instead of one query per person. A chunk the rules refuse is asked
     /// id by id and only the refused ids are skipped (web review of #368 S1); any other failure throws. Each group is the

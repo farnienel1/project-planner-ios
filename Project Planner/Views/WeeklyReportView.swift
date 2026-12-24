@@ -64,6 +64,8 @@ struct WeeklyReportView: View {
     @State private var message: String?
     /// The report was refused because someone's pay could not be loaded: Retry reads the pay profiles again.
     @State private var payGateFailed = false
+    /// The report was refused because something it reads could not be loaded (`reportReadsCheck`): Retry reads it again.
+    @State private var readsFailed = false
     @State private var dayRateHistoryCollection = OperativeDayRateHistoryCollection.empty
     @State private var logoImage: UIImage?
     @State private var periodHighCount = 0
@@ -203,6 +205,11 @@ struct WeeklyReportView: View {
                             }
                             .font(.footnote.weight(.semibold))
                             .accessibilityIdentifier("weeklyReport.payRetry")
+                        }
+                        if readsFailed {
+                            Button("Retry") { generateReports() }
+                                .font(.footnote.weight(.semibold))
+                                .accessibilityIdentifier("weeklyReport.readsRetry")
                         }
                         Spacer(minLength: 24)
                     }
@@ -884,7 +891,9 @@ struct WeeklyReportView: View {
         message = nil
         payGateFailed = false
         showGeneratedSuccess = false
+        readsFailed = false
         Task {
+            let range = reportDateRange
             // The report's own range is scanned (§7); the live Warnings window is not used.
             guard await refreshReportWarnings() else {
                 await MainActor.run { isGenerating = false }
@@ -904,24 +913,25 @@ struct WeeklyReportView: View {
             if logoImage == nil {
                 await loadOrganizationLogo()
             }
-            // RULEBOOK 1.70.0 §7: a deleted person's leave reads "Former: <name>"; a failed read is an empty list.
-            if let orgId = firebaseBackend.currentOrganization?.firestoreDocumentId {
-                let former = await firebaseBackend.loadFormerPeople(organizationId: orgId)
-                await MainActor.run { formerPeople = former }
+            guard let organizationId = firebaseBackend.currentOrganization?.firestoreDocumentId else {
+                await MainActor.run {
+                    message = PayInputsLoad.organisationNotLoadedMessage
+                    isGenerating = false
+                }
+                return
             }
-            let feed = await WeeklyReportTimesheetFeed.load(
-                users: userStore.organizationUsers,
-                range: reportDateRange,
-                settings: invoicingSettings,
-                firebaseBackend: firebaseBackend,
-                bookingStore: bookingStore,
-                managerScheduleStore: managerScheduleStore,
-                operativeStore: operativeStore,
-                projectStore: projectStore,
-                dayRateHistory: dayRateHistoryCollection,
-                payrollPolicy: firebaseBackend.currentOrganization?.settings.payrollTimePolicy ?? .default,
-                scheduleOptions: appSettings.settings.myScheduleOptions
-            )
+            // RULEBOOK 1.70.0 §7: a deleted person's leave reads "Former: <name>"; a failed read is an empty list.
+            let former = await firebaseBackend.loadFormerPeople(organizationId: organizationId)
+            await MainActor.run { formerPeople = former }
+            guard let feed = await loadTimesheetFeed(organizationId: organizationId) else {
+                await MainActor.run { isGenerating = false }
+                return
+            }
+            // The dates were changed while the timesheets were read: read them again for the dates now chosen.
+            guard range == reportDateRange else {
+                generateReports()
+                return
+            }
             timesheetFeed = feed
             // RULEBOOK 1.46.0: an approved week the rulebook could not check stops the report (never priced live).
             if let failed = feed.calculationFailedMessage {
@@ -968,6 +978,64 @@ struct WeeklyReportView: View {
                 }
             }
         }
+    }
+
+    /// RULEBOOK 1.150.0 §7: the stored timesheets behind the report (`weeklyReportTimesheetReads`) and what they add to
+    /// it (`weeklyReportTimesheetInputs`). Nil when the report must stop: somebody's timesheets could not be read
+    /// (`message` names them, `reportReadsCheck`), or another company was opened meanwhile. Nothing is saved.
+    private func loadTimesheetFeed(organizationId: String) async -> WeeklyReportTimesheetFeed? {
+        let startDayKey = OrganizationRulebookContext.dayKey(reportStartDay)
+        let endDayKey = OrganizationRulebookContext.dayKey(reportEndDay)
+        guard let people = WeeklyReportTimesheetFeed.reads(
+            users: userStore.organizationUsers,
+            startDayKey: startDayKey,
+            endDayKey: endDayKey,
+            invoicing: invoicingSettings
+        ) else {
+            return WeeklyReportTimesheetFeed(calculationFailedMessage: TimesheetPayrollSummary.calculationFailedMessage)
+        }
+        let backend = firebaseBackend
+        let read = await ReportReads.timesheets(of: people) { userId in
+            try await backend.readStoredTimesheets(organizationId: organizationId, userId: userId)
+        }
+        guard firebaseBackend.currentOrganization?.firestoreDocumentId == organizationId else { return nil }
+        let check = ReportReads.check(timesheetsFailedNames: read.failedNames)
+        guard check?.ready == true else {
+            message = check?.message ?? TimesheetPayrollSummary.calculationFailedMessage
+            readsFailed = true
+            return nil
+        }
+        guard let policyState = CanonicalBusinessEngine.openOrganizationPayrollPolicyState else {
+            return WeeklyReportTimesheetFeed(calculationFailedMessage: TimesheetPayrollSummary.calculationFailedMessage)
+        }
+        return WeeklyReportTimesheetFeed.make(WeeklyReportTimesheetFeed.Sources(
+            users: userStore.organizationUsers,
+            operatives: operativeStore.allOperatives,
+            storedSheets: read.documents,
+            bookings: bookingStore.bookings,
+            managerBookings: managerScheduleStore.managerSiteBookings,
+            jobs: projectStore.projects + projectStore.smallWorks,
+            history: dayRateHistoryCollection,
+            policyState: policyState,
+            invoicing: invoicingSettings,
+            startDayKey: startDayKey,
+            endDayKey: endDayKey,
+            bookingsCoverFromDayKey: bookingsCoverFromDayKey(organizationId: organizationId)
+        ))
+    }
+
+    /// The first day from which every booking is on this phone, or nil while the bookings or the people they name are
+    /// still loading (`PayInputsLoad.periodBookings`).
+    private func bookingsCoverFromDayKey(organizationId: String) -> String? {
+        guard operativeStore.finishedLoadOrganizationId == organizationId,
+              bookingStore.finishedLoadOrganizationId == organizationId,
+              managerScheduleStore.finishedLoadOrganizationId == organizationId,
+              !bookingStore.isLoading, !managerScheduleStore.isLoading,
+              !bookingStore.lastLoadFailed, !managerScheduleStore.lastLoadFailed else { return nil }
+        return WeeklyReportTimesheetFeed.bookingsCoverFromDayKey(
+            organizationId: organizationId,
+            coverages: [bookingStore.serverCoverage, managerScheduleStore.serverCoverage]
+        )
     }
 
     private func buildExportSections() throws -> [WeeklyReportExportBuilder.Section] {
@@ -1107,7 +1175,7 @@ struct WeeklyReportView: View {
             )
         )
 
-        let priceWorkRows = timesheetMoneyRows(\.priceWork)
+        let priceWorkRows = try timesheetMoneyRows("priceWork")
         var priceWorkTotal = 0.0
         let priceWorkExportRows = priceWorkRows.map { row -> [String] in
             priceWorkTotal += row.amount
@@ -1122,7 +1190,7 @@ struct WeeklyReportView: View {
             )
         )
 
-        let expenseRows = timesheetMoneyRows(\.expenses)
+        let expenseRows = try timesheetMoneyRows("expenses")
         var expenseTotal = 0.0
         let expenseExportRows = expenseRows.map { row -> [String] in
             expenseTotal += row.amount
@@ -1294,7 +1362,7 @@ struct WeeklyReportView: View {
             organization: organization,
             startDayKey: OrganizationRulebookContext.dayKey(reportStartDay),
             endDayKey: OrganizationRulebookContext.dayKey(reportEndDay),
-            timesheetWeeks: timesheetFeed.rulebookWeeksJSON(),
+            timesheetWeeks: timesheetFeed.weeks,
             sheets: timesheetFeed.sheets,
             viewer: userStore.payViewerRow,
             // RULEBOOK 1.53.0: the Role column is the user level (`userLevelLabel`); a person with no account is an operative.
@@ -1470,12 +1538,16 @@ struct WeeklyReportView: View {
     }
 
 
-    private func timesheetMoneyRows(
-        _ keyPath: KeyPath<TimesheetWeeklyReportOverride, [TimesheetWeeklyReportMoneyLine]>
-    ) -> [TimesheetMoneyExportRow] {
-        timesheetFeed.moneyLines(keyPath, in: reportDateRange).map { week, line in
+    /// `kind`: "priceWork" or "expenses". Throws when the rulebook did not answer (an amount is never left out).
+    private func timesheetMoneyRows(_ kind: String) throws -> [TimesheetMoneyExportRow] {
+        guard let lines = timesheetFeed.moneyLines(
+            kind,
+            startDayKey: OrganizationRulebookContext.dayKey(reportStartDay),
+            endDayKey: OrganizationRulebookContext.dayKey(reportEndDay)
+        ) else { throw PayCalculationError() }
+        return lines.map { line in
             TimesheetMoneyExportRow(
-                personName: week.personName,
+                personName: line.personName,
                 title: line.title,
                 jobNumber: line.jobNumber,
                 date: line.date,
