@@ -47,6 +47,20 @@ final class DeadlineDisplayRulebookTests: XCTestCase {
         XCTAssertEqual(DLFilter.allCases.map(\.rawValue), CanonicalBusinessEngine.deadlineTabs()?.map(\.key))
     }
 
+    /// Owner 24 Dec: a completed deadline shows the day it was finished, not the day it was due.
+    func testTheDayBesideTheWords() throws {
+        let now = try instant("2026-11-25T12:00:00Z")
+        var item = RulebookDeadlineDisplayInput(status: "inProgress", progress: 0.5, due: try instant("2026-11-27T12:00:00Z"))
+        XCTAssertEqual(CanonicalBusinessEngine.deadlineCardDayText(item, now: now, timeZone: london), "Fri 27 Nov 2026")
+        item.status = "complete"
+        item.completedAt = try instant("2026-11-24T09:00:00Z")
+        XCTAssertEqual(CanonicalBusinessEngine.deadlineCardDayText(item, now: now, timeZone: london), "Tue 24 Nov")
+        item.completedAt = nil
+        XCTAssertEqual(CanonicalBusinessEngine.deadlineCardDayText(item, now: now, timeZone: london), "Fri 27 Nov 2026")
+        item.due = nil
+        XCTAssertEqual(CanonicalBusinessEngine.deadlineCardDayText(item, now: now, timeZone: london), "")
+    }
+
     /// Owner 24 Dec: "Due date", "Add deadline" and "Everyone" on every app (the iPhone said "Date", "Add a deadline"
     /// and "Anyone").
     func testListWordsAreTheRulebooks() {

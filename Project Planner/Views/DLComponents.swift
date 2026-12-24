@@ -221,12 +221,11 @@ struct DLDeadlineCard: View {
     // gesture: a DragGesture(minimumDistance: 0) on every card took the finger before the ScrollView,
     // so the Deadlines list could not be scrolled by dragging on a card.
 
-    /// Words first, then the day: "Due in 2 days · Fri 27 Nov 2026"; completed "Met on time" / "Done 3 days late".
+    /// Words first, then the day: "Due in 2 days · Fri 27 Nov 2026"; completed "Met on time · Thu 26 Nov", the day it
+    /// was finished (owner 24 Dec); the words alone when no finish day is stored.
     private var dueLine: String {
-        guard let due = item.due else { return view.dueText } // "No due date"
-        if view.isCompleted || view.dueText.isEmpty { return view.dueText.isEmpty ? DLFormat.full(due) : view.dueText }
-        let day = CanonicalBusinessEngine.deadlineDayText(due, withYear: true) ?? DLFormat.full(due)
-        return "\(view.dueText) · \(day)"
+        if view.isCompleted, item.completedAt == nil, !view.dueText.isEmpty { return view.dueText }
+        return [view.dueText, item.dayText(now: now)].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
     var body: some View {
@@ -881,8 +880,6 @@ struct DLDetailHero: View {
     var body: some View {
         let view = item.display(now: now)
         let moved = item.movedNote
-        // Nil: `view.dueText` says "No due date".
-        let day = item.due.map { CanonicalBusinessEngine.deadlineDayText($0, withYear: true) ?? DLFormat.full($0) }
 
         HStack(alignment: .center, spacing: 16) {
             VStack(alignment: .leading, spacing: 7) {
@@ -902,7 +899,7 @@ struct DLDetailHero: View {
                     .foregroundStyle(.white)
                     .hsNoClip(3, minScale: 0.7)
 
-                Text([view.dueText, day ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
+                Text([view.dueText, item.dayText(now: now)].filter { !$0.isEmpty }.joined(separator: " · "))
                     .font(HSFont.heroSub)
                     .foregroundStyle(.white.opacity(0.88))
                     .hsNoClip(2)

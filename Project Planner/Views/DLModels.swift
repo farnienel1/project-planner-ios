@@ -327,6 +327,11 @@ extension DLDeadline {
                                        expectedPercent: nil, paceText: nil)
     }
 
+    /// The day beside the words: the due day, or the day a completed deadline was finished (owner 24 Dec); "" for none.
+    func dayText(now: Date = Date()) -> String {
+        CanonicalBusinessEngine.deadlineCardDayText(displayInput, now: now) ?? due.map { DLFormat.full($0) } ?? ""
+    }
+
     /// RULEBOOK 1.94.0 §23 `deadlineMovedNote(originalDue, due)`: "Moved 1 day from 27 Nov"; "" when it never moved.
     var movedNote: String {
         guard let due else { return "" }

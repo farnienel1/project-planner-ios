@@ -1,7 +1,7 @@
 import Foundation
 
 // RULEBOOK 1.94.0–1.95.0 §23 "How a deadline reads": `deadlineDisplay(item, nowMs, timeZone)`, `deadlineTabCounts`,
-// `deadlineSummaryLine`, `deadlineMovedNote`, `deadlineDayText`, `DEADLINE_TABS`, `DEADLINE_GROUPS`. Display only:
+// `deadlineSummaryLine`, `deadlineMovedNote`, `deadlineCard`, `DEADLINE_TABS`, `DEADLINE_GROUPS`. Display only:
 // nothing here is stored. Every day is the organisation-zone day (`OrganizationRulebookContext`), never the phone's.
 
 /// One deadline as the rulebook reads it (`deadlineDisplay`).
@@ -56,6 +56,21 @@ nonisolated struct RulebookDeadlineDisplayInput: Hashable, Sendable {
         ]
     }
 
+    /// The same deadline as `parseDeadlineItem` gives it (`…Ms`), for the 1.163.0 list rules.
+    func listItem(id: String) -> [String: Any] {
+        let created: [[String: Any]] = createdAt == nil ? [] : [["type": "created", "atMs": Self.ms(createdAt)]]
+        return [
+            "id": id,
+            "title": title,
+            "status": status,
+            "progress": progress,
+            "dueMs": Self.ms(due),
+            "startMs": Self.ms(start),
+            "completedAtMs": Self.ms(completedAt),
+            "history": created,
+        ]
+    }
+
     var memoKey: String {
         func k(_ date: Date?) -> String { date.map { String(Int64(($0.timeIntervalSince1970 * 1000).rounded())) } ?? "-" }
         return "\(status)|\(progress)|\(k(due))|\(k(start))|\(k(createdAt))|\(k(completedAt))"
@@ -95,6 +110,22 @@ extension CanonicalBusinessEngine {
         }
     }
 
+    nonisolated private static let deadlineCardDayMemo = RulebookAnswerMemo<String, String>(limit: 1024)
+
+    /// RULEBOOK 1.163.0 §23 `deadlineCard(item, nowMs, timeZone)` `dayText`, the day beside a deadline's words: its due
+    /// day with the year ("Fri 27 Nov 2026"), or the day a completed one was finished ("Thu 26 Nov"); "" for none. Nil
+    /// when the script did not answer.
+    nonisolated static func deadlineCardDayText(
+        _ input: RulebookDeadlineDisplayInput,
+        now: Date = Date(),
+        timeZone: String = OrganizationRulebookContext.timeZoneIdentifier
+    ) -> String? {
+        let key = "\(input.memoKey)|\(OrganizationRulebookContext.dayKey(now))|\(timeZone)"
+        return deadlineCardDayMemo.value(for: key) {
+            (callJSON("deadlineCard", arguments: [input.listItem(id: ""), nowMs(now), timeZone]) as? [String: Any])?["dayText"] as? String
+        }
+    }
+
     /// RULEBOOK 1.94.0 §23 `deadlineTabCounts(items, nowMs, timeZone)` → count per tab key. Nil when the script did not
     /// answer.
     nonisolated static func deadlineTabCounts(
@@ -125,11 +156,6 @@ extension CanonicalBusinessEngine {
     ) -> String? {
         guard let from else { return "" }
         return callJSON("deadlineMovedNote", arguments: [nowMs(from), nowMs(to), timeZone]) as? String
-    }
-
-    /// RULEBOOK 1.94.0 §23 `deadlineDayText(dayKey, withYear)`: "Fri 27 Nov" of the organisation day of `date`.
-    nonisolated static func deadlineDayText(_ date: Date, withYear: Bool = false) -> String? {
-        callJSON("deadlineDayText", arguments: [OrganizationRulebookContext.dayKey(date), withYear]) as? String
     }
 
     /// RULEBOOK 1.94.0 §23 `DEADLINE_TABS` / `DEADLINE_GROUPS` as `(key, label)` in order. Nil when the script did not load.
