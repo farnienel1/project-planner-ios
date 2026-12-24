@@ -12097,8 +12097,8 @@ extension FirebaseBackend {
     /// `payload` is what changed (dotted `extraEntryReviews.{id}` keys allowed). An existing document
     /// gets `updateData`; a new one gets `setData(merge:)` with dotted keys nested, never dotted.
     /// `storedDocument` is the server copy the caller just read (period fields are written only when
-    /// they differ from it); `documentExists` nil reads the document first. `counterSign`: the payload puts a line manager's
-    /// signature on the sheet, checked on the stored sheet in the same transaction (`TimesheetCounterSignRefused`).
+    /// they differ from it); `documentExists` nil reads the document first. `newSignature`: the payload puts a signature on the
+    /// sheet, checked on the stored sheet in the same transaction (`TimesheetSignatureRefused`).
     func saveTimesheetState(
         organizationId: String,
         userId: String,
@@ -12107,7 +12107,7 @@ extension FirebaseBackend {
         payload: [String: Any],
         storedDocument: [String: Any]? = nil,
         documentExists: Bool? = nil,
-        counterSign: TimesheetCounterSign? = nil
+        newSignature: TimesheetNewSignature? = nil
     ) async throws {
         guard let startDayKey = CanonicalBusinessEngine.dayKeyInOrganizationZone(weekStart),
               let endDayKey = CanonicalBusinessEngine.dayKeyInOrganizationZone(weekEnd),
@@ -12190,15 +12190,8 @@ extension FirebaseBackend {
             throw NSError(domain: "FirebaseBackend", code: 409, userInfo: [NSLocalizedDescriptionKey: Self.exportedTimesheetLockedMessage])
         }
         let stamped = WriteMetadata.stamped(data, userId: Auth.auth().currentUser?.uid)
-        if exists, let counterSign {
-            let refusal = try await Self.runTimesheetCounterSign(
-                db: db, ref: ref, fields: RulebookJSONBox(object: stamped), counterSign: counterSign
-            )
-            if let refusal { throw TimesheetCounterSignRefused(message: refusal) }
-        } else if exists {
-            try await ref.updateData(stamped)
-        } else {
-            // A new document: nest any dotted key (`extraEntryReviews.{id}`) so setData never sees one.
+        // A new document: nest any dotted key (`extraEntryReviews.{id}`) so setData never sees one.
+        func nested() -> [String: Any] {
             var nested: [String: Any] = [:]
             for (key, value) in stamped {
                 let parts = key.split(separator: ".", maxSplits: 1).map(String.init)
@@ -12210,17 +12203,29 @@ extension FirebaseBackend {
                     nested[key] = value
                 }
             }
-            try await ref.setData(nested, merge: true)
+            return nested
+        }
+        if let newSignature {
+            let refusal = try await Self.runTimesheetSignature(
+                db: db, ref: ref, fields: RulebookJSONBox(object: exists ? stamped : nested()), exists: exists, newSignature: newSignature
+            )
+            if let refusal { throw TimesheetSignatureRefused(message: refusal) }
+        } else if exists {
+            try await ref.updateData(stamped)
+        } else {
+            try await ref.setData(nested(), merge: true)
         }
     }
 
-    /// The write of a line manager's signature: one transaction re-reads the stored sheet and writes the same fields as
-    /// `updateData` would, or nothing when the signature is refused. Answers why it was refused, else nil.
-    nonisolated private static func runTimesheetCounterSign(
+    /// The write of a new signature: one transaction re-reads the stored sheet and writes the same fields as `updateData`
+    /// (or, for a sheet not stored yet, `setData`) would, or nothing when the signature is refused. Answers why it was
+    /// refused, else nil.
+    nonisolated private static func runTimesheetSignature(
         db: Firestore,
         ref: DocumentReference,
         fields: RulebookJSONBox,
-        counterSign: TimesheetCounterSign
+        exists: Bool,
+        newSignature: TimesheetNewSignature
     ) async throws -> String? {
         let answer = try await db.runTransaction { transaction, errorPointer -> Any? in
             let snapshot: DocumentSnapshot
@@ -12230,11 +12235,14 @@ extension FirebaseBackend {
                 errorPointer?.pointee = error as NSError
                 return nil
             }
-            if let stored = snapshot.data(),
-               let refusal = counterSign.refusal(stored: stored, documentId: snapshot.documentID) {
+            if let refusal = newSignature.refusal(stored: snapshot.data(), documentId: snapshot.documentID) {
                 return "refused|" + refusal
             }
-            transaction.updateData(fields.object, forDocument: ref)
+            if exists {
+                transaction.updateData(fields.object, forDocument: ref)
+            } else {
+                transaction.setData(fields.object, forDocument: ref, merge: true)
+            }
             return "saved"
         }
         guard let text = answer as? String, text.hasPrefix("refused|") else { return nil }

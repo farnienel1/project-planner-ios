@@ -1318,6 +1318,7 @@ enum TimesheetDraftStore {
     /// `timesheetWriterIsReviewer`, passes an owner save through `timesheetOwnerWriteFields`, writes
     /// only the fields that changed (`updateData`), and for a reviewer also writes the changed entry
     /// decisions from `timesheetEntryReviewWriteFields` (inline values stay for older builds).
+    /// `signing` (1.167.0): the person is signing the sheet, with what they were shown; refused when it changed since.
     /// Returns a message to show when the save failed; nil on success.
     @discardableResult
     static func saveToCloud(
@@ -1329,7 +1330,8 @@ enum TimesheetDraftStore {
         organizationId: String,
         writer: AppUser? = nil,
         subject: AppUser? = nil,
-        makingChanges: Bool = false
+        makingChanges: Bool = false,
+        signing: TimesheetSigningSeen? = nil
     ) async -> String? {
         let end = weekEnd ?? storedPeriodEnd(userId: userId, weekStart: weekStart, organizationId: organizationId) ?? weekStart
         let writerId = Auth.auth().currentUser?.uid ?? writer?.id ?? ""
@@ -1373,11 +1375,12 @@ enum TimesheetDraftStore {
         // same write, judged on the stored sheet; for a self-signed person an earlier line manager's sign-off goes too. A
         // change the stored sheet cannot take (signed off, exported, a revision) is refused and nothing is written.
         var signatures = RulebookTimesheetSignatureAnswer()
-        if !reviewer, let server {
+        if !reviewer {
             guard let answer = TimesheetOwnerChange.signatureAnswer(
                 draft: edited,
                 server: server,
                 loaded: loadedCopy(userId: userId, weekStart: weekStart, organizationId: organizationId),
+                signing: signing,
                 writerId: writerId,
                 organizationId: organizationId,
                 userId: userId,
@@ -1423,13 +1426,16 @@ enum TimesheetDraftStore {
             }
             fields = fields.filter { keep.contains($0.key) }
             // The line manager's decisions stay as stored: an entry they declined is not paid by the person's save. One the
-            // person changed since they loaded the sheet goes back to its own amount, as on web.
+            // person changed since they loaded the sheet takes the rulebook's: declined, it stays at 0 until it is reviewed
+            // again (1.167.0).
             let entriesBefore: [String: Any] = loadedCopy(userId: userId, weekStart: weekStart, organizationId: organizationId)
                 .map { asFirestoreMap($0) } ?? server ?? [:]
             guard let changedEntryIds = TimesheetOwnerChange.changedEntryIds(from: entriesBefore, to: asFirestoreMap(edited)) else {
                 return "Couldn't save your timesheet: the timesheet rules did not load. Try again."
             }
-            fields = TimesheetOwnerChange.keepingStoredDecisions(in: fields, stored: server, except: changedEntryIds)
+            fields = TimesheetOwnerChange.keepingStoredDecisions(
+                in: fields, stored: server, except: changedEntryIds, planned: signatures.entries
+            )
             // RULEBOOK 1.55.0 §8 (review of #344): a revision carries the entries exactly as exported — the person never
             // changes price work, expenses or late extras on it (the rules refuse it); they go on the next timesheet.
             if (CanonicalBusinessEngine.parseTimesheetRevisionDocId(server?["__documentId"] as? String)?.revision ?? 0) > 0 {
@@ -1642,21 +1648,24 @@ enum TimesheetDraftStore {
                 payload: changed,
                 storedDocument: server,
                 documentExists: server != nil,
-                // Owner decision 24 Dec (RULEBOOK 1.151.0 §8): a line manager's signature is not saved when the person
-                // changed or signed the timesheet again meanwhile.
-                counterSign: reviewer ? TimesheetOwnerChange.counterSign(
+                // Owner decisions 24 Dec (RULEBOOK 1.151.0, 1.167.0 §8): a line manager's signature is not saved when the
+                // person changed or signed the timesheet again meanwhile, nor the person's own when what it signs for is
+                // not what they were shown.
+                newSignature: TimesheetOwnerChange.newSignature(
                     changed: changed,
                     draft: edited,
+                    signing: signing,
                     writerId: writerId,
+                    writerIsReviewer: reviewer,
                     organizationId: organizationId,
                     userId: userId,
                     // Unknown counts as having one, as above.
                     subjectHasLineManager: subject.map { TimesheetApprovalPolicy.requiresLineManagerCounterSign(for: $0) } ?? true,
                     weekStart: weekStart,
                     weekEnd: end
-                ) : nil
+                )
             )
-        } catch let refused as TimesheetCounterSignRefused {
+        } catch let refused as TimesheetSignatureRefused {
             return refused.message
         } catch {
             return "Couldn't save your timesheet: \(error.localizedDescription)"
@@ -2903,6 +2912,11 @@ struct MyTimesheetView: View {
     /// RULEBOOK 1.74.0 §13 (owner report 23 Nov): one tap = one signature = one "needs sign-off" notice. True while a
     /// signature is being saved; a second press is ignored (web refuses a second sign press while the first saves).
     @State private var signatureSaving = false
+    /// RULEBOOK 1.167.0 §8: what the person was shown when they opened the sheet to sign it. Nil: the sign page is not open,
+    /// or something it is read from is still loading.
+    @State private var signingSeen: TimesheetSigningSeen?
+    /// The reads of the stored sheet still running.
+    @State private var sheetReads = 0
     /// RULEBOOK 1.43.0 §8: the empty-snapshot rebuild runs once per visit.
     @State private var snapshotRebuildTried = false
     /// RULEBOOK 1.43.0 (review r318, 2nd round): the period's sheet could not be read. Nothing is saved, signed or
@@ -3009,26 +3023,15 @@ struct MyTimesheetView: View {
     private var isRevision: Bool { (draft.revision ?? 0) > 0 }
 
     /// RULEBOOK 1.22.0 §8 `CanonicalBusinessEngine.timesheetTotals`: this sheet's totals as the invoice will have them
-    /// — review decisions apply once the line manager has signed (web `draftTimesheetTotals`). RULEBOOK 1.151.0: with the
-    /// words beside them (`timesheetTotalsShown`), which read the line manager's changes from the signed copy.
+    /// (web `draftTimesheetTotals`). RULEBOOK 1.151.0: with the words beside them (`timesheetTotalsShown`), which read the
+    /// line manager's changes from the signed copy.
     private var ownerTotalsShown: RulebookTimesheetTotalsShown? {
-        // RULEBOOK 1.55.0 (review of #344): a revision is priced `decided` for everyone (its copied decisions stand).
+        // RULEBOOK 1.167.0: always what the entries' decisions pay, on this page and on the page they sign, so nobody signs
+        // for an entry that is declined. Labour reviews still apply only once the line manager has signed.
         TimesheetTotalsSource.shown(
-            lines: payrollLines, draft: draftForFigures, decided: managerHasSigned || isRevision, managerHasSigned: managerHasSigned,
+            lines: payrollLines, draft: draftForFigures, decided: true, managerHasSigned: managerHasSigned,
             subject: userStore.displayUser, period: week.start...week.end
         )
-    }
-
-    /// The same sheet at the amounts the person entered (`timesheetTotals` in `raw` mode, no labour reviews), for the
-    /// sign sheet.
-    private var submittedTotals: RulebookTimesheetTotals? {
-        var unreviewed = draftForFigures
-        unreviewed.payrollLineReviews = [:]
-        // RULEBOOK 1.55.0: a revision is signed at its decided figures (the copied decisions stand).
-        if isRevision {
-            return TimesheetTotalsSource.totals(lines: payrollLines, draft: draftForFigures, decided: true, subject: userStore.displayUser, period: week.start...week.end)
-        }
-        return TimesheetTotalsSource.totals(lines: payrollLines, draft: unreviewed, decided: false, subject: userStore.displayUser, period: week.start...week.end)
     }
 
     private var weekInvoicePeriod: InvoicePeriodOption {
@@ -3713,10 +3716,10 @@ struct MyTimesheetView: View {
                     NavigationLink {
                         SignTimesheetView(
                             week: week,
-                            // `CanonicalBusinessEngine.timesheetTotals` at the amounts entered (raw, before review).
-                            hoursAmount: submittedTotals?.labour ?? 0,
-                            priceWorkAmount: submittedTotals?.priceWork ?? 0,
-                            expensesAmount: submittedTotals?.expenses ?? 0,
+                            // The page's own figures (`ownerTotalsShown`).
+                            hoursAmount: ownerTotalsShown?.totals.labour ?? 0,
+                            priceWorkAmount: ownerTotalsShown?.totals.priceWork ?? 0,
+                            expensesAmount: ownerTotalsShown?.totals.expenses ?? 0,
                             signerName: userStore.displayUser?.fullName.isEmpty == false
                                 ? (userStore.displayUser?.fullName ?? "Operative")
                                 : (userStore.displayUser?.email ?? "Operative"),
@@ -3724,6 +3727,9 @@ struct MyTimesheetView: View {
                                 TimesheetApprovalPolicy.requiresLineManagerCounterSign(for: $0)
                             } ?? false,
                             reviewerChanges: reviewerChangesForPerson,
+                            inputsReady: signingInputsReady,
+                            onShown: { if signingSeen == nil { signingSeen = signingSeenNow() } },
+                            onClosed: { signingSeen = nil },
                             onApprove: { signatureImageData in
                                 markTimesheetSigned(signatureImageData: signatureImageData)
                             }
@@ -3923,7 +3929,10 @@ struct MyTimesheetView: View {
                 TimesheetPeriodLoadFailedView { Task { await refreshDraftFromCloud() } }
             }
         }
-        .onAppear { loadDraft() }
+        .onAppear {
+            signingSeen = nil
+            loadDraft()
+        }
         .task { await loadDayRateHistory() }
         // RULEBOOK 1.43.0 §8 (review r318): the period gate re-checks (and reloads the bookings if no server answer
         // covers the period) when the app comes back to the foreground or the connection returns.
@@ -4532,17 +4541,38 @@ struct MyTimesheetView: View {
     }
 
     private func loadDraft() {
+        // The sign page closes while the signature is being saved: the sheet is read again when that save has answered.
+        guard !signatureSaving else {
+            serverTimesheetChangedWhileEditing = true
+            return
+        }
         draft = TimesheetDraftStore.load(userId: currentUserId, weekStart: week.start)
         Task { await refreshDraftFromCloud() }
     }
 
+    /// Everything the figures being signed are read from has loaded: the sheet, the pay run's bookings, the pay inputs, the
+    /// people and the operatives list.
+    private var signingInputsReady: Bool {
+        sheetReads == 0 && payInputsBlockMessage == nil && operativesLoaded && RulebookRosterSnapshot.hasLoaded
+    }
+
+    /// The sheet and the bookings behind its labour lines as they are on the page now.
+    private func signingSeenNow() -> TimesheetSigningSeen? {
+        SignedTimesheetChanges.record(
+            lines: payrollLines,
+            bookings: bookingStore.bookings,
+            managerBookings: managerScheduleStore.managerSiteBookings
+        ).map { TimesheetSigningSeen(sheet: draft, bookings: $0) }
+    }
+
     private static let liveTimesheetKey = "timesheet.owner"
 
-    /// An add / edit sheet or the re-sign prompt is open: the person may be part-way through a change.
+    /// An add / edit sheet or the re-sign prompt is open, or the sheet is being signed: the person may be part-way through a
+    /// change.
     private var isEditingTimesheet: Bool {
         showAddExpense || showAddPriceWork || showPriceWorkSheet || showExpenseSheet || showPostSignExtraWarning
             || showLateExtraConfirm || showLatePriceWorkSheet || showLateExpenseSheet || editingLateExtra != nil
-            || managerNoteFocused
+            || managerNoteFocused || signingSeen != nil || signatureSaving
     }
 
     private func listenToServerTimesheet() {
@@ -4597,6 +4627,12 @@ struct MyTimesheetView: View {
             Feedback.play(.actionRefused)
             return
         }
+        // RULEBOOK 1.167.0 §8: what they were shown when they opened the sheet to sign it, else what is on the page now.
+        guard let seen = signingSeen ?? signingSeenNow() else {
+            saveErrorMessage = TimesheetWeeklyReportOverrideBuilder.rulebookCheckFailedMessage
+            Feedback.play(.actionRefused)
+            return
+        }
         let signedByName = userStore.displayUser?.fullName.isEmpty == false
             ? (userStore.displayUser?.fullName ?? "")
             : (userStore.displayUser?.email ?? "")
@@ -4631,27 +4667,62 @@ struct MyTimesheetView: View {
             TimesheetApprovalPolicy.applySelfApprovalIfNoLineManager(draft: &draft, user: current)
         }
         signatureSaving = true
-        // RULEBOOK 1.76.0 (review of #278): the person's signature is the signing that refreshes the signed money rows
-        // (a self-signed sheet; with a line manager the owner never writes the snapshot).
-        let signSave = saveDraft(rebuildSnapshot: rebuild, refreshSignedMoney: true)
-        playTimesheetFeedback(signSave, success: .timesheetSigned)
+        let signed = draft
         Task { @MainActor in
-            _ = await signSave?.value
+            let refusal = await saveSignature(signed, seen: seen, rebuildSnapshot: rebuild)
+            if let refusal {
+                // Not saved, so the signature does not stay on the screen (web `handleOperativeSign`).
+                if draft.operativeSignedAt == signed.operativeSignedAt {
+                    draft = previous
+                    TimesheetDraftStore.save(previous, userId: currentUserId, weekStart: week.start, weekEnd: week.end)
+                }
+                saveErrorMessage = refusal
+            }
+            Feedback.play(FeedbackDecision.event(refusal: refusal, success: .timesheetSigned))
+            // The sheet as it is stored now is read once `signatureSaving` ends: signed, or with the figures to check.
+            serverTimesheetChangedWhileEditing = true
             signatureSaving = false
-        }
-        guard let current = userStore.displayUser else { return }
-        guard TimesheetApprovalPolicy.requiresLineManagerCounterSign(for: current) else { return }
-        // `timesheetSubmittedRecipients(subject, roster)`: active line managers, else the admins; never the owner.
-        let weekStart = week.start
-        // RULEBOOK 1.60.1: this signature (REV and instant, read from the signed draft) keys its notice.
-        let signature = TimesheetSignatureNotices.ownerSigned(draft)
-        Task {
+            guard refusal == nil, let current = userStore.displayUser,
+                  TimesheetApprovalPolicy.requiresLineManagerCounterSign(for: current) else { return }
+            // `timesheetSubmittedRecipients(subject, roster)`: active line managers, else the admins; never the owner.
+            let weekStart = week.start
+            // RULEBOOK 1.60.1: this signature (REV and instant, read from the signed draft) keys its notice.
+            let signature = TimesheetSignatureNotices.ownerSigned(signed)
             await notificationService.notifyTimesheetSubmitted(
                 signedByUser: current,
                 weekStart: weekStart,
                 signature: signature
             )
         }
+    }
+
+    /// Saves the person's signature (`signed`, the sheet on the screen with it). RULEBOOK 1.167.0 §8: the pay run's bookings
+    /// are read again first and the record of what is signed is made from them, so `timesheetSavePlan` refuses it when a
+    /// booking, an entry or a decision is not what the person was shown (`seen`). Returns why it was not saved, else nil.
+    private func saveSignature(_ signed: TimesheetDraft, seen: TimesheetSigningSeen, rebuildSnapshot: Bool) async -> String? {
+        await PayInputsLoad.rereadPeriodBookings(
+            firebaseBackend: firebaseBackend,
+            bookingStore: bookingStore,
+            managerScheduleStore: managerScheduleStore,
+            from: week.start
+        )
+        if let blocked = payInputsBlockMessage { return blocked }
+        // Changed on this phone meanwhile: that change has taken the signature off and saved itself.
+        guard draft.operativeSignedAt == signed.operativeSignedAt else {
+            return CanonicalBusinessEngine.timesheetSignChangedMessage ?? TimesheetWeeklyReportOverrideBuilder.rulebookCheckFailedMessage
+        }
+        guard SignedTimesheetChanges.stampSignedBookings(
+            on: &draft,
+            lines: payrollLines,
+            bookings: bookingStore.bookings,
+            managerBookings: managerScheduleStore.managerSiteBookings
+        ) else { return TimesheetWeeklyReportOverrideBuilder.rulebookCheckFailedMessage }
+        // RULEBOOK 1.76.0 (review of #278): the person's signature is the signing that refreshes the signed money rows
+        // (a self-signed sheet; with a line manager the owner never writes the snapshot).
+        guard let save = saveDraft(rebuildSnapshot: rebuildSnapshot, refreshSignedMoney: true, signing: seen) else {
+            return saveErrorMessage ?? TimesheetWeeklyReportOverrideBuilder.rulebookCheckFailedMessage
+        }
+        return await save.value
     }
 
     /// RULEBOOK 1.45.0 §8 `canEditTimesheetEntry(sheet, { viewerIsOwner, selfSigned })`: the owner edits or deletes a
@@ -4753,7 +4824,11 @@ struct MyTimesheetView: View {
     }
 
     @discardableResult
-    private func saveDraft(rebuildSnapshot: Bool = false, refreshSignedMoney: Bool = false) -> Task<String?, Never>? {
+    private func saveDraft(
+        rebuildSnapshot: Bool = false,
+        refreshSignedMoney: Bool = false,
+        signing: TimesheetSigningSeen? = nil
+    ) -> Task<String?, Never>? {
         // RULEBOOK 1.43.0 (review r318, 2nd round): nothing is saved while the period's sheet could not be read.
         guard !periodLoadFailed else {
             saveErrorMessage = TimesheetDraftStore.periodReadFailedMessage
@@ -4829,7 +4904,8 @@ struct MyTimesheetView: View {
                 firebaseBackend: firebaseBackend,
                 organizationId: orgId,
                 writer: current,
-                subject: current
+                subject: current,
+                signing: signing
             )
             saveErrorMessage = message
             // RULEBOOK 1.47.0 §8: the record's server time went with this save; clear the flag on the draft as it is
@@ -4854,7 +4930,14 @@ struct MyTimesheetView: View {
     }
 
     private func refreshDraftFromCloud() async {
+        // The figures the person is signing stay on the page; the sheet is read again when that is over.
+        guard signingSeen == nil, !signatureSaving else {
+            serverTimesheetChangedWhileEditing = true
+            return
+        }
         guard let orgId = firebaseBackend.currentOrganization?.firestoreDocumentId else { return }
+        sheetReads += 1
+        defer { sheetReads -= 1 }
         let read = await TimesheetDraftStore.refreshFromCloudReporting(
             userId: currentUserId,
             weekStart: week.start,
@@ -9486,6 +9569,10 @@ private struct SignTimesheetView: View {
     let requiresLineManagerCounterSign: Bool
     /// RULEBOOK 1.100.0 §8: what the line manager changed on the person's bookings (`timesheetReviewerChangesForPerson`).
     var reviewerChanges: RulebookTimesheetChangeDetails = .empty
+    /// Everything the figures are read from has loaded. `onShown` is then told once that the person sees them (1.167.0).
+    let inputsReady: Bool
+    let onShown: () -> Void
+    let onClosed: () -> Void
     let onApprove: (Data) -> Void
     @State private var signatureImageData: Data?
     /// RULEBOOK 1.74.0 §13: the Sign button calls `onApprove` once (a double tap is one signature, one notice).
@@ -9582,6 +9669,10 @@ private struct SignTimesheetView: View {
         .background(Color(.systemGroupedBackground).ignoresSafeArea())
         .navigationTitle("Sign Timesheet")
         .navigationBarTitleDisplayMode(.inline)
+        .onChange(of: inputsReady, initial: true) { _, ready in
+            if ready { onShown() }
+        }
+        .onDisappear(perform: onClosed)
     }
 
     @ViewBuilder

@@ -17,10 +17,14 @@ nonisolated struct RulebookTimesheetSignatureAnswer {
     let refusal: String?
     /// The signature fields this save blanks on the stored sheet, each with its blank value (`NSNull` or "").
     let cleared: [String: Any]
+    /// The entry lists the plan writes, by stored key (`expenseEntries`, `priceWorkEntries`): lowercased entry id → the row,
+    /// whose decision is the one to store.
+    let entries: [String: [String: [String: Any]]]
 
-    init(refusal: String? = nil, cleared: [String: Any] = [:]) {
+    init(refusal: String? = nil, cleared: [String: Any] = [:], entries: [String: [String: [String: Any]]] = [:]) {
         self.refusal = refusal
         self.cleared = cleared
+        self.entries = entries
     }
 
     init?(plan value: Any?, signatureFields: [String]) {
@@ -40,35 +44,57 @@ nonisolated struct RulebookTimesheetSignatureAnswer {
                 cleared[key] = ""
             }
         }
-        self.init(cleared: cleared)
+        var entries: [String: [String: [String: Any]]] = [:]
+        for key in ["expenseEntries", "priceWorkEntries"] {
+            for row in update[key] as? [[String: Any]] ?? [] {
+                if let id = row["id"] as? String { entries[key, default: [:]][id.lowercased()] = row }
+            }
+        }
+        self.init(cleared: cleared, entries: entries)
     }
 }
 
-/// A line manager's new signature, as `FirebaseBackend.saveTimesheetState` checks it on the stored sheet in the transaction
-/// that writes it (owner decision 24 Dec): refused when the person's signature it would stand beside is gone, or is another
-/// one (`counterSignRefusal` in `timesheetSavePlan`). `nonisolated`: the transaction never runs on the main actor.
-nonisolated struct TimesheetCounterSign: @unchecked Sendable {
-    /// The sheet as it was on the line manager's screen, with their signature.
+/// RULEBOOK 1.167.0 §8: the figures a person was shown when they opened their timesheet to sign it, recorded once
+/// everything they are read from had loaded.
+struct TimesheetSigningSeen {
+    /// The sheet on the page.
+    let sheet: TimesheetDraft
+    /// The bookings behind the labour lines on the page (`signedTimesheetBookingRecord`).
+    let bookings: [TimesheetSignedBookingRow]
+}
+
+/// A new signature, as `FirebaseBackend.saveTimesheetState` checks it on the stored sheet in the transaction that writes it
+/// (owner decision 24 Dec). A line manager's is refused when the person's signature it would stand beside is gone, or is
+/// another one (`counterSignRefusal` in `timesheetSavePlan`); the person's own when what it signs for is not what they were
+/// shown (`ownerSignRefusal`, 1.167.0). `nonisolated`: the transaction never runs on the main actor.
+nonisolated struct TimesheetNewSignature: @unchecked Sendable {
+    /// The sheet as it was on the signer's screen, with their signature.
     let sheet: [String: Any]
+    /// The person's own signature: the sheet and the bookings they were shown (`TimesheetSigningSeen`). Nil for a line manager.
+    var shownSheet: [String: Any]?
+    var shownBookings: [[String: Any]]?
     let writerUserId: String
+    let writerIsReviewer: Bool
     let organizationId: String
     let userId: String
     let subjectHasLineManager: Bool
     let startDayKey: String
     let endDayKey: String
 
-    /// Why the signature is not saved, in words to show; nil when it may be. `stored` is the document as just read.
-    func refusal(stored: [String: Any], documentId: String) -> String? {
-        var sheetNow = CanonicalBusinessEngine.peopleDocumentJSON(stored)
-        sheetNow["__documentId"] = documentId
-        // No loaded copy is passed: a refresh while the signature is being sent replaces it with the changed sheet, which
-        // would hide the change. The signature compared is the one on the line manager's screen.
+    /// Why the signature is not saved, in words to show; nil when it may be. `stored` is the document as just read, nil when
+    /// there is none yet.
+    func refusal(stored: [String: Any]?, documentId: String) -> String? {
+        var sheetNow = stored.map { CanonicalBusinessEngine.peopleDocumentJSON($0) }
+        sheetNow?["__documentId"] = documentId
+        // A line manager's: no loaded copy is passed. A refresh while the signature is being sent replaces it with the changed
+        // sheet, which would hide the change. The signature compared is the one on the line manager's screen.
         guard let answer = CanonicalBusinessEngine.timesheetSignatureAnswer(
             stored: sheetNow,
-            loaded: nil,
+            loaded: shownSheet,
             next: sheet,
+            bookingsShown: shownBookings,
             writerUserId: writerUserId,
-            writerIsReviewer: true,
+            writerIsReviewer: writerIsReviewer,
             organizationId: organizationId,
             userId: userId,
             subjectHasLineManager: subjectHasLineManager,
@@ -80,8 +106,8 @@ nonisolated struct TimesheetCounterSign: @unchecked Sendable {
     }
 }
 
-/// `TimesheetCounterSign.refusal`, thrown by the save: nothing was written.
-nonisolated struct TimesheetCounterSignRefused: LocalizedError {
+/// `TimesheetNewSignature.refusal`, thrown by the save: nothing was written.
+nonisolated struct TimesheetSignatureRefused: LocalizedError {
     let message: String
     var errorDescription: String? { message }
 }
@@ -91,6 +117,26 @@ extension CanonicalBusinessEngine {
     /// signing it off. Nil when the script did not answer.
     nonisolated static var timesheetCounterSignChangedMessage: String? {
         constant("TIMESHEET_COUNTER_SIGN_CHANGED_MESSAGE", as: String.self)
+    }
+
+    /// `TIMESHEET_SIGN_CHANGED_MESSAGE` (1.167.0): the timesheet changed after the person opened it to sign. Nil when the
+    /// script did not answer.
+    nonisolated static var timesheetSignChangedMessage: String? {
+        constant("TIMESHEET_SIGN_CHANGED_MESSAGE", as: String.self)
+    }
+
+    /// `timesheetEntryDeclinedWaiting(entry)` (1.167.0): a price work or expense entry a line manager declined and the person
+    /// changed since. It pays nothing until a reviewer approves it.
+    nonisolated static func timesheetEntryDeclinedWaiting(decision: String, revisedAmount: Double?) -> Bool {
+        // Only a `pending` entry can be one: the script is not called for each row of a redraw.
+        guard decision == "pending" else { return false }
+        let entry: [String: Any] = ["managerDecision": decision, "managerRevisedAmount": RulebookJSON.orNull(revisedAmount)]
+        return (callJSON("timesheetEntryDeclinedWaiting", arguments: [entry]) as? Bool) ?? false
+    }
+
+    /// `TIMESHEET_ENTRY_DECLINED_WAITING_LABEL`, shown on such an entry. Nil when the script did not answer.
+    nonisolated static var timesheetEntryDeclinedWaitingLabel: String? {
+        constant("TIMESHEET_ENTRY_DECLINED_WAITING_LABEL", as: String.self)
     }
 
     /// `TIMESHEET_PERSON_SIGNATURE_FIELDS`, `TIMESHEET_LINE_MANAGER_SIGNATURE_FIELDS` and the signed copy. Nil when the
@@ -138,11 +184,13 @@ extension CanonicalBusinessEngine {
 
     /// `timesheetSavePlan(…)`, asked only what the save does to the signatures (see `RulebookTimesheetSignatureAnswer`): for
     /// the sheet's own person, or for a line manager signing it off (`writerIsReviewer`). Every sheet is the stored field
-    /// shape as JSON (`FirebaseBackend.firestoreJSON`). Nil when the script did not answer.
+    /// shape as JSON (`FirebaseBackend.firestoreJSON`); `stored` nil: there is no document yet. `bookingsShown` (1.167.0): the
+    /// record of the bookings the person was shown when they opened the sheet to sign it. Nil when the script did not answer.
     nonisolated static func timesheetSignatureAnswer(
-        stored: [String: Any],
+        stored: [String: Any]?,
         loaded: [String: Any]?,
         next: [String: Any],
+        bookingsShown: [[String: Any]]? = nil,
         writerUserId: String,
         writerIsReviewer: Bool = false,
         organizationId: String,
@@ -154,11 +202,12 @@ extension CanonicalBusinessEngine {
         timeZone: String = OrganizationRulebookContext.timeZoneIdentifier
     ) -> RulebookTimesheetSignatureAnswer? {
         guard let signatureFields = timesheetSignatureFields else { return nil }
-        let documentId = stored["__documentId"] as? String
+        let documentId = stored?["__documentId"] as? String
         let input: [String: Any] = [
-            "stored": stored.filter { $0.key != "__documentId" },
+            "stored": RulebookJSON.orNull(stored?.filter { $0.key != "__documentId" }),
             "loaded": RulebookJSON.orNull(loaded),
             "next": next,
+            "bookingsShown": RulebookJSON.orNull(bookingsShown),
             "writerUserId": writerUserId,
             "writerIsReviewer": writerIsReviewer,
             "organizationId": organizationId,
@@ -190,6 +239,33 @@ enum TimesheetOwnerChange {
         if let revision = draft.revision, revision > 0 { sheet["revision"] = revision }
         let reviews = TimesheetLateExtrasSupport.storedReviews(draft)
         if !(reviews is NSNull) { sheet["extraEntryReviews"] = reviews }
+        // An entry's own days in whole milliseconds, as the rulebook reads a stored one: a `Date` made from 123 ms and written
+        // as a `Timestamp` again lands just under it, which would read as a changed entry.
+        func setDates(_ key: String, _ dates: [[String: Date]]) {
+            guard var rows = sheet[key] as? [[String: Any]], rows.count == dates.count else { return }
+            for (index, fields) in dates.enumerated() {
+                for (field, date) in fields { rows[index][field] = (date.timeIntervalSince1970 * 1000 + 0.0005).rounded(.down) }
+            }
+            sheet[key] = rows
+        }
+        func dates(start: Date, end: Date?) -> [String: Date] {
+            var out = ["startDate": start]
+            if let end { out["endDate"] = end }
+            return out
+        }
+        setDates("expenseEntries", draft.expenseEntries.map { ["date": $0.date] })
+        setDates("priceWorkEntries", draft.priceWorkEntries.map { dates(start: $0.startDate, end: $0.endDate) })
+        if let late = draft.lateExtras {
+            setDates("lateExtras", late.map { $0.isPriceWork ? dates(start: $0.date, end: $0.endDate) : ["date": $0.date] })
+            // What each late extra pays on this screen (1.167.0): never written, the decision is in the review map.
+            if var rows = sheet["lateExtras"] as? [[String: Any]], rows.count == late.count {
+                for (index, item) in late.enumerated() {
+                    rows[index]["managerDecision"] = item.managerDecision.rawValue
+                    rows[index]["managerRevisedAmount"] = RulebookJSON.orNull(item.managerRevisedAmount)
+                }
+                sheet["lateExtras"] = rows
+            }
+        }
         return sheet
     }
 
@@ -255,9 +331,10 @@ enum TimesheetOwnerChange {
     }
 
     /// `before` after the person added, edited or deleted price work or an expense (`change`), without the signatures that
-    /// takes off; an edit saved with nothing changed takes none. The line manager's decisions stay on every other entry;
-    /// the one the person changed goes back to its own amount, as web's form saves it (`timesheetEntryDraft`). Nil when
-    /// the script did not answer: nothing may then be saved.
+    /// takes off; an edit saved with nothing changed takes none. The line manager's decisions stay on every other entry. The
+    /// one the person changed: a declined one stays at 0 until it is reviewed again (`timesheetOwnerEntriesNext`, 1.167.0), any
+    /// other goes back to its own amount, as web's form saves it (`timesheetEntryDraft`). Nil when the script did not answer:
+    /// nothing may then be saved.
     static func applying(
         _ change: (inout TimesheetDraft) -> Void,
         to before: TimesheetDraft,
@@ -269,13 +346,19 @@ enum TimesheetOwnerChange {
         func isChanged(_ key: String, _ storedId: String?, _ id: UUID) -> Bool {
             changed[key]?.contains((storedId ?? WorkDocumentKeys.storedId(for: id)).lowercased()) == true
         }
+        /// A declined entry, changed since or not: its decision is the rulebook's below, never set back here.
+        func isDeclined(_ decision: TimesheetManagerDecision, _ revised: Double?) -> Bool {
+            decision == .declined || CanonicalBusinessEngine.timesheetEntryDeclinedWaiting(decision: decision.rawValue, revisedAmount: revised)
+        }
         for index in after.expenseEntries.indices
-        where isChanged("expenseEntries", after.expenseEntries[index].storedId, after.expenseEntries[index].id) {
+        where !isDeclined(after.expenseEntries[index].managerDecision, after.expenseEntries[index].managerRevisedAmount)
+            && isChanged("expenseEntries", after.expenseEntries[index].storedId, after.expenseEntries[index].id) {
             after.expenseEntries[index].managerDecision = .approved
             after.expenseEntries[index].managerRevisedAmount = nil
         }
         for index in after.priceWorkEntries.indices
-        where isChanged("priceWorkEntries", after.priceWorkEntries[index].storedId, after.priceWorkEntries[index].id) {
+        where !isDeclined(after.priceWorkEntries[index].managerDecision, after.priceWorkEntries[index].managerRevisedAmount)
+            && isChanged("priceWorkEntries", after.priceWorkEntries[index].storedId, after.priceWorkEntries[index].id) {
             after.priceWorkEntries[index].managerDecision = .approved
             after.priceWorkEntries[index].managerRevisedAmount = nil
         }
@@ -318,12 +401,14 @@ enum TimesheetOwnerChange {
 
     /// `fields` (stored shape) with each price work and expense entry's decision exactly as on the stored sheet (`server`).
     /// An older sheet keeps the line manager's decision inside the entry. An entry stored without an id is found by the id
-    /// it is read under. An entry not stored yet, and one the person changed (`changed`, from `changedEntryIds`), stay as
-    /// they are.
+    /// it is read under. An entry not stored yet stays as it is; one the person changed (`changed`, from `changedEntryIds`)
+    /// takes the decision the rulebook's plan writes (`planned`): 0 and waiting for a review when it is declined on the stored
+    /// sheet, whatever this device had loaded (1.167.0).
     static func keepingStoredDecisions(
         in fields: [String: Any],
         stored server: [String: Any]?,
-        except changed: [String: Set<String>] = [:]
+        except changed: [String: Set<String>] = [:],
+        planned: [String: [String: [String: Any]]] = [:]
     ) -> [String: Any] {
         guard let server else { return fields }
         let sheetDocumentId = TimesheetDraftStore.timesheetSheetDocumentId(server)
@@ -338,8 +423,9 @@ enum TimesheetOwnerChange {
                 storedById[id.lowercased()] = row
             }
             out[key] = rows.map { row -> [String: Any] in
-                guard let id = row["id"] as? String, changed[key]?.contains(id.lowercased()) != true,
-                      let old = storedById[id.lowercased()],
+                guard let id = (row["id"] as? String)?.lowercased() else { return row }
+                let isChanged = changed[key]?.contains(id) == true
+                guard let old = isChanged ? planned[key]?[id] : storedById[id],
                       let decision = old["managerDecision"] as? String else { return row }
                 var kept = row
                 kept["managerDecision"] = decision
@@ -350,22 +436,29 @@ enum TimesheetOwnerChange {
         return out
     }
 
-    /// The check a reviewer's save needs in its write: only when it puts a line manager's signature on the sheet (`changed`,
-    /// the fields it writes). `draft` is the sheet as on their screen. Nil: no new signature, saved as any other change.
-    static func counterSign(
+    /// The check a save needs in its write: only when it puts a new signature on the sheet (`changed`, the fields it writes) —
+    /// a line manager's, or the person's own with what they were shown (`signing`). `draft` is the sheet as on their screen.
+    /// Nil: no new signature, saved as any other change.
+    static func newSignature(
         changed: [String: Any],
         draft: TimesheetDraft,
+        signing: TimesheetSigningSeen?,
         writerId: String,
+        writerIsReviewer: Bool,
         organizationId: String,
         userId: String,
         subjectHasLineManager: Bool,
         weekStart: Date,
         weekEnd: Date
-    ) -> TimesheetCounterSign? {
-        guard changed["managerSignedAt"] is Timestamp else { return nil }
-        return TimesheetCounterSign(
+    ) -> TimesheetNewSignature? {
+        guard writerIsReviewer || signing != nil,
+              changed[writerIsReviewer ? "managerSignedAt" : "operativeSignedAt"] is Timestamp else { return nil }
+        return TimesheetNewSignature(
             sheet: sheet(draft),
+            shownSheet: writerIsReviewer ? nil : signing.map { sheet($0.sheet) },
+            shownBookings: writerIsReviewer ? nil : signing.map { bookingRows($0.bookings) },
             writerUserId: writerId,
+            writerIsReviewer: writerIsReviewer,
             organizationId: organizationId,
             userId: userId,
             subjectHasLineManager: subjectHasLineManager,
@@ -375,13 +468,19 @@ enum TimesheetOwnerChange {
         )
     }
 
-    /// What the person's save does to the signatures on the stored sheet (`server`). Asked only when their price work or
-    /// expenses differ from the sheet as this editor loaded it (`loaded`, else as stored): no other save touches a
-    /// signature here. Nil when the script did not answer: nothing may then be saved.
+    private static func bookingRows(_ rows: [TimesheetSignedBookingRow]) -> [[String: Any]] {
+        rows.map { FirebaseBackend.firestoreJSON($0.storedMap) as? [String: Any] ?? [:] }
+    }
+
+    /// What the person's save does to the signatures on the stored sheet (`server`, nil when there is none yet). Asked when
+    /// their price work or expenses differ from the sheet as this editor loaded it (`loaded`, else as stored), and when they
+    /// are signing it (`signing`, 1.167.0: refused when it is not what they were shown): no other save touches a signature
+    /// here. Nil when the script did not answer: nothing may then be saved.
     static func signatureAnswer(
         draft: TimesheetDraft,
-        server: [String: Any],
+        server: [String: Any]?,
         loaded: TimesheetDraft?,
+        signing: TimesheetSigningSeen? = nil,
         writerId: String,
         organizationId: String,
         userId: String,
@@ -390,22 +489,24 @@ enum TimesheetOwnerChange {
         weekEnd: Date
     ) -> RulebookTimesheetSignatureAnswer? {
         let next = TimesheetDraftStore.asFirestoreMap(draft)
-        let known = loaded.map { TimesheetDraftStore.asFirestoreMap($0) } ?? server
+        let known = loaded.map { TimesheetDraftStore.asFirestoreMap($0) } ?? server ?? [:]
         let same = ["priceWorkEntries", "expenseEntries"].allSatisfy {
             TimesheetDraftStore.firestoreValuesEqual(next[$0], known[$0])
         }
-        if same { return RulebookTimesheetSignatureAnswer() }
-        guard var stored = FirebaseBackend.firestoreJSON(server) as? [String: Any],
-              let startDayKey = CanonicalBusinessEngine.dayKeyInOrganizationZone(weekStart),
+        if signing == nil, same || server == nil { return RulebookTimesheetSignatureAnswer() }
+        guard let startDayKey = CanonicalBusinessEngine.dayKeyInOrganizationZone(weekStart),
               let endDayKey = CanonicalBusinessEngine.dayKeyInOrganizationZone(weekEnd) else { return nil }
-        if stored["revision"] == nil,
-           let revision = CanonicalBusinessEngine.parseTimesheetRevisionDocId(server["__documentId"] as? String)?.revision, revision > 0 {
-            stored["revision"] = revision
+        var stored = server.flatMap { FirebaseBackend.firestoreJSON($0) as? [String: Any] }
+        if server != nil, stored == nil { return nil }
+        if stored != nil, stored?["revision"] == nil,
+           let revision = CanonicalBusinessEngine.parseTimesheetRevisionDocId(server?["__documentId"] as? String)?.revision, revision > 0 {
+            stored?["revision"] = revision
         }
         return CanonicalBusinessEngine.timesheetSignatureAnswer(
             stored: stored,
-            loaded: loaded.map { sheet($0) },
+            loaded: (signing?.sheet ?? loaded).map { sheet($0) },
             next: sheet(draft),
+            bookingsShown: signing.map { bookingRows($0.bookings) },
             writerUserId: writerId,
             organizationId: organizationId,
             userId: userId,
