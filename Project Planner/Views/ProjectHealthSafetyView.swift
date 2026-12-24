@@ -212,7 +212,11 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
         )
         data.talks.insert(talk, at: 0)
         libraryTalks.insert(talk, at: 0)
-        return await persist(firebaseBackend: firebaseBackend, userStore: userStore)
+        return await saveChange(
+            .adding(["talks": [firebaseBackend.hsTalkMap(talk)]]),
+            firebaseBackend: firebaseBackend,
+            userStore: userStore
+        )
     }
 
     /// Saves the signature first and shows it as signed only once the save succeeded, so a failed save never leaves a
@@ -701,20 +705,22 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
             errorMessage = "Couldn’t upload the H&S document. Check your connection and try again."
             return false
         }
-        data.otherDocuments.insert(
-            HSOtherDocument(
-                id: UUID().uuidString,
-                title: title,
-                trade: trade,
-                category: category,
-                uploadedAt: Date(),
-                fileURL: uploadedURL,
-                fileName: originalFileName,
-                issuableToClient: issuableToClient
-            ),
-            at: 0
+        let doc = HSOtherDocument(
+            id: UUID().uuidString,
+            title: title,
+            trade: trade,
+            category: category,
+            uploadedAt: Date(),
+            fileURL: uploadedURL,
+            fileName: originalFileName,
+            issuableToClient: issuableToClient
         )
-        return await persist(firebaseBackend: firebaseBackend, userStore: userStore)
+        data.otherDocuments.insert(doc, at: 0)
+        return await saveChange(
+            .adding(["otherDocuments": [firebaseBackend.hsOtherDocMap(doc)]]),
+            firebaseBackend: firebaseBackend,
+            userStore: userStore
+        )
     }
 
     func signatures(for issueId: String) -> [HSToolboxSignature] {
