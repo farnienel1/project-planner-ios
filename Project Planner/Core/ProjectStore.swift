@@ -1246,13 +1246,24 @@ class ProjectStore: ObservableObject {
         }
     }
     
-    func updateClient(_ client: Client) async {
-        if let index = clients.firstIndex(where: { $0.id == client.id }) {
-            let previous = clients[index]
-            clients[index] = client
-            // Only this client, only the fields changed from the copy it was edited from.
-            _ = await saveDataWithRetry(.updateClient(client, previous: previous), description: "updating client \(client.name)")
+    /// Edit client: writes only what this person changed from `opened`, the client as the form opened it
+    /// (`clientEditFields`), so a phone number somebody else added meanwhile stays. Nil when it was saved, else why not;
+    /// `clients` then keeps the client as it was.
+    func updateClient(_ client: Client, openedAs opened: Client) async -> String? {
+        guard clients.contains(where: { $0.id == client.id }) else { return RecordDeletedElsewhereError.message }
+        guard let edit = CanonicalBusinessEngine.clientEditFields(opened: opened, form: client) else {
+            return CanonicalWriteUnavailableError(function: "clientEditFields").localizedDescription
         }
+        errorMessage = nil
+        let result = await saveDataWithRetry(.updateClient(client, openedAs: opened), description: "updating client \(client.name)")
+        if let errorMessage { return errorMessage }
+        if case .failure(let error) = result { return error.localizedDescription }
+        // Over the client as it is now in the list, never over the older copy the form opened.
+        if edit.changed, let index = clients.firstIndex(where: { $0.id == client.id }) {
+            clients[index] = edit.applied(to: clients[index])
+            _ = await saveDataWithRetry(.localOnly, description: "saving state after updating client \(client.name)")
+        }
+        return nil
     }
     
     /// RULEBOOK 1.158.0 §35 `canDeleteClient` for `person`, then the delete. Nil once the server confirmed it, else why
@@ -1388,6 +1399,9 @@ class ProjectStore: ObservableObject {
 
             guard let organizationId, let firebaseBackend else {
                 print("🔥🔥🔥 DEBUG: ⚠️ Saved locally only (Firebase not available or organisation not loaded)")
+                if changes.clients.contains(where: { $0.mode == .update }) {
+                    errorMessage = "Not saved: your company has not loaded yet. Please try again."
+                }
                 return
             }
 

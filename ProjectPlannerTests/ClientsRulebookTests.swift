@@ -76,4 +76,58 @@ final class ClientsRulebookTests: XCTestCase {
         XCTAssertEqual(store.clients, [rows[1]])
         XCTAssertEqual(calls.deleted, ["TEST-A"])
     }
+
+    // MARK: Edit client
+
+    /// Ann opens a client with no phone, Ben adds one on another device, Ann changes the name: only the name is written.
+    func testAnEditWritesOnlyWhatThisPersonChanged() throws {
+        let opened = client("TEST-Acme")
+        var form = opened
+        form.name = "TEST-Acme Ltd"
+        let edit = try XCTUnwrap(CanonicalBusinessEngine.clientEditFields(opened: opened, form: form))
+        XCTAssertTrue(edit.changed)
+        XCTAssertEqual(edit.set, ["name": "TEST-Acme Ltd"], "the phone is not sent")
+
+        var live = opened
+        live.phone = "020 7946 0000"
+        let shown = edit.applied(to: live)
+        XCTAssertEqual(shown.name, "TEST-Acme Ltd")
+        XCTAssertEqual(shown.phone, "020 7946 0000", "Ben's number stays")
+    }
+
+    func testAnEmptiedBoxIsStoredEmptyAndNothingChangedWritesNothing() throws {
+        var opened = client("TEST-Acme")
+        opened.phone = "020 7946 0000"
+        opened.contactPerson = "TEST-Contact"
+        let same = try XCTUnwrap(CanonicalBusinessEngine.clientEditFields(opened: opened, form: opened))
+        XCTAssertFalse(same.changed)
+        XCTAssertEqual(same.set, [:])
+
+        var form = opened
+        form.phone = nil
+        let edit = try XCTUnwrap(CanonicalBusinessEngine.clientEditFields(opened: opened, form: form))
+        XCTAssertEqual(edit.set, ["phone": ""])
+        XCTAssertNil(edit.applied(to: opened).phone)
+        XCTAssertEqual(edit.applied(to: opened).contactPerson, "TEST-Contact", "never written")
+    }
+
+    /// The save carries the client as typed and as opened, never the row in memory (a colleague's change is in it).
+    func testTheSavedEditIsTheFormAgainstTheOpenedClient() throws {
+        let opened = client("TEST-Acme")
+        var form = opened
+        form.name = "TEST-Acme Ltd"
+        var live = opened
+        live.phone = "020 7946 0000"
+        let item = try XCTUnwrap(ProjectStoreChangeSet.updateClient(form, openedAs: opened).clientsToSave(from: [live]).first)
+        XCTAssertEqual(item.mode, .update)
+        XCTAssertEqual(item.client, form)
+        XCTAssertEqual(item.previous, opened)
+    }
+
+    func testAnEditOfAClientGoneFromTheListIsRefused() async {
+        let store = ProjectStore()
+        let gone = client("TEST-Gone")
+        let refusal = await store.updateClient(gone, openedAs: gone)
+        XCTAssertEqual(refusal, RecordDeletedElsewhereError.message)
+    }
 }

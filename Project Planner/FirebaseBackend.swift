@@ -2671,10 +2671,30 @@ class FirebaseBackend: ObservableObject {
         print("🔥🔥🔥 DEBUG: Saving client to organizations/\(orgId)/clients/\(client.documentId)")
         
         let ref = db.collection("organizations").document(orgId).collection("clients").document(client.documentId)
-        let previousData = previous.map { Self.clientDocumentPayload($0, organizationId: orgId) }
-        try await writeChangedRosterRow(ref, payload: data, previousPayload: previousData, writeFields: "clientWriteFields", mode: mode)
+        if mode == .update, let previous {
+            try await writeClientEdit(client, opened: previous, to: ref)
+        } else {
+            let previousData = previous.map { Self.clientDocumentPayload($0, organizationId: orgId) }
+            try await writeChangedRosterRow(ref, payload: data, previousPayload: previousData, writeFields: "clientWriteFields", mode: mode)
+        }
         
         print("🔥🔥🔥 DEBUG: Client saved successfully to Firebase")
+    }
+
+    /// RULEBOOK 1.158.0 §1 `clientEditFields(opened, form)`: a partial update of only what this person changed from the
+    /// client as the form opened it. A client deleted on another device is refused, never re-created.
+    private func writeClientEdit(_ client: Client, opened: Client, to ref: DocumentReference) async throws {
+        let snapshot = try await ref.getDocument(source: .server)
+        guard RecordWritePlan.action(mode: .update, documentExists: snapshot.exists) == .update else {
+            throw RecordDeletedElsewhereError(collection: ref.parent.collectionID, documentId: ref.documentID)
+        }
+        guard let edit = CanonicalBusinessEngine.clientEditFields(opened: opened, form: client) else {
+            throw CanonicalWriteUnavailableError(function: "clientEditFields")
+        }
+        guard edit.changed else { return }
+        var fields: [String: Any] = edit.set
+        for key in edit.removeKeys { fields[key] = FieldValue.delete() }
+        try await ref.updateData(WriteMetadata.stamped(fields, userId: auth.currentUser?.uid))
     }
     
     static func clientDocumentPayload(_ client: Client, organizationId: String) -> [String: Any] {

@@ -8,7 +8,61 @@
 
 import Foundation
 
+/// `clientEditFields(opened, form)` answer: only what this person changed on Edit client.
+nonisolated struct CanonicalClientEdit {
+    /// The changed boxes and their trimmed text; '' for an emptied one.
+    let set: [String: String]
+    let removeKeys: [String]
+    /// False: nothing changed, write nothing.
+    let changed: Bool
+
+    init?(_ value: Any?) {
+        guard let row = value as? [String: Any],
+              let set = row["set"] as? [String: String],
+              let remove = row["remove"] as? [Any],
+              let changed = row["changed"] as? Bool else { return nil }
+        self.set = set
+        removeKeys = remove.compactMap { $0 as? String }
+        self.changed = changed
+    }
+
+    /// The change laid over `client` as it is now, never the older copy the form opened. An emptied box reads as nil,
+    /// as `parseClientDocument` rows do.
+    @MainActor func applied(to client: Client) -> Client {
+        func box(_ key: String, _ current: String?) -> String? {
+            if removeKeys.contains(key) { return nil }
+            guard let value = set[key] else { return current }
+            return value.isEmpty ? nil : value
+        }
+        var next = client
+        next.name = set["name"] ?? client.name
+        next.email = box("email", client.email)
+        next.phone = box("phone", client.phone)
+        next.address = box("address", client.address)
+        if changed { next.updatedAt = Date() }
+        return next
+    }
+}
+
 extension CanonicalBusinessEngine {
+    /// `clientEditFields(opened, form)` (§1): `opened` is the client the boxes were filled from when the form opened,
+    /// `form` the client as typed (an emptied box, nil here, is sent as ''). `contactPerson` has no box and is never
+    /// written. Nil when the script did not answer.
+    @MainActor static func clientEditFields(opened: Client, form: Client) -> CanonicalClientEdit? {
+        func boxes(_ client: Client) -> [String: Any] {
+            [
+                "name": client.name,
+                "email": client.email ?? "",
+                "phone": client.phone ?? "",
+                "address": client.address ?? "",
+            ]
+        }
+        var before = boxes(opened)
+        before["id"] = opened.documentId
+        before["contactPerson"] = opened.contactPerson ?? ""
+        return CanonicalClientEdit(callJSON("clientEditFields", arguments: [before, boxes(form)]))
+    }
+
     /// `canDeleteClient(user)` (§35, owner 23 Dec: "Only admins see Delete client."): admin level, never before the
     /// person is known. `subject` is `AppUser.permissionSubject`. False when the script did not answer.
     nonisolated static func canDeleteClient(_ subject: [String: Any]?) -> Bool {
