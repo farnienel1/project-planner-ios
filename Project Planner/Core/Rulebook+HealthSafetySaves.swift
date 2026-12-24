@@ -39,7 +39,7 @@ nonisolated struct HealthSafetyListWrite {
     /// `['signatureRecords', key]` entries to delete, each by its field path.
     let removeFieldPaths: [[String]]
 
-    var isEmpty: Bool { set.isEmpty && deleteKeys.isEmpty && removeFieldPaths.isEmpty }
+    var isEmpty: Bool { self.set.isEmpty && deleteKeys.isEmpty && removeFieldPaths.isEmpty }
 }
 
 extension CanonicalBusinessEngine {
