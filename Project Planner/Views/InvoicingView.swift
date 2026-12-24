@@ -6139,6 +6139,7 @@ struct OperativeTimesheetsView: View {
                 delivery.notSent += part.notSent
                 delivery.backupSkipped += part.backupSkipped
                 if delivery.emailProblem == nil { delivery.emailProblem = part.emailProblem }
+                delivery.emailRuns += part.emailRuns
             }
             refreshVersion += 1
             rebuildAwaitingRows()
@@ -6155,7 +6156,8 @@ struct OperativeTimesheetsView: View {
             sentCount: delivery.sentCount,
             backupSkipped: delivery.backupSkipped,
             skipped: skippedElsewhere,
-            stampError: stampError
+            stampError: stampError,
+            emailRuns: delivery.emailRuns
         )
         if !skippedChanged.isEmpty {
             let line = "\(skippedChanged.joined(separator: ", ")): \(CanonicalBusinessEngine.signedTimesheetExportSkippedMessage)"
@@ -10883,7 +10885,10 @@ private enum TimesheetExportHelper {
         var sentCount = 0
         var notSent: [String] = []
         var backupSkipped: [String] = []
+        /// Why no email could be sent at all (no address, no organisation open).
         var emailProblem: String?
+        /// The run's email, sent or not (none when no PDF could be built).
+        var emailRuns: [TimesheetExportEmailRun] = []
     }
 
     struct PDFAttachment {
@@ -11012,6 +11017,8 @@ private enum TimesheetExportHelper {
         var delivery = Delivery()
         var attachments: [PDFAttachment] = []
         var downloadLinks: [(fileName: String, url: String)] = []
+        /// Beside `attachments`: each PDF's backup link, nil when its backup did not upload.
+        var backupURLs: [String?] = []
         let paymentRunStamp = paymentRunDateStamp(for: week)
 
         for row in stamped {
@@ -11040,6 +11047,7 @@ private enum TimesheetExportHelper {
                 continue
             }
             attachments.append(attachment)
+            backupURLs.append(nil)
             if let firebaseBackend, let orgId = organization?.firestoreDocumentId {
                 do {
                     let url = try await firebaseBackend.uploadTimesheetExportPDF(
@@ -11048,6 +11056,7 @@ private enum TimesheetExportHelper {
                         organizationId: orgId
                     )
                     downloadLinks.append((attachment.fileName, url))
+                    backupURLs[backupURLs.count - 1] = url
                 } catch {
                     delivery.backupSkipped.append(userName)
                 }
@@ -11069,21 +11078,39 @@ private enum TimesheetExportHelper {
             return delivery
         }
         let files = attachments.map { (fileName: $0.fileName, data: $0.data) }
-        // Over the function's 10 MB / 80-file limit: send the backup links only, when every file has one.
-        let fits = AppEmailPayload.attachmentsFit(files)
-        if !fits && downloadLinks.count < attachments.count {
-            delivery.emailProblem = "the timesheet PDFs are larger than the 10 MB email limit; download them from the backup links instead"
-            return delivery
-        }
         // RULEBOOK 1.134.0 (row 15): the run's dates in the organisation zone ("1 – 15 December 2026"), never the phone's.
         let emailTitle = periodText
             ?? CanonicalBusinessEngine.paymentRunPeriodText(start: week.start, end: week.end)
             ?? week.title
-        let data = AppEmailPayload.timesheetExportData(
+        // RULEBOOK 1.142.0 §8 `timesheetExportEmailData`: the count, the links, and whether the PDFs are attached, only
+        // linked (over the function's 10 MB / 80-file limit) or too large to send. The run's stamp stays the phone's own,
+        // as in the file names (owner question, P235: dates on the PDF and in the file name). When the script does not
+        // answer the email still goes, worked out as before (owner 21 Dec, "keep all 7", choice 7).
+        let email = CanonicalBusinessEngine.timesheetExportEmailData(
+            periodText: emailTitle,
+            paymentRunStamp: paymentRunStamp,
+            files: attachments.indices.map { index in
+                (fileName: attachments[index].fileName, downloadUrl: backupURLs[index], byteLength: attachments[index].data.count)
+            }
+        ) ?? TimesheetExportEmailContent(
             weekTitle: emailTitle,
             paymentRunStamp: paymentRunStamp,
             timesheetCount: attachments.count,
-            downloadLinks: downloadLinks
+            downloadLinks: downloadLinks,
+            delivery: AppEmailPayload.attachmentsFit(files) ? .attach : downloadLinks.count < attachments.count ? .tooLarge : .linksOnly
+        )
+        func emailRun(sent: Bool, reason: String? = nil) -> TimesheetExportEmailRun {
+            TimesheetExportEmailRun(run: email.weekTitle, sent: sent, count: email.timesheetCount, reason: reason)
+        }
+        if email.delivery == .tooLarge {
+            delivery.emailRuns = [emailRun(sent: false, reason: CanonicalBusinessEngine.timesheetExportTooLargeReason)]
+            return delivery
+        }
+        let data = AppEmailPayload.timesheetExportData(
+            weekTitle: email.weekTitle,
+            paymentRunStamp: email.paymentRunStamp,
+            timesheetCount: email.timesheetCount,
+            downloadLinks: email.downloadLinks
         )
         // One id for this export, reused on the retry, so a send that went but timed out is never emailed twice.
         let requestId = UUID().uuidString
@@ -11095,7 +11122,7 @@ private enum TimesheetExportHelper {
                     organizationId: orgId,
                     to: [recipientEmail],
                     data: data,
-                    attachments: fits ? files : [],
+                    attachments: email.delivery == .attach ? files : [],
                     requestId: requestId
                 )
                 lastError = nil
@@ -11108,7 +11135,7 @@ private enum TimesheetExportHelper {
                 lastError = error
             }
         }
-        if let lastError { delivery.emailProblem = AppEmailClient.message(for: lastError) }
+        delivery.emailRuns = [emailRun(sent: lastError == nil, reason: lastError.map { AppEmailClient.message(for: $0) })]
         return delivery
     }
     static func paymentRunDateStamp(for week: WeekRange) -> String {

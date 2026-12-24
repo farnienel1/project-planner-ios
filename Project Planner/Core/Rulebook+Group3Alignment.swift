@@ -20,6 +20,31 @@ nonisolated struct TimesheetExportEmailBatch: Equatable, Sendable {
     let indexes: [Int]
 }
 
+/// What one pay run's export email carries (RULEBOOK 1.142.0 §8 `timesheetExportEmailData`).
+nonisolated struct TimesheetExportEmailContent: Sendable {
+    /// `attach`; over the size limit `linksOnly` when every PDF has a backup link, else `tooLarge` (nothing is sent).
+    nonisolated enum Delivery: String, Sendable {
+        case attach
+        case linksOnly
+        case tooLarge
+    }
+
+    let weekTitle: String
+    let paymentRunStamp: String
+    /// How many PDFs were built, never how many sheets the run has.
+    let timesheetCount: Int
+    let downloadLinks: [(fileName: String, url: String)]
+    let delivery: Delivery
+}
+
+/// How one pay run's export email went (`timesheetExportSummaryMessage` `emailRuns`). `count`: the PDFs it was about.
+nonisolated struct TimesheetExportEmailRun: Equatable, Sendable {
+    let run: String
+    let sent: Bool
+    let count: Int
+    var reason: String? = nil
+}
+
 /// One JPEG encoding to try for a claim evidence photo (`claimEvidencePhotoEncodeAttempts`).
 nonisolated struct ClaimEvidencePhotoEncodeAttempt: Equatable, Sendable {
     let longEdge: Int
@@ -67,6 +92,45 @@ extension CanonicalBusinessEngine {
                 indexes: indexes.compactMap { ($0 as? NSNumber)?.intValue }
             )
         }
+    }
+
+    /// RULEBOOK 1.142.0 §8 `timesheetExportEmailData({ run, files })`: the email of one pay run whose PDFs are `files`
+    /// (`downloadUrl` when its backup uploaded). Nil when there are none, or the script did not answer.
+    nonisolated static func timesheetExportEmailData(
+        periodText: String,
+        paymentRunStamp: String,
+        files: [(fileName: String, downloadUrl: String?, byteLength: Int)]
+    ) -> TimesheetExportEmailContent? {
+        let run: [String: Any] = ["periodText": periodText, "paymentRunStamp": paymentRunStamp]
+        let fileRows: [[String: Any]] = files.map { file in
+            ["fileName": file.fileName, "downloadUrl": RulebookJSON.orNull(file.downloadUrl), "byteLength": file.byteLength]
+        }
+        let input: [String: Any] = ["run": run, "files": fileRows]
+        guard let answer = callJSON("timesheetExportEmailData", arguments: [input]) as? [String: Any],
+              let weekTitle = answer["weekTitle"] as? String,
+              let stamp = answer["paymentRunStamp"] as? String,
+              let count = (answer["timesheetCount"] as? NSNumber)?.intValue,
+              let links = answer["downloadLinks"] as? [[String: Any]],
+              let delivery = (answer["delivery"] as? String).flatMap({ TimesheetExportEmailContent.Delivery(rawValue: $0) })
+        else { return nil }
+        var downloadLinks: [(fileName: String, url: String)] = []
+        for link in links {
+            guard let fileName = link["fileName"] as? String, let url = link["url"] as? String else { return nil }
+            downloadLinks.append((fileName: fileName, url: url))
+        }
+        return TimesheetExportEmailContent(
+            weekTitle: weekTitle,
+            paymentRunStamp: stamp,
+            timesheetCount: count,
+            downloadLinks: downloadLinks,
+            delivery: delivery
+        )
+    }
+
+    /// `TIMESHEET_EXPORT_TOO_LARGE_REASON`: why a run's email was not sent when its files are over the limit.
+    nonisolated static var timesheetExportTooLargeReason: String {
+        constant("TIMESHEET_EXPORT_TOO_LARGE_REASON", as: String.self)
+            ?? "the timesheet PDFs are larger than the 10 MB email limit; download them from the backup links instead"
     }
 
     // MARK: Row 11 — Export waits while anyone's pay details load
