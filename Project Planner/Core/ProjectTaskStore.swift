@@ -13,7 +13,10 @@ import FirebaseFirestore
 @MainActor
 class ProjectTaskStore: ObservableObject {
     @Published private(set) var tasks: [ProjectTask] = [] {
-        didSet { revision &+= 1 }
+        didSet {
+            JobAccessContext.updateOperativeJobIds(tasks: tasks)
+            revision &+= 1
+        }
     }
     /// Bumped on every change to `tasks`, so the Tasks screens memoise what they build from them (review of #305).
     private(set) var revision = 0

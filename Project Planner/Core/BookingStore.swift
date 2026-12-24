@@ -52,7 +52,7 @@ class BookingStore: ObservableObject {
     @Published var bookings: [Booking] = [] {
         // RULEBOOK 1.10.0 §17: an operative reads the jobs of their own bookings one by one (`jobQueryPlan`).
         didSet {
-            JobAccessContext.updateOperativeJobIds(bookings: bookings, managerBookings: [])
+            JobAccessContext.updateOperativeJobIds(bookings: bookings)
             revision &+= 1
         }
     }
