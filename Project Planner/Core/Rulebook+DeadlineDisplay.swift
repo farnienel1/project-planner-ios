@@ -167,6 +167,11 @@ extension CanonicalBusinessEngine {
     /// RULEBOOK 1.163.0 §23 `DEADLINE_LIST_COPY.addDeadline`: the button of an empty list.
     nonisolated static func deadlineAddLabel() -> String { deadlineListCopy("addDeadline") ?? "Add deadline" }
 
+    /// RULEBOOK 1.163.0 §23 `DEADLINE_LIST_COPY`: the Completed section's button, "Hide" while its cards show, else "Show".
+    nonisolated static func deadlineCollapseLabel(isShown: Bool) -> String {
+        deadlineListCopy(isShown ? "hideCompleted" : "showCompleted") ?? (isShown ? "Hide" : "Show")
+    }
+
     /// RULEBOOK 1.163.0 §23 `DEADLINE_EVERYONE`: the Responsible filter when it is off.
     nonisolated static func deadlineEveryoneLabel() -> String {
         constant("DEADLINE_EVERYONE", as: String.self) ?? "Everyone"

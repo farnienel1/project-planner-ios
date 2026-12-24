@@ -47,6 +47,8 @@ struct DLDeadlinesScreen: View {
     @State private var openItem: DLDeadline? = nil
     @State private var showingAdd = false
     @State private var showingFilter = false
+    /// The Completed section's Hide / Show (owner 24 Dec): it opens shown.
+    @State private var showsCompleted = true
 
     private let cal = OrganizationRulebookContext.calendar
 
@@ -204,12 +206,14 @@ struct DLDeadlinesScreen: View {
             // card while the header already counted the change.
             VStack(spacing: 0) {
                 ForEach(groups) { group in
-                    DLGroupHeader(title: group.title, count: group.items.count, accent: group.accent)
+                    DLGroupHeader(title: group.title, count: group.items.count, accent: group.accent,
+                                  isShown: group.canCollapse ? showsCompleted : nil,
+                                  onToggle: { showsCompleted.toggle() })
                         .hsGutter()
                         .padding(.top, HSMetric.sectionGapTop)
                         .padding(.bottom, HSMetric.sectionGapBot)
 
-                    ForEach(group.items) { item in
+                    ForEach(group.canCollapse && !showsCompleted ? [] : group.items) { item in
                         DLDeadlineCard(item: item,
                                        showLocation: store.grouping != .location,
                                        onOpen: { openItem = item },

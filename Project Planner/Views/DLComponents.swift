@@ -343,6 +343,9 @@ struct DLGroupHeader: View {
     let title: String
     let count: Int
     var accent: Color? = nil
+    /// Whether the section's cards show, for a section with a Hide / Show button; nil for one without.
+    var isShown: Bool? = nil
+    var onToggle: () -> Void = {}
 
     var body: some View {
         HStack(spacing: 7) {
@@ -364,6 +367,18 @@ struct DLGroupHeader: View {
                 .background(PPColor.well)
                 .clipShape(Capsule())
             Spacer(minLength: 0)
+            if let isShown {
+                Button {
+                    HSHaptic.select(); onToggle()
+                } label: {
+                    Text(CanonicalBusinessEngine.deadlineCollapseLabel(isShown: isShown))
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(PPColor.brand)
+                }
+                .buttonStyle(HSPressStyle())
+                .accessibilityLabel("\(CanonicalBusinessEngine.deadlineCollapseLabel(isShown: isShown)) \(title.lowercased()) deadlines")
+                .accessibilityIdentifier("dlDeadlinesScreen.toggleCompleted")
+            }
         }
     }
 }

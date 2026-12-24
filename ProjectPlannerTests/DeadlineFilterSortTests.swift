@@ -81,6 +81,24 @@ final class DeadlineFilterSortTests: XCTestCase {
         XCTAssertTrue(store.summaryLine.contains("Next: apron"), "the heading names the one listed first")
     }
 
+    /// Owner 24 Dec: Completed has Hide / Show, on All by due date only.
+    func testOnlyCompletedOnAllByDueDateCanBeHidden() {
+        var done = item("Done", dayOffset: -3)
+        done.status = .complete
+        done.completedAt = base
+        let store = DLStore(items: [done, item("Open", dayOffset: 40)])
+        store.now = base
+        XCTAssertEqual(store.groups().map(\.id), ["later", "completed"])
+        XCTAssertEqual(store.groups().map(\.canCollapse), [false, true])
+        store.filter = .completed
+        XCTAssertEqual(store.groups().map(\.canCollapse), [false])
+        store.filter = .all
+        store.grouping = .trade
+        XCTAssertFalse(store.groups().contains(where: \.canCollapse))
+        XCTAssertEqual(CanonicalBusinessEngine.deadlineCollapseLabel(isShown: true), "Hide")
+        XCTAssertEqual(CanonicalBusinessEngine.deadlineCollapseLabel(isShown: false), "Show")
+    }
+
     /// The iPhone's order of sections stays: the most urgent deadline first, then by title.
     func testSectionOrderByFloorIsUnchanged() {
         let store = DLStore(items: [item("A", dayOffset: 40, floors: ["Roof"]), item("B", dayOffset: 41, floors: ["level 2"]),

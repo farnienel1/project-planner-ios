@@ -9,6 +9,8 @@ nonisolated struct RulebookDeadlineSection: Hashable, Sendable {
     /// `overdue`, `thisWeek`, … when grouped by due date, else the section's title.
     var id: String
     var title: String
+    /// The Completed section on All, by due date: it has a Hide / Show button and opens shown (owner 24 Dec).
+    var canCollapse: Bool
     var rowIds: [String]
 }
 
@@ -47,6 +49,7 @@ extension CanonicalBusinessEngine {
                 return RulebookDeadlineSection(
                     id: id,
                     title: group["title"] as? String ?? id,
+                    canCollapse: (group["canCollapse"] as? NSNumber)?.boolValue ?? false,
                     rowIds: rows.compactMap { $0["id"] as? String }
                 )
             }

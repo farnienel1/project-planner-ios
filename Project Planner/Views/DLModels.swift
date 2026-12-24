@@ -592,6 +592,8 @@ struct DLGroup: Identifiable {
     let title: String
     let items: [DLDeadline]
     var accent: Color? = nil
+    /// The section has a Hide / Show button (`deadlineList` `canCollapse`).
+    var canCollapse = false
 }
 
 /// One change a person made: the copy they changed (nil for a new deadline) and the deadline with the change.
@@ -734,7 +736,7 @@ final class DLStore: ObservableObject {
         }
         let sections = answer.sections.map { section in
             DLGroup(id: section.id, title: section.title, items: section.rowIds.compactMap { byId[$0] },
-                    accent: grouping == .date ? Self.groupAccent(section.id) : nil)
+                    accent: grouping == .date ? Self.groupAccent(section.id) : nil, canCollapse: section.canCollapse)
         }
         guard grouping != .date else { return sections }
         // The iPhone's order of sections, kept as it is: the one holding the most urgent deadline first, then by title
