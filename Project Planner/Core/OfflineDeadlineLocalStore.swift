@@ -23,7 +23,8 @@ struct OfflineDeadlineRecord: Codable {
     var trade: String?
     var detail: String?
     var start: Date?
-    var due: Date
+    /// Nil when the deadline has no due date (RULEBOOK 1.164.0).
+    var due: Date?
     var completedAt: Date?
     var assignees: [String]
     var assigneeUserIds: [String]
@@ -203,9 +204,9 @@ enum OfflineDeadlineCodec {
         let kind: DLChange.Kind
         switch record.type {
         case "created":
-            kind = .created(due: record.due ?? Date())
+            kind = .created(due: record.due)
         case "rescheduled":
-            kind = .rescheduled(from: record.from ?? Date(), to: record.to ?? Date(), reason: record.reason ?? "")
+            kind = .rescheduled(from: record.from, to: record.to ?? Date(), reason: record.reason ?? "")
         case "progress":
             kind = .progress(to: record.progress ?? 0)
         case "status":

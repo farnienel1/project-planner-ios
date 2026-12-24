@@ -134,8 +134,9 @@ enum DLUrgency: Hashable {
 
 struct DLChange: Identifiable, Hashable {
     enum Kind: Hashable {
-        case created(due: Date)
-        case rescheduled(from: Date, to: Date, reason: String)
+        /// `due` / `from` nil: the deadline had no due date then (RULEBOOK 1.164.0, owner 24 Dec), never today's date.
+        case created(due: Date?)
+        case rescheduled(from: Date?, to: Date, reason: String)
         case progress(to: Int)
         case status(to: DLStatus)
         case note(String)
@@ -176,8 +177,11 @@ struct DLChange: Identifiable, Hashable {
     var line: String {
         switch kind {
         case .created(let due):
+            guard let due else { return "Created" }
             return "Created, due \(DLFormat.day(due))"
         case .rescheduled(let from, let to, let reason):
+            // The first due date of a deadline that had none (web's words).
+            guard let from else { return "Moved → \(DLFormat.day(to)) · \(reason)" }
             let dir = to > from ? "Pushed" : "Pulled forward"
             return "\(dir) \(DLFormat.day(from)) → \(DLFormat.day(to)) · \(reason)"
         case .progress(let pct):
@@ -232,7 +236,8 @@ struct DLDeadline: Identifiable, Hashable {
 
     // When
     var start: Date?                  // optional; enables the pacing bar
-    var due: Date
+    /// Nil when none is stored: shown as "No due date" and saved as none (RULEBOOK 1.164.0, owner 24 Dec), never today.
+    var due: Date?
     var completedAt: Date?
 
     // Who
@@ -270,12 +275,6 @@ struct DLDeadline: Identifiable, Hashable {
 
 extension DLDeadline {
 
-    /// RULEBOOK 1.23.0 §23 `CanonicalBusinessEngine.deadlineDaysRemaining`: whole organisation-zone days from today to
-    /// the due day. Negative means overdue.
-    func daysRemaining(now: Date = Date()) -> Int {
-        CanonicalBusinessEngine.deadlineDaysRemaining(due: due, now: now) ?? 0
-    }
-
     /// RULEBOOK 1.23.0 §23 `CanonicalBusinessEngine.deadlineUrgency` on the organisation day (memoised per status, due
     /// day and today). `later(0)` only when the script did not answer.
     func urgency(now: Date = Date()) -> DLUrgency {
@@ -293,6 +292,16 @@ extension DLDeadline {
         default: return .later(days: answer.days)
         }
     }
+
+    /// The urgency in words; "No due date" for an open deadline that has none.
+    func urgencyPhrase(now: Date = Date()) -> String {
+        let answer = urgency(now: now)
+        if due == nil, case .later = answer { return "No due date" }
+        return answer.phrase
+    }
+
+    /// Where the deadline comes in an order by due date: one with no due date last.
+    var dueOrder: Date { due ?? .distantFuture }
 
     /// When the deadline was added (its "created" history entry), else nil. Read by `deadlineDisplay` as the start of
     /// the pace line when the deadline has no start date.
@@ -320,7 +329,8 @@ extension DLDeadline {
 
     /// RULEBOOK 1.94.0 §23 `deadlineMovedNote(originalDue, due)`: "Moved 1 day from 27 Nov"; "" when it never moved.
     var movedNote: String {
-        CanonicalBusinessEngine.deadlineMovedNote(from: originalDue, to: due) ?? ""
+        guard let due else { return "" }
+        return CanonicalBusinessEngine.deadlineMovedNote(from: originalDue, to: due) ?? ""
     }
 
     var timesRescheduled: Int {
@@ -365,7 +375,7 @@ extension DLDeadline {
     /// One-line summary used by the widget/notification copy and the share sheet.
     func summaryLine(now: Date = Date()) -> String {
         let where_ = floorsText.map { "\($0) · " } ?? ""
-        return "\(where_)\(title) — \(urgency(now: now).phrase)"
+        return "\(where_)\(title) — \(urgencyPhrase(now: now))"
     }
 }
 
@@ -554,7 +564,7 @@ enum DLFilterSort {
             }
         }
         func byDue(_ a: DLDeadline, _ b: DLDeadline) -> Bool {
-            a.due == b.due ? a.title.localizedCaseInsensitiveCompare(b.title) == .orderedAscending : a.due < b.due
+            a.dueOrder == b.dueOrder ? a.title.localizedCaseInsensitiveCompare(b.title) == .orderedAscending : a.dueOrder < b.dueOrder
         }
         switch sort {
         case .dueDate:
@@ -608,6 +618,12 @@ struct DLGroup: Identifiable {
     var accent: Color? = nil
 }
 
+/// One change a person made: the copy they changed (nil for a new deadline) and the deadline with the change.
+struct DLDeadlineEdit {
+    let from: DLDeadline?
+    let to: DLDeadline
+}
+
 // MARK: - Store
 //
 // Swap the sample array for your real source. Everything below the `items`
@@ -632,7 +648,7 @@ final class DLStore: ObservableObject {
     /// When set (operative mode), stats and lists only include deadlines assigned to this user.
     var restrictToAssigneeUserId: String? = nil
     /// Called after every mutation so the host can persist + reschedule notifications.
-    var onItemsChanged: (([DLDeadline]) -> Void)? = nil
+    var onItemsChanged: (([DLDeadline], DLDeadlineEdit) -> Void)? = nil
     /// Remote document `updatedAt` from the last successful load/save. Used for first-writer-wins sync.
     var lastKnownUpdatedAt: Date? = nil
 
@@ -749,7 +765,7 @@ final class DLStore: ObservableObject {
         return order.compactMap { group -> DLGroup? in
             guard let items = byGroup[group.key], !items.isEmpty else { return nil }
             return DLGroup(id: group.key, title: group.label,
-                           items: items.sorted { $0.due < $1.due },
+                           items: items.sorted { $0.dueOrder < $1.dueOrder },
                            accent: Self.groupAccent(group.key))
         }
     }
@@ -776,7 +792,7 @@ final class DLStore: ObservableObject {
             .map { k, pairs in
                 DLGroup(id: k, title: k, items: pairs.map { $0.1 }.sorted {
                     $0.urgency(now: now).rank == $1.urgency(now: now).rank
-                        ? $0.due < $1.due
+                        ? $0.dueOrder < $1.dueOrder
                         : $0.urgency(now: now).rank < $1.urgency(now: now).rank
                 })
             }
@@ -796,7 +812,7 @@ final class DLStore: ObservableObject {
                         title: k,
                         items: v.sorted {
                             $0.urgency(now: now).rank == $1.urgency(now: now).rank
-                                ? $0.due < $1.due
+                                ? $0.dueOrder < $1.dueOrder
                                 : $0.urgency(now: now).rank < $1.urgency(now: now).rank
                         })
             }
@@ -809,9 +825,10 @@ final class DLStore: ObservableObject {
     }
 
     /// Timeline rows: every deadline the chosen filter lists (complete ones included under All and Complete, drawn
-    /// marked complete), sorted by start then due. The segment filter alone decides what shows, as in the list.
+    /// marked complete), sorted by start then due. The segment filter alone decides what shows, as in the list, except
+    /// that a deadline with no due date is off the timeline (owner 24 Dec).
     func timelineItems() -> [DLDeadline] {
-        filtered.sorted { ($0.start ?? $0.due) < ($1.start ?? $1.due) }
+        filtered.filter { $0.due != nil }.sorted { ($0.start ?? $0.dueOrder) < ($1.start ?? $1.dueOrder) }
     }
 
     func predecessors(of item: DLDeadline) -> [DLDeadline] {
@@ -826,6 +843,7 @@ final class DLStore: ObservableObject {
 
     func reschedule(_ item: DLDeadline, to newDate: Date, reason: String, author: String) {
         guard let i = items.firstIndex(where: { $0.id == item.id }) else { return }
+        let before = items[i]
         let old = items[i].due
         if items[i].originalDue == nil { items[i].originalDue = old }
         items[i].due = newDate
@@ -833,24 +851,26 @@ final class DLStore: ObservableObject {
             DLChange(at: Date(), author: author,
                      kind: .rescheduled(from: old, to: newDate, reason: reason)),
             at: 0)
-        notifyChange()
+        notifyChange(from: before, to: items[i])
     }
 
     func setProgress(_ item: DLDeadline, to pct: Int, author: String) {
         guard let i = items.firstIndex(where: { $0.id == item.id }) else { return }
+        let before = items[i]
         items[i].progress = Double(pct) / 100
         if pct > 0 && items[i].status == .notStarted { items[i].status = .inProgress }
         items[i].history.insert(DLChange(at: Date(), author: author, kind: .progress(to: pct)), at: 0)
-        notifyChange()
+        notifyChange(from: before, to: items[i])
     }
 
     func complete(_ item: DLDeadline, author: String) {
         guard let i = items.firstIndex(where: { $0.id == item.id }) else { return }
+        let before = items[i]
         items[i].status = .complete
         items[i].progress = 1
         items[i].completedAt = Date()
         items[i].history.insert(DLChange(at: Date(), author: author, kind: .completed(on: Date())), at: 0)
-        notifyChange()
+        notifyChange(from: before, to: items[i])
     }
 
     /// RULEBOOK 1.95.0 §23 Reopen: progress and status from `deadlineReopenFields` (the last progress before it was
@@ -868,30 +888,34 @@ final class DLStore: ObservableObject {
         }
         guard let fields = CanonicalBusinessEngine.deadlineReopenFields(history: history) else { return false }
         let now = Date()
+        let before = items[i]
         items[i].status = fields.status
         items[i].progress = Double(fields.progressPercent) / 100
         items[i].completedAt = nil
         items[i].history.insert(DLChange(at: now, author: author, kind: .status(to: fields.status)), at: 0)
         items[i].history.insert(DLChange(at: now, author: author, kind: .note(fields.note)), at: 0)
-        notifyChange()
+        notifyChange(from: before, to: items[i])
         return true
     }
 
-    func upsert(_ item: DLDeadline) {
+    /// `opened`: the copy the Edit form was opened on. The list may have refreshed since with somebody else's change.
+    func upsert(_ item: DLDeadline, opened: DLDeadline? = nil) {
+        var before: DLDeadline?
         if let i = items.firstIndex(where: { $0.id == item.id }) {
+            before = items[i]
             items[i] = item
         } else {
             items.insert(item, at: 0)
         }
-        notifyChange()
+        notifyChange(from: opened ?? before, to: item)
     }
 
     func replaceAll(_ newItems: [DLDeadline]) {
         items = newItems
     }
 
-    private func notifyChange() {
-        onItemsChanged?(items)
+    private func notifyChange(from before: DLDeadline?, to after: DLDeadline) {
+        onItemsChanged?(items, DLDeadlineEdit(from: before, to: after))
     }
 }
 

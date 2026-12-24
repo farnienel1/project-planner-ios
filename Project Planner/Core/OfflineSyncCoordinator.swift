@@ -430,15 +430,15 @@ enum OfflineSyncCoordinator {
             // Entries queued by an older build only (deadlines are online only now, RULEBOOK §2). They carry no
             // loaded list, so only changes that cannot overwrite someone else's are applied (`saveDeadlineChanges`).
             let result = try await firebaseBackend.saveDeadlineChanges(
-                base: nil,
+                opened: nil,
                 next: items,
                 projectId: payload.projectId,
                 isSmallWorks: payload.isSmallWorks,
                 organizationId: entry.organizationId,
                 baseUpdatedAt: payload.baseUpdatedAt
             )
-            if !result.notApplied.isEmpty {
-                print("🔥🔥🔥 DEBUG: [OfflineSync] \(result.notApplied.count) queued deadline change(s) not applied: changed on another device")
+            if let message = result.message {
+                print("🔥🔥🔥 DEBUG: [OfflineSync] queued deadline changes: \(message)")
             }
             OfflineDeadlineLocalStore.shared.save(
                 items: result.items,

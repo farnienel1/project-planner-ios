@@ -12533,7 +12533,7 @@ extension FirebaseBackend {
     }
 
     // Row maps a save sends. Nil optionals are left out, so `healthSafetyDocumentWriteFields` keeps the stored value.
-    private func hsTalkMap(_ talk: HSToolboxTalk) -> [String: Any] {
+    func hsTalkMap(_ talk: HSToolboxTalk) -> [String: Any] {
         var map: [String: Any] = [
             "id": talk.id,
             "title": talk.title,
@@ -12552,7 +12552,7 @@ extension FirebaseBackend {
         return map
     }
 
-    private func hsIssueMap(_ issue: HSToolboxIssue, jobId: String) -> [String: Any] {
+    func hsIssueMap(_ issue: HSToolboxIssue, jobId: String) -> [String: Any] {
         var map: [String: Any] = [
             "id": issue.id,
             "projectId": jobId,
@@ -12568,7 +12568,7 @@ extension FirebaseBackend {
         return map
     }
 
-    private func hsSignatureMap(_ signature: HSToolboxSignature) -> [String: Any] {
+    func hsSignatureMap(_ signature: HSToolboxSignature) -> [String: Any] {
         var map: [String: Any] = [
             "id": signature.id,
             "issueId": signature.issueId,
@@ -12582,7 +12582,7 @@ extension FirebaseBackend {
         return map
     }
 
-    private func hsRamsMap(_ doc: HSRamsDocument) -> [String: Any] {
+    func hsRamsMap(_ doc: HSRamsDocument) -> [String: Any] {
         var map: [String: Any] = [
             "id": doc.id,
             "title": doc.title,
@@ -12598,7 +12598,7 @@ extension FirebaseBackend {
         return map
     }
 
-    private func hsOtherDocMap(_ doc: HSOtherDocument) -> [String: Any] {
+    func hsOtherDocMap(_ doc: HSOtherDocument) -> [String: Any] {
         var map: [String: Any] = [
             "id": doc.id,
             "title": doc.title,
@@ -12787,14 +12787,67 @@ extension FirebaseBackend {
         return []
     }
 
-    func saveHealthSafetyData(
-        _ safetyData: HSProjectSafetyData,
-        project: Project,
-        organizationId: String,
-        fields: Set<String> = ["talks", "issues", "signatures", "ramsDocuments", "otherDocuments"],
-        removedIds: [String: [String]] = [:],
-        signatureRemovals: [(issueId: String, userId: String?)] = []
+    /// RULEBOOK §1 (1.8.0, 1.9.0): one press that changes a job's Health & Safety lists, worked out from the document as
+    /// it is stored at that moment and written in the same transaction (`healthSafetyListWrite`).
+    func saveHealthSafetyChange(_ change: HealthSafetyListChange, project: Project, organizationId: String) async throws {
+        let orgId = try await healthSafetyWriteOrganization(organizationId)
+        try await Self.runHealthSafetyTransaction(
+            db: db,
+            refs: hsStateDocumentRefs(organizationId: orgId, project: project),
+            change: change,
+            userId: currentUser?.uid
+        )
+    }
+
+    /// The read, plan and write of `saveHealthSafetyChange`. `nonisolated` so the transaction block never runs on the main
+    /// actor; it calls only the packed script.
+    nonisolated private static func runHealthSafetyTransaction(
+        db: Firestore,
+        refs: [DocumentReference],
+        change: HealthSafetyListChange,
+        userId: String?
     ) async throws {
+        _ = try await db.runTransaction { transaction, errorPointer -> Any? in
+            let snapshot: DocumentSnapshot
+            do {
+                snapshot = try transaction.getDocument(refs[0])
+            } catch {
+                errorPointer?.pointee = error as NSError
+                return nil
+            }
+            var olderCopies: [[String: Any]] = []
+            if change.readsOlderCopies {
+                // An older copy that cannot be read is skipped, as in `loadHealthSafetyData`.
+                for ref in refs.dropFirst() {
+                    if let older = (try? transaction.getDocument(ref))?.data() { olderCopies.append(older) }
+                }
+            }
+            guard let write = CanonicalBusinessEngine.healthSafetyListWrite(
+                change,
+                stored: snapshot.exists ? snapshot.data() : nil,
+                olderCopies: olderCopies
+            ) else {
+                errorPointer?.pointee = CanonicalWriteUnavailableError(function: "healthSafetyDocumentWriteFields") as NSError
+                return nil
+            }
+            guard !write.isEmpty else { return nil }
+            var fields = write.set
+            for key in write.deleteKeys { fields[key] = FieldValue.delete() }
+            let stamped = WriteMetadata.stamped(fields, userId: userId)
+            if snapshot.exists {
+                var update: [AnyHashable: Any] = [:]
+                for (key, value) in stamped { update[key] = value }
+                for path in write.removeFieldPaths { update[FieldPath(path)] = FieldValue.delete() }
+                transaction.updateData(update, forDocument: refs[0])
+            } else {
+                transaction.setData(stamped, forDocument: refs[0], merge: true)
+            }
+            return nil
+        }
+    }
+
+    /// The organisation a Health & Safety save writes to, once the signed-in person's access to it is in order.
+    private func healthSafetyWriteOrganization(_ organizationId: String) async throws -> String {
         guard currentUser != nil else {
             throw NSError(
                 domain: "FirebaseBackend",
@@ -12815,58 +12868,107 @@ extension FirebaseBackend {
         do {
             try await ensureUserDocumentLinked(organizationId: orgId)
         } catch {
-            print("🔥🔥🔥 DEBUG: [saveHealthSafetyData] ensureUserDocumentLinked: \(error.localizedDescription)")
+            print("🔥🔥🔥 DEBUG: [healthSafetyWriteOrganization] ensureUserDocumentLinked: \(error.localizedDescription)")
         }
         await repairCurrentUserOrganizationAccess(organizationId: orgId)
         try await validateDataIntegrity(organizationId: orgId)
-
-        // RULEBOOK 1.8.0 §1: `healthSafetyDocumentWriteFields` — only the arrays named in `fields`, each row laid over
-        // its stored row by id (the other app's fields kept), issue status written `completed`, an empty list never
-        // replacing a stored one, unchanged arrays not written, `signatureRecords` never touched (signing is
-        // `saveHealthSafetySignature`).
-        let ref = hsStateDocumentRef(organizationId: orgId, project: project)
-        let snapshot = try await ref.getDocument(source: .server)
-        let stored = snapshot.exists ? snapshot.data() : nil
-        let jobId = project.documentId
-        var next: [String: [[String: Any]]] = [:]
-        if fields.contains("talks") { next["talks"] = safetyData.talks.map(hsTalkMap) }
-        if fields.contains("issues") { next["issues"] = safetyData.issues.map { hsIssueMap($0, jobId: jobId) } }
-        if fields.contains("signatures") { next["signatures"] = safetyData.signatures.map(hsSignatureMap) }
-        if fields.contains("ramsDocuments") { next["ramsDocuments"] = safetyData.ramsDocuments.map(hsRamsMap) }
-        if fields.contains("otherDocuments") { next["otherDocuments"] = safetyData.otherDocuments.map(hsOtherDocMap) }
-        guard let write = CanonicalBusinessEngine.healthSafetyDocumentWriteFields(stored: stored, next: next, removedIds: removedIds) else {
-            throw CanonicalWriteUnavailableError(function: "healthSafetyDocumentWriteFields")
-        }
-        var changes: [String: Any] = [:]
-        for (key, value) in write.set { changes[key] = ScriptFirestoreValue.native(value) }
-        for key in write.remove { changes[key] = FieldValue.delete() }
-        // RULEBOOK 1.9.0: removing a recipient or an issue removes its signatures (`healthSafetySignatureRemovalWrites`),
-        // in the same update: each matching `signatureRecords.{key}` entry is deleted by field path.
-        var signatureRecordDeletes: [[String]] = []
-        if !signatureRemovals.isEmpty, snapshot.exists {
-            guard let removal = CanonicalBusinessEngine.healthSafetySignatureRemovalWrites(stored: stored, removals: signatureRemovals) else {
-                throw CanonicalWriteUnavailableError(function: "healthSafetySignatureRemovalWrites")
-            }
-            if let removal {
-                signatureRecordDeletes = removal.removeFieldPaths
-                if changes["signatures"] == nil, let signatures = removal.signatures {
-                    changes["signatures"] = signatures.map { (ScriptFirestoreValue.native($0) as? [String: Any]) ?? $0 }
-                }
-            }
-        }
-        guard !changes.isEmpty || !signatureRecordDeletes.isEmpty else { return }
-        let stamped = WriteMetadata.stamped(changes, userId: currentUser?.uid)
-        if snapshot.exists {
-            var update: [AnyHashable: Any] = [:]
-            for (key, value) in stamped { update[key] = value }
-            for path in signatureRecordDeletes { update[FieldPath(path)] = FieldValue.delete() }
-            try await ref.updateData(update)
-        } else {
-            try await ref.setData(stamped.filter { !($0.value is FieldValue) || $0.key == "updatedAt" }, merge: true)
-        }
+        return orgId
     }
 
-    /// RULEBOOK 1.8.0 §1: one person signing (or being reminded on) one issue — `healthSafetySignatureWriteFields`, a
+    /// What `saveToolboxTalkChange` did. `refusal`: the rulebook's words; nothing was written. `saved` false without
+    /// one: nobody was new. `data`: the job's document as it now stands. `noticeUserIds`: who is to be told.
+    struct ToolboxTalkChangeResult {
+        var saved: Bool
+        var refusal: String?
+        var data: HSProjectSafetyData?
+        var noticeUserIds: [String]
+    }
+
+    /// RULEBOOK 1.162.0 §39: a talk issued (`toolboxTalkIssueWrite`) or sent to more people
+    /// (`toolboxTalkAddRecipientsWrite`), worked out from the job's document as it is at that moment and written in the
+    /// same transaction, so a talk, a person or a signature another device added since this phone's copy is kept.
+    func saveToolboxTalkChange(
+        _ change: RulebookToolboxChange,
+        project: Project,
+        organizationId: String
+    ) async throws -> ToolboxTalkChangeResult {
+        let orgId = try await healthSafetyWriteOrganization(organizationId)
+        let outcome = try await Self.runToolboxTalkTransaction(
+            db: db,
+            refs: hsStateDocumentRefs(organizationId: orgId, project: project),
+            change: change,
+            userId: currentUser?.uid
+        )
+        let after = outcome.object["data"] as? [String: Any]
+        return ToolboxTalkChangeResult(
+            saved: (outcome.object["saved"] as? Bool) == true,
+            refusal: outcome.object["refusal"] as? String,
+            data: after.flatMap { Self.healthSafetyData(fromStored: $0, jobId: project.documentId, fallbackProjectId: project.id) },
+            noticeUserIds: outcome.object["noticeUserIds"] as? [String] ?? []
+        )
+    }
+
+    /// The read, plan and write of `saveToolboxTalkChange`. `nonisolated` so the transaction block never runs on the main
+    /// actor; it calls only the packed script.
+    nonisolated private static func runToolboxTalkTransaction(
+        db: Firestore,
+        refs: [DocumentReference],
+        change: RulebookToolboxChange,
+        userId: String?
+    ) async throws -> RulebookJSONBox {
+        let answer = try await db.runTransaction { transaction, errorPointer -> Any? in
+            let snapshot: DocumentSnapshot
+            do {
+                snapshot = try transaction.getDocument(refs[0])
+            } catch {
+                errorPointer?.pointee = error as NSError
+                return nil
+            }
+            var stored: [String: Any]? = snapshot.exists ? snapshot.data() : nil
+            var planned = CanonicalBusinessEngine.toolboxTalkWrite(change, stored: stored)
+            if planned?.refusal == "missingIssue", refs.count > 1 {
+                // The talk may still be in an older copy of the job's document only; the reader shows both.
+                var copies: [[String: Any]] = []
+                if let shared = stored { copies.append(shared) }
+                for ref in refs.dropFirst() {
+                    if let older = (try? transaction.getDocument(ref))?.data() { copies.append(older) }
+                }
+                let merged = FirebaseBackend.mergedHealthSafetyDocuments(copies)
+                stored = merged
+                planned = CanonicalBusinessEngine.toolboxTalkWrite(change, stored: merged)
+            }
+            guard let plan = planned else {
+                errorPointer?.pointee = CanonicalWriteUnavailableError(function: change.function) as NSError
+                return nil
+            }
+            if plan.refusal != nil {
+                return ["saved": false, "refusal": plan.message ?? "This change was not saved."] as NSDictionary
+            }
+            var after = stored ?? [:]
+            if plan.writes {
+                var fields = plan.set
+                for (key, value) in plan.set { after[key] = value }
+                for key in plan.deleteKeys {
+                    fields[key] = FieldValue.delete()
+                    after.removeValue(forKey: key)
+                }
+                let stamped = WriteMetadata.stamped(fields, userId: userId)
+                if snapshot.exists {
+                    transaction.updateData(stamped, forDocument: refs[0])
+                } else {
+                    transaction.setData(stamped, forDocument: refs[0], merge: true)
+                }
+            }
+            return [
+                "saved": plan.writes,
+                "data": after,
+                "noticeUserIds": plan.notices.map(\.userId),
+            ] as NSDictionary
+        }
+        return RulebookJSONBox(object: (answer as? [String: Any]) ?? [:])
+    }
+
+    /// RULEBOOK 1.8.0 §1: one person signing one issue — `healthSafetySignatureWriteFields`, a
     /// field-path update of `signatureRecords.{key}` plus an `arrayUnion` of the row onto `signatures` (older builds
     /// read the array), in one `update`. Two signers write different keys, so neither signature is lost.
     func saveHealthSafetySignature(_ signature: HSToolboxSignature, project: Project, organizationId: String) async throws {
@@ -12900,6 +13002,38 @@ extension FirebaseBackend {
                 "signatures": FieldValue.arrayUnion([arrayRow]),
             ], userId: currentUser?.uid), merge: true)
         }
+    }
+
+    /// RULEBOOK 1.152.0 §39 `toolboxTalkReminder`: every reminder stamp in one `update`, each value at its own field path
+    /// inside the person's entry. Never `saveHealthSafetySignature`, which writes the whole entry as pending: somebody
+    /// who had signed since the sender's copy was read could lose their signature.
+    func saveToolboxReminder(_ reminder: RulebookToolboxReminder, project: Project, organizationId: String) async throws {
+        let resolved = await resolveOrganizationIdForFirebaseWrites(preferredFallback: organizationId)
+            ?? normalizedOrganizationId(organizationId)
+        let orgId = try await ensureReadableOrganization(resolved)
+        let ref = hsStateDocumentRef(organizationId: orgId, project: project)
+        do {
+            try await ref.updateData(Self.toolboxReminderUpdate(reminder, userId: currentUser?.uid))
+        } catch {
+            let nsError = error as NSError
+            guard nsError.domain == "FIRFirestoreErrorDomain", nsError.code == 5 else { throw error }
+            // The talk is still in an older document only: create the shared one, as `saveHealthSafetySignature` does,
+            // with the stamps as nested maps (never a dotted key).
+            var entries: [String: [String: Any]] = [:]
+            for write in reminder.fieldWrites { entries[write.path[1], default: [:]][write.path[2]] = write.value }
+            try await ref.setData(WriteMetadata.stamped([
+                "signatureRecords": entries,
+                "signatures": FieldValue.arrayUnion(reminder.arrayRows),
+            ], userId: currentUser?.uid), merge: true)
+        }
+    }
+
+    /// The `updateData` map of a reminder: each value at its field path, the rows unioned once, metadata.
+    nonisolated static func toolboxReminderUpdate(_ reminder: RulebookToolboxReminder, userId: String?) -> [AnyHashable: Any] {
+        var update: [AnyHashable: Any] = ["signatures": FieldValue.arrayUnion(reminder.arrayRows)]
+        for write in reminder.fieldWrites { update[FieldPath(write.path)] = write.value }
+        for (key, value) in WriteMetadata.fields(userId: userId) { update[key] = value }
+        return update
     }
 
     /// The same signature write as `saveHealthSafetySignature`, handed to Firestore's own write queue WITHOUT waiting
@@ -12978,46 +13112,6 @@ extension FirebaseBackend {
             .document("deadlineAssignments")
     }
 
-    private func deadlineChangeMap(_ change: DLChange) -> [String: Any] {
-        var map: [String: Any] = [
-            "id": WorkDocumentKeys.storedId(for: change.id),
-            "at": Timestamp(date: change.at),
-            "author": change.author
-        ]
-        switch change.kind {
-        case .created(let due):
-            map["type"] = "created"
-            map["due"] = Timestamp(date: due)
-        case .rescheduled(let from, let to, let reason):
-            map["type"] = "rescheduled"
-            map["from"] = Timestamp(date: from)
-            map["to"] = Timestamp(date: to)
-            map["reason"] = reason
-        case .progress(let pct):
-            map["type"] = "progress"
-            map["progress"] = pct
-        case .status(let status):
-            map["type"] = "status"
-            map["status"] = status.rawValue
-        case .note(let text):
-            map["type"] = "note"
-            map["note"] = text
-        case .completed(let on):
-            map["type"] = "completed"
-            map["completedOn"] = Timestamp(date: on)
-        case .assigned(let who):
-            map["type"] = "assigned"
-            map["assignedTo"] = who
-        case .fileAttached(let name):
-            map["type"] = "fileAttached"
-            map["name"] = name
-        case .siteAuditAttached(let name):
-            map["type"] = "siteAuditAttached"
-            map["name"] = name
-        }
-        return map
-    }
-
     /// One `parseDeadlineItem` history row (RULEBOOK 1.7.0): the stored change id is kept (UUID or not); an
     /// unknown type reads as a note carrying the stored type.
     private static func deadlineChange(fromCanonical row: CanonicalDocumentRow) -> DLChange? {
@@ -13025,9 +13119,9 @@ extension FirebaseBackend {
         let kind: DLChange.Kind
         switch row.text("type") {
         case "created":
-            kind = .created(due: row.date("dueMs") ?? Date())
+            kind = .created(due: row.date("dueMs"))
         case "rescheduled":
-            kind = .rescheduled(from: row.date("fromMs") ?? Date(), to: row.date("toMs") ?? Date(), reason: row.text("reason"))
+            kind = .rescheduled(from: row.date("fromMs"), to: row.date("toMs") ?? Date(), reason: row.text("reason"))
         case "progress":
             kind = .progress(to: Int(row.number("progress") ?? 0))
         case "status":
@@ -13044,42 +13138,6 @@ extension FirebaseBackend {
             kind = .note(row.text("note"))
         }
         return DLChange(id: WorkDocumentKeys.inAppId(for: row.id), at: row.date("atMs") ?? Date(), author: row.text("author"), kind: kind)
-    }
-
-    private func deadlineMap(_ item: DLDeadline) -> [String: Any] {
-        let locationFields = CanonicalBusinessEngine.deadlineLocationWriteFields(item.floors)
-            ?? (location: item.floors.first ?? "", locations: item.floors)
-        return [
-            "id": WorkDocumentKeys.storedId(for: item.id),
-            "title": item.title,
-            // RULEBOOK 1.92.0: `deadlineLocationWriteFields` — the list and its first floor, so older builds still read
-            // `location`. The list is always written, so a re-save never drops another device's floors.
-            "location": locationFields.location,
-            "locations": locationFields.locations,
-            "trade": item.trade ?? "",
-            "detail": item.detail ?? "",
-            "start": item.start.map(Timestamp.init(date:)) as Any,
-            "due": Timestamp(date: item.due),
-            "completedAt": item.completedAt.map(Timestamp.init(date:)) as Any,
-            "assignees": item.assignees,
-            "assigneeUserIds": item.assigneeUserIds,
-            "company": item.company ?? "",
-            "status": item.status.rawValue,
-            "progress": item.progress,
-            "isCritical": item.isCritical,
-            "dependsOn": item.dependsOn.map { WorkDocumentKeys.storedId(for: $0) },
-            "blockedReason": item.blockedReason ?? "",
-            "reminderDaysBefore": item.reminderDaysBefore as Any,
-            "originalDue": item.originalDue.map(Timestamp.init(date:)) as Any,
-            "history": item.history.map(deadlineChangeMap),
-            "contextKind": item.contextKind,
-            "projectId": item.projectId.map { WorkDocumentKeys.storedId(for: $0) } ?? "",
-            "createdByUserId": item.createdByUserId,
-            "fileURL": item.fileURL ?? "",
-            "fileName": item.fileName ?? "",
-            "siteAuditId": item.siteAuditId.map { WorkDocumentKeys.storedId(for: $0) } ?? "",
-            "siteAuditTitle": item.siteAuditTitle ?? ""
-        ]
     }
 
     /// RULEBOOK 1.7.0 §1 "Document readers": a deadlines document is read only through `parseDeadlineDocument`
@@ -13102,7 +13160,7 @@ extension FirebaseBackend {
             trade: row.optionalText("trade"),
             detail: row.optionalText("detail"),
             start: row.date("startMs"),
-            due: row.date("dueMs") ?? Date(),
+            due: row.date("dueMs"),
             completedAt: row.date("completedAtMs"),
             assignees: row.strings("assignees"),
             assigneeUserIds: row.strings("assigneeUserIds"),
@@ -13129,12 +13187,12 @@ extension FirebaseBackend {
         try await loadDeadlinesState(project: project, organizationId: organizationId).items
     }
 
-    /// `storedRows`: the deadlines exactly as stored, read through `parseDeadlineDocument` (by lower-case id) — the base
-    /// a later `saveDeadlineChanges` compares the stored list with, so precision never differs (review of #242).
-    func loadDeadlinesState(project: Project, organizationId: String) async throws -> (items: [DLDeadline], updatedAt: Date?, storedRows: RulebookJSONBox?) {
+    /// `storedRows`: the stored row each deadline was read from, so a later `saveDeadlineChanges` can tell whether
+    /// somebody changed it since.
+    func loadDeadlinesState(project: Project, organizationId: String) async throws -> (items: [DLDeadline], updatedAt: Date?, storedRows: [DLDeadline: RulebookJSONBox]) {
         let resolved = await resolveOrganizationIdForFirebaseWrites(preferredFallback: organizationId)
             ?? normalizedOrganizationId(organizationId)
-        guard !resolved.isEmpty else { return ([], nil, nil) }
+        guard !resolved.isEmpty else { return ([], nil, [:]) }
         let orgId = try await ensureReadableOrganization(resolved)
         let ref = deadlinesStateDocumentRef(organizationId: orgId, project: project)
         let doc: DocumentSnapshot
@@ -13148,153 +13206,58 @@ extension FirebaseBackend {
             }
         }
         guard let data = doc.data() else {
-            return ([], nil, RulebookJSONBox(object: [:]))
+            return ([], nil, [:])
         }
         guard let items = Self.deadlines(fromDocument: ref.documentID, data: data, projectKey: project.documentId) else {
             throw CanonicalWriteUnavailableError(function: "parseDeadlineDocument")
         }
         let updatedAt = (data["updatedAt"] as? Timestamp)?.dateValue()
-        let rows = Self.canonicalDeadlineRows(
-            data["items"] as? [[String: Any]] ?? [],
-            documentId: ref.documentID,
-            projectKey: project.documentId,
-            timeZone: OrganizationRulebookContext.timeZoneIdentifier
-        )
-        return (items, updatedAt, rows.map { RulebookJSONBox(object: $0) })
+        return (items, updatedAt, Self.deadlineStoredRows(data["items"] as? [Any] ?? [], of: items))
     }
 
-    /// What one save of a job's deadlines did: the list now stored (`items`, read back through the rulebook reader, so
-    /// it is exactly what a later load gives), the person's edits that were not applied because someone else changed
-    /// or deleted that deadline after it was loaded (shown to the person, never dropped silently), and the stored rows
-    /// to compare the next save with.
-    struct DeadlineSaveResult {
-        var items: [DLDeadline]
-        var notApplied: [DLDeadline]
-        var storedRows: RulebookJSONBox?
-    }
-
-    /// The `items` of a deadlines document read through `parseDeadlineDocument`, by lower-case id. Nil when the script
-    /// did not answer. Rows read from the same stored values are equal, whatever the precision of the dates.
-    nonisolated static func canonicalDeadlineRows(
-        _ items: [[String: Any]],
-        documentId: String,
-        projectKey: String,
-        timeZone: String
-    ) -> [String: Any]? {
-        guard let document = CanonicalBusinessEngine.parseDeadlineDocument(
-            documentId: documentId, data: ["items": items], projectId: projectKey, timeZone: timeZone
-        ) else { return nil }
-        var rows: [String: Any] = [:]
-        for row in document.rows("items") {
-            let id = row.id.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            if !id.isEmpty, rows[id] == nil { rows[id] = row.raw }
+    /// The stored row each of `items` was read from; the first of two rows with one id, as the reader takes it.
+    static func deadlineStoredRows(_ stored: [Any], of items: [DLDeadline]) -> [DLDeadline: RulebookJSONBox] {
+        func key(_ id: String) -> String { id.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+        var byId: [String: [String: Any]] = [:]
+        for case let row as [String: Any] in stored {
+            let id = key((row["id"] as? String) ?? "")
+            if !id.isEmpty, byId[id] == nil { byId[id] = row }
+        }
+        var rows: [DLDeadline: RulebookJSONBox] = [:]
+        for item in items {
+            if let row = byId[key(WorkDocumentKeys.storedId(for: item.id))] { rows[item] = RulebookJSONBox(object: row) }
         }
         return rows
     }
 
-    nonisolated private static func deadlineItemId(_ item: [String: Any]) -> String {
-        ((item["id"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    /// A copy of a deadline a person had open: what their change is compared with.
+    struct DeadlineOpenedCopy {
+        /// Nil: before this person added it, so it may not be stored at all.
+        var item: DLDeadline?
+        /// The stored row it was read from; nil for a copy this device made itself.
+        var storedRow: RulebookJSONBox?
     }
 
-    nonisolated private static func sameRow(_ lhs: Any?, _ rhs: Any?) -> Bool {
-        guard let lhs = lhs as? [String: Any], let rhs = rhs as? [String: Any] else { return lhs == nil && rhs == nil }
-        return NSDictionary(dictionary: lhs).isEqual(NSDictionary(dictionary: rhs))
+    /// What one save of a job's deadlines did: the list now stored (`items`, read back through the rulebook reader, so
+    /// it is exactly what a later load gives), the row each was read from, and the rulebook's words when a change was
+    /// not saved because someone else changed or deleted that deadline (shown to the person, never dropped silently).
+    struct DeadlineSaveResult {
+        var items: [DLDeadline]
+        var storedRows: [DLDeadline: RulebookJSONBox]
+        var message: String?
     }
 
-    /// Lays one person's deadline changes over the list as stored now (RULEBOOK §1: never rewrite a whole document
-    /// from a possibly stale copy). Every comparison is between rows read by `parseDeadlineDocument`:
-    /// - the person's changes are the items whose row in `nextRaw` differs from `baseRaw` (the list they loaded, both
-    ///   written the same way), plus the ids they added and deleted;
-    /// - a change applies only while the stored row is still the one they loaded (`baseStoredRows`, read from the
-    ///   stored document; else `baseRaw`'s rows). Otherwise the stored item stays and its id is in `notAppliedIds`.
-    /// Untouched stored items are written back exactly as stored (fields this app does not know are kept).
-    /// `baseRaw` nil is an entry an older build queued without the list it loaded: with `legacyAddOnly` only its new
-    /// deadlines are added (the stored list changed since it was queued), otherwise the stored list is its base.
-    /// App write plumbing: there is no rulebook writer for the `items` array yet (reported to web).
-    nonisolated static func mergeDeadlineItemMaps(
-        storedRaw: [[String: Any]],
-        nextRaw: [[String: Any]],
-        baseRaw: [[String: Any]]?,
-        baseStoredRows: [String: Any]?,
-        legacyAddOnly: Bool,
-        documentId: String,
-        projectKey: String,
-        timeZone: String
-    ) -> (items: [[String: Any]], notAppliedIds: [String], changed: Bool)? {
-        guard let storedRows = canonicalDeadlineRows(storedRaw, documentId: documentId, projectKey: projectKey, timeZone: timeZone),
-              let nextRows = canonicalDeadlineRows(nextRaw, documentId: documentId, projectKey: projectKey, timeZone: timeZone)
-        else { return nil }
-        let baseRows: [String: Any]
-        if let baseRaw {
-            guard let rows = canonicalDeadlineRows(baseRaw, documentId: documentId, projectKey: projectKey, timeZone: timeZone) else { return nil }
-            baseRows = rows
-        } else {
-            baseRows = storedRows
-        }
-        let conflictRows = baseStoredRows ?? baseRows
-        var nextById: [String: [String: Any]] = [:]
-        var nextOrder: [String] = []
-        for item in nextRaw {
-            let id = deadlineItemId(item)
-            guard !id.isEmpty, nextById[id] == nil else { continue }
-            nextById[id] = item
-            nextOrder.append(id)
-        }
-        var result = storedRaw
-        var notApplied: [String] = []
-        var changed = false
-        func storedIndex(_ id: String) -> Int? { result.firstIndex { deadlineItemId($0) == id } }
-
-        for id in nextOrder {
-            guard let item = nextById[id] else { continue }
-            let inBase = baseRows[id] != nil
-            if inBase && !legacyAddOnly {
-                guard !sameRow(nextRows[id], baseRows[id]) else { continue }
-                // Edited: only while the stored row is the one they loaded.
-                guard let index = storedIndex(id), sameRow(storedRows[id], conflictRows[id]) else {
-                    notApplied.append(id)
-                    continue
-                }
-                result[index] = item
-                changed = true
-            } else if storedRows[id] == nil {
-                result.append(item)
-                changed = true
-            } else if !sameRow(storedRows[id], nextRows[id]) {
-                // An id this person did not load is stored already (added on another device), or an older queued
-                // list whose base has changed: the stored copy stays.
-                notApplied.append(id)
-            }
-        }
-        if !legacyAddOnly {
-            for id in baseRows.keys.sorted() where nextById[id] == nil {
-                guard let index = storedIndex(id) else { continue }
-                guard sameRow(storedRows[id], conflictRows[id]) else {
-                    notApplied.append(id)
-                    continue
-                }
-                result.remove(at: index)
-                changed = true
-            }
-        }
-        return (result, notApplied, changed)
-    }
-
-    /// The deadline items as this app writes them (`deadlineMap`).
-    func deadlineItemMaps(_ items: [DLDeadline]) -> [[String: Any]] {
-        items.map(deadlineMap)
-    }
-
-    /// Saves one person's deadline changes for a job. Online only (RULEBOOK §2: deadlines are not in
-    /// `OFFLINE_ACTIONS`). The read, the merge (`mergeDeadlineItemMaps`) and the write run in one Firestore
-    /// transaction, so a change made on another device in between is never overwritten; `updatedAt` is the server
-    /// time. `base` is the list the person loaded and `baseStoredRows` its stored rows (`loadDeadlinesState`). `base`
-    /// nil is an entry an older build queued without it: when the stored list changed after `baseUpdatedAt` only its
-    /// new deadlines are added.
+    /// Saves one person's change to a job's deadlines. Online only (RULEBOOK §2: deadlines are not in
+    /// `OFFLINE_ACTIONS`). The read, the rulebook's plan (§23 `deadlineListSavePlan`) and the write run in one Firestore
+    /// transaction, so a change made on another device is never overwritten; `updatedAt` is the server time.
+    ///
+    /// `next` is only what the person changed. `opened` is the copy they changed, then any earlier copy of their own
+    /// that led to it and may still be the stored one (a first press that did not save); empty for a new deadline. Nil
+    /// is a list an older build queued without it: when the stored list changed after `baseUpdatedAt`, or that is
+    /// missing, only its new deadlines are added.
     @discardableResult
     func saveDeadlineChanges(
-        base: [DLDeadline]?,
-        baseStoredRows: RulebookJSONBox? = nil,
+        opened: [DeadlineOpenedCopy]?,
         next items: [DLDeadline],
         projectId: UUID,
         projectKey: String? = nil,
@@ -13329,48 +13292,80 @@ extension FirebaseBackend {
         try await validateDataIntegrity(organizationId: orgId)
 
         let ref = deadlinesStateDocumentRef(organizationId: orgId, projectKey: jobKey, isSmallWorks: isSmallWorks)
-        let input = RulebookJSONBox(object: [
-            "next": items.map(deadlineMap),
-            "base": base.map { $0.map(deadlineMap) as Any } ?? NSNull(),
-            "baseStoredRows": baseStoredRows?.object ?? NSNull(),
-            "baseUpdatedAtMs": baseUpdatedAt.map { $0.timeIntervalSince1970 * 1000 as Any } ?? NSNull(),
-        ])
+        var values: [String: Any] = ["next": items.map(\.saveDocument)]
+        if let opened {
+            values["opened"] = opened.map { copy -> [String: Any] in
+                var value: [String: Any] = ["base": copy.item.map { [$0.saveDocument] } ?? []]
+                if let row = copy.storedRow { value["loaded"] = [row.object] }
+                return value
+            }
+        }
+        if let baseUpdatedAt { values["baseUpdatedAtMs"] = baseUpdatedAt.timeIntervalSince1970 * 1000 }
+        let input = RulebookJSONBox(object: values)
         let outcome = try await Self.runDeadlineSaveTransaction(
             db: db,
             ref: ref,
             jobKey: jobKey,
-            timeZone: OrganizationRulebookContext.timeZoneIdentifier,
             input: input
         )
-        let written = outcome.object["items"] as? [[String: Any]] ?? []
+        let written = outcome.object["items"] as? [Any] ?? []
         guard let parsed = Self.deadlines(fromDocument: ref.documentID, data: ["items": written], projectKey: jobKey) else {
             throw CanonicalWriteUnavailableError(function: "parseDeadlineDocument")
         }
-        let notAppliedIds = Set(outcome.object["notApplied"] as? [String] ?? [])
-        let candidates = items + (base ?? [])
-        var notApplied: [DLDeadline] = []
-        for item in candidates where notAppliedIds.contains(WorkDocumentKeys.storedId(for: item.id).lowercased())
-            && !notApplied.contains(where: { $0.id == item.id }) {
-            notApplied.append(item)
-        }
-        if (outcome.object["changed"] as? Bool) == true {
+        let message = outcome.object["message"] as? String
+        // Also when nothing changed and nothing was refused: an earlier try was stored but its answer was lost, so this
+        // write after it may be missing.
+        if (outcome.object["changed"] as? Bool) == true || message == nil {
             try await writeDeadlineAssignments(
                 projectKey: jobKey,
                 assigneeUserIds: parsed.flatMap(\.assigneeUserIds),
                 organizationId: orgId
             )
         }
-        let rows = Self.canonicalDeadlineRows(written, documentId: ref.documentID, projectKey: jobKey, timeZone: OrganizationRulebookContext.timeZoneIdentifier)
-        return DeadlineSaveResult(items: parsed, notApplied: notApplied, storedRows: rows.map { RulebookJSONBox(object: $0) })
+        return DeadlineSaveResult(items: parsed, storedRows: Self.deadlineStoredRows(written, of: parsed), message: message)
     }
 
-    /// The read, merge and write of `saveDeadlineChanges` in one transaction. `nonisolated` so the transaction block
-    /// never runs on the main actor; it calls only the nonisolated merge and the packed reader.
+    /// The plan for a change to a deadline the person had open: compared with the copy they changed, else with an
+    /// earlier copy of their own (`opened`, newest first), whichever is the stored one. Somebody else's copy is neither,
+    /// so it is refused. `opened` empty is a new deadline.
+    nonisolated static func deadlineSavePlan(
+        projectKey: String,
+        stored: [Any],
+        opened: [[String: Any]],
+        next: [[String: Any]]
+    ) -> RulebookDeadlineSavePlan? {
+        guard !opened.isEmpty else {
+            return CanonicalBusinessEngine.deadlineListSavePlan(projectId: projectKey, stored: stored, base: [], next: next)
+        }
+        var refused: RulebookDeadlineSavePlan?
+        for copy in opened {
+            guard let plan = CanonicalBusinessEngine.deadlineListSavePlan(
+                projectId: projectKey,
+                stored: stored,
+                base: copy["base"] as? [[String: Any]] ?? [],
+                next: next,
+                loaded: copy["loaded"] as? [Any]
+            ) else { return nil }
+            if plan.message == nil { return plan }
+            refused = plan
+        }
+        return refused
+    }
+
+    /// Whether a list an older build queued may only add its new deadlines: the stored list changed after it was loaded,
+    /// or nothing says when it was.
+    nonisolated static func queuedDeadlinesOnlyAdd(loadedMs: Double?, storedMs: Double?) -> Bool {
+        guard let loadedMs else { return true }
+        guard let storedMs else { return false }
+        return storedMs > loadedMs + 400
+    }
+
+    /// The read, plan and write of `saveDeadlineChanges` in one transaction. `nonisolated` so the transaction block
+    /// never runs on the main actor; it calls only the packed script.
     nonisolated private static func runDeadlineSaveTransaction(
         db: Firestore,
         ref: DocumentReference,
         jobKey: String,
-        timeZone: String,
         input: RulebookJSONBox
     ) async throws -> RulebookJSONBox {
         let answer = try await db.runTransaction { transaction, errorPointer -> Any? in
@@ -13382,40 +13377,31 @@ extension FirebaseBackend {
                 return nil
             }
             let data = snapshot.data() ?? [:]
-            let storedRaw = data["items"] as? [[String: Any]] ?? []
-            let nextRaw = input.object["next"] as? [[String: Any]] ?? []
-            let baseRaw = input.object["base"] as? [[String: Any]]
-            var legacyAddOnly = false
-            if baseRaw == nil, let baseMs = input.object["baseUpdatedAtMs"] as? Double,
-               let remote = (data["updatedAt"] as? Timestamp)?.dateValue(),
-               remote.timeIntervalSince1970 * 1000 > baseMs + 400 {
-                legacyAddOnly = true
+            let stored = data["items"] as? [Any] ?? []
+            let next = input.object["next"] as? [[String: Any]] ?? []
+            let planned: RulebookDeadlineSavePlan?
+            if let opened = input.object["opened"] as? [[String: Any]] {
+                planned = FirebaseBackend.deadlineSavePlan(projectKey: jobKey, stored: stored, opened: opened, next: next)
+            } else {
+                let addOnly = FirebaseBackend.queuedDeadlinesOnlyAdd(
+                    loadedMs: input.object["baseUpdatedAtMs"] as? Double,
+                    storedMs: (data["updatedAt"] as? Timestamp).map { $0.dateValue().timeIntervalSince1970 * 1000 }
+                )
+                planned = CanonicalBusinessEngine.deadlineListSavePlan(projectId: jobKey, stored: stored, base: nil, next: next, addOnly: addOnly)
             }
-            guard let merge = FirebaseBackend.mergeDeadlineItemMaps(
-                storedRaw: storedRaw,
-                nextRaw: nextRaw,
-                baseRaw: baseRaw,
-                baseStoredRows: input.object["baseStoredRows"] as? [String: Any],
-                legacyAddOnly: legacyAddOnly,
-                documentId: ref.documentID,
-                projectKey: jobKey,
-                timeZone: timeZone
-            ) else {
-                errorPointer?.pointee = CanonicalWriteUnavailableError(function: "parseDeadlineDocument") as NSError
+            guard let plan = planned else {
+                errorPointer?.pointee = CanonicalWriteUnavailableError(function: "deadlineListSavePlan") as NSError
                 return nil
             }
-            if merge.changed {
-                transaction.setData([
-                    "items": merge.items,
-                    "updatedAt": FieldValue.serverTimestamp(),
-                    "projectId": jobKey,
-                ], forDocument: ref, merge: true)
+            if plan.changed {
+                var fields = plan.set
+                fields["items"] = plan.items
+                fields["updatedAt"] = FieldValue.serverTimestamp()
+                transaction.setData(fields, forDocument: ref, merge: true)
             }
-            return [
-                "items": merge.items,
-                "notApplied": merge.notAppliedIds,
-                "changed": merge.changed,
-            ] as NSDictionary
+            var outcome: [String: Any] = ["items": plan.items, "changed": plan.changed]
+            if let message = plan.message { outcome["message"] = message }
+            return outcome as NSDictionary
         }
         return RulebookJSONBox(object: (answer as? [String: Any]) ?? [:])
     }

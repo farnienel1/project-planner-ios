@@ -25,7 +25,10 @@ private enum HSOperativeTab: String, CaseIterable, Identifiable {
 
 @MainActor
 private final class ProjectHealthSafetyViewModel: ObservableObject {
+    /// The job's health & safety as stored. `data.talks` holds only talks issued or uploaded on this job.
     @Published var data: HSProjectSafetyData = .empty
+    /// The talks the screens list (`ToolboxTalkLibrary.listed`): never saved.
+    @Published private(set) var libraryTalks: [HSToolboxTalk] = []
     @Published var isLoading = false
     @Published var errorMessage: String?
     /// Signatures made on this device while offline that the server does not have yet (`PendingToolboxSignature.key`).
@@ -56,21 +59,9 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
         isLoading = true
         defer { isLoading = false }
         do {
-            var loaded = try await firebaseBackend.loadHealthSafetyData(project: project, organizationId: orgId)
-            // PR 46/49: fill an empty library once. Do not merge/rewrite stored talks on every open
-            // (later 51–55 rewrites fought uploads and wiped custom titles).
-            if loaded.talks.isEmpty {
-                loaded.talks = ToolboxTalkLibrary.bundledTalks()
-                loaded.updatedAt = Date()
-                try await firebaseBackend.saveHealthSafetyData(loaded, project: project, organizationId: orgId)
-            } else {
-                // A project whose stored list already holds a few talks (an issued talk, an upload) never got
-                // the rest of the library. Show the missing library talks too; stored talks stay first and
-                // untouched, and nothing is written back.
-                let storedIds = Set(loaded.talks.map(\.id))
-                loaded.talks += ToolboxTalkLibrary.bundledTalks().filter { !storedIds.contains($0.id) }
-            }
-            data = loaded
+            // Opening the screen saves nothing (RULEBOOK §1, 1.162.0 §39): the built-in talks are only listed.
+            data = try await firebaseBackend.loadHealthSafetyData(project: project, organizationId: orgId)
+            libraryTalks = ToolboxTalkLibrary.listed(stored: data.talks)
             applyPendingSignatures(organizationId: orgId)
         } catch {
             errorMessage = error.localizedDescription
@@ -136,6 +127,8 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
             status: .awaiting
         )
         data.issues.insert(issue, at: 0)
+        // A job stores a talk when it is issued there, so its name and text stay with it.
+        if !data.talks.contains(where: { $0.id == talk.id }) { data.talks.append(talk) }
         for userId in recipients {
             data.signatures.insert(
                 HSToolboxSignature(
@@ -152,7 +145,17 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
             )
         }
         recalculateIssueStatuses()
-        return await persist(firebaseBackend: firebaseBackend, userStore: userStore)
+        let change = RulebookToolboxChange.issue(
+            issueId: issueId,
+            talk: firebaseBackend.hsTalkMap(talk),
+            weekCommencing: weekCommencing,
+            recipientUserIds: recipients,
+            issuer: userStore.currentUser.map { RulebookPeople.person($0) } ?? ["id": issuedByUserId],
+            job: toolboxJob(userStore: userStore),
+            now: issue.issuedAt,
+            timeZone: OrganizationRulebookContext.timeZoneIdentifier
+        )
+        return await saveToolboxChange(change, issueId: issueId, firebaseBackend: firebaseBackend, userStore: userStore)?.saved
     }
 
     /// Returns whether the upload and the save went through.
@@ -208,7 +211,12 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
             fileURL: uploadedURL
         )
         data.talks.insert(talk, at: 0)
-        return await persist(firebaseBackend: firebaseBackend, userStore: userStore)
+        libraryTalks.insert(talk, at: 0)
+        return await saveChange(
+            .adding(["talks": [firebaseBackend.hsTalkMap(talk)]]),
+            firebaseBackend: firebaseBackend,
+            userStore: userStore
+        )
     }
 
     /// Saves the signature first and shows it as signed only once the save succeeded, so a failed save never leaves a
@@ -258,7 +266,8 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
         }
         let signature = signatures[idx ?? 0]
         // RULEBOOK 1.8.0 §1: the signature is its own per-signer write (`healthSafetySignatureWriteFields`), so a
-        // colleague signing at the same moment is never overwritten; only the issue statuses are saved as a list.
+        // colleague signing at the same moment is never overwritten; only the issue statuses are saved as a list, over
+        // the talks as they are stored now.
         guard let orgId = organizationId(firebaseBackend: firebaseBackend, userStore: userStore) else {
             errorMessage = "Your signature was not saved: the organisation is not available. Try again."
             return false
@@ -275,7 +284,7 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
         }
         data.signatures = signatures
         recalculateIssueStatuses()
-        await persist(firebaseBackend: firebaseBackend, userStore: userStore, fields: ["issues"])
+        await saveChange(.issueStatuses, firebaseBackend: firebaseBackend, userStore: userStore)
         return true
     }
 
@@ -308,7 +317,7 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
                     self.errorMessage = "Your signature made offline was not saved. \(error.localizedDescription) Please sign again."
                     Task { await self.load(firebaseBackend: firebaseBackend, userStore: userStore) }
                 } else {
-                    Task { await self.persist(firebaseBackend: firebaseBackend, userStore: userStore, fields: ["issues"]) }
+                    Task { await self.saveChange(.issueStatuses, firebaseBackend: firebaseBackend, userStore: userStore) }
                 }
             }
         } catch {
@@ -328,32 +337,13 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
         id.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     }
 
-    /// `reminded`: the people reminded (0: nothing written). `saved`: every reminder stamp was stored.
+    /// `reminded`: the people still to sign (0: nothing written). `saved`: the reminder was stored; only then is anyone
+    /// told. RULEBOOK 1.152.0 §39 `toolboxTalkReminder`: the stamp never touches a person's signature, so somebody who
+    /// signed since this screen loaded stays signed.
     func sendReminder(issueId: String, firebaseBackend: FirebaseBackend, userStore: UserStore) async -> (reminded: Int, saved: Bool) {
         guard let issue = data.issues.first(where: { $0.id == issueId }) else { return (0, false) }
-        let pendingUserIds = data.signatures
-            .filter { $0.issueId == issueId && $0.status == .pending }
-            .map(\.userId)
-        guard !pendingUserIds.isEmpty else { return (0, false) }
-        for idx in data.signatures.indices where data.signatures[idx].issueId == issueId && data.signatures[idx].status == .pending {
-            data.signatures[idx].reminderSentAt = Date()
-        }
-        guard let orgId = organizationId(firebaseBackend: firebaseBackend, userStore: userStore) else { return (pendingUserIds.count, false) }
-        // RULEBOOK 1.8.0 §1: each reminder stamp is that signer's own entry (`healthSafetySignatureWriteFields`).
-        var stampsSaved = true
-        for signature in data.signatures where signature.issueId == issueId && signature.status == .pending {
-            do {
-                try await firebaseBackend.saveHealthSafetySignature(signature, project: project, organizationId: orgId)
-            } catch {
-                errorMessage = error.localizedDescription
-                stampsSaved = false
-            }
-        }
-        let talkTitle = data.talks.first(where: { $0.id == issue.talkId })?.title
-            ?? data.ramsDocuments.first(where: { $0.id == issue.ramsDocumentId })?.title
-            ?? "H&S sign-off"
-        // RULEBOOK §13 catalog `hs_toolbox_reminder`: `toolboxTalkRecipients` (the unsigned people without the
-        // signed-in sender), each row stamped with `actorUserId`.
+        let now = Date()
+        // RULEBOOK §13 catalog `hs_toolbox_reminder`: never the signed-in sender; each row stamped with `actorUserId`.
         let senderUid = Auth.auth().currentUser?.uid
         let sender: Any
         if let me = userStore.currentUser {
@@ -361,32 +351,62 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
         } else {
             sender = senderUid ?? ""
         }
-        let recipients = CanonicalBusinessEngine.toolboxTalkRecipients(
-            ids: pendingUserIds,
-            issuer: sender,
-            roster: RulebookPeople.roster(userStore.organizationUsers)
-        ) ?? []
-        for userId in recipients {
+        let title = CanonicalBusinessEngine.toolboxReminderTalkTitle(
+            talkId: issue.talkId,
+            ramsDocumentId: issue.ramsDocumentId,
+            talks: libraryTalks.filter { $0.id == issue.talkId }.map { (id: $0.id, title: $0.title) },
+            ramsDocuments: data.ramsDocuments.map { (id: $0.id, title: $0.title) }
+        )
+        guard let title, let reminder = CanonicalBusinessEngine.toolboxTalkReminder(
+            issueId: issue.id,
+            publishAt: issue.publishAt,
+            signatures: data.signatures
+                .filter { $0.issueId == issueId }
+                .map { (id: $0.id, issueId: $0.issueId, userId: $0.userId, status: $0.status.rawValue) },
+            talkTitle: title,
+            sender: sender,
+            roster: RulebookPeople.roster(userStore.organizationUsers),
+            jobId: project.documentId,
+            isSmallWorks: project.isSmallWorksDocument,
+            now: now
+        ) else {
+            errorMessage = CanonicalWriteUnavailableError(function: "toolboxTalkReminder").localizedDescription
+            return (0, false)
+        }
+        let pending = reminder.pendingUserIds
+        guard !pending.isEmpty else { return (0, false) }
+        guard let orgId = organizationId(firebaseBackend: firebaseBackend, userStore: userStore) else {
+            errorMessage = "Cannot save without organization."
+            return (pending.count, false)
+        }
+        do {
+            try await firebaseBackend.saveToolboxReminder(reminder, project: project, organizationId: orgId)
+        } catch {
+            errorMessage = "The reminder was not sent. \(error.localizedDescription) Try again."
+            return (pending.count, false)
+        }
+        for idx in data.signatures.indices where data.signatures[idx].issueId == issueId
+            && data.signatures[idx].status == .pending && pending.contains(data.signatures[idx].userId) {
+            data.signatures[idx].reminderSentAt = now
+        }
+        for notice in reminder.notices {
             let notification = AppNotification(
                 organizationId: orgId,
                 type: .hsToolboxReminder,
-                title: "Toolbox Talk Reminder",
-                message: "\(talkTitle) is still awaiting your signature.",
-                userId: userId,
+                title: notice.title,
+                message: notice.message,
+                userId: notice.userId,
                 // RULEBOOK 1.79.0 `notificationRelatedId`: `hs_toolbox_reminder` names the job the talk is on (its stored
                 // id) with the job's collection, so the reminder opens that job's Health & safety.
-                relatedKey: CanonicalBusinessEngine.callJSON(
-                    "notificationRelatedIdFor",
-                    arguments: ["hs_toolbox_reminder", project.documentId]
-                ) as? String ?? project.documentId,
+                relatedKey: notice.relatedId ?? project.documentId,
                 isRead: false,
-                createdAt: Date(),
+                createdAt: now,
                 requiresPermission: nil,
                 catalogue: project.isSmallWorksDocument ? "smallWorks" : "projects"
             )
             try? await firebaseBackend.saveNotification(notification, organizationId: orgId, actorUserId: senderUid)
         }
-        return (pendingUserIds.count, stampsSaved)
+        return (pending.count, true)
     }
 
     /// Returns whether the removal was saved.
@@ -396,12 +416,7 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
         data.signatures.removeAll { $0.issueId == issueId }
         recalculateIssueStatuses()
         // RULEBOOK 1.9.0: a deliberate removal (the last issue can be removed) and its signatures go with it.
-        return await persist(
-            firebaseBackend: firebaseBackend,
-            userStore: userStore,
-            removedIds: ["issues": [issueId]],
-            signatureRemovals: [(issueId: issueId, userId: nil)]
-        )
+        return await saveChange(.removeIssue(issueId: issueId), firebaseBackend: firebaseBackend, userStore: userStore)
     }
 
     func isIssueScheduled(_ issue: HSToolboxIssue, now: Date = Date()) -> Bool {
@@ -420,14 +435,14 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
             .filter { !isIssueScheduled($0, now: now) }
     }
 
-    /// Returns whether the new recipients were saved; nil when nothing was written (no issue, nobody new).
+    /// Whether the new recipients were saved and who is to be told; nil when nothing was written (no issue, nobody new).
     @discardableResult
     func addRecipients(
         issueId: String,
         recipientIds: [String],
         firebaseBackend: FirebaseBackend,
         userStore: UserStore
-    ) async -> Bool? {
+    ) async -> (saved: Bool, noticeUserIds: [String])? {
         guard let issueIdx = data.issues.firstIndex(where: { $0.id == issueId }) else { return nil }
         var issue = data.issues[issueIdx]
         var allRecipients = Set(issue.recipientUserIds)
@@ -457,7 +472,73 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
         issue.recipientUserIds = Array(allRecipients)
         data.issues[issueIdx] = issue
         recalculateIssueStatuses()
-        return await persist(firebaseBackend: firebaseBackend, userStore: userStore)
+        let change = RulebookToolboxChange.addRecipients(
+            issueId: issueId,
+            addedUserIds: recipientIds,
+            sender: userStore.currentUser.map { RulebookPeople.person($0) } ?? [:],
+            job: toolboxJob(userStore: userStore),
+            now: Date()
+        )
+        return await saveToolboxChange(change, issueId: issueId, firebaseBackend: firebaseBackend, userStore: userStore)
+    }
+
+    private func toolboxJob(userStore: UserStore) -> [String: Any] {
+        RulebookToolboxChange.job(
+            id: project.documentId,
+            isSmallWorks: project.isSmallWorksDocument,
+            siteName: project.siteName,
+            roster: RulebookPeople.roster(userStore.organizationUsers)
+        )
+    }
+
+    /// Saves an issued talk, or the people added to one, from the job's stored document (`saveToolboxTalkChange`), then
+    /// shows that talk as it was stored. The change is already on screen: when it is not saved the stored copy is read
+    /// back and the reason shown, as in `saveChange`. Nil: nobody was new.
+    private func saveToolboxChange(
+        _ change: RulebookToolboxChange,
+        issueId: String,
+        firebaseBackend: FirebaseBackend,
+        userStore: UserStore
+    ) async -> (saved: Bool, noticeUserIds: [String])? {
+        guard let orgId = organizationId(firebaseBackend: firebaseBackend, userStore: userStore) else {
+            errorMessage = "Cannot save without organization."
+            return (saved: false, noticeUserIds: [])
+        }
+        do {
+            let result = try await firebaseBackend.saveToolboxTalkChange(change, project: project, organizationId: orgId)
+            if let refusal = result.refusal {
+                await load(firebaseBackend: firebaseBackend, userStore: userStore)
+                errorMessage = refusal
+                return (saved: false, noticeUserIds: [])
+            }
+            if let stored = result.data { showStored(issueId: issueId, from: stored) }
+            return result.saved ? (saved: true, noticeUserIds: result.noticeUserIds) : nil
+        } catch {
+            let reason = error.localizedDescription
+            await load(firebaseBackend: firebaseBackend, userStore: userStore)
+            errorMessage = "Your change was not saved. \(reason) Try again."
+            return (saved: false, noticeUserIds: [])
+        }
+    }
+
+    /// One issue, its signatures and its talk as stored. A signature made on this phone and still to be sent stays signed.
+    private func showStored(issueId: String, from stored: HSProjectSafetyData) {
+        guard let issue = stored.issues.first(where: { $0.id == issueId }) else { return }
+        if let index = data.issues.firstIndex(where: { $0.id == issueId }) {
+            data.issues[index] = issue
+        } else {
+            data.issues.insert(issue, at: 0)
+        }
+        let signedHere = Set(data.signatures.filter { $0.issueId == issueId && $0.status == .signed }.map { $0.userId })
+        data.signatures.removeAll { $0.issueId == issueId && !signedHere.contains($0.userId) }
+        data.signatures.insert(
+            contentsOf: stored.signatures.filter { $0.issueId == issueId && !signedHere.contains($0.userId) },
+            at: 0
+        )
+        if let talk = stored.talks.first(where: { $0.id == issue.talkId }), !data.talks.contains(where: { $0.id == talk.id }) {
+            data.talks.append(talk)
+        }
+        recalculateIssueStatuses()
     }
 
     /// Returns whether the removal was saved; nil when nothing was written (no issue).
@@ -473,10 +554,10 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
         data.signatures.removeAll { $0.issueId == issueId && $0.userId == recipientId }
         recalculateIssueStatuses()
         // RULEBOOK 1.9.0: the removed recipient's signature for this issue is removed too.
-        return await persist(
+        return await saveChange(
+            .removeRecipient(issueId: issueId, userId: recipientId),
             firebaseBackend: firebaseBackend,
-            userStore: userStore,
-            signatureRemovals: [(issueId: issueId, userId: recipientId)]
+            userStore: userStore
         )
     }
 
@@ -554,7 +635,7 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
                 recipientIds: uniqueRecipients,
                 firebaseBackend: firebaseBackend,
                 userStore: userStore
-            )
+            )?.saved
         }
         let issueId = UUID().uuidString
         let issue = HSToolboxIssue(
@@ -586,7 +667,16 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
             )
         }
         recalculateIssueStatuses()
-        return await persist(firebaseBackend: firebaseBackend, userStore: userStore)
+        // The document goes with it: this is also how a new upload is saved. One already stored stays as stored.
+        return await saveChange(
+            .adding([
+                "ramsDocuments": [firebaseBackend.hsRamsMap(document)],
+                "issues": [firebaseBackend.hsIssueMap(issue, jobId: project.documentId)],
+                "signatures": signatures(for: issueId).map { firebaseBackend.hsSignatureMap($0) },
+            ]),
+            firebaseBackend: firebaseBackend,
+            userStore: userStore
+        )
     }
 
     /// Returns whether the upload and the save went through.
@@ -624,20 +714,22 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
             errorMessage = "Couldn’t upload the H&S document. Check your connection and try again."
             return false
         }
-        data.otherDocuments.insert(
-            HSOtherDocument(
-                id: UUID().uuidString,
-                title: title,
-                trade: trade,
-                category: category,
-                uploadedAt: Date(),
-                fileURL: uploadedURL,
-                fileName: originalFileName,
-                issuableToClient: issuableToClient
-            ),
-            at: 0
+        let doc = HSOtherDocument(
+            id: UUID().uuidString,
+            title: title,
+            trade: trade,
+            category: category,
+            uploadedAt: Date(),
+            fileURL: uploadedURL,
+            fileName: originalFileName,
+            issuableToClient: issuableToClient
         )
-        return await persist(firebaseBackend: firebaseBackend, userStore: userStore)
+        data.otherDocuments.insert(doc, at: 0)
+        return await saveChange(
+            .adding(["otherDocuments": [firebaseBackend.hsOtherDocMap(doc)]]),
+            firebaseBackend: firebaseBackend,
+            userStore: userStore
+        )
     }
 
     func signatures(for issueId: String) -> [HSToolboxSignature] {
@@ -655,7 +747,7 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
            let rams = data.ramsDocuments.first(where: { $0.id == ramsId }) {
             return rams.title
         }
-        return ToolboxTalkLibrary.resolvedTitle(talkId: issue.talkId, storedTalks: data.talks)
+        return ToolboxTalkLibrary.resolvedTitle(talkId: issue.talkId, storedTalks: libraryTalks)
     }
 
     /// RULEBOOK 1.8.0: `healthSafetyIssueStatus` (complete when every recipient signed; scheduled stays scheduled).
@@ -675,14 +767,13 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
         }
     }
 
-    /// Returns whether the save was stored.
+    /// Saves one change from the job's document as it is stored now (`saveHealthSafetyChange`). The change is already on
+    /// screen: when it is not saved the stored copy is read back and the reason shown. Returns whether it was stored.
     @discardableResult
-    private func persist(
+    private func saveChange(
+        _ change: HealthSafetyListChange,
         firebaseBackend: FirebaseBackend,
-        userStore: UserStore,
-        fields: Set<String> = ["talks", "issues", "signatures", "ramsDocuments", "otherDocuments"],
-        removedIds: [String: [String]] = [:],
-        signatureRemovals: [(issueId: String, userId: String?)] = []
+        userStore: UserStore
     ) async -> Bool {
         guard let orgId = organizationId(firebaseBackend: firebaseBackend, userStore: userStore) else {
             errorMessage = "Cannot save without organization."
@@ -690,17 +781,11 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
         }
         data.updatedAt = Date()
         do {
-            try await firebaseBackend.saveHealthSafetyData(
-                data,
-                project: project,
-                organizationId: orgId,
-                fields: fields,
-                removedIds: removedIds,
-                signatureRemovals: signatureRemovals
-            )
+            try await firebaseBackend.saveHealthSafetyChange(change, project: project, organizationId: orgId)
         } catch {
-            // The change was shown before the save; it was not stored, so read the stored copy back (the screen
-            // never keeps showing something that is not saved) and say so plainly.
+            // This one only ever follows a signature that is stored: "not saved" would send the person back to sign again.
+            // The next signature on the job works every status out again.
+            if case .issueStatuses = change { return false }
             let reason = error.localizedDescription
             await load(firebaseBackend: firebaseBackend, userStore: userStore)
             errorMessage = "Your change was not saved. \(reason) Try again."
@@ -782,7 +867,7 @@ struct ProjectHealthSafetyView: View {
 
     private var tradeFilters: [String] {
         var trades = Set<String>(["All", "General", "My uploads"])
-        for talk in vm.data.talks where !talk.isGeneral {
+        for talk in vm.libraryTalks where !talk.isGeneral {
             for trade in talk.trades where !trade.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 trades.insert(trade)
             }
@@ -791,7 +876,7 @@ struct ProjectHealthSafetyView: View {
     }
 
     private var filteredLibraryTalks: [HSToolboxTalk] {
-        vm.data.talks.filter { talk in
+        ToolboxTalkLibrary.uploadsFirst(vm.libraryTalks.filter { talk in
             let matchesSearch: Bool = talkSearchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 || talk.displayTitle.localizedCaseInsensitiveContains(talkSearchText)
                 || talk.purpose.localizedCaseInsensitiveContains(talkSearchText)
@@ -807,8 +892,7 @@ struct ProjectHealthSafetyView: View {
             default:
                 return talk.trades.contains(where: { $0.caseInsensitiveCompare(selectedTradeFilter) == .orderedSame })
             }
-        }
-        .sorted { $0.updatedAt > $1.updatedAt }
+        })
     }
 
     private var filteredRamsDocuments: [HSRamsDocument] {
@@ -1025,7 +1109,7 @@ struct ProjectHealthSafetyView: View {
         }
         .sheet(isPresented: $showingIssueSheet) {
             HSIssueTalkSheet(
-                talks: vm.data.talks,
+                talks: vm.libraryTalks,
                 preselectedTalkId: selectedTalkForIssue?.id,
                 liveRecipientUserIds: liveRecipientUserIds
             ) { selectedTalk, weekCommencing, recipients in
@@ -1060,7 +1144,7 @@ struct ProjectHealthSafetyView: View {
         .sheet(item: $selectedIssueToTrack) { issue in
             HSTrackIssueView(
                 issue: issue,
-                talk: vm.data.talks.first(where: { $0.id == issue.talkId }),
+                talk: vm.libraryTalks.first(where: { $0.id == issue.talkId }),
                 displayTitle: vm.issueDisplayTitle(issue),
                 signatures: vm.signatures(for: issue.id)
             ) {
@@ -1068,7 +1152,11 @@ struct ProjectHealthSafetyView: View {
                     let reminder = await vm.sendReminder(issueId: issue.id, firebaseBackend: firebaseBackend, userStore: userStore)
                     let reminded = reminder.reminded
                     await MainActor.run {
-                        reminderSuccessMessage = reminded > 0 ? "Toolbox Reminder Sent." : "No pending recipients to remind."
+                        if reminded == 0 {
+                            reminderSuccessMessage = "No pending recipients to remind."
+                        } else if reminder.saved {
+                            reminderSuccessMessage = "Toolbox Reminder Sent."
+                        }
                         if reminded > 0 { Feedback.saved(reminder.saved) }
                     }
                 }
@@ -1096,17 +1184,14 @@ struct ProjectHealthSafetyView: View {
                 liveRecipientUserIds: liveRecipientUserIds
             ) { selectedUserIds in
                 Task {
-                    let alreadyIssued = vm.data.issues.first(where: { $0.id == issue.id })?.recipientUserIds ?? issue.recipientUserIds
-                    let added = await vm.addRecipients(
+                    guard let added = await vm.addRecipients(
                         issueId: issue.id,
                         recipientIds: selectedUserIds,
                         firebaseBackend: firebaseBackend,
                         userStore: userStore
-                    )
-                    if let added { Feedback.saved(added) }
-                    if added == true {
-                        await notifyToolboxTalkRecipientsAdded(issue: issue, alreadyIssued: alreadyIssued, added: selectedUserIds)
-                    }
+                    ) else { return }
+                    Feedback.saved(added.saved)
+                    if added.saved { await notifyToolboxTalkRecipientsAdded(issue: issue, added: added.noticeUserIds) }
                 }
             }
             .environmentObject(userStore)
@@ -1114,7 +1199,7 @@ struct ProjectHealthSafetyView: View {
         .sheet(item: $selectedIssueToSign) { issue in
             HSSignTalkView(
                 issue: issue,
-                talk: vm.data.talks.first(where: { $0.id == issue.talkId }),
+                talk: vm.libraryTalks.first(where: { $0.id == issue.talkId }),
                 rams: vm.data.ramsDocuments.first(where: { $0.id == issue.ramsDocumentId }),
                 offlineBlockedMessage: (smartCache.isOnline || OfflinePolicy.isEnabled(.signToolboxTalk, isOnline: false))
                     ? nil : ProjectHealthSafetyViewModel.offlineSignRefusedMessage
@@ -1141,7 +1226,7 @@ struct ProjectHealthSafetyView: View {
             let mine = myIdKeys
             HSSignedTalkView(
                 issue: issue,
-                talk: vm.data.talks.first(where: { $0.id == issue.talkId }),
+                talk: vm.libraryTalks.first(where: { $0.id == issue.talkId }),
                 rams: vm.data.ramsDocuments.first(where: { $0.id == issue.ramsDocumentId }),
                 signature: vm.signatures(for: issue.id).first(where: { mine.contains(ProjectHealthSafetyViewModel.idKey($0.userId)) }),
                 isPendingSync: vm.signatures(for: issue.id)
@@ -1197,7 +1282,7 @@ struct ProjectHealthSafetyView: View {
             HSOtherDocumentDetailView(document: doc)
         }
         .sheet(item: $selectedCustomSignedIssue) { issue in
-            if let talk = vm.data.talks.first(where: { $0.id == issue.talkId }) {
+            if let talk = vm.libraryTalks.first(where: { $0.id == issue.talkId }) {
                 HSCustomSignedTalkView(
                     talk: talk,
                     issue: issue,
@@ -1209,7 +1294,7 @@ struct ProjectHealthSafetyView: View {
         .sheet(isPresented: $showingScheduledTalks) {
             HSScheduledTalksView(
                 issues: vm.scheduledIssues(),
-                talksById: Dictionary(vm.data.talks.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last }),
+                talksById: Dictionary(vm.libraryTalks.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last }),
                 usersById: Dictionary(userStore.organizationUsers.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last }),
                 onCancelIssue: { issue in
                     Task {
@@ -1219,12 +1304,14 @@ struct ProjectHealthSafetyView: View {
                 },
                 onAddRecipients: { issue, newRecipientIds in
                     Task {
-                        let alreadyIssued = vm.data.issues.first(where: { $0.id == issue.id })?.recipientUserIds ?? issue.recipientUserIds
-                        let added = await vm.addRecipients(issueId: issue.id, recipientIds: newRecipientIds, firebaseBackend: firebaseBackend, userStore: userStore)
-                        if let added { Feedback.saved(added) }
-                        if added == true {
-                            await notifyToolboxTalkRecipientsAdded(issue: issue, alreadyIssued: alreadyIssued, added: newRecipientIds)
-                        }
+                        guard let added = await vm.addRecipients(
+                            issueId: issue.id,
+                            recipientIds: newRecipientIds,
+                            firebaseBackend: firebaseBackend,
+                            userStore: userStore
+                        ) else { return }
+                        Feedback.saved(added.saved)
+                        if added.saved { await notifyToolboxTalkRecipientsAdded(issue: issue, added: added.noticeUserIds) }
                     }
                 },
                 onRemoveRecipient: { issue, recipientId in
@@ -1314,7 +1401,8 @@ struct ProjectHealthSafetyView: View {
     /// RULEBOOK 1.111.0 §13 (owner report 7 Dec): people added to an issued talk ("Send to further operatives", or a
     /// scheduled talk's recipients) get the same `toolbox_talk_issued` as at first issue — only the newly added people
     /// (`toolboxTalkAddedRecipients`), once each, never the person adding them.
-    private func notifyToolboxTalkRecipientsAdded(issue: HSToolboxIssue, alreadyIssued: [String], added: [String]) async {
+    /// `added`: the people the save says are to be told (`toolboxTalkAddedRecipients` on the stored talk).
+    private func notifyToolboxTalkRecipientsAdded(issue: HSToolboxIssue, added: [String]) async {
         // RULEBOOK 1.134.0 §13 (row 14): `noticePersonName`.
         let rawIssuer = userStore.currentUser?.noticeName ?? ""
         await notificationService.notifyToolboxTalkIssued(
@@ -1327,12 +1415,12 @@ struct ProjectHealthSafetyView: View {
             issueId: issue.id,
             jobDocumentId: project.documentId,
             isSmallWorks: project.isSmallWorksDocument,
-            alreadyIssuedUserIds: alreadyIssued
+            alreadyIssuedUserIds: []
         )
     }
 
     private func openSignedTalkFromTracking(_ issue: HSToolboxIssue) {
-        if let talk = vm.data.talks.first(where: { $0.id == issue.talkId }), talk.isCustomUpload {
+        if let talk = vm.libraryTalks.first(where: { $0.id == issue.talkId }), talk.isCustomUpload {
             selectedCustomSignedIssue = issue
         } else {
             Task { await generateSignedIssuePDF(issue: issue) }
@@ -1399,7 +1487,7 @@ struct ProjectHealthSafetyView: View {
     }
 
     private func generateSignedIssuePDF(issue: HSToolboxIssue) async {
-        guard let talk = vm.data.talks.first(where: { $0.id == issue.talkId }) else { return }
+        guard let talk = vm.libraryTalks.first(where: { $0.id == issue.talkId }) else { return }
         let signatures = vm.signatures(for: issue.id)
         let generated = await HSSignedTalkPDFBuilder.makePDF(
             talk: talk,
@@ -1578,7 +1666,7 @@ struct ProjectHealthSafetyView: View {
 
     @ViewBuilder
     private func assignedTalkCard(_ entry: (issue: HSToolboxIssue, signature: HSToolboxSignature)) -> some View {
-        let talk = vm.data.talks.first(where: { $0.id == entry.issue.talkId })
+        let talk = vm.libraryTalks.first(where: { $0.id == entry.issue.talkId })
         let signatures = vm.signatures(for: entry.issue.id)
         let signedCount = signatures.filter { $0.status == .signed }.count
         let isPending = entry.signature.status != .signed
@@ -1608,7 +1696,7 @@ struct ProjectHealthSafetyView: View {
 
     private var managerLibrary: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HSSearchField(placeholder: "Search \(max(vm.data.talks.count, 100))+ talks…", text: $talkSearchText)
+            HSSearchField(placeholder: "Search \(max(vm.libraryTalks.count, 100))+ talks…", text: $talkSearchText)
                 .padding(.top, 16)
 
             HSChipRow(
@@ -1715,7 +1803,7 @@ struct ProjectHealthSafetyView: View {
             } else {
                 LazyVStack(spacing: HSMetric.rowGap) {
                     ForEach(visible, id: \.id) { issue in
-                        let talk = vm.data.talks.first(where: { $0.id == issue.talkId })
+                        let talk = vm.libraryTalks.first(where: { $0.id == issue.talkId })
                         let signatures = vm.signatures(for: issue.id)
                         let signedCount = signatures.filter { $0.status == .signed }.count
                         let overdue = isIssueOverdue(issue)
@@ -1948,7 +2036,7 @@ struct ProjectHealthSafetyView: View {
             } else {
                 VStack(spacing: HSMetric.rowGap) {
                     ForEach(filteredIssues, id: \.id) { issue in
-                        let talk = vm.data.talks.first(where: { $0.id == issue.talkId })
+                        let talk = vm.libraryTalks.first(where: { $0.id == issue.talkId })
                         let mySignature = vm.signatures(for: issue.id).first(where: { mine.contains(ProjectHealthSafetyViewModel.idKey($0.userId)) })
                         let isPending = mySignature?.status != .signed
                         let overdue = isPending && isIssueOverdue(issue)
@@ -2005,7 +2093,7 @@ private struct HSIssueTalkSheet: View {
     }
 
     private var filteredTalks: [HSToolboxTalk] {
-        talks.filter { talk in
+        ToolboxTalkLibrary.uploadsFirst(talks.filter { talk in
             let search = talkSearch.trimmingCharacters(in: .whitespacesAndNewlines)
             let matchesSearch = search.isEmpty
                 || talk.displayTitle.localizedCaseInsensitiveContains(search)
@@ -2019,8 +2107,7 @@ private struct HSIssueTalkSheet: View {
             default:
                 return talk.trades.contains(where: { $0.caseInsensitiveCompare(selectedTalkTrade) == .orderedSame })
             }
-        }
-        .sorted { $0.updatedAt > $1.updatedAt }
+        })
     }
 
     private var availableTrades: [String] {

@@ -190,44 +190,47 @@ final class IOSScanFixesTests: XCTestCase {
     private let docId = "deadlines_projects_JOB-1"
     private let jobKey = "JOB-1"
 
-    /// `mergeDeadlineItemMaps` for app-written lists, as `saveDeadlineChanges` calls it.
-    private func merge(
-        _ backend: FirebaseBackend,
-        stored: [[String: Any]],
-        base: [DLDeadline],
-        next: [DLDeadline],
-        baseStoredRows: [String: Any]? = nil
-    ) throws -> (items: [[String: Any]], notAppliedIds: [String], changed: Bool) {
-        try XCTUnwrap(FirebaseBackend.mergeDeadlineItemMaps(
-            storedRaw: stored,
-            nextRaw: backend.deadlineItemMaps(next),
-            baseRaw: backend.deadlineItemMaps(base),
-            baseStoredRows: baseStoredRows,
-            legacyAddOnly: false,
-            documentId: docId,
-            projectKey: jobKey,
-            timeZone: "Europe/London"
+    /// The stored rows of `items`, as this app writes them.
+    private func rows(_ items: [DLDeadline]) throws -> [[String: Any]] {
+        try items.map { try XCTUnwrap(CanonicalBusinessEngine.deadlineItemWriteFields($0.saveDocument), "the script answered") }
+    }
+
+    /// RULEBOOK 1.155.0 `deadlineListSavePlan`, as `saveDeadlineChanges` calls it.
+    private func plan(stored: [Any], base: [DLDeadline], next: [DLDeadline]) throws -> RulebookDeadlineSavePlan {
+        try XCTUnwrap(CanonicalBusinessEngine.deadlineListSavePlan(
+            projectId: jobKey, stored: stored, base: base.map(\.saveDocument), next: next.map(\.saveDocument)
         ), "the script answered")
     }
 
-    private func read(_ raw: [[String: Any]]) throws -> [DLDeadline] {
+    /// One change, from the copies `saveDeadlineChanges` is given (newest first).
+    private func plan(stored: [Any], opened: [DLDeadline], next: DLDeadline) throws -> RulebookDeadlineSavePlan {
+        try XCTUnwrap(FirebaseBackend.deadlineSavePlan(
+            projectKey: jobKey,
+            stored: stored,
+            opened: opened.map { ["base": [$0.saveDocument]] as [String: Any] },
+            next: [next.saveDocument]
+        ), "the script answered")
+    }
+
+    private func read(_ raw: [Any]) throws -> [DLDeadline] {
         try XCTUnwrap(FirebaseBackend.deadlines(fromDocument: docId, data: ["items": raw], projectKey: jobKey))
     }
 
-    private func key(_ id: UUID) -> String { WorkDocumentKeys.storedId(for: id).lowercased() }
+    private func notSaved(_ title: String) -> String {
+        "Not saved — changed or deleted on another device: \(title). Check it and try again."
+    }
 
     /// Failure before: a save wrote the whole list; when the server was newer every local edit was dropped silently.
     func testOnlyThePersonsChangesAreLaidOverTheStoredList() throws {
-        let backend = FirebaseBackend()
         let a = UUID(), b = UUID(), c = UUID()
         let base = [deadline(a, "A"), deadline(b, "B")]
         // Someone else edited B and added C after this person loaded.
-        let stored = backend.deadlineItemMaps([deadline(a, "A"), deadline(b, "B", progress: 0.5), deadline(c, "C")])
+        let stored = try rows([deadline(a, "A"), deadline(b, "B", progress: 0.5), deadline(c, "C")])
         // This person edited A.
         let next = [deadline(a, "A", progress: 1), deadline(b, "B")]
-        let result = try merge(backend, stored: stored, base: base, next: next)
+        let result = try plan(stored: stored, base: base, next: next)
         XCTAssertTrue(result.changed)
-        XCTAssertTrue(result.notAppliedIds.isEmpty)
+        XCTAssertNil(result.message)
         let items = try read(result.items)
         XCTAssertEqual(items.first { $0.id == a }?.progress, 1)
         XCTAssertEqual(items.first { $0.id == b }?.progress, 0.5, "the other person's edit is kept")
@@ -235,74 +238,144 @@ final class IOSScanFixesTests: XCTestCase {
     }
 
     func testAConflictingEditIsReportedNotDropped() throws {
-        let backend = FirebaseBackend()
         let a = UUID()
-        let result = try merge(
-            backend,
-            stored: backend.deadlineItemMaps([deadline(a, "A", progress: 0.5)]),
+        let result = try plan(
+            stored: try rows([deadline(a, "A", progress: 0.5)]),
             base: [deadline(a, "A")],
             next: [deadline(a, "A", progress: 1)]
         )
         XCTAssertFalse(result.changed)
-        XCTAssertEqual(result.notAppliedIds, [key(a)])
+        XCTAssertEqual(result.message, notSaved("A"))
         XCTAssertEqual(try read(result.items).first?.progress, 0.5)
     }
 
     func testDeletesAndAddsApplyAndAnEditOfADeletedDeadlineIsReported() throws {
-        let backend = FirebaseBackend()
         let a = UUID(), b = UUID(), d = UUID()
         let base = [deadline(a, "A"), deadline(b, "B")]
-        let stored = backend.deadlineItemMaps([deadline(a, "A")]) // B was deleted elsewhere.
+        let stored = try rows([deadline(a, "A")]) // B was deleted elsewhere.
         let next = [deadline(b, "B", progress: 1), deadline(d, "D")] // This person deleted A, edited B, added D.
-        let result = try merge(backend, stored: stored, base: base, next: next)
+        let result = try plan(stored: stored, base: base, next: next)
         XCTAssertTrue(result.changed)
         let items = try read(result.items)
         XCTAssertNil(items.first { $0.id == a }, "A deleted")
         XCTAssertNotNil(items.first { $0.id == d }, "D added")
         XCTAssertNil(items.first { $0.id == b }, "B is never re-created")
-        XCTAssertEqual(result.notAppliedIds, [key(b)])
+        XCTAssertEqual(result.message, notSaved("B"))
     }
 
     /// Review of #242 (HIGH): after a save the base was this device's own copy (dates to the nanosecond) while the
     /// stored list is read to the millisecond, so a second edit of the same deadline was refused as "changed on another
-    /// device". The base is now the stored list read back through the rulebook reader.
+    /// device". Both are now whole milliseconds, stored exactly: also for a second press made before the first is saved.
     func testEditingTheSameDeadlineTwiceWithFractionalSecondDatesIsNeverAConflict() throws {
-        let backend = FirebaseBackend()
         let a = UUID()
-        let original = deadline(a, "A", due: Date(timeIntervalSince1970: 1_800_000_000.123_456_789))
-        let stored0 = backend.deadlineItemMaps([original])
-        let rows0 = FirebaseBackend.canonicalDeadlineRows(stored0, documentId: docId, projectKey: jobKey, timeZone: "Europe/London")
-        let base0 = try read(stored0)
+        for ms in stride(from: 0, to: 1_000, by: 37) {
+            let original = deadline(a, "A", due: Date(timeIntervalSince1970: 1_800_000_000 + Double(ms) / 1_000 + 0.000_456_789))
+            let stored0 = try rows([original])
+            var first = try XCTUnwrap(try read(stored0).first)
+            let opened = first
+            first.progress = 0.5
+            first.completedAt = Date(timeIntervalSince1970: 1_800_000_100.987_654_321)
+            let save1 = try plan(stored: stored0, opened: [opened], next: first)
+            XCTAssertTrue(save1.changed)
+            XCTAssertNil(save1.message)
 
-        var first = try XCTUnwrap(base0.first)
+            var second = first
+            second.progress = 1
+            second.completedAt = Date(timeIntervalSince1970: 1_800_000_200.555_555_555)
+            let save2 = try plan(stored: save1.items, opened: [first, opened], next: second)
+            XCTAssertTrue(save2.changed, "the second edit is applied")
+            XCTAssertNil(save2.message, "never \"changed on another device\"")
+            XCTAssertEqual(try read(save2.items).first?.progress, 1)
+        }
+    }
+
+    /// Failure before: the list refreshed behind an open Edit form, the save was compared with the refreshed copy, and
+    /// the form's older values replaced the other person's change without a word.
+    func testAFormOpenWhileSomebodyElseSavesDoesNotReplaceTheirs() throws {
+        let opened = deadline(UUID(), "Roof")
+        var theirs = opened
+        theirs.progress = 0.5
+        var mine = opened
+        mine.title = "Roof tiles"
+
+        let store = DLStore(items: [opened])
+        var edits: [DLDeadlineEdit] = []
+        store.onItemsChanged = { _, edit in edits.append(edit) }
+        store.replaceAll([theirs]) // The live refresh.
+        store.upsert(mine, opened: opened)
+        XCTAssertEqual(edits.first?.from, opened, "compared with the copy the form was opened on")
+
+        let result = try plan(stored: try rows([theirs]), opened: [opened], next: mine)
+        XCTAssertFalse(result.changed)
+        XCTAssertEqual(result.message, notSaved("Roof tiles"))
+        XCTAssertEqual(try read(result.items).first?.progress, 0.5)
+    }
+
+    /// Failure before: a second press waiting for the first was the whole list from before, so a deadline somebody else
+    /// added in between looked deleted, and was.
+    func testAWaitingPressSavesItsOwnDeadlineOnly() throws {
+        let a = deadline(UUID(), "A", progress: 1), b = deadline(UUID(), "B"), c = deadline(UUID(), "C")
+        let store = DLStore(items: [a, b])
+        var edits: [DLDeadlineEdit] = []
+        store.onItemsChanged = { _, edit in edits.append(edit) }
+        store.setProgress(b, to: 50, author: "Dan")
+        let edit = try XCTUnwrap(edits.first)
+        XCTAssertEqual(edits.count, 1)
+        XCTAssertEqual(edit.from, b)
+
+        let result = try plan(stored: try rows([a, b, c]), opened: [b], next: edit.to)
+        XCTAssertNil(result.message)
+        let saved = try read(result.items)
+        XCTAssertEqual(Set(saved.map(\.title)), ["A", "B", "C"])
+        XCTAssertEqual(saved.first { $0.title == "B" }?.progress, 0.5)
+    }
+
+    /// A first press that did not save is not somebody else's change: the second carries both.
+    func testASecondPressAfterAFailedFirstSavesBoth() throws {
+        let opened = deadline(UUID(), "A")
+        var first = opened
         first.progress = 0.5
-        first.completedAt = Date(timeIntervalSince1970: 1_800_000_100.987_654_321)
-        let save1 = try merge(backend, stored: stored0, base: base0, next: [first], baseStoredRows: rows0)
-        XCTAssertTrue(save1.changed)
-        XCTAssertTrue(save1.notAppliedIds.isEmpty)
+        var second = first
+        second.isCritical = true
+        XCTAssertNotNil(try plan(stored: try rows([opened]), opened: [first], next: second).message)
+        let result = try plan(stored: try rows([opened]), opened: [first, opened], next: second)
+        XCTAssertNil(result.message)
+        let saved = try XCTUnwrap(try read(result.items).first)
+        XCTAssertEqual(saved.progress, 0.5)
+        XCTAssertTrue(saved.isCritical)
+    }
 
-        // What the view keeps after the save: the written list read back, and its stored rows.
-        let base1 = try read(save1.items)
-        let rows1 = FirebaseBackend.canonicalDeadlineRows(save1.items, documentId: docId, projectKey: jobKey, timeZone: "Europe/London")
-        var second = try XCTUnwrap(base1.first)
-        second.progress = 1
-        second.completedAt = Date(timeIntervalSince1970: 1_800_000_200.555_555_555)
-        let save2 = try merge(backend, stored: save1.items, base: base1, next: [second], baseStoredRows: rows1)
-        XCTAssertTrue(save2.changed, "the second edit is applied")
-        XCTAssertTrue(save2.notAppliedIds.isEmpty, "never \"changed on another device\"")
-        XCTAssertEqual(try read(save2.items).first?.progress, 1)
+    /// Failure before: when the answer to a save was lost and it ran again, the person was told it was not saved.
+    func testASaveAlreadyStoredIsNotRefused() throws {
+        let opened = deadline(UUID(), "A")
+        var next = opened
+        next.progress = 1
+        let result = try plan(stored: try rows([next]), opened: [opened], next: next)
+        XCTAssertFalse(result.changed)
+        XCTAssertNil(result.message)
+    }
+
+    func testANewDeadlineIsAdded() throws {
+        let result = try plan(stored: try rows([deadline(UUID(), "A")]), opened: [], next: deadline(UUID(), "B"))
+        XCTAssertNil(result.message)
+        XCTAssertEqual(try read(result.items).map(\.title).sorted(), ["A", "B"])
     }
 
     func testUntouchedStoredItemsAreWrittenBackAsStored() throws {
-        let backend = FirebaseBackend()
         let a = UUID(), b = UUID()
-        var storedB = backend.deadlineItemMaps([deadline(b, "B")])[0]
+        var storedB = try rows([deadline(b, "B")])[0]
         storedB["webOnlyField"] = "kept"
-        let stored = backend.deadlineItemMaps([deadline(a, "A")]) + [storedB]
-        let result = try merge(backend, stored: stored, base: try read(stored), next: [deadline(a, "A", progress: 1)] + (try read(stored)).filter { $0.id == b })
+        var stored: [Any] = try rows([deadline(a, "A")])
+        stored.append(storedB)
+        stored.append("not a deadline")
+        let result = try plan(stored: stored, opened: [deadline(a, "A")], next: deadline(a, "A", progress: 1))
         XCTAssertTrue(result.changed)
-        XCTAssertEqual(result.items.first { ($0["id"] as? String)?.lowercased() == key(b) }?["webOnlyField"] as? String, "kept")
+        XCTAssertEqual(result.items.count, 3, "a row this app cannot read stays in the list")
+        let kept = result.items.compactMap { $0 as? [String: Any] }.first { ($0["id"] as? String)?.lowercased() == key(b) }
+        XCTAssertEqual(kept?["webOnlyField"] as? String, "kept")
     }
+
+    private func key(_ id: UUID) -> String { WorkDocumentKeys.storedId(for: id).lowercased() }
 
     func testDeadlinesUseServerTimeAndNoWholeListOverwrite() throws {
         let backend = try source("Project Planner/FirebaseBackend.swift")
@@ -311,6 +384,51 @@ final class IOSScanFixesTests: XCTestCase {
         XCTAssertTrue(body.contains("db.runTransaction"), "read, merge and write in one transaction")
         XCTAssertTrue(body.contains("FieldValue.serverTimestamp()"))
         XCTAssertFalse(body.contains("Timestamp(date: Date())"))
+    }
+
+    // MARK: 5b. Opening Health & Safety saves nothing (RULEBOOK 1.162.0 §39)
+
+    /// Failure before: the first person to open a job's Health & Safety saved every built-in talk into the job, and any
+    /// later save of its lists did the same.
+    func testTheBuiltInTalksAreListedAndNeverSaved() throws {
+        let builtIn = ToolboxTalkLibrary.bundledTalks()
+        XCTAssertGreaterThanOrEqual(builtIn.count, 20)
+        XCTAssertEqual(ToolboxTalkLibrary.listed(stored: []).map(\.id), builtIn.map(\.id))
+
+        var own = try XCTUnwrap(builtIn.last)
+        own.title = "Our own words"
+        let listed = ToolboxTalkLibrary.listed(stored: [own])
+        XCTAssertEqual(listed.last?.title, "Our own words", "the job's copy is shown as stored")
+        XCTAssertEqual(listed.map(\.id), builtIn.map(\.id), "in its usual place, and not listed twice")
+
+        let screen = try source("Project Planner/Views/ProjectHealthSafetyView.swift")
+        let load = try functionBody("load", in: screen)
+        XCTAssertTrue(load.contains("loadHealthSafetyData"))
+        XCTAssertFalse(load.contains("saveHealthSafetyData"))
+        XCTAssertFalse(load.contains("saveHealthSafetyChange"))
+        XCTAssertFalse(load.contains("saveChange"))
+        XCTAssertFalse(screen.contains("data.talks += "))
+    }
+
+    /// The Issue screen opens on the first talk listed. A built-in talk is dated when this phone reads the library, so by
+    /// date alone it would beat a manager's upload, and the wrong talk would be the one already chosen.
+    func testUploadsAreListedFirstAndAnIssuedTalkKeepsItsPlace() throws {
+        let builtIn = ToolboxTalkLibrary.bundledTalks()
+        func upload(_ id: String, daysAgo: Double) -> HSToolboxTalk {
+            HSToolboxTalk(
+                id: id, title: id, category: .trade, isGeneral: false, trades: [], purpose: "", keyPoints: [],
+                source: .uploaded, ownerOrganizationId: nil, status: .approved, version: 1,
+                updatedAt: Date().addingTimeInterval(-daysAgo * 86_400), fileURL: nil
+            )
+        }
+        var issued = builtIn[5]
+        issued.updatedAt = Date().addingTimeInterval(86_400)
+        let listed = ToolboxTalkLibrary.listed(stored: [issued, upload("OLD", daysAgo: 9), upload("NEW", daysAgo: 1)])
+        XCTAssertEqual(ToolboxTalkLibrary.uploadsFirst(listed).map(\.id), ["NEW", "OLD"] + builtIn.map(\.id))
+
+        let screen = try source("Project Planner/Views/ProjectHealthSafetyView.swift")
+        XCTAssertTrue(screen.contains("ToolboxTalkLibrary.uploadsFirst(vm.libraryTalks.filter"))
+        XCTAssertTrue(screen.contains("ToolboxTalkLibrary.uploadsFirst(talks.filter"))
     }
 
     // MARK: 6. "Assigned to me" is the rulebook's `tasksAssignedToViewer`

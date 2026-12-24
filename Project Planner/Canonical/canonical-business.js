@@ -20986,8 +20986,8 @@ var ProjectPlannerCanonical = (() => {
   // lib/canonical/rulebookStamp.ts
   function rulebookStamp() {
     return {
-      version: true ? "1.163.0" : "",
-      sha256: true ? "0b4ab4455d232568b06592eccdb2166a368ea3f80940ec8ea9d0ecc10f1b3b99" : ""
+      version: true ? "1.165.0" : "",
+      sha256: true ? "a0940bbb8f9fcb30714bd15ec67971914a2ffa7bfc085b10faae00b22531ee44" : ""
     };
   }
   function rulebookVersionLabel(version) {
@@ -23668,9 +23668,9 @@ var ProjectPlannerCanonical = (() => {
       const list4 = next?.[field];
       if (!Array.isArray(list4)) continue;
       const storedRows2 = rows2(before[field]);
-      if (list4.length === 0 && storedRows2.length > 0) {
-        const removed = new Set((options?.removedIds?.[field] || []).map(normalizeDocumentId));
-        removed.delete("");
+      const removed = new Set((options?.removedIds?.[field] || []).map(normalizeDocumentId));
+      removed.delete("");
+      if (list4.length === 0 && storedRows2.length > 0 && !options?.keepStoredRows) {
         const everyRowRemoved = storedRows2.every((row4) => removed.has(normalizeDocumentId(row4.id)));
         if (!everyRowRemoved) continue;
         out[field] = [];
@@ -23681,7 +23681,7 @@ var ProjectPlannerCanonical = (() => {
         const key10 = normalizeDocumentId(row4.id);
         if (key10) byId2.set(key10, row4);
       }
-      out[field] = list4.map((row4) => {
+      const written = list4.map((row4) => {
         const merged = { ...byId2.get(normalizeDocumentId(row4?.id)) ?? {} };
         for (const [key10, value] of Object.entries(row4 || {})) {
           if (value === void 0) continue;
@@ -23692,8 +23692,27 @@ var ProjectPlannerCanonical = (() => {
         if (field === "signatures") merged.status = normalizeHSSignatureStatus(merged.status);
         return merged;
       });
+      out[field] = options?.keepStoredRows ? withStoredRows(written, storedRows2, removed) : written;
     }
     return documentWriteFields(stored ? before : null, out);
+  }
+  function withStoredRows(written, storedRows2, removed) {
+    const sent = new Map(written.map((row4) => [normalizeDocumentId(row4.id), row4]));
+    sent.delete("");
+    const placed = /* @__PURE__ */ new Set();
+    const kept = [];
+    for (const row4 of storedRows2) {
+      const id2 = normalizeDocumentId(row4.id);
+      if (removed.has(id2) || placed.has(id2)) continue;
+      const change = sent.get(id2);
+      if (change) placed.add(id2);
+      kept.push(change ?? row4);
+    }
+    const added = written.filter((row4) => {
+      const id2 = normalizeDocumentId(row4.id);
+      return !removed.has(id2) && !placed.has(id2);
+    });
+    return [...added, ...kept];
   }
   function healthSafetySignatureRemovalWrites(stored, removals) {
     const row4 = record10(stored);
@@ -41550,9 +41569,13 @@ var ProjectPlannerCanonical = (() => {
       row4[field] = msOrNull(value) ?? msOrNull(change.atMs);
       dates.push(field);
     };
-    if (change.type === "created") date("due", change.dueMs);
+    const dueDate = (field, value) => {
+      row4[field] = msOrNull(value);
+      dates.push(field);
+    };
+    if (change.type === "created") dueDate("due", change.dueMs);
     else if (change.type === "rescheduled") {
-      date("from", change.fromMs);
+      dueDate("from", change.fromMs);
       date("to", change.toMs);
       row4.reason = change.reason ?? "";
     } else if (change.type === "progress") row4.progress = change.progress ?? 0;
@@ -49992,11 +50015,19 @@ Add: ${secondBookingTimeLabel(request)}?`
       return tab === "all" || deadlineItemDisplay(item, nowMs2, timeZone).tabs.includes(tab);
     });
   }
-  function byDue(a, b) {
-    const [x, y] = [at2(a.dueMs)?.getTime() ?? Infinity, at2(b.dueMs)?.getTime() ?? Infinity];
-    return x === y ? 0 : x < y ? -1 : 1;
+  function dueOrder(timeZone) {
+    const days = /* @__PURE__ */ new Map();
+    const dayOf2 = (item) => {
+      if (!days.has(item)) days.set(item, dayKeyOf7(item.dueMs, timeZone));
+      return days.get(item);
+    };
+    return (a, b) => {
+      const [x, y] = [dayOf2(a), dayOf2(b)];
+      if (x !== y) return !x ? 1 : !y ? -1 : x < y ? -1 : 1;
+      return compareNameThenId({ name: a.title, id: a.id }, { name: b.title, id: b.id });
+    };
   }
-  function sortDeadlines(items, sort) {
+  function sortDeadlines(items, sort, timeZone) {
     const words2 = (value) => (value || "").trim().toLowerCase();
     const lastIfBlank = (a, b) => a === b ? 0 : !a ? 1 : !b ? -1 : a.localeCompare(b);
     const compare2 = {
@@ -50007,6 +50038,7 @@ Add: ${secondBookingTimeLabel(request)}?`
     };
     const by = sort ? compare2[sort] : void 0;
     const rows3 = rowsOf8(items);
+    const byDue = dueOrder(timeZone);
     return by ? rows3.sort((a, b) => by(a, b) || byDue(a, b)) : rows3;
   }
   var URGENCY_ORDER = ["overdue", "today", "tomorrow", "soon", "thisWeek", "blocked", "later", "complete"];
@@ -50014,9 +50046,10 @@ Add: ${secondBookingTimeLabel(request)}?`
   function groupDeadlines(items, grouping, sort, nowMs2, timeZone) {
     const rows3 = rowsOf8(items);
     const sections = grouping === "date" ? dateSections(rows3, nowMs2, timeZone) : keyedSections(rows3, grouping, nowMs2, timeZone);
-    return sections.map((section) => ({ ...section, items: sortDeadlines(section.items, sort) }));
+    return sections.map((section) => ({ ...section, items: sortDeadlines(section.items, sort, timeZone) }));
   }
   function dateSections(items, nowMs2, timeZone) {
+    const byDue = dueOrder(timeZone);
     const placed = items.map((item) => ({ item, group: deadlineItemDisplay(item, nowMs2, timeZone).group }));
     return DEADLINE_GROUPS.map(({ key: key10, label }) => ({
       id: key10,
@@ -50032,6 +50065,7 @@ Add: ${secondBookingTimeLabel(request)}?`
       return item.assignees?.[0] || DEADLINE_LIST_COPY.nobodyResponsible;
     };
     const rank = (item) => URGENCY_ORDER.indexOf(deadlineUrgency({ status: item.status, due: at2(item.dueMs) }, nowMs2, timeZone).kind);
+    const byDue = dueOrder(timeZone);
     const sections = /* @__PURE__ */ new Map();
     for (const item of items) {
       const name = nameOf2(item);
@@ -50042,7 +50076,7 @@ Add: ${secondBookingTimeLabel(request)}?`
     return [...sections.entries()].map(([title, rows3]) => ({ title, rows: rows3.sort((a, b) => a.rank - b.rank || byDue(a.item, b.item)) })).sort((a, b) => a.rows[0].rank - b.rows[0].rank || a.title.localeCompare(b.title)).map(({ title, rows: rows3 }) => ({ id: title, title, tone: null, items: rows3.map((row4) => row4.item) }));
   }
   function deadlineEmptyText(input) {
-    if (input.filtersActive) {
+    if (input.filtersActive && !input.noDeadlines) {
       return {
         title: DEADLINE_LIST_COPY.noMatchTitle,
         message: DEADLINE_LIST_COPY.noMatchMessage,
@@ -50075,9 +50109,10 @@ Add: ${secondBookingTimeLabel(request)}?`
     const startMs = Date.parse(`${addCalendarDayKeys(today, -7)}T12:00:00.000Z`);
     const startDayKey = dayKeyOf7(startMs, timeZone);
     const offset = (ms) => calendarDaysBetween(startDayKey, dayKeyOf7(ms, timeZone));
-    const rows3 = rowsOf8(items).map((item) => ({ item, dueMs: at2(item.dueMs)?.getTime(), fromMs: at2(item.startMs)?.getTime() ?? at2(item.dueMs)?.getTime() })).filter((row4) => row4.dueMs != null).sort((a, b) => a.fromMs - b.fromMs).map(({ item, dueMs, fromMs }) => {
+    const byDue = dueOrder(timeZone);
+    const rows3 = rowsOf8(items).map((item) => ({ item, dueMs: at2(item.dueMs)?.getTime(), fromMs: at2(item.startMs)?.getTime() ?? at2(item.dueMs)?.getTime() })).filter((row4) => row4.dueMs != null).map((row4) => ({ ...row4, fromDay: offset(row4.fromMs) })).sort((a, b) => a.fromDay - b.fromDay || byDue(a.item, b.item)).map(({ item, dueMs, fromDay }) => {
       const view = deadlineItemDisplay(item, nowMs2, timeZone);
-      const from = Math.max(offset(fromMs), 0);
+      const from = Math.max(fromDay, 0);
       const to = Math.min(offset(dueMs) + 1, days);
       const dueAt = offset(dueMs) + 0.5;
       const dueDayText = deadlineDayText(dayKeyOf7(dueMs, timeZone));
@@ -50103,7 +50138,7 @@ Add: ${secondBookingTimeLabel(request)}?`
   }
   function deadlineList(input) {
     const { nowMs: nowMs2, timeZone } = input;
-    const items = rowsOf8(input.items).sort(byDue);
+    const items = rowsOf8(input.items).sort(dueOrder(timeZone));
     const tab = input.tab || "all";
     const grouping = input.grouping || "date";
     const inputs = items.map(displayInput);
@@ -50128,7 +50163,7 @@ Add: ${secondBookingTimeLabel(request)}?`
       filtersActive,
       groups,
       timeline: deadlineTimeline(shown, nowMs2, timeZone),
-      empty: groups.length > 0 ? null : deadlineEmptyText({ ...input, tab, filtersActive })
+      empty: groups.length > 0 ? null : deadlineEmptyText({ ...input, tab, filtersActive, noDeadlines: items.length === 0 })
     };
   }
 

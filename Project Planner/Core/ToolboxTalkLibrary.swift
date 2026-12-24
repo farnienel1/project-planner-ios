@@ -32,6 +32,23 @@ enum ToolboxTalkLibrary {
         return fallbackTalks(now: now)
     }
 
+    /// The talks a job lists: its own exactly as stored, first, then the built-in talks, each in its usual place (the
+    /// job's copy where it holds one, so an issued talk does not move). For showing only: the built-in talks are never
+    /// written into a job (RULEBOOK 1.162.0 §39).
+    static func listed(stored: [HSToolboxTalk], now: Date = Date()) -> [HSToolboxTalk] {
+        let builtIn = bundledTalks(now: now)
+        let builtInIds = Set(builtIn.map(\.id))
+        let storedById = Dictionary(stored.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return stored.filter { !builtInIds.contains($0.id) } + builtIn.map { storedById[$0.id] ?? $0 }
+    }
+
+    /// The order both lists show: uploads first, newest first, then the built-in talks as `listed` has them. A built-in
+    /// talk's date is only when this phone read the library, so it never counts.
+    static func uploadsFirst(_ talks: [HSToolboxTalk]) -> [HSToolboxTalk] {
+        let uploads = talks.filter { $0.source == .uploaded }.sorted { $0.updatedAt > $1.updatedAt }
+        return uploads + talks.filter { $0.source != .uploaded }
+    }
+
     static func catalogById(now: Date = Date()) -> [String: HSToolboxTalk] {
         Dictionary(bundledTalks(now: now).map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
     }

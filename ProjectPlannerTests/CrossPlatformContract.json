@@ -102166,7 +102166,7 @@
             "count": 1
           }
         ],
-        "summary": "1 of 3 complete · 0 on time · Next: Second fix, Thu 26 Nov",
+        "summary": "1 of 3 complete · 0 on time · Next: Fit-out, Thu 26 Nov",
         "tradeOptions": [
           "All trades",
           "Electrical",
@@ -102176,7 +102176,7 @@
         "locationOptions": [
           "All locations",
           "External",
-          "ground floor"
+          "Ground Floor"
         ],
         "responsibleOptions": [
           {
@@ -102206,39 +102206,6 @@
             "showFloors": true,
             "canCollapse": false,
             "rows": [
-              {
-                "id": "o",
-                "title": "Second fix",
-                "view": {
-                  "status": "onTrack",
-                  "statusLabel": "On track",
-                  "tone": "amber",
-                  "group": "thisWeek",
-                  "tabs": [
-                    "all",
-                    "thisWeek"
-                  ],
-                  "daysRemaining": 1,
-                  "dueText": "Due tomorrow",
-                  "pill": "1d",
-                  "progressPercent": 0,
-                  "expectedPercent": null,
-                  "paceText": null
-                },
-                "edge": "amber",
-                "done": false,
-                "critical": false,
-                "floors": [
-                  "ground floor"
-                ],
-                "trade": "electrical",
-                "dayText": "Thu 26 Nov 2026",
-                "movedText": null,
-                "blockedReason": null,
-                "initials": [
-                  "PJ"
-                ]
-              },
               {
                 "id": "a",
                 "title": "Fit-out",
@@ -102271,6 +102238,39 @@
                 "blockedReason": null,
                 "initials": [
                   "SL",
+                  "PJ"
+                ]
+              },
+              {
+                "id": "o",
+                "title": "Second fix",
+                "view": {
+                  "status": "onTrack",
+                  "statusLabel": "On track",
+                  "tone": "amber",
+                  "group": "thisWeek",
+                  "tabs": [
+                    "all",
+                    "thisWeek"
+                  ],
+                  "daysRemaining": 1,
+                  "dueText": "Due tomorrow",
+                  "pill": "1d",
+                  "progressPercent": 0,
+                  "expectedPercent": null,
+                  "paceText": null
+                },
+                "edge": "amber",
+                "done": false,
+                "critical": false,
+                "floors": [
+                  "ground floor"
+                ],
+                "trade": "electrical",
+                "dayText": "Thu 26 Nov 2026",
+                "movedText": null,
+                "blockedReason": null,
+                "initials": [
                   "PJ"
                 ]
               }
@@ -105025,7 +105025,8 @@
             ]
           }
         ],
-        "critical"
+        "critical",
+        "Europe/London"
       ],
       "expected": [
         {
@@ -105260,6 +105261,502 @@
           "history": []
         }
       ]
+    },
+    {
+      "function": "deadlineList",
+      "name": "two due the same day A to Z by title, one with no due date last",
+      "input": {
+        "items": [
+          {
+            "id": "2",
+            "title": "beams",
+            "location": null,
+            "locations": [],
+            "trade": null,
+            "detail": null,
+            "startMs": null,
+            "startDayKey": null,
+            "dueMs": 1795687200000,
+            "dueDayKey": null,
+            "completedAtMs": null,
+            "assignees": [],
+            "assigneeUserIds": [],
+            "company": null,
+            "status": "notStarted",
+            "progress": 0,
+            "isCritical": false,
+            "dependsOn": [],
+            "blockedReason": null,
+            "reminderDaysBefore": null,
+            "originalDueMs": null,
+            "history": [],
+            "contextKind": "Project",
+            "projectId": "job-1",
+            "createdByUserId": "u-pat",
+            "fileURL": null,
+            "fileName": null,
+            "siteAuditId": null,
+            "siteAuditTitle": null
+          },
+          {
+            "id": "1",
+            "title": "Beams",
+            "location": null,
+            "locations": [],
+            "trade": null,
+            "detail": null,
+            "startMs": null,
+            "startDayKey": null,
+            "dueMs": 1795683600000,
+            "dueDayKey": null,
+            "completedAtMs": null,
+            "assignees": [],
+            "assigneeUserIds": [],
+            "company": null,
+            "status": "notStarted",
+            "progress": 0,
+            "isCritical": false,
+            "dependsOn": [],
+            "blockedReason": null,
+            "reminderDaysBefore": null,
+            "originalDueMs": null,
+            "history": [],
+            "contextKind": "Project",
+            "projectId": "job-1",
+            "createdByUserId": "u-pat",
+            "fileURL": null,
+            "fileName": null,
+            "siteAuditId": null,
+            "siteAuditTitle": null
+          },
+          {
+            "id": "z",
+            "title": "To be agreed",
+            "location": null,
+            "locations": [],
+            "trade": "General",
+            "detail": null,
+            "startMs": null,
+            "startDayKey": null,
+            "dueMs": null,
+            "dueDayKey": null,
+            "completedAtMs": null,
+            "assignees": [],
+            "assigneeUserIds": [],
+            "company": null,
+            "status": "notStarted",
+            "progress": 0,
+            "isCritical": false,
+            "dependsOn": [],
+            "blockedReason": null,
+            "reminderDaysBefore": null,
+            "originalDueMs": null,
+            "history": [],
+            "contextKind": "Project",
+            "projectId": "job-1",
+            "createdByUserId": "u-pat",
+            "fileURL": null,
+            "fileName": null,
+            "siteAuditId": null,
+            "siteAuditTitle": null
+          },
+          {
+            "id": "3",
+            "title": "Alarm test",
+            "location": null,
+            "locations": [],
+            "trade": null,
+            "detail": null,
+            "startMs": null,
+            "startDayKey": null,
+            "dueMs": 1795694400000,
+            "dueDayKey": null,
+            "completedAtMs": null,
+            "assignees": [],
+            "assigneeUserIds": [],
+            "company": null,
+            "status": "notStarted",
+            "progress": 0,
+            "isCritical": false,
+            "dependsOn": [],
+            "blockedReason": null,
+            "reminderDaysBefore": null,
+            "originalDueMs": null,
+            "history": [],
+            "contextKind": "Project",
+            "projectId": "job-1",
+            "createdByUserId": "u-pat",
+            "fileURL": null,
+            "fileName": null,
+            "siteAuditId": null,
+            "siteAuditTitle": null
+          }
+        ],
+        "nowMs": 1795600800000,
+        "timeZone": "Europe/London"
+      },
+      "expected": {
+        "tabs": [
+          {
+            "key": "all",
+            "label": "All",
+            "count": 4
+          },
+          {
+            "key": "overdue",
+            "label": "Overdue",
+            "count": 0
+          },
+          {
+            "key": "thisWeek",
+            "label": "This week",
+            "count": 3
+          },
+          {
+            "key": "behindPace",
+            "label": "Behind pace",
+            "count": 0
+          },
+          {
+            "key": "completed",
+            "label": "Completed",
+            "count": 0
+          }
+        ],
+        "summary": "0 of 4 complete · 0 on time · Next: Alarm test, Thu 26 Nov",
+        "tradeOptions": [
+          "All trades",
+          "General"
+        ],
+        "locationOptions": [
+          "All locations"
+        ],
+        "responsibleOptions": [
+          {
+            "value": "Everyone",
+            "label": "Everyone"
+          }
+        ],
+        "responsibleValue": "Everyone",
+        "filtersActive": false,
+        "groups": [
+          {
+            "id": "thisWeek",
+            "title": "This week",
+            "tone": "amber",
+            "showFloors": true,
+            "canCollapse": false,
+            "rows": [
+              {
+                "id": "3",
+                "title": "Alarm test",
+                "view": {
+                  "status": "onTrack",
+                  "statusLabel": "On track",
+                  "tone": "amber",
+                  "group": "thisWeek",
+                  "tabs": [
+                    "all",
+                    "thisWeek"
+                  ],
+                  "daysRemaining": 1,
+                  "dueText": "Due tomorrow",
+                  "pill": "1d",
+                  "progressPercent": 0,
+                  "expectedPercent": null,
+                  "paceText": null
+                },
+                "edge": "amber",
+                "done": false,
+                "critical": false,
+                "floors": [],
+                "trade": null,
+                "dayText": "Thu 26 Nov 2026",
+                "movedText": null,
+                "blockedReason": null,
+                "initials": []
+              },
+              {
+                "id": "1",
+                "title": "Beams",
+                "view": {
+                  "status": "onTrack",
+                  "statusLabel": "On track",
+                  "tone": "amber",
+                  "group": "thisWeek",
+                  "tabs": [
+                    "all",
+                    "thisWeek"
+                  ],
+                  "daysRemaining": 1,
+                  "dueText": "Due tomorrow",
+                  "pill": "1d",
+                  "progressPercent": 0,
+                  "expectedPercent": null,
+                  "paceText": null
+                },
+                "edge": "amber",
+                "done": false,
+                "critical": false,
+                "floors": [],
+                "trade": null,
+                "dayText": "Thu 26 Nov 2026",
+                "movedText": null,
+                "blockedReason": null,
+                "initials": []
+              },
+              {
+                "id": "2",
+                "title": "beams",
+                "view": {
+                  "status": "onTrack",
+                  "statusLabel": "On track",
+                  "tone": "amber",
+                  "group": "thisWeek",
+                  "tabs": [
+                    "all",
+                    "thisWeek"
+                  ],
+                  "daysRemaining": 1,
+                  "dueText": "Due tomorrow",
+                  "pill": "1d",
+                  "progressPercent": 0,
+                  "expectedPercent": null,
+                  "paceText": null
+                },
+                "edge": "amber",
+                "done": false,
+                "critical": false,
+                "floors": [],
+                "trade": null,
+                "dayText": "Thu 26 Nov 2026",
+                "movedText": null,
+                "blockedReason": null,
+                "initials": []
+              }
+            ]
+          },
+          {
+            "id": "later",
+            "title": "Later",
+            "tone": null,
+            "showFloors": true,
+            "canCollapse": false,
+            "rows": [
+              {
+                "id": "z",
+                "title": "To be agreed",
+                "view": {
+                  "status": "onTrack",
+                  "statusLabel": "On track",
+                  "tone": "primary",
+                  "group": "later",
+                  "tabs": [
+                    "all"
+                  ],
+                  "daysRemaining": null,
+                  "dueText": "No due date",
+                  "pill": "—",
+                  "progressPercent": 0,
+                  "expectedPercent": null,
+                  "paceText": null
+                },
+                "edge": null,
+                "done": false,
+                "critical": false,
+                "floors": [],
+                "trade": "General",
+                "dayText": "",
+                "movedText": null,
+                "blockedReason": null,
+                "initials": []
+              }
+            ]
+          }
+        ],
+        "timeline": {
+          "days": 42,
+          "startDayKey": "2026-11-18",
+          "todayAt": 7.5,
+          "weeks": [
+            "w/c 18 Nov",
+            "w/c 25 Nov",
+            "w/c 2 Dec",
+            "w/c 9 Dec",
+            "w/c 16 Dec",
+            "w/c 23 Dec"
+          ],
+          "rows": [
+            {
+              "id": "3",
+              "title": "Alarm test",
+              "view": {
+                "status": "onTrack",
+                "statusLabel": "On track",
+                "tone": "amber",
+                "group": "thisWeek",
+                "tabs": [
+                  "all",
+                  "thisWeek"
+                ],
+                "daysRemaining": 1,
+                "dueText": "Due tomorrow",
+                "pill": "1d",
+                "progressPercent": 0,
+                "expectedPercent": null,
+                "paceText": null
+              },
+              "critical": false,
+              "whenText": "Thu 26 Nov",
+              "dueDayText": "Thu 26 Nov",
+              "bar": {
+                "from": 8,
+                "days": 1
+              },
+              "dueAt": 8.5
+            },
+            {
+              "id": "1",
+              "title": "Beams",
+              "view": {
+                "status": "onTrack",
+                "statusLabel": "On track",
+                "tone": "amber",
+                "group": "thisWeek",
+                "tabs": [
+                  "all",
+                  "thisWeek"
+                ],
+                "daysRemaining": 1,
+                "dueText": "Due tomorrow",
+                "pill": "1d",
+                "progressPercent": 0,
+                "expectedPercent": null,
+                "paceText": null
+              },
+              "critical": false,
+              "whenText": "Thu 26 Nov",
+              "dueDayText": "Thu 26 Nov",
+              "bar": {
+                "from": 8,
+                "days": 1
+              },
+              "dueAt": 8.5
+            },
+            {
+              "id": "2",
+              "title": "beams",
+              "view": {
+                "status": "onTrack",
+                "statusLabel": "On track",
+                "tone": "amber",
+                "group": "thisWeek",
+                "tabs": [
+                  "all",
+                  "thisWeek"
+                ],
+                "daysRemaining": 1,
+                "dueText": "Due tomorrow",
+                "pill": "1d",
+                "progressPercent": 0,
+                "expectedPercent": null,
+                "paceText": null
+              },
+              "critical": false,
+              "whenText": "Thu 26 Nov",
+              "dueDayText": "Thu 26 Nov",
+              "bar": {
+                "from": 8,
+                "days": 1
+              },
+              "dueAt": 8.5
+            }
+          ],
+          "empty": null
+        },
+        "empty": null
+      }
+    },
+    {
+      "function": "deadlineList",
+      "name": "no deadlines at all, with a filter on",
+      "input": {
+        "items": [],
+        "search": "volt",
+        "canManage": true,
+        "contextKind": "Project",
+        "nowMs": 1795600800000,
+        "timeZone": "Europe/London"
+      },
+      "expected": {
+        "tabs": [
+          {
+            "key": "all",
+            "label": "All",
+            "count": 0
+          },
+          {
+            "key": "overdue",
+            "label": "Overdue",
+            "count": 0
+          },
+          {
+            "key": "thisWeek",
+            "label": "This week",
+            "count": 0
+          },
+          {
+            "key": "behindPace",
+            "label": "Behind pace",
+            "count": 0
+          },
+          {
+            "key": "completed",
+            "label": "Completed",
+            "count": 0
+          }
+        ],
+        "summary": "0 of 0 complete · 0 on time",
+        "tradeOptions": [
+          "All trades"
+        ],
+        "locationOptions": [
+          "All locations"
+        ],
+        "responsibleOptions": [
+          {
+            "value": "Everyone",
+            "label": "Everyone"
+          }
+        ],
+        "responsibleValue": "Everyone",
+        "filtersActive": true,
+        "groups": [],
+        "timeline": {
+          "days": 42,
+          "startDayKey": "2026-11-18",
+          "todayAt": 7.5,
+          "weeks": [
+            "w/c 18 Nov",
+            "w/c 25 Nov",
+            "w/c 2 Dec",
+            "w/c 9 Dec",
+            "w/c 16 Dec",
+            "w/c 23 Dec"
+          ],
+          "rows": [],
+          "empty": {
+            "title": "Nothing to plot",
+            "message": "Deadlines with a due date appear here as bars."
+          }
+        },
+        "empty": {
+          "title": "No deadlines yet",
+          "message": "Add the key dates for this project — first fix, sign-offs, handovers — and they will show here in order of urgency.",
+          "action": "add",
+          "actionLabel": "Add deadline"
+        }
+      }
     },
     {
       "function": "groupDeadlines",
