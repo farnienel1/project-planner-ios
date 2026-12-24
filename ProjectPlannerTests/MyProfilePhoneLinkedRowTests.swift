@@ -395,6 +395,16 @@ final class MyProfilePhoneLinkedRowTests: XCTestCase {
         XCTAssertEqual(failed.errorMessage, "Saved. Updating your Operatives record failed: Missing or insufficient permissions.")
     }
 
+    /// RULEBOOK 1.159.0 §11 `profileSaveStepFailedText`: Edit User names the person whose Operatives row was not updated.
+    func testAStaffSaveSaysWhoseOperativesRowWasNotUpdated() {
+        let failed = LinkedRowCopyResult.failed("Missing or insufficient permissions.")
+        XCTAssertEqual(
+            failed.message(actor: .staff, name: "TEST-Ann Lee"),
+            "TEST-Ann Lee's profile was saved, but updating their Operatives record failed: Missing or insufficient permissions. Open their profile and check it."
+        )
+        XCTAssertNil(LinkedRowCopyResult.written("r").message(actor: .staff, name: "TEST-Ann Lee"))
+    }
+
     func testAnUnansweredRulebookIsShownNotSaved() {
         let message = LinkedRowCopyResult.rulebookUnavailable.errorMessage
         XCTAssertNotNil(message)

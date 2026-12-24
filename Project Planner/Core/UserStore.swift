@@ -3271,7 +3271,7 @@ class UserStore: ObservableObject {
                 }
             )
         )
-        if let message = result.errorMessage {
+        if let message = result.message(actor: actor, name: saved.fullName) {
             lastLinkedRowCopyError = message
             print("🔥🔥🔥 DEBUG: linked operatives row copy for \(saved.id): \(result)")
         }
@@ -4345,7 +4345,7 @@ class UserStore: ObservableObject {
                 tradeTypeCustom: updated.tradeTypeCustom
             )
             organizationUsers[index] = updated
-            await syncStaffTradeFromUserToRoster(user: updated, operativeStore: operativeStore)
+            lastLinkedRowCopyError = await syncStaffTradeFromUserToRoster(user: updated, operativeStore: operativeStore)
             await loadOrganizationUsers()
             return true
         } catch {
@@ -4354,29 +4354,38 @@ class UserStore: ObservableObject {
         }
     }
 
-    private func syncStaffTradeFromUserToRoster(user: AppUser, operativeStore: OperativeStore) async {
+    /// Nil when the copy succeeded or had nothing to write, else what to show (RULEBOOK 1.159.0 §11
+    /// `profileSaveStepFailedText`): the profile itself is saved.
+    private func syncStaffTradeFromUserToRoster(user: AppUser, operativeStore: OperativeStore) async -> String? {
         let email = user.email.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !email.isEmpty else { return }
+        guard !email.isEmpty else { return nil }
         if user.permissions.operativeMode || user.role == .operative,
            var op = Self.syncTargetOperativeRow(for: user, in: operativeStore.operatives) {
-            guard op.tradeTypePreset != user.tradeTypePreset || op.tradeTypeCustom != user.tradeTypeCustom else { return }
+            guard op.tradeTypePreset != user.tradeTypePreset || op.tradeTypeCustom != user.tradeTypeCustom else { return nil }
             op.tradeTypePreset = user.tradeTypePreset
             op.tradeTypeCustom = user.tradeTypeCustom
             op.updatedAt = Date()
-            await operativeStore.updateOperative(op, checkDuplicate: false)
-            return
+            operativeStore.errorMessage = nil
+            // A row that is gone sets no message: it is never made again, and nothing is wrong with the profile.
+            guard await !operativeStore.updateOperative(op, checkDuplicate: false), let refusal = operativeStore.errorMessage else { return nil }
+            return CanonicalBusinessEngine.operativesRecordFailedText(
+                actor: .staff,
+                name: user.fullName,
+                reason: refusal.replacingOccurrences(of: "\(op.name) was not saved. ", with: "")
+            )
         }
         if user.permissions.manager || user.role == .manager,
            let idx = operativeStore.managers.firstIndex(where: {
                $0.email.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) == email
            }) {
             var m = operativeStore.managers[idx]
-            guard m.tradeTypePreset != user.tradeTypePreset || m.tradeTypeCustom != user.tradeTypeCustom else { return }
+            guard m.tradeTypePreset != user.tradeTypePreset || m.tradeTypeCustom != user.tradeTypeCustom else { return nil }
             m.tradeTypePreset = user.tradeTypePreset
             m.tradeTypeCustom = user.tradeTypeCustom
             m.updatedAt = Date()
             await operativeStore.updateManager(m)
         }
+        return nil
     }
 
     func updateManagerDayRate(

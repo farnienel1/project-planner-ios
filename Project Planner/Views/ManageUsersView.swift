@@ -4657,6 +4657,8 @@ struct EditUserView: View {
             )
         }
 
+        // The profile was saved, but the copy onto the person's own Operatives row failed: shown, never silent.
+        var rowCopyFailure: String?
         var tradeSuccess = true
         if canEditPermissionsMatrix && tradeDirty {
             tradeSuccess = await userStore.updateUserStaffTrade(
@@ -4665,6 +4667,7 @@ struct EditUserView: View {
                 tradeTypeCustom: trimmedC.isEmpty ? nil : trimmedC,
                 operativeStore: operativeStore
             )
+            if tradeSuccess { rowCopyFailure = userStore.lastLinkedRowCopyError }
         }
 
         var employmentTypeSuccess = true
@@ -4774,6 +4777,7 @@ struct EditUserView: View {
 
         var identitySuccess = true
         if canEditIdentityDetails && identityDirty {
+            userStore.lastLinkedRowCopyError = nil
             identitySuccess = await userStore.updateUserIdentityProfile(
                 userId: user.id,
                 firstName: editFirstName,
@@ -4784,6 +4788,7 @@ struct EditUserView: View {
                     : editMobile.trimmingCharacters(in: .whitespacesAndNewlines),
                 operativeStore: operativeStore
             )
+            if identitySuccess, let failure = userStore.lastLinkedRowCopyError { rowCopyFailure = failure }
         }
 
         if didPersistPermissions && permissionsSuccess {
@@ -4800,8 +4805,13 @@ struct EditUserView: View {
             showingEmploymentTypeEffectiveDatePicker = false
             selfBookOffConfirmationAccepted = false
             if identitySuccess && permissionsSuccess && activeSuccess && operativeDetailsSuccess && managerDayRateSuccess && tradeSuccess && employmentTypeSuccess && employmentStartSuccess && annualLeaveEnabledSuccess && annualLeaveSuccess && billingSuccess {
-                dismiss()
-                Feedback.saved(true)
+                if let rowCopyFailure {
+                    saveErrorMessage = rowCopyFailure
+                    Feedback.saved(false)
+                } else {
+                    dismiss()
+                    Feedback.saved(true)
+                }
             } else {
                 if !permissionsSuccess {
                     // A refused permission save shows the stored flags again, never the unsaved ones.

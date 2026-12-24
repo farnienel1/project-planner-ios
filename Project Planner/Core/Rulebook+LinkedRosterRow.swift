@@ -62,21 +62,34 @@ nonisolated enum LinkedRowCopyResult: Equatable, Sendable {
     /// A read or the write failed.
     case failed(String)
 
-    /// The text My Profile shows instead of "saved" (web: "Saved. Updating your Operatives record failed: …"). Nil
-    /// when nothing went wrong.
-    var errorMessage: String? {
+    /// The text shown instead of "saved" (`profileSaveStepFailedText`): My Profile (`selfSave`) or Edit User (`staff`,
+    /// which names the person). Nil when nothing went wrong.
+    func message(actor: RulebookLinkedRosterRowActor, name: String? = nil) -> String? {
         switch self {
         case .rulebookUnavailable:
-            return "Saved. Updating your Operatives record failed: the rules could not be read on this phone."
+            return CanonicalBusinessEngine.operativesRecordFailedText(
+                actor: actor, name: name, reason: "the rules could not be read on this phone."
+            )
         case .failed(let reason):
-            return "Saved. Updating your Operatives record failed: \(reason)"
+            return CanonicalBusinessEngine.operativesRecordFailedText(actor: actor, name: name, reason: reason)
         default:
             return nil
         }
     }
+
+    /// My Profile's own text.
+    var errorMessage: String? { message(actor: .selfSave) }
 }
 
 extension CanonicalBusinessEngine {
+    /// `profileSaveStepFailedText({ step: 'operativesRecord', actor, name, reason })` (1.159.0): the profile was saved,
+    /// but the copy onto the person's own Operatives row failed.
+    nonisolated static func operativesRecordFailedText(actor: RulebookLinkedRosterRowActor, name: String?, reason: String) -> String {
+        let input: [String: Any] = ["step": "operativesRecord", "actor": actor.rawValue, "name": name ?? "", "reason": reason]
+        return callJSON("profileSaveStepFailedText", arguments: [input]) as? String
+            ?? "Saved. Updating the Operatives record failed: \(reason)"
+    }
+
     /// `LINKED_ROW_SELF_FIELDS`. Nil when the script did not load.
     nonisolated static var linkedRowSelfFields: [String]? {
         constant("LINKED_ROW_SELF_FIELDS", as: [String].self)
