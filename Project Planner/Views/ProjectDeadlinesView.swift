@@ -32,7 +32,8 @@ struct ProjectDeadlinesView: View {
     /// Saves run one after another, so two quick changes are both kept.
     @State private var persistTask: Task<Void, Never>?
 
-    private var canManage: Bool { !userStore.isOperativeMode() }
+    /// RULEBOOK 1.166.0 §23 `canManageDeadlines`.
+    private var canManage: Bool { userStore.canManageDeadlines() }
     private var contextKind: String { project.isSmallWorksDocument ? "Small Work" : "Project" }
     private var authorName: String { userStore.currentUser?.fullName ?? userStore.currentUser?.email ?? "Unknown" }
     private var projectNotificationName: String {

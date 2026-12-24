@@ -785,9 +785,11 @@ struct OvertimeLinesView: View {
         .onDisappear { listeners.stop() }
         .task(id: subjectId) { await loadReports() }
         .sheet(item: $cog) { target in
-            OvertimeCogSheet(booking: target.booking, organization: org) { start, end, multiplier in
+            OvertimeCogSheet(booking: target.booking, requestLine: target.requestLine, organization: org) { start, end, multiplier in
                 cog = nil
-                let event = OvertimeChoiceEvent.cog(start: start, end: end, multiplier: multiplier)
+                let event = OvertimeChoiceEvent.cog(
+                    booking: target.booking, requestLine: target.requestLine, start: start, end: end, multiplier: multiplier
+                )
                 switch target.kind {
                 case .direct:
                     Task { await direct(target.booking, action: .edit(start: start, end: end, multiplier: multiplier), organization: org) }
@@ -1032,7 +1034,7 @@ struct OvertimeLinesView: View {
                                 identifierPrefix: "overtime.review",
                                 onCross: { decide(line.bookingId, event: .cross) },
                                 onTick: { decide(line.bookingId, event: .tick) },
-                                onCog: { cog = OvertimeCogTarget(booking: booking, kind: .decision) }
+                                onCog: { cog = OvertimeCogTarget(booking: booking, kind: .decision, requestLine: line) }
                             )
                             .disabled(busy || !isOnline)
                         }
@@ -1392,6 +1394,8 @@ struct OvertimeCogTarget: Identifiable {
     enum Kind { case direct, choice, decision }
     let booking: OvertimeBookingInput
     let kind: Kind
+    /// The request line being decided (`.decision`): the cog opens at the times and the rate the person asked for.
+    var requestLine: OvertimeRequestLine?
     var id: String { "\(booking.lookupKey)|\(kind)" }
 }
 
@@ -1407,7 +1411,10 @@ struct OvertimeDeletePrompt {
 /// figure struck through on its own line, the new one under it.
 struct OvertimeCogSheet: View {
     let booking: OvertimeBookingInput
+    let requestLine: OvertimeRequestLine?
     let organization: [String: Any]
+    /// `overtimeCogStart`. An end left as it opened may be off the quarter hour; the picker offers only quarter hours beside it.
+    private let opened: OvertimeChoice.Edit
     let onSave: (String, String, Double?) -> Void
     let onCancel: () -> Void
 
@@ -1417,17 +1424,23 @@ struct OvertimeCogSheet: View {
 
     init(
         booking: OvertimeBookingInput,
+        requestLine: OvertimeRequestLine? = nil,
         organization: [String: Any],
         onSave: @escaping (String, String, Double?) -> Void,
         onCancel: @escaping () -> Void
     ) {
         self.booking = booking
+        self.requestLine = requestLine
         self.organization = organization
         self.onSave = onSave
         self.onCancel = onCancel
-        _start = State(initialValue: (booking.workStartTime?.isEmpty == false ? booking.workStartTime : nil) ?? "07:30")
-        _end = State(initialValue: (booking.workEndTime?.isEmpty == false ? booking.workEndTime : nil) ?? "16:00")
-        _multiplier = State(initialValue: booking.otMultiplierOverride)
+        // The script did not answer: the preview does not either, so nothing can be saved.
+        let opened = CanonicalBusinessEngine.overtimeCogStart(booking, requestLine: requestLine)
+            ?? OvertimeChoice.Edit(start: booking.workStartTime ?? "", end: booking.workEndTime ?? "", multiplier: booking.otMultiplierOverride)
+        self.opened = opened
+        _start = State(initialValue: opened.start)
+        _end = State(initialValue: opened.end)
+        _multiplier = State(initialValue: opened.multiplier)
     }
 
     private static let quarterHours: [String] = (0..<96).map { String(format: "%02d:%02d", $0 / 4, ($0 % 4) * 15) }
@@ -1438,12 +1451,14 @@ struct OvertimeCogSheet: View {
 
     private var rateChoices: [Double] {
         var steps = CanonicalBusinessEngine.overtimeMultiplierSteps
-        if let stored = booking.otMultiplierOverride, !steps.contains(where: { abs($0 - stored) < 0.0001 }) { steps.append(stored) }
+        for stored in [booking.otMultiplierOverride, opened.multiplier].compactMap({ $0 }) where !steps.contains(where: { abs($0 - stored) < 0.0001 }) {
+            steps.append(stored)
+        }
         return steps
     }
 
     var body: some View {
-        let preview = CanonicalBusinessEngine.overtimeCogPreview(booking, organization: organization, start: start, end: end, multiplier: multiplier)
+        let preview = CanonicalBusinessEngine.overtimeCogPreview(booking, requestLine: requestLine, organization: organization, start: start, end: end, multiplier: multiplier)
         let orgRate = CanonicalBusinessEngine.organizationOvertimeMultiplier(organization, dayKey: booking.dayKey) ?? 1.5
         let saveDisabled = preview == nil || preview?.error != nil || preview?.changed != true
         let changed = preview?.changed == true
@@ -1457,13 +1472,13 @@ struct OvertimeCogSheet: View {
                     PPGroupedCard {
                         pickerRow(title: "Start", symbol: "play.fill", family: .plan, identifier: "overtime.cog.start") {
                             Picker("Start", selection: $start) {
-                                ForEach(clockChoices(including: start), id: \.self) { Text($0).tag($0) }
+                                ForEach(clockChoices(including: opened.start), id: \.self) { Text($0).tag($0) }
                             }
                         }
                         PPRowDivider()
                         pickerRow(title: "Finish", symbol: "stop.fill", family: .plan, identifier: "overtime.cog.finish") {
                             Picker("Finish", selection: $end) {
-                                ForEach(clockChoices(including: end), id: \.self) { Text($0).tag($0) }
+                                ForEach(clockChoices(including: opened.end), id: \.self) { Text($0).tag($0) }
                             }
                         }
                         PPRowDivider()

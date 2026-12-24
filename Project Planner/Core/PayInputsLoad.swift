@@ -129,13 +129,18 @@ enum PayInputsLoad {
         managerScheduleStore: ManagerScheduleStore,
         from periodStart: Date
     ) async {
+        _ = firebaseBackend.noteScheduleNeedsDate(periodStart)
+        await reloadBookings(bookingStore: bookingStore, managerScheduleStore: managerScheduleStore)
+    }
+
+    /// Both booking lists read again from the server, and waited for.
+    static func reloadBookings(bookingStore: BookingStore, managerScheduleStore: ManagerScheduleStore) async {
         func waitForLoads() async {
             for _ in 0..<Int(signingReadWaitSeconds / 0.1) {
                 if !bookingStore.isLoading && !managerScheduleStore.isLoading { return }
                 try? await Task.sleep(nanoseconds: 100_000_000)
             }
         }
-        _ = firebaseBackend.noteScheduleNeedsDate(periodStart)
         // A read already running may have started before the last change, so it is not the one that counts.
         await waitForLoads()
         bookingStore.loadData()

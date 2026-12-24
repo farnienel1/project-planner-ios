@@ -540,11 +540,12 @@ nonisolated struct OvertimeChoice: Codable, Hashable, Sendable {
     }
 }
 
-/// 1.33.0 `OvertimeChoiceEvent`: a tap on ✓, ✕, a saved cog, or a reset.
+/// 1.33.0 `OvertimeChoiceEvent`: a tap on ✓, ✕, a saved cog, or a reset. The cog's `booking` (1.167.0) and, when a request
+/// is decided, its `requestLine` name the times that may stay as they are; any other goes in quarter hours.
 nonisolated enum OvertimeChoiceEvent: Hashable, Sendable {
     case tick
     case cross
-    case cog(start: String, end: String, multiplier: Double?)
+    case cog(booking: OvertimeBookingInput, requestLine: OvertimeRequestLine?, start: String, end: String, multiplier: Double?)
     case reset
 
     var json: [String: Any] {
@@ -552,8 +553,11 @@ nonisolated enum OvertimeChoiceEvent: Hashable, Sendable {
         case .tick: return ["kind": "tick"]
         case .cross: return ["kind": "cross"]
         case .reset: return ["kind": "reset"]
-        case .cog(let start, let end, let multiplier):
-            return ["kind": "cog", "start": start, "end": end, "multiplier": RulebookJSON.orNull(multiplier)]
+        case .cog(let booking, let requestLine, let start, let end, let multiplier):
+            return [
+                "kind": "cog", "booking": booking.json, "requestLine": RulebookJSON.orNull(requestLine.flatMap { RulebookJSON.object($0) }),
+                "start": start, "end": end, "multiplier": RulebookJSON.orNull(multiplier),
+            ]
         }
     }
 }
@@ -939,9 +943,23 @@ extension CanonicalBusinessEngine {
         return RulebookJSON.decode(OvertimeStrikeOutcome.self, from: callJSON("overtimeStrikeOutcome", arguments: [input]))
     }
 
-    /// `overtimeCogPreview`.
+    /// `overtimeCogStart({ booking, requestLine })` (1.167.0): the start, finish and rate the ⚙ opens at — the booking's, or
+    /// for whoever decides a request the ones the person asked for. Nil when the script did not answer.
+    nonisolated static func overtimeCogStart(
+        _ booking: OvertimeBookingInput,
+        requestLine: OvertimeRequestLine?
+    ) -> OvertimeChoice.Edit? {
+        let input: [String: Any] = [
+            "booking": booking.json,
+            "requestLine": RulebookJSON.orNull(requestLine.flatMap { RulebookJSON.object($0) }),
+        ]
+        return RulebookJSON.decode(OvertimeChoice.Edit.self, from: callJSON("overtimeCogStart", arguments: [input]))
+    }
+
+    /// `overtimeCogPreview`. `requestLine`: the request line being decided (1.167.0).
     nonisolated static func overtimeCogPreview(
         _ booking: OvertimeBookingInput,
+        requestLine: OvertimeRequestLine? = nil,
         organization: [String: Any],
         start: String,
         end: String,
@@ -949,6 +967,7 @@ extension CanonicalBusinessEngine {
     ) -> OvertimeCogPreview? {
         let input: [String: Any] = [
             "booking": booking.json,
+            "requestLine": RulebookJSON.orNull(requestLine.flatMap { RulebookJSON.object($0) }),
             "organization": organization,
             "timeZone": overtimeTimeZone,
             "start": start,

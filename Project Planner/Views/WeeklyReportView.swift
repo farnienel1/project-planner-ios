@@ -903,10 +903,17 @@ struct WeeklyReportView: View {
             }
             // RULEBOOK 1.150.0 §7: approvals made on any device, read before the warnings are listed.
             let clashApprovalsRead = await WarningResolutionStore.shared.readFromServer(organizationId: organizationId)
+            // RULEBOOK 1.166.0 §7: bookings that could not be loaded stop the report below, with everything else that
+            // could not be read (`reportReadsCheck`), so no warnings are worked out from the phone's own copy.
+            let bookingsFailed = await ReportReads.bookingsFailed(
+                bookingStore: bookingStore, managerScheduleStore: managerScheduleStore
+            )
             // The report's own range is scanned (§7); the live Warnings window is not used.
-            guard await refreshReportWarnings() else {
-                await MainActor.run { isGenerating = false }
-                return
+            if !bookingsFailed {
+                guard await refreshReportWarnings() else {
+                    await MainActor.run { isGenerating = false }
+                    return
+                }
             }
             if let blocked = PayInputsLoad.blockMessage(state: .loaded, organization: firebaseBackend.currentOrganization, scope: .othersPay) {
                 await MainActor.run {
@@ -927,6 +934,7 @@ struct WeeklyReportView: View {
             await MainActor.run { formerPeople = former }
             guard let feed = await loadTimesheetFeed(
                 organizationId: organizationId,
+                bookingsFailed: bookingsFailed,
                 payRateHistoryRead: history != nil,
                 clashApprovalsRead: clashApprovalsRead
             ) else {
@@ -987,11 +995,12 @@ struct WeeklyReportView: View {
     }
 
     /// RULEBOOK 1.150.0 §7: the stored timesheets behind the report (`weeklyReportTimesheetReads`) and what they add to
-    /// it (`weeklyReportTimesheetInputs`). Nil when the report must stop: somebody's timesheets, the pay-rate history or
-    /// the approved clashes could not be read (`message` says which and who, `reportReadsCheck`), or another company was
+    /// it (`weeklyReportTimesheetInputs`). Nil when the report must stop: somebody's timesheets, the pay-rate history,
+    /// the approved clashes or the bookings could not be read (`message` says which and who, `reportReadsCheck`), or another company was
     /// opened meanwhile. Nothing is saved.
     private func loadTimesheetFeed(
         organizationId: String,
+        bookingsFailed: Bool,
         payRateHistoryRead: Bool,
         clashApprovalsRead: Bool
     ) async -> WeeklyReportTimesheetFeed? {
@@ -1011,6 +1020,7 @@ struct WeeklyReportView: View {
         }
         guard firebaseBackend.currentOrganization?.firestoreDocumentId == organizationId else { return nil }
         let check = ReportReads.check(
+            bookingsFailed: bookingsFailed,
             timesheetsFailedNames: read.failedNames,
             payRateHistoryFailed: !payRateHistoryRead,
             clashApprovalsFailed: !clashApprovalsRead

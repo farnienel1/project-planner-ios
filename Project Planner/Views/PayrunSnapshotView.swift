@@ -258,8 +258,14 @@ struct PayrunSnapshotView: View {
             try await backend.readStoredTimesheets(organizationId: organizationId, userId: userId)
         }
         let records = try? await (overtime, claims)
+        // 1.166.0: the bookings say which overtime reports are out of date.
+        let bookingsFailed = await ReportReads.bookingsFailed(
+            bookingStore: bookingStore, managerScheduleStore: managerScheduleStore
+        )
         guard backend.currentOrganization?.firestoreDocumentId == organizationId else { return }
-        let check = ReportReads.check(timesheetsFailedNames: timesheets.failedNames, payrunRecordsFailed: records == nil)
+        let check = ReportReads.check(
+            bookingsFailed: bookingsFailed, timesheetsFailedNames: timesheets.failedNames, payrunRecordsFailed: records == nil
+        )
         guard let (overtimeRecords, claimRecords) = records, check?.ready == true else {
             loadError = check?.message ?? "The snapshot could not be loaded."
             return

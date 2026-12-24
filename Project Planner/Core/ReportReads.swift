@@ -59,14 +59,26 @@ enum ReportReads {
         return (documents, failed.map(\.name))
     }
 
+    /// `bookingsFailed` (1.166.0): whether the bookings a report reads could not be loaded, so that the phone still holds
+    /// its own older copy. A read that failed is made again first and waited for, which is also what Retry does.
+    @MainActor
+    static func bookingsFailed(bookingStore: BookingStore, managerScheduleStore: ManagerScheduleStore) async -> Bool {
+        func failed() -> Bool { bookingStore.lastLoadFailed || managerScheduleStore.lastLoadFailed }
+        guard failed() else { return false }
+        await PayInputsLoad.reloadBookings(bookingStore: bookingStore, managerScheduleStore: managerScheduleStore)
+        return failed()
+    }
+
     /// `reportReadsCheck(input)`. Nil when the script did not answer (the report is not built either).
     static func check(
+        bookingsFailed: Bool = false,
         timesheetsFailedNames: [String] = [],
         payRateHistoryFailed: Bool = false,
         clashApprovalsFailed: Bool = false,
         payrunRecordsFailed: Bool = false
     ) -> Check? {
         let input: [String: Any] = [
+            "bookingsFailed": bookingsFailed,
             "timesheetsFailedNames": timesheetsFailedNames,
             "payRateHistoryFailed": payRateHistoryFailed,
             "clashApprovalsFailed": clashApprovalsFailed,

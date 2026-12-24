@@ -52,25 +52,53 @@ nonisolated struct RulebookToolboxChange: Sendable {
         return RulebookToolboxChange(function: "toolboxTalkIssueWrite", input: RulebookJSONBox(object: input))
     }
 
-    /// `toolboxTalkAddRecipientsWrite`.
+    /// `toolboxTalkAddRecipientsWrite`. `earlierTry` (1.166.0): only when an earlier try got no answer, so it may be
+    /// stored: when it was first made and everyone its tries added. Whoever of them is on the talk by now is told too.
     static func addRecipients(
         issueId: String,
         addedUserIds: [String],
         sender: [String: Any],
         job: [String: Any],
-        now: Date
+        now: Date,
+        earlierTry: ToolboxAddTry? = nil
     ) -> RulebookToolboxChange {
         var input = job
         input["issueId"] = issueId
         input["addedUserIds"] = addedUserIds
         input["sender"] = sender
         input["nowMs"] = (now.timeIntervalSince1970 * 1000).rounded()
+        if let earlierTry {
+            input["earlierTry"] = [
+                "nowMs": (earlierTry.at.timeIntervalSince1970 * 1000).rounded(),
+                "addedUserIds": earlierTry.userIds,
+            ] as [String: Any]
+        }
         return RulebookToolboxChange(function: "toolboxTalkAddRecipientsWrite", input: RulebookJSONBox(object: input))
     }
 
     /// The job's part of either input.
     static func job(id: String, isSmallWorks: Bool, siteName: String, roster: [[String: Any]]) -> [String: Any] {
         ["jobId": id, "jobCollection": isSmallWorks ? "smallWorks" : "projects", "siteName": siteName, "roster": roster]
+    }
+}
+
+/// Sending an issued talk to more people when no answer came back: the save may have gone through.
+nonisolated struct ToolboxAddTry: Equatable, Sendable {
+    /// When it was first tried.
+    let at: Date
+    /// Everyone its tries added.
+    let userIds: [String]
+
+    /// What is kept after a try that ended with `error`: this one with the earlier ones when the connection was lost, so
+    /// that nobody knows whether it was stored. A refusal is an answer: then only the earlier tries are kept.
+    static func kept(_ earlier: ToolboxAddTry?, at: Date, userIds: [String], after error: Error) -> ToolboxAddTry? {
+        let failure = error as NSError
+        // Firestore's cancelled, unknown, deadline-exceeded, internal and unavailable.
+        let lostAnswer = failure.domain == NSURLErrorDomain
+            || (failure.domain == "FIRFirestoreErrorDomain" && [1, 2, 4, 13, 14].contains(failure.code))
+        guard lostAnswer else { return earlier }
+        let before = earlier?.userIds ?? []
+        return ToolboxAddTry(at: earlier?.at ?? at, userIds: before + userIds.filter { !before.contains($0) })
     }
 }
 

@@ -449,6 +449,10 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
             .filter { !isIssueScheduled($0, now: now) }
     }
 
+    /// Sending a talk to more people that got no answer, by issue: it may be stored, so the next try says so
+    /// (`earlierTry`) and whoever it put on the talk is told.
+    private var unansweredAdds: [String: ToolboxAddTry] = [:]
+
     /// Whether the new recipients were saved and who is to be told; nil when nothing was written (no issue, nobody new).
     @discardableResult
     func addRecipients(
@@ -482,18 +486,25 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
                 didAdd = true
             }
         }
-        guard didAdd else { return nil }
+        let earlierTry = unansweredAdds[issueId]
+        guard didAdd || earlierTry != nil else { return nil }
         issue.recipientUserIds = Array(allRecipients)
         data.issues[issueIdx] = issue
         recalculateIssueStatuses()
+        let pressedAt = Date()
         let change = RulebookToolboxChange.addRecipients(
             issueId: issueId,
             addedUserIds: recipientIds,
             sender: userStore.currentUser.map { RulebookPeople.person($0) } ?? [:],
             job: toolboxJob(userStore: userStore),
-            now: Date()
+            now: pressedAt,
+            earlierTry: earlierTry
         )
-        return await saveToolboxChange(change, issueId: issueId, firebaseBackend: firebaseBackend, userStore: userStore)
+        return await saveToolboxChange(change, issueId: issueId, firebaseBackend: firebaseBackend, userStore: userStore) { failure in
+            self.unansweredAdds[issueId] = failure.flatMap {
+                ToolboxAddTry.kept(earlierTry, at: pressedAt, userIds: recipientIds, after: $0)
+            }
+        }
     }
 
     private func toolboxJob(userStore: UserStore) -> [String: Any] {
@@ -507,12 +518,14 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
 
     /// Saves an issued talk, or the people added to one, from the job's stored document (`saveToolboxTalkChange`), then
     /// shows that talk as it was stored. The change is already on screen: when it is not saved the stored copy is read
-    /// back and the reason shown, as in `saveChange`. Nil: nobody was new.
+    /// back and the reason shown, as in `saveChange`. Nil: nobody was new and nobody is still to be told. `onEnd` is told
+    /// when the save has ended: nil when it was answered, else why it failed.
     private func saveToolboxChange(
         _ change: RulebookToolboxChange,
         issueId: String,
         firebaseBackend: FirebaseBackend,
-        userStore: UserStore
+        userStore: UserStore,
+        onEnd: (Error?) -> Void = { _ in }
     ) async -> (saved: Bool, noticeUserIds: [String])? {
         guard let orgId = organizationId(firebaseBackend: firebaseBackend, userStore: userStore) else {
             errorMessage = "Cannot save without organization."
@@ -520,14 +533,17 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
         }
         do {
             let result = try await firebaseBackend.saveToolboxTalkChange(change, project: project, organizationId: orgId)
+            onEnd(nil)
             if let refusal = result.refusal {
                 await load(firebaseBackend: firebaseBackend, userStore: userStore)
                 errorMessage = refusal
                 return (saved: false, noticeUserIds: [])
             }
             if let stored = result.data { showStored(issueId: issueId, from: stored) }
-            return result.saved ? (saved: true, noticeUserIds: result.noticeUserIds) : nil
+            // Nothing to write, but an earlier try put them on the talk and nobody has told them yet.
+            return result.saved || !result.noticeUserIds.isEmpty ? (saved: true, noticeUserIds: result.noticeUserIds) : nil
         } catch {
+            onEnd(error)
             let reason = error.localizedDescription
             await load(firebaseBackend: firebaseBackend, userStore: userStore)
             errorMessage = "Your change was not saved. \(reason) Try again."

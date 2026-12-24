@@ -33,11 +33,21 @@ nonisolated enum BookLabourClockWheels {
         0...max(0, min(end - step, latest))
     }
 
-    /// The times the End wheel offers beside a start. 24:00 is offered only while the finish is 24:00 (a leave cover up
-    /// to midnight, or the hour after a late booking), so the wheel shows what Save writes.
+    /// The times the End wheel offers beside a start. 24:00 is offered only while the rulebook says the booking finishes
+    /// at midnight (1.166.0 `bookingWheelTimes(start, end).midnightFinish`: a leave cover up to midnight, or the hour
+    /// after a late booking), so the wheel shows what Save writes.
     static func endRange(start: Int, end: Int) -> ClosedRange<Int> {
-        let last = end >= minutesInDay ? minutesInDay : latest
+        let last = midnightFinish(start: start, end: end) ? minutesInDay : latest
         return min(max(0, start) + step, last)...last
+    }
+
+    /// `bookingWheelTimes(start, end).midnightFinish`. The script is asked only about a finish after the wheel's last time,
+    /// the only one that can be midnight: this runs while a wheel turns.
+    private static func midnightFinish(start: Int, end: Int) -> Bool {
+        guard end > latest else { return false }
+        let times = [start, end].map { String(format: "%02d:%02d", max(0, $0) / 60, max(0, $0) % 60) }
+        let answer = CanonicalBusinessEngine.callJSON("bookingWheelTimes", arguments: times) as? [String: Any]
+        return answer?["midnightFinish"] as? Bool ?? false
     }
 
     /// The times a wheel lists inside its range.

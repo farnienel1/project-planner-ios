@@ -140,6 +140,16 @@ extension AppUser {
     }
 }
 
+extension UserStore {
+    /// RULEBOOK 1.166.0 §23 `canManageDeadlines(user)`: the signed-in (display) person may add and change a job's
+    /// deadlines and sees all of them; everybody else sees their own. As before, everyone may until their profile is in;
+    /// nobody when the script did not answer.
+    func canManageDeadlines() -> Bool {
+        guard let user = displayUser else { return true }
+        return CanonicalBusinessEngine.callJSON("canManageDeadlines", arguments: [user.permissionSubject]) as? Bool ?? false
+    }
+}
+
 extension AppUser {
     /// The person as `canViewPersonPay` reads them: ids, email, active flag, role and permission flags, line managers.
     var payAccessSubject: [String: Any] {

@@ -175,6 +175,10 @@ final class WeeklyReportTimesheetReadsTests: XCTestCase {
             ReportReads.Check(ready: false, message: "Could not load pay-rate history, approved clashes and timesheets for Jo Smith, so this report cannot be built yet. Try again.")
         )
         XCTAssertEqual(
+            ReportReads.check(bookingsFailed: true),
+            ReportReads.Check(ready: false, message: "Could not load bookings and jobs, so this report cannot be built yet. Try again.")
+        )
+        XCTAssertEqual(
             ReportReads.check(timesheetsFailedNames: ["Jo Smith"], payrunRecordsFailed: true),
             ReportReads.Check(ready: false, message: "Could not load overtime, price work and expense records and timesheets for Jo Smith, so this report cannot be built yet. Try again.")
         )
