@@ -831,6 +831,22 @@ struct ManagerScheduleContentView: View {
     @State private var operativeBookingEditTarget: Booking?
     /// Why a labour booking delete did not happen (refused or offline), shown once the edit sheet has closed.
     @State private var labourDeleteRefusalMessage: String?
+    /// Why an Edit booking save did not happen, shown once the sheet has closed.
+    @State private var bookingEditRefusalMessage: String?
+    /// True while this screen presents something the "Booking not saved" alert cannot go on top of.
+    private var bookingRefusalCovered: Bool {
+        managerBookingEditTarget != nil
+            || operativeBookingEditTarget != nil
+            || leaveGate.pending != nil
+            || customHoursContext != nil
+            || showAddBookingSheet
+            || showingCalendarDestinationPicker
+            || showingDayPicker
+            || labourDeleteRefusalMessage != nil
+            || secondBookingDialog != nil
+            || addToCalendarMessage != nil
+            || weekendMixMessage != nil
+    }
     @EnvironmentObject private var smartCache: SmartCacheService
 
     /// Delete on a labour booking only when the rulebook allows it (`canDeleteBooking` via
@@ -1164,15 +1180,24 @@ struct ManagerScheduleContentView: View {
                 initialChoice: booking.hoursEditChoice(policy: policy),
                 onSave: { start, end, breakRemoved, _ in
                     managerBookingEditTarget = nil
-                    var updated = booking
-                    updated.timeSlot = .customHours
-                    updated.workStartTime = start
-                    updated.workEndTime = end
-                    updated.isBreakRemoved = breakRemoved
-                    updated.updatedAt = Date()
+                    // RULEBOOK 1.160.0 §4.3 `editSlotSave`: a booking saved unchanged stays as stored.
+                    let updated = ScheduleBookingEditSave.managerSite(
+                        booking,
+                        start: start,
+                        end: end,
+                        isBreakRemoved: breakRemoved,
+                        openedTimes: ScheduleBookingEditSave.openedTimesWithoutChips(
+                            stored: ScheduleBookingEditSave.labourTimeSlot(booking.timeSlot),
+                            breakChanged: breakRemoved != booking.isBreakRemoved,
+                            policy: policy,
+                            referenceDay: booking.date,
+                            initialChoice: booking.hoursEditChoice(policy: policy)
+                        )
+                    )
                     let timesChanged = updated.timeSlot != booking.timeSlot
                         || updated.workStartTime != booking.workStartTime
                         || updated.workEndTime != booking.workEndTime
+                        || ScheduleBookingEditSave.asksAboutLeave(booking, saved: updated, start: start, end: end, slotsOnWheels: true)
                     let rows = timesChanged ? BookingLeaveConflictItems.items(
                         for: updated,
                         personName: personName,
@@ -1185,6 +1210,9 @@ struct ManagerScheduleContentView: View {
                         Task {
                             let result = await managerScheduleStore.saveBooking(updated)
                             Feedback.play(result, success: .bookingEdited)
+                            if case .refused(let message) = result {
+                                bookingEditRefusalMessage = BookingNotSavedOnceUncovered.text(message, person: personName, day: booking.date)
+                            }
                         }
                     }
                 },
@@ -1217,16 +1245,25 @@ struct ManagerScheduleContentView: View {
                 initialChoice: OperativeDayBookingChoice(from: booking),
                 onSave: { start, end, isBreakRemoved, otMult in
                     operativeBookingEditTarget = nil
-                    var updated = booking
-                    updated.timeSlot = .customHours
-                    updated.workStartTime = start
-                    updated.workEndTime = end
-                    updated.isBreakRemoved = isBreakRemoved
-                    updated.otMultiplierOverride = otMult
-                    updated.updatedAt = Date()
+                    // RULEBOOK 1.160.0 §4.3 `editSlotSave`: a booking saved unchanged stays as stored.
+                    let updated = ScheduleBookingEditSave.labour(
+                        booking,
+                        start: start,
+                        end: end,
+                        isBreakRemoved: isBreakRemoved,
+                        otMultiplierOverride: otMult,
+                        openedTimes: ScheduleBookingEditSave.openedTimesWithoutChips(
+                            stored: booking.timeSlot,
+                            breakChanged: isBreakRemoved != booking.isBreakRemoved,
+                            policy: firebaseBackend.payrollPolicy(for: booking.date),
+                            referenceDay: booking.date,
+                            initialChoice: OperativeDayBookingChoice(from: booking)
+                        )
+                    )
                     let timesChanged = updated.timeSlot != booking.timeSlot
                         || updated.workStartTime != booking.workStartTime
                         || updated.workEndTime != booking.workEndTime
+                        || ScheduleBookingEditSave.asksAboutLeave(booking, saved: updated, start: start, end: end, slotsOnWheels: true)
                     let rows = timesChanged ? BookingLeaveConflictItems.items(
                         for: updated,
                         personName: personName,
@@ -1240,6 +1277,9 @@ struct ManagerScheduleContentView: View {
                             let result = await bookingStore.updateBooking(updated)
                             ScheduleChangeNotifier.postBookingStoreDidChange()
                             Feedback.play(result, success: .bookingEdited)
+                            if case .refused(let message) = result {
+                                bookingEditRefusalMessage = BookingNotSavedOnceUncovered.text(message, person: personName, day: booking.date)
+                            }
                         }
                     }
                 },
@@ -1261,6 +1301,7 @@ struct ManagerScheduleContentView: View {
         } message: {
             Text(labourDeleteRefusalMessage ?? "")
         }
+        .bookingNotSavedAlert($bookingEditRefusalMessage, screenCovered: bookingRefusalCovered)
         .confirmationDialog(
             secondBookingDialog?.title ?? "",
             isPresented: Binding(

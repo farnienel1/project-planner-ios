@@ -175,6 +175,32 @@ final class ClashClusterDismissTests: XCTestCase {
         XCTAssertTrue(try clusterHidden(warning, decisions: decisionsAfterDismissing(keys)))
     }
 
+    /// RULEBOOK 1.124.0 §5 `warningDismissWrites`: a pair somebody already approved is left as stored, and the card still goes.
+    func testDismissingAClusterLeavesAnApprovedPairAsStored() throws {
+        let warning = try clusterWarning([
+            booking(bookingA, "07:00", "10:00"),
+            booking(bookingB, "11:00", "14:00"),
+            booking(bookingC, "09:00", "12:00"),
+        ])
+        let approved = try XCTUnwrap(CanonicalBusinessEngine.clashResolutionKey(bookingAId: bookingA, bookingBId: bookingC))
+        let keys = WarningResolutionStore.dismissResolutionKeys(warning)
+        XCTAssertTrue(keys.contains(approved))
+        let writes = try XCTUnwrap(CanonicalBusinessEngine.warningDismissWrites(
+            keys: keys, resolvedKeys: [approved], dismissedByUserId: "TEST-admin"
+        ))
+        XCTAssertEqual(writes.map(\.documentId), keys.filter { $0 != approved })
+        XCTAssertTrue(writes.allSatisfy { $0.fields["status"] as? String == "dismissed" })
+
+        let records: [[String: Any]] = [["resolutionKey": approved, "status": "approved"]] + writes.map(\.fields)
+        XCTAssertEqual(CanonicalBusinessEngine.approvedWarningKeys(records), [approved], "still approved")
+        let resolved = try XCTUnwrap(CanonicalBusinessEngine.resolvedWarningKeys(records))
+        XCTAssertTrue(try clusterHidden(warning, decisions: CanonicalBusinessEngine.warningDecisions(resolvedKeys: resolved, acceptedClashes: [])))
+        // Nothing resolved yet: every key is written, as before.
+        XCTAssertEqual(CanonicalBusinessEngine.warningDismissWrites(
+            keys: keys, resolvedKeys: [], dismissedByUserId: "TEST-admin"
+        )?.map(\.documentId), keys)
+    }
+
     /// A row that is not an operative clash writes only its own key.
     func testNonClashRowWritesOnlyItsOwnKey() {
         let warning = Warning(

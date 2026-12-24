@@ -87,6 +87,8 @@ struct ProjectDetailView: View {
     /// 1.33.1: the save Edit booking asked for, run once its sheet has gone, so the leave check (when there is one) is
     /// never presented while that sheet is still closing.
     @State private var afterBookingEditDismiss: (() -> Void)?
+    /// The booking whose Edit booking was opened from inside its group: it leaves the group when that edit is saved.
+    @State private var groupMemberEditId: UUID?
     /// Why a labour booking delete did not happen (refused or offline), shown once the edit sheet has closed.
     @State private var labourDeleteRefusalMessage: String?
     /// 1.33.1 review item 2: the outcome of an Edit booking save (saved, Pending sync, or not saved with why), shown
@@ -249,6 +251,7 @@ struct ProjectDetailView: View {
                 .preference(key: HideBottomMenuKey.self, value: true)
         }
         .sheet(item: $bookingEditTarget, onDismiss: {
+            groupMemberEditId = nil
             let pending = afterBookingEditDismiss
             afterBookingEditDismiss = nil
             pending?()
@@ -2016,10 +2019,22 @@ struct ProjectDetailView: View {
 
     /// Edit booking (Scheduling) Save for a labour booking: leave is checked only when the slot or times change
     /// (RULEBOOK 1.16.0 §5, §9), then the write runs once the sheet has closed.
-    private func saveScheduleLabourEdit(original booking: Booking, updated: Booking, personName: String) {
+    /// `wheels`: the start and finish on Save when it came from them rather than a slot chip.
+    private func saveScheduleLabourEdit(
+        original booking: Booking,
+        updated edited: Booking,
+        personName: String,
+        wheels: (start: String, end: String)? = nil
+    ) {
+        // RULEBOOK 1.160.0 §21 (owner 23 Dec): out of its group only with the saved edit, in the same update.
+        let updated = groupMemberEditId == booking.id ? Self.withoutGroup(edited) : edited
+        let asksOnWheels = wheels.map {
+            ScheduleBookingEditSave.asksAboutLeave(booking, saved: updated, start: $0.start, end: $0.end)
+        } ?? false
         let timesChanged = updated.timeSlot != booking.timeSlot
             || updated.workStartTime != booking.workStartTime
             || updated.workEndTime != booking.workEndTime
+            || asksOnWheels
         let rows = timesChanged ? BookingLeaveConflictItems.items(
             for: updated,
             personName: personName,
@@ -2047,11 +2062,27 @@ struct ProjectDetailView: View {
         bookingEditTarget = nil
     }
 
+    static func withoutGroup(_ booking: Booking) -> Booking {
+        guard CanonicalBusinessEngine.bookingLeavesGroupOnSave(bookingGroupId: booking.bookingGroupId) else { return booking }
+        var updated = booking
+        updated.bookingGroupId = nil
+        return updated
+    }
+
     /// Edit booking (Scheduling) Save for a manager schedule booking, as `saveScheduleLabourEdit`.
-    private func saveScheduleManagerEdit(original booking: ManagerSiteBooking, updated: ManagerSiteBooking, personName: String) {
+    private func saveScheduleManagerEdit(
+        original booking: ManagerSiteBooking,
+        updated: ManagerSiteBooking,
+        personName: String,
+        wheels: (start: String, end: String)? = nil
+    ) {
+        let asksOnWheels = wheels.map {
+            ScheduleBookingEditSave.asksAboutLeave(booking, saved: updated, start: $0.start, end: $0.end)
+        } ?? false
         let timesChanged = updated.timeSlot != booking.timeSlot
             || updated.workStartTime != booking.workStartTime
             || updated.workEndTime != booking.workEndTime
+            || asksOnWheels
         let rows = timesChanged ? BookingLeaveConflictItems.items(
             for: updated,
             personName: personName,
@@ -2085,9 +2116,9 @@ struct ProjectDetailView: View {
             // booking's stored break (`OperativeCustomHoursSheet.initialBreakIncluded`), so Save keeps it.
             let options = LabourBookingEditOptions.forOperative(isPaye: isPayeOperativeBooking(booking))
             let labourChoice = OperativeDayBookingChoice(from: booking)
-            // An Evening / Overtime (chip-less) slot — or any named slot when the rulebook script does not answer —
-            // saved with the times it opened on stays exactly as stored (the 1.33.1 guard).
-            let labourOpened = ScheduleBookingEditSave.openedTimesForChiplessSlot(
+            // RULEBOOK 1.160.0 §4.3: custom hours, an Evening / Overtime (chip-less) slot — or any named slot when the
+            // rulebook script does not answer — saved with the times it opened on stay exactly as stored.
+            let labourOpened = ScheduleBookingEditSave.openedTimes(
                 storedTimeSlot: booking.timeSlot.rawValue,
                 policy: firebaseBackend.payrollPolicy(for: booking.date),
                 referenceDay: booking.date,
@@ -2120,7 +2151,7 @@ struct ProjectDetailView: View {
                         otMultiplierOverride: otMult,
                         openedTimes: labourOpened
                     )
-                    saveScheduleLabourEdit(original: booking, updated: updated, personName: personName)
+                    saveScheduleLabourEdit(original: booking, updated: updated, personName: personName, wheels: (start: start, end: end))
                 },
                 onCancel: { bookingEditTarget = nil },
                 onDelete: labourBookingDeleteAction(booking),
@@ -2138,9 +2169,8 @@ struct ProjectDetailView: View {
             }
         case .manager(let booking, _, let personName):
             let managerChoice = booking.hoursEditChoice(policy: firebaseBackend.payrollPolicy(for: booking.date))
-            // 1.33.1 guard: when the rulebook script does not answer (no slot chips for the stored slot), an unchanged
-            // save keeps the stored named slot instead of becoming custom hours.
-            let managerOpened = booking.timeSlot == .customHours ? nil : ScheduleBookingEditSave.openedTimesForChiplessSlot(
+            // As the labour booking above: an unchanged save keeps the stored slot and times.
+            let managerOpened = ScheduleBookingEditSave.openedTimes(
                 storedTimeSlot: ScheduleBookingEditSave.labourTimeSlot(booking.timeSlot).rawValue,
                 policy: firebaseBackend.payrollPolicy(for: booking.date),
                 referenceDay: booking.date,
@@ -2164,7 +2194,7 @@ struct ProjectDetailView: View {
                         isBreakRemoved: isBreakRemoved,
                         openedTimes: managerOpened
                     )
-                    saveScheduleManagerEdit(original: booking, updated: updated, personName: personName)
+                    saveScheduleManagerEdit(original: booking, updated: updated, personName: personName, wheels: (start: start, end: end))
                 },
                 onCancel: { bookingEditTarget = nil },
                 // RULEBOOK 1.33.0 §2 `bookingRemoveAction`: Delete only for the people who may delete it.
@@ -2329,9 +2359,8 @@ struct ProjectDetailView: View {
                     .buttonStyle(.plain)
                     ForEach(rows, id: \.id) { booking in
                         schedulingOperativeBookingRow(booking: booking) {
-                            // Detaching writes the booking: only when the save would be allowed.
                             guard schedulingTapAction(.labourBooking) == .edit else { return }
-                            Task { await detachBookingFromGroupAndEdit(booking) }
+                            editGroupMember(booking)
                         }
                     }
                 }
@@ -2355,17 +2384,15 @@ struct ProjectDetailView: View {
         }
     }
 
-    private func detachBookingFromGroupAndEdit(_ booking: Booking) async {
-        var updated = booking
-        updated.bookingGroupId = nil
-        updated.updatedAt = Date()
-        await bookingStore.updateBooking(updated)
+    /// Edit booking for one person of a group. Opening or cancelling it writes nothing.
+    private func editGroupMember(_ booking: Booking) {
         let name = rosterNameForLabourBooking(
             operativeId: booking.operativeId,
             operatives: operativeStore.allOperatives,
             users: userStore.bookingNameUsers
         )
-        bookingEditTarget = .operative(booking: updated, project: project, personName: name)
+        groupMemberEditId = booking.id
+        bookingEditTarget = .operative(booking: booking, project: project, personName: name)
     }
 
     private func schedulingOperativeBookingRow(booking: Booking, onTap: @escaping () -> Void) -> some View {

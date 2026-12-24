@@ -11161,8 +11161,15 @@ extension FirebaseBackend {
     /// `subcontractorBookings/{id}` (the same `id` in the document, `status`, `isBreakRemoved` and the contact lists
     /// always written). An edit writes only what `subcontractorBookingWriteFields` names against the stored copy;
     /// `bookedBy` is never rewritten and a booking deleted elsewhere is never re-created. Ids are the stored ids.
-    /// `operativeNames` are the firm contacts' names on site (nil leaves the stored names alone).
-    func saveSubcontractorBooking(_ booking: SubcontractorBooking, organizationId: String, operativeNames: [String]? = nil) async throws {
+    /// `operativeNames` are the names written with the booking's contact ids (nil: the people were not changed, neither
+    /// list is written; `subcontractorBookingPeopleWriteFields`). `writesHours` false (an
+    /// edit whose hours were not changed, RULEBOOK 1.160.0 §4.3) leaves out the slot, times and break.
+    func saveSubcontractorBooking(
+        _ booking: SubcontractorBooking,
+        organizationId: String,
+        operativeNames: [String]? = nil,
+        writesHours: Bool = true
+    ) async throws {
         let ref = db.collection("organizations").document(organizationId)
             .collection("subcontractorBookings")
             .document(booking.documentId)
@@ -11209,14 +11216,18 @@ extension FirebaseBackend {
             "subcontractorId": booking.storedSubcontractorId,
             "projectId": booking.storedProjectId,
             "date": Timestamp(date: booking.date),
-            "timeSlot": booking.timeSlot.rawValue,
-            "workStartTime": nonEmpty(booking.workStartTime).map { $0 as Any } ?? FieldValue.delete(),
-            "workEndTime": nonEmpty(booking.workEndTime).map { $0 as Any } ?? FieldValue.delete(),
-            "isBreakRemoved": booking.isBreakRemoved,
-            "status": booking.status.rawValue,
-            "bookedContactIds": booking.storedContactIds
+            "status": booking.status.rawValue
         ]
-        if let operativeNames { next["bookedOperativeNames"] = operativeNames }
+        if writesHours {
+            next["timeSlot"] = booking.timeSlot.rawValue
+            next["workStartTime"] = nonEmpty(booking.workStartTime).map { $0 as Any } ?? FieldValue.delete()
+            next["workEndTime"] = nonEmpty(booking.workEndTime).map { $0 as Any } ?? FieldValue.delete()
+            next["isBreakRemoved"] = booking.isBreakRemoved
+        }
+        if let operativeNames {
+            next["bookedContactIds"] = booking.storedContactIds
+            next["bookedOperativeNames"] = operativeNames
+        }
         guard let write = CanonicalBusinessEngine.subcontractorBookingWrite(before: stored, next: next) else {
             throw CanonicalWriteUnavailableError(function: "subcontractorBookingWriteFields")
         }

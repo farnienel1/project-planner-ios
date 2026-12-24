@@ -1255,23 +1255,32 @@ struct WarningsDetailView: View {
     private func removeOperativeBooking(_ warning: Warning, bookingId: UUID?) {
         guard let id = bookingId,
               let booking = bookingStore.bookings.first(where: { $0.id == id }) else { return }
+        let clearsList = Self.deleteClearsList(warning, active: warningsService.activeWarnings)
+        // Owner 20 Dec, row 16: only the booking goes, the clash is never dismissed with it. The booking change
+        // rescans the list (`scheduleBookingDrivenRefresh`), so a clash that is still real stays.
         Task {
             await bookingStore.deleteBooking(booking)
-            // Never rescan while the sheet is open — hide this row and ask Home to refresh after dismiss.
-            warningsService.dismissWarning(warning)
             NotificationCenter.default.post(name: .warningsNeedsHomeRefresh, object: nil)
+            if clearsList, bookingStore.deleteOutcome(of: booking) == .saved {
+                Feedback.play(.allWarningsClear)
+                return
+            }
             playClashBookingDeleted(bookingStore.deleteOutcome(of: booking))
         }
     }
 
     private func removeManagerBooking(_ warning: Warning, entry: Warning.ClashTimelineEntry?) {
         guard let entry else { return }
+        let clearsList = Self.deleteClearsList(warning, active: warningsService.activeWarnings)
         if let mgrId = entry.managerBookingId,
            let booking = managerScheduleStore.managerSiteBookings.first(where: { $0.id == mgrId }) {
             Task {
                 await managerScheduleStore.deleteBooking(booking)
-                warningsService.dismissWarning(warning)
                 NotificationCenter.default.post(name: .warningsNeedsHomeRefresh, object: nil)
+                if clearsList, managerScheduleStore.deleteOutcome(of: booking) == .saved {
+                    Feedback.play(.allWarningsClear)
+                    return
+                }
                 playClashBookingDeleted(managerScheduleStore.deleteOutcome(of: booking))
             }
             return
@@ -1279,16 +1288,27 @@ struct WarningsDetailView: View {
         if let opBooking = bookingStore.bookings.first(where: { $0.id == entry.bookingId }) {
             Task {
                 await bookingStore.deleteBooking(opBooking)
-                warningsService.dismissWarning(warning)
                 NotificationCenter.default.post(name: .warningsNeedsHomeRefresh, object: nil)
+                if clearsList, bookingStore.deleteOutcome(of: opBooking) == .saved {
+                    Feedback.play(.allWarningsClear)
+                    return
+                }
                 playClashBookingDeleted(bookingStore.deleteOutcome(of: opBooking))
             }
         }
     }
 
+    /// Whether deleting one booking of this card empties the Warnings list (owner 16 Nov, decision 11): it is the only
+    /// card and has two bookings. The list itself still shows the card until the delete has rescanned it.
+    static func deleteClearsList(_ warning: Warning, active: [Warning]) -> Bool {
+        Set(warning.clashEntries.map(\.rowId)).count == 2
+            && active.allSatisfy { $0.resolutionKey == warning.resolutionKey }
+    }
+
     /// Feedback guide §4 for a double-booking row's remove: the delete's own outcome; when this person's Warnings list is now
     /// empty, `allWarningsClear` (owner decision 11).
     private func playClashBookingDeleted(_ result: BookingSaveResult) {
+        if case .refused(let message) = result { refreshMessage = message }
         if result == .saved, warningsService.activeWarnings.isEmpty {
             Feedback.play(.allWarningsClear)
         } else {
