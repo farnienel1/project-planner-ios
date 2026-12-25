@@ -902,6 +902,121 @@ final class Rulebook1167Tests: XCTestCase {
         XCTAssertEqual(log.sent, ["1", "3"])
     }
 
+    /// What a save waits for in a test: open from the start, or until `open`.
+    @MainActor
+    private final class Door {
+        private var isOpen: Bool
+        private var waiting: [CheckedContinuation<Void, Never>] = []
+
+        init(open: Bool = false) { isOpen = open }
+
+        func open() {
+            isOpen = true
+            for one in waiting { one.resume() }
+            waiting = []
+        }
+
+        func wait() async {
+            if !isOpen { await withCheckedContinuation { waiting.append($0) } }
+        }
+    }
+
+    /// A save whose read of the stored sheet takes longer than its time, while the next press is saved: written then, the older
+    /// sheet would undo the newer one. It is not written, and answers what became of its change. Nothing here depends on how fast
+    /// it runs: the older read ends only once the later save is over.
+    func testASaveThatReadTooLongIsNotWrittenOverALaterOne() async {
+        let page = SaveLog()
+        let loaded = TimesheetLoadedSheet.attached(to: TimesheetDraft())
+        func late(
+            _ first: TimesheetDraft, signs: Bool = false, readFails: Bool = false, then second: TimesheetDraft, refuses: String? = nil
+        ) async -> (sent: [String], answers: [String?]) {
+            let order = TimesheetSaveOrder(turnSeconds: 0.01)
+            let log = SaveLog()
+            let read = Door()
+            func press(_ sheet: TimesheetDraft, signs: Bool, after read: Door, fails: Bool, answer: String?) -> Task<String?, Never> {
+                let turn = order.begin(sheet, for: "TEST-K", page: page)
+                return Task {
+                    // As `saveInOrder`.
+                    await order.run(sheet, for: "TEST-K", joins: true, signs: signs, turn: turn) { save in
+                        await read.wait()
+                        if fails { return "TEST-Not read" }
+                        guard !save.isTakenOver else { return nil }
+                        save.isSending(sheet, signs: signs)
+                        if let answer { return answer }
+                        log.sent.append(sheet.managerNote)
+                        _ = save.isSaved(as: sheet)
+                        return nil
+                    }
+                }
+            }
+            let older = press(first, signs: signs, after: read, fails: readFails, answer: nil)
+            let newer = press(second, signs: false, after: Door(open: true), fails: false, answer: refuses)
+            let last = await newer.value
+            read.open()
+            let answers = await [older.value, last]
+            XCTAssertFalse(order.isBusy(for: "TEST-K"))
+            XCTAssertFalse(order.backgroundTime.isHeld)
+            return (log.sent, answers)
+        }
+        func sheet(_ note: String, on copy: TimesheetDraft? = nil, signedAt: Date? = nil) -> TimesheetDraft {
+            var out = copy ?? loaded
+            out.managerNote = note
+            out.managerSignedAt = signedAt
+            return out
+        }
+        // The later press has the older one too: its answer is theirs, also when the older read failed in the end.
+        let both = await late(sheet("1"), then: sheet("2"))
+        XCTAssertEqual(both.sent, ["2"])
+        XCTAssertEqual(both.answers, [nil, nil])
+        XCTAssertEqual(loaded.loadedSheet?.sheet?.managerNote, "2", "what the next save is compared with")
+        let unread = await late(sheet("3"), readFails: true, then: sheet("4"))
+        XCTAssertEqual(unread.answers, [nil, nil])
+        let refused = await late(sheet("5"), then: sheet("6"), refuses: "TEST-Refused")
+        XCTAssertEqual(refused.sent, [])
+        XCTAssertEqual(refused.answers, ["TEST-Refused", "TEST-Refused"])
+        // Not known to have it: a sign-off came between them, the late one is the sign-off, or the page was read again.
+        let tooLong = TimesheetSaveOrder.tookTooLongMessage
+        let signedSince = await late(sheet("1"), then: sheet("2", signedAt: signedAt))
+        XCTAssertEqual(signedSince.sent, ["2"], "the sign-off stays")
+        XCTAssertEqual(signedSince.answers, [tooLong, nil])
+        let lateSignature = await late(sheet("1", signedAt: signedAt), signs: true, then: sheet("2", signedAt: signedAt))
+        XCTAssertEqual(lateSignature.sent, ["2"])
+        XCTAssertEqual(lateSignature.answers, [tooLong, nil])
+        let readAgain = await late(sheet("1"), then: sheet("2", on: TimesheetLoadedSheet.attached(to: TimesheetDraft())))
+        XCTAssertEqual(readAgain.sent, ["2"])
+        XCTAssertEqual(readAgain.answers, [tooLong, nil])
+    }
+
+    /// A write Firestore has already keeps its place, however long its answer takes: a later save never says it was too late.
+    func testASentSaveKeepsItsPlace() async {
+        for signs in [false, true] {
+            let order = TimesheetSaveOrder(turnSeconds: 0.01)
+            let log = SaveLog()
+            let answered = Door()
+            let page = TimesheetLoadedSheet.attached(to: TimesheetDraft())
+            let first = Task {
+                await order.run(page, for: "TEST-K", joins: true, signs: signs) { save in
+                    save.isSending(page, signs: signs)
+                    log.sent.append("1")
+                    await answered.wait()
+                    XCTAssertFalse(save.isTakenOver)
+                    _ = save.isSaved(as: page)
+                    return nil
+                }
+            }
+            while log.sent.isEmpty { await Task.yield() }
+            let second = await order.run(page, for: "TEST-K", joins: true, signs: false) { save in
+                log.sent.append("2")
+                _ = save.isSaved(as: page)
+                return nil
+            }
+            answered.open()
+            let answer = await first.value
+            XCTAssertEqual([answer, second], [nil, nil])
+            XCTAssertEqual(log.sent, ["1", "2"])
+        }
+    }
+
     /// Another company opens when the saves on their way have ended; one that was not saved is said, and that company stays.
     func testTheSavesEndBeforeAnotherCompanyOpens() async throws {
         let order = TimesheetSaveOrder()
@@ -992,7 +1107,18 @@ final class Rulebook1167Tests: XCTestCase {
         let steps = try part(of: view, "private static func saveInOrder(", to: "static let rosterNotLoadedMessage")
         let asks = try XCTUnwrap(steps.range(of: "guard TimesheetSaveOrder.shared.maySend(order) else {"))
         XCTAssertLessThan(try XCTUnwrap(steps.range(of: "firebaseBackend.loadTimesheetState(")).upperBound, asks.lowerBound)
-        XCTAssertLessThan(asks.upperBound, try XCTUnwrap(steps.range(of: "firebaseBackend.saveTimesheetState(")).lowerBound)
+        // Nor has a later save taken its place, which none can from there until its own write: nothing is waited for between them.
+        let place = try XCTUnwrap(steps.range(of: "guard !order.isTakenOver else { return nil }"))
+        let write = try XCTUnwrap(steps.range(of: "try await firebaseBackend.saveTimesheetState("))
+        XCTAssertLessThan(asks.upperBound, place.lowerBound)
+        XCTAssertLessThan(place.upperBound, write.lowerBound)
+        let between = String(steps[place.upperBound..<write.lowerBound])
+        XCTAssertFalse(between.contains("await "))
+        XCTAssertTrue(between.contains("order.isSending(written, signs: signs)\n"))
+        // Left out for a later one, the page shows the timesheet as it is now, never the older sheet again.
+        XCTAssertTrue(save.contains("|| message == TimesheetSaveOrder.tookTooLongMessage {"))
+        XCTAssertTrue(save.contains("timesheetCounterSignChangedMessage, TimesheetSaveOrder.tookTooLongMessage,\n            ].contains(message)"))
+        XCTAssertTrue(view.contains("guard message != TimesheetSaveOrder.tookTooLongMessage else { return message }\n            draft = previous"))
 
         for (name, server) in [
             ("private func cancelReviewerChanges() {", "firebaseBackend.cancelTimesheetReviewerChanges("),

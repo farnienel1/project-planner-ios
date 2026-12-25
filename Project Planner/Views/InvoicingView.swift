@@ -1412,6 +1412,9 @@ enum TimesheetDraftStore {
             return "Couldn't save your timesheet: \(error.localizedDescription)"
         }
         guard TimesheetSaveOrder.shared.maySend(order) else { return TimesheetSaveOrder.signedOutMessage }
+        // The read took so long that a later save of the sheet has begun: this older one is not written over it, and
+        // `TimesheetSaveOrder.run` says what became of it. No `await` from here until the write below, so none begins in between.
+        guard !order.isTakenOver else { return nil }
         // Review of #243 (M-1): the fresh read is the latest version; save only when it is the version this draft was
         // read from, so the field diff below is against the draft's own version and nothing lands on a newer one.
         if let refusal = TimesheetVersionSaveGuard.refusal(
@@ -1760,7 +1763,7 @@ enum TimesheetDraftStore {
         // the next save neither takes it off nor reads it as the person's change.
         var written = TimesheetOwnerChange.clearing(Set(signatures.cleared.keys), in: edited)
         if changed["operativeSignedBookingsAt"] != nil { written.operativeSignedBookingsAtPending = nil }
-        if !signs { order.isSending(written) }
+        order.isSending(written, signs: signs)
         do {
             try await firebaseBackend.saveTimesheetState(
                 organizationId: organizationId,
@@ -5030,6 +5033,8 @@ struct MyTimesheetView: View {
         guard let task = saveDraft() else { return saveErrorMessage }
         let message = await task.value
         if let message {
+            // A later save took its place: the page was read again since this press and stays as it is.
+            guard message != TimesheetSaveOrder.tookTooLongMessage else { return message }
             draft = previous
             TimesheetDraftStore.save(previous, userId: currentUserId, weekStart: week.start, weekEnd: week.end)
             return message
@@ -8950,7 +8955,7 @@ private struct OperativeTimesheetReviewView: View {
             // The timesheet changed meanwhile: a save nobody pressed is left out, and the sheet is loaded again.
             if byItself, let message, [
                 CanonicalBusinessEngine.timesheetReviewChangedMessage, CanonicalBusinessEngine.timesheetSignChangedMessage,
-                CanonicalBusinessEngine.timesheetCounterSignChangedMessage,
+                CanonicalBusinessEngine.timesheetCounterSignChangedMessage, TimesheetSaveOrder.tookTooLongMessage,
             ].contains(message) {
                 await refreshDraftFromCloud()
                 return message
@@ -8961,8 +8966,9 @@ private struct OperativeTimesheetReviewView: View {
             if let message, message == CanonicalBusinessEngine.timesheetCounterSignChangedMessage {
                 await refreshDraftFromCloud()
             } else if let message, message == CanonicalBusinessEngine.timesheetSignChangedMessage
-                || message == CanonicalBusinessEngine.timesheetReviewChangedMessage {
-                // RULEBOOK 1.171.0 §8: nor was a save that would pay from figures another device changed.
+                || message == CanonicalBusinessEngine.timesheetReviewChangedMessage || message == TimesheetSaveOrder.tookTooLongMessage {
+                // RULEBOOK 1.171.0 §8: nor was a save that would pay from figures another device changed, nor one a later save of
+                // the sheet took the place of.
                 await refreshDraftFromCloud()
             }
             return message

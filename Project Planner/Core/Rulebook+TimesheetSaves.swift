@@ -400,13 +400,18 @@ final class TimesheetSaveOrder {
     static let shared = TimesheetSaveOrder(signedIn: { Auth.auth().currentUser?.uid })
     /// What a save answers that was dropped because its person signed out; its page is gone by then.
     static let signedOutMessage = "You are not signed in."
+    /// What a save answers whose time was up before it could be written, when the one that took its place is not known to have
+    /// its change too.
+    static let tookTooLongMessage =
+        "This took too long to save. Check the timesheet and, if your change is missing, make it again."
 
     /// How long the next save waits for the answer of a write Firestore already has, and how long a signature and Cancel
     /// changes do (they are checked on the server, which must have the presses before them).
     private static let answerSeconds: Double = 5
     private static let signatureSeconds: Double = 15
-    /// How long the ones behind it wait for a save whose turn it is at most, whatever becomes of it.
-    private static let turnSeconds: Double = 30
+    /// How long the ones behind it wait for a save whose turn it is at most, whatever becomes of it. One that still reads the
+    /// stored sheet then is not written any more once the next one begins (`Save.isTakenOver`).
+    private let turnSeconds: Double
 
     final class Save {
         fileprivate let draft: TimesheetDraft
@@ -431,6 +436,10 @@ final class TimesheetSaveOrder {
         /// The one of them it was compared with, and whether what it left can be compared with in turn.
         private var countedOn: Save?
         fileprivate var counts = true
+        /// Its write went to Firestore.
+        private var isSent = false
+        /// The later save that began when this one's time was up.
+        private var takenOverBy: Save?
 
         fileprivate init(_ draft: TimesheetDraft, key: String?, number: Int, page: AnyObject?, person: String?, byItself: Bool) {
             self.draft = draft
@@ -463,8 +472,10 @@ final class TimesheetSaveOrder {
         /// compared: a write before it may have been refused while this one read the stored sheet.
         var base: TimesheetDraft? { unanswered?.left ?? draft.loadedSheet?.sheet }
 
-        /// The write (never a signature's, which the server decides) goes to Firestore now.
-        func isSending(_ sheet: TimesheetDraft) {
+        /// The write goes to Firestore now. What a signature leaves (`signs`) counts only once the server has taken it.
+        func isSending(_ sheet: TimesheetDraft, signs: Bool = false) {
+            isSent = true
+            guard !signs else { return }
             countedOn = unanswered
             left = TimesheetLoadedSheet.alone(sheet)
             guard SmartCacheService.lastKnownOnline else { return nextMayGo.open() }
@@ -480,6 +491,24 @@ final class TimesheetSaveOrder {
             return counts
         }
 
+        /// This one begins: those before it that are not sent by now never are. Written after this one, theirs is the older sheet
+        /// and would undo it; written while this one reads the stored sheet, theirs would look like another device's change.
+        fileprivate func takesOver() {
+            for one in before where !one.isSent && (one.takenOverBy == nil || carries(one)) { one.takenOverBy = self }
+        }
+
+        /// Whether a later save of the sheet took this one's place: it must not be written (`run` then answers for it). Asked once
+        /// it has read the stored sheet, with no `await` from there to the write.
+        var isTakenOver: Bool { takenOverBy != nil }
+
+        /// What a save that was taken over answers, also when its read failed in the end: what the later one does when that one
+        /// has its change too, else that it took too long.
+        fileprivate func answerOfTheLaterOne() async -> String? {
+            guard let later = takenOverBy, later.carries(self) else { return TimesheetSaveOrder.tookTooLongMessage }
+            await later.ended.wait()
+            return later.answer
+        }
+
         /// Why the one it counted on was refused, however late.
         fileprivate var refusedBefore: String? { isSaved && !counts ? countedOn?.answer : nil }
 
@@ -490,6 +519,7 @@ final class TimesheetSaveOrder {
             }
             before = []
             countedOn = nil
+            takenOverBy = nil
             nextMayGo.open()
             ended.open()
         }
@@ -534,7 +564,10 @@ final class TimesheetSaveOrder {
     let backgroundTime = TimesheetSaveBackgroundTime()
 
     /// `signedIn`: who is signed in now.
-    init(signedIn: @escaping () -> String? = { nil }) { self.signedIn = signedIn }
+    init(turnSeconds: Double = 30, signedIn: @escaping () -> String? = { nil }) {
+        self.turnSeconds = turnSeconds
+        self.signedIn = signedIn
+    }
 
     /// The save of `draft`, from the moment the person presses. `page`: what is that page's alone. `byItself`: the page saves,
     /// nobody pressed anything.
@@ -572,13 +605,18 @@ final class TimesheetSaveOrder {
             mine.answer = later.answer
         } else {
             backgroundTime.begin()
-            mine.nextMayGo.open(after: Self.turnSeconds)
+            mine.nextMayGo.open(after: turnSeconds)
             mine.before = saves[key]?.filter { $0.number < mine.number } ?? []
             if signs { try? await Self.ended(mine.before) }
             if maySend(mine) {
+                mine.takesOver()
                 mine.answer = await save(mine)
-                // What it counted on was refused after all: the page shows a decision that is not stored, so that is said.
-                if mine.answer == nil { mine.answer = mine.refusedBefore }
+                if mine.isTakenOver {
+                    mine.answer = await mine.answerOfTheLaterOne()
+                } else if mine.answer == nil {
+                    // What it counted on was refused after all: the page shows a decision that is not stored, so that is said.
+                    mine.answer = mine.refusedBefore
+                }
             } else {
                 mine.answer = Self.signedOutMessage
             }
