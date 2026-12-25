@@ -367,10 +367,10 @@ enum TimesheetLateExtrasSupport {
         ]
         if late.isPriceWork {
             row["agreedManagerName"] = late.agreedManagerName
-            row["startDate"] = Timestamp(date: late.date)
-            row["endDate"] = late.endDate.map(Timestamp.init(date:)) as Any
+            row["startDate"] = TimesheetDraftStore.entryTimestamp(late.date)
+            row["endDate"] = late.endDate.map(TimesheetDraftStore.entryTimestamp) as Any
         } else {
-            row["date"] = Timestamp(date: late.date)
+            row["date"] = TimesheetDraftStore.entryTimestamp(late.date)
         }
         if let evidence = TimesheetDraftStore.evidenceWriteFields(late.evidence) { row["evidence"] = evidence }
         return row

@@ -778,9 +778,8 @@ struct ProjectPlannerRootView: View {
             operativeStore.discardInMemoryForOrganizationSwitch()
             bookingStore.discardInMemoryForOrganizationSwitch()
             managerScheduleStore.discardInMemoryForOrganizationSwitch()
-            holidayStore.bookings = []
-            subcontractorStore.subcontractors = []
-            subcontractorStore.bookings = []
+            holidayStore.discardInMemoryForOrganizationSwitch()
+            subcontractorStore.discardInMemoryForOrganizationSwitch()
             taskStore.discardInMemoryForOrganizationSwitch()
             notificationService.discardForOrganizationSwitch()
             appSettings.loadSettings()

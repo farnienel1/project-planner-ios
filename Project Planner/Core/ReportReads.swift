@@ -3,8 +3,8 @@
 //  Project Planner
 //
 //  RULEBOOK §7 (owner 23 Dec, D-Q1; web `lib/weekly-report/reportReads.ts`): the Weekly report's and the Payrun
-//  Snapshot's timesheet reads, kept apart from what they mean. A read that failed is told from one that found nothing,
-//  and `reportReadsCheck` decides whether the report may be built and what it says.
+//  Snapshot's reads, kept apart from what they mean. A read that failed is told from one that found nothing, and
+//  `reportReadsCheck` decides whether the report may be built and what it says.
 //
 
 import Foundation
@@ -69,9 +69,112 @@ enum ReportReads {
         return failed()
     }
 
+    // MARK: The Weekly report's own lists (RULEBOOK 1.176.0 §7)
+
+    /// One of the company's lists as a store holds it.
+    struct CompanyList {
+        /// The server answered the last read of it for the open company.
+        let isLoaded: () -> Bool
+        /// A read of it is running.
+        let isLoading: () -> Bool
+        /// Reads it from the server (it may return before the read has finished).
+        let load: () async -> Void
+    }
+
+    /// Whether `list` could not be loaded, so that a report would be made from the phone's own older copy, or from none.
+    /// A read in flight is waited for; a list that did not load is read again once, which is also what Retry does.
+    @MainActor
+    static func failed(_ list: CompanyList, waitSeconds: Double = PayInputsLoad.reloadWaitSeconds) async -> Bool {
+        func finish() async {
+            for _ in 0..<Int(waitSeconds / 0.1) {
+                guard list.isLoading() else { return }
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            }
+        }
+        if list.isLoaded() { return false }
+        await finish()
+        if list.isLoaded() { return false }
+        await list.load()
+        await finish()
+        return !list.isLoaded()
+    }
+
+    /// The labour and manager site bookings from `periodStart` on. They count as loaded only when the server answered
+    /// them (`PayInputsLoad.periodBookings`, as sign-off asks): a report made while they still download would be short.
+    @MainActor
+    static func periodBookings(
+        firebaseBackend: FirebaseBackend,
+        bookingStore: BookingStore,
+        managerScheduleStore: ManagerScheduleStore,
+        from periodStart: Date
+    ) -> CompanyList {
+        func state() -> (loaded: Bool, failed: Bool) {
+            PayInputsLoad.periodBookings(
+                firebaseBackend: firebaseBackend,
+                bookingStore: bookingStore,
+                managerScheduleStore: managerScheduleStore,
+                from: periodStart
+            )
+        }
+        return CompanyList(
+            isLoaded: { state().loaded },
+            // A read that took too long is answered from this phone's copy first; the live listener's server answer
+            // follows. Offline there is nothing to wait for.
+            isLoading: { !state().loaded && !state().failed && !bookingStore.isOffline },
+            load: {
+                await PayInputsLoad.reloadBookings(bookingStore: bookingStore, managerScheduleStore: managerScheduleStore)
+            }
+        )
+    }
+
+    /// Projects and small works.
+    @MainActor
+    static func jobs(firebaseBackend: FirebaseBackend, projectStore: ProjectStore) -> CompanyList {
+        CompanyList(
+            isLoaded: {
+                organizationIdsMatch(projectStore.serverReadOrganizationId, firebaseBackend.currentOrganization?.firestoreDocumentId)
+            },
+            isLoading: { projectStore.isLoading },
+            load: { projectStore.loadData() }
+        )
+    }
+
+    /// Sub contractors and their bookings.
+    @MainActor
+    static func subcontractors(firebaseBackend: FirebaseBackend, subcontractorStore: SubcontractorStore) -> CompanyList {
+        CompanyList(
+            isLoaded: {
+                organizationIdsMatch(subcontractorStore.serverReadOrganizationId, firebaseBackend.currentOrganization?.firestoreDocumentId)
+            },
+            isLoading: { subcontractorStore.isLoading },
+            load: { await subcontractorStore.loadData() }
+        )
+    }
+
+    /// Annual leave.
+    @MainActor
+    static func leave(firebaseBackend: FirebaseBackend, holidayStore: HolidayStore) -> CompanyList {
+        CompanyList(
+            isLoaded: {
+                organizationIdsMatch(holidayStore.serverReadOrganizationId, firebaseBackend.currentOrganization?.firestoreDocumentId)
+            },
+            isLoading: { holidayStore.isLoading },
+            load: { await holidayStore.loadData() }
+        )
+    }
+
+    /// The bank holiday years of a period, from its day keys.
+    static func years(startDayKey: String, endDayKey: String) -> [Int] {
+        guard let first = Int(startDayKey.prefix(4)), let last = Int(endDayKey.prefix(4)), first <= last else { return [] }
+        return Array(first...last)
+    }
+
     /// `reportReadsCheck(input)`. Nil when the script did not answer (the report is not built either).
     static func check(
         bookingsFailed: Bool = false,
+        leaveFailed: Bool = false,
+        bankHolidaysFailed: Bool = false,
+        payFailedNames: [String] = [],
         timesheetsFailedNames: [String] = [],
         payRateHistoryFailed: Bool = false,
         clashApprovalsFailed: Bool = false,
@@ -79,6 +182,9 @@ enum ReportReads {
     ) -> Check? {
         let input: [String: Any] = [
             "bookingsFailed": bookingsFailed,
+            "leaveFailed": leaveFailed,
+            "bankHolidaysFailed": bankHolidaysFailed,
+            "payFailedNames": payFailedNames,
             "timesheetsFailedNames": timesheetsFailedNames,
             "payRateHistoryFailed": payRateHistoryFailed,
             "clashApprovalsFailed": clashApprovalsFailed,

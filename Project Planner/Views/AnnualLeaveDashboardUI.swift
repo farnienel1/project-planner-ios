@@ -480,7 +480,8 @@ func notifyAnnualLeavePeerManagers(
         subject: requester,
         actionVerb: actionVerb,
         message: "\(actorName) \(actionVerb) \(name)'s \(subject). \(dates)",
-        relatedId: request.id
+        relatedId: request.id,
+        leave: AnnualLeaveNoticeText.peerDecision(request, actionVerb: actionVerb)
     )
 }
 

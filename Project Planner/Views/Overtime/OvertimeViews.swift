@@ -446,7 +446,7 @@ struct OvertimeRangesView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("overtime.range.custom")
-                    let pending = requests.filter(\.isPending)
+                    let pending = CanonicalBusinessEngine.overtimePendingRequests(requests)
                     if !pending.isEmpty {
                         Text("WAITING FOR APPROVAL")
                             .font(.caption.weight(.semibold))
@@ -681,9 +681,7 @@ struct OvertimeLinesView: View {
             jobs: jobRows
         )
         let bookingById = Dictionary(bookings.map { ($0.id.lowercased(), $0) }, uniquingKeysWith: { first, _ in first })
-        let pending = requests
-            .filter { $0.isPending && $0.rangeStart <= range.end && $0.rangeEnd >= range.start }
-            .sorted { ($0.createdAtMs ?? 0) > ($1.createdAtMs ?? 0) }
+        let pending = CanonicalBusinessEngine.overtimePendingRequests(requests, range: (range.start, range.end))
         let rangeReports = reports.filter { $0.rangeStart == range.start && $0.rangeEnd == range.end }
         let today = OvertimeScreenSupport.todayKey()
         // RULEBOOK 1.32.0 (option 2): tick, cross and cog up to the end of the current PAYE payrun.

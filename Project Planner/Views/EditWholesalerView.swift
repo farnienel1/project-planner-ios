@@ -162,7 +162,7 @@ struct EditWholesalerView: View {
             }
             
             do {
-                try await firebaseBackend.saveWholesaler(updatedWholesaler, organizationId: organizationId)
+                try await firebaseBackend.saveWholesaler(updatedWholesaler, opened: wholesaler, organizationId: organizationId)
                 await MainActor.run {
                     isSaving = false
                     isPresented = false

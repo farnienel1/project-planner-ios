@@ -8,6 +8,9 @@ class SubcontractorStore: ObservableObject {
     @Published var bookings: [SubcontractorBooking] = []
     @Published var isLoading = false
     @Published var errorMessage: String?
+    /// The organisation whose firms and bookings the server answered in the last `loadData`; nil when that read failed or
+    /// this phone's own copy answered it. The Weekly report waits for it (RULEBOOK 1.176.0 §7).
+    private(set) var serverReadOrganizationId: String?
     
     private var firebaseBackend: FirebaseBackend?
     private var readPlanObserver: NSObjectProtocol?
@@ -70,6 +73,13 @@ class SubcontractorStore: ObservableObject {
         }
     }
     
+    /// Another company was opened: nothing of the previous one stays.
+    func discardInMemoryForOrganizationSwitch() {
+        subcontractors = []
+        bookings = []
+        serverReadOrganizationId = nil
+    }
+
     func loadData() async {
         guard let firebaseBackend,
               firebaseBackend.isAuthenticated,
@@ -80,20 +90,22 @@ class SubcontractorStore: ObservableObject {
         errorMessage = nil
         print("🔥🔥🔥 DEBUG: SubcontractorStore.loadData starting for org \(orgId)…")
         do {
-            async let loadedSubcontractors = firebaseBackend.loadSubcontractors(organizationId: orgId)
+            async let loadedSubcontractors = firebaseBackend.loadSubcontractorsReportingServer(organizationId: orgId)
             async let loadedBookings = firebaseBackend.loadSubcontractorBookings(organizationId: orgId)
             let firms = try await loadedSubcontractors
             let firmBookings = try await loadedBookings
             // Deduplicate contact ids within each firm — duplicate ForEach ids crash SwiftUI.
-            subcontractors = firms.map { firm in
+            subcontractors = firms.firms.map { firm in
                 var copy = firm
                 var seen = Set<UUID>()
                 copy.contacts = firm.contacts.filter { seen.insert($0.id).inserted }
                 return copy
             }
-            bookings = firmBookings
+            bookings = firmBookings.bookings
+            serverReadOrganizationId = firms.fromServer && firmBookings.fromServer ? orgId : nil
             print("🔥🔥🔥 DEBUG: SubcontractorStore.loadData finished — \(subcontractors.count) firms, \(bookings.count) bookings")
         } catch {
+            serverReadOrganizationId = nil
             errorMessage = error.localizedDescription
             print("🔥🔥🔥 DEBUG: SubcontractorStore.loadData failed: \(error.localizedDescription)")
         }

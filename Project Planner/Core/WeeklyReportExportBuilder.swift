@@ -419,15 +419,24 @@ enum WeeklyReportExportBuilder {
         }
 
         if let note = section.note, !note.isEmpty {
-            if y > pageRect.height - 60 {
+            let attributes: [NSAttributedString.Key: Any] = [.font: UIFont.italicSystemFont(ofSize: 8.5), .foregroundColor: slate]
+            // As tall as its lines: the line naming people who could not be read can be long.
+            let measured = (note as NSString).boundingRect(
+                with: CGSize(width: contentWidth - 8, height: .greatestFiniteMagnitude),
+                options: [.usesLineFragmentOrigin, .usesFontLeading],
+                attributes: attributes,
+                context: nil
+            )
+            let height = max(28, ceil(measured.height))
+            if y > pageRect.height - 32 - height {
                 pdf.beginPage()
                 y = margin
             }
             (note as NSString).draw(
-                in: CGRect(x: margin + 4, y: y + 2, width: contentWidth - 8, height: 28),
-                withAttributes: [.font: UIFont.italicSystemFont(ofSize: 8.5), .foregroundColor: slate]
+                in: CGRect(x: margin + 4, y: y + 2, width: contentWidth - 8, height: height),
+                withAttributes: attributes
             )
-            y += 30
+            y += height + 2
         }
         return y
     }

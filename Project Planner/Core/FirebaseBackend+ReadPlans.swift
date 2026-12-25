@@ -190,12 +190,13 @@ extension FirebaseBackend {
             ))
         }
         let startPart = start.map { String(Int($0.timeIntervalSince1970)) } ?? "-"
+        let enforced = SecuritySwitchContext.switches(organizationId: orgId).enforcedReads
         guard let viewer = JobAccessContext.readViewer,
               let plan = CanonicalBusinessEngine.bookingQueryPlan(
                 viewer,
                 visibleJobIds: JobAccessContext.visibleJobIds,
-                ownBookingIds: JobAccessContext.ownBookingIds.isEmpty ? nil : JobAccessContext.ownBookingIds,
-                enforced: SecuritySwitchContext.switches(organizationId: orgId).enforcedReads
+                ownBookingIds: JobAccessContext.bookingReadIds(organizationId: orgId, enforced: enforced),
+                enforced: enforced
               ),
               let queries = plan["queries"] as? [[String: Any]] else {
             return ([bounded(base)], "all|\(startPart)")

@@ -1,3 +1,4 @@
+import FirebaseAuth
 import SwiftUI
 import UIKit
 
@@ -75,6 +76,9 @@ struct WeeklyReportView: View {
     @State private var timesheetFeed = WeeklyReportTimesheetFeed.empty
     /// RULEBOOK 1.70.0 §7: `deletedPeople` records (`parseFormerPersonDocument`) for `weeklyReportLeaveRows`.
     @State private var formerPeople: [[String: Any]] = []
+    /// RULEBOOK 1.176.0 §7 `weeklyReportUnreadNotice`: the line about people the server refuses, shown where `message` is
+    /// and under the Warnings Summary of every export.
+    @State private var unreadNotice: String?
 
     init(
         bookingStore: BookingStore,
@@ -889,6 +893,7 @@ struct WeeklyReportView: View {
     private func generateReports() {
         isGenerating = true
         message = nil
+        unreadNotice = nil
         payGateFailed = false
         showGeneratedSuccess = false
         readsFailed = false
@@ -903,13 +908,35 @@ struct WeeklyReportView: View {
             }
             // RULEBOOK 1.150.0 §7: approvals made on any device, read before the warnings are listed.
             let clashApprovalsRead = await WarningResolutionStore.shared.readFromServer(organizationId: organizationId)
-            // RULEBOOK 1.166.0 §7: bookings that could not be loaded stop the report below, with everything else that
-            // could not be read (`reportReadsCheck`), so no warnings are worked out from the phone's own copy.
-            let bookingsFailed = await ReportReads.bookingsFailed(
-                bookingStore: bookingStore, managerScheduleStore: managerScheduleStore
-            )
+            // RULEBOOK 1.166.0, 1.176.0 §7: bookings, jobs, leave and bank holidays that could not be loaded stop the
+            // report below, with everything else that could not be read (`reportReadsCheck`), so no warnings are worked
+            // out from the phone's own copy.
+            let lists = await readReportLists()
+            let unread: [UnreadReportPerson]
+            do {
+                // Before the warnings and the prices: somebody the roster missed may be read now.
+                unread = try await ReportPeople.unread(
+                    organizationId: organizationId,
+                    signedInUserId: firebaseBackend.currentUser?.uid,
+                    reads: userStore.reportPeopleReads(organizationId: organizationId, firebaseBackend: firebaseBackend)
+                )
+            } catch {
+                // Without the company nobody can be told missing: no report. A list that did not load stops it below,
+                // and says which.
+                guard lists != .loaded else {
+                    let failed = CanonicalBusinessEngine.constant("WEEKLY_REPORT_GENERATE_FAILED_MESSAGE", as: String.self)
+                        ?? "The report could not be generated. Nothing has been changed. Check your connection and try again."
+                    await MainActor.run {
+                        message = failed
+                        readsFailed = true
+                        isGenerating = false
+                    }
+                    return
+                }
+                unread = []
+            }
             // The report's own range is scanned (§7); the live Warnings window is not used.
-            if !bookingsFailed {
+            if lists == .loaded {
                 guard await refreshReportWarnings() else {
                     await MainActor.run { isGenerating = false }
                     return
@@ -934,7 +961,8 @@ struct WeeklyReportView: View {
             await MainActor.run { formerPeople = former }
             guard let feed = await loadTimesheetFeed(
                 organizationId: organizationId,
-                bookingsFailed: bookingsFailed,
+                lists: lists,
+                unread: unread,
                 payRateHistoryRead: history != nil,
                 clashApprovalsRead: clashApprovalsRead
             ) else {
@@ -982,7 +1010,7 @@ struct WeeklyReportView: View {
                     generatedXLSXURL = exports.xlsx
                     generatedPDFURL = exports.pdf
                     showGeneratedSuccess = true
-                    message = nil
+                    message = unreadNotice
                     isGenerating = false
                 }
             } catch {
@@ -994,20 +1022,72 @@ struct WeeklyReportView: View {
         }
     }
 
+    /// Which of the lists the report is made from could not be loaded.
+    private struct ListReads: Equatable {
+        var bookingsFailed = false
+        var leaveFailed = false
+        var bankHolidaysFailed = false
+
+        static let loaded = ListReads()
+    }
+
+    /// RULEBOOK 1.176.0 §7: the bookings of the period, the jobs, the sub contractor bookings, annual leave and the bank
+    /// holidays of the period's own years. What did not load is read again once.
+    private func readReportLists() async -> ListReads {
+        let reads = [
+            ReportReads.periodBookings(
+                firebaseBackend: firebaseBackend, bookingStore: bookingStore,
+                managerScheduleStore: managerScheduleStore, from: reportStartDay
+            ),
+            ReportReads.jobs(firebaseBackend: firebaseBackend, projectStore: projectStore),
+            ReportReads.subcontractors(firebaseBackend: firebaseBackend, subcontractorStore: subcontractorStore),
+        ]
+        var out = ListReads()
+        for list in reads {
+            if await ReportReads.failed(list) { out.bookingsFailed = true }
+        }
+        out.leaveFailed = await ReportReads.failed(ReportReads.leave(firebaseBackend: firebaseBackend, holidayStore: holidayStore))
+        // Before `OrganizationBankHolidays.dayKeys` is read: a report on another year needs that year's days.
+        let years = ReportReads.years(
+            startDayKey: OrganizationRulebookContext.dayKey(reportStartDay),
+            endDayKey: OrganizationRulebookContext.dayKey(reportEndDay)
+        )
+        if let region = CanonicalBusinessEngine.resolvedBankHolidayRegion(for: firebaseBackend.currentOrganization) {
+            let known = await BankHolidayService.shared.loadYearsForReport(years, region: region)
+            out.bankHolidaysFailed = !known
+        } else {
+            out.bankHolidaysFailed = true
+        }
+        return out
+    }
+
+    /// RULEBOOK 1.176.0 §7, §8: `users` with this company's pay only (`organizationPayPerson`). Throws when the rulebook
+    /// did not answer: nobody is priced at another company's rate.
+    private func withOwnPay(_ users: [AppUser]) throws -> [AppUser] {
+        guard let organizationId = firebaseBackend.currentOrganization?.firestoreDocumentId,
+              let rows = ReportPeople.withOwnPay(
+                  users,
+                  organizationId: organizationId,
+                  payProfiles: userStore.rosterPayProfiles(organizationId: organizationId)
+              ) else { throw PayCalculationError() }
+        return rows
+    }
+
     /// RULEBOOK 1.150.0 §7: the stored timesheets behind the report (`weeklyReportTimesheetReads`) and what they add to
-    /// it (`weeklyReportTimesheetInputs`). Nil when the report must stop: somebody's timesheets, the pay-rate history,
-    /// the approved clashes or the bookings could not be read (`message` says which and who, `reportReadsCheck`), or another company was
-    /// opened meanwhile. Nothing is saved.
+    /// it (`weeklyReportTimesheetInputs`). Nil when the report must stop: a list, somebody's record or timesheets, the
+    /// pay-rate history or the approved clashes could not be read (`message` says which and who, `reportReadsCheck`), or
+    /// another company was opened meanwhile. Nothing is saved.
     private func loadTimesheetFeed(
         organizationId: String,
-        bookingsFailed: Bool,
+        lists: ListReads,
+        unread: [UnreadReportPerson],
         payRateHistoryRead: Bool,
         clashApprovalsRead: Bool
     ) async -> WeeklyReportTimesheetFeed? {
         let startDayKey = OrganizationRulebookContext.dayKey(reportStartDay)
         let endDayKey = OrganizationRulebookContext.dayKey(reportEndDay)
-        guard let people = WeeklyReportTimesheetFeed.reads(
-            users: userStore.organizationUsers,
+        guard let users = try? withOwnPay(userStore.organizationUsers), let people = WeeklyReportTimesheetFeed.reads(
+            users: users,
             startDayKey: startDayKey,
             endDayKey: endDayKey,
             invoicing: invoicingSettings
@@ -1018,9 +1098,30 @@ struct WeeklyReportView: View {
         let read = await ReportReads.timesheets(of: people) { userId in
             try await backend.readStoredTimesheets(organizationId: organizationId, userId: userId)
         }
+        let missing = await ReportPeople.withTimesheets(unread) { userId in
+            try await backend.readStoredTimesheets(organizationId: organizationId, userId: userId)
+        }
         guard firebaseBackend.currentOrganization?.firestoreDocumentId == organizationId else { return nil }
+        let unreadInput = ReportPeople.unreadJSON(ReportPeople.UnreadSources(
+            unread: missing,
+            users: users,
+            operatives: operativeStore.allOperatives,
+            formerPeople: formerPeople,
+            memberNames: userStore.memberNames,
+            bookings: bookingStore.bookings,
+            managerBookings: managerScheduleStore.managerSiteBookings,
+            leave: holidayStore.bookings,
+            startDayKey: startDayKey,
+            endDayKey: endDayKey
+        ))
+        guard let unreadNames = CanonicalBusinessEngine.weeklyReportUnreadNames(unreadInput) else {
+            return WeeklyReportTimesheetFeed(calculationFailedMessage: TimesheetPayrollSummary.calculationFailedMessage)
+        }
         let check = ReportReads.check(
-            bookingsFailed: bookingsFailed,
+            bookingsFailed: lists.bookingsFailed,
+            leaveFailed: lists.leaveFailed,
+            bankHolidaysFailed: lists.bankHolidaysFailed,
+            payFailedNames: unreadNames,
             timesheetsFailedNames: read.failedNames,
             payRateHistoryFailed: !payRateHistoryRead,
             clashApprovalsFailed: !clashApprovalsRead
@@ -1030,11 +1131,12 @@ struct WeeklyReportView: View {
             readsFailed = true
             return nil
         }
+        unreadNotice = CanonicalBusinessEngine.weeklyReportUnreadNotice(unreadInput)
         guard let policyState = CanonicalBusinessEngine.openOrganizationPayrollPolicyState else {
             return WeeklyReportTimesheetFeed(calculationFailedMessage: TimesheetPayrollSummary.calculationFailedMessage)
         }
         return WeeklyReportTimesheetFeed.make(WeeklyReportTimesheetFeed.Sources(
-            users: userStore.organizationUsers,
+            users: users,
             operatives: operativeStore.allOperatives,
             storedSheets: read.documents,
             bookings: bookingStore.bookings,
@@ -1102,7 +1204,8 @@ struct WeeklyReportView: View {
                 title: "⚠  Warnings Summary",
                 headers: ["Status", "Priority", "Type", "Date", "Description", "Detail", "For"],
                 rows: warningRows,
-                totalRow: nil
+                totalRow: nil,
+                note: unreadNotice
             )
         )
 
@@ -1198,7 +1301,7 @@ struct WeeklyReportView: View {
 
         // RULEBOOK 1.29.0 §7: PAYE overtime per person per job (hours only). 1.32.0: per multiplier, "2h at ×1.5 = 3h",
         // a row changed from the organisation rate marked (`payeOvertimeHoursCell`).
-        let payeRows = payeOvertimeRows()
+        let payeRows = try payeOvertimeRows()
         let payeTotal = (payeRows.reduce(0) { $0 + $1.overtimeHours } * 100).rounded() / 100
         sections.append(
             WeeklyReportExportBuilder.Section(
@@ -1396,8 +1499,8 @@ struct WeeklyReportView: View {
         // report fails with its calculation error rather than price days on the wrong rules (review of #235).
         guard let organization = CanonicalBusinessEngine.openOrganizationPayrollPolicyState else { throw PayCalculationError() }
         return WeeklyReportPayInputs.build(WeeklyReportPayInputs.Sources(
-            users: userStore.organizationUsers,
-            bookingNameUsers: userStore.bookingNameUsers,
+            users: try withOwnPay(userStore.organizationUsers),
+            bookingNameUsers: try withOwnPay(userStore.bookingNameUsers),
             operatives: operativeStore.allOperatives,
             bookings: bookingStore.bookings,
             managerBookings: managerScheduleStore.managerSiteBookings,
@@ -1534,7 +1637,7 @@ struct WeeklyReportView: View {
 
     /// RULEBOOK 1.29.0 §7 `weeklyReportPayeOvertime`: one row per PAYE person per job with their overtime hours in the
     /// range, live from the labour and job-linked manager site bookings.
-    private func payeOvertimeRows() -> [WeeklyReportPayeOvertimeRow] {
+    private func payeOvertimeRows() throws -> [WeeklyReportPayeOvertimeRow] {
         let cal = CanonicalBusinessEngine.businessCalendar
         let labour = bookingStore.bookings.filter {
             let day = cal.startOfDay(for: $0.date)
@@ -1546,7 +1649,7 @@ struct WeeklyReportView: View {
                 && ($0.locationType == .project || $0.locationType == .smallWork) && $0.locationId != nil
         }.map { OvertimeBookingInputs.managerSite($0) }
         let bookings = OvertimeBookingInputs.withJobs(labour + manager, jobs: projectStore.projects + projectStore.smallWorks)
-        let users = userStore.organizationUsers
+        let users = try withOwnPay(userStore.organizationUsers)
         let operatives = operativeStore.allOperatives
         let people: [[String: Any]] = users.compactMap { user in
             guard !user.isAnonymisedDeletedProfile else { return nil }

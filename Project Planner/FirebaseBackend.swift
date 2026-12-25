@@ -241,6 +241,9 @@ class FirebaseBackend: ObservableObject {
     @Published var organizationSwitchErrorMessage: String?
     /// While set, store loads must not restore the previous organisation from memory or disk.
     var suppressStaleOrganizationCache = false
+    /// The job collections (`projects`, `smallWorks`) whose last whole read this phone's own copy answered, because the
+    /// server did not (RULEBOOK 1.176.0 §7: the Weekly report is not built from such a list).
+    private(set) var jobCollectionsReadFromCache: Set<String> = []
     
     /// Lazy so `FirebaseBackend` can be constructed before `application(_:didFinishLaunchingWithOptions:)` calls `FirebaseApp.configure()`.
     /// `internal` so `FirebaseBackend+OrganizationMembership` (separate file) can use the same clients.
@@ -2614,6 +2617,11 @@ class FirebaseBackend: ObservableObject {
         let plan = jobReadSources(organizationId: orgId, collection: collection)
         if plan.sources.count == 1, case let .query(query, _) = plan.sources[0].kind, let whole = query as? CollectionReference {
             let snapshot = try await getDocumentsPreferringServer(whole)
+            if snapshot.metadata.isFromCache {
+                jobCollectionsReadFromCache.insert(collection)
+            } else {
+                jobCollectionsReadFromCache.remove(collection)
+            }
             return snapshot.documents.map { (id: $0.documentID, data: $0.data()) }
         }
         return try await readPlannedRows(plan.sources)
@@ -3045,10 +3053,26 @@ class FirebaseBackend: ObservableObject {
     /// and `organizationId` are never rewritten. The task lives at its stored document id.
     /// RULEBOOK 1.9.0 §1 (`editOfMissingDocumentIsRefused`): an edit (`mode` update) of a task deleted on another device is
     /// refused (`RecordDeletedElsewhereError`), never re-created. A new task is created whole.
-    func saveProjectTask(_ task: ProjectTask, organizationId: String, mode: RecordSaveMode) async throws {
+    /// RULEBOOK 1.174.0 §34 `taskEditFields`: `opened` is the task as this person's screen opened it (nil for a new one);
+    /// only what they changed since is written, so what a colleague saved meanwhile stays. Returns the task as it is stored
+    /// after the save and the message to show with it (always nil today: this app's edit form has no PDF box).
+    func saveProjectTask(
+        _ task: ProjectTask,
+        opened: ProjectTask?,
+        organizationId: String,
+        mode: RecordSaveMode
+    ) async throws -> (task: ProjectTask, message: String?) {
         guard let data = Self.projectTaskFields(task, organizationId: organizationId) else {
             throw CanonicalWriteUnavailableError(function: "taskFields")
         }
+        var openedData: [String: Any]?
+        if let opened {
+            guard let fields = Self.projectTaskFields(opened, organizationId: organizationId) else {
+                throw CanonicalWriteUnavailableError(function: "taskFields")
+            }
+            openedData = fields
+        }
+        var saved: (task: ProjectTask, message: String?) = (task, nil)
         let ref = db.collection("organizations").document(organizationId)
             .collection("tasks")
             .document(WorkDocumentKeys.storedId(for: task.id))
@@ -3056,8 +3080,21 @@ class FirebaseBackend: ObservableObject {
             guard RecordWritePlan.action(mode: mode, documentExists: stored != nil) != .refuseDeletedElsewhere else {
                 throw RecordDeletedElsewhereError(collection: ref.parent.collectionID, documentId: ref.documentID)
             }
-            return data
+            guard let stored, let openedData else { return data }
+            guard let edit = CanonicalBusinessEngine.taskEditFields(stored: stored, opened: openedData, next: data) else {
+                throw CanonicalWriteUnavailableError(function: "taskEditFields")
+            }
+            saved = (Self.projectTask(documentId: ref.documentID, stored: stored, edit: edit.fields) ?? task, edit.message)
+            return edit.fields
         }
+        return saved
+    }
+
+    /// The stored task with an edit's fields on it (`NSNull`: the field goes), as every screen reads it.
+    static func projectTask(documentId: String, stored: [String: Any], edit: [String: Any], now: Date = Date()) -> ProjectTask? {
+        var document = stored.merging(edit) { _, new in new }.filter { !($0.value is NSNull) }
+        if !edit.isEmpty { document["updatedAt"] = Timestamp(date: now) }
+        return projectTask(documentId: documentId, data: document)
     }
     
     func deleteProjectTask(taskId: UUID, organizationId: String) async throws {
@@ -9439,20 +9476,25 @@ class FirebaseBackend: ObservableObject {
     /// RULEBOOK 1.56.0 §9, §17: `decision` is `leaveReadDecision(organizationId:)` — the whole collection (as before,
     /// `.all`) or an operative's own `or` queries (`.own`, each read from the server with the cache fallback, merged by
     /// document id; never the whole collection). `.nothing` reads nothing and returns an empty list.
-    func loadHolidayBookings(organizationId: String, decision: LeaveReadDecision = .all) async throws -> [HolidayBooking] {
+    /// `fromServer` false: this phone's own copy answered, because the server refused or could not be reached.
+    func loadHolidayBookings(
+        organizationId: String,
+        decision: LeaveReadDecision = .all
+    ) async throws -> (bookings: [HolidayBooking], fromServer: Bool) {
         // Read path only — do not run writable-org repair (that can hang launch).
         let orgId = try await ensureReadableOrganization(organizationId)
-        if case .nothing = decision { return [] }
+        if case .nothing = decision { return ([], false) }
         if case .unavailable = decision {
             throw NSError(domain: "HolidayStore", code: 503, userInfo: [NSLocalizedDescriptionKey: LeaveReadDecision.unavailableMessage])
         }
         if case .own = decision {
-            let docs = try await readPlannedQueryDocuments(leaveReadSources(organizationId: orgId, decision: decision))
+            let read = try await readPlannedQueryDocumentsReportingAuthority(leaveReadSources(organizationId: orgId, decision: decision))
+            let docs = read.documents
             let parsed = holidayBookingsFromFirestore(docs, organizationId: orgId)
             if LiveSnapshotMerge.loadYieldedNothing(collection: "holidayBookings", documentIds: docs.map(\.documentID), parsedCount: parsed.count) {
                 throw RulebookReaderYieldedNothingError(collection: "annual leave", rowCount: docs.count)
             }
-            return parsed
+            return (parsed, read.authoritative)
         }
         let holidaysRef = db.collection("organizations").document(orgId).collection("holidayBookings")
         let snapshot: QuerySnapshot
@@ -9475,7 +9517,7 @@ class FirebaseBackend: ObservableObject {
         if LiveSnapshotMerge.loadYieldedNothing(collection: "holidayBookings", documentIds: snapshot.documents.map(\.documentID), parsedCount: parsed.count) {
             throw RulebookReaderYieldedNothingError(collection: "annual leave", rowCount: snapshot.documents.count)
         }
-        return parsed
+        return (parsed, !snapshot.metadata.isFromCache)
     }
 
     /// RULEBOOK 1.5.0 §1 "Document readers", §9: leave documents are read only through the rulebook's
@@ -11034,27 +11076,37 @@ extension FirebaseBackend {
 
     /// RULEBOOK 1.8.0 §1: a wholesaler saved with `wholesalerWriteFields` (contacts with the primary contact written
     /// together; each contact laid over its stored row with `wholesalerFields`, so fields web writes are kept).
-    func saveWholesaler(_ wholesaler: Wholesaler, organizationId: String) async throws {
+    /// `opened` is the wholesaler as the screen opened it (nil for a new one): only what this person changed since is
+    /// written, so what a colleague saved meanwhile stays.
+    func saveWholesaler(_ wholesaler: Wholesaler, opened: Wholesaler?, organizationId: String) async throws {
         let ref = db.collection("organizations").document(organizationId)
             .collection("wholesalers")
             .document(WorkDocumentKeys.storedId(for: wholesaler.id))
         try await writeOperationsDocument(ref, writeFields: "wholesalerWriteFields") { stored in
-            try Self.wholesalerPayload(wholesaler, storedContacts: stored?["contacts"])
+            try Self.wholesalerPayload(wholesaler, opened: opened, stored: stored)
         }
     }
 
-    /// RULEBOOK 1.156.0 §28 `wholesalerFields`, as native fields. `storedContacts` is the stored `contacts` list as it is:
-    /// every entry keeps its place, because a contact stored without an id is known by its position. Throws the rule's
-    /// own message for a wholesaler without a name; one with no usable contact is saved with none, as this app always did.
-    static func wholesalerPayload(_ wholesaler: Wholesaler, storedContacts: Any?, now: Date = Date()) throws -> [String: Any] {
-        guard let answer = CanonicalBusinessEngine.wholesalerFields(wholesaler, storedContacts: storedContacts, now: now) else {
+    /// RULEBOOK 1.156.0 §28 `wholesalerFields`, as native fields. `stored` is the stored document (nil when there is none:
+    /// it is then written whole, whatever `opened` is); its `contacts` list goes to the rule as it is: every entry keeps its
+    /// place, because a contact stored without an id is known by its position. Throws the rule's own message for a
+    /// wholesaler without a name; one with no usable contact is saved with none, as this app always did.
+    static func wholesalerPayload(_ wholesaler: Wholesaler, opened: Wholesaler?, stored: [String: Any]?, now: Date = Date()) throws -> [String: Any] {
+        guard let answer = CanonicalBusinessEngine.wholesalerFields(
+            wholesaler,
+            opened: stored == nil ? nil : opened,
+            storedContacts: stored?["contacts"],
+            storedPrimaryContactId: stored?["primaryContactId"],
+            now: now
+        ) else {
             throw CanonicalWriteUnavailableError(function: "wholesalerFields")
         }
-        guard var fields = answer.fields ?? wholesalerFieldsWithoutContacts(wholesaler) else {
+        guard var fields = answer.fields else {
             throw NSError(domain: "WholesalerNotSaved", code: 0, userInfo: [NSLocalizedDescriptionKey: answer.error ?? "This wholesaler could not be saved."])
         }
-        fields["contacts"] = ((fields["contacts"] as? [[String: Any]]) ?? []).map { row -> [String: Any] in
-            var contact = (ScriptFirestoreValue.native(row) as? [String: Any]) ?? row
+        let contactRows: [Any] = fields["contacts"] as? [Any] ?? []
+        fields["contacts"] = contactRows.map { entry -> Any in
+            guard let row = entry as? [String: Any], var contact = ScriptFirestoreValue.native(row) as? [String: Any] else { return entry }
             for key in answer.contactTimestampFields {
                 if let timestamp = ScriptFirestoreValue.timestamp(ms: row[key]) { contact[key] = timestamp }
             }
@@ -11063,25 +11115,6 @@ extension FirebaseBackend {
         fields["id"] = WorkDocumentKeys.storedId(for: wholesaler.id)
         fields["createdAt"] = Timestamp(date: wholesaler.createdAt)
         return fields
-    }
-
-    /// Only spaces typed as the contact, or the last contact removed: `wholesalerFields` refuses both, and these screens
-    /// have no place to say so. Nil without a name.
-    private static func wholesalerFieldsWithoutContacts(_ wholesaler: Wholesaler) -> [String: Any]? {
-        func textOrNull(_ value: String?) -> Any {
-            let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            return trimmed.isEmpty ? NSNull() : trimmed
-        }
-        let name = wholesaler.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else { return nil }
-        return [
-            "name": name,
-            "address": textOrNull(wholesaler.address),
-            "trade": textOrNull(wholesaler.trade),
-            "accountNumber": textOrNull(wholesaler.accountNumber),
-            "contacts": [[String: Any]](),
-            "primaryContactId": NSNull(),
-        ]
     }
 
     func deleteWholesaler(wholesalerId: UUID, organizationId: String) async throws {
@@ -11136,6 +11169,7 @@ extension FirebaseBackend {
             guard let stored, var firm = Self.wholesaler(documentId: wholesalerRef.documentID, data: stored) else {
                 throw NSError(domain: "WholesalerNotFound", code: 404, userInfo: [NSLocalizedDescriptionKey: "Wholesaler not found"])
             }
+            let read = firm
             if let index = firm.contacts.firstIndex(where: { $0.id == contact.id }) {
                 let storedPhone = firm.contacts[index].phone
                 firm.contacts[index] = contact
@@ -11143,7 +11177,7 @@ extension FirebaseBackend {
             } else {
                 firm.contacts.append(contact)
             }
-            return try Self.wholesalerPayload(firm, storedContacts: stored["contacts"])
+            return try Self.wholesalerPayload(firm, opened: read, stored: stored)
         }
     }
     
@@ -11218,7 +11252,8 @@ extension FirebaseBackend {
             return out
         }
         var fields = withTimestamps(write.fields, write.timestampFields)
-        fields["contacts"] = ((write.fields["contacts"] as? [Any]) ?? []).map { row -> Any in
+        let contactRows: [Any] = write.fields["contacts"] as? [Any] ?? []
+        fields["contacts"] = contactRows.map { row -> Any in
             guard let native = ScriptFirestoreValue.native(row) as? [String: Any] else { return row }
             return withTimestamps(native, write.contactTimestampFields)
         }
@@ -11258,10 +11293,16 @@ extension FirebaseBackend {
 
     /// `organizations/{orgId}/subcontractors`, read through `parseSubcontractorDocument` (`subcontractors(fromDocuments:)`).
     func loadSubcontractors(organizationId: String) async throws -> [Subcontractor] {
+        try await loadSubcontractorsReportingServer(organizationId: organizationId).firms
+    }
+
+    /// `loadSubcontractors`, and whether the server answered (not this phone's own copy).
+    func loadSubcontractorsReportingServer(organizationId: String) async throws -> (firms: [Subcontractor], fromServer: Bool) {
         let snapshot = try await db.collection("organizations").document(organizationId)
             .collection("subcontractors").getDocuments()
-        return Self.subcontractors(fromDocuments: snapshot.documents.map { (id: $0.documentID, data: $0.data()) }, organizationId: organizationId)
+        let firms = Self.subcontractors(fromDocuments: snapshot.documents.map { (id: $0.documentID, data: $0.data()) }, organizationId: organizationId)
             .sorted { $0.name < $1.name }
+        return (firms, !snapshot.metadata.isFromCache)
     }
 
     /// `organizationId` is the organisation the documents were read from: `parseSubcontractorDocuments` keeps only files
@@ -11391,11 +11432,12 @@ extension FirebaseBackend {
         )
     }
     
-    func loadSubcontractorBookings(organizationId: String) async throws -> [SubcontractorBooking] {
+    /// `fromServer`: the server answered every query of the plan (not this phone's own copy).
+    func loadSubcontractorBookings(organizationId: String) async throws -> (bookings: [SubcontractorBooking], fromServer: Bool) {
         // RULEBOOK 1.33.0 §17: `bookingQueryPlan` (whole collection for admins and every manager; none for operatives).
         let plan = bookingReadSources(organizationId: organizationId, collection: "subcontractorBookings", startingOn: nil)
-        let documents = try await readPlannedQueryDocuments(plan.sources)
-        return Self.subcontractorBookings(fromDocuments: documents.map { (id: $0.documentID, data: $0.data()) })
+        let read = try await readPlannedQueryDocumentsReportingAuthority(plan.sources)
+        return (Self.subcontractorBookings(fromDocuments: read.documents.map { (id: $0.documentID, data: $0.data()) }), read.authoritative)
     }
 
     /// RULEBOOK 1.7.0 §1 "Document readers": `subcontractorBookings/{id}` are read only through
@@ -12294,16 +12336,18 @@ extension FirebaseBackend {
     /// RULEBOOK 1.54.0 (third review of #337, web `stampTimesheetExport`): Export's stamp. In one transaction it re-reads
     /// the stored sheet and writes ONLY the export fields — the signed snapshot and `exportedAt` (+ write metadata) —
     /// never a whole sheet from the copy Export loaded, so a late extra the person added, edited or deleted meanwhile is
-    /// never written back over. It refuses (writes nothing) when the stored sheet is already exported, or when its late
-    /// extras now wait for the line manager with the snapshot about to be written (`timesheetLateExtrasSummary`).
-    /// Returns `stamped`, `already-exported`, `late-extras-waiting` or `missing`.
+    /// never written back over. RULEBOOK 1.176.0 §8: `signedCopy` makes the snapshot from the stored sheet the transaction
+    /// read, and it is written only while that sheet is still the stored one, so an exported sheet is the sheet as it stands.
+    /// It refuses (writes nothing) when the stored sheet is already exported, or when its late extras now wait for the line
+    /// manager with the snapshot about to be written (`timesheetLateExtrasSummary`). Returns `stamped`, `left-out`
+    /// (`signedCopy` answered nil), `already-exported`, `superseded`, `late-extras-waiting` or `missing`.
     func stampTimesheetExport(
         organizationId: String,
         userId: String,
         weekStart: Date,
-        weeklyReportOverride: [String: Any],
         exportedAt: Date,
-        documentId: String? = nil
+        documentId: String? = nil,
+        signedCopy: (_ stored: [String: Any], _ documentId: String) -> [String: Any]?
     ) async throws -> String {
         let canonicalRef = try timesheetStateDocumentRef(organizationId: organizationId, userId: userId, weekStart: weekStart)
         // RULEBOOK 1.55.0 §8 (web `stampTimesheetExport(documentId)`, review of #243 M1): Export stamps exactly the
@@ -12322,26 +12366,40 @@ extension FirebaseBackend {
         let nextRef = CanonicalBusinessEngine.parseTimesheetRevisionDocId(targetId).flatMap { version in
             CanonicalBusinessEngine.timesheetRevisionDocId(baseDocumentId: version.baseDocumentId, revision: version.revision + 1)
         }.map { canonicalRef.parent.document($0) }
-        return try await Self.runTimesheetExportStamp(
-            db: db,
-            ref: ref,
-            nextRef: nextRef,
-            override: RulebookJSONBox(object: ["weeklyReportOverride": weeklyReportOverride]),
-            exportedAt: exportedAt,
-            userId: Auth.auth().currentUser?.uid
+        // The signed copy needs the bookings, people and pay on the main actor, and a transaction never waits for that. So
+        // the first turn only reads the sheet, and the copy made from it is stamped by the next one, which starts again when
+        // somebody saved the sheet in between.
+        var made: (stored: RulebookJSONBox, signedCopy: RulebookJSONBox)?
+        for _ in 0...5 {
+            let answer = try await Self.runTimesheetExportStamp(
+                db: db,
+                ref: ref,
+                nextRef: nextRef,
+                made: made,
+                exportedAt: exportedAt,
+                userId: Auth.auth().currentUser?.uid
+            )
+            guard let stored = answer.stored else { return answer.result }
+            guard let copy = signedCopy(stored.object, targetId) else { return "left-out" }
+            made = (stored: stored, signedCopy: RulebookJSONBox(object: copy))
+        }
+        throw NSError(
+            domain: "FirebaseBackend", code: 409,
+            userInfo: [NSLocalizedDescriptionKey: "It changed while it was being exported. Try again."]
         )
     }
 
     /// The transaction of `stampTimesheetExport`. `nonisolated` so the block never runs on the main actor; it calls
-    /// only the packed script (`timesheetExportStampDecision`) on the stored JSON.
+    /// only the packed script (`TimesheetExportStampStep`, `timesheetExportStampDecision`) on the stored JSON. `stored` is
+    /// the sheet a signed copy is to be made from; nothing was written then.
     nonisolated private static func runTimesheetExportStamp(
         db: Firestore,
         ref: DocumentReference,
         nextRef: DocumentReference?,
-        override: RulebookJSONBox,
+        made: (stored: RulebookJSONBox, signedCopy: RulebookJSONBox)?,
         exportedAt: Date,
         userId: String?
-    ) async throws -> String {
+    ) async throws -> (result: String, stored: RulebookJSONBox?) {
         let answer = try await db.runTransaction { transaction, errorPointer -> Any? in
             let snapshot: DocumentSnapshot
             do {
@@ -12361,27 +12419,29 @@ extension FirebaseBackend {
                     return nil
                 }
             }
-            let snapshotFields = override.object["weeklyReportOverride"] ?? NSNull()
-            // RULEBOOK 1.142.0 §8: the rulebook decides. A late extra the person deleted while the export was being
-            // prepared is in this snapshot but no longer on the sheet: it is sent back to the line manager, never paid.
-            guard let decision = CanonicalBusinessEngine.timesheetExportStampDecision(
-                stored: FirebaseBackend.firestoreJSON(stored) as? [String: Any] ?? [:],
-                nextVersionExists: nextVersionExists,
-                weeklyReportOverride: FirebaseBackend.firestoreJSON(snapshotFields),
-                sheetDocId: snapshot.documentID
-            ) else {
+            switch TimesheetExportStampStep.next(
+                stored: stored, nextVersionExists: nextVersionExists, made: made, sheetDocId: snapshot.documentID
+            ) {
+            case nil:
                 errorPointer?.pointee = NSError(
                     domain: "FirebaseBackend", code: 500,
                     userInfo: [NSLocalizedDescriptionKey: "The timesheet rules did not load. Try again."]
                 )
                 return nil
+            case .answer(let decision)?:
+                return decision
+            case .makeCopy?:
+                return ["sheet": stored]
+            case .stamp(let signedCopy)?:
+                let fields: [String: Any] = ["weeklyReportOverride": signedCopy, "exportedAt": Timestamp(date: exportedAt)]
+                transaction.updateData(WriteMetadata.stamped(fields, userId: userId), forDocument: ref)
+                return "stamped"
             }
-            guard decision == "stamped" else { return decision }
-            let fields: [String: Any] = ["weeklyReportOverride": snapshotFields, "exportedAt": Timestamp(date: exportedAt)]
-            transaction.updateData(WriteMetadata.stamped(fields, userId: userId), forDocument: ref)
-            return "stamped"
         }
-        return (answer as? String) ?? "missing"
+        if let row = answer as? [String: Any], let sheet = row["sheet"] as? [String: Any] {
+            return ("sheet", RulebookJSONBox(object: sheet))
+        }
+        return ((answer as? String) ?? "missing", nil)
     }
 
     func listTimesheetStates(

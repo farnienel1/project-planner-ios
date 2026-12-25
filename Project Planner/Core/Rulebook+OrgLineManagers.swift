@@ -73,6 +73,30 @@ extension CanonicalBusinessEngine {
         return callJSON("orgLineManagerEditTarget", arguments: [input]) as? String
     }
 
+    /// RULEBOOK 1.174.0 §11 `homeCompanyEditRefusal`: "Change this in Sam's own company.", or nil when the save may go
+    /// on. The toggles, trade, Timesheets on or off and annual leave settings are one per person, on their account, so
+    /// another company may not change them. `changedFields` are the `users/{uid}` fields the save would write.
+    /// 1.179.0: `privatePay` is the open company's switch (pay is per company while it is on), `isSelf` the signed-in
+    /// person changing their own profile (their mobile number and photo are theirs anywhere).
+    nonisolated static func homeCompanyEditRefusal(
+        organizationId: String?,
+        homeOrganizationId: String?,
+        changedFields: [String],
+        firstName: String,
+        privatePay: Bool,
+        isSelf: Bool
+    ) -> String? {
+        let input: [String: Any] = [
+            "organizationId": organizationId ?? "",
+            "homeOrganizationId": homeOrganizationId.map { $0 as Any } ?? NSNull(),
+            "changedFields": changedFields,
+            "firstName": firstName,
+            "privatePay": privatePay,
+            "isSelf": isSelf,
+        ]
+        return callJSON("homeCompanyEditRefusal", arguments: [input]) as? String
+    }
+
     /// `memberLineManagerWriteFields`: the whole `memberLineManagers/{uid}` record an admin writes (the three keys,
     /// `updatedBy`, `updatedFrom: ios`). The caller adds the server `updatedAt`. `assignedManagerUserId` comes back as
     /// `NSNull` when there is none (stored as null). Nil when the script did not answer.

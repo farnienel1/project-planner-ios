@@ -223,7 +223,7 @@ struct WeeklyReportTimesheetFeed {
 
     /// The stored document whole, without the signature pictures: the rule leaves them out of a report, and they are
     /// most of a timesheet's size.
-    private static func storedSheetJSON(_ document: StoredReportDocument) -> [String: Any] {
+    static func storedSheetJSON(_ document: StoredReportDocument) -> [String: Any] {
         var data = document.data
         data.removeValue(forKey: "operativeSignatureImageBase64")
         data.removeValue(forKey: "managerSignatureImageBase64")

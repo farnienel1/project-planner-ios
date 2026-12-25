@@ -418,11 +418,15 @@ final class OfflineOutboxStore: ObservableObject {
 
     /// Shown when an offline Replace would remove a booking that is itself the unsent new booking of another queued
     /// Replace: the first must sync (or be undone) first, so no replaced booking is lost without a trace.
-    static let replaceWhileSendingMessage =
-        "That booking is being sent right now. Try Replace again in a moment."
+    /// RULEBOOK 1.175.0 §2: the words are the rulebook's, the same on every app.
+    static var replaceOfUnsentReplaceMessage: String {
+        CanonicalBusinessEngine.constant("OFFLINE_REPLACE_OF_UNSENT_REPLACE_MESSAGE", as: String.self) ?? "This booking could not be saved."
+    }
 
-    static let replaceOfUnsentReplaceMessage =
-        "That booking is still waiting to sync from an earlier Replace. Connect to the internet, or undo the earlier Replace, then try again."
+    /// Shown when a booking to replace is being sent at that moment.
+    static var replaceWhileSendingMessage: String {
+        CanonicalBusinessEngine.constant("OFFLINE_REPLACE_WHILE_SENDING_MESSAGE", as: String.self) ?? "This booking could not be saved."
+    }
 
     /// RULEBOOK 1.86.0: an offline edit of a queued Replace's new booking goes into that item (it is still a create),
     /// as an edit after a queued create stays a create. False when no Replace is queued for it.

@@ -243,6 +243,29 @@ extension CanonicalBusinessEngine {
         return callJSON("bookingQueryPlan", arguments: [viewer.json, visibleJobIds, options]) as? [String: Any]
     }
 
+    /// RULEBOOK 1.170.0 §17 `ownReadIdsForAccount(account, operatives, { organizationId, ownReadsOnly })`: the ids the
+    /// signed-in person's own booking queries ask for in the open company (`ownBookingIds` of `bookingQueryPlan`). In a
+    /// company that is not their home company the security rules refuse the ids they had before, and one refused id
+    /// refuses the whole query, so those are left out there. Nil when the script did not answer.
+    nonisolated static func ownReadIdsForAccount(
+        _ account: CanonicalBookingPersonAccount,
+        homeOrganizationId: String?,
+        operatives: [CanonicalBookingPersonOperative],
+        organizationId: String,
+        ownReadsOnly: Bool
+    ) -> [String]? {
+        let row: [String: Any] = [
+            "id": account.id,
+            "email": account.email.map { $0 as Any } ?? NSNull(),
+            "formerIds": account.formerIds ?? [],
+            "aliasIds": account.aliasIds ?? [],
+            "homeOrganizationId": homeOrganizationId.map { $0 as Any } ?? NSNull(),
+        ]
+        let rows: [[String: Any]] = operatives.map { ["id": $0.id, "email": $0.email.map { $0 as Any } ?? NSNull()] }
+        let options: [String: Any] = ["organizationId": organizationId, "ownReadsOnly": ownReadsOnly]
+        return callJSON("ownReadIdsForAccount", arguments: [row, rows, options]) as? [String]
+    }
+
     /// `readsEveryBooking(viewer)`.
     nonisolated static func readsEveryBooking(_ viewer: JobAccessViewer, enforced: Bool? = nil) -> Bool {
         let options: [String: Any] = enforced.map { ["enforced": $0] } ?? [:]
@@ -508,17 +531,36 @@ nonisolated enum JobAccessContext {
 
     nonisolated(unsafe) private static var ownAccount: CanonicalBusinessEngine.CanonicalBookingPersonAccount?
     nonisolated(unsafe) private static var operativeRows: [CanonicalBusinessEngine.CanonicalBookingPersonOperative] = []
+    /// The company stored on the signed-in person's `users/{uid}`, never the open one.
+    nonisolated(unsafe) private static var ownHomeOrganizationId: String?
 
-    /// The signed-in account, for its own booking ids (`bookingIdsForAccount`).
-    @MainActor static func updateOwnAccount(_ user: AppUser?) {
+    /// The ids `bookingQueryPlan` takes for the signed-in person in the open company (`ownReadIdsForAccount`). Nil before
+    /// the account is known. Sorted, so the same ids always give the same plan.
+    static func bookingReadIds(organizationId: String, enforced: Bool) -> [String]? {
+        guard let ownAccount else { return nil }
+        return sortedUnique(CanonicalBusinessEngine.ownReadIdsForAccount(
+            ownAccount,
+            homeOrganizationId: ownHomeOrganizationId,
+            operatives: operativeRows,
+            organizationId: organizationId,
+            ownReadsOnly: enforced
+        ) ?? [ownAccount.id])
+    }
+
+    /// The signed-in account, for its own booking ids (`bookingIdsForAccount`, `bookingReadIds`).
+    @MainActor static func updateOwnAccount(_ user: AppUser?, homeOrganizationId: String? = nil) {
         let next = user.map {
             CanonicalBusinessEngine.CanonicalBookingPersonAccount(
                 id: $0.id, email: $0.email, formerIds: $0.formerUserIds, aliasIds: $0.sameEmailUserIds
             )
         }
-        guard next != ownAccount else { return }
+        guard next != ownAccount || homeOrganizationId != ownHomeOrganizationId else { return }
         ownAccount = next
+        ownHomeOrganizationId = homeOrganizationId
         recomputeOwnBookingIds()
+        // `bookingReadIds` can change while the ids above stay the same (another home company). The same plan keeps its
+        // listeners.
+        post()
     }
 
     /// The operatives catalogue, for the signed-in account's own booking ids.
@@ -796,7 +838,10 @@ extension UserStore {
     /// Recomputes the read viewer from the real profile (never role testing) and the roster accounts.
     func refreshJobAccessContext() {
         JobAccessContext.updateAccounts(organizationUsers)
-        JobAccessContext.updateOwnAccount(currentUser)
+        JobAccessContext.updateOwnAccount(
+            currentUser,
+            homeOrganizationId: currentUser?.storedOrganizationId ?? firebaseBackend?.sharedUserOrganizationId
+        )
         // Review of #242: the launch placeholder (`isProvisional`, an admin-shaped stand-in while `users/{uid}` loads)
         // is never a viewer: its admin flags would show a manager the whole company. Until the real profile loads the
         // viewer is pending (warnings and Daily Overview show nobody; the read plans read as before the profile).

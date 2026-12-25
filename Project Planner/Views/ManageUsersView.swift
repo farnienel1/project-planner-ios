@@ -4525,6 +4525,40 @@ struct EditUserView: View {
         }
     }
 
+    /// The `users/{uid}` fields this save would write that every company of the person shares: the toggles, trade,
+    /// Timesheets on or off and annual leave settings, each under the condition its own write has below. Change user
+    /// type is not here: it is saved per company.
+    private func accountFieldsChanged(
+        of subjectUser: AppUser,
+        tradePresetChanged: Bool,
+        tradeCustomChanged: Bool,
+        employmentTypeEffectiveAt: Date?
+    ) -> [String] {
+        var fields: [String] = []
+        if employmentStartDateDirty { fields.append("employmentStartDate") }
+        guard canEditPermissionsMatrix else { return fields }
+        if !isViewingSuperAdminProfile {
+            if canUseAdminAccountTools {
+                let edited = UserPermissionsDraftMerge.applyingEdits(from: permissionsBaseline, to: permissions, onto: subjectUser.permissions)
+                fields += UserPermissionsDraftMerge.changedFields(from: subjectUser.permissions, to: edited)
+            } else if isManagerOperativeOnly {
+                fields += ["materials", "siteAudit"].filter { permissions.flag($0) != subjectUser.permissions.flag($0) }
+            }
+        }
+        if tradePresetChanged { fields.append("tradeTypePreset") }
+        if tradeCustomChanged { fields.append("tradeTypeCustom") }
+        if employmentTypeChanged,
+           userStore.employmentTypeChangeSwitchesTimesheets(for: subjectUser, employmentType: employmentTypeDraft, effectiveAt: employmentTypeEffectiveAt) {
+            fields.append("timesheetsEnabled")
+        }
+        if annualLeaveAccessDirty { fields.append("annualLeaveEnabled") }
+        if annualLeaveEntitlementDirty {
+            fields += leaveEntitlementDraft.editedFields(since: leaveEntitlementSeed)
+            if remainingLeaveText != baselineRemainingText { fields.append("annualLeaveYearAllowance") }
+        }
+        return fields
+    }
+
     /// Persists edit-user changes. When `dayRateEffectiveAt` is non-nil, day-rate history uses that calendar day as the effective start (weekly report / future invoicing).
     private func runPersistUserEdits(dayRateEffectiveAt: Date?, employmentTypeEffectiveAt: Date?) async {
         await MainActor.run { isUpdating = true }
@@ -4548,6 +4582,21 @@ struct EditUserView: View {
             await MainActor.run {
                 isUpdating = false
                 saveErrorMessage = tradeError
+            }
+            return
+        }
+
+        // RULEBOOK 1.174.0 §11 `homeCompanyEditRefusal`: asked before the first write, so a refused save writes nothing.
+        let changedAccountFields = accountFieldsChanged(
+            of: subjectUser,
+            tradePresetChanged: tradeDirty && trimmedP != origP,
+            tradeCustomChanged: tradeDirty && trimmedC != origC,
+            employmentTypeEffectiveAt: employmentTypeEffectiveAt
+        )
+        if let refusal = await userStore.otherCompanyEditRefusal(of: subjectUser, changedFields: changedAccountFields) {
+            await MainActor.run {
+                isUpdating = false
+                saveErrorMessage = refusal
             }
             return
         }

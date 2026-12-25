@@ -1231,6 +1231,12 @@ class UserStore: ObservableObject {
         print("🔥🔥🔥 DEBUG: ROSTER_PUBLISHED count=\(published.count) admins=\(admins) managers=\(managers) operatives=\(operatives)")
     }
 
+    /// Every `users` document read for `organizationId`'s roster (`organizationUserDocuments`); empty until a roster load
+    /// of that organisation has finished.
+    func rosterDocuments(organizationId: String) -> [AppUser] {
+        organizationIdsMatch(organizationUserDocumentsOrganizationId, organizationId) ? organizationUserDocuments : []
+    }
+
     /// RULEBOOK 1.38.0 §27 (data check): the users document ids this device holds for the roster query
     /// (`users` where `organizationId` = the open organisation), before the `rosterPeople` fold and any rulebook
     /// filter: `organizationUserDocuments` whose stored organisation is the open one. Nil until a roster load of the
@@ -3558,6 +3564,22 @@ class UserStore: ObservableObject {
         return true
     }
 
+             /// RULEBOOK 1.174.0 §11 `homeCompanyEditRefusal`: what stops this save of a person from the open company, or nil.
+             /// Each save asks before it writes. The person's own company is the one their account names, read now when
+             /// this device does not hold it.
+             func otherCompanyEditRefusal(of user: AppUser, changedFields: [String]) async -> String? {
+                 guard let firebaseBackend, !changedFields.isEmpty else { return nil }
+                 let home = await firebaseBackend.homeOrganizationForNameEdit(userId: user.id, known: user.storedOrganizationId)
+                 return CanonicalBusinessEngine.homeCompanyEditRefusal(
+                     organizationId: firebaseBackend.currentOrganization?.firestoreDocumentId,
+                     homeOrganizationId: home,
+                     changedFields: changedFields,
+                     firstName: user.firstName,
+                     privatePay: SecuritySwitchContext.privatePay,
+                     isSelf: user.id == currentUser?.id
+                 )
+             }
+
              func updateUserPermissions(
                  userId: String,
                  permissions: UserPermissions,
@@ -3568,6 +3590,15 @@ class UserStore: ObservableObject {
                  guard let firebaseBackend = firebaseBackend else { return false }
                  // A message from an earlier save must not be shown as the reason this one failed.
                  errorMessage = nil
+                 // Change user type (`role`) is saved per company already, so only a toggle save is asked about.
+                 if role == nil, let row = rosterRow(for: userId),
+                    let refusal = await otherCompanyEditRefusal(
+                        of: row,
+                        changedFields: UserPermissionsDraftMerge.changedFields(from: row.permissions, to: permissions)
+                    ) {
+                     errorMessage = refusal
+                     return false
+                 }
 
                  do {
                      if let index = rosterIndex(for: userId) {
@@ -3902,6 +3933,13 @@ class UserStore: ObservableObject {
         fields: Set<String>? = nil
     ) async -> Bool {
         guard let firebaseBackend = firebaseBackend else { return false }
+        let changedFields = (fields.map { Array($0) } ?? CanonicalBusinessEngine.userAnnualLeaveFigureFields)
+            + (writeYearAllowance ? ["annualLeaveYearAllowance"] : [])
+        if let row = rosterRow(for: userId),
+           let refusal = await otherCompanyEditRefusal(of: row, changedFields: changedFields) {
+            errorMessage = refusal
+            return false
+        }
         guard let index = rosterIndex(for: userId) else { return false }
         var updated = organizationUsers[index]
         guard mayChangeEmploymentAndLeaveFields(of: updated) else { return false }
@@ -3959,6 +3997,11 @@ class UserStore: ObservableObject {
     /// joined is pro rata from it (`annualLeaveBalance` `employmentStartDayKey`).
     func updateUserEmploymentStartDate(userId: String, dayKey: String?) async -> Bool {
         guard let firebaseBackend, hasAdminAccess() else { return false }
+        if let row = rosterRow(for: userId),
+           let refusal = await otherCompanyEditRefusal(of: row, changedFields: ["employmentStartDate"]) {
+            errorMessage = refusal
+            return false
+        }
         do {
             try await firebaseBackend.updateEmploymentStartDate(userId: userId, dayKey: dayKey)
             if let index = rosterIndex(for: userId) {
@@ -3977,6 +4020,11 @@ class UserStore: ObservableObject {
 
     func updateUserAnnualLeaveEnabled(userId: String, enabled: Bool) async -> Bool {
         guard let firebaseBackend = firebaseBackend else { return false }
+        if let row = rosterRow(for: userId),
+           let refusal = await otherCompanyEditRefusal(of: row, changedFields: ["annualLeaveEnabled"]) {
+            errorMessage = refusal
+            return false
+        }
         guard let index = rosterIndex(for: userId) else { return false }
         var updated = organizationUsers[index]
         guard mayChangeEmploymentAndLeaveFields(of: updated) else { return false }
@@ -4002,6 +4050,30 @@ class UserStore: ObservableObject {
         }
     }
 
+    /// `user` as saving `employmentType` leaves them (`applyEmploymentTypeChange`): Timesheets follows the type.
+    private static func withEmploymentType(_ employmentType: EmploymentType, on user: AppUser, effectiveAt: Date?) -> AppUser? {
+        guard let change = CanonicalBusinessEngine.applyEmploymentTypeChange(
+            previousType: user.employmentType.rawValue,
+            nextType: employmentType.rawValue,
+            previousTransitionFrom: user.employmentTypeTransitionFrom?.rawValue,
+            previousEffectiveAt: user.employmentTypeEffectiveAt,
+            effectiveAt: effectiveAt
+        ) else { return nil }
+        var updated = user
+        updated.employmentType = EmploymentType.fromCanonical(change.employmentType)
+        updated.employmentTypeTransitionFrom = change.employmentTypeTransitionFrom.map { EmploymentType.fromCanonical($0) }
+        updated.employmentTypeEffectiveAt = change.employmentTypeEffectiveAt
+        updated.timesheetsEnabled = updated.employmentType(on: Date()) == .selfEmployed
+        return updated
+    }
+
+    /// Whether saving this employment type also switches Timesheets on or off on the person's account (admin saves).
+    func employmentTypeChangeSwitchesTimesheets(for user: AppUser, employmentType: EmploymentType, effectiveAt: Date?) -> Bool {
+        guard hasAdminAccess(),
+              let next = Self.withEmploymentType(employmentType, on: user, effectiveAt: effectiveAt) else { return false }
+        return next.timesheetsEnabled != user.timesheetsEnabled
+    }
+
     func updateUserEmploymentType(userId: String, employmentType: EmploymentType, effectiveAt: Date? = nil) async -> Bool {
         guard let firebaseBackend = firebaseBackend else { return false }
         guard let storedRow = rosterRow(for: userId) else { return false }
@@ -4015,20 +4087,11 @@ class UserStore: ObservableObject {
             errorMessage = Self.payChangeRefusedMessage
             return false
         }
-        guard let change = CanonicalBusinessEngine.applyEmploymentTypeChange(
-            previousType: updated.employmentType.rawValue,
-            nextType: employmentType.rawValue,
-            previousTransitionFrom: updated.employmentTypeTransitionFrom?.rawValue,
-            previousEffectiveAt: updated.employmentTypeEffectiveAt,
-            effectiveAt: effectiveAt
-        ) else {
+        guard let changed = Self.withEmploymentType(employmentType, on: updated, effectiveAt: effectiveAt) else {
             errorMessage = "Could not save employment type."
             return false
         }
-        updated.employmentType = EmploymentType.fromCanonical(change.employmentType)
-        updated.employmentTypeTransitionFrom = change.employmentTypeTransitionFrom.map { EmploymentType.fromCanonical($0) }
-        updated.employmentTypeEffectiveAt = change.employmentTypeEffectiveAt
-        updated.timesheetsEnabled = updated.employmentType(on: Date()) == .selfEmployed
+        updated = changed
 
         do {
             if hasAdminAccess() {
@@ -4352,6 +4415,10 @@ class UserStore: ObservableObject {
     
     func updateUserStaffTrade(for user: AppUser, tradeTypePreset: String?, tradeTypeCustom: String?, operativeStore: OperativeStore) async -> Bool {
         guard let firebaseBackend = firebaseBackend else { return false }
+        if let refusal = await otherCompanyEditRefusal(of: user, changedFields: ["tradeTypePreset", "tradeTypeCustom"]) {
+            errorMessage = refusal
+            return false
+        }
         guard let index = organizationUsers.firstIndex(where: { $0.id == user.id }) else { return false }
         guard user.permissions.operativeMode
             || user.role == .operative

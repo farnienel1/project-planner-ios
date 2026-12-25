@@ -36,7 +36,7 @@ final class Rulebook1601Tests: XCTestCase {
         XCTAssertEqual(signed(nil), "timesheetSigned|op-1|1782946800")
     }
 
-    /// `lineManagerPeerNoticeKey`: a counter-sign again is its own row; a leave decision (no instant) keeps its id.
+    /// `lineManagerPeerNoticeKey`: a counter-sign again is its own row; without an instant or a leave decision the key is the old one.
     func testPeerNoticeKeyComesFromTheRulebook() {
         func peer(_ verb: String, _ summary: String, _ at: Date?) -> String? {
             CanonicalBusinessEngine.lineManagerPeerNoticeKey(

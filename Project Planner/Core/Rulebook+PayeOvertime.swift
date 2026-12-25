@@ -407,8 +407,6 @@ nonisolated struct OvertimeRequestRecord: Identifiable, @unchecked Sendable {
         appliedBookingIds = view.appliedBookingIds ?? []
         droppedBookingIds = view.droppedBookingIds ?? []
     }
-
-    var isPending: Bool { status == "pending" }
 }
 
 /// `parseOvertimeReviewDocument`.
@@ -761,6 +759,18 @@ extension CanonicalBusinessEngine {
         guard let row = callJSON("payeCustomRange", arguments: [start, end]) as? [String: Any],
               let a = row["start"] as? String, let b = row["end"] as? String else { return nil }
         return (a, b)
+    }
+
+    /// RULEBOOK 1.175.0 `overtimePendingRequests(requests, range?)`: the requests still waiting, newest first; with a
+    /// range, those that share a day with it.
+    nonisolated static func overtimePendingRequests(
+        _ requests: [OvertimeRequestRecord],
+        range: (start: String, end: String)? = nil
+    ) -> [OvertimeRequestRecord] {
+        let rows = requests.map(\.raw)
+        let days = range.map { ["start": $0.start, "end": $0.end] }
+        guard let answer = callJSON("overtimePendingRequests", arguments: [rows, RulebookJSON.orNull(days)]) as? [Any] else { return [] }
+        return answer.compactMap { OvertimeRequestRecord(raw: $0) }
     }
 
     // MARK: Lines (§25)

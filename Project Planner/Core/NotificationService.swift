@@ -1463,7 +1463,8 @@ class NotificationService: ObservableObject {
         actionVerb: String = "approved",
         message: String? = nil,
         relatedId: UUID? = nil,
-        signedAt: Date? = nil
+        signedAt: Date? = nil,
+        leave: (kind: String, holidayId: String)? = nil
     ) async {
         guard let organizationId = firebaseBackend?.currentOrganization?.firestoreDocumentId else { return }
         let peers = CanonicalBusinessEngine.lineManagerPeerRecipients(
@@ -1473,10 +1474,10 @@ class NotificationService: ObservableObject {
         ) ?? []
         let body = message ?? "\(actorName) \(actionVerb): \(actionSummary)"
         for targetId in peers {
-            // RULEBOOK 1.60.1 `lineManagerPeerNoticeKey`: `|sig{ms}` with a counter-sign instant; leave decisions (no
-            // instant) keep the key both apps have always written.
+            // RULEBOOK 1.60.1 `lineManagerPeerNoticeKey`: `|sig{ms}` with a counter-sign instant; 1.178.0: the decision and
+            // the holiday with a leave decision, so two people approved for the same dates are two rows.
             guard let peerKey = CanonicalBusinessEngine.lineManagerPeerNoticeKey(
-                actorName: actorName, actionSummary: actionSummary, peerId: targetId, actionVerb: actionVerb, signedAt: signedAt
+                actorName: actorName, actionSummary: actionSummary, peerId: targetId, actionVerb: actionVerb, signedAt: signedAt, leave: leave
             ) else {
                 print("🔥🔥🔥 DEBUG: [PEER NOTIFY] lineManagerPeerNoticeKey did not answer; no notice written")
                 continue

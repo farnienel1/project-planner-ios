@@ -146,14 +146,16 @@ extension CanonicalBusinessEngine {
     }
 
     /// RULEBOOK 1.60.1 `lineManagerPeerNoticeKey`: the `line_manager_peer_update` de-dupe key
-    /// (`lmPeer|{actor}|{summary}|{peer}|{verb}`, plus `|sig{ms}` with a counter-sign instant; unchanged without one).
+    /// (`lmPeer|{actor}|{summary}|{peer}|{verb}`, plus `|sig{ms}` with a counter-sign instant). 1.178.0: a leave
+    /// decision passes `leave` and ends `|{kind}|{holiday id}`, so each decision is its own row.
     /// Nil when the script did not answer or the peer id is missing.
     nonisolated static func lineManagerPeerNoticeKey(
         actorName: String,
         actionSummary: String,
         peerId: String,
         actionVerb: String,
-        signedAt: Date? = nil
+        signedAt: Date? = nil,
+        leave: (kind: String, holidayId: String)? = nil
     ) -> String? {
         var input: [String: Any] = [
             "actorName": actorName,
@@ -162,6 +164,7 @@ extension CanonicalBusinessEngine {
             "actionVerb": actionVerb,
         ]
         if let signedAt { input["signedAtMs"] = (signedAt.timeIntervalSince1970 * 1000).rounded(.down) }
+        if let leave { input["leave"] = ["kind": leave.kind, "holidayId": leave.holidayId] }
         return callJSON("lineManagerPeerNoticeKey", arguments: [input]) as? String
     }
 
@@ -386,6 +389,16 @@ enum AnnualLeaveNoticeText {
             return "\(start) (\(booking.timeSlot.rawValue))"
         }
         return "\(start) – \(abbreviatedDay(booking.endDate)) (\(booking.timeSlot.rawValue))"
+    }
+
+    /// The decision a `line_manager_peer_update` row is about, for `lineManagerPeerNoticeKey` `leave` (1.178.0): the
+    /// `HolidayDecisionNoticeKind` ("approved", "declined", "cancellationApproved", "cancellationDeclined") and the holiday.
+    static func peerDecision(_ booking: HolidayBooking, actionVerb: String) -> (kind: String, holidayId: String) {
+        let approved = actionVerb == "approved"
+        let kind = booking.cancellationRequestedAt == nil
+            ? (approved ? "approved" : "declined")
+            : (approved ? "cancellationApproved" : "cancellationDeclined")
+        return (kind: kind, holidayId: booking.id.uuidString)
     }
 
     /// "{start} – {end}" for a leave request or cancellation request notice.

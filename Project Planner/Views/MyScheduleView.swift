@@ -2310,7 +2310,9 @@ fileprivate struct ManagerSelfBookingLocationPickerSheet: View {
                 id: "\(prefix)-\(p.id.uuidString)",
                 title: "\(p.jobNumber) \(p.siteName)",
                 subtitle: p.client.name.isEmpty ? nil : p.client.name,
-                locationType: prefix == "project" ? .project : .smallWork,
+                // "project" and "managed-project" ("My projects and small works"); before, a project picked from the
+                // second list was saved as a small work.
+                locationType: ManagerSelfBookingTargetKind.locationType(forTargetPrefix: prefix),
                 locationId: p.id,
                 customLocationName: nil
             )
@@ -3307,3 +3309,10 @@ struct OperativeScheduleContentView: View {
     }
 }
 
+/// The kind of job a list on "Book yourself in" holds, by the prefix of its ids.
+enum ManagerSelfBookingTargetKind {
+    /// "project", "managed-project", "small", "managed-small".
+    static func locationType(forTargetPrefix prefix: String) -> ManagerLocationType {
+        prefix == "project" || prefix.hasSuffix("-project") ? .project : .smallWork
+    }
+}

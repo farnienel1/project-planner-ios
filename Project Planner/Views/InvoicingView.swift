@@ -1901,6 +1901,15 @@ enum TimesheetDraftStore {
     /// RULEBOOK 1.47.0 §8: the three owner fields that record what the person signed (never written for someone else).
     static let signedBookingsKeys = ["operativeSignedBookings", "operativeSignedBookingsSignedAt", "operativeSignedBookingsAt"]
 
+    /// A time as whole milliseconds, as the website stores it. `Timestamp(date:)` cuts instead of rounding (….007 is stored
+    /// just under it and reads back as .006), so saving an entry again moved its date, its `reviewFingerprint` no longer
+    /// matched the review, and the line manager's decision showed as waiting again.
+    nonisolated static func entryTimestamp(_ date: Date) -> Timestamp {
+        let ms = Int64((date.timeIntervalSince1970 * 1000).rounded())
+        let seconds = Int64((Double(ms) / 1000).rounded(.down))
+        return Timestamp(seconds: seconds, nanoseconds: Int32((ms - seconds * 1000) * 1_000_000))
+    }
+
     private static func baseFirestoreMap(_ draft: TimesheetDraft) -> [String: Any] {
         [
             "managerNote": draft.managerNote,
@@ -1922,7 +1931,7 @@ enum TimesheetDraftStore {
                     "title": e.title,
                     "details": e.details,
                     "jobNumber": e.jobNumber,
-                    "date": Timestamp(date: e.date),
+                    "date": entryTimestamp(e.date),
                     "amount": e.amount,
                     "receiptName": e.receiptName ?? "",
                     "managerDecision": e.managerDecision.rawValue,
@@ -1940,8 +1949,8 @@ enum TimesheetDraftStore {
                     "details": p.details,
                     "jobNumber": p.jobNumber,
                     "agreedManagerName": p.agreedManagerName,
-                    "startDate": Timestamp(date: p.startDate),
-                    "endDate": p.endDate.map(Timestamp.init(date:)) as Any,
+                    "startDate": entryTimestamp(p.startDate),
+                    "endDate": p.endDate.map(entryTimestamp) as Any,
                     "amount": p.amount,
                     "managerDecision": p.managerDecision.rawValue,
                     "managerRevisedAmount": p.managerRevisedAmount as Any
@@ -2115,6 +2124,18 @@ enum TimesheetDraftStore {
 
     static func decodeFirestoreMap(_ map: [String: Any]) -> TimesheetDraft? {
         fromFirestoreMap(map)
+    }
+
+    /// The sheet stored at `documentId` as Export's transaction read it. What the pay run's other versions say
+    /// (`FirebaseBackend.versionRow`) is taken from the copy the export was prepared with. Nil when it can't be read.
+    static func sheet(stored: [String: Any], documentId: String, prepared: TimesheetDraft) -> TimesheetDraft? {
+        var map = stored
+        map["__documentId"] = documentId
+        guard var sheet = fromFirestoreMap(map) else { return nil }
+        sheet.previousVersionExportedTotal = prepared.previousVersionExportedTotal
+        sheet.previousVersionKnown = prepared.previousVersionKnown
+        sheet.originalStoredUserId = prepared.originalStoredUserId ?? sheet.originalStoredUserId
+        return sheet
     }
 
     nonisolated private static func weeklyReportOverrideMap(_ override: TimesheetWeeklyReportOverride) -> [String: Any] {
@@ -6052,6 +6073,19 @@ struct OperativeTimesheetsView: View {
             ).loaded && operativeStore.finishedLoadOrganizationId == exportOrgId && !operativeStore.isLoading
         }
         func name(_ user: AppUser) -> String { user.fullName.isEmpty ? user.email : user.fullName }
+        /// What a sheet's signed copy is checked against and made from, as this phone holds it now.
+        func exportInputs() -> SignedTimesheetChanges.Inputs {
+            SignedTimesheetChanges.Inputs(
+                bookings: bookingStore.bookings,
+                managerBookings: managerScheduleStore.managerSiteBookings,
+                operatives: operativeStore.allOperatives,
+                projects: projectStore.projects,
+                smallWorks: projectStore.smallWorks,
+                organization: firebaseBackend.currentOrganization,
+                users: userStore.organizationUsers,
+                liveLoaded: gateReady()
+            )
+        }
 
         // Review r318 (web `runTimesheetExport`). 1. Prepare every sheet — fresh read, snapshot built (an empty frozen one
         // rebuilt) BEFORE `exportedAt` — checking the gate before each person. Nothing is written here, so a gate that
@@ -6112,87 +6146,26 @@ struct OperativeTimesheetsView: View {
                 exportMessage = TimesheetDraftStore.periodReadFailedMessage
                 return
             }
-            guard var d = fresh.draft else { continue }
-            if d.exportedAt != nil {
-                skippedElsewhere.append(name(op))
-                continue
-            }
-            guard d.operativeSignedAt != nil else { continue }
-            // RULEBOOK 1.47.0 §8 `signedTimesheetActions(change).mayExport`, re-checked on the fresh copy before
-            // `exportedAt` is stamped: a reopened sheet is never exported on its stale snapshot.
-            // RULEBOOK 1.102.0 §8 (web `prepareExport` → `periodBookingChanges({ payLoaded })`): Export compares pay
-            // itself. The pay inputs have loaded by here — the rate history (`payInputsState`, checked above), the
-            // organisation working hours and this person's pay overlay (`PrivatePayOverlayReadiness`, just checked) — so
-            // the collector's priced lines are passed with `payLoaded: true`, and a pay change after sign-off with no
-            // server marker yet blocks the export.
-            let pricedLines = TimesheetPayrollCollector.collect(
-                for: op,
-                week: week,
-                bookings: bookingStore.bookings,
-                managerBookings: managerScheduleStore.managerSiteBookings,
-                operatives: operativeStore.allOperatives,
-                projects: projectStore.projects,
-                smallWorks: projectStore.smallWorks,
-                history: dayRateHistoryCollection,
-                policy: policy,
-                organization: firebaseBackend.currentOrganization,
-                scheduleOptions: scheduleOptions,
-                relatedUsers: userStore.organizationUsers
-            ).lineItems
-            let change = SignedTimesheetChanges.change(
-                draft: d,
-                user: op,
-                period: week,
-                inputs: SignedTimesheetChanges.Inputs(
-                    bookings: bookingStore.bookings,
-                    managerBookings: managerScheduleStore.managerSiteBookings,
-                    operatives: operativeStore.allOperatives,
-                    projects: projectStore.projects,
-                    smallWorks: projectStore.smallWorks,
-                    organization: firebaseBackend.currentOrganization,
-                    users: userStore.organizationUsers,
-                    liveLoaded: gateReady()
-                ),
-                lines: pricedLines,
-                payLoaded: payInputsState == .loaded
-            )
-            // No answer (the script did not run) is not a clean sheet: stop rather than export unchecked.
-            guard let change else {
-                exportMessage = TimesheetDraftStore.exportStoppedMessage
-                return
-            }
-            if !CanonicalBusinessEngine.signedTimesheetActions(change).mayExport {
-                // RULEBOOK 1.54.0 §8: a sheet held only by late extras is named with its own reason.
-                if change.lateExtrasOnly {
-                    skippedLateExtras.append(name(op))
-                } else {
-                    skippedChanged.append(name(op))
-                }
-                continue
-            }
-            // RULEBOOK 1.46.0: a snapshot the rulebook could not check is never exported (fail closed).
-            if let refusal = TimesheetWeeklyReportOverrideBuilder.applyIfFullyApproved(
-                to: &d,
-                user: op,
-                week: week,
-                bookings: bookingStore.bookings,
-                managerBookings: managerScheduleStore.managerSiteBookings,
-                operatives: operativeStore.allOperatives,
-                projects: projectStore.projects,
-                smallWorks: projectStore.smallWorks,
-                history: dayRateHistoryCollection,
-                policy: policy,
-                organization: firebaseBackend.currentOrganization,
-                scheduleOptions: scheduleOptions,
-                viewer: exporter,
-                relatedUsers: userStore.organizationUsers,
-                snapshotInputsReady: true
+            guard let sheet = fresh.draft else { continue }
+            switch TimesheetExportReadySheet.of(
+                sheet, person: op, week: week, viewer: exporter, inputs: exportInputs(),
+                history: dayRateHistoryCollection, payLoaded: payInputsState == .loaded
             ) {
-                exportMessage = refusal
+            case .ready(var d):
+                guard TimesheetDraftStore.applyExport(to: &d, at: Date()) else { continue }
+                prepared.append((operative: op, draft: d, week: week, sheetUserId: sheetUserId))
+            case .exported:
+                skippedElsewhere.append(name(op))
+            case .unsigned:
+                continue
+            case .changed:
+                skippedChanged.append(name(op))
+            case .lateExtras:
+                skippedLateExtras.append(name(op))
+            case .stopped(let message):
+                exportMessage = message
                 return
             }
-            guard TimesheetDraftStore.applyExport(to: &d, at: Date()) else { continue }
-            prepared.append((operative: op, draft: d, week: week, sheetUserId: sheetUserId))
         }
         // The gate once more after the last read, still before anything is written.
         if !prepared.isEmpty && !gateReady() {
@@ -6203,35 +6176,55 @@ struct OperativeTimesheetsView: View {
         // 2. Stamp the prepared sheets exported, one by one; a failure stops the rest (those already stamped are kept).
         var stamped: [(operative: AppUser, draft: TimesheetDraft, week: WeekRange)] = []
         var stampError: String?
+        // The bookings, people and jobs as last fully loaded: a reload that starts while sheets are being stamped never
+        // reads as "bookings changed".
+        var inputs = exportInputs()
         for row in prepared {
             // RULEBOOK 1.54.0 (third review of #337, web `stampTimesheetExport`): only the export fields — the signed
             // snapshot and `exportedAt` — in a transaction that re-reads the sheet and stamps nothing when it is already
             // exported or its late extras now wait for the line manager (a late extra added meanwhile is never overwritten).
-            guard let exportedAt = row.draft.exportedAt,
-                  let snapshot = TimesheetDraftStore.asFirestoreMap(row.draft)["weeklyReportOverride"] as? [String: Any] else { continue }
+            // RULEBOOK 1.176.0 §8: the snapshot is made from that sheet, asked the same questions as above.
+            guard let exportedAt = row.draft.exportedAt else { continue }
+            var asStored = TimesheetExportReadySheet.unsigned
             let result: String
             do {
                 result = try await firebaseBackend.stampTimesheetExport(
                     organizationId: exportOrgId,
                     userId: row.sheetUserId,
                     weekStart: row.week.start,
-                    weeklyReportOverride: snapshot,
                     exportedAt: exportedAt,
                     // RULEBOOK 1.55.0 §8 (review of #243 M1): the version this snapshot was prepared from, only.
                     documentId: row.draft.versionDocumentId
-                )
+                ) { stored, documentId in
+                    if gateReady() { inputs = exportInputs() }
+                    asStored = TimesheetDraftStore.sheet(stored: stored, documentId: documentId, prepared: row.draft).map {
+                        TimesheetExportReadySheet.of(
+                            $0, person: row.operative, week: row.week, viewer: exporter, inputs: inputs,
+                            history: dayRateHistoryCollection, payLoaded: payInputsState == .loaded
+                        )
+                    } ?? .stopped(TimesheetDraftStore.periodReadFailedMessage)
+                    guard case .ready(let sheet) = asStored else { return nil }
+                    return TimesheetDraftStore.asFirestoreMap(sheet)["weeklyReportOverride"] as? [String: Any]
+                }
             } catch {
                 stampError = "Couldn't export \(name(row.operative))'s timesheet: \(error.localizedDescription)"
                 break
             }
-            switch result {
-            case "stamped":
-                TimesheetDraftStore.save(row.draft, userId: row.sheetUserId, weekStart: row.week.start, weekEnd: row.week.end)
-                TimesheetDraftStore.rememberLoadedCopy(row.draft, userId: row.sheetUserId, weekStart: row.week.start)
-                stamped.append((operative: row.operative, draft: row.draft, week: row.week))
-            case "late-extras-waiting":
+            if result == "left-out", case .stopped(let message) = asStored {
+                stampError = "Couldn't export \(name(row.operative))'s timesheet: \(message)"
+                break
+            }
+            switch (result, asStored) {
+            case ("stamped", .ready(var sheet)):
+                sheet.exportedAt = exportedAt
+                TimesheetDraftStore.save(sheet, userId: row.sheetUserId, weekStart: row.week.start, weekEnd: row.week.end)
+                TimesheetDraftStore.rememberLoadedCopy(sheet, userId: row.sheetUserId, weekStart: row.week.start)
+                stamped.append((operative: row.operative, draft: sheet, week: row.week))
+            case ("late-extras-waiting", _), ("left-out", .lateExtras):
                 skippedLateExtras.append(name(row.operative))
-            case "already-exported", "superseded":
+            case ("left-out", .changed):
+                skippedChanged.append(name(row.operative))
+            case ("already-exported", _), ("superseded", _), ("left-out", .exported):
                 // RULEBOOK 1.55.0: `superseded` — a later revision exists; that one is exported on its own.
                 skippedElsewhere.append(name(row.operative))
             default:

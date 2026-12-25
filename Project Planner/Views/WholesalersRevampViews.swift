@@ -1039,6 +1039,8 @@ struct WholesalerEditorSheet: View {
     @Binding var isPresented: Bool
     var onSaved: () -> Void
 
+    /// The wholesaler as this sheet opened it: `wholesaler` follows the live list while the sheet is open.
+    @State private var opened: Wholesaler?
     @State private var name = ""
     @State private var trade = ""
     @State private var address = ""
@@ -1158,6 +1160,7 @@ struct WholesalerEditorSheet: View {
 
     private func loadInitial() {
         if case .edit(let w) = mode {
+            opened = w
             name = w.name
             trade = w.trade ?? ""
             address = w.address ?? ""
@@ -1318,7 +1321,7 @@ struct WholesalerEditorSheet: View {
             return
         }
         do {
-            try await firebaseBackend.saveWholesaler(item, organizationId: organizationId)
+            try await firebaseBackend.saveWholesaler(item, opened: opened, organizationId: organizationId)
             await MainActor.run {
                 isSaving = false
                 isPresented = false
