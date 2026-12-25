@@ -172,6 +172,13 @@ extension CanonicalBusinessEngine {
         return "Are you sure you want to delete \(name.isEmpty ? "this person" : name)? This cannot be undone."
     }
 
+    /// RULEBOOK 1.182.0 §11 (P812) `USER_DELETE_EMAIL_UNREAD_MESSAGE`: whose the person's email is could not be read, so
+    /// nothing was deleted.
+    nonisolated static var userDeleteEmailUnreadMessage: String {
+        constant("USER_DELETE_EMAIL_UNREAD_MESSAGE", as: String.self)
+            ?? "Nothing was deleted: the email of this person could not be checked. Check your connection and try again."
+    }
+
     // MARK: Change Super Admin, deactivate / reactivate (§11)
 
     private nonisolated static func pathWrites(_ raw: Any?) -> [RulebookPathWrite]? {

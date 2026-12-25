@@ -28,7 +28,8 @@ enum NotificationDeepLink {
             type: notification.type,
             relatedId: notification.relatedId,
             relatedIdText: paymentDay ?? notification.relatedKey,
-            userId: notification.deepLinkUserId ?? notification.userId,
+            // RULEBOOK 1.182.0 §13 (P830): the person the row names, never `userId`, who gets the notice.
+            userId: notification.deepLinkUserId,
             weekStart: notification.deepLinkWeekStart,
             dayKey: notification.dayKey,
             catalogue: notification.catalogue,
@@ -142,13 +143,13 @@ enum NotificationDeepLink {
         let related = fields.map { $0["relatedId"] } ?? string(from: userInfo[relatedIdKey] ?? userInfo["relatedId"])
         let dayKey = fields.map { $0["dayKey"] } ?? string(from: userInfo[dayKeyKey] ?? userInfo["dayKey"])
         let catalogue = fields.map { $0["catalogue"] } ?? string(from: userInfo[catalogueKey] ?? userInfo["catalogue"])
-        // The person the notice is about. An in-app row tap carries it as `pp_userId` (`deepLinkUserId ?? userId`,
-        // `userInfo(for:)`). A push carries `deepLinkUserId` from rulebook 1.70.0; its `userId` is the RECIPIENT, so a
-        // push without `deepLinkUserId` (older server) never opens a person-specific screen on the recipient's own id —
-        // see `deepLinkTarget`.
+        // The person the notice is about. An in-app row tap carries the row's own `deepLinkUserId` as `pp_userId`
+        // (`userInfo(for:)`; RULEBOOK 1.182.0 §13, P830: never the row's `userId`), and nothing when the row names nobody.
+        // A push carries `deepLinkUserId` from rulebook 1.70.0; its `userId` is the RECIPIENT, so a push without
+        // `deepLinkUserId` (older server) never opens a person-specific screen on the recipient's own id.
         let isPush = userInfo[typeKey] == nil
         let explicitTarget = fields?["deepLinkUserId"] ?? string(from: userInfo["deepLinkUserId"])
-        let rowTarget = isPush ? nil : (string(from: userInfo[userIdKey]) ?? fields.map { $0["userId"] } ?? nil)
+        let rowTarget = isPush ? nil : string(from: userInfo[userIdKey])
         let pushRecipient = isPush ? (fields.map { $0["userId"] } ?? string(from: userInfo["userId"] ?? userInfo["targetUserId"])) : nil
         func resolve(_ target: String?) -> CanonicalBusinessEngine.CanonicalNotificationDestination? {
             CanonicalBusinessEngine.notificationDestination(
@@ -168,7 +169,8 @@ enum NotificationDeepLink {
             guard let withRecipient = resolve(pushRecipient) else { return }
             if personSpecificKinds.contains(withRecipient.kind) {
                 // A push from an older server: the recipient is not the person the screen is about (a line manager's
-                // "needs your signature" opened their own timesheet). Open the list instead of a person.
+                // "needs your signature" opened their own timesheet). A row that names no person has no recipient here.
+                // Open the list instead of a person.
                 guard let withoutPerson = resolve(nil) else { return }
                 destination = withoutPerson
             } else {

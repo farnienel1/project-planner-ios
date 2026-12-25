@@ -1541,6 +1541,16 @@ class UserStore: ObservableObject {
         rosterIndex(for: userId).map { organizationUsers[$0] }
     }
 
+    /// RULEBOOK 1.182.0 §11 (P812): the id of every account of the open organisation, for `userDeleteWrites`
+    /// `accountIds`. Nil until its users documents were read: the folded roster has one row per email, so somebody who
+    /// shares the address would read as an account the company does not have.
+    func accountIds(organizationId: String) -> [String]? {
+        guard !organizationUserDocuments.isEmpty,
+              organizationUserDocumentsOrganizationId == normalizedOrganizationId(organizationId) else { return nil }
+        let documents = organizationUserDocuments.map(\.id)
+        return documents + organizationUsers.map(\.id).filter { !documents.contains($0) }
+    }
+
     /// RULEBOOK 1.31.0 §11 (platform guardrail 1): every users document of the open organisation, unfolded. Falls
     /// back to the folded roster (with each person's same-email ids as rows of their own) until a full load has read
     /// the documents for this organisation.
@@ -2376,9 +2386,15 @@ class UserStore: ObservableObject {
         members: [String: String]?,
         formerPerson: [String: Any]? = nil,
         formerRows: [String: Any] = [:],
+        emailClaimUserId: String? = nil,
+        accountIds: [String]? = nil,
         now: Date = Date()
     ) -> [String: Any] {
         [
+            // RULEBOOK 1.182.0 §11 (P812): whose the company's claim on the person's email is (null when nobody's), and
+            // every account of the company. The claim of somebody who shares the address stays.
+            "emailClaimUserId": emailClaimUserId ?? NSNull(),
+            "accountIds": accountIds ?? NSNull(),
             // RULEBOOK 1.59.0 §11: the person's own former-person record (written with the users document's delete)
             // and one per deleted Operatives / Managers row (`{collection}/{id}` → record), each optional.
             "formerPerson": formerPerson ?? NSNull(),
@@ -2913,6 +2929,18 @@ class UserStore: ObservableObject {
                             .rows
                             .map { ["id": $0.documentID, "email": ($0.data()["email"] as? String) ?? emailNormalized] }
                     }
+                    // RULEBOOK 1.182.0 §11 (P812): as the other reads of this plan, a claim that cannot be read stops the
+                    // delete before anything is written.
+                    let emailClaimUserId: String?
+                    do {
+                        emailClaimUserId = try await Self.emailClaimUserId(organizationId: organizationId, email: user.email) { path in
+                            try await db.document(path).getDocument(source: .server).data()
+                        }
+                    } catch {
+                        print("🔥🔥🔥 DEBUG: ❌ Delete stopped, email claim not read: \(error.localizedDescription)")
+                        errorMessage = CanonicalBusinessEngine.userDeleteEmailUnreadMessage
+                        return nil
+                    }
                     let membersMap = firebaseBackend.organizationMembersSnapshot.flatMap {
                         organizationIdsMatch($0.organizationId, organizationId) ? $0.members : nil
                     }
@@ -2973,7 +3001,9 @@ class UserStore: ObservableObject {
                         actorManagesOperatives: actorManagesOperatives,
                         members: membersMap,
                         formerPerson: formerPerson,
-                        formerRows: formerRows
+                        formerRows: formerRows,
+                        emailClaimUserId: emailClaimUserId,
+                        accountIds: accountIds(organizationId: organizationId)
                     )
                     guard let steps = CanonicalBusinessEngine.callJSON("userDeleteWrites", arguments: [input]) as? [[String: Any]],
                           !steps.isEmpty else {
