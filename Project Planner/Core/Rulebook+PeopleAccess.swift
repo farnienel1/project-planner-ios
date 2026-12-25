@@ -153,6 +153,25 @@ extension CanonicalBusinessEngine {
         )
     }
 
+    // MARK: Delete question (§11, 1.181.0)
+
+    /// `deleteUserQuestion(person, { actorManagesOperatives }).message`: what is asked before a person is deleted, with
+    /// what happens to their bookings. `actorManagesOperatives` is the value given to `userDeleteWrites`; nil leaves it out.
+    /// Without an answer, a question that says nothing about bookings.
+    nonisolated static func deleteUserQuestionText(
+        firstName: String,
+        surname: String,
+        email: String,
+        actorManagesOperatives: Bool? = nil
+    ) -> String {
+        var arguments: [Any] = [["firstName": firstName, "surname": surname, "email": email]]
+        if let actorManagesOperatives { arguments.append(["actorManagesOperatives": actorManagesOperatives]) }
+        if let answer = callJSON("deleteUserQuestion", arguments: arguments) as? [String: Any],
+           let message = answer["message"] as? String, !message.isEmpty { return message }
+        let name = "\(firstName) \(surname)".trimmingCharacters(in: .whitespacesAndNewlines)
+        return "Are you sure you want to delete \(name.isEmpty ? "this person" : name)? This cannot be undone."
+    }
+
     // MARK: Change Super Admin, deactivate / reactivate (§11)
 
     private nonisolated static func pathWrites(_ raw: Any?) -> [RulebookPathWrite]? {

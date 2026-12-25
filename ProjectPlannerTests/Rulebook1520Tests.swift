@@ -23,7 +23,7 @@ final class Rulebook1520Tests: XCTestCase {
         XCTAssertEqual(totals.costTotal, 185)
         // A storage path or a URL counts (the reader's rule); the old iOS count needed a URL.
         XCTAssertEqual(totals.evidenceCount, 2)
-        XCTAssertEqual(CanonicalBusinessEngine.variationLineTotal(quantity: "2,5", cost: "10"), 25)
+        XCTAssertEqual(CanonicalBusinessEngine.variationLineTotal(quantity: "2,5", cost: .typed("10")), 25)
     }
 
     func testLabourCrewAndMaterialQuantity() throws {

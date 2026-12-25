@@ -3416,6 +3416,18 @@ struct MyTimesheetView: View {
         return { beginInvoiceGeneration(for: currentUser) }
     }
 
+    /// RULEBOOK 1.181.0 §8 (P765) `timesheetGenerateButton`: the line under a grey "Generate Timesheet". When the button can
+    /// be pressed is not decided here.
+    private func generateButtonReason(for person: AppUser, signedOff: Bool) -> String? {
+        CanonicalBusinessEngine.timesheetGenerateButtonReason(
+            signed: draft.operativeSignedAt != nil,
+            lineManagerSigns: TimesheetApprovalPolicy.requiresLineManagerCounterSign(for: person),
+            signedOff: signedOff,
+            loadingText: bookingCheckReady ? nil : SignedTimesheetCheckAvailability.checkingMessage,
+            change: bookingChange
+        )
+    }
+
     /// The person must review and sign again (1.47.0 §8).
     private var mustSignAgain: Bool { bookingChange?.waitingForPerson == true }
 
@@ -4016,7 +4028,7 @@ struct MyTimesheetView: View {
                     if !bookingCheckReady && !bookingCheckUnavailable {
                         HStack(spacing: 8) {
                             ProgressView()
-                            Text(SignedTimesheetCheckAvailability.checkingMessage)
+                            Text(generateButtonReason(for: currentUser, signedOff: true) ?? SignedTimesheetCheckAvailability.checkingMessage)
                         }
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -4040,26 +4052,11 @@ struct MyTimesheetView: View {
                         .foregroundStyle(.secondary)
                         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     if let currentUser = userStore.displayUser {
-                        if draft.operativeSignedAt == nil {
-                            Text(
-                                TimesheetApprovalPolicy.requiresLineManagerCounterSign(for: currentUser)
-                                ? "Add any expenses or price work, then sign your timesheet. Your line manager will counter-sign before you can generate it."
-                                : "Add any expenses or price work, then confirm and approve your timesheet to unlock Generate Timesheet."
-                            )
+                        Text(generateButtonReason(for: currentUser, signedOff: false) ?? "")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity, alignment: .center)
-                        } else if TimesheetApprovalPolicy.requiresLineManagerCounterSign(for: currentUser) {
-                            Text("Timesheet pending manager signature — Generate Timesheet unlocks after your line manager counter-signs.")
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                                .frame(maxWidth: .infinity, alignment: .center)
-                        } else {
-                            Text("Re-sign your timesheet to generate it.")
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                                .frame(maxWidth: .infinity, alignment: .center)
-                        }
+                            .accessibilityIdentifier("timesheets.generateInvoice.reason")
                     }
                 }
 
@@ -9442,9 +9439,7 @@ private struct OperativeTimesheetReviewSheetsModifier: ViewModifier {
                         operative: operative,
                         signedByName: signer,
                         weekStart: week.start,
-                        // RULEBOOK 1.134.0 (row 15): the run's dates as `paymentRunPeriodText` (organisation zone), so the
-                        // peer notice's text and de-dupe id match web's.
-                        weekTitle: CanonicalBusinessEngine.paymentRunPeriodText(start: week.start, end: week.end) ?? week.title,
+                        weekEnd: week.end,
                         signature: counterSignature,
                         changedByReviewer: changedByReviewer,
                         payChanged: payChanged && !changedByReviewer
@@ -9493,9 +9488,12 @@ private struct TimesheetMoneyEntrySheet: View {
 
     private var isEditing: Bool { editingExpense != nil || editingPriceWork != nil }
 
-    private var amount: Double? {
-        Double(amountText.replacingOccurrences(of: OrgMoney.symbol(), with: "").trimmingCharacters(in: .whitespacesAndNewlines))
+    /// RULEBOOK 1.181.0 §4.2 `typedMoney`: the typed amount, or the entry's own while the field still shows it.
+    private var typedAmount: RulebookTypedMoney {
+        CanonicalBusinessEngine.typedMoney(amountText, stored: editingExpense?.amount ?? editingPriceWork?.amount)
     }
+
+    private var amount: Double? { typedAmount.amount }
 
     /// RULEBOOK 1.43.0 §8 `agreedManagerSuggestions`: the price work approvers' rule (`priceWorkApproverCandidates`:
     /// active admins and managers of this organisation, one per person, never the person), name containing the text, at
@@ -9591,6 +9589,12 @@ private struct TimesheetMoneyEntrySheet: View {
                         Divider().overlay(ProjectWorksRevampColors.border)
                         // RULEBOOK 1.45.0: "Amount inc VAT" for an expense, "Amount" for price work.
                         labeledField(CanonicalBusinessEngine.claimAmountLabel(isExpense: mode == .expense), text: $amountText, keyboard: .decimalPad)
+                        if let amountError = typedAmount.error {
+                            Text(amountError)
+                                .font(.system(size: 12))
+                                .foregroundStyle(.red)
+                                .accessibilityIdentifier("timesheets.amountError")
+                        }
                     }
 
                     if mode == .priceWork {
@@ -9740,8 +9744,9 @@ private struct TimesheetMoneyEntrySheet: View {
         }
     }
 
+    /// "45", "45.50", or in full when the stored amount has more than two decimals (RULEBOOK 1.181.0 §4.2).
     private static func amountText(_ value: Double) -> String {
-        value == value.rounded() ? String(Int(value)) : String(format: "%.2f", value)
+        CanonicalBusinessEngine.moneyFieldText(value, usual: value == value.rounded() ? String(Int(value)) : String(format: "%.2f", value))
     }
 
     private func save() async {

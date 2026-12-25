@@ -363,20 +363,34 @@ extension CanonicalBusinessEngine {
 
     /// `payRateRequiredError({ employmentType, payBasis, dayRate, hourlyRate })` for a person as they will be saved
     /// (`employmentType` is the new type, also for a dated change). Nil when the save may go ahead, or when the script
-    /// did not answer.
+    /// did not answer. `visitor` (1.181.0, P811) is `{ organizationId, homeOrganizationId, opened }`: somebody whose own
+    /// company is another one can have no rate here, and a save that leaves their type and pay as opened is not refused.
     nonisolated static func payRateRequiredError(
         employmentType: String?,
         payBasis: String?,
         dayRate: Double?,
-        hourlyRate: Double?
+        hourlyRate: Double?,
+        visitor: [String: Any]? = nil
     ) -> String? {
-        let input: [String: Any] = [
+        let input = payRateRequiredInput(employmentType: employmentType, payBasis: payBasis, dayRate: dayRate, hourlyRate: hourlyRate)
+        var arguments: [Any] = [input]
+        if let visitor { arguments.append(visitor) }
+        return callJSON("payRateRequiredError", arguments: arguments) as? String
+    }
+
+    /// One person as `payRateRequiredError` reads them, the one saved and the one opened alike.
+    nonisolated static func payRateRequiredInput(
+        employmentType: String?,
+        payBasis: String?,
+        dayRate: Double?,
+        hourlyRate: Double?
+    ) -> [String: Any] {
+        [
             "employmentType": employmentType ?? NSNull(),
             "payBasis": payBasis ?? NSNull(),
             "dayRate": dayRate.map { $0 as Any } ?? NSNull(),
             "hourlyRate": hourlyRate.map { $0 as Any } ?? NSNull(),
         ]
-        return callJSON("payRateRequiredError", arguments: [input]) as? String
     }
 
     /// `usersMissingPayRate(roster)`: ids of active self-employed people with no rate above 0. Nil when the script
@@ -391,13 +405,34 @@ extension CanonicalBusinessEngine {
 @MainActor
 enum PayRateRequiredRulebook {
     /// `payRateRequiredError` for a person as they will be saved: their employment type (the draft's new type) and
-    /// the rate on the single rate field, read with the stored basis (`readStoredRates`).
-    static func error(employmentType: EmploymentType, payBasis: String, amount: Double?) -> String? {
-        CanonicalBusinessEngine.payRateRequiredError(
+    /// the rate on the single rate field, read with the stored basis (`readStoredRates`). `opened` is the record Edit
+    /// User started from (1.181.0, P811): with the open company it is the rule's `visitor`. Nil in Add user.
+    static func error(
+        employmentType: EmploymentType,
+        payBasis: String,
+        amount: Double?,
+        opened: AppUser? = nil,
+        openOrganizationId: String? = nil
+    ) -> String? {
+        let visitor: [String: Any]? = opened.map { person in
+            let stored = UserStore.storedPay(of: person)
+            return [
+                "organizationId": openOrganizationId ?? NSNull(),
+                "homeOrganizationId": person.storedOrganizationId ?? NSNull(),
+                "opened": CanonicalBusinessEngine.payRateRequiredInput(
+                    employmentType: person.employmentType.rawValue,
+                    payBasis: stored.basis,
+                    dayRate: stored.basis == "hourly" ? nil : stored.amount,
+                    hourlyRate: stored.basis == "hourly" ? stored.amount : nil
+                ),
+            ]
+        }
+        return CanonicalBusinessEngine.payRateRequiredError(
             employmentType: employmentType.rawValue,
             payBasis: payBasis,
             dayRate: payBasis == "hourly" ? nil : amount,
-            hourlyRate: payBasis == "hourly" ? amount : nil
+            hourlyRate: payBasis == "hourly" ? amount : nil,
+            visitor: visitor
         )
     }
 

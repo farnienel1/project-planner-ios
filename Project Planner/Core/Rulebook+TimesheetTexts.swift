@@ -83,6 +83,38 @@ extension CanonicalBusinessEngine {
     }
 }
 
+/// One inbox row of `timesheetSignedNotices`.
+nonisolated struct RulebookTimesheetSignedNotice: Equatable, Sendable {
+    var id: String
+    var type: String
+    var title: String
+    var message: String
+    var userId: String
+    /// Whose timesheet it is, and its pay run: a tap opens that sheet.
+    var deepLinkUserId: String?
+    var deepLinkWeekStart: Date?
+}
+
+extension CanonicalBusinessEngine {
+    /// RULEBOOK 1.181.0 §13 (P671) `timesheetSignedNotices(input)` (`TimesheetSignatureNotices.signedNotices`), in order.
+    /// Empty when the script did not answer.
+    nonisolated static func timesheetSignedNotices(_ input: [String: Any]) -> [RulebookTimesheetSignedNotice] {
+        let rows = callJSON("timesheetSignedNotices", arguments: [input]) as? [[String: Any]] ?? []
+        return rows.compactMap { row in
+            guard let id = row["id"] as? String, let type = row["type"] as? String, let userId = row["userId"] as? String else { return nil }
+            return RulebookTimesheetSignedNotice(
+                id: id,
+                type: type,
+                title: row["title"] as? String ?? "",
+                message: row["message"] as? String ?? "",
+                userId: userId,
+                deepLinkUserId: row["deepLinkUserId"] as? String,
+                deepLinkWeekStart: (row["deepLinkWeekStartMs"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue / 1000) }
+            )
+        }
+    }
+}
+
 extension AppUser {
     /// `NoticePerson`: the person as the notice rules name them. `RulebookPeople.person` carries no name.
     var noticePerson: [String: Any] {

@@ -42,7 +42,7 @@ final class Rulebook1601Tests: XCTestCase {
             CanonicalBusinessEngine.lineManagerPeerNoticeKey(
                 actorName: "Lee", actionSummary: summary, peerId: "lm-2", actionVerb: verb, signedAt: at)
         }
-        let summary = TimesheetSignatureNotices.peerSummary(operativeName: "Sam", weekTitle: "1–15 Nov")
+        let summary = "Sam's timesheet (1–15 Nov)"
         XCTAssertEqual(peer("signed", summary, nil), "lmPeer|Lee|Sam's timesheet (1–15 Nov)|lm-2|signed")
         XCTAssertEqual(peer("signed", summary, first), "lmPeer|Lee|Sam's timesheet (1–15 Nov)|lm-2|signed|sig1783000000123")
         XCTAssertNotEqual(peer("signed", summary, first), peer("signed", summary, again))
@@ -74,13 +74,19 @@ final class Rulebook1601Tests: XCTestCase {
         let signature = TimesheetSignatureNotices.counterSigned(draft)
         XCTAssertEqual(signature.signedAt, first, "the counter-sign instant is carried")
         let weekStart = Date(timeIntervalSince1970: 1_782_946_800)
-        let summary = TimesheetSignatureNotices.peerSummary(operativeName: "Sam", weekTitle: "1–15 Nov")
-        let signed = { (sig: TimesheetSignatureNotices.Signature) in
-            TimesheetSignatureNotices.signedNoticeId(subjectId: "op-1", weekStart: weekStart, signature: sig)
+        // RULEBOOK 1.181.0: both rows come from `timesheetSignedNotices`.
+        let sam = user("op-1", "Sam", managers: ["lm-1", "lm-2"])
+        let lee = user("lm-1", "Lee", manager: true)
+        let roster = RulebookPeople.roster([sam, lee, user("lm-2", "Ben", manager: true)])
+        let rows = { (sig: TimesheetSignatureNotices.Signature) in
+            TimesheetSignatureNotices.signedNotices(
+                subject: sam, signer: RulebookPeople.person(lee), signedByName: "Lee",
+                weekStart: weekStart, weekEnd: weekStart.addingTimeInterval(14 * 86_400), signature: sig, roster: roster
+            )
         }
-        let peer = { (sig: TimesheetSignatureNotices.Signature) in
-            TimesheetSignatureNotices.counterSignPeerNoticeId(signedByName: "Lee", summary: summary, peerId: "lm-2", signature: sig)
-        }
+        let signed = { (sig: TimesheetSignatureNotices.Signature) in rows(sig).first { $0.userId == "op-1" }?.id }
+        let peer = { (sig: TimesheetSignatureNotices.Signature) in rows(sig).first { $0.userId == "lm-2" }?.id }
+        XCTAssertEqual(rows(signature).map(\.type), ["timesheet_signed_by_manager", "line_manager_peer_update"])
         XCTAssertNotNil(signed(signature))
         XCTAssertNotNil(peer(signature))
         XCTAssertEqual(signed(signature), signed(TimesheetSignatureNotices.counterSigned(draft)), "retry: same signed row")
@@ -98,7 +104,17 @@ final class Rulebook1601Tests: XCTestCase {
         XCTAssertTrue(source.contains("let counterSignature = TimesheetSignatureNotices.counterSigned(draft)"))
         XCTAssertTrue(source.contains("signature: signature\n"), "notifyTimesheetSubmitted gets the person's signature")
         XCTAssertTrue(source.contains("signature: counterSignature\n") || source.contains("signature: counterSignature,\n"), "notifyTimesheetCounterSigned gets the counter-signature")
-        let service = try String(contentsOf: root.appendingPathComponent("Project Planner/Core/NotificationService.swift"), encoding: .utf8)
-        XCTAssertTrue(service.contains("signedAt: signature.signedAt\n"), "the peer rows get the counter-sign instant")
+        let notices = try String(contentsOf: root.appendingPathComponent("Project Planner/Core/TimesheetSignatureNotices.swift"), encoding: .utf8)
+        XCTAssertTrue(notices.contains("\"signedAtMs\": signature.signedAt.map"), "the rows get the counter-sign instant")
+    }
+
+    private func user(_ id: String, _ firstName: String, manager: Bool = false, managers: [String] = []) -> AppUser {
+        var permissions = UserPermissions()
+        permissions.manager = manager
+        permissions.operativeMode = !manager
+        return AppUser(
+            id: id, email: "\(id)@example.com", organizationId: "TEST-org", role: manager ? .manager : .operative,
+            firstName: firstName, passwordSet: true, permissions: permissions, assignedManagerUserIds: managers
+        )
     }
 }

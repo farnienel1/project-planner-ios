@@ -12,6 +12,9 @@
 //  A resend creates the new invitation first and only then closes the earlier links (skipping the new one), so a
 //  refused create never leaves the person without a working link. Closed and refused marks are counted and shown.
 //
+//  RULEBOOK 1.181.0 (P694): "Resend sign-up email" first sends the person's open invitation again (`openInvitationId`,
+//  `pickOpenInvitation`), writing and closing nothing. Only with none open is a new one made, as above.
+//
 //  RULEBOOK 1.32.0: the query constraints come from `invitationListConstraints` (this organisation, the email as typed
 //  and lower case, and for an operatives manager each sender value), and a refused read is skipped only per
 //  `invitationReadErrorIsSkippable` (permission-denied). The writes stay `invitationCreateFields` /
@@ -36,6 +39,13 @@ nonisolated struct InvitationLookup: Equatable, Hashable, Sendable {
 nonisolated struct InvitationSenderMissingError: LocalizedError, Equatable {
     var errorDescription: String? {
         "Couldn't send the invitation: your sign-in could not be read. Sign out, sign in again and try again."
+    }
+}
+
+/// The person's invitations could not be read, so nobody knows whether one is open: nothing is sent.
+nonisolated struct InvitationReadError: LocalizedError, Equatable {
+    var errorDescription: String? {
+        "The person's invitation could not be read, so nothing was sent. Check the connection and try again."
     }
 }
 
@@ -164,6 +174,30 @@ extension InvitationDocument {
             }
         }
         return result
+    }
+
+    /// One `invitations` document as `pickOpenInvitation` reads it: `createdAt` in milliseconds.
+    nonisolated static func openInvitationRow(id: String, data: [String: Any]) -> [String: Any] {
+        var fields = FirebaseBackend.firestoreJSON(data) as? [String: Any] ?? [:]
+        if let created = data["createdAt"] as? Timestamp {
+            fields["createdAt"] = (created.dateValue().timeIntervalSince1970 * 1000).rounded()
+        }
+        return ["id": id, "data": fields]
+    }
+
+    /// RULEBOOK 1.181.0 §11: the id of the invitation on `email` that is sent again (`pickOpenInvitation`), or nil when
+    /// there is none. Asked of the server, so an answer kept on this phone never stands in for it. Throws
+    /// `InvitationReadError` when the invitations could not be read; a query the rules refuse is skipped, as everywhere.
+    @MainActor
+    static func openInvitationId(organizationId: String, email: String, userStore: UserStore) async throws -> String? {
+        let lookups = lookupsForSignedInUser(organizationId: organizationId, email: email, userStore: userStore)
+        let rows: [QueryDocumentSnapshot]
+        do {
+            rows = try await fetch(lookups, db: Firestore.firestore(), source: .server).rows
+        } catch {
+            throw InvitationReadError()
+        }
+        return CanonicalBusinessEngine.pickOpenInvitation(rows.map { openInvitationRow(id: $0.documentID, data: $0.data()) })
     }
 
     /// The earlier links a resend closes: not yet used, and never the invitation just created. Order kept.

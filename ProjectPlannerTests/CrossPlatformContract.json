@@ -67509,7 +67509,7 @@
       "args": [
         "1.005"
       ],
-      "expected": 1.005
+      "expected": null
     },
     {
       "function": "timesheetEntryAmount",
@@ -157771,8 +157771,7 @@
               "isOperativeMode": false
             }
           }
-        ],
-        "otherLineManagersOpenSheet": true
+        ]
       },
       "expected": [
         {
@@ -157956,8 +157955,7 @@
               "isOperativeMode": false
             }
           }
-        ],
-        "otherLineManagersOpenSheet": true
+        ]
       },
       "expected": [
         {
@@ -158141,8 +158139,7 @@
               "isOperativeMode": false
             }
           }
-        ],
-        "otherLineManagersOpenSheet": true
+        ]
       },
       "expected": [
         {
@@ -158171,191 +158168,6 @@
           "userId": "U-CAT",
           "deepLinkUserId": "U-SAM",
           "deepLinkWeekStartMs": 1796083200000
-        }
-      ]
-    },
-    {
-      "function": "timesheetSignedNotices",
-      "name": "the other line managers get no link, as on the iPhone",
-      "input": {
-        "subject": {
-          "id": "U-SAM",
-          "firstName": "Sam",
-          "surname": "Lee",
-          "email": "u-sam@site.example",
-          "isActive": true,
-          "passwordSet": true,
-          "role": {
-            "isSuperAdmin": false,
-            "isAdmin": false,
-            "isManager": false,
-            "isOperativeMode": true
-          },
-          "assignedManagerUserIds": [
-            "U-ANN",
-            "U-BEN",
-            "U-CAT"
-          ]
-        },
-        "signer": {
-          "id": "U-ANN",
-          "firstName": "Ann",
-          "surname": "Smith",
-          "email": "u-ann@site.example",
-          "isActive": true,
-          "passwordSet": true,
-          "role": {
-            "isSuperAdmin": false,
-            "isAdmin": false,
-            "isManager": true,
-            "isOperativeMode": false
-          }
-        },
-        "signedByName": "Ann Smith",
-        "periodStartDayKey": "2026-12-01",
-        "periodEndDayKey": "2026-12-15",
-        "timeZone": "Europe/London",
-        "revision": 0,
-        "signedAtMs": 1797500000000,
-        "changedByReviewer": false,
-        "payChanged": false,
-        "roster": [
-          {
-            "id": "U-SAM",
-            "firstName": "Sam",
-            "surname": "Lee",
-            "email": "u-sam@site.example",
-            "isActive": true,
-            "passwordSet": true,
-            "role": {
-              "isSuperAdmin": false,
-              "isAdmin": false,
-              "isManager": false,
-              "isOperativeMode": true
-            },
-            "assignedManagerUserIds": [
-              "U-ANN",
-              "U-BEN",
-              "U-CAT"
-            ]
-          },
-          {
-            "id": "U-KIM",
-            "firstName": "Kim",
-            "surname": "Ray",
-            "email": "u-kim@site.example",
-            "isActive": true,
-            "passwordSet": true,
-            "role": {
-              "isSuperAdmin": false,
-              "isAdmin": false,
-              "isManager": false,
-              "isOperativeMode": true
-            },
-            "assignedManagerUserIds": [
-              "U-ANN"
-            ]
-          },
-          {
-            "id": "U-ANN",
-            "firstName": "Ann",
-            "surname": "Smith",
-            "email": "u-ann@site.example",
-            "isActive": true,
-            "passwordSet": true,
-            "role": {
-              "isSuperAdmin": false,
-              "isAdmin": false,
-              "isManager": true,
-              "isOperativeMode": false
-            }
-          },
-          {
-            "id": "U-BEN",
-            "firstName": "Ben",
-            "surname": "Hall",
-            "email": "u-ben@site.example",
-            "isActive": true,
-            "passwordSet": true,
-            "role": {
-              "isSuperAdmin": false,
-              "isAdmin": false,
-              "isManager": true,
-              "isOperativeMode": false
-            }
-          },
-          {
-            "id": "U-CAT",
-            "firstName": "Cat",
-            "surname": "Moss",
-            "email": "u-cat@site.example",
-            "isActive": true,
-            "passwordSet": true,
-            "role": {
-              "isSuperAdmin": false,
-              "isAdmin": false,
-              "isManager": true,
-              "isOperativeMode": false
-            }
-          },
-          {
-            "id": "U-OFFICE",
-            "firstName": "Alex",
-            "surname": "Dean",
-            "email": "u-office@site.example",
-            "isActive": true,
-            "passwordSet": true,
-            "role": {
-              "isSuperAdmin": false,
-              "isAdmin": true,
-              "isManager": false,
-              "isOperativeMode": false
-            }
-          },
-          {
-            "id": "U-OWNER",
-            "firstName": "Jo",
-            "surname": "Park",
-            "email": "u-owner@site.example",
-            "isActive": true,
-            "passwordSet": true,
-            "role": {
-              "isSuperAdmin": true,
-              "isAdmin": true,
-              "isManager": false,
-              "isOperativeMode": false
-            }
-          }
-        ],
-        "otherLineManagersOpenSheet": false
-      },
-      "expected": [
-        {
-          "id": "9C688C7D-C61C-4415-8A2A-B04A94013E7C",
-          "type": "timesheet_signed_by_manager",
-          "title": "Timesheet signed",
-          "message": "Ann Smith signed your timesheet. Next: generate your timesheet.",
-          "userId": "U-SAM",
-          "deepLinkUserId": "U-SAM",
-          "deepLinkWeekStartMs": 1796083200000
-        },
-        {
-          "id": "6109B7B6-2825-4641-86AC-817A21F0ACCD",
-          "type": "line_manager_peer_update",
-          "title": "Line manager update",
-          "message": "Ann Smith signed: Sam Lee's timesheet (1 – 15 December 2026)",
-          "userId": "U-BEN",
-          "deepLinkUserId": null,
-          "deepLinkWeekStartMs": null
-        },
-        {
-          "id": "A1756BCD-3B8A-46B5-A866-26CDD9B6CF8B",
-          "type": "line_manager_peer_update",
-          "title": "Line manager update",
-          "message": "Ann Smith signed: Sam Lee's timesheet (1 – 15 December 2026)",
-          "userId": "U-CAT",
-          "deepLinkUserId": null,
-          "deepLinkWeekStartMs": null
         }
       ]
     },
@@ -158509,8 +158321,7 @@
               "isOperativeMode": false
             }
           }
-        ],
-        "otherLineManagersOpenSheet": true
+        ]
       },
       "expected": [
         {
@@ -158674,8 +158485,7 @@
               "isOperativeMode": false
             }
           }
-        ],
-        "otherLineManagersOpenSheet": true
+        ]
       },
       "expected": [
         {
@@ -158839,8 +158649,7 @@
               "isOperativeMode": false
             }
           }
-        ],
-        "otherLineManagersOpenSheet": true
+        ]
       },
       "expected": [
         {
@@ -159006,8 +158815,7 @@
               "isOperativeMode": false
             }
           }
-        ],
-        "otherLineManagersOpenSheet": true
+        ]
       },
       "expected": [
         {
@@ -159187,8 +158995,7 @@
               "isOperativeMode": false
             }
           }
-        ],
-        "otherLineManagersOpenSheet": true
+        ]
       },
       "expected": [
         {
@@ -159386,8 +159193,7 @@
               "isOperativeMode": false
             }
           }
-        ],
-        "otherLineManagersOpenSheet": true
+        ]
       },
       "expected": [
         {
@@ -159571,8 +159377,7 @@
               "isOperativeMode": false
             }
           }
-        ],
-        "otherLineManagersOpenSheet": true
+        ]
       },
       "expected": [
         {
@@ -159756,8 +159561,7 @@
               "isOperativeMode": false
             }
           }
-        ],
-        "otherLineManagersOpenSheet": true
+        ]
       },
       "expected": [
         {
@@ -159941,8 +159745,7 @@
               "isOperativeMode": false
             }
           }
-        ],
-        "otherLineManagersOpenSheet": true
+        ]
       },
       "expected": [
         {
@@ -160126,8 +159929,7 @@
               "isOperativeMode": false
             }
           }
-        ],
-        "otherLineManagersOpenSheet": true
+        ]
       },
       "expected": []
     },
@@ -161937,7 +161739,7 @@
       },
       "expected": {
         "title": "Delete user?",
-        "message": "Are you sure you want to delete Sam Lee? This action cannot be undone.",
+        "message": "Delete Sam Lee? Their bookings from today on are removed; past ones stay. This cannot be undone.",
         "cancel": "Cancel",
         "confirm": "Delete"
       }
@@ -161951,7 +161753,7 @@
       },
       "expected": {
         "title": "Delete user?",
-        "message": "Are you sure you want to delete Sam ? This action cannot be undone.",
+        "message": "Delete Sam? Their bookings from today on are removed; past ones stay. This cannot be undone.",
         "cancel": "Cancel",
         "confirm": "Delete"
       }
@@ -161965,7 +161767,7 @@
       },
       "expected": {
         "title": "Delete user?",
-        "message": "Are you sure you want to delete Lee? This action cannot be undone.",
+        "message": "Delete Lee? Their bookings from today on are removed; past ones stay. This cannot be undone.",
         "cancel": "Cancel",
         "confirm": "Delete"
       }
@@ -161976,7 +161778,55 @@
       "input": {},
       "expected": {
         "title": "Delete user?",
-        "message": "Are you sure you want to delete ? This action cannot be undone.",
+        "message": "Delete this person? Their bookings from today on are removed; past ones stay. This cannot be undone.",
+        "cancel": "Cancel",
+        "confirm": "Delete"
+      }
+    },
+    {
+      "function": "deleteUserQuestion",
+      "name": "no name, an email",
+      "input": {
+        "email": "sam@site.example"
+      },
+      "expected": {
+        "title": "Delete user?",
+        "message": "Delete sam@site.example? Their bookings from today on are removed; past ones stay. This cannot be undone.",
+        "cancel": "Cancel",
+        "confirm": "Delete"
+      }
+    },
+    {
+      "function": "deleteUserQuestion",
+      "name": "asked by a manager with the Operatives permission",
+      "input": null,
+      "args": [
+        {
+          "id": "U-SAM",
+          "firstName": "Sam",
+          "surname": "Lee",
+          "email": "u-sam@site.example",
+          "isActive": true,
+          "passwordSet": true,
+          "role": {
+            "isSuperAdmin": false,
+            "isAdmin": false,
+            "isManager": false,
+            "isOperativeMode": true
+          },
+          "assignedManagerUserIds": [
+            "U-ANN",
+            "U-BEN",
+            "U-CAT"
+          ]
+        },
+        {
+          "actorManagesOperatives": true
+        }
+      ],
+      "expected": {
+        "title": "Delete user?",
+        "message": "Delete Sam Lee? Their bookings from tomorrow on are removed; today's and past ones stay. This cannot be undone.",
         "cancel": "Cancel",
         "confirm": "Delete"
       }
@@ -167091,6 +166941,1709 @@
         "new-login"
       ],
       "expected": []
+    },
+    {
+      "function": "typedMoney",
+      "name": "\"1250\"",
+      "args": [
+        "1250"
+      ],
+      "expected": {
+        "amount": 1250,
+        "error": null
+      }
+    },
+    {
+      "function": "typedMoney",
+      "name": "\"1,250\"",
+      "args": [
+        "1,250"
+      ],
+      "expected": {
+        "amount": 1250,
+        "error": null
+      }
+    },
+    {
+      "function": "typedMoney",
+      "name": "\"1,250.50\"",
+      "args": [
+        "1,250.50"
+      ],
+      "expected": {
+        "amount": 1250.5,
+        "error": null
+      }
+    },
+    {
+      "function": "typedMoney",
+      "name": "\"£1,250\"",
+      "args": [
+        "£1,250"
+      ],
+      "expected": {
+        "amount": 1250,
+        "error": null
+      }
+    },
+    {
+      "function": "typedMoney",
+      "name": "\"£ 1,250.50\"",
+      "args": [
+        "£ 1,250.50"
+      ],
+      "expected": {
+        "amount": 1250.5,
+        "error": null
+      }
+    },
+    {
+      "function": "typedMoney",
+      "name": "\"1,234,567.89\"",
+      "args": [
+        "1,234,567.89"
+      ],
+      "expected": {
+        "amount": 1234567.89,
+        "error": null
+      }
+    },
+    {
+      "function": "typedMoney",
+      "name": "\"18.5\"",
+      "args": [
+        "18.5"
+      ],
+      "expected": {
+        "amount": 18.5,
+        "error": null
+      }
+    },
+    {
+      "function": "typedMoney",
+      "name": "\".5\"",
+      "args": [
+        ".5"
+      ],
+      "expected": {
+        "amount": 0.5,
+        "error": null
+      }
+    },
+    {
+      "function": "typedMoney",
+      "name": "\"12.\"",
+      "args": [
+        "12."
+      ],
+      "expected": {
+        "amount": 12,
+        "error": null
+      }
+    },
+    {
+      "function": "typedMoney",
+      "name": "\"0\"",
+      "args": [
+        "0"
+      ],
+      "expected": {
+        "amount": 0,
+        "error": null
+      }
+    },
+    {
+      "function": "typedMoney",
+      "name": "\"1.250\"",
+      "args": [
+        "1.250"
+      ],
+      "expected": {
+        "amount": null,
+        "error": "Type the amount like 1250, 1,250 or 1,250.50."
+      }
+    },
+    {
+      "function": "typedMoney",
+      "name": "\"kr 45\"",
+      "args": [
+        "kr 45"
+      ],
+      "expected": {
+        "amount": 45,
+        "error": null
+      }
+    },
+    {
+      "function": "typedMoney",
+      "name": "\"A$45\"",
+      "args": [
+        "A$45"
+      ],
+      "expected": {
+        "amount": 45,
+        "error": null
+      }
+    },
+    {
+      "function": "typedMoney",
+      "name": "\"1250£\"",
+      "args": [
+        "1250£"
+      ],
+      "expected": {
+        "amount": 1250,
+        "error": null
+      }
+    },
+    {
+      "function": "typedMoney",
+      "name": "\"12.34 £\"",
+      "args": [
+        "12.34 £"
+      ],
+      "expected": {
+        "amount": 12.34,
+        "error": null
+      }
+    },
+    {
+      "function": "typedMoney",
+      "name": "not a text: 18.5",
+      "args": [
+        18.5
+      ],
+      "expected": {
+        "amount": 18.5,
+        "error": null
+      }
+    },
+    {
+      "function": "typedMoney",
+      "name": "\"\"",
+      "args": [
+        ""
+      ],
+      "expected": {
+        "amount": null,
+        "error": null
+      }
+    },
+    {
+      "function": "typedMoney",
+      "name": "\"   \"",
+      "args": [
+        "   "
+      ],
+      "expected": {
+        "amount": null,
+        "error": null
+      }
+    },
+    {
+      "function": "typedMoney",
+      "name": "not a text: null",
+      "args": [
+        null
+      ],
+      "expected": {
+        "amount": null,
+        "error": null
+      }
+    },
+    {
+      "function": "typedMoney",
+      "name": "\"1,25\"",
+      "args": [
+        "1,25"
+      ],
+      "expected": {
+        "amount": null,
+        "error": "Type the amount like 1250, 1,250 or 1,250.50."
+      }
+    },
+    {
+      "function": "typedMoney",
+      "name": "\"1.250,50\"",
+      "args": [
+        "1.250,50"
+      ],
+      "expected": {
+        "amount": null,
+        "error": "Type the amount like 1250, 1,250 or 1,250.50."
+      }
+    },
+    {
+      "function": "typedMoney",
+      "name": "\"12,50\"",
+      "args": [
+        "12,50"
+      ],
+      "expected": {
+        "amount": null,
+        "error": "Type the amount like 1250, 1,250 or 1,250.50."
+      }
+    },
+    {
+      "function": "typedMoney",
+      "name": "\"1,2500\"",
+      "args": [
+        "1,2500"
+      ],
+      "expected": {
+        "amount": null,
+        "error": "Type the amount like 1250, 1,250 or 1,250.50."
+      }
+    },
+    {
+      "function": "typedMoney",
+      "name": "\"0,250\"",
+      "args": [
+        "0,250"
+      ],
+      "expected": {
+        "amount": null,
+        "error": "Type the amount like 1250, 1,250 or 1,250.50."
+      }
+    },
+    {
+      "function": "typedMoney",
+      "name": "\",250\"",
+      "args": [
+        ",250"
+      ],
+      "expected": {
+        "amount": null,
+        "error": "Type the amount like 1250, 1,250 or 1,250.50."
+      }
+    },
+    {
+      "function": "typedMoney",
+      "name": "\"1 250\"",
+      "args": [
+        "1 250"
+      ],
+      "expected": {
+        "amount": null,
+        "error": "Type the amount like 1250, 1,250 or 1,250.50."
+      }
+    },
+    {
+      "function": "typedMoney",
+      "name": "\"12abc\"",
+      "args": [
+        "12abc"
+      ],
+      "expected": {
+        "amount": null,
+        "error": "Type the amount like 1250, 1,250 or 1,250.50."
+      }
+    },
+    {
+      "function": "typedMoney",
+      "name": "\"abc\"",
+      "args": [
+        "abc"
+      ],
+      "expected": {
+        "amount": null,
+        "error": "Type the amount like 1250, 1,250 or 1,250.50."
+      }
+    },
+    {
+      "function": "typedMoney",
+      "name": "\"£\"",
+      "args": [
+        "£"
+      ],
+      "expected": {
+        "amount": null,
+        "error": "Type the amount like 1250, 1,250 or 1,250.50."
+      }
+    },
+    {
+      "function": "typedMoney",
+      "name": "\"££5\"",
+      "args": [
+        "££5"
+      ],
+      "expected": {
+        "amount": null,
+        "error": "Type the amount like 1250, 1,250 or 1,250.50."
+      }
+    },
+    {
+      "function": "typedMoney",
+      "name": "\"-5\"",
+      "args": [
+        "-5"
+      ],
+      "expected": {
+        "amount": null,
+        "error": "Type the amount like 1250, 1,250 or 1,250.50."
+      }
+    },
+    {
+      "function": "typedMoney",
+      "name": "\"1e3\"",
+      "args": [
+        "1e3"
+      ],
+      "expected": {
+        "amount": null,
+        "error": "Type the amount like 1250, 1,250 or 1,250.50."
+      }
+    },
+    {
+      "function": "typedMoney",
+      "name": "\"1.2.3\"",
+      "args": [
+        "1.2.3"
+      ],
+      "expected": {
+        "amount": null,
+        "error": "Type the amount like 1250, 1,250 or 1,250.50."
+      }
+    },
+    {
+      "function": "typedMoney",
+      "name": "not a text: -5",
+      "args": [
+        -5
+      ],
+      "expected": {
+        "amount": null,
+        "error": "Type the amount like 1250, 1,250 or 1,250.50."
+      }
+    },
+    {
+      "function": "typedMoney",
+      "name": "\"18.555\"",
+      "args": [
+        "18.555"
+      ],
+      "expected": {
+        "amount": null,
+        "error": "Type the amount like 1250, 1,250 or 1,250.50."
+      }
+    },
+    {
+      "function": "typedMoney",
+      "name": "\"1.005\"",
+      "args": [
+        "1.005"
+      ],
+      "expected": {
+        "amount": null,
+        "error": "Type the amount like 1250, 1,250 or 1,250.50."
+      }
+    },
+    {
+      "function": "typedMoney",
+      "name": "\"18.375\"",
+      "args": [
+        "18.375"
+      ],
+      "expected": {
+        "amount": null,
+        "error": "Type the amount like 1250, 1,250 or 1,250.50."
+      }
+    },
+    {
+      "function": "typedMoney",
+      "name": "\"1,250.505\"",
+      "args": [
+        "1,250.505"
+      ],
+      "expected": {
+        "amount": null,
+        "error": "Type the amount like 1250, 1,250 or 1,250.50."
+      }
+    },
+    {
+      "function": "typedMoney",
+      "name": "not a text: 18.375",
+      "args": [
+        18.375
+      ],
+      "expected": {
+        "amount": 18.375,
+        "error": null
+      }
+    },
+    {
+      "function": "moneyFieldValue",
+      "name": "not edited",
+      "args": [
+        "18.375",
+        18.375
+      ],
+      "expected": 18.375
+    },
+    {
+      "function": "moneyFieldValue",
+      "name": "edited",
+      "args": [
+        "18.38",
+        18.375
+      ],
+      "expected": "18.38"
+    },
+    {
+      "function": "moneyFieldValue",
+      "name": "edited to another with three decimals",
+      "args": [
+        "18.555",
+        18.375
+      ],
+      "expected": "18.555"
+    },
+    {
+      "function": "moneyFieldValue",
+      "name": "emptied",
+      "args": [
+        "",
+        18.375
+      ],
+      "expected": ""
+    },
+    {
+      "function": "moneyFieldValue",
+      "name": "a new field",
+      "args": [
+        "1,250",
+        null
+      ],
+      "expected": "1,250"
+    },
+    {
+      "function": "variationHourShortcuts",
+      "name": "08:00 to 16:30 with 30 minutes unpaid",
+      "args": [
+        {
+          "policy": {
+            "standardDayStart": "08:00",
+            "standardDayEnd": "16:30",
+            "unpaidBreakMinutes": 30,
+            "standardPaidHours": 8,
+            "breakWindowStart": "12:00",
+            "breakWindowEnd": "12:30",
+            "weekdayOutsideStandardMultiplier": 1.5,
+            "saturday": {
+              "allHoursAtMultiplierMode": false,
+              "allHoursMultiplier": 2,
+              "definedWindowStart": "07:30",
+              "definedWindowEnd": "13:00",
+              "countsAsStandardHours": 8,
+              "outsideWindowMultiplier": 2,
+              "sameAsSaturday": false,
+              "breakPaid": true
+            },
+            "sunday": {
+              "allHoursAtMultiplierMode": true,
+              "allHoursMultiplier": 2,
+              "definedWindowStart": "07:30",
+              "definedWindowEnd": "16:00",
+              "countsAsStandardHours": 8,
+              "outsideWindowMultiplier": 2,
+              "sameAsSaturday": false,
+              "breakPaid": true
+            },
+            "breakPaid": false,
+            "paidHoursDerived": true
+          },
+          "dayKey": "2026-12-21"
+        }
+      ],
+      "expected": [
+        {
+          "label": "Half day",
+          "hours": 4
+        },
+        {
+          "label": "Full day",
+          "hours": 8
+        },
+        {
+          "label": "Day + 2",
+          "hours": 10
+        }
+      ]
+    },
+    {
+      "function": "variationHourShortcuts",
+      "name": "07:30 to 15:00 with no break",
+      "args": [
+        {
+          "policy": {
+            "standardDayStart": "07:30",
+            "standardDayEnd": "15:00",
+            "unpaidBreakMinutes": 0,
+            "standardPaidHours": 7.5,
+            "breakWindowStart": "12:00",
+            "breakWindowEnd": "12:30",
+            "weekdayOutsideStandardMultiplier": 1.5,
+            "saturday": {
+              "allHoursAtMultiplierMode": false,
+              "allHoursMultiplier": 2,
+              "definedWindowStart": "07:30",
+              "definedWindowEnd": "13:00",
+              "countsAsStandardHours": 8,
+              "outsideWindowMultiplier": 2,
+              "sameAsSaturday": false,
+              "breakPaid": true
+            },
+            "sunday": {
+              "allHoursAtMultiplierMode": true,
+              "allHoursMultiplier": 2,
+              "definedWindowStart": "07:30",
+              "definedWindowEnd": "16:00",
+              "countsAsStandardHours": 8,
+              "outsideWindowMultiplier": 2,
+              "sameAsSaturday": false,
+              "breakPaid": true
+            },
+            "breakPaid": false,
+            "paidHoursDerived": true
+          },
+          "dayKey": "2026-12-21"
+        }
+      ],
+      "expected": [
+        {
+          "label": "Half day",
+          "hours": 3.75
+        },
+        {
+          "label": "Full day",
+          "hours": 7.5
+        },
+        {
+          "label": "Day + 2",
+          "hours": 9.5
+        }
+      ]
+    },
+    {
+      "function": "variationHourShortcuts",
+      "name": "the working hours are not known",
+      "args": [
+        {
+          "policy": null,
+          "dayKey": "2026-12-21"
+        }
+      ],
+      "expected": []
+    },
+    {
+      "function": "taskOwnPerson",
+      "name": "on both lists",
+      "args": [
+        {
+          "email": "sam@site.example",
+          "managers": [
+            {
+              "id": "m-1",
+              "email": "Sam@site.example",
+              "isActive": true
+            },
+            {
+              "id": "m-2",
+              "email": "kim@site.example",
+              "isActive": false
+            }
+          ],
+          "operatives": [
+            {
+              "id": "o-1",
+              "email": "sam@site.example"
+            },
+            {
+              "id": "o-2",
+              "email": "kim@site.example"
+            },
+            {
+              "id": "o-3",
+              "email": "ann@site.example",
+              "isActive": false
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "kind": "manager",
+        "id": "m-1"
+      }
+    },
+    {
+      "function": "newTaskAssignees",
+      "name": "on both lists",
+      "args": [
+        {
+          "email": "sam@site.example",
+          "managers": [
+            {
+              "id": "m-1",
+              "email": "Sam@site.example",
+              "isActive": true
+            },
+            {
+              "id": "m-2",
+              "email": "kim@site.example",
+              "isActive": false
+            }
+          ],
+          "operatives": [
+            {
+              "id": "o-1",
+              "email": "sam@site.example"
+            },
+            {
+              "id": "o-2",
+              "email": "kim@site.example"
+            },
+            {
+              "id": "o-3",
+              "email": "ann@site.example",
+              "isActive": false
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "managerIds": [
+          "m-1"
+        ],
+        "operativeIds": []
+      }
+    },
+    {
+      "function": "taskOwnPerson",
+      "name": "their Managers row is off",
+      "args": [
+        {
+          "email": "Kim@site.example",
+          "managers": [
+            {
+              "id": "m-1",
+              "email": "Sam@site.example",
+              "isActive": true
+            },
+            {
+              "id": "m-2",
+              "email": "kim@site.example",
+              "isActive": false
+            }
+          ],
+          "operatives": [
+            {
+              "id": "o-1",
+              "email": "sam@site.example"
+            },
+            {
+              "id": "o-2",
+              "email": "kim@site.example"
+            },
+            {
+              "id": "o-3",
+              "email": "ann@site.example",
+              "isActive": false
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "kind": "operative",
+        "id": "o-2"
+      }
+    },
+    {
+      "function": "newTaskAssignees",
+      "name": "their Managers row is off",
+      "args": [
+        {
+          "email": "Kim@site.example",
+          "managers": [
+            {
+              "id": "m-1",
+              "email": "Sam@site.example",
+              "isActive": true
+            },
+            {
+              "id": "m-2",
+              "email": "kim@site.example",
+              "isActive": false
+            }
+          ],
+          "operatives": [
+            {
+              "id": "o-1",
+              "email": "sam@site.example"
+            },
+            {
+              "id": "o-2",
+              "email": "kim@site.example"
+            },
+            {
+              "id": "o-3",
+              "email": "ann@site.example",
+              "isActive": false
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "managerIds": [],
+        "operativeIds": [
+          "o-2"
+        ]
+      }
+    },
+    {
+      "function": "taskOwnPerson",
+      "name": "their only row is off",
+      "args": [
+        {
+          "email": "ann@site.example",
+          "managers": [
+            {
+              "id": "m-1",
+              "email": "Sam@site.example",
+              "isActive": true
+            },
+            {
+              "id": "m-2",
+              "email": "kim@site.example",
+              "isActive": false
+            }
+          ],
+          "operatives": [
+            {
+              "id": "o-1",
+              "email": "sam@site.example"
+            },
+            {
+              "id": "o-2",
+              "email": "kim@site.example"
+            },
+            {
+              "id": "o-3",
+              "email": "ann@site.example",
+              "isActive": false
+            }
+          ]
+        }
+      ],
+      "expected": null
+    },
+    {
+      "function": "newTaskAssignees",
+      "name": "their only row is off",
+      "args": [
+        {
+          "email": "ann@site.example",
+          "managers": [
+            {
+              "id": "m-1",
+              "email": "Sam@site.example",
+              "isActive": true
+            },
+            {
+              "id": "m-2",
+              "email": "kim@site.example",
+              "isActive": false
+            }
+          ],
+          "operatives": [
+            {
+              "id": "o-1",
+              "email": "sam@site.example"
+            },
+            {
+              "id": "o-2",
+              "email": "kim@site.example"
+            },
+            {
+              "id": "o-3",
+              "email": "ann@site.example",
+              "isActive": false
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "managerIds": [],
+        "operativeIds": []
+      }
+    },
+    {
+      "function": "taskOwnPerson",
+      "name": "on neither list",
+      "args": [
+        {
+          "email": "jo@site.example",
+          "managers": [
+            {
+              "id": "m-1",
+              "email": "Sam@site.example",
+              "isActive": true
+            },
+            {
+              "id": "m-2",
+              "email": "kim@site.example",
+              "isActive": false
+            }
+          ],
+          "operatives": [
+            {
+              "id": "o-1",
+              "email": "sam@site.example"
+            },
+            {
+              "id": "o-2",
+              "email": "kim@site.example"
+            },
+            {
+              "id": "o-3",
+              "email": "ann@site.example",
+              "isActive": false
+            }
+          ]
+        }
+      ],
+      "expected": null
+    },
+    {
+      "function": "newTaskAssignees",
+      "name": "on neither list",
+      "args": [
+        {
+          "email": "jo@site.example",
+          "managers": [
+            {
+              "id": "m-1",
+              "email": "Sam@site.example",
+              "isActive": true
+            },
+            {
+              "id": "m-2",
+              "email": "kim@site.example",
+              "isActive": false
+            }
+          ],
+          "operatives": [
+            {
+              "id": "o-1",
+              "email": "sam@site.example"
+            },
+            {
+              "id": "o-2",
+              "email": "kim@site.example"
+            },
+            {
+              "id": "o-3",
+              "email": "ann@site.example",
+              "isActive": false
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "managerIds": [],
+        "operativeIds": []
+      }
+    },
+    {
+      "function": "taskOwnPerson",
+      "name": "no email",
+      "args": [
+        {
+          "email": "",
+          "managers": [
+            {
+              "id": "m-1",
+              "email": "Sam@site.example",
+              "isActive": true
+            },
+            {
+              "id": "m-2",
+              "email": "kim@site.example",
+              "isActive": false
+            }
+          ],
+          "operatives": [
+            {
+              "id": "o-1",
+              "email": "sam@site.example"
+            },
+            {
+              "id": "o-2",
+              "email": "kim@site.example"
+            },
+            {
+              "id": "o-3",
+              "email": "ann@site.example",
+              "isActive": false
+            }
+          ]
+        }
+      ],
+      "expected": null
+    },
+    {
+      "function": "newTaskAssignees",
+      "name": "no email",
+      "args": [
+        {
+          "email": "",
+          "managers": [
+            {
+              "id": "m-1",
+              "email": "Sam@site.example",
+              "isActive": true
+            },
+            {
+              "id": "m-2",
+              "email": "kim@site.example",
+              "isActive": false
+            }
+          ],
+          "operatives": [
+            {
+              "id": "o-1",
+              "email": "sam@site.example"
+            },
+            {
+              "id": "o-2",
+              "email": "kim@site.example"
+            },
+            {
+              "id": "o-3",
+              "email": "ann@site.example",
+              "isActive": false
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "managerIds": [],
+        "operativeIds": []
+      }
+    },
+    {
+      "function": "siteAuditPhotoStampText",
+      "name": "Europe/London",
+      "args": [
+        1797861900000,
+        "Europe/London"
+      ],
+      "expected": "21 Dec 2026, 14:05"
+    },
+    {
+      "function": "siteAuditPhotoStampText",
+      "name": "Australia/Sydney",
+      "args": [
+        1797861900000,
+        "Australia/Sydney"
+      ],
+      "expected": "22 Dec 2026, 01:05"
+    },
+    {
+      "function": "deadlinePeopleForJob",
+      "name": "everybody active, those on the job first",
+      "args": [
+        {
+          "jobId": "job-1",
+          "users": [
+            {
+              "id": "u-zed",
+              "firstName": "Zed",
+              "surname": "Lee",
+              "email": "zed@site.example",
+              "isActive": true,
+              "passwordSet": true,
+              "isSuperAdmin": false,
+              "permissions": {
+                "adminAccess": false,
+                "manager": false,
+                "operativeMode": true
+              },
+              "tradeTypePreset": "Electrician"
+            },
+            {
+              "id": "u-ann",
+              "firstName": "Ann",
+              "surname": "Lee",
+              "email": "ann@site.example",
+              "isActive": true,
+              "passwordSet": true,
+              "isSuperAdmin": false,
+              "permissions": {
+                "adminAccess": false,
+                "manager": true,
+                "operativeMode": false
+              }
+            },
+            {
+              "id": "u-new",
+              "firstName": "New",
+              "surname": "Lee",
+              "email": "new@site.example",
+              "isActive": true,
+              "passwordSet": false,
+              "isSuperAdmin": false,
+              "permissions": {
+                "adminAccess": false,
+                "manager": false,
+                "operativeMode": true
+              }
+            },
+            {
+              "id": "u-left",
+              "firstName": "Left",
+              "surname": "Lee",
+              "email": "left@site.example",
+              "isActive": true,
+              "passwordSet": false,
+              "isSuperAdmin": false,
+              "permissions": {
+                "adminAccess": false,
+                "manager": false,
+                "operativeMode": true
+              }
+            },
+            {
+              "id": "u-old",
+              "firstName": "Old",
+              "surname": "Lee",
+              "email": "old@site.example",
+              "isActive": false,
+              "passwordSet": true,
+              "isSuperAdmin": false,
+              "permissions": {
+                "adminAccess": false,
+                "manager": false,
+                "operativeMode": true
+              }
+            },
+            {
+              "id": "u-gone",
+              "firstName": "Deleted",
+              "surname": "user",
+              "email": "",
+              "isActive": false,
+              "passwordSet": true,
+              "isSuperAdmin": false,
+              "permissions": {
+                "adminAccess": false,
+                "manager": false,
+                "operativeMode": true
+              }
+            },
+            {
+              "id": "u-kim",
+              "firstName": "Kim",
+              "surname": "Lee",
+              "email": "kim@site.example",
+              "isActive": true,
+              "passwordSet": true,
+              "isSuperAdmin": false,
+              "permissions": {
+                "adminAccess": false,
+                "manager": false,
+                "operativeMode": true
+              }
+            },
+            {
+              "id": "u-bob",
+              "firstName": "Bob",
+              "surname": "Lee",
+              "email": "bob@site.example",
+              "isActive": true,
+              "passwordSet": true,
+              "isSuperAdmin": false,
+              "permissions": {
+                "adminAccess": false,
+                "manager": false,
+                "operativeMode": true
+              },
+              "tradeTypePreset": "Labourer"
+            },
+            {
+              "id": "u-cat",
+              "firstName": "Cat",
+              "surname": "Lee",
+              "email": "cat@site.example",
+              "isActive": true,
+              "passwordSet": true,
+              "isSuperAdmin": false,
+              "permissions": {
+                "adminAccess": false,
+                "manager": true,
+                "operativeMode": false
+              }
+            }
+          ],
+          "claimedEmails": [
+            "zed@site.example",
+            "ann@site.example",
+            "new@site.example",
+            "old@site.example",
+            "kim@site.example",
+            "bob@site.example",
+            "cat@site.example"
+          ],
+          "operatives": [
+            {
+              "id": "op-zed",
+              "email": "zed@site.example"
+            }
+          ],
+          "managers": [
+            {
+              "id": "mg-ann",
+              "email": "ann@site.example"
+            }
+          ],
+          "bookings": [
+            {
+              "operativeId": "op-zed",
+              "projectId": "JOB-1",
+              "status": "Confirmed"
+            },
+            {
+              "operativeId": "u-kim",
+              "projectId": "job-1",
+              "status": "Cancelled"
+            },
+            {
+              "operativeId": "u-bob",
+              "projectId": "job-2",
+              "status": "Confirmed"
+            }
+          ],
+          "managerSiteBookings": [
+            {
+              "userId": "u-cat",
+              "locationId": "job-1",
+              "locationType": "project"
+            }
+          ],
+          "tasks": [
+            {
+              "projectId": "job-1",
+              "assignedManagerIds": [
+                "mg-ann"
+              ],
+              "assignedOperativeIds": []
+            },
+            {
+              "projectId": "job-2",
+              "assignedOperativeId": "u-kim"
+            }
+          ]
+        }
+      ],
+      "expected": [
+        {
+          "id": "u-ann",
+          "name": "Ann Lee",
+          "subtitle": "On this job",
+          "isLive": true
+        },
+        {
+          "id": "u-cat",
+          "name": "Cat Lee",
+          "subtitle": "On this job",
+          "isLive": true
+        },
+        {
+          "id": "u-zed",
+          "name": "Zed Lee",
+          "subtitle": "On this job · Electrician",
+          "isLive": true
+        },
+        {
+          "id": "u-bob",
+          "name": "Bob Lee",
+          "subtitle": "Labourer",
+          "isLive": false
+        },
+        {
+          "id": "u-kim",
+          "name": "Kim Lee",
+          "subtitle": "Operative",
+          "isLive": false
+        },
+        {
+          "id": "u-new",
+          "name": "New Lee",
+          "subtitle": "Operative",
+          "isLive": false
+        }
+      ]
+    },
+    {
+      "function": "deadlinePeopleForJob",
+      "name": "a job with nobody on it",
+      "args": [
+        {
+          "jobId": "job-3",
+          "users": [
+            {
+              "id": "u-zed",
+              "firstName": "Zed",
+              "surname": "Lee",
+              "email": "zed@site.example",
+              "isActive": true,
+              "passwordSet": true,
+              "isSuperAdmin": false,
+              "permissions": {
+                "adminAccess": false,
+                "manager": false,
+                "operativeMode": true
+              },
+              "tradeTypePreset": "Electrician"
+            },
+            {
+              "id": "u-ann",
+              "firstName": "Ann",
+              "surname": "Lee",
+              "email": "ann@site.example",
+              "isActive": true,
+              "passwordSet": true,
+              "isSuperAdmin": false,
+              "permissions": {
+                "adminAccess": false,
+                "manager": true,
+                "operativeMode": false
+              }
+            },
+            {
+              "id": "u-new",
+              "firstName": "New",
+              "surname": "Lee",
+              "email": "new@site.example",
+              "isActive": true,
+              "passwordSet": false,
+              "isSuperAdmin": false,
+              "permissions": {
+                "adminAccess": false,
+                "manager": false,
+                "operativeMode": true
+              }
+            },
+            {
+              "id": "u-left",
+              "firstName": "Left",
+              "surname": "Lee",
+              "email": "left@site.example",
+              "isActive": true,
+              "passwordSet": false,
+              "isSuperAdmin": false,
+              "permissions": {
+                "adminAccess": false,
+                "manager": false,
+                "operativeMode": true
+              }
+            },
+            {
+              "id": "u-old",
+              "firstName": "Old",
+              "surname": "Lee",
+              "email": "old@site.example",
+              "isActive": false,
+              "passwordSet": true,
+              "isSuperAdmin": false,
+              "permissions": {
+                "adminAccess": false,
+                "manager": false,
+                "operativeMode": true
+              }
+            },
+            {
+              "id": "u-gone",
+              "firstName": "Deleted",
+              "surname": "user",
+              "email": "",
+              "isActive": false,
+              "passwordSet": true,
+              "isSuperAdmin": false,
+              "permissions": {
+                "adminAccess": false,
+                "manager": false,
+                "operativeMode": true
+              }
+            },
+            {
+              "id": "u-kim",
+              "firstName": "Kim",
+              "surname": "Lee",
+              "email": "kim@site.example",
+              "isActive": true,
+              "passwordSet": true,
+              "isSuperAdmin": false,
+              "permissions": {
+                "adminAccess": false,
+                "manager": false,
+                "operativeMode": true
+              }
+            },
+            {
+              "id": "u-bob",
+              "firstName": "Bob",
+              "surname": "Lee",
+              "email": "bob@site.example",
+              "isActive": true,
+              "passwordSet": true,
+              "isSuperAdmin": false,
+              "permissions": {
+                "adminAccess": false,
+                "manager": false,
+                "operativeMode": true
+              },
+              "tradeTypePreset": "Labourer"
+            },
+            {
+              "id": "u-cat",
+              "firstName": "Cat",
+              "surname": "Lee",
+              "email": "cat@site.example",
+              "isActive": true,
+              "passwordSet": true,
+              "isSuperAdmin": false,
+              "permissions": {
+                "adminAccess": false,
+                "manager": true,
+                "operativeMode": false
+              }
+            }
+          ],
+          "claimedEmails": [
+            "zed@site.example",
+            "ann@site.example",
+            "new@site.example",
+            "old@site.example",
+            "kim@site.example",
+            "bob@site.example",
+            "cat@site.example"
+          ],
+          "operatives": [
+            {
+              "id": "op-zed",
+              "email": "zed@site.example"
+            }
+          ],
+          "managers": [
+            {
+              "id": "mg-ann",
+              "email": "ann@site.example"
+            }
+          ],
+          "bookings": [
+            {
+              "operativeId": "op-zed",
+              "projectId": "JOB-1",
+              "status": "Confirmed"
+            },
+            {
+              "operativeId": "u-kim",
+              "projectId": "job-1",
+              "status": "Cancelled"
+            },
+            {
+              "operativeId": "u-bob",
+              "projectId": "job-2",
+              "status": "Confirmed"
+            }
+          ],
+          "managerSiteBookings": [
+            {
+              "userId": "u-cat",
+              "locationId": "job-1",
+              "locationType": "project"
+            }
+          ],
+          "tasks": [
+            {
+              "projectId": "job-1",
+              "assignedManagerIds": [
+                "mg-ann"
+              ],
+              "assignedOperativeIds": []
+            },
+            {
+              "projectId": "job-2",
+              "assignedOperativeId": "u-kim"
+            }
+          ]
+        }
+      ],
+      "expected": [
+        {
+          "id": "u-ann",
+          "name": "Ann Lee",
+          "subtitle": "Staff",
+          "isLive": false
+        },
+        {
+          "id": "u-bob",
+          "name": "Bob Lee",
+          "subtitle": "Labourer",
+          "isLive": false
+        },
+        {
+          "id": "u-cat",
+          "name": "Cat Lee",
+          "subtitle": "Staff",
+          "isLive": false
+        },
+        {
+          "id": "u-kim",
+          "name": "Kim Lee",
+          "subtitle": "Operative",
+          "isLive": false
+        },
+        {
+          "id": "u-new",
+          "name": "New Lee",
+          "subtitle": "Operative",
+          "isLive": false
+        },
+        {
+          "id": "u-zed",
+          "name": "Zed Lee",
+          "subtitle": "Electrician",
+          "isLive": false
+        }
+      ]
+    },
+    {
+      "function": "timesheetGenerateButton",
+      "name": "signed off",
+      "args": [
+        {
+          "signed": true,
+          "lineManagerSigns": true,
+          "signedOff": true,
+          "loadingText": null,
+          "beingRebuilt": false,
+          "change": {
+            "reopened": false
+          }
+        }
+      ],
+      "expected": {
+        "enabled": true,
+        "reason": null
+      }
+    },
+    {
+      "function": "timesheetGenerateButton",
+      "name": "signed off, bookings still loading",
+      "args": [
+        {
+          "signed": true,
+          "lineManagerSigns": true,
+          "signedOff": true,
+          "loadingText": "Loading bookings…",
+          "beingRebuilt": false,
+          "change": {
+            "reopened": false
+          }
+        }
+      ],
+      "expected": {
+        "enabled": false,
+        "reason": "Loading bookings…"
+      }
+    },
+    {
+      "function": "timesheetGenerateButton",
+      "name": "signed off, being rebuilt",
+      "args": [
+        {
+          "signed": true,
+          "lineManagerSigns": true,
+          "signedOff": true,
+          "loadingText": null,
+          "beingRebuilt": true,
+          "change": {
+            "reopened": false
+          }
+        }
+      ],
+      "expected": {
+        "enabled": false,
+        "reason": "Being rebuilt from your bookings — your line manager's next visit saves it."
+      }
+    },
+    {
+      "function": "timesheetGenerateButton",
+      "name": "signs for themselves, being rebuilt",
+      "args": [
+        {
+          "signed": true,
+          "lineManagerSigns": false,
+          "signedOff": true,
+          "loadingText": null,
+          "beingRebuilt": true,
+          "change": {
+            "reopened": false
+          }
+        }
+      ],
+      "expected": {
+        "enabled": false,
+        "reason": "Being rebuilt from your bookings — these figures stand until it's re-signed."
+      }
+    },
+    {
+      "function": "timesheetGenerateButton",
+      "name": "not signed",
+      "args": [
+        {
+          "signed": false,
+          "lineManagerSigns": true,
+          "signedOff": false,
+          "loadingText": null,
+          "beingRebuilt": false,
+          "change": {
+            "reopened": false
+          }
+        }
+      ],
+      "expected": {
+        "enabled": false,
+        "reason": "Add any expenses or price work, then sign your timesheet. Your line manager will counter-sign before you can generate it."
+      }
+    },
+    {
+      "function": "timesheetGenerateButton",
+      "name": "not signed, signs for themselves",
+      "args": [
+        {
+          "signed": false,
+          "lineManagerSigns": false,
+          "signedOff": false,
+          "loadingText": null,
+          "beingRebuilt": false,
+          "change": {
+            "reopened": false
+          }
+        }
+      ],
+      "expected": {
+        "enabled": false,
+        "reason": "Add any expenses or price work, then confirm and approve your timesheet to unlock Generate Timesheet."
+      }
+    },
+    {
+      "function": "timesheetGenerateButton",
+      "name": "waiting for the line manager",
+      "args": [
+        {
+          "signed": true,
+          "lineManagerSigns": true,
+          "signedOff": false,
+          "loadingText": null,
+          "beingRebuilt": false,
+          "change": {
+            "reopened": false
+          }
+        }
+      ],
+      "expected": {
+        "enabled": false,
+        "reason": "Timesheet pending manager signature — Generate Timesheet unlocks after your line manager counter-signs."
+      }
+    },
+    {
+      "function": "timesheetGenerateButton",
+      "name": "bookings changed, the person signs again",
+      "args": [
+        {
+          "signed": true,
+          "lineManagerSigns": true,
+          "signedOff": false,
+          "loadingText": null,
+          "beingRebuilt": false,
+          "change": {
+            "reopened": true,
+            "bookingsChanged": true,
+            "waitingFor": "person"
+          }
+        }
+      ],
+      "expected": {
+        "enabled": false,
+        "reason": "Bookings changed since you signed — review and sign again to unlock Generate Timesheet."
+      }
+    },
+    {
+      "function": "timesheetGenerateButton",
+      "name": "bookings changed, the line manager signs again",
+      "args": [
+        {
+          "signed": true,
+          "lineManagerSigns": true,
+          "signedOff": false,
+          "loadingText": null,
+          "beingRebuilt": false,
+          "change": {
+            "reopened": true,
+            "bookingsChanged": true,
+            "waitingFor": "line_manager"
+          }
+        }
+      ],
+      "expected": {
+        "enabled": false,
+        "reason": "Timesheet pending manager signature — Generate Timesheet unlocks after your line manager counter-signs again."
+      }
+    },
+    {
+      "function": "timesheetGenerateButton",
+      "name": "price work added after the sign-off",
+      "args": [
+        {
+          "signed": true,
+          "lineManagerSigns": true,
+          "signedOff": false,
+          "loadingText": null,
+          "beingRebuilt": false,
+          "change": {
+            "reopened": true,
+            "bookingsChanged": false
+          }
+        }
+      ],
+      "expected": {
+        "enabled": false,
+        "reason": "Added after sign-off — waiting for your line manager"
+      }
+    },
+    {
+      "function": "timesheetGenerateButton",
+      "name": "signed price work changed",
+      "args": [
+        {
+          "signed": true,
+          "lineManagerSigns": true,
+          "signedOff": false,
+          "loadingText": null,
+          "beingRebuilt": false,
+          "change": {
+            "reopened": true,
+            "bookingsChanged": false,
+            "signedEntriesChanged": true
+          }
+        }
+      ],
+      "expected": {
+        "enabled": false,
+        "reason": "Your line manager changed your price work or expenses — Generate Timesheet unlocks after they sign it off again."
+      }
     },
     {
       "function": "ownCompanyIsAnother",

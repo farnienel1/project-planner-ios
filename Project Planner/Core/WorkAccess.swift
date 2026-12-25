@@ -208,51 +208,10 @@ enum WorkAccess {
         ).map(\.projectId))
     }
 
-    /// User ids booked onto the job (any non-cancelled booking) or assigned a task on it.
-    static func liveUserIds(
-        projectId: UUID,
-        userStore: UserStore,
-        bookingStore: BookingStore,
-        operativeStore: OperativeStore,
-        managerScheduleStore: ManagerScheduleStore,
-        taskStore: ProjectTaskStore
-    ) -> Set<String> {
-        var ids = Set<String>()
-        let users = userStore.organizationUsers
-
-        for booking in managerScheduleStore.managerSiteBookings
-        where (booking.locationType == .project || booking.locationType == .smallWork) && booking.locationId == projectId {
-            ids.insert(booking.userId)
-        }
-
-        let operativeById = Dictionary(operativeStore.allOperatives.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let people = LabourBookingPeople(operatives: operativeStore.allOperatives, users: users)
-        for booking in bookingStore.bookings where booking.projectId == projectId && booking.occupiesDay {
-            let person = people.person(for: booking.operativeId)
-            if let operative = person.operative, let user = userMatchingEmail(operative.email, in: users) {
-                ids.insert(user.id)
-            } else if let user = person.user {
-                ids.insert(user.id)
-            }
-        }
-
-        let managerById = Dictionary(operativeStore.allManagers.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        for task in taskStore.tasks where task.projectId == projectId {
-            for opId in task.allAssignedOperativeIds {
-                if let operative = operativeById[opId], let user = userMatchingEmail(operative.email, in: users) {
-                    ids.insert(user.id)
-                }
-            }
-            for mgrId in task.allAssignedManagerIds {
-                if let manager = managerById[mgrId], let user = userMatchingEmail(manager.email, in: users) {
-                    ids.insert(user.id)
-                }
-            }
-        }
-        return ids
-    }
-
-    static func peopleForJob(
+    /// RULEBOOK 1.181.0 `deadlinePeopleForJob` (P631, P632): the people a deadline of this job may be given to, everybody
+    /// active, those booked on the job or on one of its tasks first. Without an answer: the active people by name, so the
+    /// list is never empty.
+    static func deadlinePeopleForJob(
         projectId: UUID,
         userStore: UserStore,
         bookingStore: BookingStore,
@@ -260,31 +219,63 @@ enum WorkAccess {
         managerScheduleStore: ManagerScheduleStore,
         taskStore: ProjectTaskStore
     ) -> [DLPerson] {
-        let liveIds = liveUserIds(
+        let input = deadlinePeopleInput(
             projectId: projectId,
-            userStore: userStore,
-            bookingStore: bookingStore,
-            operativeStore: operativeStore,
-            managerScheduleStore: managerScheduleStore,
-            taskStore: taskStore
+            users: userStore.organizationUsers,
+            claimedEmails: userStore.organizationUserEmailClaims,
+            operatives: operativeStore.allOperatives,
+            managers: operativeStore.allManagers,
+            bookings: bookingStore.bookings,
+            managerSiteBookings: managerScheduleStore.managerSiteBookings,
+            tasks: taskStore.tasks
         )
-        let users = userStore.organizationUsers.filter(\.isActive)
-        return users
-            .map { user in
-                let trade = StaffTradeType.displayLabel(presetRaw: user.tradeTypePreset, custom: user.tradeTypeCustom)
-                let live = liveIds.contains(user.id)
-                let subtitle: String
-                if live {
-                    subtitle = trade == "—" ? "On this job" : "On this job · \(trade)"
-                } else {
-                    subtitle = trade == "—" ? (user.permissions.operativeMode ? "Operative" : "Staff") : trade
-                }
-                return DLPerson(id: user.id, name: user.fullName, subtitle: subtitle, isLive: live)
-            }
-            .sorted { a, b in
-                if a.isLive != b.isLive { return a.isLive && !b.isLive }
-                return a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
-            }
+        if let rows = CanonicalBusinessEngine.deadlinePeopleForJob(input) {
+            return rows.map { DLPerson(id: $0.id, name: $0.name, subtitle: $0.subtitle, isLive: $0.isLive) }
+        }
+        return userStore.organizationUsers.filter(\.isActive)
+            .map { DLPerson(id: $0.id, name: $0.fullName, subtitle: "", isLive: false) }
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    /// The rule's input from what this phone has loaded; only this job's own bookings and tasks. The roster lists a person
+    /// once, so their other ids (`sameEmailUserIds`) go with the former ones and a booking filed under any of them counts.
+    static func deadlinePeopleInput(
+        projectId: UUID,
+        users: [AppUser],
+        claimedEmails: Set<String>?,
+        operatives: [Operative],
+        managers: [Manager],
+        bookings: [Booking],
+        managerSiteBookings: [ManagerSiteBooking],
+        tasks: [ProjectTask]
+    ) -> [String: Any] {
+        [
+            "jobId": projectId.uuidString,
+            "users": users.map { user in
+                var row = GhostRulebook.rosterProfileRow(user)
+                for (key, value) in user.permissionSubject { row[key] = value }
+                row["formerUserIds"] = user.formerUserIds + user.sameEmailUserIds
+                row["tradeTypePreset"] = user.tradeTypePreset.map { $0 as Any } ?? NSNull()
+                row["tradeTypeCustom"] = user.tradeTypeCustom.map { $0 as Any } ?? NSNull()
+                return row
+            },
+            "claimedEmails": claimedEmails.map { Array($0).sorted() as Any } ?? NSNull(),
+            "operatives": operatives.map { ["id": Booking.operativeMatchKey(for: $0.id), "email": $0.email] as [String: Any] },
+            "managers": managers.map { ["id": $0.id.uuidString, "email": $0.email] as [String: Any] },
+            "bookings": bookings.filter { $0.projectId == projectId }.map {
+                ["operativeId": $0.storedOperativeId, "projectId": projectId.uuidString, "status": $0.status.rawValue] as [String: Any]
+            },
+            "managerSiteBookings": managerSiteBookings.filter { $0.locationId == projectId }.map {
+                ["userId": $0.userId, "locationId": projectId.uuidString, "locationType": $0.locationType.rawValue] as [String: Any]
+            },
+            "tasks": tasks.filter { $0.projectId == projectId }.map {
+                [
+                    "projectId": projectId.uuidString,
+                    "assignedOperativeIds": $0.allAssignedOperativeIds.map { Booking.operativeMatchKey(for: $0) },
+                    "assignedManagerIds": $0.allAssignedManagerIds.map(\.uuidString),
+                ] as [String: Any]
+            },
+        ]
     }
 
     static func siteAuditRef(_ audit: SiteAudit) -> DLSiteAuditRef {
@@ -298,12 +289,6 @@ enum WorkAccess {
             authorName: audit.authorName,
             jobLine: "\(audit.projectJobNumber) \(audit.projectName)"
         )
-    }
-
-    private static func userMatchingEmail(_ email: String, in users: [AppUser]) -> AppUser? {
-        let needle = normalizedEmail(email)
-        guard !needle.isEmpty else { return nil }
-        return users.first { normalizedEmail($0.email) == needle }
     }
 
     private static func normalizedEmail(_ value: String?) -> String {

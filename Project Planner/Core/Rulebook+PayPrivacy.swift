@@ -270,17 +270,34 @@ extension AppUser {
 extension AppUser {
     /// RULEBOOK 1.26.1 §8 `CanonicalBusinessEngine.payEditorStartingValues(person, profile, { privatePay })`: the pay a
     /// screen shows and an editor starts from — and saves against. `record` is the person with their pay profile laid
-    /// over while `privatePay` is on; the users document exactly as stored while it is off (`source` `users`: `self`
-    /// is returned unchanged). `profile` is the `payProfiles/{profileId}` document as stored (the person's own id, else
-    /// a former invite id), or nil.
-    func payShown(with profile: [String: Any]?, profileId: String? = nil, privatePay: Bool) -> AppUser {
+    /// over while `privatePay` is on; the users document exactly as stored while it is off. `profile` is the
+    /// `payProfiles/{profileId}` document as stored (the person's own id, else a former invite id), or nil.
+    ///
+    /// 1.181.0 (P811): `organizationId` is the open company, given by a pay editor (`UserStore.payEditorRecord`). The rate
+    /// on the account of somebody whose own company (`storedOrganizationId`) is another one is that company's: the
+    /// `record` leaves it out, also when no pay profile was laid over (`source` `users`). Everybody else is unchanged.
+    func payShown(
+        with profile: [String: Any]?,
+        profileId: String? = nil,
+        privatePay: Bool,
+        organizationId: String? = nil
+    ) -> AppUser {
+        var person = payProfileFieldsJSON
+        // The company the document stores, never `organizationId` (which can be filled with the open one).
+        if let home = storedOrganizationId, !home.isEmpty { person["organizationId"] = home }
         guard let answer = CanonicalBusinessEngine.payEditorStartingValues(
-            person: payProfileFieldsJSON,
+            person: person,
             profileId: profileId ?? id,
             profile: profile.flatMap { FirebaseBackend.firestoreJSON($0) as? [String: Any] },
-            privatePay: privatePay
-        ), answer.fromPayProfile else { return self }
-        return applyingPayRecord(answer.record)
+            privatePay: privatePay,
+            organizationId: organizationId
+        ) else { return self }
+        if answer.fromPayProfile { return applyingPayRecord(answer.record) }
+        var out = self
+        if answer.record["payBasis"] == nil { out.payBasis = nil }
+        if answer.record["dayRate"] == nil { out.dayRate = nil }
+        if answer.record["hourlyRate"] == nil { out.hourlyRate = nil }
+        return out
     }
 
     /// `self` with its pay read pay profile first (`overlayPayProfile`), the users document second. `profile` is the
@@ -395,18 +412,22 @@ extension Operative {
 extension CanonicalBusinessEngine {
     /// RULEBOOK 1.26.1 §8 `payEditorStartingValues(person, parsePayProfileDocument(profileId, profile), { privatePay })`
     /// → its `record` and whether it came from the pay profile (`source`). Nil when the script did not answer.
+    /// 1.181.0: a pay editor also gives `organizationId`, the open company.
     nonisolated static func payEditorStartingValues(
         person: [String: Any],
         profileId: String,
         profile: [String: Any]?,
-        privatePay: Bool
+        privatePay: Bool,
+        organizationId: String? = nil
     ) -> (record: [String: Any], fromPayProfile: Bool)? {
         var parsed: Any = NSNull()
         if let profile {
             guard let row = callJSON("parsePayProfileDocument", arguments: [profileId, profile]) else { return nil }
             parsed = row
         }
-        guard let answer = callJSON("payEditorStartingValues", arguments: [person, parsed, ["privatePay": privatePay]]) as? [String: Any],
+        var options: [String: Any] = ["privatePay": privatePay]
+        if let organizationId, !organizationId.isEmpty { options["organizationId"] = organizationId }
+        guard let answer = callJSON("payEditorStartingValues", arguments: [person, parsed, options]) as? [String: Any],
               let record = answer["record"] as? [String: Any] else { return nil }
         return (record, (answer["source"] as? String) == "payProfile")
     }
@@ -433,14 +454,17 @@ extension UserStore {
     /// (`CanonicalBusinessEngine.payEditorStartingValues`, through `AppUser.payShown`). With `privatePay` off it is
     /// `subject` itself and no pay profile is read. With it on: `payProfiles/{subject.id}`, else of a `formerUserIds`
     /// id (an invited person's pay sits on the placeholder's profile, web `payEditorRecord`); a refused or missing read
-    /// keeps the stored document.
+    /// keeps the stored document, without the rate of somebody whose own company is another one (1.181.0, P811).
     func payEditorRecord(for subject: AppUser) async -> AppUser {
         guard SecuritySwitchContext.privatePay, let firebaseBackend else { return subject }
+        let organizationId = firebaseBackend.currentOrganization?.firestoreDocumentId
         for id in [subject.id] + subject.formerUserIds where !id.isEmpty {
             if let profile = await firebaseBackend.loadPayProfile(subjectId: id) {
-                return subject.payShown(with: profile, profileId: id, privatePay: SecuritySwitchContext.privatePay)
+                return subject.payShown(
+                    with: profile, profileId: id, privatePay: SecuritySwitchContext.privatePay, organizationId: organizationId
+                )
             }
         }
-        return subject
+        return subject.payShown(with: nil, privatePay: SecuritySwitchContext.privatePay, organizationId: organizationId)
     }
 }

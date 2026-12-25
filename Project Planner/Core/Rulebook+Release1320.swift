@@ -126,6 +126,13 @@ extension CanonicalBusinessEngine {
         }
     }
 
+    /// RULEBOOK 1.178.0 §11 `pickOpenInvitation(rows)`: the id of the invitation "Resend sign-up email" sends again, the
+    /// newest that is not used. `rows` are `{ id, data }` with `createdAt` in milliseconds. Nil when there is none, or when
+    /// the script did not answer.
+    nonisolated static func pickOpenInvitation(_ rows: [[String: Any]]) -> String? {
+        (callJSON("pickOpenInvitation", arguments: [rows]) as? [String: Any])?["id"] as? String
+    }
+
     /// `invitationReadErrorIsSkippable(code)`: a clean-up skips an invitation read only when the rules refused it
     /// (`permission-denied`); any other failure stops it.
     nonisolated static func invitationReadErrorIsSkippable(code: String?) -> Bool {

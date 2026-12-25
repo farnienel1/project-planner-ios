@@ -1463,7 +1463,6 @@ class NotificationService: ObservableObject {
         actionVerb: String = "approved",
         message: String? = nil,
         relatedId: UUID? = nil,
-        signedAt: Date? = nil,
         leave: (kind: String, holidayId: String)? = nil
     ) async {
         guard let organizationId = firebaseBackend?.currentOrganization?.firestoreDocumentId else { return }
@@ -1474,10 +1473,10 @@ class NotificationService: ObservableObject {
         ) ?? []
         let body = message ?? "\(actorName) \(actionVerb): \(actionSummary)"
         for targetId in peers {
-            // RULEBOOK 1.60.1 `lineManagerPeerNoticeKey`: `|sig{ms}` with a counter-sign instant; 1.178.0: the decision and
-            // the holiday with a leave decision, so two people approved for the same dates are two rows.
+            // `lineManagerPeerNoticeKey`; 1.178.0: the decision and the holiday with a leave decision, so two people
+            // approved for the same dates are two rows.
             guard let peerKey = CanonicalBusinessEngine.lineManagerPeerNoticeKey(
-                actorName: actorName, actionSummary: actionSummary, peerId: targetId, actionVerb: actionVerb, signedAt: signedAt, leave: leave
+                actorName: actorName, actionSummary: actionSummary, peerId: targetId, actionVerb: actionVerb, leave: leave
             ) else {
                 print("🔥🔥🔥 DEBUG: [PEER NOTIFY] lineManagerPeerNoticeKey did not answer; no notice written")
                 continue
@@ -1497,83 +1496,50 @@ class NotificationService: ObservableObject {
         }
     }
 
-    /// RULEBOOK 1.60.1: a line manager's counter-signature — `timesheet_signed_by_manager` to the person, then
-    /// `line_manager_peer_update` to the person's other line managers (`lineManagerPeerRecipients`), both keyed by the
+    /// RULEBOOK 1.181.0 §13 (P671) `timesheetSignedNotices`: a line manager's counter-signature. One row to the person, then
+    /// one to each of their other line managers; every row names the sheet, so a tap opens it. The ids follow the
     /// counter-signature (`signature`, from `TimesheetSignatureNotices.counterSigned(draft)`), so a counter-sign again
-    /// after a reopen is its own row.
+    /// after a reopen is its own rows. Nothing is written when the script did not answer.
     func notifyTimesheetCounterSigned(
         operative: AppUser,
         signedByName: String,
         weekStart: Date,
-        weekTitle: String,
-        signature: TimesheetSignatureNotices.Signature,
-        changedByReviewer: Bool = false,
-        payChanged: Bool = false
-    ) async {
-        await notifyTimesheetSignedByManager(
-            targetUserId: operative.id,
-            signedByName: signedByName,
-            weekStart: weekStart,
-            signature: signature,
-            changedByReviewer: changedByReviewer,
-            payChanged: payChanged
-        )
-        // RULEBOOK 1.134.0 §13 (row 14): `noticePersonName` (also in the peer notice's de-dupe id, as web).
-        let operativeName = operative.noticeName
-        await notifyLineManagerPeerAction(
-            actorName: signedByName,
-            actionSummary: TimesheetSignatureNotices.peerSummary(operativeName: operativeName, weekTitle: weekTitle),
-            subject: operative,
-            actionVerb: "signed",
-            signedAt: signature.signedAt
-        )
-    }
-
-    /// Sent when line manager signs off a timesheet. RULEBOOK 1.55.0: `revision` is the counter-signed version's REV
-    /// number (nil / 0 the original), so the person is told when REV N is signed too.
-    /// RULEBOOK 1.74.0 §13 (owner answer 23 Nov): the title and message are `timesheetSignedNoticeText` — "Your timesheet
-    /// was updated and signed off" when `changedByReviewer` (`timesheetSheetChangedByReviewer` on the sheet as
-    /// counter-signed). Same type, recipients, id and deep link.
-    func notifyTimesheetSignedByManager(
-        targetUserId: String,
-        signedByName: String,
-        weekStart: Date,
+        weekEnd: Date,
         signature: TimesheetSignatureNotices.Signature,
         changedByReviewer: Bool = false,
         /// RULEBOOK 1.98.0: the sheet came back to the line manager because pay changed after sign-off.
         payChanged: Bool = false
     ) async {
-        // `timesheetSignedRecipients`: the subject's account, unless they are the signer (the signed-in user).
-        guard let targetId = CanonicalBusinessEngine.timesheetSignedRecipients(
-            subject: targetUserId,
+        guard let organizationId = firebaseBackend?.currentOrganization?.firestoreDocumentId else { return }
+        let notices = TimesheetSignatureNotices.signedNotices(
+            subject: operative,
             signer: actorPerson,
-            roster: recipientRoster
-        )?.first else { return }
-        let weekDay = OrganizationRulebookContext.calendar.startOfDay(for: weekStart)
-        // RULEBOOK 1.60.1: one row per counter-signature (`TimesheetSignatureNotices.signedNoticeId`).
-        guard let dedupeId = TimesheetSignatureNotices.signedNoticeId(
-            subjectId: targetId, weekStart: weekStart, signature: signature
-        ) else { return }
-        let text = CanonicalBusinessEngine.timesheetSignedNoticeText(
             signedByName: signedByName,
+            weekStart: weekStart,
+            weekEnd: weekEnd,
+            signature: signature,
             changedByReviewer: changedByReviewer,
-            payChanged: payChanged
+            payChanged: payChanged,
+            roster: recipientRoster
         )
-        let notification = AppNotification(
-            id: dedupeId,
-            organizationId: firebaseBackend?.currentOrganization?.firestoreDocumentId ?? "",
-            type: .timesheetSignedByManager,
-            title: text?.title ?? "Timesheet signed",
-            message: text?.message ?? "\(signedByName) signed your timesheet.",
-            userId: targetId,
-            relatedId: nil,
-            isRead: false,
-            createdAt: Date(),
-            requiresPermission: nil,
-            deepLinkUserId: targetId,
-            deepLinkWeekStart: weekDay
-        )
-        await saveNotification(notification)
+        for notice in notices {
+            guard let id = UUID(uuidString: notice.id),
+                  let type = AppNotification.NotificationType(rawValue: notice.type) else { continue }
+            await saveNotification(AppNotification(
+                id: id,
+                organizationId: organizationId,
+                type: type,
+                title: notice.title,
+                message: notice.message,
+                userId: notice.userId,
+                relatedId: nil,
+                isRead: false,
+                createdAt: Date(),
+                requiresPermission: nil,
+                deepLinkUserId: notice.deepLinkUserId,
+                deepLinkWeekStart: notice.deepLinkWeekStart
+            ))
+        }
     }
 
     /// RULEBOOK 1.55.0 §8 / §13 (web `notifyTimesheetRevisionToSign`): `timesheet_revision_to_sign` when an admin or

@@ -51,6 +51,11 @@ import XCTest
 /// email already belongs to somebody, nobody is invited and the screen says why (`InviteEmailCheckFailure`).
 /// `createUser()` and `UserStore.inviteUser` show that sentence; nothing that is saved changed. Both hashes were recomputed
 /// with this test's own extraction. Every other recorded hash is unchanged.
+///
+/// New baseline (RULEBOOK 1.181.0 §4.2, owner decisions P778 and P497 of 25 Dec — a deliberate behaviour change): the
+/// typed rate is read by `typedMoney`. "1,250" is saved as 1250 (it was 1.25), and a rate that cannot be read ("1,25") is
+/// refused with the rulebook's sentence. `parseDayRate(from:)` and `inviteRateError` were recomputed with this test's own
+/// extraction. Every other recorded hash is unchanged.
 final class AddUserSavedDataGuardTests: XCTestCase {
     private var repoRoot: URL {
         URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
@@ -85,8 +90,8 @@ final class AddUserSavedDataGuardTests: XCTestCase {
         ("Project Planner/Views/AddUserView.swift", "private var selectedDayRateTextForReview: String {", "e5e78b880102a9102ad53f258d402cc372e22b6a1e442a2cebebe54a1207204a"),
         ("Project Planner/Views/AddUserView.swift", "private var adderMaySetInvitePay: Bool {", "42b80539f20a655daff5d7b8503898812afa3d822971610a731d465d9c830f02"),
         ("Project Planner/Views/AddUserView.swift", "private var inviteRateRequired: Bool {", "452e386bc61fa7ec3d910ffdbf8666d0c27ec03749d1036e550659d928e2f858"),
-        ("Project Planner/Views/AddUserView.swift", "private var inviteRateError: String? {", "fad106cd84ec83d476aefdd66a9acaec1149665c17c0e508b805c60bce5a23c4"),
-        ("Project Planner/Views/AddUserView.swift", "private func parseDayRate(from text: String) -> Double? {", "4e11b49a1697c80b0865b461ffd9799999c4d9a063b6a9a71e64f234470f9aa6"),
+        ("Project Planner/Views/AddUserView.swift", "private var inviteRateError: String? {", "0ddf1f278c8ee74c564abdebd9ea5bc281106d593cb5f42e618ceab19d890f3a"),
+        ("Project Planner/Views/AddUserView.swift", "private func parseDayRate(from text: String) -> Double? {", "a3c1b3345a3da948945a0f43e2c6ce149a9c8a64ebefc86c17f76d89204867bd"),
         ("Project Planner/Views/AddUserView.swift", "private var canEnterTaxIds: Bool {", "346516714eb61e394808c413a17e5c9bd211038a1fbdcd10c04c3b9ab0b0ba80"),
         ("Project Planner/Views/AddUserView.swift", ".onAppear {", "929817d430ed90c85ce34111b226ec3ffec9dbdfdc937f79a4fc0eb9fb4d13ca"),
         ("Project Planner/Views/AddUserView.swift", ".sheet(isPresented: $showingLineManagerPicker) {", "3ba51efd2a302e1462900b887e99fcedc7cd0c017f41e6523d13e5aa427dc93f"),

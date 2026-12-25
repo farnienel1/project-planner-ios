@@ -160,6 +160,11 @@ private struct CustomLineDraft: Identifiable, Equatable {
     var description: String
     var quantity: String
     var cost: String
+    /// The cost a stored line opened with (`moneyFieldValue`); nil on a new line.
+    var storedCost: Double? = nil
+
+    /// The cost as the rules read it (RULEBOOK 1.181.0 §4.2): the stored one while nobody edited it, else what was typed.
+    var costValue: RulebookMoneyValue { CanonicalBusinessEngine.moneyFieldValue(cost, stored: storedCost) }
 }
 
 /// RULEBOOK 1.52.0 §22: a subcontractor line being edited.
@@ -170,8 +175,14 @@ private struct SubcontractorLineDraft: Identifiable, Equatable {
     var quoteNumber: String
     var quantity: String
     var cost: String
+    /// The cost a stored line opened with (`moneyFieldValue`); nil on a new line.
+    var storedCost: Double? = nil
+
+    /// The cost as the rules read it (RULEBOOK 1.181.0 §4.2): the stored one while nobody edited it, else what was typed.
+    var costValue: RulebookMoneyValue { CanonicalBusinessEngine.moneyFieldValue(cost, stored: storedCost) }
 }
 
+/// A typed quantity ("2,5" is 2.5). A cost is money: `typedMoney`.
 private func variationDecimal(_ text: String) -> Double? {
     Double(text.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: ",", with: "."))
 }
@@ -181,6 +192,11 @@ private func variationNumberText(_ value: Double) -> String {
     var text = String(format: "%.3f", value)
     while text.contains(".") && (text.hasSuffix("0") || text.hasSuffix(".")) { text.removeLast() }
     return text
+}
+
+/// The text a stored cost opens with: as before ("12.5"), or in full when it has more decimals (RULEBOOK 1.181.0 §4.2).
+private func variationCostText(_ value: Double) -> String {
+    CanonicalBusinessEngine.moneyFieldText(value, usual: variationNumberText(value))
 }
 
 private struct LabourComposerState: Equatable {
@@ -313,12 +329,15 @@ struct VariationEditorSheet: View {
         })
         _evidence = State(initialValue: existing?.evidence ?? [])
         _customLines = State(initialValue: (existing?.customLines ?? []).map {
-            CustomLineDraft(id: $0.id, name: $0.name, description: $0.description, quantity: variationNumberText($0.quantity), cost: variationNumberText($0.cost))
+            CustomLineDraft(
+                id: $0.id, name: $0.name, description: $0.description, quantity: variationNumberText($0.quantity),
+                cost: variationCostText($0.cost), storedCost: $0.cost
+            )
         })
         _subcontractorLines = State(initialValue: (existing?.subcontractorLines ?? []).map {
             SubcontractorLineDraft(
                 id: $0.id, subcontractorId: $0.subcontractorId, name: $0.name, quoteNumber: $0.quoteNumber,
-                quantity: variationNumberText($0.quantity), cost: variationNumberText($0.cost)
+                quantity: variationNumberText($0.quantity), cost: variationCostText($0.cost), storedCost: $0.cost
             )
         })
         var composer = LabourComposerState()
@@ -359,10 +378,12 @@ struct VariationEditorSheet: View {
         !heading.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isSaving
     }
     private var hourPresets: [(label: String, hours: Double)] {
-        // RULEBOOK 1.20.0 §8: today's weekday paid day (`weekdayPaidHours` of the policy in effect today).
-        // Review of #235: no preset when the rulebook did not answer (the hours are typed), never a made-up 8h day.
-        guard let full = CanonicalBusinessEngine.weekdayPaidHours(firebaseBackend.payrollPolicy(for: Date())), full > 0 else { return [] }
-        return [("Half day", full / 2), ("Full day", full), ("Day + 2", full + 2)]
+        // RULEBOOK 1.181.0 §22 `variationHourShortcuts`: from the working hours in effect today. None when the rulebook did
+        // not answer (the hours are typed).
+        CanonicalBusinessEngine.variationHourShortcuts(
+            policy: firebaseBackend.payrollPolicy(for: Date()),
+            dayKey: OrganizationRulebookContext.dayKey(Date())
+        )
     }
     private var tradeChips: [String] {
         let base = Array(VariationTrades.mergedPickerOptions(custom: store.customTrades).prefix(5))
@@ -1014,19 +1035,19 @@ struct VariationEditorSheet: View {
     // MARK: - Custom and subcontractor lines (RULEBOOK 1.52.0 §22; costs for `canSeeVariationCosts` only)
 
     /// `variationLineTotal({ quantity, cost })`.
-    private func lineTotal(quantity: String, cost: String) -> Double {
+    private func lineTotal(quantity: String, cost: RulebookMoneyValue) -> Double {
         CanonicalBusinessEngine.variationLineTotal(quantity: quantity, cost: cost) ?? 0
     }
 
     private var customTotal: Double {
         CanonicalBusinessEngine.variationTotals([
-            "customLines": customLines.map { ["quantity": $0.quantity, "cost": $0.cost] },
+            "customLines": customLines.map { ["quantity": $0.quantity, "cost": $0.costValue.json] as [String: Any] },
         ])?.customTotal ?? 0
     }
 
     private var subcontractorTotal: Double {
         CanonicalBusinessEngine.variationTotals([
-            "subcontractorLines": subcontractorLines.map { ["quantity": $0.quantity, "cost": $0.cost] },
+            "subcontractorLines": subcontractorLines.map { ["quantity": $0.quantity, "cost": $0.costValue.json] as [String: Any] },
         ])?.subcontractorTotal ?? 0
     }
 
@@ -1044,7 +1065,7 @@ struct VariationEditorSheet: View {
                     extraLineRow(
                         title: line.name,
                         detail: line.description,
-                        figure: "\(line.quantity) × \(OrgMoney.format(variationDecimal(line.cost) ?? 0)) = \(OrgMoney.format(lineTotal(quantity: line.quantity, cost: line.cost)))",
+                        figure: "\(line.quantity) × \(OrgMoney.format(CanonicalBusinessEngine.typedMoney(line.costValue).amount ?? 0)) = \(OrgMoney.format(lineTotal(quantity: line.quantity, cost: line.costValue)))",
                         isLast: customLines.last?.id == line.id,
                         onEdit: { customComposer = line },
                         onRemove: { removeCustomLine(line) }
@@ -1059,7 +1080,7 @@ struct VariationEditorSheet: View {
                         composerField("Quantity", text: $customComposer.quantity, id: "customQuantity", decimal: true)
                         composerField("Cost each (\(OrgMoney.symbol()))", text: $customComposer.cost, id: "customCost", decimal: true)
                     }
-                    Text("Line total \(OrgMoney.format(lineTotal(quantity: customComposer.quantity, cost: customComposer.cost)))")
+                    Text("Line total \(OrgMoney.format(lineTotal(quantity: customComposer.quantity, cost: customComposer.costValue)))")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(VariationFormColors.ink2)
                     HStack(spacing: 8) {
@@ -1096,7 +1117,7 @@ struct VariationEditorSheet: View {
                     extraLineRow(
                         title: line.name,
                         detail: line.quoteNumber.isEmpty ? "" : "Quote \(line.quoteNumber)",
-                        figure: "\(line.quantity) × \(OrgMoney.format(variationDecimal(line.cost) ?? 0)) = \(OrgMoney.format(lineTotal(quantity: line.quantity, cost: line.cost)))",
+                        figure: "\(line.quantity) × \(OrgMoney.format(CanonicalBusinessEngine.typedMoney(line.costValue).amount ?? 0)) = \(OrgMoney.format(lineTotal(quantity: line.quantity, cost: line.costValue)))",
                         isLast: subcontractorLines.last?.id == line.id,
                         onEdit: { subcontractorComposer = line },
                         onRemove: { removeSubcontractorLine(line) }
@@ -1133,7 +1154,7 @@ struct VariationEditorSheet: View {
                         composerField("Quantity", text: $subcontractorComposer.quantity, id: "subcontractorQuantity", decimal: true)
                         composerField("Cost (\(OrgMoney.symbol()))", text: $subcontractorComposer.cost, id: "subcontractorCost", decimal: true)
                     }
-                    Text("Line total \(OrgMoney.format(lineTotal(quantity: subcontractorComposer.quantity, cost: subcontractorComposer.cost)))")
+                    Text("Line total \(OrgMoney.format(lineTotal(quantity: subcontractorComposer.quantity, cost: subcontractorComposer.costValue)))")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(VariationFormColors.ink2)
                     HStack(spacing: 8) {
@@ -1209,7 +1230,8 @@ struct VariationEditorSheet: View {
     /// `variationCustomLineError` before the line is added or updated.
     private func commitCustomLine() {
         let draft = customComposer
-        if let refusal = CanonicalBusinessEngine.variationCustomLineError(name: draft.name, quantity: draft.quantity, cost: draft.cost) {
+        if let refusal = CanonicalBusinessEngine.variationCustomLineError(name: draft.name, quantity: draft.quantity, cost: draft.costValue)
+            ?? CanonicalBusinessEngine.typedMoney(draft.costValue).error {
             errorMessage = refusal
             return
         }
@@ -1227,7 +1249,8 @@ struct VariationEditorSheet: View {
     /// `variationSubcontractorLineError` before the line is added or updated.
     private func commitSubcontractorLine() {
         let draft = subcontractorComposer
-        if let refusal = CanonicalBusinessEngine.variationSubcontractorLineError(name: draft.name, quantity: draft.quantity, cost: draft.cost) {
+        if let refusal = CanonicalBusinessEngine.variationSubcontractorLineError(name: draft.name, quantity: draft.quantity, cost: draft.costValue)
+            ?? CanonicalBusinessEngine.typedMoney(draft.costValue).error {
             errorMessage = refusal
             return
         }
@@ -2069,12 +2092,15 @@ struct VariationEditorSheet: View {
                 return VariationMaterialLine(id: line.id, name: line.name, quantity: line.displayText, quantityValue: line.quantityValue, unit: line.unit, legacyShape: false)
             }
         let savedCustom = customLines.map {
-            VariationCustomLine(id: $0.id, name: $0.name, description: $0.description, quantity: variationDecimal($0.quantity) ?? 1, cost: variationDecimal($0.cost) ?? 0)
+            VariationCustomLine(
+                id: $0.id, name: $0.name, description: $0.description, quantity: variationDecimal($0.quantity) ?? 1,
+                cost: CanonicalBusinessEngine.typedMoney($0.costValue).amount ?? 0
+            )
         }
         let savedSubcontractors = subcontractorLines.map {
             VariationSubcontractorLine(
                 id: $0.id, subcontractorId: $0.subcontractorId, name: $0.name, quoteNumber: $0.quoteNumber,
-                quantity: variationDecimal($0.quantity) ?? 1, cost: variationDecimal($0.cost) ?? 0
+                quantity: variationDecimal($0.quantity) ?? 1, cost: CanonicalBusinessEngine.typedMoney($0.costValue).amount ?? 0
             )
         }
         let user = userStore.displayUser

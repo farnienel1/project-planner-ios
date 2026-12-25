@@ -74,6 +74,15 @@ extension CanonicalBusinessEngine {
         return callJSON("siteAuditFieldLimitError", arguments: arguments) as? String
     }
 
+    /// RULEBOOK 1.181.0 `siteAuditPhotoStampText(takenAtMs, timeZone)`: what is printed on a job audit's photo
+    /// ("21 Dec 2026, 14:05"), in the company's time zone. Nil when the script did not answer.
+    nonisolated static func siteAuditPhotoStampText(
+        takenAt: Date,
+        timeZone: String = OrganizationRulebookContext.timeZoneIdentifier
+    ) -> String? {
+        callJSON("siteAuditPhotoStampText", arguments: [takenAt.timeIntervalSince1970 * 1000, timeZone]) as? String
+    }
+
     /// The shared fixture: `SITE_AUDIT_REPORT_FIXTURE_INPUTS` and `SITE_AUDIT_REPORT_FIXTURE_EXPECTED`.
     nonisolated static func siteAuditReportFixture() -> (inputs: [[String: Any]], expected: [[String: Any]])? {
         guard let inputs = callJSON("siteAuditReportFixtureForApps", arguments: []) as? [String: Any],

@@ -832,6 +832,8 @@ struct TimesheetManagerAmountEditSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var amountText: String
+    /// RULEBOOK 1.181.0 §4.2 `typedMoney`: why the amount cannot be read, after Save was pressed.
+    @State private var amountError: String?
 
     init(
         title: String,
@@ -862,6 +864,13 @@ struct TimesheetManagerAmountEditSheet: View {
                         TextField("Amount", text: $amountText)
                             .accessibilityIdentifier("timesheetManagerAmountEdit.amount")
                             .keyboardType(.decimalPad)
+                            .onChange(of: amountText) { _, _ in amountError = nil }
+                    }
+                    if let amountError {
+                        Text(amountError)
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                            .accessibilityIdentifier("timesheetManagerAmountEdit.amountError")
                     }
                     Text("Original: \(OrgMoney.format(originalAmount))")
                         .font(.caption)
@@ -886,8 +895,10 @@ struct TimesheetManagerAmountEditSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
-                        let cleaned = amountText.replacingOccurrences(of: OrgMoney.symbol(), with: "").trimmingCharacters(in: .whitespaces)
-                        if let value = Double(cleaned), value >= 0 {
+                        let typed = CanonicalBusinessEngine.typedMoney(amountText)
+                        amountError = typed.error
+                        // 0 is allowed; an empty field saves nothing, as before.
+                        if let value = typed.amount, value >= 0 {
                             onSave(value)
                             dismiss()
                         }
