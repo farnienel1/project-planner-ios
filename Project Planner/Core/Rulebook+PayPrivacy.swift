@@ -246,7 +246,7 @@ extension FirebaseBackend {
     }
 
     /// `loadPayProfile`, saying whether there is no profile or it could not be read.
-    func readPayProfile(subjectId: String) async -> PayProfileRead {
+    func readPayProfile(subjectId: String) async -> PayProfileAnswer {
         guard let orgId = currentOrganization?.firestoreDocumentId,
               let path = CanonicalBusinessEngine.payProfilePath(organizationId: orgId, subjectId: subjectId) else { return .unread }
         do {
@@ -254,17 +254,21 @@ extension FirebaseBackend {
             guard snap.exists, let profile = snap.data() else { return .absent }
             return .stored(profile)
         } catch {
-            return .unread
+            let failure = error as NSError
+            let isRefusal = failure.domain == FirestoreErrorDomain && failure.code == FirestoreErrorCode.permissionDenied.rawValue
+            return isRefusal ? .refused : .unread
         }
     }
 }
 
 /// What a read of one pay profile gave.
-enum PayProfileRead {
+enum PayProfileAnswer {
     case stored([String: Any])
     /// The server says there is none.
     case absent
-    /// No connection, or this viewer may not read it.
+    /// This viewer may not read it.
+    case refused
+    /// No connection, or another failure.
     case unread
 }
 
@@ -484,7 +488,7 @@ extension UserStore {
         for subject: AppUser,
         privatePay: Bool,
         organizationId: String?,
-        read: @MainActor (String) async -> PayProfileRead
+        read: @MainActor (String) async -> PayProfileAnswer
     ) async -> AppUser {
         var missed = false
         for id in [subject.id] + subject.formerUserIds where !id.isEmpty {
@@ -493,6 +497,9 @@ extension UserStore {
                 return subject.payShown(with: profile, profileId: id, privatePay: privatePay, organizationId: organizationId)
             case .absent:
                 continue
+            case .refused:
+                // A line manager may not read the profile of an old invite id: that says nothing about the person's own.
+                if id == subject.id { missed = true }
             case .unread:
                 missed = true
             }

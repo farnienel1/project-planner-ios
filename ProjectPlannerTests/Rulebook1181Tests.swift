@@ -232,7 +232,7 @@ final class Rulebook1181Tests: XCTestCase {
         var person = visitor(home: "TEST-home")
         person.formerUserIds = ["U-OLD"]
         let subject = person
-        func record(_ reads: [String: PayProfileRead]) async -> AppUser {
+        func record(_ reads: [String: PayProfileAnswer]) async -> AppUser {
             await UserStore.payEditorRecord(for: subject, privatePay: true, organizationId: open) { reads[$0] ?? .absent }
         }
         for unread in ["U-VIS", "U-OLD"] {
@@ -240,8 +240,12 @@ final class Rulebook1181Tests: XCTestCase {
             XCTAssertEqual(kept, subject)
             XCTAssertEqual(UserStore.storedPay(of: kept).basis, "hourly")
         }
-        let noProfile = await record([:])
-        XCTAssertNil(noProfile.hourlyRate, "no profile here: the other company's rate is left out")
+        let refused = await record(["U-VIS": .refused])
+        XCTAssertEqual(refused, subject)
+        for reads in [[:], ["U-OLD": .refused]] as [[String: PayProfileAnswer]] {
+            let noProfile = await record(reads)
+            XCTAssertNil(noProfile.hourlyRate, "no profile here: the other company's rate is left out")
+        }
         let stored = await record(["U-VIS": .unread, "U-OLD": .stored(["payBasis": "hourly", "hourlyRate": 20])])
         XCTAssertEqual(stored.hourlyRate, 20)
     }
