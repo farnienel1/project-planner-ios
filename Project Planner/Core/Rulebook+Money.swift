@@ -233,7 +233,7 @@ enum TimesheetTotalsSource {
     }
 
     /// `timesheetTotalsShown` for the person's own sheet: the same totals, with the rulebook's words beside them. What the
-    /// line manager's decisions pay, labour lines too, before they sign as well (1.167.0 `decisionsApply`).
+    /// line manager's decisions pay, labour lines too, before they sign as well (`timesheetDecisionsApply`).
     static func shown(
         lines: [TimesheetPayrollLineItem],
         draft: TimesheetDraft,
@@ -242,7 +242,7 @@ enum TimesheetTotalsSource {
         period: ClosedRange<Date>? = nil
     ) -> RulebookTimesheetTotalsShown? {
         // RULEBOOK 1.55.0 (review of #344): a revision is priced `decided` for everyone (its copied decisions stand).
-        let decided = TimesheetDraftAdjustments.decisionsApply(draft) || (draft.revision ?? 0) > 0
+        let decided = TimesheetDraftAdjustments.decisionsCountInTotals(draft)
         var input = totalsInput(lines: lines, draft: draft, decided: decided, reviewing: false, subject: subject, period: period)
         input["managerHasSigned"] = managerHasSigned
         return CanonicalBusinessEngine.timesheetTotalsShown(input)

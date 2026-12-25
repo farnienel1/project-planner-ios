@@ -209,6 +209,7 @@ enum UserTimesheetQueueRulebook {
     ) async throws {
         // `personIdSet` runs in the packed script, on the main actor like every other rule this file calls.
         let userIds = await MainActor.run { withCaseVariants(users.flatMap { ids(of: $0, roster: roster) }) }
+        let began = TimesheetSaveOrder.shared.now
         // A failed load throws (the caller shows it); only per-id permission refusals are skipped inside the query.
         let grouped = try await firebaseBackend.listTimesheetStates(organizationId: organizationId, userIds: userIds)
         var recent: [String: [[String: Any]]] = [:]
@@ -227,7 +228,7 @@ enum UserTimesheetQueueRulebook {
                 if let documentId = row["__documentId"] as? String, !documentId.isEmpty {
                     guard documentSeen.insert(documentId).inserted else { continue }
                 }
-                _ = TimesheetDraftStore.ingestCloudRow(row, userId: userId, organizationId: organizationId)
+                _ = TimesheetDraftStore.ingestCloudRow(row, userId: userId, organizationId: organizationId, begunAt: began)
             }
         }
     }

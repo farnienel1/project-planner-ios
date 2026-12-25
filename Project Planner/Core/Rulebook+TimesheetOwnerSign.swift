@@ -145,6 +145,8 @@ nonisolated struct TimesheetNewSignature: @unchecked Sendable {
     let writerIsReviewer: Bool
     let organizationId: String
     let userId: String
+    /// Every id the sheet's person goes by: a file added under another one of them is not another device's change.
+    var ownerUserIds: [String] = []
     let subjectHasLineManager: Bool
     let startDayKey: String
     let endDayKey: String
@@ -152,7 +154,7 @@ nonisolated struct TimesheetNewSignature: @unchecked Sendable {
     /// Why the signature is not saved, in words to show; nil when it may be. `stored` is the document as just read, nil when
     /// there is none yet.
     func refusal(stored: [String: Any]?, documentId: String) -> String? {
-        var sheetNow = stored.map { CanonicalBusinessEngine.peopleDocumentJSON($0) }
+        var sheetNow = stored.map { CanonicalBusinessEngine.peopleDocumentJSON(TimesheetSavedElsewhere.aligned($0, to: sheet)) }
         sheetNow?["__documentId"] = documentId
         // A line manager's: no loaded copy is passed. A refresh while the signature is being sent replaces it with the changed
         // sheet, which would hide the change. The signature compared is the one on the line manager's screen.
@@ -165,6 +167,7 @@ nonisolated struct TimesheetNewSignature: @unchecked Sendable {
             writerIsReviewer: writerIsReviewer,
             organizationId: organizationId,
             userId: userId,
+            ownerUserIds: ownerUserIds,
             subjectHasLineManager: subjectHasLineManager,
             startDayKey: startDayKey,
             endDayKey: endDayKey,
@@ -253,7 +256,8 @@ extension CanonicalBusinessEngine {
     /// `timesheetSavePlan(…)`, asked only what the save does to the signatures (see `RulebookTimesheetSignatureAnswer`): for
     /// the sheet's own person, or for a line manager signing it off (`writerIsReviewer`). Every sheet is the stored field
     /// shape as JSON (`FirebaseBackend.firestoreJSON`); `stored` nil: there is no document yet. `bookingsShown` (1.167.0): the
-    /// record of the bookings the person was shown when they opened the sheet to sign it. Nil when the script did not answer.
+    /// record of the bookings the person was shown when they opened the sheet to sign it. `ownerUserIds`: every other id of the
+    /// sheet's person, so their files are read as the app reads them. Nil when the script did not answer.
     nonisolated static func timesheetSignatureAnswer(
         stored: [String: Any]?,
         loaded: [String: Any]?,
@@ -263,6 +267,7 @@ extension CanonicalBusinessEngine {
         writerIsReviewer: Bool = false,
         organizationId: String,
         userId: String,
+        ownerUserIds: [String] = [],
         subjectHasLineManager: Bool,
         startDayKey: String,
         endDayKey: String,
@@ -280,6 +285,7 @@ extension CanonicalBusinessEngine {
             "writerIsReviewer": writerIsReviewer,
             "organizationId": organizationId,
             "userId": userId,
+            "ownerUserIds": ownerUserIds,
             "documentId": RulebookJSON.orNull(documentId),
             "subjectHasLineManager": subjectHasLineManager,
             "timeZone": timeZone,
@@ -503,6 +509,12 @@ enum TimesheetOwnerChange {
         )
     }
 
+    /// Whether a save puts a new signature on the sheet (`changed`, the fields it writes): a line manager's, or the person's own
+    /// with what they were shown (`signing`).
+    static func putsNewSignature(changed: [String: Any], signing: TimesheetSigningSeen?, writerIsReviewer: Bool) -> Bool {
+        (writerIsReviewer || signing != nil) && changed[writerIsReviewer ? "managerSignedAt" : "operativeSignedAt"] is Timestamp
+    }
+
     /// The check a save needs in its write: only when it puts a new signature on the sheet (`changed`, the fields it writes) —
     /// a line manager's, or the person's own with what they were shown (`signing`). `draft` is the sheet as on their screen.
     /// Nil: no new signature, saved as any other change.
@@ -518,8 +530,7 @@ enum TimesheetOwnerChange {
         weekStart: Date,
         weekEnd: Date
     ) -> TimesheetNewSignature? {
-        guard writerIsReviewer || signing != nil,
-              changed[writerIsReviewer ? "managerSignedAt" : "operativeSignedAt"] is Timestamp else { return nil }
+        guard putsNewSignature(changed: changed, signing: signing, writerIsReviewer: writerIsReviewer) else { return nil }
         return TimesheetNewSignature(
             sheet: sheet(draft),
             shownSheet: writerIsReviewer ? nil : signing.map { sheet($0.sheet) },
@@ -528,6 +539,7 @@ enum TimesheetOwnerChange {
             writerIsReviewer: writerIsReviewer,
             organizationId: organizationId,
             userId: userId,
+            ownerUserIds: RulebookRosterSnapshot.personIds(forUserId: userId),
             subjectHasLineManager: subjectHasLineManager,
             // The save refuses a period without its days before it writes.
             startDayKey: CanonicalBusinessEngine.dayKeyInOrganizationZone(weekStart) ?? "",
@@ -584,6 +596,7 @@ enum TimesheetOwnerChange {
             writerUserId: writerId,
             organizationId: organizationId,
             userId: userId,
+            ownerUserIds: RulebookRosterSnapshot.personIds(forUserId: userId),
             subjectHasLineManager: subjectHasLineManager,
             startDayKey: startDayKey,
             endDayKey: endDayKey,
