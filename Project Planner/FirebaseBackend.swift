@@ -9247,6 +9247,7 @@ class FirebaseBackend: ObservableObject {
         guard !orgId.isEmpty else { return }
         // RULEBOOK 1.10.0 §17: one listener per `bookingQueryPlan` query (see `listenBookings`).
         let plan = bookingReadSources(organizationId: orgId, collection: "managerSiteBookings", startingOn: start)
+        let ownDaysOnly = plan.sources.contains { $0.countsAsNoneWhenRefused }
         let target = "managerSiteBookings:\(orgId)|\(start?.timeIntervalSince1970 ?? -1)|\(plan.signature)"
         managerScheduleLiveRequest = { [weak self] in self?.listenManagerSiteBookings(organizationId: organizationId, startingOn: start, onAuthority: onAuthority, onChange: onChange) }
         dataParityManagerScheduleListenStart = .some(start)
@@ -9265,7 +9266,19 @@ class FirebaseBackend: ObservableObject {
             onRefused: { [weak self] in
                 // Same as bookings: keep retrying, and let the next re-plan replace it.
                 guard let self, self.managerScheduleLiveListenerTarget == target else { return }
-                self.managerScheduleLiveListenerTarget = nil
+                guard ownDaysOnly else {
+                    self.managerScheduleLiveListenerTarget = nil
+                    return
+                }
+                // An operative's own days as a manager: their jobs are read too, so days kept on this phone followed by
+                // the refusal re-plan the job reads. Forgotten at once, that re-plan would ask again, and so on without
+                // end. After 30 s the next re-plan asks again.
+                let refused = self.managerScheduleLiveListener
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(nanoseconds: 30_000_000_000)
+                    guard let self, let refused, self.managerScheduleLiveListener === refused else { return }
+                    self.managerScheduleLiveListenerTarget = nil
+                }
             },
             parity: (key: "managerSiteBookings", organizationId: orgId),
             onAuthority: onAuthority
