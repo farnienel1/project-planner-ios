@@ -468,6 +468,8 @@ nonisolated enum JobAccessContext {
     nonisolated(unsafe) private(set) static var enforcedOperativeJobIds: [String] = []
     /// What `enforcedOperativeJobIds` adds, each as last loaded for the open organisation.
     nonisolated(unsafe) private static var managerSiteJobIds: [String] = []
+    /// `managerSiteJobIds` for somebody who does not read every booking: an operative's own days as a manager.
+    nonisolated(unsafe) private static var ownDayJobIds: [String] = []
     nonisolated(unsafe) private static var loadedTasks: [ProjectTask] = []
     nonisolated(unsafe) private static var deadlineJobIds: [String] = []
 
@@ -634,10 +636,11 @@ nonisolated enum JobAccessContext {
     }
 
     /// The `documentIds` of an operative's `jobQueryPlan`. Owner decision 20 Dec: with `enforcedReads` on they are also the
-    /// jobs of their tasks, deadlines and manager site bookings (§17, §21). While it is off, exactly the jobs of their
-    /// bookings as before, so no list changes until the owner switches it on.
+    /// jobs of their tasks, deadlines and manager site bookings (§17, §21). While it is off, the jobs of their bookings,
+    /// and since 1.183.0 those of their own days as a manager, as on the website: those days are on their timesheet and
+    /// need the name of the job.
     static func jobDocumentIds(enforced: Bool) -> [String] {
-        enforced ? enforcedOperativeJobIds : operativeJobIds
+        enforced ? enforcedOperativeJobIds : sortedUnique(operativeJobIds + ownDayJobIds)
     }
 
     /// Works out `enforcedOperativeJobIds` as web `replanOperativeJobs`: `operativeJobIds(viewer, context)` over tasks and
@@ -645,6 +648,7 @@ nonisolated enum JobAccessContext {
     /// collections (`readsEveryBooking`), so nothing is worked out for them.
     @MainActor static func refreshOperativeJobIds() {
         var ids = operativeJobIds
+        var ownDays: [String] = []
         if let viewer = readViewer, !CanonicalBusinessEngine.readsEveryBooking(viewer) {
             var context = WorksListContextBuilder.context(
                 operatives: [],
@@ -655,12 +659,15 @@ nonisolated enum JobAccessContext {
             )
             context.operatives = operativeRows.map { ["id": $0.id, "email": $0.email ?? ""] }
             ids += CanonicalBusinessEngine.operativeJobIds(viewer: viewer, context: context) + managerSiteJobIds
+            ownDays = sortedUnique(managerSiteJobIds)
         }
         let next = sortedUnique(ids)
-        guard next != enforcedOperativeJobIds else { return }
+        let ownDaysChanged = ownDays != ownDayJobIds
+        let enforcedChanged = next != enforcedOperativeJobIds
+        ownDayJobIds = ownDays
         enforcedOperativeJobIds = next
-        // Off: no read plan uses these ids. Switching it on re-plans by itself (`SecuritySwitchContext.update`).
-        if SecuritySwitchContext.enforcedReads { post() }
+        // Only the ids the read plan uses now. Switching it on re-plans by itself (`SecuritySwitchContext.update`).
+        if SecuritySwitchContext.enforcedReads ? enforcedChanged : ownDaysChanged { post() }
     }
 
     static func updateOwnBookingIds(_ ids: [String]) {
@@ -815,6 +822,7 @@ nonisolated enum JobAccessContext {
         operativeJobIds = []
         enforcedOperativeJobIds = []
         managerSiteJobIds = []
+        ownDayJobIds = []
         loadedTasks = []
         deadlineJobIds = []
     }

@@ -673,7 +673,8 @@ class UserStore: ObservableObject {
             phone: user.mobileNumber,
             startDate: OrganizationRulebookContext.calendar.startOfDay(for: Date()),
             // Pay fields of `operatives/{id}` are written only by someone who may change this person's pay (§8).
-            dayRate: canChangePay(of: user) ? user.dayRate : nil,
+            // Never the rate of another company (`accountForNewEntry`, 1.179.0).
+            dayRate: canChangePay(of: user) && !ownCompanyIsAnother(user) ? user.dayRate : nil,
             tradeTypePreset: user.tradeTypePreset,
             tradeTypeCustom: user.tradeTypeCustom
         )
@@ -3100,12 +3101,14 @@ class UserStore: ObservableObject {
              
     /// Saves display name, profile email, and phone; reconciles org `userEmails`; syncs linked operative / manager roster by **previous** email.
     /// When the signed-in user changes their own email, requests Firebase Auth **verify-before-update** so sign-in can move to the new address after they confirm.
+    /// `activeHere` is the status the same save just gave the person in the open company, nil when it did not change.
     func updateUserIdentityProfile(
         userId: String,
         firstName: String,
         surname: String,
         email: String,
         mobileNumber: String?,
+        activeHere: Bool? = nil,
         operativeStore: OperativeStore?
     ) async -> Bool {
         guard let firebaseBackend = firebaseBackend else { return false }
@@ -3234,6 +3237,7 @@ class UserStore: ObservableObject {
                     saved: updated,
                     previousEmail: oldEmailNorm,
                     actor: Self.linkedRowActor(subjectUserId: userId, signedInUserId: Auth.auth().currentUser?.uid),
+                    activeHere: activeHere,
                     operativeStore: opStore
                 )
                 let managerIndexes: [Int] = oldEmailNorm.isEmpty ? [] : opStore.managers.indices.filter {
@@ -3311,6 +3315,7 @@ class UserStore: ObservableObject {
         saved: AppUser,
         previousEmail: String?,
         actor: RulebookLinkedRosterRowActor,
+        activeHere: Bool? = nil,
         operativeStore: OperativeStore
     ) async {
         guard let firebaseBackend else { return }
@@ -3326,6 +3331,7 @@ class UserStore: ObservableObject {
             signedInEmail: Auth.auth().currentUser?.email,
             // Before `platformConfig/app` has answered, as if `privatePay` were on: no pay key is written.
             privatePay: SecuritySwitchContext.privatePay || !SecuritySwitchContext.hasRead,
+            activeHere: activeHere,
             io: LinkedRowCopyIO(
                 emailClaims: { org, emails in await firebaseBackend.linkedRowEmailClaims(organizationId: org, emails: emails) },
                 storedRow: { org, rowId in try await firebaseBackend.storedOperativeRow(organizationId: org, rowId: rowId) },
@@ -3359,6 +3365,7 @@ class UserStore: ObservableObject {
         actor: RulebookLinkedRosterRowActor,
         signedInEmail: String?,
         privatePay: Bool,
+        activeHere: Bool? = nil,
         io: LinkedRowCopyIO
     ) async -> LinkedRowCopyResult {
         guard saved.permissions.operativeMode else { return .notOperative }
@@ -3398,7 +3405,10 @@ class UserStore: ObservableObject {
                 user: profile["data"] as? [String: Any] ?? [:],
                 row: stored,
                 actor: actor,
-                privatePay: privatePay
+                privatePay: privatePay,
+                organizationId: organizationId,
+                homeOrganizationId: saved.storedOrganizationId,
+                activeHere: activeHere
             ) else { return .rulebookUnavailable }
             guard !write.isEmpty else { return .nothingToWrite(rowId) }
             try await io.write(organizationId, rowId, write)
@@ -4778,6 +4788,14 @@ class UserStore: ObservableObject {
         }
     }
     
+    /// `ownCompanyIsAnother` for the open company: the rate on this person's account is another company's.
+    private func ownCompanyIsAnother(_ user: AppUser) -> Bool {
+        CanonicalBusinessEngine.ownCompanyIsAnother(
+            organizationId: firebaseBackend?.currentOrganization?.firestoreDocumentId,
+            homeOrganizationId: user.storedOrganizationId
+        )
+    }
+
     /// The `operatives` row `syncActiveOperativesWithUserAccounts` and the trade copy write a person onto: of their own
     /// rows (`OperativeStore.operativeRow(for:in:)`, never a row matched on an empty email), RULEBOOK 1.161.0 §11
     /// `preferredOperativeRow`, so a row switched off on the website is not switched on beside an active one. Only
@@ -4807,8 +4825,9 @@ class UserStore: ObservableObject {
                 changed = true
             }
             // Pay on `operatives/{id}` is mirrored only by someone who may change this person's pay
-            // (`canChangePersonPay`). Everyone else sends only the changed non-pay fields.
-            let mayMirrorPay = canChangePay(of: user)
+            // (`canChangePersonPay`). Everyone else sends only the changed non-pay fields. The rate on the account of
+            // somebody whose own company is another one is that company's: it never lands on a row here (1.184.0).
+            let mayMirrorPay = canChangePay(of: user) && !ownCompanyIsAnother(user)
             let stored = Self.storedPay(of: user)
             if !mayMirrorPay {
                 // Leave the row's pay as it is.

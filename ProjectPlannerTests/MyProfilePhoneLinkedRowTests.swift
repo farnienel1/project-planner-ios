@@ -299,6 +299,7 @@ final class MyProfilePhoneLinkedRowTests: XCTestCase {
         previousEmail: String? = "old@example.test",
         actor: RulebookLinkedRosterRowActor,
         signedInEmail: String? = " Jo@Example.test ",
+        activeHere: Bool? = nil,
         fake: FakeFirestore
     ) async -> LinkedRowCopyResult {
         await UserStore.linkedRowCopy(
@@ -310,6 +311,7 @@ final class MyProfilePhoneLinkedRowTests: XCTestCase {
             actor: actor,
             signedInEmail: signedInEmail,
             privatePay: false,
+            activeHere: activeHere,
             io: fake.io
         )
     }
@@ -378,6 +380,33 @@ final class MyProfilePhoneLinkedRowTests: XCTestCase {
         let answer3 = await copy(visitor, roster: [visitor, twin], rows: rows, actor: .staff, fake: shared)
         XCTAssertEqual(answer3, .noRow)
         XCTAssertTrue(shared.writes.isEmpty)
+    }
+
+    /// RULEBOOK 1.179.0 §11: Jo's own company is another one, with £180 a day there. A staff save here copies the phone
+    /// number, never that rate, and the status only when this save changed it. For a colleague the copy is as it was.
+    func testARateOfAnotherCompanyIsNeverCopiedOntoTheRowHere() async {
+        let visitor = person(storedOrg: "home-org")
+        let rows = [rowDoc("R-jo", email: "jo@example.test")]
+        var rowHere = storedRow()
+        rowHere["dayRate"] = nil
+        rowHere["payBasis"] = nil
+
+        let phoneOnly = FakeFirestore()
+        phoneOnly.stored["R-jo"] = rowHere
+        _ = await copy(visitor, rows: rows, actor: .staff, fake: phoneOnly)
+        XCTAssertEqual(phoneOnly.writes.first?.1.set.keys.sorted(), ["phone"])
+        XCTAssertEqual(phoneOnly.writes.first?.1.remove, [])
+
+        let turnedOff = FakeFirestore()
+        turnedOff.stored["R-jo"] = rowHere
+        _ = await copy(visitor, rows: rows, actor: .staff, activeHere: false, fake: turnedOff)
+        XCTAssertEqual(turnedOff.writes.first?.1.set["isActive"] as? Bool, false)
+        XCTAssertNil(turnedOff.writes.first?.1.set["dayRate"])
+
+        let colleague = FakeFirestore()
+        colleague.stored["R-jo"] = rowHere
+        _ = await copy(person(), rows: rows, actor: .staff, fake: colleague)
+        XCTAssertEqual((colleague.writes.first?.1.set["dayRate"] as? NSNumber)?.doubleValue, 180)
     }
 
     func testAGoneRowIsNeverCreatedAndAFailedWriteIsShown() async {
@@ -486,6 +515,10 @@ final class MyProfilePhoneLinkedRowTests: XCTestCase {
         XCTAssertTrue(store.contains("await copyProfileToLinkedOperativeRow("))
         XCTAssertTrue(store.contains("CanonicalBusinessEngine.linkedRosterRowFor("))
         XCTAssertTrue(store.contains("CanonicalBusinessEngine.linkedRosterRowProfileFields("))
+        XCTAssertEqual(
+            store.components(separatedBy: "canChangePay(of: user) && !ownCompanyIsAnother(user)").count - 1, 2,
+            "the copy at app start and a new entry never take the rate of another company"
+        )
         // The 1.108 email-matched copy is gone (it could take another account's row).
         XCTAssertFalse(store.contains("opStore.operatives.firstIndex(where: {\n                    $0.email.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) == oldEmailNorm"))
     }

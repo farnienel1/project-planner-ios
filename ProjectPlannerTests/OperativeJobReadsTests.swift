@@ -3,8 +3,8 @@ import XCTest
 
 /// RULEBOOK §17, §21 (owner decision 20 Dec): with `enforcedReads` on, the job documents an operative reads are the jobs of
 /// their bookings, tasks and deadlines and of job-linked manager site bookings (`JobAccessContext.jobDocumentIds`). While it
-/// is off they are the jobs of their bookings, exactly as before. Checked in node against the packed `operativeJobIds` and
-/// `jobQueryPlan` with the same inputs.
+/// is off they are the jobs of their bookings and of their own days as a manager (1.183.0), as on the website. Checked in
+/// node against the packed `operativeJobIds` and `jobQueryPlan` with the same inputs.
 @MainActor
 final class OperativeJobReadsTests: XCTestCase {
     private let uid = "AAAAAAAA-0000-4000-8000-000000000001"
@@ -59,10 +59,31 @@ final class OperativeJobReadsTests: XCTestCase {
         return try XCTUnwrap(queries.first?["ids"] as? [String])
     }
 
-    func testWithTheSwitchOffAnOperativeStillReadsOnlyTheJobsOfTheirBookings() throws {
+    func testWithTheSwitchOffAnOperativeReadsTheJobsOfTheirBookingsAndOfTheirDaysAsAManager() throws {
         JobAccessContext.updateViewer(viewer(operative: true))
         try loadEverything()
+        XCTAssertEqual(
+            try plannedIds(viewer(operative: true), enforced: false), [bookedJob, siteJob], "never a task's or a deadline's job"
+        )
+        JobAccessContext.updateOperativeJobIds(managerBookings: [])
         XCTAssertEqual(try plannedIds(viewer(operative: true), enforced: false), [bookedJob])
+    }
+
+    /// The timesheet names the job of such a day, so the job is read as soon as the day has come, also when the operative
+    /// has no labour booking on it.
+    func testADayAsAManagerAsksForItsJobAtOnce() throws {
+        JobAccessContext.updateViewer(viewer(operative: true))
+        // What the lines above asked for arrives first, so only the day itself is counted.
+        let settled = expectation(description: "earlier requests")
+        DispatchQueue.main.async { settled.fulfill() }
+        wait(for: [settled], timeout: 5)
+        let asked = expectation(forNotification: .jobReadPlanDidChange, object: nil)
+        asked.assertForOverFulfill = false
+        JobAccessContext.updateOperativeJobIds(managerBookings: [
+            ManagerSiteBooking(userId: uid, date: Date(), timeSlot: .fullDay, locationType: .smallWork, locationId: try id(siteJob)),
+        ])
+        wait(for: [asked], timeout: 5)
+        XCTAssertEqual(JobAccessContext.jobDocumentIds(enforced: false), [siteJob])
     }
 
     func testWithTheSwitchOnTheyAlsoReadTheJobsOfTheirTasksDeadlinesAndSiteBookings() throws {
@@ -97,5 +118,6 @@ final class OperativeJobReadsTests: XCTestCase {
         JobAccessContext.resetForOrganizationSwitch()
         JobAccessContext.refreshOperativeJobIds()
         XCTAssertEqual(JobAccessContext.jobDocumentIds(enforced: true), [])
+        XCTAssertEqual(JobAccessContext.jobDocumentIds(enforced: false), [])
     }
 }

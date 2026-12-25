@@ -4906,6 +4906,7 @@ struct EditUserView: View {
                 mobileNumber: editMobile.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     ? nil
                     : editMobile.trimmingCharacters(in: .whitespacesAndNewlines),
+                activeHere: activeSuccess && isActive != subjectUser.isActive ? isActive : nil,
                 operativeStore: operativeStore
             )
             if identitySuccess, let failure = userStore.lastLinkedRowCopyError { rowCopyFailure = failure }
