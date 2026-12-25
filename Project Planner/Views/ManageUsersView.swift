@@ -304,8 +304,9 @@ struct ManageUsersView: View {
         AnnualLeaveApproval.usersMissingLineManager(userStore.organizationUsers)
     }
 
-    /// RULEBOOK 1.14.0 §8, §11 `usersMissingPayRate`: active self-employed people saved before the pay-rate rule with no
-    /// rate above 0 (a missing employment type reads as self-employed). Admins only, like web.
+    /// RULEBOOK 1.14.0 §8, §11: active self-employed people saved before the pay-rate rule with no rate above 0 (a missing
+    /// employment type reads as self-employed). Admins only, like web. 1.184.0 `organizationUsersMissingPayRate`: the
+    /// rate somebody has at another company is none here.
     ///
     /// 25 Nov (owner: a ghost with a day rate was listed): while `privatePay` is on the rate is on the person's pay
     /// profile, laid over the roster only once it has been read. Nobody is listed until the roster overlay is ready and
@@ -314,7 +315,13 @@ struct ManageUsersView: View {
         let privatePay = SecuritySwitchContext.privatePay
         if privatePay && userStore.rosterPayOverlayLoad != .ready { return [] }
         let failed = privatePay ? userStore.rosterPayFailedIds : []
-        return PayRateRequiredRulebook.usersMissingPayRate(rosterListed(userStore.organizationUsers, segment: .active))
+        let organizationId = firebaseBackend.currentOrganization?.firestoreDocumentId ?? ""
+        return PayRateRequiredRulebook.usersMissingPayRate(
+            rosterListed(userStore.organizationUsers, segment: .active),
+            organizationId: organizationId,
+            privatePay: privatePay,
+            payProfiles: userStore.rosterPayProfiles(organizationId: organizationId)
+        )
             .filter { person in
                 !([person.id] + person.formerUserIds).contains { failed.contains($0.lowercased()) }
             }
@@ -1595,7 +1602,8 @@ struct EditUserView: View {
     @State private var dayRateText: String
     /// RULEBOOK 1.26.1 §8: the pay editor's record (`UserStore.payEditorRecord`, `CanonicalBusinessEngine`
     /// `payEditorStartingValues`) — the starting value AND the save baseline. Nil until read; while `privatePay` is off
-    /// it is never read and the stored document is used, as before.
+    /// it is never read and the stored document is used, as before. 1.184.0: switch off, it is kept for somebody whose
+    /// rate is changed in another company (`payChangedElsewhere`), without that rate.
     @State private var payRecord: AppUser?
     /// RULEBOOK 1.26.1 §8: read again when the security switches change while the editor is open (`PayEditorLoadGate`).
     @State private var payLoadGate = PayEditorLoadGate()
@@ -3475,13 +3483,25 @@ struct EditUserView: View {
                     lineManagerPickRow
                     ManageUserCardDivider()
                 }
-                if userStore.canViewPay(of: displayedUser, context: .profile) {
-                ManageUserDayRateEditRow(dayRateText: $dayRateText, currencySymbol: localeCurrencySymbol())
+                if userStore.canViewPay(of: displayedUser, context: .profile), let payChangedElsewhere {
+                    // RULEBOOK 1.184.0 §8 (P811): their rate is another company's, so it is not shown; this says where it
+                    // is changed.
+                    ManageUserDetailStaticRow(
+                        iconName: "sterlingsign",
+                        iconBackground: ManageUserProfilePalette.chipCoralBg,
+                        iconForeground: ManageUserProfilePalette.chipCoralFg,
+                        label: "Pay rate",
+                        value: payChangedElsewhere
+                    )
+                    .accessibilityIdentifier("editUser.payChangedElsewhere")
+                    ManageUserCardDivider()
+                } else if userStore.canViewPay(of: displayedUser, context: .profile) {
+                ManageUserDayRateEditRow(dayRateText: payRateFieldText, currencySymbol: localeCurrencySymbol())
                     .onChange(of: dayRateText) { _, newValue in
                         payRateFieldError = nil
                         guard employmentTypeDraft == .paye else { return }
                         guard parseDayRate(newValue) != nil else { return }
-                        guard parseDayRate(newValue) != displayedPayrollRate(for: displayedUser) else { return }
+                        guard parseDayRate(newValue) != displayedPayrollRate(for: payBaselineUser) else { return }
                         pendingPayeDayRateText = newValue
                         showingPayeDayRateWarning = true
                     }
@@ -3825,7 +3845,7 @@ struct EditUserView: View {
         // A switch change since this read began starts a newer read; this one is dropped.
         guard !Task.isCancelled, payLoadGate.finish(generation: started) else { return }
         let seed = payDraftSeed ?? before
-        payRecord = SecuritySwitchContext.privatePay ? after : nil
+        payRecord = SecuritySwitchContext.privatePay || payChangedElsewhere != nil ? after : nil
         payDraftSeed = after
         dayRateText = PayEditorLoadGate.reseeded(
             draft: dayRateText,
@@ -3844,6 +3864,22 @@ struct EditUserView: View {
         payLoadGate.isLoading(privatePay: SecuritySwitchContext.privatePay)
     }
 
+    /// RULEBOOK 1.184.0 §8, §11 (P811): "Change this in Sam's own company.", shown in place of the rate, or nil when the
+    /// rate is set here.
+    private var payChangedElsewhere: String? {
+        userStore.payChangedElsewhereText(for: displayedUser)
+    }
+
+    /// The rate field. Empty while the starting record is read for somebody of another company: the list of people can
+    /// hold that company's rate, which is never shown here.
+    private var payRateFieldText: Binding<String> {
+        guard payRecordLoading, CanonicalBusinessEngine.ownCompanyIsAnother(
+            organizationId: firebaseBackend.currentOrganization?.firestoreDocumentId,
+            homeOrganizationId: displayedUser.storedOrganizationId
+        ) else { return $dayRateText }
+        return .constant("")
+    }
+
     /// The save baseline (RULEBOOK 1.26.1 §8): the stored person with the pay fields of the editor's record — the same
     /// record the drafts started from. Without a record (switch off) the stored person, exactly as before.
     private var payBaselineUser: AppUser {
@@ -3856,8 +3892,10 @@ struct EditUserView: View {
     /// not set this person's pay (`canChangePersonPay`) or the rule passes.
     private var payRateRequiredMessageForSave: String? {
         let subject = payBaselineUser
-        // The rate field is on the setup card; without it the person could not be given a rate here.
-        guard showOperativeSetupCard, userStore.canViewPay(of: subject, context: .profile), userStore.canChangePay(of: subject) else { return nil }
+        // The rate field is on the setup card; without it the person could not be given a rate here. 1.184.0: nor is a rate
+        // asked for that is changed in another company.
+        guard showOperativeSetupCard, userStore.canViewPay(of: subject, context: .profile), userStore.canChangePay(of: subject),
+              payChangedElsewhere == nil else { return nil }
         let stored = UserStore.storedPay(of: subject)
         let amount = isPayrollRateDirty(versus: subject) ? parseDayRate(dayRateText) : stored.amount
         // 1.181.0 (P811): somebody of another company with no rate here can still have their name or line manager changed;
@@ -3890,7 +3928,12 @@ struct EditUserView: View {
         Task {
             let subject = userStore.rosterRow(for: user.id) ?? user
             let op: Operative?
-            if let linked = linkedOperativeForUser {
+            // The row that is theirs, or a new one (`OperativeProfileLinkPolicy`). Only while another email is typed and
+            // not saved yet, the entry on that email.
+            let typedEmail = editEmail.trimmingCharacters(in: .whitespacesAndNewlines)
+            let emailIsBeingChanged = canEditIdentityDetails && !typedEmail.isEmpty
+                && typedEmail.caseInsensitiveCompare(subject.email.trimmingCharacters(in: .whitespacesAndNewlines)) != .orderedSame
+            if emailIsBeingChanged, let linked = linkedOperativeForUser {
                 op = linked
             } else {
                 op = await userStore.ensureOperativeProfileForAppUser(subject, operativeStore: operativeStore)

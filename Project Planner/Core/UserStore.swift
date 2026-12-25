@@ -638,10 +638,10 @@ class UserStore: ObservableObject {
     }
 
     /// The `operatives` roster row for this app user, so qualifications can attach (`OperativeProfileLinkPolicy`).
-    /// The person's own row is matched by their ids and email only (`operativeRow(for:in:)`, `bookingIdsForAccount`),
-    /// never by name. A missing row is created only by staff (never from an operative-level account) and only once the
-    /// `operatives` list has come from the server — a cache copy without the row proves nothing and created duplicates
-    /// with random ids. The create is confirmed by the server before the row is used (`OperativeStore.addOperative`).
+    /// The person's own row is the rulebook's (`qualificationRowPlan`, 1.184.0): by their email and their logins, never by
+    /// name and never a colleague's on a shared email. A missing row is created only by staff (never from an
+    /// operative-level account) and only once the `operatives` list has come from the server — a cache copy without the
+    /// row proves nothing and created duplicates with random ids. The create is confirmed by the server before the row is used (`OperativeStore.addOperative`).
     /// Nil when nothing may be created or the create failed; `operativeProfileLinkError` then says why.
     func ensureOperativeProfileForAppUser(_ user: AppUser, operativeStore: OperativeStore) async -> Operative? {
         operativeProfileLinkError = nil
@@ -650,7 +650,7 @@ class UserStore: ObservableObject {
             subject: user,
             actorLevel: currentUser?.permissionLevel,
             operatives: rows,
-            bookingIds: OperativeProfileLinkPolicy.bookingIds(for: user, operatives: rows),
+            users: unfoldedOrganizationUsers,
             listConfirmedByServer: operativeStore.operativesConfirmedByServer
         )
         switch decision {
@@ -4108,6 +4108,7 @@ class UserStore: ObservableObject {
         // RULEBOOK 1.26.1 §8 `CanonicalBusinessEngine.payEditorStartingValues`: the previous employment type is the
         // pay editor's record (the pay profile while `privatePay` is on; the users document as stored while it is off).
         var updated = await payEditorRecord(for: storedRow)
+        let opened = updated
         guard let index = rosterIndex(for: userId) else { return false }
         guard mayChangeEmploymentAndLeaveFields(of: updated) else { return false }
         // RULEBOOK §8: employment type is pay, so it follows `canChangePersonPay`.
@@ -4142,7 +4143,11 @@ class UserStore: ObservableObject {
             } else {
                 return false
             }
-            organizationUsers[index] = updated
+            // 1.184.0 (P811): the roster keeps the rate it had for somebody of another company.
+            organizationUsers[index] = Self.rosterCopy(
+                saved: updated, opened: opened, listed: organizationUsers[index],
+                organizationId: firebaseBackend.currentOrganization?.firestoreDocumentId
+            )
             if var cu = currentUser, cu.id == userId {
                 cu.employmentType = updated.employmentType
                 cu.employmentTypeTransitionFrom = updated.employmentTypeTransitionFrom
@@ -4295,7 +4300,11 @@ class UserStore: ObservableObject {
                         dayRate: mirrored.amount,
                         payBasis: mirrored.basis
                     )
-                    organizationUsers[index] = updatedUser
+                    // 1.184.0 (P811): the roster keeps the rate it had for somebody of another company.
+                    organizationUsers[index] = Self.rosterCopy(
+                        saved: updatedUser, opened: original, listed: organizationUsers[index],
+                        organizationId: openOrganizationId
+                    )
                     if let operativeStore {
                         await syncActiveOperativesWithUserAccounts(operativeStore: operativeStore)
                     }

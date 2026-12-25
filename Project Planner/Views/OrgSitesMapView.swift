@@ -591,13 +591,9 @@ struct OrgSitesMapView: View {
             return geocoded
         }
 
-        if let fallback = CountryCapitalDirectory.option(for: org.countryCode) {
-            if org.countryCode.uppercased() == "GB" {
-                return CLLocationCoordinate2D(latitude: 51.5074, longitude: -0.1278)
-            }
-            return CLLocationCoordinate2D(latitude: fallback.latitude, longitude: fallback.longitude)
-        }
-        return CLLocationCoordinate2D(latitude: 51.5074, longitude: -0.1278)
+        // RULEBOOK 1.184.0 §4.1: the capital of the company's country.
+        return CanonicalBusinessEngine.companyMapCentre(geocoded: nil, countryCode: org.countryCode)
+            ?? CLLocationCoordinate2D(latitude: 51.5074, longitude: -0.1278)
     }
 
     /// RULEBOOK 1.122.0 §21 `jobManagerDisplayName(job, roster)`: the same manager line as the job's list card; ''

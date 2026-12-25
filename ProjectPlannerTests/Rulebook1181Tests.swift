@@ -227,21 +227,31 @@ final class Rulebook1181Tests: XCTestCase {
         }
     }
 
-    /// A read that failed says nothing about the rate: the row is kept, an hourly rate never turns into a day rate.
-    func testAProfileThatCouldNotBeReadKeepsTheRow() async {
+    /// A read that failed says nothing about the rate. 1.184.0: for them the pay profile of this company the roster holds
+    /// answers, so an hourly rate here never turns into a day rate; without one no rate is shown, never the other
+    /// company's. Everybody else's row is kept.
+    func testAProfileThatCouldNotBeRead() async {
         var person = visitor(home: "TEST-home")
         person.formerUserIds = ["U-OLD"]
         let subject = person
-        func record(_ reads: [String: PayProfileAnswer]) async -> AppUser {
-            await UserStore.payEditorRecord(for: subject, privatePay: true, organizationId: open) { reads[$0] ?? .absent }
+        func record(
+            _ reads: [String: PayProfileAnswer], of person: AppUser? = nil, held: [String: [String: Any]] = [:]
+        ) async -> AppUser {
+            await UserStore.payEditorRecord(
+                for: person ?? subject, privatePay: true, organizationId: open, held: held
+            ) { reads[$0] ?? .absent }
         }
-        for unread in ["U-VIS", "U-OLD"] {
-            let kept = await record([unread: .unread])
-            XCTAssertEqual(kept, subject)
+        let held: [String: [String: Any]] = ["U-VIS": ["payBasis": "hourly", "hourlyRate": 21]]
+        for unread in [["U-VIS": .unread], ["U-OLD": .unread], ["U-VIS": .refused]] as [[String: PayProfileAnswer]] {
+            let kept = await record(unread, held: held)
+            XCTAssertEqual(kept.hourlyRate, 21)
             XCTAssertEqual(UserStore.storedPay(of: kept).basis, "hourly")
+            let unknown = await record(unread)
+            XCTAssertNil(UserStore.storedPay(of: unknown).amount, "never the other company's rate")
+            let own = visitor(home: open)
+            let ownKept = await record(unread, of: own, held: held)
+            XCTAssertEqual(ownKept, own, "people of the open company: the row is kept")
         }
-        let refused = await record(["U-VIS": .refused])
-        XCTAssertEqual(refused, subject)
         for reads in [[:], ["U-OLD": .refused]] as [[String: PayProfileAnswer]] {
             let noProfile = await record(reads)
             XCTAssertNil(noProfile.hourlyRate, "no profile here: the other company's rate is left out")

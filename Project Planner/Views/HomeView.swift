@@ -1874,9 +1874,11 @@ struct OperativeQualificationsReadOnlyView: View {
     @EnvironmentObject var notificationService: NotificationService
     
     private var operative: Operative? {
-        // The person's own row (`personDedupeKey`); an empty email never matches another no-email row.
+        // The person's own row (RULEBOOK 1.184.0 `qualificationRowPlan`); on a shared email never a colleague's.
         guard let user = userStore.currentUser else { return nil }
-        return operativeStore.operativeRow(for: user)
+        return OperativeProfileLinkPolicy.existingRow(
+            for: user, in: operativeStore.allOperatives, users: userStore.unfoldedOrganizationUsers
+        )
     }
     
     var body: some View {

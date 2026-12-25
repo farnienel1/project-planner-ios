@@ -7,6 +7,7 @@
 //  packed script through `CanonicalBusinessEngine.callJSON`; nothing here decides a rule.
 //
 
+import CoreLocation
 import Foundation
 
 extension CanonicalBusinessEngine {
@@ -288,6 +289,41 @@ extension CanonicalBusinessEngine {
     /// `organizationCurrencyWriteFields(code)`: dotted partial update. Nil for an unsupported code.
     nonisolated static func organizationCurrencyWriteFields(_ code: String) -> [String: Any]? {
         callJSON("organizationCurrencyWriteFields", arguments: [code]) as? [String: Any]
+    }
+
+    // MARK: - The company's map centre (companyMapCentre.ts, RULEBOOK 1.184.0 §4.1)
+
+    /// `companyMapCentreQuery(details)`: the address to look up on the map, or nil when there is nothing to look up.
+    nonisolated static func companyMapCentreQuery(
+        hasOfficeAddress: Bool,
+        officeAddressLine1: String,
+        officeAddressLine2: String,
+        officeCity: String,
+        officeCounty: String,
+        officePostcode: String
+    ) -> String? {
+        let details: [String: Any] = [
+            "hasOfficeAddress": hasOfficeAddress,
+            "officeAddressLine1": officeAddressLine1,
+            "officeAddressLine2": officeAddressLine2,
+            "officeCity": officeCity,
+            "officeCounty": officeCounty,
+            "officePostcode": officePostcode,
+        ]
+        return callJSON("companyMapCentreQuery", arguments: [details]) as? String
+    }
+
+    /// `companyMapCentre({ geocoded, countryCode })`: what the map found, else the capital of the company's country. Nil
+    /// only when the script did not answer.
+    nonisolated static func companyMapCentre(geocoded: CLLocationCoordinate2D?, countryCode: String) -> CLLocationCoordinate2D? {
+        let input: [String: Any] = [
+            "geocoded": geocoded.map { ["latitude": $0.latitude, "longitude": $0.longitude] as Any } ?? NSNull(),
+            "countryCode": countryCode,
+        ]
+        guard let row = callJSON("companyMapCentre", arguments: [input]) as? [String: Any],
+              let latitude = (row["latitude"] as? NSNumber)?.doubleValue,
+              let longitude = (row["longitude"] as? NSNumber)?.doubleValue else { return nil }
+        return CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
     }
 
     // MARK: - Company details (companyDetails.ts)

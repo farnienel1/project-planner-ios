@@ -111,7 +111,11 @@ struct HSRamsDocumentDetailView: View {
                                 .hsNoClip(2)
                         }
                         Spacer(minLength: 6)
-                        HSBadge(text: document.status.capitalized, tone: .ok, icon: "checkmark.circle.fill")
+                        HSBadge(
+                            text: document.shownStatus.text,
+                            tone: document.shownStatus.active ? .ok : .warn,
+                            icon: document.shownStatus.active ? "checkmark.circle.fill" : nil
+                        )
                     }
                     .hsCard()
 
@@ -119,7 +123,7 @@ struct HSRamsDocumentDetailView: View {
                         HSSectionHeader(title: "Form details")
                         detailRow("Trade / area", document.trade)
                         detailRow("Version", "v\(document.version)")
-                        detailRow("Status", document.status.capitalized)
+                        detailRow("Status", document.shownStatus.text)
                         detailRow("Uploaded", document.uploadedAt.formatted(date: .abbreviated, time: .shortened))
                         if let reviewDate = document.reviewDate {
                             detailRow("Review date", reviewDate.formatted(date: .abbreviated, time: .omitted))

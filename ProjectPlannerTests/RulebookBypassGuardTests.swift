@@ -137,7 +137,6 @@ final class RulebookBypassGuardTests: XCTestCase {
             "Views/OperativesView.swift": 1,
             "Views/ProjectDetailView.swift": 2,
             "Views/ProjectsView.swift": 1,
-            "Views/QualificationsManagementView.swift": 1,
             "Views/ScheduleOperativeView.swift": 1,
             "Views/SettingsView.swift": 2,
             "Views/SmallWorksView.swift": 1,

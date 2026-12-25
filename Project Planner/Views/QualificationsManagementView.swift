@@ -215,23 +215,12 @@ struct QualificationsManagementView: View {
         isResolvingMyProfile = true
         defer { isResolvingMyProfile = false }
 
-        if let existing = operativeMatching(email: user.email) {
-            myOperative = existing
-            return
-        }
-
+        // The row that is theirs, or a new one (`OperativeProfileLinkPolicy`): on a shared email never a colleague's.
         if let created = await userStore.ensureOperativeProfileForAppUser(user, operativeStore: operativeStore) {
             myOperative = created
         } else {
             myProfileError = userStore.operativeProfileLinkError
                 ?? "Could not create a linked profile for your qualifications. Check your account email and try again."
-        }
-    }
-
-    private func operativeMatching(email: String) -> Operative? {
-        let e = email.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-        return operativeStore.allOperatives.first {
-            $0.email.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) == e
         }
     }
 }

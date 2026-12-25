@@ -208,29 +208,47 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
             errorMessage = "Couldn’t upload the toolbox talk file. Check your connection and try again."
             return false
         }
-        let talk = HSToolboxTalk(
+        let upload = HealthSafetyUpload.talk(
             id: "TBT-UP-\(UUID().uuidString.prefix(8))",
             title: title,
-            category: isGeneral ? .general : .trade,
-            isGeneral: isGeneral,
+            category: (isGeneral ? HSToolboxTalkCategory.general : .trade).rawValue,
+            general: isGeneral,
             trades: isGeneral ? [] : [normalizedTrade],
             purpose: purpose,
             keyPoints: keyPoints,
-            source: .uploaded,
             ownerOrganizationId: organizationId(firebaseBackend: firebaseBackend, userStore: userStore),
-            status: .approved,
-            version: 1,
-            updatedAt: Date(),
-            fileURL: uploadedURL
+            fileURL: uploadedURL,
+            now: Date()
         )
-        data.talks.insert(talk, at: 0)
-        libraryTalks.insert(talk, at: 0)
+        return await saveUpload(upload, firebaseBackend: firebaseBackend, userStore: userStore)
+    }
+
+    /// Puts one upload on screen as the job will store it, then saves it. The save builds the row again from the list as
+    /// it is stored then, so a RAMS another phone added with the same title is counted in its version.
+    private func saveUpload(
+        _ upload: HealthSafetyUpload,
+        firebaseBackend: FirebaseBackend,
+        userStore: UserStore
+    ) async -> Bool {
+        let listed: [[String: Any]]
+        switch upload.kind {
+        case .rams: listed = data.ramsDocuments.map { ["id": $0.id, "title": $0.title, "version": $0.version] }
+        case .otherDocument: listed = data.otherDocuments.map { ["id": $0.id, "title": $0.title] }
+        case .talk: listed = data.talks.map { ["id": $0.id, "title": $0.title] }
+        }
+        guard let answer = CanonicalBusinessEngine.healthSafetyUploadRow(upload, stored: listed), let row = answer,
+              let new = FirebaseBackend.healthSafetyData(
+                  fromStored: [upload.kind.field: [row]], jobId: project.documentId, fallbackProjectId: project.id
+              ) else {
+            errorMessage = CanonicalWriteUnavailableError(function: upload.kind.function).localizedDescription
+            return false
+        }
+        data.ramsDocuments.insert(contentsOf: new.ramsDocuments, at: 0)
+        data.otherDocuments.insert(contentsOf: new.otherDocuments, at: 0)
+        data.talks.insert(contentsOf: new.talks, at: 0)
+        libraryTalks.insert(contentsOf: new.talks, at: 0)
         updateLibraryOrder()
-        return await saveChange(
-            .adding(["talks": [firebaseBackend.hsTalkMap(talk)]]),
-            firebaseBackend: firebaseBackend,
-            userStore: userStore
-        )
+        return await saveChange(.upload(upload), firebaseBackend: firebaseBackend, userStore: userStore)
     }
 
     /// Saves the signature first and shows it as signed only once the save succeeded, so a failed save never leaves a
@@ -519,10 +537,12 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
     /// Saves an issued talk, or the people added to one, from the job's stored document (`saveToolboxTalkChange`), then
     /// shows that talk as it was stored. The change is already on screen: when it is not saved the stored copy is read
     /// back and the reason shown, as in `saveChange`. Nil: nobody was new and nobody is still to be told. `onEnd` is told
-    /// when the save has ended: nil when it was answered, else why it failed.
+    /// when the save has ended: nil when it was answered, else why it failed. `ramsDocumentId`: a RAMS sent for signatures,
+    /// whose request may have been stored under another id by another phone.
     private func saveToolboxChange(
         _ change: RulebookToolboxChange,
         issueId: String,
+        ramsDocumentId: String? = nil,
         firebaseBackend: FirebaseBackend,
         userStore: UserStore,
         onEnd: (Error?) -> Void = { _ in }
@@ -539,7 +559,10 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
                 errorMessage = refusal
                 return (saved: false, noticeUserIds: [])
             }
-            if let stored = result.data { showStored(issueId: issueId, from: stored) }
+            if let stored = result.data {
+                let request = ramsDocumentId.flatMap { Self.ramsRequest(for: $0, in: stored.issues) }
+                showStored(issueId: request?.id ?? issueId, from: stored)
+            }
             // Nothing to write, but an earlier try put them on the talk and nobody has told them yet.
             return result.saved || !result.noticeUserIds.isEmpty ? (saved: true, noticeUserIds: result.noticeUserIds) : nil
         } catch {
@@ -591,7 +614,8 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
         )
     }
 
-    /// Returns whether the upload and the issue were saved; nil when nothing new was written.
+    /// Saves the RAMS only: nobody is asked to sign it (RULEBOOK 1.184.0 §39, P710). Returns whether the upload and the
+    /// save went through.
     @discardableResult
     func addRams(
         title: String,
@@ -600,10 +624,9 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
         attachedDocTitles: [String],
         localFileURL: URL?,
         originalFileName: String?,
-        recipientUserIds: [String],
         firebaseBackend: FirebaseBackend,
         userStore: UserStore
-    ) async -> Bool? {
+    ) async -> Bool {
         var uploadedURL: String?
         let persisted = localFileURL.flatMap { HSImportedFile.persist($0) }
         let fileURL = persisted?.url ?? localFileURL
@@ -627,86 +650,58 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
             errorMessage = "Couldn’t upload the RAMS file. Check your connection and try again."
             return false
         }
-        let doc = HSRamsDocument(
+        let upload = HealthSafetyUpload.rams(
             id: UUID().uuidString,
             title: title,
             trade: trade,
-            version: 1,
-            status: "live",
-            uploadedAt: Date(),
+            reviewDate: reviewDate,
+            attachedDocTitles: attachedDocTitles,
             fileURL: uploadedURL,
             fileName: originalFileName,
-            reviewDate: reviewDate,
-            attachedDocTitles: attachedDocTitles
+            now: Date()
         )
-        data.ramsDocuments.insert(doc, at: 0)
-        return await issueRams(
-            document: doc,
-            recipients: recipientUserIds,
-            issuedByUserId: userStore.currentUser?.id ?? firebaseBackend.currentUser?.uid ?? "",
-            firebaseBackend: firebaseBackend,
-            userStore: userStore
-        )
+        return await saveUpload(upload, firebaseBackend: firebaseBackend, userStore: userStore)
     }
 
-    /// Returns whether the issue was saved; nil when nothing was written (an existing issue with nobody new).
+    /// The press of "Send for signatures" (RULEBOOK 1.184.0 §39 `ramsSignatureWrite`): a RAMS has one request, so a later
+    /// press adds whoever it does not hold yet. `issueId`: made when the sheet opened. Nobody gets a notice, as before.
+    /// Returns whether it was saved; nil when nobody was new.
     @discardableResult
     func issueRams(
         document: HSRamsDocument,
+        issueId: String,
         recipients: [String],
         issuedByUserId: String,
         firebaseBackend: FirebaseBackend,
         userStore: UserStore
     ) async -> Bool? {
-        let uniqueRecipients = Array(Set(recipients.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }))
-        if let existing = data.issues.first(where: { $0.ramsDocumentId == document.id }) {
-            return await addRecipients(
-                issueId: existing.id,
-                recipientIds: uniqueRecipients,
-                firebaseBackend: firebaseBackend,
-                userStore: userStore
-            )?.saved
-        }
-        let issueId = UUID().uuidString
-        let issue = HSToolboxIssue(
-            id: issueId,
-            projectId: project.id,
-            talkId: "",
-            weekCommencing: Date(),
-            issuedByUserId: issuedByUserId,
-            issuedAt: Date(),
-            publishAt: nil,
-            recipientUserIds: uniqueRecipients,
-            status: .awaiting,
-            ramsDocumentId: document.id
+        let change = RulebookToolboxChange.ramsSignatures(
+            issueId: issueId,
+            ramsDocumentId: document.id,
+            recipientUserIds: recipients,
+            sender: userStore.currentUser.map { RulebookPeople.person($0) } ?? ["id": issuedByUserId],
+            job: toolboxJob(userStore: userStore),
+            now: Date()
         )
-        data.issues.insert(issue, at: 0)
-        for userId in uniqueRecipients {
-            data.signatures.insert(
-                HSToolboxSignature(
-                    id: UUID().uuidString,
-                    issueId: issueId,
-                    userId: userId,
-                    status: .pending,
-                    readConfirmed: false,
-                    signatureImageBase64: nil,
-                    signedAt: nil,
-                    reminderSentAt: nil
-                ),
-                at: 0
-            )
-        }
-        recalculateIssueStatuses()
-        // The document goes with it: this is also how a new upload is saved. One already stored stays as stored.
-        return await saveChange(
-            .adding([
-                "ramsDocuments": [firebaseBackend.hsRamsMap(document)],
-                "issues": [firebaseBackend.hsIssueMap(issue, jobId: project.documentId)],
-                "signatures": signatures(for: issueId).map { firebaseBackend.hsSignatureMap($0) },
-            ]),
+        return await saveToolboxChange(
+            change,
+            issueId: issueId,
+            ramsDocumentId: document.id,
             firebaseBackend: firebaseBackend,
             userStore: userStore
+        )?.saved
+    }
+
+    /// The request a RAMS has already (`ramsSignatureRequest`).
+    func ramsRequest(for ramsDocumentId: String) -> HSToolboxIssue? {
+        Self.ramsRequest(for: ramsDocumentId, in: data.issues)
+    }
+
+    private static func ramsRequest(for ramsDocumentId: String, in issues: [HSToolboxIssue]) -> HSToolboxIssue? {
+        let id = CanonicalBusinessEngine.ramsSignatureRequestId(
+            issues.map { (id: $0.id, ramsDocumentId: $0.ramsDocumentId) }, ramsDocumentId: ramsDocumentId
         )
+        return id.flatMap { id in issues.first { $0.id == id } }
     }
 
     /// Returns whether the upload and the save went through.
@@ -744,22 +739,17 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
             errorMessage = "Couldn’t upload the H&S document. Check your connection and try again."
             return false
         }
-        let doc = HSOtherDocument(
+        let upload = HealthSafetyUpload.otherDocument(
             id: UUID().uuidString,
             title: title,
             trade: trade,
-            category: category,
-            uploadedAt: Date(),
+            siteWide: category == "site_wide",
+            issuableToClient: issuableToClient,
             fileURL: uploadedURL,
             fileName: originalFileName,
-            issuableToClient: issuableToClient
+            now: Date()
         )
-        data.otherDocuments.insert(doc, at: 0)
-        return await saveChange(
-            .adding(["otherDocuments": [firebaseBackend.hsOtherDocMap(doc)]]),
-            firebaseBackend: firebaseBackend,
-            userStore: userStore
-        )
+        return await saveUpload(upload, firebaseBackend: firebaseBackend, userStore: userStore)
     }
 
     func signatures(for issueId: String) -> [HSToolboxSignature] {
@@ -882,7 +872,7 @@ struct ProjectHealthSafetyView: View {
     @State private var showAllAssignedInTracking = false
     @State private var documentPreview: HSDocumentPreviewItem?
     @State private var selectedRamsDocument: HSRamsDocument?
-    @State private var selectedRamsToSend: HSRamsDocument?
+    @State private var selectedRamsToSend: HSRamsToSend?
     @State private var selectedOtherDocument: HSOtherDocument?
     @State private var selectedCustomSignedIssue: HSToolboxIssue?
 
@@ -935,7 +925,7 @@ struct ProjectHealthSafetyView: View {
         return vm.data.ramsDocuments.filter { doc in
             doc.title.localizedCaseInsensitiveContains(search)
                 || doc.trade.localizedCaseInsensitiveContains(search)
-                || doc.status.localizedCaseInsensitiveContains(search)
+                || doc.shownStatus.text.localizedCaseInsensitiveContains(search)
                 || (doc.fileName ?? "").localizedCaseInsensitiveContains(search)
         }
     }
@@ -1022,6 +1012,17 @@ struct ProjectHealthSafetyView: View {
             }
         }
         return ids
+    }
+
+    /// Who is booked on this job, for the people a RAMS can be sent to (`ramsRecipientChoices`).
+    private var ramsJob: RulebookJSONBox {
+        ToolboxRecipients.ramsJob(
+            id: project.id,
+            bookings: bookingStore.bookings,
+            managerSiteBookings: managerScheduleStore.managerSiteBookings,
+            operatives: operativeStore.operatives,
+            managers: operativeStore.allManagers
+        )
     }
 
     private var contextKind: String {
@@ -1238,7 +1239,7 @@ struct ProjectHealthSafetyView: View {
                 intro: "Select additional recipients for this toolbox talk. Existing recipients are excluded.",
                 currentRecipientUserIds: Set(issue.recipientUserIds),
                 liveRecipientUserIds: liveRecipientUserIds,
-                isTalk: issue.ramsDocumentId == nil
+                ramsJob: issue.ramsDocumentId == nil ? nil : ramsJob
             ) { selectedUserIds in
                 Task {
                     guard let added = await vm.addRecipients(
@@ -1311,20 +1312,21 @@ struct ProjectHealthSafetyView: View {
         .sheet(item: $selectedRamsDocument) { doc in
             HSRamsDocumentDetailView(document: doc) {
                 selectedRamsDocument = nil
-                selectedRamsToSend = doc
+                selectedRamsToSend = HSRamsToSend(document: doc)
             }
         }
-        .sheet(item: $selectedRamsToSend) { doc in
+        .sheet(item: $selectedRamsToSend) { rams in
             HSAddRecipientsSheet(
                 heading: "Send RAMS for signatures",
                 intro: "Choose everyone who must sign this RAMS. Tracking uses signed signatures out of everyone it was sent to.",
-                currentRecipientUserIds: Set(vm.data.issues.first(where: { $0.ramsDocumentId == doc.id })?.recipientUserIds ?? []),
-                liveRecipientUserIds: liveRecipientUserIds,
-                isTalk: false
+                currentRecipientUserIds: Set(vm.ramsRequest(for: rams.document.id)?.recipientUserIds ?? []),
+                liveRecipientUserIds: [],
+                ramsJob: ramsJob
             ) { selectedUserIds in
                 Task {
                     let issued = await vm.issueRams(
-                        document: doc,
+                        document: rams.document,
+                        issueId: rams.issueId,
                         recipients: selectedUserIds,
                         issuedByUserId: userStore.currentUser?.id ?? "unknown",
                         firebaseBackend: firebaseBackend,
@@ -1401,18 +1403,17 @@ struct ProjectHealthSafetyView: View {
         .sheet(isPresented: $showingAddRams) {
             HSRamsUploadSheet { title, trade, reviewDate, attachedDocTitles, localFileURL, originalFileName in
                 Task {
-                    let issued = await vm.addRams(
+                    let uploaded = await vm.addRams(
                         title: title,
                         trade: trade ?? "General",
                         reviewDate: reviewDate,
                         attachedDocTitles: attachedDocTitles,
                         localFileURL: localFileURL,
                         originalFileName: originalFileName,
-                        recipientUserIds: Array(liveRecipientUserIds),
                         firebaseBackend: firebaseBackend,
                         userStore: userStore
                     )
-                    if let issued { Feedback.saved(issued) }
+                    Feedback.saved(uploaded)
                 }
             }
         }
@@ -1943,7 +1944,7 @@ struct ProjectHealthSafetyView: View {
                                         .hsNoClip(1)
                                 }
                                 Spacer(minLength: 6)
-                                HSBadge(text: doc.status.capitalized, tone: .ok)
+                                HSBadge(text: doc.shownStatus.text, tone: doc.shownStatus.active ? .ok : .warn)
                             }
                         }
                         .accessibilityIdentifier("projectHealthSafety.row.\(doc.id).docRichtextFill")
@@ -2806,13 +2807,21 @@ private struct HSScheduledTalkDetailView: View {
     }
 }
 
+/// A RAMS whose "Send for signatures" sheet is open. `issueId`: the id its request gets, made once when the sheet opens.
+private struct HSRamsToSend: Identifiable {
+    let document: HSRamsDocument
+    let issueId = UUID().uuidString
+    var id: String { document.id }
+}
+
 private struct HSAddRecipientsSheet: View {
     var heading: String = "Send to further operatives"
     var intro: String = "Select additional recipients for this toolbox talk. Existing recipients are excluded."
     let currentRecipientUserIds: Set<String>
     let liveRecipientUserIds: Set<String>
-    /// False when sending RAMS: everybody active is listed, as before.
-    var isTalk = true
+    /// Who is booked on the job, when it is a RAMS that is sent: the list is then the rulebook's `ramsRecipientChoices`,
+    /// people who can sign. Nil for a toolbox talk.
+    var ramsJob: RulebookJSONBox? = nil
     let onSave: ([String]) -> Void
 
     @EnvironmentObject var userStore: UserStore
@@ -2821,10 +2830,30 @@ private struct HSAddRecipientsSheet: View {
     @State private var searchText = ""
     @State private var selectedRecipientIds: Set<String> = []
 
+    /// The chips and the people under the chosen one.
+    private var choices: RulebookRamsRecipients {
+        guard let ramsJob else {
+            return RulebookRamsRecipients(trades: availableTrades, people: candidates.map { user in
+                RulebookRamsRecipients.Person(
+                    userId: user.id,
+                    name: user.fullName,
+                    trade: StaffTradeType.displayLabel(presetRaw: user.tradeTypePreset, custom: user.tradeTypeCustom)
+                )
+            })
+        }
+        return ToolboxRecipients.ramsChoices(
+            users: userStore.organizationUsers,
+            job: ramsJob,
+            alreadySentUserIds: currentRecipientUserIds,
+            search: searchText,
+            trade: selectedTrade
+        )
+    }
+
     private var availableTrades: [String] {
         let set = Set(
             userStore.organizationUsers
-                .filter { $0.isActive && (!isTalk || ToolboxRecipients.canBeSentATalk($0)) }
+                .filter { $0.isActive && ToolboxRecipients.canBeSentATalk($0) }
                 .map { StaffTradeType.displayLabel(presetRaw: $0.tradeTypePreset, custom: $0.tradeTypeCustom) }
         )
         return ["All", "Live"] + set.sorted()
@@ -2832,7 +2861,7 @@ private struct HSAddRecipientsSheet: View {
 
     private var candidates: [AppUser] {
         userStore.organizationUsers.filter { user in
-            guard user.isActive, !isTalk || ToolboxRecipients.canBeSentATalk(user) else { return false }
+            guard user.isActive, ToolboxRecipients.canBeSentATalk(user) else { return false }
             guard !currentRecipientUserIds.contains(user.id) else { return false }
             let searchMatch = searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 || user.fullName.localizedCaseInsensitiveContains(searchText)
@@ -2845,6 +2874,7 @@ private struct HSAddRecipientsSheet: View {
     }
 
     var body: some View {
+        let choices = self.choices
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
@@ -2860,7 +2890,7 @@ private struct HSAddRecipientsSheet: View {
                         .textCase(.uppercase)
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
-                            ForEach(availableTrades, id: \.self) { trade in
+                            ForEach(choices.trades, id: \.self) { trade in
                                 Button(trade) { selectedTrade = trade }
                                     .accessibilityIdentifier("hsAddRecipients.row.\(trade).\(AccessibilityID.token(trade))")
                                     .font(.system(size: 12, weight: .medium))
@@ -2882,24 +2912,24 @@ private struct HSAddRecipientsSheet: View {
                     .hsCard(padding: 10)
 
                     Button("Select all in trade") {
-                        selectedRecipientIds.formUnion(candidates.map(\.id))
+                        selectedRecipientIds.formUnion(choices.people.map(\.userId))
                     }
                     .accessibilityIdentifier("hsAddRecipients.selectAllInTrade")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(HS.teal)
 
                     VStack(spacing: 8) {
-                        ForEach(candidates, id: \.id) { user in
-                            let isSelected = selectedRecipientIds.contains(user.id)
+                        ForEach(choices.people, id: \.userId) { person in
+                            let isSelected = selectedRecipientIds.contains(person.userId)
                             Button {
-                                if isSelected { selectedRecipientIds.remove(user.id) } else { selectedRecipientIds.insert(user.id) }
+                                if isSelected { selectedRecipientIds.remove(person.userId) } else { selectedRecipientIds.insert(person.userId) }
                             } label: {
                                 HStack {
                                     VStack(alignment: .leading, spacing: 2) {
-                                        Text(user.fullName)
+                                        Text(person.name)
                                             .font(.system(size: 14, weight: .semibold))
                                             .foregroundStyle(HS.ink)
-                                        Text(StaffTradeType.displayLabel(presetRaw: user.tradeTypePreset, custom: user.tradeTypeCustom))
+                                        Text(person.trade)
                                             .font(.system(size: 11))
                                             .foregroundStyle(HS.slate)
                                     }
@@ -2912,7 +2942,7 @@ private struct HSAddRecipientsSheet: View {
                                 .background(HS.card)
                                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                             }
-                            .accessibilityIdentifier("hsAddRecipients.row.\(user.id)")
+                            .accessibilityIdentifier("hsAddRecipients.row.\(person.userId)")
                             .accessibilityAddTraits(isSelected ? .isSelected : [])
                             .buttonStyle(.plain)
                         }

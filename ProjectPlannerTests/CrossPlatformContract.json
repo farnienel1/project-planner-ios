@@ -139382,6 +139382,685 @@
       }
     },
     {
+      "function": "qualificationRowPlan",
+      "name": "a row linked to them, on another email",
+      "input": {
+        "person": {
+          "id": "u-ann",
+          "email": "ann@site.test"
+        },
+        "viewerLevel": "admin",
+        "operatives": [
+          {
+            "id": "OP-1",
+            "email": "old@site.test",
+            "linkedUserId": "U-ANN"
+          }
+        ],
+        "users": [
+          {
+            "id": "u-ann",
+            "email": "ann@site.test",
+            "firstName": "Ann",
+            "surname": "Lee",
+            "formerUserIds": [
+              "u-ann-old"
+            ]
+          }
+        ],
+        "listLoaded": true
+      },
+      "expected": {
+        "decision": "existing",
+        "rowId": "OP-1",
+        "viewerMayCreate": true,
+        "message": null
+      }
+    },
+    {
+      "function": "qualificationRowPlan",
+      "name": "a row stored under their old login",
+      "input": {
+        "person": {
+          "id": "u-ann",
+          "email": "ann@site.test"
+        },
+        "viewerLevel": "admin",
+        "operatives": [
+          {
+            "id": "u-ann-old",
+            "email": "old@site.test"
+          }
+        ],
+        "users": [
+          {
+            "id": "u-ann",
+            "email": "ann@site.test",
+            "firstName": "Ann",
+            "surname": "Lee",
+            "formerUserIds": [
+              "u-ann-old"
+            ]
+          }
+        ],
+        "listLoaded": true
+      },
+      "expected": {
+        "decision": "existing",
+        "rowId": "u-ann-old",
+        "viewerMayCreate": true,
+        "message": null
+      }
+    },
+    {
+      "function": "qualificationRowPlan",
+      "name": "a row on the email of their old login",
+      "input": {
+        "person": {
+          "id": "u-ann",
+          "email": "ann@site.test"
+        },
+        "viewerLevel": "admin",
+        "operatives": [
+          {
+            "id": "OP-1",
+            "email": "old@site.test"
+          }
+        ],
+        "users": [
+          {
+            "id": "u-ann",
+            "email": "ann@site.test",
+            "firstName": "Ann",
+            "surname": "Lee",
+            "formerUserIds": [
+              "u-ann-old"
+            ]
+          },
+          {
+            "id": "u-ann-old",
+            "email": "old@site.test",
+            "firstName": "Ann",
+            "surname": "Lee"
+          }
+        ],
+        "listLoaded": true
+      },
+      "expected": {
+        "decision": "existing",
+        "rowId": "OP-1",
+        "viewerMayCreate": true,
+        "message": null
+      }
+    },
+    {
+      "function": "qualificationRowPlan",
+      "name": "that email is a colleague’s now",
+      "input": {
+        "person": {
+          "id": "u-ann",
+          "email": "ann@site.test"
+        },
+        "viewerLevel": "admin",
+        "operatives": [
+          {
+            "id": "OP-1",
+            "email": "old@site.test"
+          }
+        ],
+        "users": [
+          {
+            "id": "u-ann",
+            "email": "ann@site.test",
+            "firstName": "Ann",
+            "surname": "Lee",
+            "formerUserIds": [
+              "u-ann-old"
+            ]
+          },
+          {
+            "id": "u-ann-old",
+            "email": "old@site.test",
+            "firstName": "Ann",
+            "surname": "Lee"
+          },
+          {
+            "id": "u-sam",
+            "email": "old@site.test",
+            "firstName": "Sam",
+            "surname": "Reed"
+          }
+        ],
+        "listLoaded": true
+      },
+      "expected": {
+        "decision": "create",
+        "rowId": "u-ann",
+        "viewerMayCreate": true,
+        "message": null
+      }
+    },
+    {
+      "function": "qualificationRowPlan",
+      "name": "a shared email, the row is linked to the colleague",
+      "input": {
+        "person": {
+          "id": "u-ann",
+          "email": "ann@site.test"
+        },
+        "viewerLevel": "admin",
+        "operatives": [
+          {
+            "id": "OP-1",
+            "email": "ann@site.test",
+            "linkedUserId": "u-sam"
+          }
+        ],
+        "users": [
+          {
+            "id": "u-ann",
+            "email": "ann@site.test",
+            "firstName": "Ann",
+            "surname": "Lee",
+            "formerUserIds": [
+              "u-ann-old"
+            ]
+          },
+          {
+            "id": "u-sam",
+            "email": "ann@site.test",
+            "firstName": "Sam",
+            "surname": "Reed"
+          }
+        ],
+        "listLoaded": true
+      },
+      "expected": {
+        "decision": "none",
+        "rowId": null,
+        "viewerMayCreate": true,
+        "message": "The entry on the Operatives list with this email belongs to somebody else. Give each person their own email, then try again."
+      }
+    },
+    {
+      "function": "qualificationRowPlan",
+      "name": "a shared email, the colleague opens their own row",
+      "input": {
+        "person": {
+          "id": "u-sam",
+          "email": "ann@site.test"
+        },
+        "viewerLevel": "admin",
+        "operatives": [
+          {
+            "id": "OP-1",
+            "email": "ann@site.test",
+            "linkedUserId": "u-sam"
+          }
+        ],
+        "users": [
+          {
+            "id": "u-ann",
+            "email": "ann@site.test",
+            "firstName": "Ann",
+            "surname": "Lee",
+            "formerUserIds": [
+              "u-ann-old"
+            ]
+          },
+          {
+            "id": "u-sam",
+            "email": "ann@site.test",
+            "firstName": "Sam",
+            "surname": "Reed"
+          }
+        ],
+        "listLoaded": true
+      },
+      "expected": {
+        "decision": "existing",
+        "rowId": "OP-1",
+        "viewerMayCreate": true,
+        "message": null
+      }
+    },
+    {
+      "function": "qualificationRowPlan",
+      "name": "a shared email, each has a row",
+      "input": {
+        "person": {
+          "id": "u-ann",
+          "email": "ann@site.test"
+        },
+        "viewerLevel": "admin",
+        "operatives": [
+          {
+            "id": "OP-1",
+            "email": "ann@site.test",
+            "linkedUserId": "u-sam"
+          },
+          {
+            "id": "OP-2",
+            "email": "ann@site.test",
+            "linkedUserId": "u-ann"
+          }
+        ],
+        "users": [
+          {
+            "id": "u-ann",
+            "email": "ann@site.test",
+            "firstName": "Ann",
+            "surname": "Lee",
+            "formerUserIds": [
+              "u-ann-old"
+            ]
+          },
+          {
+            "id": "u-sam",
+            "email": "ann@site.test",
+            "firstName": "Sam",
+            "surname": "Reed"
+          }
+        ],
+        "listLoaded": true
+      },
+      "expected": {
+        "decision": "existing",
+        "rowId": "OP-2",
+        "viewerMayCreate": true,
+        "message": null
+      }
+    },
+    {
+      "function": "qualificationRowPlan",
+      "name": "a shared email, the other account never joined",
+      "input": {
+        "person": {
+          "id": "u-ann",
+          "email": "ann@site.test"
+        },
+        "viewerLevel": "admin",
+        "operatives": [
+          {
+            "id": "OP-1",
+            "email": "ann@site.test",
+            "linkedUserId": "u-anne"
+          }
+        ],
+        "users": [
+          {
+            "id": "u-ann",
+            "email": "ann@site.test",
+            "firstName": "Ann",
+            "surname": "Lee",
+            "formerUserIds": [
+              "u-ann-old"
+            ]
+          },
+          {
+            "id": "u-anne",
+            "email": "ann@site.test",
+            "firstName": "Anne",
+            "surname": "Lee",
+            "passwordSet": false
+          }
+        ],
+        "listLoaded": true
+      },
+      "expected": {
+        "decision": "existing",
+        "rowId": "OP-1",
+        "viewerMayCreate": true,
+        "message": null
+      }
+    },
+    {
+      "function": "qualificationRowPlan",
+      "name": "a shared email, the other account is inactive",
+      "input": {
+        "person": {
+          "id": "u-ann",
+          "email": "ann@site.test"
+        },
+        "viewerLevel": "admin",
+        "operatives": [
+          {
+            "id": "OP-1",
+            "email": "ann@site.test",
+            "linkedUserId": "u-anne"
+          }
+        ],
+        "users": [
+          {
+            "id": "u-ann",
+            "email": "ann@site.test",
+            "firstName": "Ann",
+            "surname": "Lee",
+            "formerUserIds": [
+              "u-ann-old"
+            ]
+          },
+          {
+            "id": "u-anne",
+            "email": "ann@site.test",
+            "firstName": "Anne",
+            "surname": "Lee",
+            "isActive": false
+          }
+        ],
+        "listLoaded": true
+      },
+      "expected": {
+        "decision": "existing",
+        "rowId": "OP-1",
+        "viewerMayCreate": true,
+        "message": null
+      }
+    },
+    {
+      "function": "qualificationRowPlan",
+      "name": "the row on the email of their old login is somebody else’s",
+      "input": {
+        "person": {
+          "id": "u-ann",
+          "email": "ann@site.test"
+        },
+        "viewerLevel": "admin",
+        "operatives": [
+          {
+            "id": "OP-1",
+            "email": "old@site.test",
+            "firstName": "Bob",
+            "lastName": "Cole"
+          }
+        ],
+        "users": [
+          {
+            "id": "u-ann",
+            "email": "ann@site.test",
+            "firstName": "Ann",
+            "surname": "Lee",
+            "formerUserIds": [
+              "u-ann-old"
+            ]
+          },
+          {
+            "id": "u-ann-old",
+            "email": "old@site.test",
+            "firstName": "Ann",
+            "surname": "Lee"
+          }
+        ],
+        "listLoaded": true
+      },
+      "expected": {
+        "decision": "create",
+        "rowId": "u-ann",
+        "viewerMayCreate": true,
+        "message": null
+      }
+    },
+    {
+      "function": "qualificationRowPlan",
+      "name": "a link to nobody known",
+      "input": {
+        "person": {
+          "id": "u-ann",
+          "email": "ann@site.test"
+        },
+        "viewerLevel": "admin",
+        "operatives": [
+          {
+            "id": "OP-1",
+            "email": "ann@site.test",
+            "linkedUserId": "u-gone"
+          }
+        ],
+        "users": [
+          {
+            "id": "u-ann",
+            "email": "ann@site.test",
+            "firstName": "Ann",
+            "surname": "Lee",
+            "formerUserIds": [
+              "u-ann-old"
+            ]
+          }
+        ],
+        "listLoaded": true
+      },
+      "expected": {
+        "decision": "existing",
+        "rowId": "OP-1",
+        "viewerMayCreate": true,
+        "message": null
+      }
+    },
+    {
+      "function": "qualificationRowPlan",
+      "name": "a colleague of the same name is not them",
+      "input": {
+        "person": {
+          "id": "u-ann",
+          "email": "ann@site.test"
+        },
+        "viewerLevel": "admin",
+        "operatives": [
+          {
+            "id": "OP-1",
+            "email": "lee@site.test",
+            "linkedUserId": "u-lee"
+          }
+        ],
+        "users": [
+          {
+            "id": "u-ann",
+            "email": "ann@site.test",
+            "firstName": "Ann",
+            "surname": "Lee",
+            "formerUserIds": [
+              "u-ann-old"
+            ]
+          },
+          {
+            "id": "u-lee",
+            "email": "lee@site.test",
+            "firstName": "Ann",
+            "surname": "Lee"
+          }
+        ],
+        "listLoaded": true
+      },
+      "expected": {
+        "decision": "create",
+        "rowId": "u-ann",
+        "viewerMayCreate": true,
+        "message": null
+      }
+    },
+    {
+      "function": "operativeRowDuplicateOf",
+      "name": "1.184.0: they have a row under their old login",
+      "input": {
+        "organizationId": "org-1",
+        "operatives": [
+          {
+            "id": "u-ann-old",
+            "data": {
+              "organizationId": "org-1",
+              "passwordSet": true,
+              "email": "old@site.test"
+            }
+          }
+        ],
+        "users": [
+          {
+            "id": "u-ann",
+            "data": {
+              "organizationId": "org-1",
+              "passwordSet": true,
+              "email": "ann@site.test",
+              "firstName": "Ann",
+              "surname": "Lee",
+              "formerUserIds": [
+                "u-ann-old"
+              ]
+            }
+          }
+        ],
+        "matchUsersByEmail": true,
+        "draft": {
+          "id": "u-ann",
+          "email": "ann@site.test"
+        }
+      },
+      "expected": {
+        "existingRowId": "u-ann-old",
+        "reason": "account",
+        "accountId": "u-ann"
+      }
+    },
+    {
+      "function": "operativeRowDuplicateOf",
+      "name": "1.184.0: they have a row on the email of their old login",
+      "input": {
+        "organizationId": "org-1",
+        "operatives": [
+          {
+            "id": "OP-1",
+            "data": {
+              "organizationId": "org-1",
+              "passwordSet": true,
+              "email": "old@site.test"
+            }
+          }
+        ],
+        "users": [
+          {
+            "id": "u-ann",
+            "data": {
+              "organizationId": "org-1",
+              "passwordSet": true,
+              "email": "ann@site.test",
+              "firstName": "Ann",
+              "surname": "Lee",
+              "formerUserIds": [
+                "u-ann-old"
+              ]
+            }
+          },
+          {
+            "id": "u-ann-old",
+            "data": {
+              "organizationId": "org-1",
+              "passwordSet": true,
+              "email": "old@site.test",
+              "firstName": "Ann",
+              "surname": "Lee"
+            }
+          }
+        ],
+        "matchUsersByEmail": true,
+        "draft": {
+          "id": "u-ann",
+          "email": "ann@site.test"
+        }
+      },
+      "expected": {
+        "existingRowId": "OP-1",
+        "reason": "account",
+        "accountId": "u-ann"
+      }
+    },
+    {
+      "function": "operativeRowDuplicateOf",
+      "name": "1.184.0: a row of a colleague with the same name is no reason to refuse",
+      "input": {
+        "organizationId": "org-1",
+        "operatives": [
+          {
+            "id": "OP-1",
+            "data": {
+              "organizationId": "org-1",
+              "passwordSet": true,
+              "email": "lee@site.test",
+              "linkedUserId": "u-lee"
+            }
+          }
+        ],
+        "users": [
+          {
+            "id": "u-ann",
+            "data": {
+              "organizationId": "org-1",
+              "passwordSet": true,
+              "email": "ann@site.test",
+              "firstName": "Ann",
+              "surname": "Lee",
+              "formerUserIds": [
+                "u-ann-old"
+              ]
+            }
+          },
+          {
+            "id": "u-lee",
+            "data": {
+              "organizationId": "org-1",
+              "passwordSet": true,
+              "email": "lee@site.test",
+              "firstName": "Ann",
+              "surname": "Lee"
+            }
+          }
+        ],
+        "matchUsersByEmail": true,
+        "draft": {
+          "id": "u-ann",
+          "email": "ann@site.test"
+        }
+      },
+      "expected": null
+    },
+    {
+      "function": "operativeRowDuplicateOf",
+      "name": "1.184.0: an old row that is switched off never blocks",
+      "input": {
+        "organizationId": "org-1",
+        "operatives": [
+          {
+            "id": "u-ann-old",
+            "data": {
+              "organizationId": "org-1",
+              "passwordSet": true,
+              "email": "old@site.test",
+              "isActive": false
+            }
+          }
+        ],
+        "users": [
+          {
+            "id": "u-ann",
+            "data": {
+              "organizationId": "org-1",
+              "passwordSet": true,
+              "email": "ann@site.test",
+              "firstName": "Ann",
+              "surname": "Lee",
+              "formerUserIds": [
+                "u-ann-old"
+              ]
+            }
+          }
+        ],
+        "matchUsersByEmail": true,
+        "draft": {
+          "id": "u-ann",
+          "email": "ann@site.test"
+        }
+      },
+      "expected": null
+    },
+    {
       "function": "qualificationRowCreateDocument",
       "name": "pay on the row",
       "input": {
@@ -172007,6 +172686,2362 @@
       }
     },
     {
+      "function": "orgComplianceShareLinkRowText",
+      "name": "Europe/London",
+      "args": [
+        {
+          "id": "link-1",
+          "documents": [
+            "insurance:doc-1",
+            "insurance:doc-2",
+            "accreditations:doc-3"
+          ],
+          "createdAtMs": 1796997900000,
+          "expiresAtMs": 1797602700000,
+          "openCount": 2,
+          "lastOpenedAtMs": null,
+          "state": "active",
+          "creatorStopped": false
+        },
+        "Europe/London"
+      ],
+      "expected": {
+        "text": "3 documents · Expires 18 Dec 2026, 14:05 · Opened 2 times",
+        "title": "3 documents",
+        "detail": "Expires 18 Dec 2026, 14:05 · Opened 2 times",
+        "warning": null
+      }
+    },
+    {
+      "function": "orgComplianceShareLinkRowText",
+      "name": "Australia/Sydney",
+      "args": [
+        {
+          "id": "link-1",
+          "documents": [
+            "insurance:doc-1",
+            "insurance:doc-2",
+            "accreditations:doc-3"
+          ],
+          "createdAtMs": 1796997900000,
+          "expiresAtMs": 1797602700000,
+          "openCount": 2,
+          "lastOpenedAtMs": null,
+          "state": "active",
+          "creatorStopped": false
+        },
+        "Australia/Sydney"
+      ],
+      "expected": {
+        "text": "3 documents · Expires 19 Dec 2026, 01:05 · Opened 2 times",
+        "title": "3 documents",
+        "detail": "Expires 19 Dec 2026, 01:05 · Opened 2 times",
+        "warning": null
+      }
+    },
+    {
+      "function": "orgComplianceShareLinkRowText",
+      "name": "one document, opened once, no end stored",
+      "args": [
+        {
+          "id": "link-1",
+          "documents": [
+            "insurance:doc-1"
+          ],
+          "createdAtMs": 1796997900000,
+          "expiresAtMs": null,
+          "openCount": 1,
+          "lastOpenedAtMs": null,
+          "state": "active",
+          "creatorStopped": false
+        },
+        "Europe/London"
+      ],
+      "expected": {
+        "text": "1 document · Opened 1 time",
+        "title": "1 document",
+        "detail": "Opened 1 time",
+        "warning": null
+      }
+    },
+    {
+      "function": "orgComplianceShareLinkRowText",
+      "name": "stopped, its creator is no longer an admin",
+      "args": [
+        {
+          "id": "link-1",
+          "documents": [
+            "insurance:doc-1",
+            "insurance:doc-2",
+            "accreditations:doc-3"
+          ],
+          "createdAtMs": 1796997900000,
+          "expiresAtMs": 1797602700000,
+          "openCount": 2,
+          "lastOpenedAtMs": null,
+          "state": "active",
+          "creatorStopped": true
+        },
+        "Europe/London"
+      ],
+      "expected": {
+        "text": "3 documents · Expires 18 Dec 2026, 14:05 · Opened 2 times · Stopped — creator is no longer an admin",
+        "title": "3 documents",
+        "detail": "Expires 18 Dec 2026, 14:05 · Opened 2 times",
+        "warning": "Stopped — creator is no longer an admin"
+      }
+    },
+    {
+      "function": "companyMapCentreQuery",
+      "name": "the whole address",
+      "args": [
+        {
+          "hasOfficeAddress": true,
+          "officeAddressLine1": " 1 High Street ",
+          "officeAddressLine2": "Unit 4",
+          "officeCity": "Leeds",
+          "officeCounty": "",
+          "officePostcode": "LS1 1AA"
+        }
+      ],
+      "expected": "1 High Street, Unit 4, Leeds, LS1 1AA"
+    },
+    {
+      "function": "companyMapCentreQuery",
+      "name": "no office address",
+      "args": [
+        {
+          "hasOfficeAddress": false,
+          "officeAddressLine1": " 1 High Street ",
+          "officeAddressLine2": "Unit 4",
+          "officeCity": "Leeds",
+          "officeCounty": "",
+          "officePostcode": "LS1 1AA"
+        }
+      ],
+      "expected": null
+    },
+    {
+      "function": "companyMapCentre",
+      "name": "found",
+      "args": [
+        {
+          "geocoded": {
+            "latitude": 53.79,
+            "longitude": -1.54
+          },
+          "countryCode": "GB"
+        }
+      ],
+      "expected": {
+        "latitude": 53.79,
+        "longitude": -1.54
+      }
+    },
+    {
+      "function": "companyMapCentre",
+      "name": "the map says 0, 0",
+      "args": [
+        {
+          "geocoded": {
+            "latitude": 0,
+            "longitude": 0
+          },
+          "countryCode": "GB"
+        }
+      ],
+      "expected": {
+        "latitude": 51.5074,
+        "longitude": -0.1278
+      }
+    },
+    {
+      "function": "companyMapCentre",
+      "name": "not found, GB",
+      "args": [
+        {
+          "geocoded": null,
+          "countryCode": "GB"
+        }
+      ],
+      "expected": {
+        "latitude": 51.5074,
+        "longitude": -0.1278
+      }
+    },
+    {
+      "function": "companyMapCentre",
+      "name": "not found, ie",
+      "args": [
+        {
+          "geocoded": null,
+          "countryCode": "ie"
+        }
+      ],
+      "expected": {
+        "latitude": 53.3498,
+        "longitude": -6.2603
+      }
+    },
+    {
+      "function": "companyMapCentre",
+      "name": "not found, ZA",
+      "args": [
+        {
+          "geocoded": null,
+          "countryCode": "ZA"
+        }
+      ],
+      "expected": {
+        "latitude": 51.5074,
+        "longitude": -0.1278
+      }
+    },
+    {
+      "function": "companyMapCentreStays",
+      "name": "nothing of the address changed",
+      "args": [
+        {
+          "hasOfficeAddress": true,
+          "officeAddressLine1": " 1 High Street ",
+          "officeAddressLine2": "Unit 4",
+          "officeCity": "Leeds",
+          "officeCounty": "",
+          "officePostcode": "LS1 1AA",
+          "countryCode": "GB"
+        },
+        {
+          "hasOfficeAddress": true,
+          "officeAddressLine1": " 1 High Street ",
+          "officeAddressLine2": "Unit 4",
+          "officeCity": "Leeds",
+          "officeCounty": "",
+          "officePostcode": "LS1 1AA",
+          "countryCode": "GB",
+          "defaultLatitude": 53.79,
+          "defaultLongitude": -1.54
+        }
+      ],
+      "expected": true
+    },
+    {
+      "function": "companyMapCentreStays",
+      "name": "another street",
+      "args": [
+        {
+          "hasOfficeAddress": true,
+          "officeAddressLine1": "2 High Street",
+          "officeAddressLine2": "Unit 4",
+          "officeCity": "Leeds",
+          "officeCounty": "",
+          "officePostcode": "LS1 1AA",
+          "countryCode": "GB"
+        },
+        {
+          "hasOfficeAddress": true,
+          "officeAddressLine1": " 1 High Street ",
+          "officeAddressLine2": "Unit 4",
+          "officeCity": "Leeds",
+          "officeCounty": "",
+          "officePostcode": "LS1 1AA",
+          "countryCode": "GB",
+          "defaultLatitude": 53.79,
+          "defaultLongitude": -1.54
+        }
+      ],
+      "expected": false
+    },
+    {
+      "function": "companyMapCentreStays",
+      "name": "another country",
+      "args": [
+        {
+          "hasOfficeAddress": true,
+          "officeAddressLine1": " 1 High Street ",
+          "officeAddressLine2": "Unit 4",
+          "officeCity": "Leeds",
+          "officeCounty": "",
+          "officePostcode": "LS1 1AA",
+          "countryCode": "IE"
+        },
+        {
+          "hasOfficeAddress": true,
+          "officeAddressLine1": " 1 High Street ",
+          "officeAddressLine2": "Unit 4",
+          "officeCity": "Leeds",
+          "officeCounty": "",
+          "officePostcode": "LS1 1AA",
+          "countryCode": "GB",
+          "defaultLatitude": 53.79,
+          "defaultLongitude": -1.54
+        }
+      ],
+      "expected": false
+    },
+    {
+      "function": "companyMapCentreStays",
+      "name": "the capital, not found last time",
+      "args": [
+        {
+          "hasOfficeAddress": true,
+          "officeAddressLine1": " 1 High Street ",
+          "officeAddressLine2": "Unit 4",
+          "officeCity": "Leeds",
+          "officeCounty": "",
+          "officePostcode": "LS1 1AA",
+          "countryCode": "GB"
+        },
+        {
+          "hasOfficeAddress": true,
+          "officeAddressLine1": " 1 High Street ",
+          "officeAddressLine2": "Unit 4",
+          "officeCity": "Leeds",
+          "officeCounty": "",
+          "officePostcode": "LS1 1AA",
+          "countryCode": "GB",
+          "defaultLatitude": 51.5074,
+          "defaultLongitude": -0.1278
+        }
+      ],
+      "expected": false
+    },
+    {
+      "function": "companyMapCentreStays",
+      "name": "no centre stored",
+      "args": [
+        {
+          "hasOfficeAddress": true,
+          "officeAddressLine1": " 1 High Street ",
+          "officeAddressLine2": "Unit 4",
+          "officeCity": "Leeds",
+          "officeCounty": "",
+          "officePostcode": "LS1 1AA",
+          "countryCode": "GB"
+        },
+        {
+          "hasOfficeAddress": true,
+          "officeAddressLine1": " 1 High Street ",
+          "officeAddressLine2": "Unit 4",
+          "officeCity": "Leeds",
+          "officeCounty": "",
+          "officePostcode": "LS1 1AA",
+          "countryCode": "GB",
+          "defaultLatitude": null,
+          "defaultLongitude": null
+        }
+      ],
+      "expected": false
+    },
+    {
+      "function": "companyMapCentreStays",
+      "name": "nothing stored",
+      "args": [
+        {
+          "hasOfficeAddress": true,
+          "officeAddressLine1": " 1 High Street ",
+          "officeAddressLine2": "Unit 4",
+          "officeCity": "Leeds",
+          "officeCounty": "",
+          "officePostcode": "LS1 1AA",
+          "countryCode": "GB"
+        },
+        null
+      ],
+      "expected": false
+    },
+    {
+      "function": "nextRamsVersion",
+      "name": "ROOF rams",
+      "args": [
+        [
+          {
+            "id": "rams-1",
+            "title": "Roof RAMS",
+            "version": 1,
+            "status": "live"
+          },
+          {
+            "id": "rams-2",
+            "title": "Roof RAMS",
+            "version": "3",
+            "status": "Active"
+          },
+          {
+            "id": "rams-3",
+            "title": "Lift plan"
+          }
+        ],
+        "ROOF rams"
+      ],
+      "expected": 4
+    },
+    {
+      "function": "nextRamsVersion",
+      "name": "Lift plan",
+      "args": [
+        [
+          {
+            "id": "rams-1",
+            "title": "Roof RAMS",
+            "version": 1,
+            "status": "live"
+          },
+          {
+            "id": "rams-2",
+            "title": "Roof RAMS",
+            "version": "3",
+            "status": "Active"
+          },
+          {
+            "id": "rams-3",
+            "title": "Lift plan"
+          }
+        ],
+        "Lift plan"
+      ],
+      "expected": 2
+    },
+    {
+      "function": "nextRamsVersion",
+      "name": "Scaffold",
+      "args": [
+        [
+          {
+            "id": "rams-1",
+            "title": "Roof RAMS",
+            "version": 1,
+            "status": "live"
+          },
+          {
+            "id": "rams-2",
+            "title": "Roof RAMS",
+            "version": "3",
+            "status": "Active"
+          },
+          {
+            "id": "rams-3",
+            "title": "Lift plan"
+          }
+        ],
+        "Scaffold"
+      ],
+      "expected": 1
+    },
+    {
+      "function": "newRamsDocument",
+      "name": "the title was used before",
+      "args": [
+        {
+          "id": "new-1",
+          "title": " roof rams ",
+          "nowMs": 1797861900000,
+          "fileURL": "https://files.example/new-1",
+          "fileName": "roof.pdf",
+          "stored": [
+            {
+              "id": "rams-1",
+              "title": "Roof RAMS",
+              "version": 1,
+              "status": "live"
+            },
+            {
+              "id": "rams-2",
+              "title": "Roof RAMS",
+              "version": "3",
+              "status": "Active"
+            },
+            {
+              "id": "rams-3",
+              "title": "Lift plan"
+            }
+          ],
+          "trade": "Roofing",
+          "reviewDateMs": 1797948300000,
+          "attachedDocTitles": [
+            "Method"
+          ]
+        }
+      ],
+      "expected": {
+        "row": {
+          "id": "new-1",
+          "title": "roof rams",
+          "trade": "Roofing",
+          "version": 4,
+          "status": "Active",
+          "uploadedAt": 1797861900000,
+          "reviewDate": 1797948300000,
+          "attachedDocTitles": [
+            "Method"
+          ],
+          "fileURL": "https://files.example/new-1",
+          "fileName": "roof.pdf"
+        },
+        "timestampFields": [
+          "uploadedAt",
+          "reviewDate"
+        ]
+      }
+    },
+    {
+      "function": "newRamsDocument",
+      "name": "a new title, no file",
+      "args": [
+        {
+          "id": "new-1",
+          "title": "Scaffold",
+          "nowMs": 1797861900000,
+          "stored": [
+            {
+              "id": "rams-1",
+              "title": "Roof RAMS",
+              "version": 1,
+              "status": "live"
+            },
+            {
+              "id": "rams-2",
+              "title": "Roof RAMS",
+              "version": "3",
+              "status": "Active"
+            },
+            {
+              "id": "rams-3",
+              "title": "Lift plan"
+            }
+          ],
+          "trade": "General"
+        }
+      ],
+      "expected": {
+        "row": {
+          "id": "new-1",
+          "title": "Scaffold",
+          "trade": "General",
+          "version": 1,
+          "status": "Active",
+          "uploadedAt": 1797861900000
+        },
+        "timestampFields": [
+          "uploadedAt"
+        ]
+      }
+    },
+    {
+      "function": "newRamsDocument",
+      "name": "stored already",
+      "args": [
+        {
+          "id": "RAMS-1",
+          "title": " roof rams ",
+          "nowMs": 1797861900000,
+          "fileURL": "https://files.example/new-1",
+          "fileName": "roof.pdf",
+          "stored": [
+            {
+              "id": "rams-1",
+              "title": "Roof RAMS",
+              "version": 1,
+              "status": "live"
+            },
+            {
+              "id": "rams-2",
+              "title": "Roof RAMS",
+              "version": "3",
+              "status": "Active"
+            },
+            {
+              "id": "rams-3",
+              "title": "Lift plan"
+            }
+          ],
+          "trade": "Roofing"
+        }
+      ],
+      "expected": null
+    },
+    {
+      "function": "newOtherHealthSafetyDocument",
+      "name": "for the trade",
+      "args": [
+        {
+          "id": "new-1",
+          "title": " roof rams ",
+          "nowMs": 1797861900000,
+          "fileURL": "https://files.example/new-1",
+          "fileName": "roof.pdf",
+          "stored": [],
+          "trade": "Roofing"
+        }
+      ],
+      "expected": {
+        "row": {
+          "id": "new-1",
+          "title": "roof rams",
+          "trade": "Roofing",
+          "category": "Trade",
+          "uploadedAt": 1797861900000,
+          "fileURL": "https://files.example/new-1",
+          "fileName": "roof.pdf",
+          "issuableToClient": false
+        },
+        "timestampFields": [
+          "uploadedAt"
+        ]
+      }
+    },
+    {
+      "function": "newOtherHealthSafetyDocument",
+      "name": "for the whole site, for the client too",
+      "args": [
+        {
+          "id": "new-1",
+          "title": " roof rams ",
+          "nowMs": 1797861900000,
+          "fileURL": "https://files.example/new-1",
+          "fileName": "roof.pdf",
+          "stored": [],
+          "siteWide": true,
+          "issuableToClient": true
+        }
+      ],
+      "expected": {
+        "row": {
+          "id": "new-1",
+          "title": "roof rams",
+          "category": "site_wide",
+          "uploadedAt": 1797861900000,
+          "fileURL": "https://files.example/new-1",
+          "fileName": "roof.pdf",
+          "issuableToClient": true
+        },
+        "timestampFields": [
+          "uploadedAt"
+        ]
+      }
+    },
+    {
+      "function": "newOtherHealthSafetyDocument",
+      "name": "stored already",
+      "args": [
+        {
+          "id": "new-1",
+          "title": " roof rams ",
+          "nowMs": 1797861900000,
+          "fileURL": "https://files.example/new-1",
+          "fileName": "roof.pdf",
+          "stored": [
+            {
+              "id": "new-1"
+            }
+          ]
+        }
+      ],
+      "expected": null
+    },
+    {
+      "function": "newCompanyToolboxTalk",
+      "name": "for two trades",
+      "args": [
+        {
+          "id": "new-1",
+          "title": " roof rams ",
+          "nowMs": 1797861900000,
+          "fileURL": "https://files.example/new-1",
+          "fileName": "roof.pdf",
+          "stored": [],
+          "category": "working at height",
+          "trades": [
+            "Roofing",
+            "Electrician"
+          ],
+          "purpose": " Why ",
+          "keyPoints": [
+            " One ",
+            ""
+          ],
+          "ownerOrganizationId": "org-1"
+        }
+      ],
+      "expected": {
+        "row": {
+          "id": "new-1",
+          "title": "roof rams",
+          "category": "Working at height",
+          "isGeneral": false,
+          "trades": [
+            "Roofing",
+            "Electrician"
+          ],
+          "purpose": "Why",
+          "keyPoints": [
+            "One"
+          ],
+          "source": "uploaded",
+          "ownerOrganizationId": "org-1",
+          "status": "approved",
+          "version": 1,
+          "updatedAt": 1797861900000,
+          "fileURL": "https://files.example/new-1"
+        },
+        "timestampFields": [
+          "updatedAt"
+        ]
+      }
+    },
+    {
+      "function": "newCompanyToolboxTalk",
+      "name": "a general one",
+      "args": [
+        {
+          "id": "new-1",
+          "title": " roof rams ",
+          "nowMs": 1797861900000,
+          "fileURL": "https://files.example/new-1",
+          "fileName": "roof.pdf",
+          "stored": [],
+          "general": true,
+          "trades": [
+            "Roofing"
+          ]
+        }
+      ],
+      "expected": {
+        "row": {
+          "id": "new-1",
+          "title": "roof rams",
+          "category": "General",
+          "isGeneral": true,
+          "trades": [],
+          "purpose": "",
+          "keyPoints": [],
+          "source": "uploaded",
+          "ownerOrganizationId": "",
+          "status": "approved",
+          "version": 1,
+          "updatedAt": 1797861900000,
+          "fileURL": "https://files.example/new-1"
+        },
+        "timestampFields": [
+          "updatedAt"
+        ]
+      }
+    },
+    {
+      "function": "newCompanyToolboxTalk",
+      "name": "stored already",
+      "args": [
+        {
+          "id": "new-1",
+          "title": " roof rams ",
+          "nowMs": 1797861900000,
+          "fileURL": "https://files.example/new-1",
+          "fileName": "roof.pdf",
+          "stored": [
+            {
+              "id": "new-1"
+            }
+          ]
+        }
+      ],
+      "expected": null
+    },
+    {
+      "function": "ramsDocumentStatus",
+      "name": "Active",
+      "args": [
+        "Active"
+      ],
+      "expected": {
+        "text": "Active",
+        "active": true
+      }
+    },
+    {
+      "function": "ramsDocumentStatus",
+      "name": "live",
+      "args": [
+        "live"
+      ],
+      "expected": {
+        "text": "Active",
+        "active": true
+      }
+    },
+    {
+      "function": "ramsDocumentStatus",
+      "name": "draft",
+      "args": [
+        "draft"
+      ],
+      "expected": {
+        "text": "Draft",
+        "active": false
+      }
+    },
+    {
+      "function": "ramsRecipientChoices",
+      "name": "everybody who can sign",
+      "args": [
+        {
+          "users": [
+            {
+              "id": "u-ann",
+              "firstName": "Ann",
+              "surname": "Roe",
+              "email": "ann@site.example",
+              "role": "manager",
+              "isActive": true,
+              "passwordSet": true,
+              "permissions": {
+                "manager": true
+              }
+            },
+            {
+              "id": "u-bob",
+              "firstName": "Bob",
+              "surname": "Lee",
+              "email": "bob@site.example",
+              "formerUserIds": [
+                "old-bob"
+              ],
+              "role": "operative",
+              "isActive": true,
+              "passwordSet": true,
+              "permissions": {
+                "operativeMode": true
+              }
+            },
+            {
+              "id": "u-cat",
+              "firstName": "Cat",
+              "surname": "Ray",
+              "email": "cat@site.example",
+              "role": "operative",
+              "isActive": true,
+              "passwordSet": true,
+              "permissions": {
+                "operativeMode": true
+              }
+            },
+            {
+              "id": "u-dee",
+              "firstName": "Dee",
+              "surname": "May",
+              "email": "dee@site.example",
+              "role": "operative",
+              "isActive": true,
+              "passwordSet": false,
+              "permissions": {
+                "operativeMode": true
+              }
+            }
+          ],
+          "jobId": "job-1",
+          "bookings": [
+            {
+              "projectId": "JOB-1",
+              "operativeId": "old-bob",
+              "status": "confirmed"
+            },
+            {
+              "projectId": "job-1",
+              "operativeId": "u-dee",
+              "status": "confirmed"
+            },
+            {
+              "projectId": "job-2",
+              "operativeId": "u-cat",
+              "status": "confirmed"
+            }
+          ],
+          "managerSiteBookings": [
+            {
+              "locationId": "job-1",
+              "locationType": "project",
+              "userId": "u-ann"
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "trades": [
+          "All",
+          "Live",
+          "General"
+        ],
+        "groups": [
+          {
+            "trade": "General",
+            "people": [
+              {
+                "userId": "u-ann",
+                "name": "Ann Roe",
+                "email": "ann@site.example",
+                "trade": "General",
+                "live": true
+              },
+              {
+                "userId": "u-bob",
+                "name": "Bob Lee",
+                "email": "bob@site.example",
+                "trade": "General",
+                "live": true
+              },
+              {
+                "userId": "u-cat",
+                "name": "Cat Ray",
+                "email": "cat@site.example",
+                "trade": "General",
+                "live": false
+              }
+            ]
+          }
+        ],
+        "eligibleUserIds": [
+          "u-ann",
+          "u-bob",
+          "u-cat"
+        ],
+        "liveUserIds": [
+          "u-ann",
+          "u-bob"
+        ],
+        "emptyText": "No people match this search.",
+        "bookedText": null
+      }
+    },
+    {
+      "function": "ramsRecipientChoices",
+      "name": "the people booked on the job",
+      "args": [
+        {
+          "users": [
+            {
+              "id": "u-ann",
+              "firstName": "Ann",
+              "surname": "Roe",
+              "email": "ann@site.example",
+              "role": "manager",
+              "isActive": true,
+              "passwordSet": true,
+              "permissions": {
+                "manager": true
+              }
+            },
+            {
+              "id": "u-bob",
+              "firstName": "Bob",
+              "surname": "Lee",
+              "email": "bob@site.example",
+              "formerUserIds": [
+                "old-bob"
+              ],
+              "role": "operative",
+              "isActive": true,
+              "passwordSet": true,
+              "permissions": {
+                "operativeMode": true
+              }
+            },
+            {
+              "id": "u-cat",
+              "firstName": "Cat",
+              "surname": "Ray",
+              "email": "cat@site.example",
+              "role": "operative",
+              "isActive": true,
+              "passwordSet": true,
+              "permissions": {
+                "operativeMode": true
+              }
+            },
+            {
+              "id": "u-dee",
+              "firstName": "Dee",
+              "surname": "May",
+              "email": "dee@site.example",
+              "role": "operative",
+              "isActive": true,
+              "passwordSet": false,
+              "permissions": {
+                "operativeMode": true
+              }
+            }
+          ],
+          "jobId": "job-1",
+          "bookings": [
+            {
+              "projectId": "JOB-1",
+              "operativeId": "old-bob",
+              "status": "confirmed"
+            },
+            {
+              "projectId": "job-1",
+              "operativeId": "u-dee",
+              "status": "confirmed"
+            },
+            {
+              "projectId": "job-2",
+              "operativeId": "u-cat",
+              "status": "confirmed"
+            }
+          ],
+          "managerSiteBookings": [
+            {
+              "locationId": "job-1",
+              "locationType": "project",
+              "userId": "u-ann"
+            }
+          ],
+          "trade": "Live"
+        }
+      ],
+      "expected": {
+        "trades": [
+          "All",
+          "Live",
+          "General"
+        ],
+        "groups": [
+          {
+            "trade": "General",
+            "people": [
+              {
+                "userId": "u-ann",
+                "name": "Ann Roe",
+                "email": "ann@site.example",
+                "trade": "General",
+                "live": true
+              },
+              {
+                "userId": "u-bob",
+                "name": "Bob Lee",
+                "email": "bob@site.example",
+                "trade": "General",
+                "live": true
+              }
+            ]
+          }
+        ],
+        "eligibleUserIds": [
+          "u-ann",
+          "u-bob",
+          "u-cat"
+        ],
+        "liveUserIds": [
+          "u-ann",
+          "u-bob"
+        ],
+        "emptyText": "No people match this search.",
+        "bookedText": null
+      }
+    },
+    {
+      "function": "ramsRecipientChoices",
+      "name": "nobody booked",
+      "args": [
+        {
+          "users": [
+            {
+              "id": "u-ann",
+              "firstName": "Ann",
+              "surname": "Roe",
+              "email": "ann@site.example",
+              "role": "manager",
+              "isActive": true,
+              "passwordSet": true,
+              "permissions": {
+                "manager": true
+              }
+            },
+            {
+              "id": "u-bob",
+              "firstName": "Bob",
+              "surname": "Lee",
+              "email": "bob@site.example",
+              "formerUserIds": [
+                "old-bob"
+              ],
+              "role": "operative",
+              "isActive": true,
+              "passwordSet": true,
+              "permissions": {
+                "operativeMode": true
+              }
+            },
+            {
+              "id": "u-cat",
+              "firstName": "Cat",
+              "surname": "Ray",
+              "email": "cat@site.example",
+              "role": "operative",
+              "isActive": true,
+              "passwordSet": true,
+              "permissions": {
+                "operativeMode": true
+              }
+            },
+            {
+              "id": "u-dee",
+              "firstName": "Dee",
+              "surname": "May",
+              "email": "dee@site.example",
+              "role": "operative",
+              "isActive": true,
+              "passwordSet": false,
+              "permissions": {
+                "operativeMode": true
+              }
+            }
+          ],
+          "jobId": "job-1",
+          "bookings": [],
+          "managerSiteBookings": [],
+          "trade": "Live"
+        }
+      ],
+      "expected": {
+        "trades": [
+          "All",
+          "Live",
+          "General"
+        ],
+        "groups": [],
+        "eligibleUserIds": [
+          "u-ann",
+          "u-bob",
+          "u-cat"
+        ],
+        "liveUserIds": [],
+        "emptyText": "Nobody who can sign is booked on this job. Choose the people under \"All\".",
+        "bookedText": "Nobody who can sign is booked on this job. Choose the people under \"All\"."
+      }
+    },
+    {
+      "function": "ramsRecipientChoices",
+      "name": "everybody booked was asked",
+      "args": [
+        {
+          "users": [
+            {
+              "id": "u-ann",
+              "firstName": "Ann",
+              "surname": "Roe",
+              "email": "ann@site.example",
+              "role": "manager",
+              "isActive": true,
+              "passwordSet": true,
+              "permissions": {
+                "manager": true
+              }
+            },
+            {
+              "id": "u-bob",
+              "firstName": "Bob",
+              "surname": "Lee",
+              "email": "bob@site.example",
+              "formerUserIds": [
+                "old-bob"
+              ],
+              "role": "operative",
+              "isActive": true,
+              "passwordSet": true,
+              "permissions": {
+                "operativeMode": true
+              }
+            },
+            {
+              "id": "u-cat",
+              "firstName": "Cat",
+              "surname": "Ray",
+              "email": "cat@site.example",
+              "role": "operative",
+              "isActive": true,
+              "passwordSet": true,
+              "permissions": {
+                "operativeMode": true
+              }
+            },
+            {
+              "id": "u-dee",
+              "firstName": "Dee",
+              "surname": "May",
+              "email": "dee@site.example",
+              "role": "operative",
+              "isActive": true,
+              "passwordSet": false,
+              "permissions": {
+                "operativeMode": true
+              }
+            }
+          ],
+          "jobId": "job-1",
+          "bookings": [
+            {
+              "projectId": "JOB-1",
+              "operativeId": "old-bob",
+              "status": "confirmed"
+            },
+            {
+              "projectId": "job-1",
+              "operativeId": "u-dee",
+              "status": "confirmed"
+            },
+            {
+              "projectId": "job-2",
+              "operativeId": "u-cat",
+              "status": "confirmed"
+            }
+          ],
+          "managerSiteBookings": [
+            {
+              "locationId": "job-1",
+              "locationType": "project",
+              "userId": "u-ann"
+            }
+          ],
+          "alreadySentUserIds": [
+            "u-ann",
+            "old-bob"
+          ],
+          "trade": "Live"
+        }
+      ],
+      "expected": {
+        "trades": [
+          "All",
+          "Live",
+          "General"
+        ],
+        "groups": [],
+        "eligibleUserIds": [
+          "u-cat"
+        ],
+        "liveUserIds": [],
+        "emptyText": "Everybody booked on this job who can sign has been asked already.",
+        "bookedText": null
+      }
+    },
+    {
+      "function": "ramsSignatureRequest",
+      "name": "RAMS-1",
+      "args": [
+        [
+          {
+            "id": "issue-1",
+            "projectId": "job-1",
+            "talkId": "",
+            "ramsDocumentId": "rams-1",
+            "recipientUserIds": [
+              "u-bob",
+              "u-cat"
+            ],
+            "status": "complete"
+          }
+        ],
+        "RAMS-1"
+      ],
+      "expected": {
+        "id": "issue-1",
+        "projectId": "job-1",
+        "talkId": "",
+        "ramsDocumentId": "rams-1",
+        "recipientUserIds": [
+          "u-bob",
+          "u-cat"
+        ],
+        "status": "complete"
+      }
+    },
+    {
+      "function": "ramsSignatureRequest",
+      "name": "rams-2",
+      "args": [
+        [
+          {
+            "id": "issue-1",
+            "projectId": "job-1",
+            "talkId": "",
+            "ramsDocumentId": "rams-1",
+            "recipientUserIds": [
+              "u-bob",
+              "u-cat"
+            ],
+            "status": "complete"
+          }
+        ],
+        "rams-2"
+      ],
+      "expected": null
+    },
+    {
+      "function": "ramsSignatureRequest",
+      "name": "no id",
+      "args": [
+        [
+          {
+            "id": "issue-1",
+            "projectId": "job-1",
+            "talkId": "",
+            "ramsDocumentId": "rams-1",
+            "recipientUserIds": [
+              "u-bob",
+              "u-cat"
+            ],
+            "status": "complete"
+          }
+        ],
+        ""
+      ],
+      "expected": null
+    },
+    {
+      "function": "ramsSignatureRows",
+      "name": "two people",
+      "args": [
+        {
+          "jobId": "job-1",
+          "jobCollection": "projects",
+          "siteName": "Station Road",
+          "roster": [
+            {
+              "id": "u-ann",
+              "firstName": "Ann",
+              "surname": "Roe",
+              "email": "ann@site.example",
+              "role": "manager",
+              "isActive": true,
+              "passwordSet": true,
+              "permissions": {
+                "manager": true
+              }
+            },
+            {
+              "id": "u-bob",
+              "firstName": "Bob",
+              "surname": "Lee",
+              "email": "bob@site.example",
+              "formerUserIds": [
+                "old-bob"
+              ],
+              "role": "operative",
+              "isActive": true,
+              "passwordSet": true,
+              "permissions": {
+                "operativeMode": true
+              }
+            },
+            {
+              "id": "u-cat",
+              "firstName": "Cat",
+              "surname": "Ray",
+              "email": "cat@site.example",
+              "role": "operative",
+              "isActive": true,
+              "passwordSet": true,
+              "permissions": {
+                "operativeMode": true
+              }
+            },
+            {
+              "id": "u-dee",
+              "firstName": "Dee",
+              "surname": "May",
+              "email": "dee@site.example",
+              "role": "operative",
+              "isActive": true,
+              "passwordSet": false,
+              "permissions": {
+                "operativeMode": true
+              }
+            }
+          ],
+          "nowMs": 1797861900000,
+          "sender": {
+            "id": "u-ann"
+          },
+          "issueId": "issue-9",
+          "ramsDocument": {
+            "id": "RAMS-2"
+          },
+          "recipientUserIds": [
+            "u-ann",
+            "u-bob",
+            "old-bob"
+          ]
+        }
+      ],
+      "expected": {
+        "refusal": null,
+        "message": null,
+        "issue": {
+          "id": "issue-9",
+          "projectId": "job-1",
+          "talkId": "",
+          "weekCommencing": 1797861900000,
+          "issuedByUserId": "u-ann",
+          "issuedAt": 1797861900000,
+          "recipientUserIds": [
+            "u-ann",
+            "u-bob"
+          ],
+          "status": "awaiting",
+          "ramsDocumentId": "RAMS-2"
+        },
+        "signatures": [
+          {
+            "id": "13B5BD0D-97AB-4CA1-807E-078886EE4FE4",
+            "issueId": "issue-9",
+            "userId": "u-ann",
+            "status": "pending",
+            "readConfirmed": false
+          },
+          {
+            "id": "2965ACB8-67DE-443D-A0ED-B036C6634B7A",
+            "issueId": "issue-9",
+            "userId": "u-bob",
+            "status": "pending",
+            "readConfirmed": false
+          }
+        ]
+      }
+    },
+    {
+      "function": "ramsSignatureRows",
+      "name": "nobody",
+      "args": [
+        {
+          "jobId": "job-1",
+          "jobCollection": "projects",
+          "siteName": "Station Road",
+          "roster": [
+            {
+              "id": "u-ann",
+              "firstName": "Ann",
+              "surname": "Roe",
+              "email": "ann@site.example",
+              "role": "manager",
+              "isActive": true,
+              "passwordSet": true,
+              "permissions": {
+                "manager": true
+              }
+            },
+            {
+              "id": "u-bob",
+              "firstName": "Bob",
+              "surname": "Lee",
+              "email": "bob@site.example",
+              "formerUserIds": [
+                "old-bob"
+              ],
+              "role": "operative",
+              "isActive": true,
+              "passwordSet": true,
+              "permissions": {
+                "operativeMode": true
+              }
+            },
+            {
+              "id": "u-cat",
+              "firstName": "Cat",
+              "surname": "Ray",
+              "email": "cat@site.example",
+              "role": "operative",
+              "isActive": true,
+              "passwordSet": true,
+              "permissions": {
+                "operativeMode": true
+              }
+            },
+            {
+              "id": "u-dee",
+              "firstName": "Dee",
+              "surname": "May",
+              "email": "dee@site.example",
+              "role": "operative",
+              "isActive": true,
+              "passwordSet": false,
+              "permissions": {
+                "operativeMode": true
+              }
+            }
+          ],
+          "nowMs": 1797861900000,
+          "sender": {
+            "id": "u-ann"
+          },
+          "issueId": "issue-9",
+          "ramsDocument": {
+            "id": "RAMS-2"
+          },
+          "recipientUserIds": []
+        }
+      ],
+      "expected": {
+        "refusal": "noRecipients",
+        "message": "Select at least one recipient.",
+        "issue": null,
+        "signatures": []
+      }
+    },
+    {
+      "function": "ramsSignatureWrite",
+      "name": "the first request, somebody chosen under two ids",
+      "args": [
+        {
+          "jobId": "job-1",
+          "jobCollection": "projects",
+          "siteName": "Station Road",
+          "roster": [
+            {
+              "id": "u-ann",
+              "firstName": "Ann",
+              "surname": "Roe",
+              "email": "ann@site.example",
+              "role": "manager",
+              "isActive": true,
+              "passwordSet": true,
+              "permissions": {
+                "manager": true
+              }
+            },
+            {
+              "id": "u-bob",
+              "firstName": "Bob",
+              "surname": "Lee",
+              "email": "bob@site.example",
+              "formerUserIds": [
+                "old-bob"
+              ],
+              "role": "operative",
+              "isActive": true,
+              "passwordSet": true,
+              "permissions": {
+                "operativeMode": true
+              }
+            },
+            {
+              "id": "u-cat",
+              "firstName": "Cat",
+              "surname": "Ray",
+              "email": "cat@site.example",
+              "role": "operative",
+              "isActive": true,
+              "passwordSet": true,
+              "permissions": {
+                "operativeMode": true
+              }
+            },
+            {
+              "id": "u-dee",
+              "firstName": "Dee",
+              "surname": "May",
+              "email": "dee@site.example",
+              "role": "operative",
+              "isActive": true,
+              "passwordSet": false,
+              "permissions": {
+                "operativeMode": true
+              }
+            }
+          ],
+          "nowMs": 1797861900000,
+          "sender": {
+            "id": "u-ann"
+          },
+          "issueId": "issue-9",
+          "stored": {
+            "ramsDocuments": [
+              {
+                "id": "rams-1",
+                "title": "Roof RAMS",
+                "version": 1,
+                "status": "live"
+              },
+              {
+                "id": "rams-2",
+                "title": "Roof RAMS",
+                "version": "3",
+                "status": "Active"
+              },
+              {
+                "id": "rams-3",
+                "title": "Lift plan"
+              }
+            ],
+            "issues": [
+              {
+                "id": "issue-1",
+                "projectId": "job-1",
+                "talkId": "",
+                "ramsDocumentId": "rams-1",
+                "recipientUserIds": [
+                  "u-bob",
+                  "u-cat"
+                ],
+                "status": "complete"
+              }
+            ],
+            "signatures": [
+              {
+                "id": "s-1",
+                "issueId": "issue-1",
+                "userId": "u-bob",
+                "status": "signed"
+              },
+              {
+                "id": "s-2",
+                "issueId": "issue-1",
+                "userId": "u-cat",
+                "status": "signed"
+              }
+            ]
+          },
+          "ramsDocument": {
+            "id": "RAMS-2"
+          },
+          "recipientUserIds": [
+            "u-ann",
+            "u-bob",
+            "old-bob"
+          ]
+        }
+      ],
+      "expected": {
+        "action": "update",
+        "update": {
+          "issues": [
+            {
+              "id": "issue-9",
+              "projectId": "job-1",
+              "talkId": "",
+              "weekCommencing": 1797861900000,
+              "issuedByUserId": "u-ann",
+              "issuedAt": 1797861900000,
+              "recipientUserIds": [
+                "u-ann",
+                "u-bob"
+              ],
+              "status": "awaiting",
+              "ramsDocumentId": "RAMS-2"
+            },
+            {
+              "id": "issue-1",
+              "projectId": "job-1",
+              "talkId": "",
+              "ramsDocumentId": "rams-1",
+              "recipientUserIds": [
+                "u-bob",
+                "u-cat"
+              ],
+              "status": "completed"
+            }
+          ],
+          "signatures": [
+            {
+              "id": "13B5BD0D-97AB-4CA1-807E-078886EE4FE4",
+              "issueId": "issue-9",
+              "userId": "u-ann",
+              "status": "pending",
+              "readConfirmed": false
+            },
+            {
+              "id": "2965ACB8-67DE-443D-A0ED-B036C6634B7A",
+              "issueId": "issue-9",
+              "userId": "u-bob",
+              "status": "pending",
+              "readConfirmed": false
+            },
+            {
+              "id": "s-1",
+              "issueId": "issue-1",
+              "userId": "u-bob",
+              "status": "signed"
+            },
+            {
+              "id": "s-2",
+              "issueId": "issue-1",
+              "userId": "u-cat",
+              "status": "signed"
+            }
+          ]
+        },
+        "deleteKeys": [],
+        "timestampFields": [
+          "issues.0.weekCommencing",
+          "issues.0.issuedAt"
+        ],
+        "serverTimestampFields": [
+          "updatedAt"
+        ],
+        "withWriteMetadata": true,
+        "refusal": null,
+        "message": null,
+        "notices": []
+      }
+    },
+    {
+      "function": "ramsSignatureWrite",
+      "name": "one more person on the same request",
+      "args": [
+        {
+          "jobId": "job-1",
+          "jobCollection": "projects",
+          "siteName": "Station Road",
+          "roster": [
+            {
+              "id": "u-ann",
+              "firstName": "Ann",
+              "surname": "Roe",
+              "email": "ann@site.example",
+              "role": "manager",
+              "isActive": true,
+              "passwordSet": true,
+              "permissions": {
+                "manager": true
+              }
+            },
+            {
+              "id": "u-bob",
+              "firstName": "Bob",
+              "surname": "Lee",
+              "email": "bob@site.example",
+              "formerUserIds": [
+                "old-bob"
+              ],
+              "role": "operative",
+              "isActive": true,
+              "passwordSet": true,
+              "permissions": {
+                "operativeMode": true
+              }
+            },
+            {
+              "id": "u-cat",
+              "firstName": "Cat",
+              "surname": "Ray",
+              "email": "cat@site.example",
+              "role": "operative",
+              "isActive": true,
+              "passwordSet": true,
+              "permissions": {
+                "operativeMode": true
+              }
+            },
+            {
+              "id": "u-dee",
+              "firstName": "Dee",
+              "surname": "May",
+              "email": "dee@site.example",
+              "role": "operative",
+              "isActive": true,
+              "passwordSet": false,
+              "permissions": {
+                "operativeMode": true
+              }
+            }
+          ],
+          "nowMs": 1797861900000,
+          "sender": {
+            "id": "u-ann"
+          },
+          "issueId": "issue-9",
+          "stored": {
+            "ramsDocuments": [
+              {
+                "id": "rams-1",
+                "title": "Roof RAMS",
+                "version": 1,
+                "status": "live"
+              },
+              {
+                "id": "rams-2",
+                "title": "Roof RAMS",
+                "version": "3",
+                "status": "Active"
+              },
+              {
+                "id": "rams-3",
+                "title": "Lift plan"
+              }
+            ],
+            "issues": [
+              {
+                "id": "issue-1",
+                "projectId": "job-1",
+                "talkId": "",
+                "ramsDocumentId": "rams-1",
+                "recipientUserIds": [
+                  "u-bob",
+                  "u-cat"
+                ],
+                "status": "complete"
+              }
+            ],
+            "signatures": [
+              {
+                "id": "s-1",
+                "issueId": "issue-1",
+                "userId": "u-bob",
+                "status": "signed"
+              },
+              {
+                "id": "s-2",
+                "issueId": "issue-1",
+                "userId": "u-cat",
+                "status": "signed"
+              }
+            ]
+          },
+          "ramsDocument": {
+            "id": "rams-1"
+          },
+          "recipientUserIds": [
+            "u-ann",
+            "old-bob"
+          ]
+        }
+      ],
+      "expected": {
+        "action": "update",
+        "update": {
+          "issues": [
+            {
+              "id": "issue-1",
+              "projectId": "job-1",
+              "talkId": "",
+              "ramsDocumentId": "rams-1",
+              "recipientUserIds": [
+                "u-bob",
+                "u-cat",
+                "u-ann"
+              ],
+              "status": "awaiting"
+            }
+          ],
+          "signatures": [
+            {
+              "id": "63FB2825-E5A5-4A8E-B3AE-89EDDF28BE5B",
+              "issueId": "issue-1",
+              "userId": "u-ann",
+              "status": "pending",
+              "readConfirmed": false
+            },
+            {
+              "id": "s-1",
+              "issueId": "issue-1",
+              "userId": "u-bob",
+              "status": "signed"
+            },
+            {
+              "id": "s-2",
+              "issueId": "issue-1",
+              "userId": "u-cat",
+              "status": "signed"
+            }
+          ]
+        },
+        "deleteKeys": [],
+        "timestampFields": [],
+        "serverTimestampFields": [
+          "updatedAt"
+        ],
+        "withWriteMetadata": true,
+        "refusal": null,
+        "message": null,
+        "notices": [],
+        "addedUserIds": [
+          "u-ann"
+        ]
+      }
+    },
+    {
+      "function": "ramsSignatureWrite",
+      "name": "nobody new",
+      "args": [
+        {
+          "jobId": "job-1",
+          "jobCollection": "projects",
+          "siteName": "Station Road",
+          "roster": [
+            {
+              "id": "u-ann",
+              "firstName": "Ann",
+              "surname": "Roe",
+              "email": "ann@site.example",
+              "role": "manager",
+              "isActive": true,
+              "passwordSet": true,
+              "permissions": {
+                "manager": true
+              }
+            },
+            {
+              "id": "u-bob",
+              "firstName": "Bob",
+              "surname": "Lee",
+              "email": "bob@site.example",
+              "formerUserIds": [
+                "old-bob"
+              ],
+              "role": "operative",
+              "isActive": true,
+              "passwordSet": true,
+              "permissions": {
+                "operativeMode": true
+              }
+            },
+            {
+              "id": "u-cat",
+              "firstName": "Cat",
+              "surname": "Ray",
+              "email": "cat@site.example",
+              "role": "operative",
+              "isActive": true,
+              "passwordSet": true,
+              "permissions": {
+                "operativeMode": true
+              }
+            },
+            {
+              "id": "u-dee",
+              "firstName": "Dee",
+              "surname": "May",
+              "email": "dee@site.example",
+              "role": "operative",
+              "isActive": true,
+              "passwordSet": false,
+              "permissions": {
+                "operativeMode": true
+              }
+            }
+          ],
+          "nowMs": 1797861900000,
+          "sender": {
+            "id": "u-ann"
+          },
+          "issueId": "issue-9",
+          "stored": {
+            "ramsDocuments": [
+              {
+                "id": "rams-1",
+                "title": "Roof RAMS",
+                "version": 1,
+                "status": "live"
+              },
+              {
+                "id": "rams-2",
+                "title": "Roof RAMS",
+                "version": "3",
+                "status": "Active"
+              },
+              {
+                "id": "rams-3",
+                "title": "Lift plan"
+              }
+            ],
+            "issues": [
+              {
+                "id": "issue-1",
+                "projectId": "job-1",
+                "talkId": "",
+                "ramsDocumentId": "rams-1",
+                "recipientUserIds": [
+                  "u-bob",
+                  "u-cat"
+                ],
+                "status": "complete"
+              }
+            ],
+            "signatures": [
+              {
+                "id": "s-1",
+                "issueId": "issue-1",
+                "userId": "u-bob",
+                "status": "signed"
+              },
+              {
+                "id": "s-2",
+                "issueId": "issue-1",
+                "userId": "u-cat",
+                "status": "signed"
+              }
+            ]
+          },
+          "ramsDocument": {
+            "id": "rams-1"
+          },
+          "recipientUserIds": [
+            "old-bob"
+          ]
+        }
+      ],
+      "expected": {
+        "action": "none",
+        "update": {},
+        "deleteKeys": [],
+        "timestampFields": [],
+        "serverTimestampFields": [],
+        "withWriteMetadata": false,
+        "refusal": null,
+        "message": null,
+        "notices": [],
+        "addedUserIds": []
+      }
+    },
+    {
+      "function": "ramsSignatureWrite",
+      "name": "nobody chosen",
+      "args": [
+        {
+          "jobId": "job-1",
+          "jobCollection": "projects",
+          "siteName": "Station Road",
+          "roster": [
+            {
+              "id": "u-ann",
+              "firstName": "Ann",
+              "surname": "Roe",
+              "email": "ann@site.example",
+              "role": "manager",
+              "isActive": true,
+              "passwordSet": true,
+              "permissions": {
+                "manager": true
+              }
+            },
+            {
+              "id": "u-bob",
+              "firstName": "Bob",
+              "surname": "Lee",
+              "email": "bob@site.example",
+              "formerUserIds": [
+                "old-bob"
+              ],
+              "role": "operative",
+              "isActive": true,
+              "passwordSet": true,
+              "permissions": {
+                "operativeMode": true
+              }
+            },
+            {
+              "id": "u-cat",
+              "firstName": "Cat",
+              "surname": "Ray",
+              "email": "cat@site.example",
+              "role": "operative",
+              "isActive": true,
+              "passwordSet": true,
+              "permissions": {
+                "operativeMode": true
+              }
+            },
+            {
+              "id": "u-dee",
+              "firstName": "Dee",
+              "surname": "May",
+              "email": "dee@site.example",
+              "role": "operative",
+              "isActive": true,
+              "passwordSet": false,
+              "permissions": {
+                "operativeMode": true
+              }
+            }
+          ],
+          "nowMs": 1797861900000,
+          "sender": {
+            "id": "u-ann"
+          },
+          "issueId": "issue-9",
+          "stored": {
+            "ramsDocuments": [
+              {
+                "id": "rams-1",
+                "title": "Roof RAMS",
+                "version": 1,
+                "status": "live"
+              },
+              {
+                "id": "rams-2",
+                "title": "Roof RAMS",
+                "version": "3",
+                "status": "Active"
+              },
+              {
+                "id": "rams-3",
+                "title": "Lift plan"
+              }
+            ],
+            "issues": [
+              {
+                "id": "issue-1",
+                "projectId": "job-1",
+                "talkId": "",
+                "ramsDocumentId": "rams-1",
+                "recipientUserIds": [
+                  "u-bob",
+                  "u-cat"
+                ],
+                "status": "complete"
+              }
+            ],
+            "signatures": [
+              {
+                "id": "s-1",
+                "issueId": "issue-1",
+                "userId": "u-bob",
+                "status": "signed"
+              },
+              {
+                "id": "s-2",
+                "issueId": "issue-1",
+                "userId": "u-cat",
+                "status": "signed"
+              }
+            ]
+          },
+          "ramsDocument": {
+            "id": "rams-2"
+          },
+          "recipientUserIds": []
+        }
+      ],
+      "expected": {
+        "action": "refused",
+        "update": {},
+        "deleteKeys": [],
+        "timestampFields": [],
+        "serverTimestampFields": [],
+        "withWriteMetadata": false,
+        "refusal": "noRecipients",
+        "message": "Select at least one recipient.",
+        "notices": []
+      }
+    },
+    {
+      "function": "ramsSignatureWrite",
+      "name": "a RAMS that is not there",
+      "args": [
+        {
+          "jobId": "job-1",
+          "jobCollection": "projects",
+          "siteName": "Station Road",
+          "roster": [
+            {
+              "id": "u-ann",
+              "firstName": "Ann",
+              "surname": "Roe",
+              "email": "ann@site.example",
+              "role": "manager",
+              "isActive": true,
+              "passwordSet": true,
+              "permissions": {
+                "manager": true
+              }
+            },
+            {
+              "id": "u-bob",
+              "firstName": "Bob",
+              "surname": "Lee",
+              "email": "bob@site.example",
+              "formerUserIds": [
+                "old-bob"
+              ],
+              "role": "operative",
+              "isActive": true,
+              "passwordSet": true,
+              "permissions": {
+                "operativeMode": true
+              }
+            },
+            {
+              "id": "u-cat",
+              "firstName": "Cat",
+              "surname": "Ray",
+              "email": "cat@site.example",
+              "role": "operative",
+              "isActive": true,
+              "passwordSet": true,
+              "permissions": {
+                "operativeMode": true
+              }
+            },
+            {
+              "id": "u-dee",
+              "firstName": "Dee",
+              "surname": "May",
+              "email": "dee@site.example",
+              "role": "operative",
+              "isActive": true,
+              "passwordSet": false,
+              "permissions": {
+                "operativeMode": true
+              }
+            }
+          ],
+          "nowMs": 1797861900000,
+          "sender": {
+            "id": "u-ann"
+          },
+          "issueId": "issue-9",
+          "stored": {
+            "ramsDocuments": [
+              {
+                "id": "rams-1",
+                "title": "Roof RAMS",
+                "version": 1,
+                "status": "live"
+              },
+              {
+                "id": "rams-2",
+                "title": "Roof RAMS",
+                "version": "3",
+                "status": "Active"
+              },
+              {
+                "id": "rams-3",
+                "title": "Lift plan"
+              }
+            ],
+            "issues": [
+              {
+                "id": "issue-1",
+                "projectId": "job-1",
+                "talkId": "",
+                "ramsDocumentId": "rams-1",
+                "recipientUserIds": [
+                  "u-bob",
+                  "u-cat"
+                ],
+                "status": "complete"
+              }
+            ],
+            "signatures": [
+              {
+                "id": "s-1",
+                "issueId": "issue-1",
+                "userId": "u-bob",
+                "status": "signed"
+              },
+              {
+                "id": "s-2",
+                "issueId": "issue-1",
+                "userId": "u-cat",
+                "status": "signed"
+              }
+            ]
+          },
+          "ramsDocument": {
+            "id": "rams-7"
+          },
+          "recipientUserIds": [
+            "u-cat"
+          ]
+        }
+      ],
+      "expected": {
+        "action": "refused",
+        "update": {},
+        "deleteKeys": [],
+        "timestampFields": [],
+        "serverTimestampFields": [],
+        "withWriteMetadata": false,
+        "refusal": "missingIssue",
+        "message": "This was deleted on another device.",
+        "notices": []
+      }
+    },
+    {
+      "function": "ramsSignatureWrite",
+      "name": "a job with nothing stored",
+      "args": [
+        {
+          "jobId": "job-1",
+          "jobCollection": "projects",
+          "siteName": "Station Road",
+          "roster": [
+            {
+              "id": "u-ann",
+              "firstName": "Ann",
+              "surname": "Roe",
+              "email": "ann@site.example",
+              "role": "manager",
+              "isActive": true,
+              "passwordSet": true,
+              "permissions": {
+                "manager": true
+              }
+            },
+            {
+              "id": "u-bob",
+              "firstName": "Bob",
+              "surname": "Lee",
+              "email": "bob@site.example",
+              "formerUserIds": [
+                "old-bob"
+              ],
+              "role": "operative",
+              "isActive": true,
+              "passwordSet": true,
+              "permissions": {
+                "operativeMode": true
+              }
+            },
+            {
+              "id": "u-cat",
+              "firstName": "Cat",
+              "surname": "Ray",
+              "email": "cat@site.example",
+              "role": "operative",
+              "isActive": true,
+              "passwordSet": true,
+              "permissions": {
+                "operativeMode": true
+              }
+            },
+            {
+              "id": "u-dee",
+              "firstName": "Dee",
+              "surname": "May",
+              "email": "dee@site.example",
+              "role": "operative",
+              "isActive": true,
+              "passwordSet": false,
+              "permissions": {
+                "operativeMode": true
+              }
+            }
+          ],
+          "nowMs": 1797861900000,
+          "sender": {
+            "id": "u-ann"
+          },
+          "issueId": "issue-9",
+          "stored": null,
+          "ramsDocument": {
+            "id": "rams-1"
+          },
+          "recipientUserIds": [
+            "u-cat"
+          ]
+        }
+      ],
+      "expected": {
+        "action": "refused",
+        "update": {},
+        "deleteKeys": [],
+        "timestampFields": [],
+        "serverTimestampFields": [],
+        "withWriteMetadata": false,
+        "refusal": "missingIssue",
+        "message": "This was deleted on another device.",
+        "notices": []
+      }
+    },
+    {
       "function": "ownCompanyIsAnother",
       "name": "another company",
       "input": {
@@ -173189,6 +176224,607 @@
         ],
         "serverTimeFields": [],
         "withWriteMetadata": false
+      }
+    },
+    {
+      "function": "payEditorStartingValues",
+      "name": "another company, no record here, privatePay on",
+      "input": null,
+      "args": [
+        {
+          "id": "SAM",
+          "organizationId": "organizations/A",
+          "firstName": "Sam",
+          "employmentType": "self_employed",
+          "payBasis": "day",
+          "dayRate": 250
+        },
+        null,
+        {
+          "privatePay": true,
+          "organizationId": "B"
+        }
+      ],
+      "expected": {
+        "record": {
+          "id": "SAM",
+          "organizationId": "organizations/A",
+          "firstName": "Sam",
+          "employmentType": "self_employed"
+        },
+        "pay": {
+          "payBasis": null,
+          "dayRate": null,
+          "hourlyRate": null
+        },
+        "rate": null,
+        "employmentType": "self_employed",
+        "source": "users"
+      }
+    },
+    {
+      "function": "payEditorStartingValues",
+      "name": "another company, a record of 200, privatePay on",
+      "input": null,
+      "args": [
+        {
+          "id": "SAM",
+          "organizationId": "organizations/A",
+          "firstName": "Sam",
+          "employmentType": "self_employed",
+          "payBasis": "day",
+          "dayRate": 250
+        },
+        {
+          "subjectId": "SAM",
+          "fields": {
+            "payBasis": "day",
+            "dayRate": 200
+          }
+        },
+        {
+          "privatePay": true,
+          "organizationId": "B"
+        }
+      ],
+      "expected": {
+        "record": {
+          "id": "SAM",
+          "organizationId": "organizations/A",
+          "firstName": "Sam",
+          "employmentType": "self_employed",
+          "payBasis": "day",
+          "dayRate": 200
+        },
+        "pay": {
+          "payBasis": "day",
+          "dayRate": 200,
+          "hourlyRate": null
+        },
+        "rate": 200,
+        "employmentType": "self_employed",
+        "source": "payProfile"
+      }
+    },
+    {
+      "function": "payEditorStartingValues",
+      "name": "another company, a record with the employment type only, privatePay on",
+      "input": null,
+      "args": [
+        {
+          "id": "SAM",
+          "organizationId": "organizations/A",
+          "firstName": "Sam",
+          "employmentType": "self_employed",
+          "payBasis": "day",
+          "dayRate": 250
+        },
+        {
+          "subjectId": "SAM",
+          "fields": {
+            "employmentType": "paye"
+          }
+        },
+        {
+          "privatePay": true,
+          "organizationId": "B"
+        }
+      ],
+      "expected": {
+        "record": {
+          "id": "SAM",
+          "organizationId": "organizations/A",
+          "firstName": "Sam",
+          "employmentType": "paye"
+        },
+        "pay": {
+          "payBasis": null,
+          "dayRate": null,
+          "hourlyRate": null
+        },
+        "rate": null,
+        "employmentType": "paye",
+        "source": "payProfile"
+      }
+    },
+    {
+      "function": "payEditorStartingValues",
+      "name": "another company, no record here, privatePay off",
+      "input": null,
+      "args": [
+        {
+          "id": "SAM",
+          "organizationId": "organizations/A",
+          "firstName": "Sam",
+          "employmentType": "self_employed",
+          "payBasis": "day",
+          "dayRate": 250
+        },
+        null,
+        {
+          "privatePay": false,
+          "organizationId": "B"
+        }
+      ],
+      "expected": {
+        "record": {
+          "id": "SAM",
+          "organizationId": "organizations/A",
+          "firstName": "Sam",
+          "employmentType": "self_employed"
+        },
+        "pay": {
+          "payBasis": null,
+          "dayRate": null,
+          "hourlyRate": null
+        },
+        "rate": null,
+        "employmentType": "self_employed",
+        "source": "users"
+      }
+    },
+    {
+      "function": "payEditorStartingValues",
+      "name": "another company, a record of 200, privatePay off",
+      "input": null,
+      "args": [
+        {
+          "id": "SAM",
+          "organizationId": "organizations/A",
+          "firstName": "Sam",
+          "employmentType": "self_employed",
+          "payBasis": "day",
+          "dayRate": 250
+        },
+        {
+          "subjectId": "SAM",
+          "fields": {
+            "payBasis": "day",
+            "dayRate": 200
+          }
+        },
+        {
+          "privatePay": false,
+          "organizationId": "B"
+        }
+      ],
+      "expected": {
+        "record": {
+          "id": "SAM",
+          "organizationId": "organizations/A",
+          "firstName": "Sam",
+          "employmentType": "self_employed"
+        },
+        "pay": {
+          "payBasis": null,
+          "dayRate": null,
+          "hourlyRate": null
+        },
+        "rate": null,
+        "employmentType": "self_employed",
+        "source": "users"
+      }
+    },
+    {
+      "function": "payEditorStartingValues",
+      "name": "another company, a record with the employment type only, privatePay off",
+      "input": null,
+      "args": [
+        {
+          "id": "SAM",
+          "organizationId": "organizations/A",
+          "firstName": "Sam",
+          "employmentType": "self_employed",
+          "payBasis": "day",
+          "dayRate": 250
+        },
+        {
+          "subjectId": "SAM",
+          "fields": {
+            "employmentType": "paye"
+          }
+        },
+        {
+          "privatePay": false,
+          "organizationId": "B"
+        }
+      ],
+      "expected": {
+        "record": {
+          "id": "SAM",
+          "organizationId": "organizations/A",
+          "firstName": "Sam",
+          "employmentType": "self_employed"
+        },
+        "pay": {
+          "payBasis": null,
+          "dayRate": null,
+          "hourlyRate": null
+        },
+        "rate": null,
+        "employmentType": "self_employed",
+        "source": "users"
+      }
+    },
+    {
+      "function": "payEditorStartingValues",
+      "name": "their own company, privatePay on",
+      "input": null,
+      "args": [
+        {
+          "id": "SAM",
+          "organizationId": "organizations/A",
+          "firstName": "Sam",
+          "employmentType": "self_employed",
+          "payBasis": "day",
+          "dayRate": 250
+        },
+        null,
+        {
+          "privatePay": true,
+          "organizationId": "A"
+        }
+      ],
+      "expected": {
+        "record": {
+          "id": "SAM",
+          "organizationId": "organizations/A",
+          "firstName": "Sam",
+          "employmentType": "self_employed",
+          "payBasis": "day",
+          "dayRate": 250
+        },
+        "pay": {
+          "payBasis": "day",
+          "dayRate": 250,
+          "hourlyRate": null
+        },
+        "rate": 250,
+        "employmentType": "self_employed",
+        "source": "users"
+      }
+    },
+    {
+      "function": "payEditorStartingValues",
+      "name": "their own company in another letter case, privatePay off",
+      "input": null,
+      "args": [
+        {
+          "id": "SAM",
+          "organizationId": "organizations/A",
+          "firstName": "Sam",
+          "employmentType": "self_employed",
+          "payBasis": "day",
+          "dayRate": 250
+        },
+        null,
+        {
+          "privatePay": false,
+          "organizationId": "a"
+        }
+      ],
+      "expected": {
+        "record": {
+          "id": "SAM",
+          "organizationId": "organizations/A",
+          "firstName": "Sam",
+          "employmentType": "self_employed",
+          "payBasis": "day",
+          "dayRate": 250
+        },
+        "pay": {
+          "payBasis": "day",
+          "dayRate": 250,
+          "hourlyRate": null
+        },
+        "rate": 250,
+        "employmentType": "self_employed",
+        "source": "users"
+      }
+    },
+    {
+      "function": "payEditorStartingValues",
+      "name": "an account that names no company",
+      "input": null,
+      "args": [
+        {
+          "id": "SAM",
+          "organizationId": null,
+          "firstName": "Sam",
+          "employmentType": "self_employed",
+          "payBasis": "day",
+          "dayRate": 250
+        },
+        null,
+        {
+          "privatePay": false,
+          "organizationId": "B"
+        }
+      ],
+      "expected": {
+        "record": {
+          "id": "SAM",
+          "organizationId": null,
+          "firstName": "Sam",
+          "employmentType": "self_employed",
+          "payBasis": "day",
+          "dayRate": 250
+        },
+        "pay": {
+          "payBasis": "day",
+          "dayRate": 250,
+          "hourlyRate": null
+        },
+        "rate": 250,
+        "employmentType": "self_employed",
+        "source": "users"
+      }
+    },
+    {
+      "function": "payEditorStartingValues",
+      "name": "the open company not given, as before",
+      "input": null,
+      "args": [
+        {
+          "id": "SAM",
+          "organizationId": "organizations/A",
+          "firstName": "Sam",
+          "employmentType": "self_employed",
+          "payBasis": "day",
+          "dayRate": 250
+        },
+        null,
+        {
+          "privatePay": false
+        }
+      ],
+      "expected": {
+        "record": {
+          "id": "SAM",
+          "organizationId": "organizations/A",
+          "firstName": "Sam",
+          "employmentType": "self_employed",
+          "payBasis": "day",
+          "dayRate": 250
+        },
+        "pay": {
+          "payBasis": "day",
+          "dayRate": 250,
+          "hourlyRate": null
+        },
+        "rate": 250,
+        "employmentType": "self_employed",
+        "source": "users"
+      }
+    },
+    {
+      "function": "organizationUsersMissingPayRate",
+      "name": "privatePay off: Sam's rate is changed at A only, so he is not listed",
+      "input": {
+        "organizationId": "B",
+        "privatePay": false,
+        "roster": [
+          {
+            "id": "SAM",
+            "organizationId": "organizations/A",
+            "firstName": "Sam",
+            "employmentType": "self_employed",
+            "payBasis": "day",
+            "dayRate": 250,
+            "email": "sam@x.test",
+            "isActive": true
+          },
+          {
+            "id": "ANN",
+            "email": "ann@x.test",
+            "isActive": true,
+            "organizationId": "B",
+            "employmentType": "self_employed",
+            "firstName": "ANN",
+            "payBasis": "day",
+            "dayRate": 180
+          },
+          {
+            "id": "BEN",
+            "email": "ben@x.test",
+            "isActive": true,
+            "organizationId": "B",
+            "employmentType": "self_employed",
+            "firstName": "BEN"
+          },
+          {
+            "id": "CY",
+            "email": "cy@x.test",
+            "isActive": true,
+            "organizationId": "B",
+            "employmentType": "paye",
+            "firstName": "CY"
+          }
+        ]
+      },
+      "expected": [
+        "BEN"
+      ]
+    },
+    {
+      "function": "organizationUsersMissingPayRate",
+      "name": "privatePay on: Sam has a rate at A and none here",
+      "input": {
+        "organizationId": "B",
+        "privatePay": true,
+        "roster": [
+          {
+            "id": "SAM",
+            "organizationId": "organizations/A",
+            "firstName": "Sam",
+            "employmentType": "self_employed",
+            "payBasis": "day",
+            "dayRate": 250,
+            "email": "sam@x.test",
+            "isActive": true
+          },
+          {
+            "id": "ANN",
+            "email": "ann@x.test",
+            "isActive": true,
+            "organizationId": "B",
+            "employmentType": "self_employed",
+            "firstName": "ANN",
+            "payBasis": "day",
+            "dayRate": 180
+          },
+          {
+            "id": "BEN",
+            "email": "ben@x.test",
+            "isActive": true,
+            "organizationId": "B",
+            "employmentType": "self_employed",
+            "firstName": "BEN"
+          },
+          {
+            "id": "CY",
+            "email": "cy@x.test",
+            "isActive": true,
+            "organizationId": "B",
+            "employmentType": "paye",
+            "firstName": "CY"
+          }
+        ],
+        "payProfiles": []
+      },
+      "expected": [
+        "SAM",
+        "BEN"
+      ]
+    },
+    {
+      "function": "organizationUsersMissingPayRate",
+      "name": "privatePay on: B gave Sam a rate",
+      "input": {
+        "organizationId": "B",
+        "privatePay": true,
+        "roster": [
+          {
+            "id": "SAM",
+            "organizationId": "organizations/A",
+            "firstName": "Sam",
+            "employmentType": "self_employed",
+            "payBasis": "day",
+            "dayRate": 250,
+            "email": "sam@x.test",
+            "isActive": true
+          },
+          {
+            "id": "ANN",
+            "email": "ann@x.test",
+            "isActive": true,
+            "organizationId": "B",
+            "employmentType": "self_employed",
+            "firstName": "ANN",
+            "payBasis": "day",
+            "dayRate": 180
+          },
+          {
+            "id": "BEN",
+            "email": "ben@x.test",
+            "isActive": true,
+            "organizationId": "B",
+            "employmentType": "self_employed",
+            "firstName": "BEN"
+          },
+          {
+            "id": "CY",
+            "email": "cy@x.test",
+            "isActive": true,
+            "organizationId": "B",
+            "employmentType": "paye",
+            "firstName": "CY"
+          }
+        ],
+        "payProfiles": [
+          {
+            "subjectId": "SAM",
+            "fields": {
+              "payBasis": "day",
+              "dayRate": 200
+            }
+          }
+        ]
+      },
+      "expected": [
+        "BEN"
+      ]
+    },
+    {
+      "function": "organizationUsersMissingPayRate",
+      "name": "in A, where the rate is",
+      "input": {
+        "organizationId": "A",
+        "privatePay": false,
+        "roster": [
+          {
+            "id": "SAM",
+            "organizationId": "organizations/A",
+            "firstName": "Sam",
+            "employmentType": "self_employed",
+            "payBasis": "day",
+            "dayRate": 250,
+            "email": "sam@x.test",
+            "isActive": true
+          }
+        ]
+      },
+      "expected": []
+    },
+    {
+      "function": "payRateChangeWrites",
+      "name": "P811: the first rate of somebody who had none here is one row",
+      "input": {
+        "previousProfile": {
+          "rate": null
+        },
+        "nextProfile": {
+          "rate": 200,
+          "payBasis": "day"
+        },
+        "history": [],
+        "effectiveDayKey": "2026-12-25",
+        "seedEffective": "2026-01-05T09:00:00.000Z",
+        "timeZone": "Europe/London",
+        "userId": "SAM"
+      },
+      "expected": {
+        "ok": true,
+        "rows": [
+          {
+            "userId": "SAM",
+            "operativeId": "",
+            "dayRate": 200,
+            "payBasis": "day",
+            "effectiveAtMs": 1798156800000,
+            "effectiveDayKey": "2026-12-25"
+          }
+        ]
       }
     },
     {
@@ -175373,6 +179009,1945 @@
         "fields": {},
         "dateKey": null
       }
+    },
+    {
+      "function": "siteAuditEditFields",
+      "name": "with the photos: nothing changed",
+      "args": [
+        {
+          "auditId": "audit-1",
+          "stored": {
+            "type": "Safety Audit",
+            "customTitle": "North stairs",
+            "visibleToOperatives": true,
+            "createdByUserId": "u-1",
+            "projectId": "job-1",
+            "items": [
+              {
+                "id": "i-1",
+                "title": "Loose rail",
+                "location": "Level 1",
+                "comments": "Tighten",
+                "assignee": "",
+                "annotations": "",
+                "imageURL": "https://photos.test/1.jpg",
+                "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+                "createdAt": "2026-12-21T09:00:00.000Z",
+                "markedBy": "u-9"
+              },
+              {
+                "id": "i-2",
+                "title": "Wet floor",
+                "location": "Level 2",
+                "comments": "Dried",
+                "assignee": "Kim",
+                "annotations": "",
+                "imageURL": "https://photos.test/2.jpg",
+                "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+                "createdAt": "2026-12-21T09:00:00.000Z"
+              },
+              {
+                "id": "i-3",
+                "title": "Broken light",
+                "location": "Level 3",
+                "comments": "",
+                "assignee": "",
+                "annotations": "",
+                "imageURL": "https://photos.test/3.jpg",
+                "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+                "createdAt": "2026-12-21T09:00:00.000Z"
+              }
+            ]
+          },
+          "opened": {
+            "type": "Safety Audit",
+            "customTitle": "North stairs",
+            "dateKey": "2026-12-21",
+            "visibleToOperatives": true,
+            "items": [
+              {
+                "id": "i-1",
+                "title": "Loose rail",
+                "location": "Level 1",
+                "comments": "Tighten",
+                "assignee": "",
+                "annotations": ""
+              },
+              {
+                "id": "i-2",
+                "title": "Wet floor",
+                "location": "Level 2",
+                "comments": "",
+                "assignee": "Kim",
+                "annotations": ""
+              }
+            ]
+          },
+          "next": {
+            "type": "Safety Audit",
+            "customTitle": "North stairs",
+            "dateKey": "2026-12-21",
+            "visibleToOperatives": true,
+            "items": [
+              {
+                "id": "i-1",
+                "title": "Loose rail",
+                "location": "Level 1",
+                "comments": "Tighten",
+                "assignee": "",
+                "annotations": ""
+              },
+              {
+                "id": "i-2",
+                "title": "Wet floor",
+                "location": "Level 2",
+                "comments": "",
+                "assignee": "Kim",
+                "annotations": ""
+              }
+            ]
+          },
+          "user": {
+            "isSuperAdmin": false,
+            "permissions": {
+              "adminAccess": false,
+              "manager": true,
+              "operativeMode": false
+            }
+          },
+          "itemsOpened": [
+            {
+              "id": "i-1",
+              "title": "Loose rail",
+              "location": "Level 1",
+              "comments": "Tighten",
+              "assignee": "",
+              "annotations": "",
+              "imageURL": "https://photos.test/1.jpg",
+              "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+              "createdAt": "2026-12-21T09:00:00.000Z"
+            },
+            {
+              "id": "i-2",
+              "title": "Wet floor",
+              "location": "Level 2",
+              "comments": "",
+              "assignee": "Kim",
+              "annotations": "",
+              "imageURL": "https://photos.test/2.jpg",
+              "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+              "createdAt": "2026-12-21T09:00:00.000Z"
+            }
+          ],
+          "itemsNow": [
+            {
+              "id": "i-1",
+              "title": "Loose rail",
+              "location": "Level 1",
+              "comments": "Tighten",
+              "assignee": "",
+              "annotations": "",
+              "imageURL": "https://photos.test/1.jpg",
+              "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+              "createdAt": "2026-12-21T09:00:00.000Z"
+            },
+            {
+              "id": "i-2",
+              "title": "Wet floor",
+              "location": "Level 2",
+              "comments": "",
+              "assignee": "Kim",
+              "annotations": "",
+              "imageURL": "https://photos.test/2.jpg",
+              "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+              "createdAt": "2026-12-21T09:00:00.000Z"
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "fields": {},
+        "dateKey": null,
+        "droppedItemIds": []
+      }
+    },
+    {
+      "function": "siteAuditEditFields",
+      "name": "with the photos: one item added",
+      "args": [
+        {
+          "auditId": "audit-1",
+          "stored": {
+            "type": "Safety Audit",
+            "customTitle": "North stairs",
+            "visibleToOperatives": true,
+            "createdByUserId": "u-1",
+            "projectId": "job-1",
+            "items": [
+              {
+                "id": "i-1",
+                "title": "Loose rail",
+                "location": "Level 1",
+                "comments": "Tighten",
+                "assignee": "",
+                "annotations": "",
+                "imageURL": "https://photos.test/1.jpg",
+                "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+                "createdAt": "2026-12-21T09:00:00.000Z",
+                "markedBy": "u-9"
+              },
+              {
+                "id": "i-2",
+                "title": "Wet floor",
+                "location": "Level 2",
+                "comments": "Dried",
+                "assignee": "Kim",
+                "annotations": "",
+                "imageURL": "https://photos.test/2.jpg",
+                "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+                "createdAt": "2026-12-21T09:00:00.000Z"
+              },
+              {
+                "id": "i-3",
+                "title": "Broken light",
+                "location": "Level 3",
+                "comments": "",
+                "assignee": "",
+                "annotations": "",
+                "imageURL": "https://photos.test/3.jpg",
+                "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+                "createdAt": "2026-12-21T09:00:00.000Z"
+              }
+            ]
+          },
+          "opened": {
+            "type": "Safety Audit",
+            "customTitle": "North stairs",
+            "dateKey": "2026-12-21",
+            "visibleToOperatives": true,
+            "items": [
+              {
+                "id": "i-1",
+                "title": "Loose rail",
+                "location": "Level 1",
+                "comments": "Tighten",
+                "assignee": "",
+                "annotations": ""
+              },
+              {
+                "id": "i-2",
+                "title": "Wet floor",
+                "location": "Level 2",
+                "comments": "",
+                "assignee": "Kim",
+                "annotations": ""
+              }
+            ]
+          },
+          "next": {
+            "type": "Safety Audit",
+            "customTitle": "North stairs",
+            "dateKey": "2026-12-21",
+            "visibleToOperatives": true,
+            "items": [
+              {
+                "id": "i-1",
+                "title": "Loose rail",
+                "location": "Level 1",
+                "comments": "Tighten",
+                "assignee": "",
+                "annotations": ""
+              },
+              {
+                "id": "i-2",
+                "title": "Wet floor",
+                "location": "Level 2",
+                "comments": "",
+                "assignee": "Kim",
+                "annotations": ""
+              }
+            ]
+          },
+          "user": {
+            "isSuperAdmin": false,
+            "permissions": {
+              "adminAccess": false,
+              "manager": true,
+              "operativeMode": false
+            }
+          },
+          "itemsOpened": [
+            {
+              "id": "i-1",
+              "title": "Loose rail",
+              "location": "Level 1",
+              "comments": "Tighten",
+              "assignee": "",
+              "annotations": "",
+              "imageURL": "https://photos.test/1.jpg",
+              "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+              "createdAt": "2026-12-21T09:00:00.000Z"
+            },
+            {
+              "id": "i-2",
+              "title": "Wet floor",
+              "location": "Level 2",
+              "comments": "",
+              "assignee": "Kim",
+              "annotations": "",
+              "imageURL": "https://photos.test/2.jpg",
+              "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+              "createdAt": "2026-12-21T09:00:00.000Z"
+            }
+          ],
+          "itemsNow": [
+            {
+              "id": "i-1",
+              "title": "Loose rail",
+              "location": "Level 1",
+              "comments": "Tighten",
+              "assignee": "",
+              "annotations": "",
+              "imageURL": "https://photos.test/1.jpg",
+              "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+              "createdAt": "2026-12-21T09:00:00.000Z"
+            },
+            {
+              "id": "i-2",
+              "title": "Wet floor",
+              "location": "Level 2",
+              "comments": "",
+              "assignee": "Kim",
+              "annotations": "",
+              "imageURL": "https://photos.test/2.jpg",
+              "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+              "createdAt": "2026-12-21T09:00:00.000Z"
+            },
+            {
+              "id": "i-4",
+              "title": " Missing sign ",
+              "location": "Level 4",
+              "comments": "",
+              "assignee": "",
+              "annotations": "",
+              "imageURL": "https://photos.test/4.jpg",
+              "imageCapturedAt": "2026-12-22T10:30:00.000Z",
+              "createdAt": "2026-12-22T10:30:00.000Z"
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "fields": {
+          "items": [
+            {
+              "id": "i-1",
+              "title": "Loose rail",
+              "location": "Level 1",
+              "comments": "Tighten",
+              "assignee": "",
+              "annotations": "",
+              "imageURL": "https://photos.test/1.jpg",
+              "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+              "createdAt": "2026-12-21T09:00:00.000Z",
+              "markedBy": "u-9"
+            },
+            {
+              "id": "i-2",
+              "title": "Wet floor",
+              "location": "Level 2",
+              "comments": "Dried",
+              "assignee": "Kim",
+              "annotations": "",
+              "imageURL": "https://photos.test/2.jpg",
+              "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+              "createdAt": "2026-12-21T09:00:00.000Z"
+            },
+            {
+              "id": "i-3",
+              "title": "Broken light",
+              "location": "Level 3",
+              "comments": "",
+              "assignee": "",
+              "annotations": "",
+              "imageURL": "https://photos.test/3.jpg",
+              "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+              "createdAt": "2026-12-21T09:00:00.000Z"
+            },
+            {
+              "imageURL": "https://photos.test/4.jpg",
+              "imageCapturedAt": "2026-12-22T10:30:00.000Z",
+              "createdAt": "2026-12-22T10:30:00.000Z",
+              "id": "i-4",
+              "title": "Missing sign",
+              "location": "Level 4",
+              "comments": "",
+              "assignee": "",
+              "annotations": ""
+            }
+          ]
+        },
+        "dateKey": null,
+        "droppedItemIds": []
+      }
+    },
+    {
+      "function": "siteAuditEditFields",
+      "name": "with the photos: one item added, and the save tried again after it was stored",
+      "args": [
+        {
+          "auditId": "audit-1",
+          "stored": {
+            "type": "Safety Audit",
+            "customTitle": "North stairs",
+            "visibleToOperatives": true,
+            "createdByUserId": "u-1",
+            "projectId": "job-1",
+            "items": [
+              {
+                "id": "i-1",
+                "title": "Loose rail",
+                "location": "Level 1",
+                "comments": "Tighten",
+                "assignee": "",
+                "annotations": "",
+                "imageURL": "https://photos.test/1.jpg",
+                "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+                "createdAt": "2026-12-21T09:00:00.000Z",
+                "markedBy": "u-9"
+              },
+              {
+                "id": "i-2",
+                "title": "Wet floor",
+                "location": "Level 2",
+                "comments": "Dried",
+                "assignee": "Kim",
+                "annotations": "",
+                "imageURL": "https://photos.test/2.jpg",
+                "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+                "createdAt": "2026-12-21T09:00:00.000Z"
+              },
+              {
+                "id": "i-3",
+                "title": "Broken light",
+                "location": "Level 3",
+                "comments": "",
+                "assignee": "",
+                "annotations": "",
+                "imageURL": "https://photos.test/3.jpg",
+                "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+                "createdAt": "2026-12-21T09:00:00.000Z"
+              },
+              {
+                "id": "i-4",
+                "title": "Missing sign",
+                "location": "Level 4",
+                "comments": "",
+                "assignee": "",
+                "annotations": "",
+                "imageURL": "https://photos.test/4.jpg",
+                "imageCapturedAt": "2026-12-22T10:30:00.000Z",
+                "createdAt": "2026-12-22T10:30:00.000Z"
+              }
+            ]
+          },
+          "opened": {
+            "type": "Safety Audit",
+            "customTitle": "North stairs",
+            "dateKey": "2026-12-21",
+            "visibleToOperatives": true,
+            "items": [
+              {
+                "id": "i-1",
+                "title": "Loose rail",
+                "location": "Level 1",
+                "comments": "Tighten",
+                "assignee": "",
+                "annotations": ""
+              },
+              {
+                "id": "i-2",
+                "title": "Wet floor",
+                "location": "Level 2",
+                "comments": "",
+                "assignee": "Kim",
+                "annotations": ""
+              }
+            ]
+          },
+          "next": {
+            "type": "Safety Audit",
+            "customTitle": "North stairs",
+            "dateKey": "2026-12-21",
+            "visibleToOperatives": true,
+            "items": [
+              {
+                "id": "i-1",
+                "title": "Loose rail",
+                "location": "Level 1",
+                "comments": "Tighten",
+                "assignee": "",
+                "annotations": ""
+              },
+              {
+                "id": "i-2",
+                "title": "Wet floor",
+                "location": "Level 2",
+                "comments": "",
+                "assignee": "Kim",
+                "annotations": ""
+              }
+            ]
+          },
+          "user": {
+            "isSuperAdmin": false,
+            "permissions": {
+              "adminAccess": false,
+              "manager": true,
+              "operativeMode": false
+            }
+          },
+          "itemsOpened": [
+            {
+              "id": "i-1",
+              "title": "Loose rail",
+              "location": "Level 1",
+              "comments": "Tighten",
+              "assignee": "",
+              "annotations": "",
+              "imageURL": "https://photos.test/1.jpg",
+              "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+              "createdAt": "2026-12-21T09:00:00.000Z"
+            },
+            {
+              "id": "i-2",
+              "title": "Wet floor",
+              "location": "Level 2",
+              "comments": "",
+              "assignee": "Kim",
+              "annotations": "",
+              "imageURL": "https://photos.test/2.jpg",
+              "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+              "createdAt": "2026-12-21T09:00:00.000Z"
+            }
+          ],
+          "itemsNow": [
+            {
+              "id": "i-1",
+              "title": "Loose rail",
+              "location": "Level 1",
+              "comments": "Tighten",
+              "assignee": "",
+              "annotations": "",
+              "imageURL": "https://photos.test/1.jpg",
+              "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+              "createdAt": "2026-12-21T09:00:00.000Z"
+            },
+            {
+              "id": "i-2",
+              "title": "Wet floor",
+              "location": "Level 2",
+              "comments": "",
+              "assignee": "Kim",
+              "annotations": "",
+              "imageURL": "https://photos.test/2.jpg",
+              "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+              "createdAt": "2026-12-21T09:00:00.000Z"
+            },
+            {
+              "id": "i-4",
+              "title": " Missing sign ",
+              "location": "Level 4",
+              "comments": "",
+              "assignee": "",
+              "annotations": "",
+              "imageURL": "https://photos.test/4.jpg",
+              "imageCapturedAt": "2026-12-22T10:30:00.000Z",
+              "createdAt": "2026-12-22T10:30:00.000Z"
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "fields": {
+          "items": [
+            {
+              "id": "i-1",
+              "title": "Loose rail",
+              "location": "Level 1",
+              "comments": "Tighten",
+              "assignee": "",
+              "annotations": "",
+              "imageURL": "https://photos.test/1.jpg",
+              "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+              "createdAt": "2026-12-21T09:00:00.000Z",
+              "markedBy": "u-9"
+            },
+            {
+              "id": "i-2",
+              "title": "Wet floor",
+              "location": "Level 2",
+              "comments": "Dried",
+              "assignee": "Kim",
+              "annotations": "",
+              "imageURL": "https://photos.test/2.jpg",
+              "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+              "createdAt": "2026-12-21T09:00:00.000Z"
+            },
+            {
+              "id": "i-3",
+              "title": "Broken light",
+              "location": "Level 3",
+              "comments": "",
+              "assignee": "",
+              "annotations": "",
+              "imageURL": "https://photos.test/3.jpg",
+              "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+              "createdAt": "2026-12-21T09:00:00.000Z"
+            },
+            {
+              "imageURL": "https://photos.test/4.jpg",
+              "imageCapturedAt": "2026-12-22T10:30:00.000Z",
+              "createdAt": "2026-12-22T10:30:00.000Z",
+              "id": "i-4",
+              "title": "Missing sign",
+              "location": "Level 4",
+              "comments": "",
+              "assignee": "",
+              "annotations": ""
+            }
+          ]
+        },
+        "dateKey": null,
+        "droppedItemIds": []
+      }
+    },
+    {
+      "function": "siteAuditEditFields",
+      "name": "with the photos: one item taken off",
+      "args": [
+        {
+          "auditId": "audit-1",
+          "stored": {
+            "type": "Safety Audit",
+            "customTitle": "North stairs",
+            "visibleToOperatives": true,
+            "createdByUserId": "u-1",
+            "projectId": "job-1",
+            "items": [
+              {
+                "id": "i-1",
+                "title": "Loose rail",
+                "location": "Level 1",
+                "comments": "Tighten",
+                "assignee": "",
+                "annotations": "",
+                "imageURL": "https://photos.test/1.jpg",
+                "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+                "createdAt": "2026-12-21T09:00:00.000Z",
+                "markedBy": "u-9"
+              },
+              {
+                "id": "i-2",
+                "title": "Wet floor",
+                "location": "Level 2",
+                "comments": "Dried",
+                "assignee": "Kim",
+                "annotations": "",
+                "imageURL": "https://photos.test/2.jpg",
+                "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+                "createdAt": "2026-12-21T09:00:00.000Z"
+              },
+              {
+                "id": "i-3",
+                "title": "Broken light",
+                "location": "Level 3",
+                "comments": "",
+                "assignee": "",
+                "annotations": "",
+                "imageURL": "https://photos.test/3.jpg",
+                "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+                "createdAt": "2026-12-21T09:00:00.000Z"
+              }
+            ]
+          },
+          "opened": {
+            "type": "Safety Audit",
+            "customTitle": "North stairs",
+            "dateKey": "2026-12-21",
+            "visibleToOperatives": true,
+            "items": [
+              {
+                "id": "i-1",
+                "title": "Loose rail",
+                "location": "Level 1",
+                "comments": "Tighten",
+                "assignee": "",
+                "annotations": ""
+              },
+              {
+                "id": "i-2",
+                "title": "Wet floor",
+                "location": "Level 2",
+                "comments": "",
+                "assignee": "Kim",
+                "annotations": ""
+              }
+            ]
+          },
+          "next": {
+            "type": "Safety Audit",
+            "customTitle": "North stairs",
+            "dateKey": "2026-12-21",
+            "visibleToOperatives": true,
+            "items": [
+              {
+                "id": "i-1",
+                "title": "Loose rail",
+                "location": "Level 1",
+                "comments": "Tighten",
+                "assignee": "",
+                "annotations": ""
+              },
+              {
+                "id": "i-2",
+                "title": "Wet floor",
+                "location": "Level 2",
+                "comments": "",
+                "assignee": "Kim",
+                "annotations": ""
+              }
+            ]
+          },
+          "user": {
+            "isSuperAdmin": false,
+            "permissions": {
+              "adminAccess": false,
+              "manager": true,
+              "operativeMode": false
+            }
+          },
+          "itemsOpened": [
+            {
+              "id": "i-1",
+              "title": "Loose rail",
+              "location": "Level 1",
+              "comments": "Tighten",
+              "assignee": "",
+              "annotations": "",
+              "imageURL": "https://photos.test/1.jpg",
+              "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+              "createdAt": "2026-12-21T09:00:00.000Z"
+            },
+            {
+              "id": "i-2",
+              "title": "Wet floor",
+              "location": "Level 2",
+              "comments": "",
+              "assignee": "Kim",
+              "annotations": "",
+              "imageURL": "https://photos.test/2.jpg",
+              "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+              "createdAt": "2026-12-21T09:00:00.000Z"
+            }
+          ],
+          "itemsNow": [
+            {
+              "id": "i-2",
+              "title": "Wet floor",
+              "location": "Level 2",
+              "comments": "",
+              "assignee": "Kim",
+              "annotations": "",
+              "imageURL": "https://photos.test/2.jpg",
+              "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+              "createdAt": "2026-12-21T09:00:00.000Z"
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "fields": {
+          "items": [
+            {
+              "id": "i-2",
+              "title": "Wet floor",
+              "location": "Level 2",
+              "comments": "Dried",
+              "assignee": "Kim",
+              "annotations": "",
+              "imageURL": "https://photos.test/2.jpg",
+              "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+              "createdAt": "2026-12-21T09:00:00.000Z"
+            },
+            {
+              "id": "i-3",
+              "title": "Broken light",
+              "location": "Level 3",
+              "comments": "",
+              "assignee": "",
+              "annotations": "",
+              "imageURL": "https://photos.test/3.jpg",
+              "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+              "createdAt": "2026-12-21T09:00:00.000Z"
+            }
+          ]
+        },
+        "dateKey": null,
+        "droppedItemIds": []
+      }
+    },
+    {
+      "function": "siteAuditEditFields",
+      "name": "with the photos: one photo taken again",
+      "args": [
+        {
+          "auditId": "audit-1",
+          "stored": {
+            "type": "Safety Audit",
+            "customTitle": "North stairs",
+            "visibleToOperatives": true,
+            "createdByUserId": "u-1",
+            "projectId": "job-1",
+            "items": [
+              {
+                "id": "i-1",
+                "title": "Loose rail",
+                "location": "Level 1",
+                "comments": "Tighten",
+                "assignee": "",
+                "annotations": "",
+                "imageURL": "https://photos.test/1.jpg",
+                "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+                "createdAt": "2026-12-21T09:00:00.000Z",
+                "markedBy": "u-9"
+              },
+              {
+                "id": "i-2",
+                "title": "Wet floor",
+                "location": "Level 2",
+                "comments": "Dried",
+                "assignee": "Kim",
+                "annotations": "",
+                "imageURL": "https://photos.test/2.jpg",
+                "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+                "createdAt": "2026-12-21T09:00:00.000Z"
+              },
+              {
+                "id": "i-3",
+                "title": "Broken light",
+                "location": "Level 3",
+                "comments": "",
+                "assignee": "",
+                "annotations": "",
+                "imageURL": "https://photos.test/3.jpg",
+                "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+                "createdAt": "2026-12-21T09:00:00.000Z"
+              }
+            ]
+          },
+          "opened": {
+            "type": "Safety Audit",
+            "customTitle": "North stairs",
+            "dateKey": "2026-12-21",
+            "visibleToOperatives": true,
+            "items": [
+              {
+                "id": "i-1",
+                "title": "Loose rail",
+                "location": "Level 1",
+                "comments": "Tighten",
+                "assignee": "",
+                "annotations": ""
+              },
+              {
+                "id": "i-2",
+                "title": "Wet floor",
+                "location": "Level 2",
+                "comments": "",
+                "assignee": "Kim",
+                "annotations": ""
+              }
+            ]
+          },
+          "next": {
+            "type": "Safety Audit",
+            "customTitle": "North stairs",
+            "dateKey": "2026-12-21",
+            "visibleToOperatives": true,
+            "items": [
+              {
+                "id": "i-1",
+                "title": "Loose rail",
+                "location": "Level 1",
+                "comments": "Tighten",
+                "assignee": "",
+                "annotations": ""
+              },
+              {
+                "id": "i-2",
+                "title": "Wet floor",
+                "location": "Level 2",
+                "comments": "",
+                "assignee": "Kim",
+                "annotations": ""
+              }
+            ]
+          },
+          "user": {
+            "isSuperAdmin": false,
+            "permissions": {
+              "adminAccess": false,
+              "manager": true,
+              "operativeMode": false
+            }
+          },
+          "itemsOpened": [
+            {
+              "id": "i-1",
+              "title": "Loose rail",
+              "location": "Level 1",
+              "comments": "Tighten",
+              "assignee": "",
+              "annotations": "",
+              "imageURL": "https://photos.test/1.jpg",
+              "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+              "createdAt": "2026-12-21T09:00:00.000Z"
+            },
+            {
+              "id": "i-2",
+              "title": "Wet floor",
+              "location": "Level 2",
+              "comments": "",
+              "assignee": "Kim",
+              "annotations": "",
+              "imageURL": "https://photos.test/2.jpg",
+              "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+              "createdAt": "2026-12-21T09:00:00.000Z"
+            }
+          ],
+          "itemsNow": [
+            {
+              "id": "i-1",
+              "title": "Loose rail",
+              "location": "Level 1",
+              "comments": "Tighten",
+              "assignee": "",
+              "annotations": "",
+              "imageURL": "https://photos.test/1-again.jpg",
+              "imageCapturedAt": "2026-12-22T10:30:00.000Z",
+              "createdAt": "2026-12-21T09:00:00.000Z"
+            },
+            {
+              "id": "i-2",
+              "title": "Wet floor",
+              "location": "Level 2",
+              "comments": "",
+              "assignee": "Kim",
+              "annotations": "",
+              "imageURL": "https://photos.test/2.jpg",
+              "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+              "createdAt": "2026-12-21T09:00:00.000Z"
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "fields": {
+          "items": [
+            {
+              "id": "i-1",
+              "title": "Loose rail",
+              "location": "Level 1",
+              "comments": "Tighten",
+              "assignee": "",
+              "annotations": "",
+              "imageURL": "https://photos.test/1-again.jpg",
+              "imageCapturedAt": "2026-12-22T10:30:00.000Z",
+              "createdAt": "2026-12-21T09:00:00.000Z",
+              "markedBy": "u-9"
+            },
+            {
+              "id": "i-2",
+              "title": "Wet floor",
+              "location": "Level 2",
+              "comments": "Dried",
+              "assignee": "Kim",
+              "annotations": "",
+              "imageURL": "https://photos.test/2.jpg",
+              "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+              "createdAt": "2026-12-21T09:00:00.000Z"
+            },
+            {
+              "id": "i-3",
+              "title": "Broken light",
+              "location": "Level 3",
+              "comments": "",
+              "assignee": "",
+              "annotations": "",
+              "imageURL": "https://photos.test/3.jpg",
+              "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+              "createdAt": "2026-12-21T09:00:00.000Z"
+            }
+          ]
+        },
+        "dateKey": null,
+        "droppedItemIds": []
+      }
+    },
+    {
+      "function": "siteAuditEditFields",
+      "name": "with the photos: one photo taken again, and a colleague did too",
+      "args": [
+        {
+          "auditId": "audit-1",
+          "stored": {
+            "type": "Safety Audit",
+            "customTitle": "North stairs",
+            "visibleToOperatives": true,
+            "createdByUserId": "u-1",
+            "projectId": "job-1",
+            "items": [
+              {
+                "id": "i-1",
+                "title": "Loose rail",
+                "location": "Level 1",
+                "comments": "Tighten",
+                "assignee": "",
+                "annotations": "",
+                "imageURL": "https://photos.test/1-colleague.jpg",
+                "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+                "createdAt": "2026-12-21T09:00:00.000Z",
+                "markedBy": "u-9"
+              },
+              {
+                "id": "i-2",
+                "title": "Wet floor",
+                "location": "Level 2",
+                "comments": "Dried",
+                "assignee": "Kim",
+                "annotations": "",
+                "imageURL": "https://photos.test/2.jpg",
+                "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+                "createdAt": "2026-12-21T09:00:00.000Z"
+              },
+              {
+                "id": "i-3",
+                "title": "Broken light",
+                "location": "Level 3",
+                "comments": "",
+                "assignee": "",
+                "annotations": "",
+                "imageURL": "https://photos.test/3.jpg",
+                "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+                "createdAt": "2026-12-21T09:00:00.000Z"
+              }
+            ]
+          },
+          "opened": {
+            "type": "Safety Audit",
+            "customTitle": "North stairs",
+            "dateKey": "2026-12-21",
+            "visibleToOperatives": true,
+            "items": [
+              {
+                "id": "i-1",
+                "title": "Loose rail",
+                "location": "Level 1",
+                "comments": "Tighten",
+                "assignee": "",
+                "annotations": ""
+              },
+              {
+                "id": "i-2",
+                "title": "Wet floor",
+                "location": "Level 2",
+                "comments": "",
+                "assignee": "Kim",
+                "annotations": ""
+              }
+            ]
+          },
+          "next": {
+            "type": "Safety Audit",
+            "customTitle": "North stairs",
+            "dateKey": "2026-12-21",
+            "visibleToOperatives": true,
+            "items": [
+              {
+                "id": "i-1",
+                "title": "Loose rail",
+                "location": "Level 1",
+                "comments": "Tighten",
+                "assignee": "",
+                "annotations": ""
+              },
+              {
+                "id": "i-2",
+                "title": "Wet floor",
+                "location": "Level 2",
+                "comments": "",
+                "assignee": "Kim",
+                "annotations": ""
+              }
+            ]
+          },
+          "user": {
+            "isSuperAdmin": false,
+            "permissions": {
+              "adminAccess": false,
+              "manager": true,
+              "operativeMode": false
+            }
+          },
+          "itemsOpened": [
+            {
+              "id": "i-1",
+              "title": "Loose rail",
+              "location": "Level 1",
+              "comments": "Tighten",
+              "assignee": "",
+              "annotations": "",
+              "imageURL": "https://photos.test/1.jpg",
+              "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+              "createdAt": "2026-12-21T09:00:00.000Z"
+            },
+            {
+              "id": "i-2",
+              "title": "Wet floor",
+              "location": "Level 2",
+              "comments": "",
+              "assignee": "Kim",
+              "annotations": "",
+              "imageURL": "https://photos.test/2.jpg",
+              "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+              "createdAt": "2026-12-21T09:00:00.000Z"
+            }
+          ],
+          "itemsNow": [
+            {
+              "id": "i-1",
+              "title": "Loose rail",
+              "location": "Level 1",
+              "comments": "Tighten",
+              "assignee": "",
+              "annotations": "",
+              "imageURL": "https://photos.test/1-again.jpg",
+              "imageCapturedAt": "2026-12-22T10:30:00.000Z",
+              "createdAt": "2026-12-21T09:00:00.000Z"
+            },
+            {
+              "id": "i-2",
+              "title": "Wet floor",
+              "location": "Level 2",
+              "comments": "",
+              "assignee": "Kim",
+              "annotations": "",
+              "imageURL": "https://photos.test/2.jpg",
+              "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+              "createdAt": "2026-12-21T09:00:00.000Z"
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "fields": {
+          "items": [
+            {
+              "id": "i-1",
+              "title": "Loose rail",
+              "location": "Level 1",
+              "comments": "Tighten",
+              "assignee": "",
+              "annotations": "",
+              "imageURL": "https://photos.test/1-again.jpg",
+              "imageCapturedAt": "2026-12-22T10:30:00.000Z",
+              "createdAt": "2026-12-21T09:00:00.000Z",
+              "markedBy": "u-9"
+            },
+            {
+              "id": "i-2",
+              "title": "Wet floor",
+              "location": "Level 2",
+              "comments": "Dried",
+              "assignee": "Kim",
+              "annotations": "",
+              "imageURL": "https://photos.test/2.jpg",
+              "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+              "createdAt": "2026-12-21T09:00:00.000Z"
+            },
+            {
+              "id": "i-3",
+              "title": "Broken light",
+              "location": "Level 3",
+              "comments": "",
+              "assignee": "",
+              "annotations": "",
+              "imageURL": "https://photos.test/3.jpg",
+              "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+              "createdAt": "2026-12-21T09:00:00.000Z"
+            }
+          ]
+        },
+        "dateKey": null,
+        "droppedItemIds": []
+      }
+    },
+    {
+      "function": "siteAuditEditFields",
+      "name": "with the photos: one photo not uploaded yet",
+      "args": [
+        {
+          "auditId": "audit-1",
+          "stored": {
+            "type": "Safety Audit",
+            "customTitle": "North stairs",
+            "visibleToOperatives": true,
+            "createdByUserId": "u-1",
+            "projectId": "job-1",
+            "items": [
+              {
+                "id": "i-1",
+                "title": "Loose rail",
+                "location": "Level 1",
+                "comments": "Tighten",
+                "assignee": "",
+                "annotations": "",
+                "imageURL": "https://photos.test/1.jpg",
+                "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+                "createdAt": "2026-12-21T09:00:00.000Z",
+                "markedBy": "u-9"
+              },
+              {
+                "id": "i-2",
+                "title": "Wet floor",
+                "location": "Level 2",
+                "comments": "Dried",
+                "assignee": "Kim",
+                "annotations": "",
+                "imageURL": "https://photos.test/2.jpg",
+                "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+                "createdAt": "2026-12-21T09:00:00.000Z"
+              },
+              {
+                "id": "i-3",
+                "title": "Broken light",
+                "location": "Level 3",
+                "comments": "",
+                "assignee": "",
+                "annotations": "",
+                "imageURL": "https://photos.test/3.jpg",
+                "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+                "createdAt": "2026-12-21T09:00:00.000Z"
+              }
+            ]
+          },
+          "opened": {
+            "type": "Safety Audit",
+            "customTitle": "North stairs",
+            "dateKey": "2026-12-21",
+            "visibleToOperatives": true,
+            "items": [
+              {
+                "id": "i-1",
+                "title": "Loose rail",
+                "location": "Level 1",
+                "comments": "Tighten",
+                "assignee": "",
+                "annotations": ""
+              },
+              {
+                "id": "i-2",
+                "title": "Wet floor",
+                "location": "Level 2",
+                "comments": "",
+                "assignee": "Kim",
+                "annotations": ""
+              }
+            ]
+          },
+          "next": {
+            "type": "Safety Audit",
+            "customTitle": "North stairs",
+            "dateKey": "2026-12-21",
+            "visibleToOperatives": true,
+            "items": [
+              {
+                "id": "i-1",
+                "title": "Loose rail",
+                "location": "Level 1",
+                "comments": "Tighten",
+                "assignee": "",
+                "annotations": ""
+              },
+              {
+                "id": "i-2",
+                "title": "Wet floor",
+                "location": "Level 2",
+                "comments": "",
+                "assignee": "Kim",
+                "annotations": ""
+              }
+            ]
+          },
+          "user": {
+            "isSuperAdmin": false,
+            "permissions": {
+              "adminAccess": false,
+              "manager": true,
+              "operativeMode": false
+            }
+          },
+          "itemsOpened": [
+            {
+              "id": "i-1",
+              "title": "Loose rail",
+              "location": "Level 1",
+              "comments": "Tighten",
+              "assignee": "",
+              "annotations": "",
+              "imageURL": "https://photos.test/1.jpg",
+              "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+              "createdAt": "2026-12-21T09:00:00.000Z"
+            },
+            {
+              "id": "i-2",
+              "title": "Wet floor",
+              "location": "Level 2",
+              "comments": "",
+              "assignee": "Kim",
+              "annotations": "",
+              "imageURL": "https://photos.test/2.jpg",
+              "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+              "createdAt": "2026-12-21T09:00:00.000Z"
+            }
+          ],
+          "itemsNow": [
+            {
+              "id": "i-1",
+              "title": "Loose rail",
+              "location": "Level 1",
+              "comments": "Tightened today",
+              "assignee": "",
+              "annotations": "",
+              "imageURL": null,
+              "imageCapturedAt": "2026-12-22T10:30:00.000Z",
+              "createdAt": "2026-12-21T09:00:00.000Z"
+            },
+            {
+              "id": "i-2",
+              "title": "Wet floor",
+              "location": "Level 2",
+              "comments": "",
+              "assignee": "Kim",
+              "annotations": "",
+              "imageURL": "https://photos.test/2.jpg",
+              "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+              "createdAt": "2026-12-21T09:00:00.000Z"
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "fields": {
+          "items": [
+            {
+              "id": "i-1",
+              "title": "Loose rail",
+              "location": "Level 1",
+              "comments": "Tightened today",
+              "assignee": "",
+              "annotations": "",
+              "imageURL": "https://photos.test/1.jpg",
+              "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+              "createdAt": "2026-12-21T09:00:00.000Z",
+              "markedBy": "u-9"
+            },
+            {
+              "id": "i-2",
+              "title": "Wet floor",
+              "location": "Level 2",
+              "comments": "Dried",
+              "assignee": "Kim",
+              "annotations": "",
+              "imageURL": "https://photos.test/2.jpg",
+              "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+              "createdAt": "2026-12-21T09:00:00.000Z"
+            },
+            {
+              "id": "i-3",
+              "title": "Broken light",
+              "location": "Level 3",
+              "comments": "",
+              "assignee": "",
+              "annotations": "",
+              "imageURL": "https://photos.test/3.jpg",
+              "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+              "createdAt": "2026-12-21T09:00:00.000Z"
+            }
+          ]
+        },
+        "dateKey": null,
+        "droppedItemIds": []
+      }
+    },
+    {
+      "function": "siteAuditEditFields",
+      "name": "with the photos: one photo taken again, its item deleted by a colleague",
+      "args": [
+        {
+          "auditId": "audit-1",
+          "stored": {
+            "type": "Safety Audit",
+            "customTitle": "North stairs",
+            "visibleToOperatives": true,
+            "createdByUserId": "u-1",
+            "projectId": "job-1",
+            "items": [
+              {
+                "id": "i-2",
+                "title": "Wet floor",
+                "location": "Level 2",
+                "comments": "Dried",
+                "assignee": "Kim",
+                "annotations": "",
+                "imageURL": "https://photos.test/2.jpg",
+                "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+                "createdAt": "2026-12-21T09:00:00.000Z"
+              },
+              {
+                "id": "i-3",
+                "title": "Broken light",
+                "location": "Level 3",
+                "comments": "",
+                "assignee": "",
+                "annotations": "",
+                "imageURL": "https://photos.test/3.jpg",
+                "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+                "createdAt": "2026-12-21T09:00:00.000Z"
+              }
+            ]
+          },
+          "opened": {
+            "type": "Safety Audit",
+            "customTitle": "North stairs",
+            "dateKey": "2026-12-21",
+            "visibleToOperatives": true,
+            "items": [
+              {
+                "id": "i-1",
+                "title": "Loose rail",
+                "location": "Level 1",
+                "comments": "Tighten",
+                "assignee": "",
+                "annotations": ""
+              },
+              {
+                "id": "i-2",
+                "title": "Wet floor",
+                "location": "Level 2",
+                "comments": "",
+                "assignee": "Kim",
+                "annotations": ""
+              }
+            ]
+          },
+          "next": {
+            "type": "Safety Audit",
+            "customTitle": "North stairs",
+            "dateKey": "2026-12-21",
+            "visibleToOperatives": true,
+            "items": [
+              {
+                "id": "i-1",
+                "title": "Loose rail",
+                "location": "Level 1",
+                "comments": "Tighten",
+                "assignee": "",
+                "annotations": ""
+              },
+              {
+                "id": "i-2",
+                "title": "Wet floor",
+                "location": "Level 2",
+                "comments": "",
+                "assignee": "Kim",
+                "annotations": ""
+              }
+            ]
+          },
+          "user": {
+            "isSuperAdmin": false,
+            "permissions": {
+              "adminAccess": false,
+              "manager": true,
+              "operativeMode": false
+            }
+          },
+          "itemsOpened": [
+            {
+              "id": "i-1",
+              "title": "Loose rail",
+              "location": "Level 1",
+              "comments": "Tighten",
+              "assignee": "",
+              "annotations": "",
+              "imageURL": "https://photos.test/1.jpg",
+              "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+              "createdAt": "2026-12-21T09:00:00.000Z"
+            },
+            {
+              "id": "i-2",
+              "title": "Wet floor",
+              "location": "Level 2",
+              "comments": "",
+              "assignee": "Kim",
+              "annotations": "",
+              "imageURL": "https://photos.test/2.jpg",
+              "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+              "createdAt": "2026-12-21T09:00:00.000Z"
+            }
+          ],
+          "itemsNow": [
+            {
+              "id": "i-1",
+              "title": "Loose rail",
+              "location": "Level 1",
+              "comments": "Tighten",
+              "assignee": "",
+              "annotations": "",
+              "imageURL": "https://photos.test/1-again.jpg",
+              "imageCapturedAt": "2026-12-22T10:30:00.000Z",
+              "createdAt": "2026-12-21T09:00:00.000Z"
+            },
+            {
+              "id": "i-2",
+              "title": "Wet floor",
+              "location": "Level 2",
+              "comments": "",
+              "assignee": "Kim",
+              "annotations": "",
+              "imageURL": "https://photos.test/2.jpg",
+              "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+              "createdAt": "2026-12-21T09:00:00.000Z"
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "fields": {
+          "items": [
+            {
+              "id": "i-2",
+              "title": "Wet floor",
+              "location": "Level 2",
+              "comments": "Dried",
+              "assignee": "Kim",
+              "annotations": "",
+              "imageURL": "https://photos.test/2.jpg",
+              "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+              "createdAt": "2026-12-21T09:00:00.000Z"
+            },
+            {
+              "id": "i-3",
+              "title": "Broken light",
+              "location": "Level 3",
+              "comments": "",
+              "assignee": "",
+              "annotations": "",
+              "imageURL": "https://photos.test/3.jpg",
+              "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+              "createdAt": "2026-12-21T09:00:00.000Z"
+            }
+          ]
+        },
+        "dateKey": null,
+        "droppedItemIds": [
+          "i-1"
+        ]
+      }
+    },
+    {
+      "function": "siteAuditEditFields",
+      "name": "with the photos: an item nobody here changed, deleted by a colleague",
+      "args": [
+        {
+          "auditId": "audit-1",
+          "stored": {
+            "type": "Safety Audit",
+            "customTitle": "North stairs",
+            "visibleToOperatives": true,
+            "createdByUserId": "u-1",
+            "projectId": "job-1",
+            "items": [
+              {
+                "id": "i-2",
+                "title": "Wet floor",
+                "location": "Level 2",
+                "comments": "Dried",
+                "assignee": "Kim",
+                "annotations": "",
+                "imageURL": "https://photos.test/2.jpg",
+                "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+                "createdAt": "2026-12-21T09:00:00.000Z"
+              },
+              {
+                "id": "i-3",
+                "title": "Broken light",
+                "location": "Level 3",
+                "comments": "",
+                "assignee": "",
+                "annotations": "",
+                "imageURL": "https://photos.test/3.jpg",
+                "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+                "createdAt": "2026-12-21T09:00:00.000Z"
+              }
+            ]
+          },
+          "opened": {
+            "type": "Safety Audit",
+            "customTitle": "North stairs",
+            "dateKey": "2026-12-21",
+            "visibleToOperatives": true,
+            "items": [
+              {
+                "id": "i-1",
+                "title": "Loose rail",
+                "location": "Level 1",
+                "comments": "Tighten",
+                "assignee": "",
+                "annotations": ""
+              },
+              {
+                "id": "i-2",
+                "title": "Wet floor",
+                "location": "Level 2",
+                "comments": "",
+                "assignee": "Kim",
+                "annotations": ""
+              }
+            ]
+          },
+          "next": {
+            "type": "Safety Audit",
+            "customTitle": "North stairs",
+            "dateKey": "2026-12-21",
+            "visibleToOperatives": true,
+            "items": [
+              {
+                "id": "i-1",
+                "title": "Loose rail",
+                "location": "Level 1",
+                "comments": "Tighten",
+                "assignee": "",
+                "annotations": ""
+              },
+              {
+                "id": "i-2",
+                "title": "Wet floor",
+                "location": "Level 2",
+                "comments": "",
+                "assignee": "Kim",
+                "annotations": ""
+              }
+            ]
+          },
+          "user": {
+            "isSuperAdmin": false,
+            "permissions": {
+              "adminAccess": false,
+              "manager": true,
+              "operativeMode": false
+            }
+          },
+          "itemsOpened": [
+            {
+              "id": "i-1",
+              "title": "Loose rail",
+              "location": "Level 1",
+              "comments": "Tighten",
+              "assignee": "",
+              "annotations": "",
+              "imageURL": "https://photos.test/1.jpg",
+              "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+              "createdAt": "2026-12-21T09:00:00.000Z"
+            },
+            {
+              "id": "i-2",
+              "title": "Wet floor",
+              "location": "Level 2",
+              "comments": "",
+              "assignee": "Kim",
+              "annotations": "",
+              "imageURL": "https://photos.test/2.jpg",
+              "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+              "createdAt": "2026-12-21T09:00:00.000Z"
+            }
+          ],
+          "itemsNow": [
+            {
+              "id": "i-1",
+              "title": "Loose rail",
+              "location": "Level 1",
+              "comments": "Tighten",
+              "assignee": "",
+              "annotations": "",
+              "imageURL": "https://photos.test/1.jpg",
+              "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+              "createdAt": "2026-12-21T09:00:00.000Z"
+            },
+            {
+              "id": "i-2",
+              "title": "Wet floor",
+              "location": "Level 2",
+              "comments": "",
+              "assignee": "Kim",
+              "annotations": "",
+              "imageURL": "https://photos.test/2.jpg",
+              "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+              "createdAt": "2026-12-21T09:00:00.000Z"
+            },
+            {
+              "id": "i-4",
+              "title": " Missing sign ",
+              "location": "Level 4",
+              "comments": "",
+              "assignee": "",
+              "annotations": "",
+              "imageURL": "https://photos.test/4.jpg",
+              "imageCapturedAt": "2026-12-22T10:30:00.000Z",
+              "createdAt": "2026-12-22T10:30:00.000Z"
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "fields": {
+          "items": [
+            {
+              "id": "i-2",
+              "title": "Wet floor",
+              "location": "Level 2",
+              "comments": "Dried",
+              "assignee": "Kim",
+              "annotations": "",
+              "imageURL": "https://photos.test/2.jpg",
+              "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+              "createdAt": "2026-12-21T09:00:00.000Z"
+            },
+            {
+              "id": "i-3",
+              "title": "Broken light",
+              "location": "Level 3",
+              "comments": "",
+              "assignee": "",
+              "annotations": "",
+              "imageURL": "https://photos.test/3.jpg",
+              "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+              "createdAt": "2026-12-21T09:00:00.000Z"
+            },
+            {
+              "imageURL": "https://photos.test/4.jpg",
+              "imageCapturedAt": "2026-12-22T10:30:00.000Z",
+              "createdAt": "2026-12-22T10:30:00.000Z",
+              "id": "i-4",
+              "title": "Missing sign",
+              "location": "Level 4",
+              "comments": "",
+              "assignee": "",
+              "annotations": ""
+            }
+          ]
+        },
+        "dateKey": null,
+        "droppedItemIds": []
+      }
+    },
+    {
+      "function": "siteAuditEditFields",
+      "name": "with the photos: no new inputs, as before",
+      "args": [
+        {
+          "auditId": "audit-1",
+          "stored": {
+            "type": "Safety Audit",
+            "customTitle": "North stairs",
+            "visibleToOperatives": true,
+            "createdByUserId": "u-1",
+            "projectId": "job-1",
+            "items": [
+              {
+                "id": "i-1",
+                "title": "Loose rail",
+                "location": "Level 1",
+                "comments": "Tighten",
+                "assignee": "",
+                "annotations": "",
+                "imageURL": "https://photos.test/1.jpg",
+                "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+                "createdAt": "2026-12-21T09:00:00.000Z",
+                "markedBy": "u-9"
+              },
+              {
+                "id": "i-2",
+                "title": "Wet floor",
+                "location": "Level 2",
+                "comments": "Dried",
+                "assignee": "Kim",
+                "annotations": "",
+                "imageURL": "https://photos.test/2.jpg",
+                "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+                "createdAt": "2026-12-21T09:00:00.000Z"
+              },
+              {
+                "id": "i-3",
+                "title": "Broken light",
+                "location": "Level 3",
+                "comments": "",
+                "assignee": "",
+                "annotations": "",
+                "imageURL": "https://photos.test/3.jpg",
+                "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+                "createdAt": "2026-12-21T09:00:00.000Z"
+              }
+            ]
+          },
+          "opened": {
+            "type": "Safety Audit",
+            "customTitle": "North stairs",
+            "dateKey": "2026-12-21",
+            "visibleToOperatives": true,
+            "items": [
+              {
+                "id": "i-1",
+                "title": "Loose rail",
+                "location": "Level 1",
+                "comments": "Tighten",
+                "assignee": "",
+                "annotations": ""
+              },
+              {
+                "id": "i-2",
+                "title": "Wet floor",
+                "location": "Level 2",
+                "comments": "",
+                "assignee": "Kim",
+                "annotations": ""
+              }
+            ]
+          },
+          "next": {
+            "type": "Safety Audit",
+            "customTitle": "North stairs",
+            "dateKey": "2026-12-21",
+            "visibleToOperatives": true,
+            "items": [
+              {
+                "id": "i-1",
+                "title": "Loose rail",
+                "location": "Level 1",
+                "comments": "Tightened today",
+                "assignee": "",
+                "annotations": ""
+              },
+              {
+                "id": "i-2",
+                "title": "Wet floor",
+                "location": "Level 2",
+                "comments": "",
+                "assignee": "Kim",
+                "annotations": ""
+              }
+            ]
+          },
+          "user": {
+            "isSuperAdmin": false,
+            "permissions": {
+              "adminAccess": false,
+              "manager": true,
+              "operativeMode": false
+            }
+          }
+        }
+      ],
+      "expected": {
+        "fields": {
+          "items": [
+            {
+              "id": "i-1",
+              "title": "Loose rail",
+              "location": "Level 1",
+              "comments": "Tightened today",
+              "assignee": "",
+              "annotations": "",
+              "imageURL": "https://photos.test/1.jpg",
+              "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+              "createdAt": "2026-12-21T09:00:00.000Z",
+              "markedBy": "u-9"
+            },
+            {
+              "id": "i-2",
+              "title": "Wet floor",
+              "location": "Level 2",
+              "comments": "Dried",
+              "assignee": "Kim",
+              "annotations": "",
+              "imageURL": "https://photos.test/2.jpg",
+              "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+              "createdAt": "2026-12-21T09:00:00.000Z"
+            },
+            {
+              "id": "i-3",
+              "title": "Broken light",
+              "location": "Level 3",
+              "comments": "",
+              "assignee": "",
+              "annotations": "",
+              "imageURL": "https://photos.test/3.jpg",
+              "imageCapturedAt": "2026-12-21T09:00:00.000Z",
+              "createdAt": "2026-12-21T09:00:00.000Z"
+            }
+          ]
+        },
+        "dateKey": null
+      }
+    },
+    {
+      "function": "siteAuditDroppedItemsText",
+      "name": "no items",
+      "args": [
+        null
+      ],
+      "expected": null
+    },
+    {
+      "function": "siteAuditDroppedItemsText",
+      "name": "0 items",
+      "args": [
+        []
+      ],
+      "expected": null
+    },
+    {
+      "function": "siteAuditDroppedItemsText",
+      "name": "1 items",
+      "args": [
+        [
+          "i-1"
+        ]
+      ],
+      "expected": "Somebody else took off an item you changed, so your change to it was not saved. The rest was saved."
+    },
+    {
+      "function": "siteAuditDroppedItemsText",
+      "name": "2 items",
+      "args": [
+        [
+          "i-1",
+          "i-2"
+        ]
+      ],
+      "expected": "Somebody else took off 2 items you changed, so your changes to them were not saved. The rest was saved."
     },
     {
       "function": "overtimeReopenedNotifications",

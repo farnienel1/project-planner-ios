@@ -73,6 +73,13 @@ extension CanonicalBusinessEngine {
         return callJSON("orgLineManagerEditTarget", arguments: [input]) as? String
     }
 
+    /// `ownCompanyIsAnother`: the account names a company, and it is not the open one.
+    nonisolated static func ownCompanyIsAnother(organizationId: String?, homeOrganizationId: String?) -> Bool {
+        guard let homeOrganizationId, !homeOrganizationId.isEmpty else { return false }
+        let input: [String: Any] = ["organizationId": organizationId ?? "", "homeOrganizationId": homeOrganizationId]
+        return (callJSON("ownCompanyIsAnother", arguments: [input]) as? Bool) ?? false
+    }
+
     /// RULEBOOK 1.174.0 §11 `homeCompanyEditRefusal`: "Change this in Sam's own company.", or nil when the save may go
     /// on. The toggles, trade, Timesheets on or off and annual leave settings are one per person, on their account, so
     /// another company may not change them. `changedFields` are the `users/{uid}` fields the save would write.

@@ -12804,72 +12804,12 @@ extension FirebaseBackend {
         return map
     }
 
-    func hsIssueMap(_ issue: HSToolboxIssue, jobId: String) -> [String: Any] {
-        var map: [String: Any] = [
-            "id": issue.id,
-            "projectId": jobId,
-            "talkId": issue.talkId,
-            "weekCommencing": Timestamp(date: issue.weekCommencing),
-            "issuedByUserId": issue.issuedByUserId,
-            "issuedAt": Timestamp(date: issue.issuedAt),
-            "recipientUserIds": issue.recipientUserIds,
-            "status": issue.status.rawValue,
-        ]
-        if let publishAt = issue.publishAt { map["publishAt"] = Timestamp(date: publishAt) }
-        if let ramsDocumentId = issue.ramsDocumentId { map["ramsDocumentId"] = ramsDocumentId }
-        return map
-    }
-
-    func hsSignatureMap(_ signature: HSToolboxSignature) -> [String: Any] {
-        var map: [String: Any] = [
-            "id": signature.id,
-            "issueId": signature.issueId,
-            "userId": signature.userId,
-            "status": signature.status.rawValue,
-            "readConfirmed": signature.readConfirmed,
-        ]
-        if let image = signature.signatureImageBase64 { map["signatureImageBase64"] = image }
-        if let signedAt = signature.signedAt { map["signedAt"] = Timestamp(date: signedAt) }
-        if let reminderSentAt = signature.reminderSentAt { map["reminderSentAt"] = Timestamp(date: reminderSentAt) }
-        return map
-    }
-
-    func hsRamsMap(_ doc: HSRamsDocument) -> [String: Any] {
-        var map: [String: Any] = [
-            "id": doc.id,
-            "title": doc.title,
-            "trade": doc.trade,
-            "version": doc.version,
-            "status": doc.status,
-            "uploadedAt": Timestamp(date: doc.uploadedAt),
-            "attachedDocTitles": doc.attachedDocTitles,
-        ]
-        if let fileURL = doc.fileURL { map["fileURL"] = fileURL }
-        if let fileName = doc.fileName { map["fileName"] = fileName }
-        if let reviewDate = doc.reviewDate { map["reviewDate"] = Timestamp(date: reviewDate) }
-        return map
-    }
-
-    func hsOtherDocMap(_ doc: HSOtherDocument) -> [String: Any] {
-        var map: [String: Any] = [
-            "id": doc.id,
-            "title": doc.title,
-            "category": doc.category,
-            "uploadedAt": Timestamp(date: doc.uploadedAt),
-            "issuableToClient": doc.issuableToClient,
-        ]
-        if let trade = doc.trade { map["trade"] = trade }
-        if let fileURL = doc.fileURL { map["fileURL"] = fileURL }
-        if let fileName = doc.fileName { map["fileName"] = fileName }
-        return map
-    }
-
     /// One `parseHealthSafetyDocument` talk row.
     static func hsTalk(_ row: CanonicalDocumentRow) -> HSToolboxTalk {
         HSToolboxTalk(
             id: row.id,
             title: row.text("title"),
-            category: HSToolboxTalkCategory(rawValue: row.text("category")) ?? .general,
+            category: HSToolboxTalkCategory(rawValue: row.text("category").lowercased()) ?? .general,
             isGeneral: row.bool("isGeneral"),
             trades: row.strings("trades"),
             purpose: row.text("purpose"),
@@ -13137,8 +13077,9 @@ extension FirebaseBackend {
     }
 
     /// RULEBOOK 1.162.0 §39: a talk issued (`toolboxTalkIssueWrite`) or sent to more people
-    /// (`toolboxTalkAddRecipientsWrite`), worked out from the job's document as it is at that moment and written in the
-    /// same transaction, so a talk, a person or a signature another device added since this phone's copy is kept.
+    /// (`toolboxTalkAddRecipientsWrite`), or a RAMS sent for signatures (`ramsSignatureWrite`), worked out from the job's
+    /// document as it is at that moment and written in the same transaction, so a talk, a person or a signature another
+    /// device added since this phone's copy is kept.
     func saveToolboxTalkChange(
         _ change: RulebookToolboxChange,
         project: Project,
