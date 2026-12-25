@@ -2266,11 +2266,9 @@ class UserStore: ObservableObject {
         return CanonicalBusinessEngine.canManageVariationTracker(Self.staffAccountRole(for: u))
     }
     
-    /// Super admins, admins, and managers may set whether a site audit is visible to operative-mode users.
+    /// RULEBOOK 1.183.0 §29 `canSetSiteAuditVisibility(user)`: who may set whether a site audit is visible to operatives.
     func canManageSiteAuditOperativeVisibility() -> Bool {
-        guard let u = displayUser else { return false }
-        if isOperativeMode() { return false }
-        return u.isSuperAdmin || u.permissions.adminAccess || u.permissions.manager
+        CanonicalBusinessEngine.canSetSiteAuditVisibility(displayUser?.permissionSubject)
     }
     
     /// Manager account with operative management only (no admin / super admin).

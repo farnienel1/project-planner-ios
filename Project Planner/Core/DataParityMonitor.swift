@@ -375,18 +375,19 @@ final class DataParityMonitor: ObservableObject {
         var counts: [Int?] = []
         for source in sources {
             if case let .query(query, _) = source.kind {
-                counts.append(await serverCount(query))
+                counts.append(await serverCount(query, countsAsNoneWhenRefused: source.countsAsNoneWhenRefused))
             }
         }
         return CanonicalBusinessEngine.dataParitySumCounts(counts)
     }
 
-    private static func serverCount(_ query: Query) async -> Int? {
+    /// `countsAsNoneWhenRefused` (RULEBOOK 1.183.0 §17): the person's own manager site bookings, refused by the rules, are none.
+    private static func serverCount(_ query: Query, countsAsNoneWhenRefused: Bool = false) async -> Int? {
         do {
             let snapshot = try await query.count.getAggregation(source: .server)
             return snapshot.count.intValue
         } catch {
-            return nil
+            return countsAsNoneWhenRefused && FirebaseBackend.isPermissionDenied(error) ? 0 : nil
         }
     }
 }

@@ -231,14 +231,18 @@ extension CanonicalBusinessEngine {
         return callJSON("jobQueryPlan", arguments: [viewer.json, options]) as? [String: Any]
     }
 
-    /// `bookingQueryPlan(viewer, visibleJobIds, { ownBookingIds })`. Nil when the script did not answer.
+    /// `bookingQueryPlan(viewer, visibleJobIds, { ownBookingIds, ownManagerBookingIds })`. Nil when the script did not
+    /// answer. RULEBOOK 1.183.0 §17: with `ownManagerBookingIds`, an empty list too, somebody who reads only their own
+    /// bookings also asks for the days booked while they were a manager (`managerSiteBookings`, `userId in`).
     nonisolated static func bookingQueryPlan(
         _ viewer: JobAccessViewer,
         visibleJobIds: [String],
         ownBookingIds: [String]?,
+        ownManagerBookingIds: [String]? = nil,
         enforced: Bool? = nil
     ) -> [String: Any]? {
         var options: [String: Any] = ownBookingIds.map { ["ownBookingIds": $0] } ?? [:]
+        if let ownManagerBookingIds { options["ownManagerBookingIds"] = ownManagerBookingIds }
         if let enforced { options["enforced"] = enforced }
         return callJSON("bookingQueryPlan", arguments: [viewer.json, visibleJobIds, options]) as? [String: Any]
     }
@@ -542,6 +546,25 @@ nonisolated enum JobAccessContext {
             ownAccount,
             homeOrganizationId: ownHomeOrganizationId,
             operatives: operativeRows,
+            organizationId: organizationId,
+            ownReadsOnly: enforced
+        ) ?? [ownAccount.id])
+    }
+
+    /// RULEBOOK 1.183.0 §17: the ids the signed-in person's own manager site bookings are asked for in the open company
+    /// (`ownManagerBookingIds` of `bookingQueryPlan`): their account and the ids they had before, `ownReadIdsForAccount`
+    /// without the email and the `operatives` rows (web `ownManagerBookingIdsFor`). Never an id only this phone folded
+    /// onto them (`sameEmailUserIds`): one id the rules refuse refuses the whole query. Empty before the account is
+    /// known, which asks for the account the viewer is signed in with.
+    static func managerBookingReadIds(organizationId: String, enforced: Bool) -> [String] {
+        guard let ownAccount else { return [] }
+        let account = CanonicalBusinessEngine.CanonicalBookingPersonAccount(
+            id: ownAccount.id, email: nil, formerIds: ownAccount.formerIds, aliasIds: nil
+        )
+        return sortedUnique(CanonicalBusinessEngine.ownReadIdsForAccount(
+            account,
+            homeOrganizationId: ownHomeOrganizationId,
+            operatives: [],
             organizationId: organizationId,
             ownReadsOnly: enforced
         ) ?? [ownAccount.id])
@@ -857,6 +880,7 @@ extension UserStore {
         JobAccessContext.updateLeaveViewer(operativeLevel: readUser?.permissionLevel == .operative, email: readUser?.email)
         JobAccessContext.updateViewer(currentUser.flatMap { $0.isProvisional ? nil : jobAccessViewer(for: $0) })
         JobAccessContext.refreshOperativeJobIds()
+        SiteAuditVisibility.signedInPerson = readUser
     }
 
     // MARK: Gates the screens call

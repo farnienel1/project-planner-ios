@@ -3096,6 +3096,11 @@ struct MyTimesheetView: View {
     @State private var periodLoadFailed = false
     /// RULEBOOK 1.55.0 §8: "Review and sign again" is creating the revision.
     @State private var isCreatingRevision = false
+    /// RULEBOOK 1.183.0 §8: the person's stored timesheets, read only while this pay run holds a day booked while they were
+    /// a manager (`ownSheetsKey`). Nil until they are read.
+    @State private var ownStoredSheets: OwnStoredTimesheets?
+    /// One more each time they are asked for again after a read that failed.
+    @State private var ownSheetsAttempt = 0
     /// RULEBOOK 1.77.0 point 1: "Correct this timesheet" on a counter-signed sheet asks which kind of late extra.
     @State private var showCorrectionExtraChoice = false
 
@@ -3226,7 +3231,89 @@ struct MyTimesheetView: View {
         }
     }
 
+    /// The lines on this sheet: shown, totalled, signed and invoiced. RULEBOOK 1.183.0 §8: for somebody at operative level
+    /// with days booked while they were a manager, the ones `ownTimesheetManagerBookings` answers; for everyone else every
+    /// booking, as before.
     private var payrollLines: [TimesheetPayrollLineItem] {
+        let live = livePayrollLines
+        guard let onSheet = ownSheetManagerBookings(live: live) else { return live }
+        return collectedLines(managerBookings: onSheet)
+    }
+
+    /// Every booking of the pay run: what a signed sheet is compared with (1.47.0).
+    private var livePayrollLines: [TimesheetPayrollLineItem] {
+        collectedLines(managerBookings: managerScheduleStore.managerSiteBookings)
+    }
+
+    /// RULEBOOK 1.183.0 §8 `ownTimesheetManagerBookings`: the manager site bookings on this sheet. Nil = every one of them:
+    /// the rule does not decide this sheet (`OwnManagerDays.ruleDecides`), or the script did not answer (Sign then waits,
+    /// `ownSheetsReady`). `live`: the lines from every booking.
+    private func ownSheetManagerBookings(live: [TimesheetPayrollLineItem]) -> [ManagerSiteBooking]? {
+        let all = managerScheduleStore.managerSiteBookings
+        guard let person = userStore.displayUser, OwnManagerDays.mayApply(to: all), OwnManagerDays.ruleDecides(lines: live) else { return nil }
+        let keys = SignedTimesheetChangeInputs.documentKeys(bookings: bookingStore.bookings, managerBookings: all)
+        let read = ownStoredSheets.flatMap { $0.key == ownSheetsReadKey ? $0 : nil }
+        return OwnManagerDays.bookings(
+            personId: person.id,
+            draft: draft,
+            waitingFor: changeSinceSigned(live: live)?.waitingFor,
+            otherSheets: read?.others(
+                than: OwnManagerDays.openSheetId(draft: draft, sheetUserId: currentUserId, weekStart: week.start), keys: keys
+            ),
+            keys: keys,
+            from: all
+        )
+    }
+
+    /// The manager site bookings on this sheet, for what is saved and printed from it.
+    private var sheetManagerBookings: [ManagerSiteBooking] {
+        let all = managerScheduleStore.managerSiteBookings
+        guard OwnManagerDays.mayApply(to: all) else { return all }
+        return ownSheetManagerBookings(live: livePayrollLines) ?? all
+    }
+
+    /// Whose stored timesheets this page reads for the rule, in the open company.
+    private var ownSheetsReadKey: String? {
+        guard let orgId = firebaseBackend.currentOrganization?.firestoreDocumentId, let person = userStore.displayUser else { return nil }
+        return OwnManagerDays.readKey(organizationId: orgId, personId: person.id, attempt: ownSheetsAttempt)
+    }
+
+    /// `ownSheetsReadKey` while the rule decides this sheet, else nil: nothing is read.
+    private var ownSheetsKey: String? {
+        guard OwnManagerDays.mayApply(to: managerScheduleStore.managerSiteBookings),
+              OwnManagerDays.ruleDecides(lines: livePayrollLines) else { return nil }
+        return ownSheetsReadKey
+    }
+
+    /// Their other timesheets have been read, or could not be, and the rule answered: Sign waits for it.
+    private var ownSheetsReady: Bool {
+        guard OwnManagerDays.mayApply(to: managerScheduleStore.managerSiteBookings) else { return true }
+        let live = livePayrollLines
+        guard OwnManagerDays.ruleDecides(lines: live) else { return true }
+        return ownStoredSheets != nil && ownStoredSheets?.key == ownSheetsReadKey && ownSheetManagerBookings(live: live) != nil
+    }
+
+    private func readOwnSheets(_ key: String?) async {
+        guard let key, ownStoredSheets?.key != key,
+              let orgId = firebaseBackend.currentOrganization?.firestoreDocumentId, let person = userStore.displayUser else { return }
+        var documents: [StoredReportDocument]?
+        do {
+            documents = try await firebaseBackend.readStoredTimesheets(organizationId: orgId, userId: person.id)
+        } catch {
+            NSLog("OWN_TIMESHEETS_READ_FAILED error=%@", error.localizedDescription)
+        }
+        // Another company or person meanwhile: that page reads its own.
+        guard key == ownSheetsReadKey else { return }
+        ownStoredSheets = OwnStoredTimesheets(key: key, documents: documents)
+    }
+
+    /// Asks once more for timesheets that could not be read. Not while the person is signing: what they see stays.
+    private func retryOwnSheets() {
+        guard ownStoredSheets?.couldNotBeRead == true, ownStoredSheets?.key == ownSheetsReadKey, !isBeingSigned else { return }
+        ownSheetsAttempt += 1
+    }
+
+    private func collectedLines(managerBookings: [ManagerSiteBooking]) -> [TimesheetPayrollLineItem] {
         guard let currentUser = userStore.displayUser else { return [] }
         let policy = firebaseBackend.currentOrganization?.settings.payrollTimePolicy ?? .default
         let scheduleOptions = firebaseBackend.currentOrganization?.settings.myScheduleOptions ?? MyScheduleOptions()
@@ -3234,7 +3321,7 @@ struct MyTimesheetView: View {
             for: currentUser,
             week: week,
             bookings: bookingStore.bookings,
-            managerBookings: managerScheduleStore.managerSiteBookings,
+            managerBookings: managerBookings,
             operatives: operativeStore.allOperatives,
             projects: projectStore.projects,
             smallWorks: projectStore.smallWorks,
@@ -3249,11 +3336,15 @@ struct MyTimesheetView: View {
 
     /// RULEBOOK 1.47.0 §8 `signedTimesheetBookingChanges`: whether this signed sheet's bookings changed since it was
     /// signed (only once the whole pay run's bookings have loaded — never from a partial load).
-    private var bookingChange: RulebookSignedTimesheetChange? {
+    /// RULEBOOK 1.183.0 §8: always from every booking, never from the shorter list on the sheet.
+    private var bookingChange: RulebookSignedTimesheetChange? { changeSinceSigned(live: nil) }
+
+    /// `live`: the lines from every booking, when they are at hand.
+    private func changeSinceSigned(live: [TimesheetPayrollLineItem]?) -> RulebookSignedTimesheetChange? {
         guard let currentUser = userStore.displayUser, SignedTimesheetChanges.isSigned(draft) else { return nil }
         // RULEBOOK 1.97.0: pay is compared only once the pay inputs have loaded (the signing gate).
         return SignedTimesheetChanges.change(
-            draft: draft, user: currentUser, period: week, inputs: changeInputs, lines: payrollLines,
+            draft: draft, user: currentUser, period: week, inputs: changeInputs, lines: live ?? livePayrollLines,
             payLoaded: payInputsBlockMessage == nil
         )
     }
@@ -3279,7 +3370,7 @@ struct MyTimesheetView: View {
     private var clarityChangeDetails: RulebookTimesheetChangeDetails {
         guard let currentUser = userStore.displayUser else { return .empty }
         return SignedTimesheetChanges.changeDetails(
-            draft: draft, user: currentUser, period: week, inputs: changeInputs, lines: payrollLines,
+            draft: draft, user: currentUser, period: week, inputs: changeInputs, lines: livePayrollLines,
             currency: OrganizationRulebookContext.currencyCode, viewerIsReviewer: false,
             payLoaded: payInputsBlockMessage == nil
         )
@@ -3456,6 +3547,7 @@ struct MyTimesheetView: View {
     /// inputs.
     private func retryBookingCheck() {
         ensurePeriodBookings()
+        retryOwnSheets()
         if SignedTimesheetCheckAvailability.operativesStalled(
             operativeStore, organizationId: firebaseBackend.currentOrganization?.firestoreDocumentId
         ) {
@@ -4115,10 +4207,16 @@ struct MyTimesheetView: View {
         // RULEBOOK 1.43.0 §8 (review r318): the period gate re-checks (and reloads the bookings if no server answer
         // covers the period) when the app comes back to the foreground or the connection returns.
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { ensurePeriodBookings() }
+            if phase == .active {
+                ensurePeriodBookings()
+                retryOwnSheets()
+            }
         }
         .onChange(of: smartCache.isOnline) { _, online in
-            if online { ensurePeriodBookings() }
+            if online {
+                ensurePeriodBookings()
+                retryOwnSheets()
+            }
         }
         // RULEBOOK 1.43.0 §8 `timesheetSnapshotNeedsRebuild`: a self-signed sheet whose snapshot froze empty is rebuilt
         // from the live bookings once they have loaded (signatures unchanged), once per visit.
@@ -4139,6 +4237,8 @@ struct MyTimesheetView: View {
         // Live sheet while open: a line manager's sign-off or review on web shows here. An edit sheet that is
         // open is never overwritten — the server copy loads when it closes.
         .task(id: week.start) { listenToServerTimesheet() }
+        // RULEBOOK 1.183.0 §8: their other timesheets, only while this pay run holds a day booked while they were a manager.
+        .task(id: ownSheetsKey) { await readOwnSheets(ownSheetsKey) }
         .onDisappear { firebaseBackend.stopLiveListener(key: Self.liveTimesheetKey) }
         // A page opened again while the signature was on its way takes it at once, also while a note is being typed (the
         // copy on this phone has the note): its next save would otherwise send the sheet without it.
@@ -4394,6 +4494,8 @@ struct MyTimesheetView: View {
             operativeStore: operativeStore,
             projectStore: projectStore,
             managerScheduleStore: managerScheduleStore,
+            // RULEBOOK 1.183.0 §8: the days on the sheet, when the rule decides them.
+            sheetManagerBookings: ownSheetsKey == nil ? nil : sheetManagerBookings,
             dayRateHistoryCollection: dayRateHistoryCollection,
             taxIds: invoiceTaxIds
         )
@@ -4747,9 +4849,9 @@ struct MyTimesheetView: View {
     }
 
     /// Everything the figures being signed are read from has loaded: the sheet, the pay run's bookings, the pay inputs, the
-    /// people and the operatives list.
+    /// people, the operatives list and, with days booked while they were a manager, their other timesheets (1.183.0).
     private var signingInputsReady: Bool {
-        sheetReads == 0 && payInputsBlockMessage == nil && operativesLoaded && RulebookRosterSnapshot.hasLoaded
+        sheetReads == 0 && payInputsBlockMessage == nil && operativesLoaded && RulebookRosterSnapshot.hasLoaded && ownSheetsReady
     }
 
     /// The sheet and the bookings behind its labour lines as they are on the page now.
@@ -4837,6 +4939,12 @@ struct MyTimesheetView: View {
         // operatives list too).
         guard RulebookRosterSnapshot.hasLoaded, operativesLoaded else {
             saveErrorMessage = TimesheetDraftStore.rosterNotLoadedMessage
+            Feedback.play(.actionRefused)
+            return
+        }
+        // RULEBOOK 1.183.0 §8: their other timesheets have not answered yet, so the days on this one are not known.
+        guard ownSheetsReady else {
+            saveErrorMessage = SignedTimesheetCheckAvailability.checkingMessage
             Feedback.play(.actionRefused)
             return
         }
@@ -5092,7 +5200,7 @@ struct MyTimesheetView: View {
                 user: current,
                 week: week,
                 bookings: bookingStore.bookings,
-                managerBookings: managerScheduleStore.managerSiteBookings,
+                managerBookings: sheetManagerBookings,
                 operatives: operativeStore.allOperatives,
                 projects: projectStore.projects,
                 smallWorks: projectStore.smallWorks,
@@ -10181,6 +10289,7 @@ private enum InvoicePDFGenerationSupport {
         operativeStore: OperativeStore,
         projectStore: ProjectStore,
         managerScheduleStore: ManagerScheduleStore,
+        sheetManagerBookings: [ManagerSiteBooking]?,
         dayRateHistoryCollection: OperativeDayRateHistoryCollection,
         taxIds: CanonicalBusinessEngine.CanonicalSensitiveProfile?
     ) async -> URL? {
@@ -10192,7 +10301,7 @@ private enum InvoicePDFGenerationSupport {
         guard let made = invoicePDF(
             period: period, firebaseBackend: firebaseBackend, userStore: userStore, bookingStore: bookingStore,
             operativeStore: operativeStore, projectStore: projectStore, managerScheduleStore: managerScheduleStore,
-            dayRateHistoryCollection: dayRateHistoryCollection, taxIds: taxIds
+            sheetManagerBookings: sheetManagerBookings, dayRateHistoryCollection: dayRateHistoryCollection, taxIds: taxIds
         ) else { return nil }
         // RULEBOOK 1.45.0 §8 `timesheetEvidencePages`: one page per piece of evidence on the invoice's price work and
         // expense rows, after the invoice. If the pages cannot be added the invoice is still given without them.
@@ -10218,12 +10327,14 @@ private enum InvoicePDFGenerationSupport {
         operativeStore: OperativeStore,
         projectStore: ProjectStore,
         managerScheduleStore: ManagerScheduleStore,
+        sheetManagerBookings: [ManagerSiteBooking]?,
         dayRateHistoryCollection: OperativeDayRateHistoryCollection,
         taxIds: CanonicalBusinessEngine.CanonicalSensitiveProfile?
     ) -> (url: URL, evidence: [PayeClaimEvidencePage], userName: String)? {
         guard let currentUser = userStore.displayUser else { return nil }
         let bookings = bookingStore.bookings
-        let managerBookings = managerScheduleStore.managerSiteBookings
+        // RULEBOOK 1.183.0 §8: the days on their own sheet when the rule decides them, else every booking, as before.
+        let managerBookings = sheetManagerBookings ?? managerScheduleStore.managerSiteBookings
         let operatives = operativeStore.allOperatives
         let projects = projectStore.projects
         let smallWorks = projectStore.smallWorks

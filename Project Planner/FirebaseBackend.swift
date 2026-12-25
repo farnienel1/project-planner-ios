@@ -2004,7 +2004,7 @@ class FirebaseBackend: ObservableObject {
 
     /// Off the main actor. Loading every project on the main actor left the Projects
     /// spinner up until the system killed the app.
-    private nonisolated static func readCollectionFromServer(
+    nonisolated static func readCollectionFromServer(
         _ collection: Query,
         timeoutSeconds: Double
     ) async throws -> QuerySnapshot {
@@ -9188,7 +9188,8 @@ class FirebaseBackend: ObservableObject {
         organizationId: String,
         startingOn start: Date? = nil
     ) async throws -> (bookings: [ManagerSiteBooking], authoritative: Bool) {
-        // RULEBOOK 1.33.0 §17: `bookingQueryPlan` (whole collection for admins and every manager; none for operatives).
+        // RULEBOOK 1.33.0 §17: `bookingQueryPlan` (whole collection for admins and every manager; 1.183.0: for operatives
+        // the days booked while they were a manager, `PlannedReadSource.countsAsNoneWhenRefused`).
         let plan = bookingReadSources(organizationId: organizationId, collection: "managerSiteBookings", startingOn: start)
         let read = try await readPlannedQueryDocumentsReportingAuthority(plan.sources)
         return (managerSiteBookingsFromFirestoreDocuments(read.documents), read.authoritative)
@@ -10949,8 +10950,23 @@ extension FirebaseBackend {
         let ref = db.collection("organizations").document(orgId)
             .collection("siteAudits")
             .document(WorkDocumentKeys.storedId(for: audit.id))
+        // RULEBOOK 1.183.0 §29 (P701): "Visible to operatives" is asked again when the audit is sent, of the person who made it.
+        let maker = SiteAuditVisibility.makerToAskAgain(
+            createdByUserId: audit.createdByUserId,
+            organizationId: orgId,
+            signedInUserId: auth.currentUser?.uid,
+            openOrganizationId: currentOrganization?.firestoreDocumentId
+        )
         try await writeOperationsDocument(ref, writeFields: "siteAuditWriteFields") { stored in
-            try Self.siteAuditPayload(audit, organizationId: orgId, storedItems: stored?["items"])
+            var audit = audit
+            if let maker {
+                audit.visibleToOperatives = SiteAuditVisibility.whenSent(
+                    maker: maker,
+                    chosen: audit.visibleToOperatives,
+                    stored: stored.map { $0["visibleToOperatives"] as? Bool ?? true }
+                )
+            }
+            return try Self.siteAuditPayload(audit, organizationId: orgId, storedItems: stored?["items"])
         }
     }
 

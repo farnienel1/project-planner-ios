@@ -85,10 +85,16 @@ enum OvertimeScreenSupport {
         return ids.isEmpty ? [user.id] : ids
     }
 
-    /// Manager site bookings belong to managers and admins; an operative has none (and may not query them).
+    /// The ids their manager site bookings are read under. RULEBOOK 1.183.0 §25: somebody at operative level has them too,
+    /// from when they were a manager (web `OvertimeScreen`, `subjectIsOperative`).
     static func managerSiteIds(for user: AppUser, users: [AppUser]) -> [String] {
-        if user.permissions.operativeMode && !user.permissions.adminAccess && !user.isSuperAdmin { return [] }
-        return RulebookPeople.ownerIds(for: user, users: users)
+        RulebookPeople.ownerIds(for: user, users: users)
+    }
+
+    /// `permissionLevelOf`: their manager site bookings are from when they were a manager, and count as none when those
+    /// cannot be read.
+    static func isAtOperativeLevel(_ user: AppUser) -> Bool {
+        user.permissionLevel == .operative
     }
 
     static func hours(_ value: Double) -> String { "\(ScheduleCoverageFormat.hours(value))h" }
@@ -1146,6 +1152,7 @@ struct OvertimeLinesView: View {
         firebaseBackend.listenPersonOvertimeBookings(
             operativeIds: ids,
             userIds: managerIds,
+            managerBookingsMayBeNone: subject.map { OvertimeScreenSupport.isAtOperativeLevel($0) } ?? false,
             jobs: { store.projects + store.smallWorks },
             into: listeners,
             onChange: { bookings = $0 },

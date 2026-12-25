@@ -219,14 +219,18 @@ fileprivate func siteAuditsForCurrentUser(_ audits: [SiteAudit], userStore: User
     return audits.filter { $0.visibleToOperatives || $0.createdByUserId == uid }
 }
 
+/// RULEBOOK 1.183.0 §29 (P702) `canEditSiteAudit`: admins, managers and its author.
 fileprivate func canEditSiteAudit(_ audit: SiteAudit, userStore: UserStore, firebaseBackend: FirebaseBackend) -> Bool {
-    if userStore.hasAdminAccess() { return true }
-    if userStore.displayUser?.permissions.manager == true { return true }
-    let firebaseUid = firebaseBackend.currentUser?.uid
-    let appUserId = userStore.currentUser?.id
-    if let firebaseUid, audit.createdByUserId == firebaseUid { return true }
-    if let appUserId, audit.createdByUserId == appUserId { return true }
-    return false
+    let person = userStore.currentUser
+    return CanonicalBusinessEngine.canEditSiteAudit(
+        createdByUserId: audit.createdByUserId,
+        user: userStore.displayUser?.permissionSubject,
+        userId: firebaseBackend.currentUser?.uid ?? person?.id,
+        // The profile's own id too: an older account's profile can be kept under another id than its sign-in.
+        earlierIds: (person?.formerUserIds ?? []) + [person?.id].compactMap { $0 },
+        organizationId: firebaseBackend.currentOrganization?.firestoreDocumentId,
+        homeOrganizationId: person?.storedOrganizationId ?? firebaseBackend.sharedUserOrganizationId
+    )
 }
 
 struct SiteAuditHubView: View {
@@ -1494,11 +1498,12 @@ struct SiteAuditCreateFlowView: View {
         let project = selectedProject
         let drafts = items
         let existingItemsById = Dictionary((existingAudit?.items ?? []).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let visibilityToOperatives: Bool = {
-            if userStore.isOperativeMode() { return true }
-            if userStore.canManageSiteAuditOperativeVisibility() { return operativeAccessVisibleToOperatives }
-            return true
-        }()
+        // RULEBOOK 1.183.0 §29 (P701) `siteAuditVisibilityToSave`.
+        let visibilityToOperatives = SiteAuditVisibility.toSave(
+            user: userStore.displayUser,
+            chosen: operativeAccessVisibleToOperatives,
+            stored: existingAudit?.visibleToOperatives
+        )
         let audit = SiteAudit(
             id: auditId,
             projectId: project.id,

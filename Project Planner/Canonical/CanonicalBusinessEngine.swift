@@ -3588,6 +3588,7 @@ nonisolated enum CanonicalBusinessEngine {
         "parseTimesheetStatusFields",
         "signedTimesheetChangesWithPayMarker",
         "timesheetReviewerChangesForPerson",
+        "ownTimesheetManagerBookings",
         // RULEBOOK 1.119.0 §35: asked several times per render by the tab bar, main menu and Home tiles.
         "navigationPages",
     ]
