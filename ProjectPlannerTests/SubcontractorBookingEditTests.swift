@@ -26,17 +26,30 @@ final class SubcontractorBookingEditTests: XCTestCase {
         OperativeCustomHoursSheet.openingTimes(
             policy: policy,
             referenceDay: Date(),
-            initialChoice: OperativeDayBookingChoice(
-                timeSlot: booking.timeSlot,
-                workStartTime: booking.workStartTime,
-                workEndTime: booking.workEndTime,
-                isBreakRemoved: true,
-                otMultiplierOverride: nil
-            )
+            initialChoice: SubcontractorBookingHoursEdit.openingChoice(for: booking, policy: policy)
         )
     }
 
     // MARK: Hours
+
+    /// Fault 5 (owner 24 Dec): an AM or PM booking opened on the whole day; it opens on its own half, as the website's
+    /// `editSlotChoices`. Every other booking opens as before.
+    func testAHalfDayOpensOnItsOwnHalf() throws {
+        OrganizationRulebookContext.update(from: nil)
+        XCTAssertEqual([policy.standardDayStart, policy.standardDayEnd], ["07:30", "16:00"], "the day these times are for")
+        let morning = opened(try booking(.morning))
+        XCTAssertEqual([morning.start, morning.end], ["07:30", "12:00"])
+        let afternoon = opened(try booking(.afternoon))
+        XCTAssertEqual([afternoon.start, afternoon.end], ["12:30", "16:00"])
+        let withTimes = opened(try booking(.afternoon, start: "13:00", end: "15:00"))
+        XCTAssertEqual([withTimes.start, withTimes.end], ["13:00", "15:00"], "its own times stay")
+        for slot in [TimeSlot.fullDay, .evening, .customHours] {
+            let choice = SubcontractorBookingHoursEdit.openingChoice(for: try booking(slot), policy: policy)
+            XCTAssertNil(choice.workStartTime, slot.rawValue)
+            XCTAssertNil(choice.workEndTime, slot.rawValue)
+            XCTAssertEqual(choice.timeSlot, slot)
+        }
+    }
 
     func testAnUntouchedBookingKeepsItsHours() throws {
         let bookings = [

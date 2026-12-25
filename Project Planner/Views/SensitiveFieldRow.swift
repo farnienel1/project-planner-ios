@@ -32,6 +32,36 @@ struct SensitiveFieldDraft: Equatable {
     }
 }
 
+/// What My Profile and Edit user hold of the stored UTR and VAT number (web `lib/sensitiveProfile/taxIdsForm.ts`
+/// `TaxIdsRead`). No document stored is an answer: `ready`, both numbers blank.
+enum TaxIdsRead: Equatable {
+    case loading, failed, ready
+
+    /// Fault 126 (owner 24 Dec): in place of both boxes when the stored numbers could not be read. The website's words.
+    static let notLoadedMessage = "Billing details could not be loaded. Try again later."
+
+    /// Takes a finished read (nil = it failed). A save writes both numbers whole, so typed text is kept over the numbers
+    /// just read, and nothing can be saved after a read that failed.
+    mutating func finish(_ profile: CanonicalBusinessEngine.CanonicalSensitiveProfile?, vat: inout SensitiveFieldDraft, utr: inout SensitiveFieldDraft) {
+        let typed = vat.isDirty || utr.isDirty
+        if typed && self == .ready { return }
+        guard let profile else {
+            vat.reset(saved: "")
+            utr.reset(saved: "")
+            self = .failed
+            return
+        }
+        if typed {
+            vat.saved = profile.vatNumber
+            utr.saved = profile.utrNumber
+        } else {
+            vat.reset(saved: profile.vatNumber)
+            utr.reset(saved: profile.utrNumber)
+        }
+        self = .ready
+    }
+}
+
 struct SensitiveFieldColors {
     var primary: Color = .primary
     var secondary: Color = .secondary

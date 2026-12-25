@@ -43,6 +43,8 @@ struct OperativesView: View {
     @State private var showingAddOperative = false
     @State private var rosterSegment: UserRosterSegment = .active
     @State private var operativeToDelete: Operative? = nil
+    /// Fault 77: what a delete did not remove.
+    @State private var deleteStopped: PersonDeleteStopped?
     @State private var liveSearchText = ""
 
     enum FilterType: String, CaseIterable {
@@ -502,6 +504,7 @@ struct OperativesView: View {
                 }
                 .listStyle(PlainListStyle())
                 .scrollContentBackground(.hidden)
+                .modifier(PersonDeleteStoppedAlert(stopped: $deleteStopped))
                 // RULEBOOK 1.59.0 §11: the delete went ahead but the former-person record could not be kept.
                 .alert("Deleted", isPresented: Binding(
                     get: { operativeStore.deleteNotice != nil },
@@ -521,9 +524,8 @@ struct OperativesView: View {
                         guard let op = operativeToDelete else { return }
                         operativeToDelete = nil
                         Task {
-                            await operativeStore.deleteOperative(op, bookingStore: bookingStore)
-                            // Local result: deleteOperative reports no failure (the store retries the write).
-                            Feedback.saved(true)
+                            deleteStopped = await operativeStore.deleteOperative(op, bookingStore: bookingStore)
+                            Feedback.saved(deleteStopped == nil)
                         }
                     }
                         .accessibilityIdentifier("operatives.delete2")
@@ -838,6 +840,8 @@ struct EditOperativeView: View {
     @State private var notes: String
     @State private var isActive: Bool
     @State private var showingDeleteConfirmation = false
+    /// Fault 77: what a delete did not remove. OK closes the screen.
+    @State private var deleteStopped: PersonDeleteStopped?
     @State private var tradePresetRaw: String
     @State private var tradeCustomText: String
     /// RULEBOOK 1.26.1 §8 (`CanonicalBusinessEngine.payEditorStartingValues`): the row with `payProfiles/{rowId}` laid
@@ -1024,16 +1028,16 @@ struct EditOperativeView: View {
         .onReceive(NotificationCenter.default.publisher(for: .securitySwitchesDidChange)) { _ in
             payLoadGate.switchChanged()
         }
+        .modifier(PersonDeleteStoppedAlert(stopped: $deleteStopped, onClose: { dismiss() }))
         .alert("Delete Operative", isPresented: $showingDeleteConfirmation) {
             Button("Cancel", role: .cancel) { }
                 .accessibilityIdentifier("editOperative.cancel2")
             Button("Delete", role: .destructive) {
                 Task {
-                    await operativeStore.deleteOperative(operative, bookingStore: bookingStore)
+                    let stopped = await operativeStore.deleteOperative(operative, bookingStore: bookingStore)
                     await MainActor.run {
-                        dismiss()
-                        // Local result: deleteOperative reports no failure (the store retries the write).
-                        Feedback.saved(true)
+                        if let stopped { deleteStopped = stopped } else { dismiss() }
+                        Feedback.saved(stopped == nil)
                     }
                 }
             }

@@ -466,6 +466,37 @@ final class AnonymisedDeletedLabourTests: XCTestCase {
         XCTAssertNotEqual(writtenId, tombstone.userId)
     }
 
+    /// Fault 76 (owner 24 Dec): a read that did not answer counted as "nobody has this email", so somebody could be
+    /// invited twice. Every read of the check now stops the invite and says why; only the account the email points to may
+    /// be refused, because the rules refuse the read of one that is gone.
+    func testAnInviteIsRefusedWhenTheEmailCannotBeChecked() throws {
+        func firestore(_ code: Int) -> NSError { NSError(domain: "FIRFirestoreErrorDomain", code: code) }
+        let slow = "Checking who already has this email took too long. Try again."
+        let refused = "Could not check whether this email is already in the organisation. Try again."
+        for error in [firestore(14), firestore(4), NSError(domain: NSURLErrorDomain, code: NSURLErrorTimedOut)] {
+            XCTAssertEqual(InviteEmailCheckFailure(error).errorDescription, slow)
+            XCTAssertEqual(InviteEmailCheckFailure.readingPointedAccount(error)?.errorDescription, slow)
+            XCTAssertEqual(InviteEmailCheckFailure.message(for: InviteEmailCheckFailure(error)), slow)
+        }
+        XCTAssertEqual(InviteEmailCheckFailure(firestore(7)).errorDescription, refused)
+        XCTAssertNil(InviteEmailCheckFailure.readingPointedAccount(firestore(7)), "the account is gone: carry on")
+        XCTAssertEqual(InviteEmailCheckFailure.message(for: firestore(3)), refused, "any other error, as before")
+
+        // What the failed read of the claim used to be taken for: nobody has the email, so the invite went out.
+        XCTAssertEqual(CanonicalBusinessEngine.inviteEmailHasLiveClaim(CanonicalBusinessEngine.CanonicalInviteEmailClaimInput(
+            inviteEmail: "test-pat@example.test", existingUsers: [], emailPointer: nil
+        )), false)
+
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let backend = try String(contentsOf: root.appendingPathComponent("Project Planner/FirebaseBackend.swift"), encoding: .utf8)
+        let start = try XCTUnwrap(backend.range(of: "func inviteEmailClaimInput("))
+        let end = try XCTUnwrap(backend.range(of: "private static func inviteClaimUser(", range: start.upperBound..<backend.endIndex))
+        let check = backend[start.lowerBound..<end.lowerBound]
+        XCTAssertEqual(check.components(separatedBy: "throw InviteEmailCheckFailure(error)").count - 1, 2)
+        XCTAssertTrue(check.contains("InviteEmailCheckFailure.readingPointedAccount(error)"))
+        XCTAssertFalse(check.contains("try? await"))
+    }
+
     func testInviteLookupIsOrgPlusEmailAndPlaceholderOmitsAge() throws {
         let lookup = try XCTUnwrap(CanonicalBusinessEngine.inviteEmailOrgLookupConstraints(
             organizationId: " Org-1 ",

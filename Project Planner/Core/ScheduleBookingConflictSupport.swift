@@ -141,6 +141,18 @@ enum ScheduleEditPrefill {
         if keptCount > 0, let editingGroupId, !editingGroupId.isEmpty { return editingGroupId }
         return bookedPeopleCount > 1 ? newId() : nil
     }
+
+    /// RULEBOOK §25 (`overtimeMultiplierMoveFields`): the own overtime rate a booking has after an edit here, as the Daily
+    /// Overview sheet. The rate is on the screen for custom hours only; for AM, PM and Full day the booking keeps its own
+    /// (before, an edited group dropped it: 24 Dec, fault 1).
+    static func savedRate(existing: Booking, choice: OperativeDayBookingChoice, on day: Date) -> Double? {
+        CanonicalBusinessEngine.savedOtMultiplierOverride(
+            stored: existing.otMultiplierOverride,
+            chosen: choice.otMultiplierOverride,
+            rateShown: choice.timeSlot == .customHours,
+            on: day
+        )
+    }
 }
 
 enum ScheduleBookablePersonBuilder {

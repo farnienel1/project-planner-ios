@@ -9,6 +9,35 @@ import SwiftUI
 /// no unpaid break. Every save wrote custom hours, so an untouched Full day went from 1.00 to 1.06 days on the Weekly
 /// report and an AM from 0.5 to 1.06.
 enum SubcontractorBookingHoursEdit {
+    /// What the sheet opens on. An AM or PM booking with no times of its own opens on its own half of its day, as on the
+    /// website (`editSlotOpenedTimes`); it opened on the whole day (24 Dec, fault 5). Every other booking opens as before.
+    static func openingChoice(for booking: SubcontractorBooking, policy: OrgPayrollTimePolicy) -> OperativeDayBookingChoice {
+        var choice = OperativeDayBookingChoice(
+            timeSlot: booking.timeSlot,
+            workStartTime: booking.workStartTime,
+            workEndTime: booking.workEndTime,
+            isBreakRemoved: true,
+            otMultiplierOverride: nil
+        )
+        let hasOwnTimes = [booking.workStartTime, booking.workEndTime].allSatisfy {
+            !($0 ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        guard booking.timeSlot == .morning || booking.timeSlot == .afternoon, !hasOwnTimes,
+              let half = CanonicalBusinessEngine.editSlotOpenedTimes(
+                  storedTimeSlot: booking.timeSlot.rawValue,
+                  workStartTime: nil,
+                  workEndTime: nil,
+                  on: booking.date,
+                  fallbackPolicy: policy
+              ),
+              // The wheels go in quarter hours; a half they cannot show opens as before.
+              BookingHMTimePickerSupport.parse(half.start) != nil,
+              BookingHMTimePickerSupport.parse(half.end) != nil else { return choice }
+        choice.workStartTime = half.start
+        choice.workEndTime = half.end
+        return choice
+    }
+
     /// `booking` with the hours on Save (`editHoursOnlySave`): untouched wheels keep its slot, times and break.
     static func edited(
         _ booking: SubcontractorBooking,
@@ -89,13 +118,7 @@ struct SubcontractorBookingEditSheet: View {
 
     /// What the sheet opens on.
     private var initialChoice: OperativeDayBookingChoice {
-        OperativeDayBookingChoice(
-            timeSlot: booking.timeSlot,
-            workStartTime: booking.workStartTime,
-            workEndTime: booking.workEndTime,
-            isBreakRemoved: true,
-            otMultiplierOverride: nil
-        )
+        SubcontractorBookingHoursEdit.openingChoice(for: booking, policy: payrollTimePolicy)
     }
 
     var body: some View {

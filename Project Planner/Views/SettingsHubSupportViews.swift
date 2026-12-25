@@ -168,6 +168,7 @@ struct SettingsProfileDetailView: View {
     @State private var vatDraft = SensitiveFieldDraft()
     @State private var utrDraft = SensitiveFieldDraft()
     @State private var isLoadingBillingDetails = false
+    @State private var taxIdsRead = TaxIdsRead.loading
     @State private var isSavingBillingDetails = false
     @State private var billingSaveMessage: String?
     /// Owner 8 Dec (checklist 1.213): the person's own mobile number, edited here as on web My Profile. `savedMobile` is
@@ -362,6 +363,12 @@ struct SettingsProfileDetailView: View {
                         if isLoadingBillingDetails {
                             ProgressView()
                                 .padding(.vertical, 12)
+                        } else if taxIdsRead == .failed {
+                            Text(TaxIdsRead.notLoadedMessage)
+                                .font(.caption)
+                                .foregroundStyle(Color.secondary)
+                                .padding(.vertical, 12)
+                                .accessibilityIdentifier("settingsProfileDetail.billingNotLoaded")
                         } else {
                             SensitiveFieldEditor(
                                 label: "VAT number",
@@ -520,13 +527,13 @@ struct SettingsProfileDetailView: View {
     }
 
     private func loadBillingDetails() async {
-        guard let user = userStore.currentUser, !isDirty, !isSavingBillingDetails else { return }
+        // A mobile number being typed does not stop the read: the boxes would show empty and a save would wipe the stored one.
+        guard let user = userStore.currentUser, !isSavingBillingDetails,
+              taxIdsRead != .ready || (!vatDraft.isDirty && !utrDraft.isDirty) else { return }
         isLoadingBillingDetails = true
         let profile = await userStore.loadSensitiveProfile(for: user)
         isLoadingBillingDetails = false
-        guard !isDirty else { return }
-        vatDraft.reset(saved: profile?.vatNumber ?? "")
-        utrDraft.reset(saved: profile?.utrNumber ?? "")
+        taxIdsRead.finish(profile, vat: &vatDraft, utr: &utrDraft)
     }
 
     @ViewBuilder
@@ -557,7 +564,8 @@ struct SettingsProfileDetailView: View {
     }
 
     private func saveBillingDetails() async {
-        guard let userId = userStore.currentUser?.id else { return }
+        // Both numbers are written, so only over the ones that were read.
+        guard let userId = userStore.currentUser?.id, taxIdsRead == .ready else { return }
         await MainActor.run {
             isSavingBillingDetails = true
             billingSaveMessage = nil

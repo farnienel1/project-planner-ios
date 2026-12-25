@@ -81,6 +81,30 @@ nonisolated struct InvitationNotOperativeOnlyError: LocalizedError {
     }
 }
 
+/// Fault 76 (owner 24 Dec): whether an email already belongs to somebody in the organisation could not be read, so nobody is
+/// invited: nothing is written and the screen says why. Before, a failed read counted as "nobody has it".
+nonisolated struct InviteEmailCheckFailure: LocalizedError {
+    /// The website's sentence (`loadInviteClaimState`); not in the rulebook yet.
+    static let notAnsweredMessage = "Checking who already has this email took too long. Try again."
+    static let refusedMessage = "Could not check whether this email is already in the organisation. Try again."
+
+    let errorDescription: String?
+
+    init(_ error: Error) {
+        errorDescription = FirebaseBackend.isPermissionDenied(error) ? Self.refusedMessage : Self.notAnsweredMessage
+    }
+
+    /// Reading the account the email points to: the rules refuse the read of an account that is gone, and the check then
+    /// goes on without it (as before). Any other failure stops the invite.
+    static func readingPointedAccount(_ error: Error) -> InviteEmailCheckFailure? {
+        FirebaseBackend.isPermissionDenied(error) ? nil : InviteEmailCheckFailure(error)
+    }
+
+    static func message(for error: Error) -> String {
+        (error as? InviteEmailCheckFailure)?.errorDescription ?? refusedMessage
+    }
+}
+
 /// Mass-assignment review of #263: the invitation check could not run (the inviter's level or the script's answer
 /// is unknown), so nothing is written. Fail closed: the security rules are never the only guard.
 nonisolated struct InvitationCheckUnavailableError: LocalizedError {

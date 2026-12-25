@@ -650,11 +650,13 @@ struct InvoicingView: View {
         )
         for userId in ids {
             for weekStart in weekStarts {
+                // Sheets under an older document id come with the list read below.
                 _ = await TimesheetDraftStore.refreshFromCloud(
                     userId: userId,
                     weekStart: weekStart,
                     firebaseBackend: firebaseBackend,
-                    organizationId: orgId
+                    organizationId: orgId,
+                    findsOlder: false
                 )
             }
         }
@@ -922,33 +924,6 @@ enum TimesheetApprovalPolicy {
             draft.managerSignedByName = nil
             draft.managerSignedByUserId = nil
             draft.managerSignatureImageBase64 = nil
-        }
-    }
-
-    static func clearSignatures(draft: inout TimesheetDraft) {
-        draft.operativeSignedAt = nil
-        draft.operativeSignedByName = nil
-        draft.operativeSignatureImageBase64 = nil
-        draft.managerSignedAt = nil
-        draft.managerSignedByName = nil
-        draft.managerSignedByUserId = nil
-        draft.managerSignatureImageBase64 = nil
-        draft.exportedAt = nil
-        draft.approvedAt = nil
-        draft.weeklyReportOverride = nil
-        // RULEBOOK 1.47.0 §8: the signed-bookings record goes with the signature.
-        draft.operativeSignedBookings = nil
-        draft.operativeSignedBookingsSignedAt = nil
-        draft.operativeSignedBookingsAt = nil
-        draft.operativeSignedBookingsAtPending = nil
-        draft.payrollLineReviews = [:]
-        for index in draft.expenseEntries.indices {
-            draft.expenseEntries[index].managerDecision = .approved
-            draft.expenseEntries[index].managerRevisedAmount = nil
-        }
-        for index in draft.priceWorkEntries.indices {
-            draft.priceWorkEntries[index].managerDecision = .approved
-            draft.priceWorkEntries[index].managerRevisedAmount = nil
         }
     }
 
@@ -1239,6 +1214,20 @@ enum TimesheetDraftStore {
         return true
     }
 
+    /// `draft` without the line manager's signature in `signed`, whose save failed (fault 32, owner 24 Dec): the sign-off and
+    /// the agreed copy made with it go back to what `before` had. Everything else on it stays, also what was changed since.
+    /// A sheet that no longer carries that signature (it was read again) is left alone.
+    static func withoutFailedSignOff(_ draft: TimesheetDraft, signed: TimesheetDraft, before: TimesheetDraft) -> TimesheetDraft {
+        guard let failed = signed.managerSignedAt, draft.managerSignedAt == failed else { return draft }
+        var out = draft
+        out.managerSignedAt = before.managerSignedAt
+        out.managerSignedByName = before.managerSignedByName
+        out.managerSignedByUserId = before.managerSignedByUserId
+        out.managerSignatureImageBase64 = before.managerSignatureImageBase64
+        out.weeklyReportOverride = before.weeklyReportOverride
+        return out
+    }
+
     @discardableResult
     static func applyExport(to draft: inout TimesheetDraft, at: Date) -> Bool {
         guard let fields = CanonicalBusinessEngine.timesheetExportWriteFields(exportedAtMs: at.timeIntervalSince1970 * 1000),
@@ -1251,17 +1240,20 @@ enum TimesheetDraftStore {
         userId: String,
         weekStart: Date,
         firebaseBackend: FirebaseBackend,
-        organizationId: String
+        organizationId: String,
+        findsOlder: Bool = true
     ) async -> TimesheetDraft? {
         await refreshFromCloudReporting(
             userId: userId,
             weekStart: weekStart,
             firebaseBackend: firebaseBackend,
-            organizationId: organizationId
+            organizationId: organizationId,
+            findsOlder: findsOlder
         ).draft
     }
 
-    /// RULEBOOK 1.43.0 (review r318): the period's sheet read at its expected document id. `failed` is true when that
+    /// RULEBOOK 1.43.0 (review r318): the period's sheet read at its expected document id, else the one an older build stored
+    /// under another id (`loadTimesheetVersionChain`). `failed` is true when that
     /// read did not answer — the screen then shows an error instead of opening the period as a new sheet. Only a read
     /// that answered "missing" opens it as new, and a new sheet is saved at that same expected id
     /// (`timesheetStateDocumentRef`), never over another document. `takes` is asked once the read has ended: when it says no,
@@ -1271,6 +1263,7 @@ enum TimesheetDraftStore {
         weekStart: Date,
         firebaseBackend: FirebaseBackend,
         organizationId: String,
+        findsOlder: Bool = true,
         takes: () -> Bool = { true }
     ) async -> (draft: TimesheetDraft?, failed: Bool, leftAlone: Bool) {
         let raw: [String: Any]?
@@ -1278,7 +1271,8 @@ enum TimesheetDraftStore {
             raw = try await firebaseBackend.loadTimesheetState(
                 organizationId: organizationId,
                 userId: userId,
-                weekStart: weekStart
+                weekStart: weekStart,
+                findsOlder: findsOlder
             )
         } catch {
             NSLog("TIMESHEET_PERIOD_READ_FAILED org=%@ %@", organizationId, error.localizedDescription)
@@ -1323,6 +1317,8 @@ enum TimesheetDraftStore {
     /// only the fields that changed (`updateData`), and for a reviewer also writes the changed entry
     /// decisions from `timesheetEntryReviewWriteFields` (inline values stay for older builds).
     /// `signing` (1.167.0): the person is signing the sheet, with what they were shown; refused when it changed since.
+    /// `onSignatureRemoved`: the saved change took a signature off; called with what to say about it
+    /// (`TimesheetOwnerChange.signatureRemovedNotice`), nil when the person had been asked first.
     /// Returns a message to show when the save failed; nil on success.
     @discardableResult
     static func saveToCloud(
@@ -1335,7 +1331,8 @@ enum TimesheetDraftStore {
         writer: AppUser? = nil,
         subject: AppUser? = nil,
         makingChanges: Bool = false,
-        signing: TimesheetSigningSeen? = nil
+        signing: TimesheetSigningSeen? = nil,
+        onSignatureRemoved: ((String?) -> Void)? = nil
     ) async -> String? {
         let end = weekEnd ?? storedPeriodEnd(userId: userId, weekStart: weekStart, organizationId: organizationId) ?? weekStart
         let writerId = Auth.auth().currentUser?.uid ?? writer?.id ?? ""
@@ -1379,11 +1376,13 @@ enum TimesheetDraftStore {
         // same write, judged on the stored sheet; for a self-signed person an earlier line manager's sign-off goes too. A
         // change the stored sheet cannot take (signed off, exported, a revision) is refused and nothing is written.
         var signatures = RulebookTimesheetSignatureAnswer()
+        var signatureRemovedNotice: String?
         if !reviewer {
+            let loaded = loadedCopy(userId: userId, weekStart: weekStart, organizationId: organizationId)
             guard let answer = TimesheetOwnerChange.signatureAnswer(
                 draft: edited,
                 server: server,
-                loaded: loadedCopy(userId: userId, weekStart: weekStart, organizationId: organizationId),
+                loaded: loaded,
                 signing: signing,
                 writerId: writerId,
                 organizationId: organizationId,
@@ -1397,6 +1396,7 @@ enum TimesheetDraftStore {
             }
             if let refusal = answer.refusal { return refusal }
             signatures = answer
+            signatureRemovedNotice = TimesheetOwnerChange.signatureRemovedNotice(answer, loaded: loaded)
         }
         var fields = asFirestoreMap(draft)
         var frozenEntriesChanged = false
@@ -1681,6 +1681,7 @@ enum TimesheetDraftStore {
         var written = TimesheetOwnerChange.clearing(Set(signatures.cleared.keys), in: edited)
         if changed["operativeSignedBookingsAt"] != nil { written.operativeSignedBookingsAtPending = nil }
         rememberLoadedCopy(written, userId: userId, weekStart: weekStart, organizationId: organizationId)
+        if signatures.signatureRemoved { onSignatureRemoved?(signatureRemovedNotice) }
         if changed["operativeSignedBookingsAt"] != nil {
             var local = load(userId: userId, weekStart: weekStart, organizationId: organizationId)
             if local.operativeSignedBookingsAtPending == true,
@@ -2523,8 +2524,9 @@ private struct MyTimesheetsHubView: View {
                 guard let weekStart = firestoreDate(row["weekStart"]),
                       let storedStart = TimesheetDraftStore.organizationDay(weekStart) else { continue }
                 // Review of #259 (S7): a row is listed only when its document is the one the period screen opens
-                // (`timesheet_{id}_{start}` or its revision, for one of the person's ids); any other id format would
-                // open blank and could make a second copy.
+                // (`timesheet_{id}_{start}` or its revision, for one of the person's ids, or fault 83 the one an older build
+                // stored under another document id with one of those ids as its `userId`); any other would open blank and
+                // could make a second copy.
                 let startKey = CanonicalBusinessEngine.dayKeyInOrganizationZone(storedStart) ?? ""
                 let stored = (row["userId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                 let documentId: String? = stored == userId ? nil : row["__documentId"] as? String
@@ -2532,7 +2534,8 @@ private struct MyTimesheetsHubView: View {
                     documentId: documentId,
                     ownId: userId,
                     personIds: plan.ids,
-                    startDayKey: startKey
+                    startDayKey: startKey,
+                    storedUserId: stored
                 ) else { continue }
                 TimesheetDraftStore.rememberBounds(from: row, userId: sheetId, weekStart: storedStart)
                 let storedEnd = TimesheetDraftStore.storedPeriodEnd(userId: sheetId, weekStart: storedStart)
@@ -2859,6 +2862,8 @@ struct MyTimesheetView: View {
     @State private var pendingExtraMode: TimesheetExtraMode?
     /// RULEBOOK 1.151.0 §8: the entry to edit once the person has been told that the change takes their signature off.
     @State private var pendingEntryEdit: TimesheetEntryTarget?
+    /// Fault 32: a saved change took off a signature given on another device. Shown until they sign this sheet again.
+    @State private var signatureRemovedNotice: (sheet: String?, text: String)?
     @State private var showPriceWorkSheet = false
     @State private var showExpenseSheet = false
     /// RULEBOOK 1.45.0 §8: the owner's entry being edited or deleted (`canEditTimesheetEntry`).
@@ -3243,6 +3248,9 @@ struct MyTimesheetView: View {
         }
         if payrollLines.contains(where: { $0.isOverlapping }), let note = CanonicalBusinessEngine.overlappingBookingNote(reviewing: false) {
             rows.append(TimesheetNoticeRow(id: "overlap", tone: "amber", text: note))
+        }
+        if let notice = signatureRemovedNotice, notice.sheet == sheetKey, draft.operativeSignedAt == nil {
+            rows.append(TimesheetNoticeRow(id: "signatureRemoved", tone: "amber", text: notice.text))
         }
         return rows
     }
@@ -4011,17 +4019,8 @@ struct MyTimesheetView: View {
                     saveErrorMessage = extrasPermission.message
                     return
                 }
-                guard signedSheetFullyApproved, !signatureSaving else {
-                    // Not signed off in full: the entry's own save takes the signature off (RULEBOOK 1.151.0).
-                    openPendingExtraSheet()
-                    return
-                }
-                draft = TimesheetOwnerChange.signaturesCleared(draft)
-                if let save = saveDraft() {
-                    Task { Feedback.saved(refusal: await save.value) }
-                } else if firebaseBackend.currentOrganization?.firestoreDocumentId != nil {
-                    Feedback.saved(false)
-                }
+                // Only opens the form (owner 24 Dec, fault 31): the new entry's own save takes the signature off
+                // (RULEBOOK 1.151.0 §8), so Cancel on the form leaves the sheet signed.
                 openPendingExtraSheet()
             }
                 .accessibilityIdentifier("timesheets.acceptAddAnyway")
@@ -4985,7 +4984,8 @@ struct MyTimesheetView: View {
                 organizationId: organizationId,
                 writer: current,
                 subject: current,
-                signing: signing
+                signing: signing,
+                onSignatureRemoved: { [sheet = sheetKey] text in signatureRemovedNotice = text.map { (sheet, $0) } }
             )
             saveErrorMessage = message
             // RULEBOOK 1.47.0 §8: the record's server time went with this save; clear the flag on the draft as it is
@@ -5884,11 +5884,13 @@ struct OperativeTimesheetsView: View {
         )
         for user in users {
             for weekStart in prefetchWeeks {
+                // Sheets under an older document id come with the list read below.
                 _ = await TimesheetDraftStore.refreshFromCloud(
                     userId: user.id,
                     weekStart: weekStart,
                     firebaseBackend: firebaseBackend,
-                    organizationId: orgId
+                    organizationId: orgId,
+                    findsOlder: false
                 )
             }
         }
@@ -9170,6 +9172,19 @@ private struct OperativeTimesheetReviewSheetsModifier: ViewModifier {
         }
     }
 
+    /// The line manager's signature was not saved: it does not stay on the screen or on this phone. The screen's own save
+    /// message says why. Not when a later save of theirs has stored it meanwhile.
+    private func takeOffFailedSignOff(signed: TimesheetDraft, before: TimesheetDraft) {
+        guard TimesheetDraftStore.loadedCopy(userId: sheetUserId, weekStart: week.start)?.managerSignedAt != signed.managerSignedAt else { return }
+        draft = TimesheetDraftStore.withoutFailedSignOff(draft, signed: signed, before: before)
+        let onPhone = TimesheetDraftStore.load(userId: sheetUserId, weekStart: week.start)
+        guard onPhone.managerSignedAt == signed.managerSignedAt else { return }
+        TimesheetDraftStore.save(
+            TimesheetDraftStore.withoutFailedSignOff(onPhone, signed: signed, before: before),
+            userId: sheetUserId, weekStart: week.start, weekEnd: week.end
+        )
+    }
+
     private var managerSignSheet: some View {
         NavigationStack {
             ManagerTimesheetSignOffView(
@@ -9192,6 +9207,7 @@ private struct OperativeTimesheetReviewSheetsModifier: ViewModifier {
                 let signedEntriesChanged = TimesheetLateExtrasSupport.summary(draft)?.signedEntriesChanged == true
                 // RULEBOOK 1.98.0 §13: "pay changed and signed off" (read before the new counter-signature).
                 let payChanged = payChangedBeforeSign()
+                let beforeSigning = draft
                 guard TimesheetDraftStore.applySignOff(
                     to: &draft,
                     role: "manager",
@@ -9204,6 +9220,7 @@ private struct OperativeTimesheetReviewSheetsModifier: ViewModifier {
                     return
                 }
                 let counterSignSave = onCounterSignSave()
+                let signedDraft = draft
                 let signer = draft.managerSignedByName ?? "Line manager"
                 // RULEBOOK 1.60.1: the counter-signature (REV and instant, read from the signed draft) keys the signed
                 // notice and the line-manager peer rows.
@@ -9218,9 +9235,11 @@ private struct OperativeTimesheetReviewSheetsModifier: ViewModifier {
                 if let counterSignSave {
                     Task {
                         let message = await counterSignSave.value
+                        if message != nil { takeOffFailedSignOff(signed: signedDraft, before: beforeSigning) }
                         Feedback.play(FeedbackDecision.event(refusal: message, success: .timesheetSigned))
                     }
                 } else {
+                    takeOffFailedSignOff(signed: signedDraft, before: beforeSigning)
                     Feedback.play(.actionRefused)
                 }
                 Task {

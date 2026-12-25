@@ -244,6 +244,13 @@ final class PersonTimesheetLookupTests: XCTestCase {
         XCTAssertEqual(PersonTimesheetLookup.ownSheetUserId(documentId: own, ownId: "U1", personIds: ids, startDayKey: start), "U1")
         XCTAssertEqual(PersonTimesheetLookup.ownSheetUserId(documentId: former, ownId: "U1", personIds: ids, startDayKey: start), "INVITE-1")
         XCTAssertNil(PersonTimesheetLookup.ownSheetUserId(documentId: stranger, ownId: "U1", personIds: ids, startDayKey: start))
+        // Fault 83: stored under an older document id, it opens under the person's id it stores; without one it is not listed.
+        func older(_ stored: String) -> String? {
+            PersonTimesheetLookup.ownSheetUserId(documentId: "timesheet_INVITE-1_2026-11-01", ownId: "U1", personIds: ids, startDayKey: start, storedUserId: stored)
+        }
+        XCTAssertEqual(older("INVITE-1"), "INVITE-1")
+        XCTAssertNil(older("OTHER"))
+        XCTAssertNil(older(""))
     }
 
     func testOnlyTheStandardDocumentOpensTheReviewScreen() throws {

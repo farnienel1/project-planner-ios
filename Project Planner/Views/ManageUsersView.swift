@@ -29,6 +29,8 @@ struct ManageUsersView: View {
     @State private var showingDeleteConfirmation = false
     /// A refused delete (RULEBOOK 1.31.0 `lineManagerChangeBlock` lists the reports; `userDeleteRefusal`).
     @State private var deleteErrorMessage: String?
+    /// Fault 77: the person was deleted, but not everything of theirs was removed.
+    @State private var deleteStopped: PersonDeleteStopped?
     @State private var selectedTab = 0 // 0: Admins, 1: Managers, 2: Operatives
     @State private var rosterSegment: UserRosterSegment = .active
     @State private var searchText = ""
@@ -161,6 +163,7 @@ struct ManageUsersView: View {
             } message: {
                 Text(userStore.deleteNotice ?? "")
             }
+            .modifier(PersonDeleteStoppedAlert(stopped: $deleteStopped))
             .alert(
                 "Could not delete",
                 isPresented: Binding(get: { deleteErrorMessage != nil }, set: { if !$0 { deleteErrorMessage = nil } })
@@ -180,12 +183,17 @@ struct ManageUsersView: View {
                             Task {
                                 print("🔥🔥🔥 DEBUG: Delete button tapped for user: \(user.fullName)")
                                 userStore.errorMessage = nil
-                                await userStore.deleteUser(user, bookingStore: bookingStore, operativeStore: operativeStore)
+                                let stopped = await userStore.deleteUser(user, bookingStore: bookingStore, operativeStore: operativeStore)
                                 await userStore.loadOrganizationUsers()
                                 await MainActor.run {
                                     userToDelete = nil
                                     if userStore.rosterRow(for: user.id) != nil, let message = userStore.errorMessage {
                                         deleteErrorMessage = message
+                                        Feedback.saved(false)
+                                    } else if let stopped {
+                                        // One message, with the one about their former-person record when there is one.
+                                        deleteStopped = stopped.adding(userStore.deleteNotice)
+                                        userStore.deleteNotice = nil
                                         Feedback.saved(false)
                                     } else {
                                         Feedback.saved(true)
@@ -1587,6 +1595,8 @@ struct EditUserView: View {
     @State private var activeStatusMessage: String?
     @State private var showingHolidayReport = false
     @State private var saveErrorMessage: String?
+    /// Fault 77: the person was deleted, but not everything of theirs was removed. OK closes the screen.
+    @State private var deleteStopped: PersonDeleteStopped?
     @State private var selectedAssignedManagerUserId: String?
     @State private var selectedLineManagerUserIds: Set<String> = []
     @State private var hasNoLineManagerDraft = false
@@ -1675,6 +1685,7 @@ struct EditUserView: View {
     @State private var vatDraft = SensitiveFieldDraft()
     @State private var utrDraft = SensitiveFieldDraft()
     @State private var isLoadingTaxIds = false
+    @State private var taxIdsRead = TaxIdsRead.loading
     @State private var showingPayeDayRateWarning = false
     @State private var pendingPayeDayRateText: String?
 
@@ -2335,7 +2346,7 @@ struct EditUserView: View {
         let origTradeP = user.tradeTypePreset?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let origTradeC = user.tradeTypeCustom?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let tradeChanged = dayRateEligible && (trimmedTradeP != origTradeP || trimmedTradeC != origTradeC)
-        let billingChanged = canViewTaxIds && (vatDraft.isDirty || utrDraft.isDirty)
+        let billingChanged = canViewTaxIds && taxIdsRead == .ready && (vatDraft.isDirty || utrDraft.isDirty)
         // RULEBOOK 1.26.1 §8: against the editor's record while `privatePay` is on; the opened row as before while off.
         let payrollRateDirty = isPayrollRateDirty(versus: payRecord.map { user.withPayFields(of: $0) } ?? user)
         let operativeProfileChanged = (permissions.operativeMode || permissions.manager || permissions.adminAccess) && (
@@ -2384,9 +2395,7 @@ struct EditUserView: View {
         isLoadingTaxIds = true
         let profile = await userStore.loadSensitiveProfile(for: displayedUser)
         isLoadingTaxIds = false
-        guard !vatDraft.isDirty, !utrDraft.isDirty else { return }
-        vatDraft.reset(saved: profile?.vatNumber ?? "")
-        utrDraft.reset(saved: profile?.utrNumber ?? "")
+        taxIdsRead.finish(profile, vat: &vatDraft, utr: &utrDraft)
     }
 
     private var draftUserForAnnualLeaveValidation: AppUser {
@@ -2496,6 +2505,7 @@ struct EditUserView: View {
         NavigationStack {
             editUserScrollView
         }
+        .modifier(PersonDeleteStoppedAlert(stopped: $deleteStopped, onClose: { dismiss() }))
         .modifier(EditUserDialogModifier(
             user: user,
             bookingStore: bookingStore,
@@ -3535,25 +3545,35 @@ struct EditUserView: View {
     private var billingDetailsCard: some View {
         ManageUserCard {
             VStack(spacing: 0) {
-                taxIdRow(
-                    iconName: "doc.text.fill",
-                    iconBackground: ManageUserProfilePalette.chipPurpleBg,
-                    iconForeground: ManageUserProfilePalette.chipPurpleFg,
-                    label: "VAT number",
-                    placeholder: "If VAT registered",
-                    draft: $vatDraft,
-                    token: "editUser.vatNumber"
-                )
-                ManageUserCardDivider()
-                taxIdRow(
-                    iconName: "number",
-                    iconBackground: ManageUserProfilePalette.chipAmberBg,
-                    iconForeground: ManageUserProfilePalette.chipAmberFg,
-                    label: "UTR number",
-                    placeholder: "Unique Taxpayer Reference",
-                    draft: $utrDraft,
-                    token: "editUser.utrNumber"
-                )
+                if canViewTaxIds && !isLoadingTaxIds && taxIdsRead == .failed {
+                    Text(TaxIdsRead.notLoadedMessage)
+                        .font(.system(size: 13))
+                        .foregroundStyle(ManageUserProfilePalette.textSecondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, 12)
+                        .padding(.horizontal, 14)
+                        .accessibilityIdentifier("editUser.billingNotLoaded")
+                } else {
+                    taxIdRow(
+                        iconName: "doc.text.fill",
+                        iconBackground: ManageUserProfilePalette.chipPurpleBg,
+                        iconForeground: ManageUserProfilePalette.chipPurpleFg,
+                        label: "VAT number",
+                        placeholder: "If VAT registered",
+                        draft: $vatDraft,
+                        token: "editUser.vatNumber"
+                    )
+                    ManageUserCardDivider()
+                    taxIdRow(
+                        iconName: "number",
+                        iconBackground: ManageUserProfilePalette.chipAmberBg,
+                        iconForeground: ManageUserProfilePalette.chipAmberFg,
+                        label: "UTR number",
+                        placeholder: "Unique Taxpayer Reference",
+                        draft: $utrDraft,
+                        token: "editUser.utrNumber"
+                    )
+                }
             }
         }
         .task(id: user.id) { await loadTaxIds() }
@@ -4764,7 +4784,7 @@ struct EditUserView: View {
         }
 
         var billingSuccess = true
-        if canViewTaxIds && (vatDraft.isDirty || utrDraft.isDirty) {
+        if canViewTaxIds && taxIdsRead == .ready && (vatDraft.isDirty || utrDraft.isDirty) {
             let vat = vatDraft.valueToSave
             let utr = utrDraft.valueToSave
             billingSuccess = await userStore.updateUserBillingProfile(
@@ -5078,13 +5098,17 @@ struct EditUserView: View {
         print("🔥🔥🔥 DEBUG: Delete user function called for: \(user.fullName)")
         Task {
             userStore.errorMessage = nil
-            await userStore.deleteUser(user, bookingStore: bookingStore, operativeStore: operativeStore)
+            let stopped = await userStore.deleteUser(user, bookingStore: bookingStore, operativeStore: operativeStore)
             // Reload users after deletion
             await userStore.loadOrganizationUsers()
             await MainActor.run {
                 // A refused delete (RULEBOOK 1.31.0 `lineManagerChangeBlock` lists the reports) keeps the screen open.
                 if userStore.rosterRow(for: user.id) != nil, let message = userStore.errorMessage {
                     saveErrorMessage = message
+                    Feedback.saved(false)
+                } else if let stopped {
+                    deleteStopped = stopped.adding(userStore.deleteNotice)
+                    userStore.deleteNotice = nil
                     Feedback.saved(false)
                 } else {
                     dismiss()

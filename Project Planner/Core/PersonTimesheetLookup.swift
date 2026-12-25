@@ -241,12 +241,17 @@ enum PersonTimesheetLookup {
     /// its revision), else the other id of theirs (`personIds`: a former invite id, a second users document on their
     /// email) whose standard document it is. Nil when the row is no document the period screen would open (any other
     /// id format), so no blank second copy is ever made. Ids compare exactly (a document id is case-sensitive).
-    static func ownSheetUserId(documentId: String?, ownId: String, personIds: [String], startDayKey: String) -> String? {
+    /// `storedUserId`: a sheet stored under an older document id opens under the `userId` it stores, when that is one of
+    /// `personIds` (fault 83: `FirebaseBackend.loadTimesheetVersionChain` finds it by that `userId`).
+    static func ownSheetUserId(
+        documentId: String?, ownId: String, personIds: [String], startDayKey: String, storedUserId: String = ""
+    ) -> String? {
         if opensStoredDocument(documentId: documentId, ownId: ownId, startDayKey: startDayKey) { return ownId }
-        for id in uniqueIds(personIds) where id != ownId {
+        let ids = uniqueIds(personIds)
+        for id in ids where id != ownId {
             if opensStoredDocument(documentId: documentId, ownId: id, startDayKey: startDayKey) { return id }
         }
-        return nil
+        return ids.first { $0 == storedUserId }
     }
 
     /// Who an exported sheet is listed under (web `exportedSheetOwnerResolver`).

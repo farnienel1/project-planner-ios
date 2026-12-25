@@ -2605,6 +2605,10 @@ class UserStore: ObservableObject {
             // RULEBOOK 1.12.0 §11 `invitationIsOperativeOnly`: refused before anything was written.
             errorMessage = refusal.errorDescription
             return false
+        } catch let refusal as InviteEmailCheckFailure {
+            // Whether the email is already taken could not be checked: refused before anything was written.
+            errorMessage = refusal.errorDescription
+            return false
         } catch {
             print("🔥🔥🔥 DEBUG: Error inviting user: \(error)")
             print("🔥🔥🔥 DEBUG: Error type: \(type(of: error))")
@@ -2774,10 +2778,14 @@ class UserStore: ObservableObject {
              
              // MARK: - User Management
              
-             func deleteUser(_ user: AppUser, bookingStore: BookingStore?, operativeStore: OperativeStore?) async {
+             /// Returns what was not removed when the person was deleted but the delete stopped part-way (fault 77), for the
+             /// screen to show; nil otherwise. Refused before anything was written: `errorMessage`, as before.
+             @discardableResult
+             func deleteUser(_ user: AppUser, bookingStore: BookingStore?, operativeStore: OperativeStore?) async -> PersonDeleteStopped? {
+                 var stopped: PersonDeleteStopped?
                  guard let firebaseBackend = firebaseBackend else {
                      print("🔥🔥🔥 DEBUG: ❌ Cannot delete user - Firebase backend is nil")
-                     return
+                     return nil
                  }
                  
                  let userName = user.fullName
@@ -2789,31 +2797,32 @@ class UserStore: ObservableObject {
                  // Check if current user has permission
                  guard let currentUser = currentUser else {
                      print("🔥🔥🔥 DEBUG: ❌ Cannot delete user - current user is nil")
-                     return
+                     return nil
                  }
                  
                 // RULEBOOK 1.10.0 §11: `canDeleteUser` / `userDeleteRefusal` first — nothing is written when refused.
                 if let refusal = userDeleteRefusalMessage(targetUser: user, actingUser: currentUser) {
                     print("🔥🔥🔥 DEBUG: ❌ Delete blocked by userDeleteRefusal: \(refusal)")
                     errorMessage = refusal
-                    return
+                    return nil
                 }
                 // RULEBOOK 1.31.0 §11 `lineManagerChangeBlock`: a line manager is not deleted while anyone reports to them.
                 if let blocked = lineManagerChangeBlockMessage(for: user, change: .delete) {
                     errorMessage = blocked
-                    return
+                    return nil
                 }
                 guard let organizationId = firebaseBackend.currentOrganization?.firestoreDocumentId else {
                     errorMessage = "Organization not loaded."
-                    return
+                    return nil
                 }
                 let rosterBeforeDelete = unfoldedRosterRows
                 let targetRole = Self.staffAccountRole(for: user)
                 let deletedOperative = targetRole.isOperativeMode && !targetRole.isAdmin && !targetRole.isSuperAdmin
                 guard let actorUid = Auth.auth().currentUser?.uid else {
                     errorMessage = "Sign in again to delete this person."
-                    return
+                    return nil
                 }
+                let shownName = userName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? user.email : userName
                 // Historic bookings keep the stored `bookedBy` name (AGENTS rule 4); deleting the booker never
                 // rewrites them.
                 do {
@@ -2963,7 +2972,7 @@ class UserStore: ObservableObject {
                     guard let steps = CanonicalBusinessEngine.callJSON("userDeleteWrites", arguments: [input]) as? [[String: Any]],
                           !steps.isEmpty else {
                         errorMessage = "Couldn't delete this person: the rules did not load. Try again."
-                        return
+                        return nil
                     }
                     // `userDeleteWrites`: one batch per step, in order; the account batch first, so a refusal there
                     // leaves everything as it was. Later steps stop at the first refusal.
@@ -3011,16 +3020,22 @@ class UserStore: ObservableObject {
                             // several single writes, RULEBOOK 1.31.0).
                             if index == 0 || (step["step"] as? String) == "account" { throw error }
                             print("🔥🔥🔥 DEBUG: ⚠️ userDeleteWrites step \(step["step"] as? String ?? "?") refused: \(error.localizedDescription)")
+                            stopped = PersonDeleteStopped.after(name: shownName, steps: steps, refusedAt: index, error: error)
                             break
                         }
                     }
                     if formerRecordSkipped {
-                        deleteNotice = CanonicalBusinessEngine.formerPersonRecordSkippedMessage
+                        // One message when the delete also stopped part-way (as OperativeStore): iOS shows one alert at a time.
+                        if let shown = stopped {
+                            stopped = shown.adding(CanonicalBusinessEngine.formerPersonRecordSkippedMessage)
+                        } else {
+                            deleteNotice = CanonicalBusinessEngine.formerPersonRecordSkippedMessage
+                        }
                     }
                 } catch {
                     print("🔥🔥🔥 DEBUG: ❌ Failed to delete user \(userName) from Firebase: \(error.localizedDescription)")
                     errorMessage = "Failed to delete user: \(error.localizedDescription)"
-                    return
+                    return nil
                 }
                 
                 // Remember the delete. A later short fetch must not put this person back, and must not be the way anyone else disappears.
@@ -3034,8 +3049,11 @@ class UserStore: ObservableObject {
                 RosterRetention.save(organizationUsers, organizationId: organizationId)
                 print("🔥🔥🔥 DEBUG: ✅ User removed from local array")
                 // RULEBOOK 1.31.0 §11, §13: a deleted manager is taken off their jobs (`job_manager_removed`); the admins
-                // hear that an operative was deleted (`operative_deleted`). Best effort — the delete is done.
-                await removeFromManagedJobs(user, change: .delete, roster: rosterBeforeDelete)
+                // hear that an operative was deleted (`operative_deleted`). The delete is done; a refusal here is said.
+                await removeFromManagedJobs(user, change: .delete, roster: rosterBeforeDelete) { error in
+                    let jobs = PersonDeleteStopped.jobsLeft(name: shownName, error: error)
+                    stopped = stopped?.adding(jobs.message) ?? jobs
+                }
                 if deletedOperative {
                     let name = userName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? userEmail : userName
                     await notificationService?.notifyOperativeDeleted(userId: userId, name: name.isEmpty ? "An operative" : name)
@@ -3043,6 +3061,7 @@ class UserStore: ObservableObject {
                 await loadOrganizationUsers()
                  print("🔥🔥🔥 DEBUG: ✅ Reloaded organization users after deletion")
                  print("🔥🔥🔥 DEBUG: ========== DELETE USER COMPLETE ==========")
+                 return stopped
              }
              
     /// Saves display name, profile email, and phone; reconciles org `userEmails`; syncs linked operative / manager roster by **previous** email.

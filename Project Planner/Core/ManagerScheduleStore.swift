@@ -221,7 +221,7 @@ class ManagerScheduleStore: ObservableObject {
         }
 
         if smartCache?.isOnline == false {
-            managerSiteBookings = deduplicated(withoutQueuedDeletes(OfflineManagerScheduleLocalStore.load(organizationId: orgId), organizationId: orgId))
+            managerSiteBookings = sortedOnce(withoutQueuedDeletes(OfflineManagerScheduleLocalStore.load(organizationId: orgId), organizationId: orgId))
             finishedLoadOrganizationId = orgId
             // RULEBOOK 1.43.0 §8 (review r318): the offline copy never opens the timesheet bookings gate; it reopens on
             // the next server answer once online (`ensurePeriodBookings` on reconnect).
@@ -248,8 +248,7 @@ class ManagerScheduleStore: ObservableObject {
                     readAuthoritative: read.authoritative,
                     listener: self.listenerAuthority
                 )
-                let duplicates = self.duplicatesToDelete(from: list)
-                self.managerSiteBookings = self.deduplicated(self.withoutQueuedDeletes(list, organizationId: orgId))
+                self.managerSiteBookings = self.sortedOnce(self.withoutQueuedDeletes(list, organizationId: orgId))
                 OfflineManagerScheduleLocalStore.save(self.managerSiteBookings, organizationId: orgId)
                 self.lastLoadAt = Date()
                 self.lastLoadFailed = false
@@ -282,19 +281,6 @@ class ManagerScheduleStore: ObservableObject {
                     _ = fromCache
                     self.applyRemoteManagerBookings(remote, organizationId: orgId)
                 }
-                if !duplicates.isEmpty {
-                    // Defer duplicate cleanup — sequential deletes on launch freeze Simulator.
-                    let orgIdForDeletes = orgId
-                    let duplicatesToRemove = duplicates
-                    let backend = fb
-                    Task { @MainActor in
-                        try? await Task.sleep(nanoseconds: 45_000_000_000)
-                        print("🔥🔥🔥 DEBUG: ManagerSchedule deferred duplicate cleanup (\(duplicatesToRemove.count))…")
-                        for duplicate in duplicatesToRemove {
-                            try? await backend.deleteManagerSiteBooking(duplicate, organizationId: orgIdForDeletes)
-                        }
-                    }
-                }
                 NotificationCenter.default.post(name: self.didChangeNotificationName, object: nil)
             } catch {
                 NSLog("MANAGER_BOOKINGS_LOAD_FAILED org=%@ error=%@", orgId, error.localizedDescription)
@@ -302,7 +288,7 @@ class ManagerScheduleStore: ObservableObject {
                 self.serverCoverage = nil
                 let cached = OfflineManagerScheduleLocalStore.load(organizationId: orgId)
                 if !cached.isEmpty {
-                    self.managerSiteBookings = self.deduplicated(cached)
+                    self.managerSiteBookings = self.sortedOnce(cached)
                     self.errorMessage = "Showing cached schedule. Reconnect to refresh."
                 } else {
                     self.errorMessage = error.localizedDescription
@@ -452,7 +438,9 @@ class ManagerScheduleStore: ObservableObject {
         normalizedBooking.updatedAt = Date()
         let key = semanticKey(for: normalizedBooking)
 
-        let clashesWithOther = managerSiteBookings.contains { other in
+        // One of two stored bookings that already look the same is still edited as before (both are shown since fault 90).
+        let alreadyAlike = managerSiteBookings.first(where: { $0.id == normalizedBooking.id }).map { semanticKey(for: $0) == key } ?? false
+        let clashesWithOther = !alreadyAlike && managerSiteBookings.contains { other in
             other.id != normalizedBooking.id && semanticKey(for: other) == key
         }
         if pendingSemanticKeys.contains(key) {
@@ -681,7 +669,7 @@ class ManagerScheduleStore: ObservableObject {
         } else {
             managerSiteBookings = managerSiteBookings.map { $0.id == booking.id ? booking : $0 }
         }
-        managerSiteBookings = deduplicated(managerSiteBookings)
+        managerSiteBookings = sortedOnce(managerSiteBookings)
         OfflineManagerScheduleLocalStore.save(managerSiteBookings, organizationId: organizationId)
         NotificationCenter.default.post(name: didChangeNotificationName, object: nil)
     }
@@ -696,7 +684,7 @@ class ManagerScheduleStore: ObservableObject {
             }
             return
         }
-        let next = deduplicated(remote)
+        let next = sortedOnce(remote)
         let incoming = next.sorted { $0.id.uuidString < $1.id.uuidString }
         let current = managerSiteBookings.sorted { $0.id.uuidString < $1.id.uuidString }
         if incoming.count == current.count {
@@ -754,47 +742,27 @@ class ManagerScheduleStore: ObservableObject {
         return "\(booking.userId)|\(Int(day))|\(booking.timeSlot.rawValue)|\(booking.locationType.rawValue)|\(locationKey)|\(ws)|\(we)|\(br)|\(rate)"
     }
 
-    private func deduplicated(_ bookings: [ManagerSiteBooking]) -> [ManagerSiteBooking] {
-        var latestByKey: [String: ManagerSiteBooking] = [:]
+    /// The bookings by day and time, each stored booking once (its newest copy). Two stored bookings that look the same
+    /// (same person, place, day and times) are both shown, as the website shows them, and nothing here deletes either: a
+    /// person decides which one goes (owner 24 Dec, fault 90).
+    func sortedOnce(_ bookings: [ManagerSiteBooking]) -> [ManagerSiteBooking] {
+        var latestById: [UUID: ManagerSiteBooking] = [:]
         for booking in bookings {
-            let key = semanticKey(for: booking)
-            if let existing = latestByKey[key] {
-                latestByKey[key] = booking.updatedAt >= existing.updatedAt ? booking : existing
-            } else {
-                latestByKey[key] = booking
-            }
+            if let existing = latestById[booking.id], existing.updatedAt > booking.updatedAt { continue }
+            latestById[booking.id] = booking
         }
         let policy = OrgPayrollTimePolicy.default
-        return latestByKey.values.sorted { lhs, rhs in
+        return latestById.values.sorted { lhs, rhs in
             let cal = OrganizationRulebookContext.calendar
             if cal.startOfDay(for: lhs.date) == cal.startOfDay(for: rhs.date) {
                 let ka = lhs.minutesSortKey(policy: policy)
                 let kb = rhs.minutesSortKey(policy: policy)
                 if ka != kb { return ka < kb }
-                return lhs.timeSlot.rawValue < rhs.timeSlot.rawValue
+                if lhs.timeSlot != rhs.timeSlot { return lhs.timeSlot.rawValue < rhs.timeSlot.rawValue }
+                // Two that look the same keep their places from one load to the next.
+                return lhs.id.uuidString < rhs.id.uuidString
             }
             return lhs.date < rhs.date
         }
-    }
-
-    /// The older copies of one booking (`semanticKey`) in a server read, which `loadData` deletes 45 seconds later.
-    func duplicatesToDelete(from bookings: [ManagerSiteBooking]) -> [ManagerSiteBooking] {
-        var grouped: [String: [ManagerSiteBooking]] = [:]
-        for booking in bookings {
-            let key = semanticKey(for: booking)
-            grouped[key, default: []].append(booking)
-        }
-
-        var duplicates: [ManagerSiteBooking] = []
-        for (_, entries) in grouped where entries.count > 1 {
-            let sorted = entries.sorted { lhs, rhs in
-                if lhs.updatedAt != rhs.updatedAt {
-                    return lhs.updatedAt > rhs.updatedAt
-                }
-                return lhs.createdAt > rhs.createdAt
-            }
-            duplicates.append(contentsOf: sorted.dropFirst())
-        }
-        return duplicates
     }
 }

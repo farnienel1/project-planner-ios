@@ -3862,10 +3862,11 @@ class FirebaseBackend: ObservableObject {
     }
 
     /// `documentId` is the stored operative document id (`Operative.documentId`, stored case), never the in-memory UUID.
-    /// Returns true when the row needed a former-person record that the security rules refused (RULEBOOK 1.59.0 §11):
-    /// the caller tells the deleter `formerPersonRecordSkippedMessage`.
+    /// `formerRecordSkipped`: the row needed a former-person record that the security rules refused (RULEBOOK 1.59.0 §11):
+    /// the caller tells the deleter `formerPersonRecordSkippedMessage`. `bookingsLeft`: why a future booking of theirs could
+    /// not be removed (fault 77); the caller says so.
     @discardableResult
-    func deleteOperative(documentId: String, organizationId: String) async throws -> Bool {
+    func deleteOperative(documentId: String, organizationId: String) async throws -> (formerRecordSkipped: Bool, bookingsLeft: Error?) {
         print("🔥🔥🔥 DEBUG: deleteOperative called for operative: \(documentId), organization: \(organizationId)")
         
         // RULEBOOK 1.7.0 §2 (`bookingsToRemoveOnOperativeDelete`): only this person's bookings from today on are
@@ -3887,11 +3888,13 @@ class FirebaseBackend: ObservableObject {
             now: Date()
         ) ?? []
         print("🔥🔥🔥 DEBUG: \(removeIds.count) of \(bookings.count) bookings for operative are from today on")
+        var bookingsLeft: Error?
         for bookingId in removeIds {
             do {
                 try await deleteBookingWithTombstone(collection: "bookings", bookingId: bookingId, organizationId: organizationId)
             } catch {
                 print("🔥🔥🔥 DEBUG: booking \(bookingId) not removed: \(error.localizedDescription)")
+                bookingsLeft = error
             }
         }
         
@@ -3899,7 +3902,7 @@ class FirebaseBackend: ObservableObject {
         // a former-person record, written in the batch that deletes the row, so old bookings read "Former: <name>".
         let skipped = try await deleteRosterRowKeepingFormerPerson(collection: "operatives", documentId: documentId, organizationId: organizationId)
         print("🔥🔥🔥 DEBUG: Operative deleted from Firebase")
-        return skipped
+        return (skipped, bookingsLeft)
     }
     
     func loadOperatives(organizationId: String) async throws -> [Operative] {
@@ -7741,8 +7744,9 @@ class FirebaseBackend: ObservableObject {
         return InviteUserRateFields(payBasis: "day", dayRate: dayRate, hourlyRate: nil)
     }
 
-    /// Loads `users` rows for this email and `organizations/{orgId}/userEmails/{email}`.
-    /// A failed `userEmails` read is a nil pointer, which the script treats as still claimed.
+    /// Loads `users` rows for this email and `organizations/{orgId}/userEmails/{email}`. A read that did not answer throws
+    /// `InviteEmailCheckFailure`, so nobody is invited unchecked (fault 76, owner 24 Dec). The account the email points to
+    /// may be gone, and then the rules refuse its read: that is not a failure, as before.
     func inviteEmailClaimInput(
         email: String,
         organizationId: String
@@ -7756,43 +7760,46 @@ class FirebaseBackend: ObservableObject {
         }
         let emailLower = lookup.email
         let orgId = lookup.organizationId
-        let existingDocs = try await db.collection("users")
-            .whereField("email", isEqualTo: emailLower)
-            .whereField("organizationId", isEqualTo: orgId)
-            .getDocuments(source: .server)
+        let existingDocs: QuerySnapshot
+        do {
+            existingDocs = try await db.collection("users")
+                .whereField("email", isEqualTo: emailLower)
+                .whereField("organizationId", isEqualTo: orgId)
+                .getDocuments(source: .server)
+        } catch {
+            throw InviteEmailCheckFailure(error)
+        }
         var existingUsers = existingDocs.documents.map { doc in
             Self.inviteClaimUser(userId: doc.documentID, data: doc.data())
         }
         let pointerRef = db.collection("organizations").document(orgId).collection("userEmails").document(emailLower)
-        let pointerSnap: DocumentSnapshot?
+        let pointerSnap: DocumentSnapshot
         do {
             pointerSnap = try await pointerRef.getDocument(source: .server)
         } catch {
-            print("🔥🔥🔥 DEBUG: userEmails read failed for \(emailLower) — claim check keeps pending invites")
-            pointerSnap = nil
+            throw InviteEmailCheckFailure(error)
         }
-        let pointer: CanonicalBusinessEngine.CanonicalInviteEmailPointer?
-        if let pointerSnap {
-            let pointedId = (pointerSnap.data()?["userId"] as? String)?
-                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            var pointedUser: CanonicalBusinessEngine.CanonicalInviteEmailClaimUser?
-            if pointerSnap.exists, !pointedId.isEmpty {
-                let userSnap = try? await db.collection("users").document(pointedId).getDocument(source: .server)
-                if let userSnap, userSnap.exists, let data = userSnap.data() {
+        let pointedId = (pointerSnap.data()?["userId"] as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        var pointedUser: CanonicalBusinessEngine.CanonicalInviteEmailClaimUser?
+        if pointerSnap.exists, !pointedId.isEmpty {
+            do {
+                let userSnap = try await db.collection("users").document(pointedId).getDocument(source: .server)
+                if userSnap.exists, let data = userSnap.data() {
                     pointedUser = Self.inviteClaimUser(userId: pointedId, data: data)
                 }
+            } catch {
+                if let failure = InviteEmailCheckFailure.readingPointedAccount(error) { throw failure }
             }
-            if let pointedUser, existingUsers.contains(where: { $0.userId == pointedUser.userId }) == false {
-                existingUsers.append(pointedUser)
-            }
-            pointer = CanonicalBusinessEngine.CanonicalInviteEmailPointer(
-                exists: pointerSnap.exists,
-                pointedUserId: pointedId.isEmpty ? nil : pointedId,
-                pointedUser: pointedUser
-            )
-        } else {
-            pointer = nil
         }
+        if let pointedUser, existingUsers.contains(where: { $0.userId == pointedUser.userId }) == false {
+            existingUsers.append(pointedUser)
+        }
+        let pointer = CanonicalBusinessEngine.CanonicalInviteEmailPointer(
+            exists: pointerSnap.exists,
+            pointedUserId: pointedId.isEmpty ? nil : pointedId,
+            pointedUser: pointedUser
+        )
         return CanonicalBusinessEngine.CanonicalInviteEmailClaimInput(
             inviteEmail: emailLower,
             existingUsers: existingUsers,
@@ -11861,7 +11868,7 @@ extension FirebaseBackend {
         }
         Task { @MainActor [weak self] in
             guard let self else { return }
-            let chain = (try? await self.loadTimesheetVersionChain(organizationId: normalizedOrganizationId(organizationId), canonicalRef: ref)) ?? []
+            let chain = (try? await self.loadTimesheetVersionChain(organizationId: normalizedOrganizationId(organizationId), userId: userId, weekStart: weekStart)) ?? []
             let latest = CanonicalBusinessEngine.timesheetLatestVersion(chain)?.documentId ?? ref.documentID
             self.attachTimesheetListener(key: key, organizationId: organizationId, documentId: latest, onServerChange: onServerChange)
         }
@@ -11887,18 +11894,16 @@ extension FirebaseBackend {
     /// `timesheet_{uid}_{unix}` document, then — once it is exported — `timesheetRevisionDocId(id, 1)`, `2`, … read
     /// until one is missing (`loadTimesheetVersionChain`). The row carries `__documentId` (the version's own id, the one
     /// a save, the listener and the entry ids use) and, on a revision, `__previousExportedTotal`
-    /// (`timesheetExportedTotal` of the version it corrects).
+    /// (`timesheetExportedTotal` of the version it corrects). `findsOlder`: see `loadTimesheetVersionChain`.
     func loadTimesheetState(
         organizationId: String,
         userId: String,
-        weekStart: Date
+        weekStart: Date,
+        findsOlder: Bool = true
     ) async throws -> [String: Any]? {
-        let ref = try timesheetStateDocumentRef(
-            organizationId: organizationId,
-            userId: userId,
-            weekStart: weekStart
+        let chain = try await loadTimesheetVersionChain(
+            organizationId: organizationId, userId: userId, weekStart: weekStart, findsOlder: findsOlder
         )
-        let chain = try await loadTimesheetVersionChain(organizationId: organizationId, canonicalRef: ref)
         guard let latest = CanonicalBusinessEngine.timesheetLatestVersion(chain) else { return nil }
         return Self.versionRow(latest, chain: chain)
     }
@@ -11952,10 +11957,46 @@ extension FirebaseBackend {
     }
 
     /// The version chain of `userId`'s pay run starting `weekStart` (`loadTimesheetVersionChain`).
-    func loadTimesheetVersionChain(organizationId: String, userId: String, weekStart: Date) async throws -> [TimesheetVersionInfo] {
+    /// Fault 83 (owner 24 Dec): when nothing is stored at today's document id, the sheet an older build stored under another
+    /// id is found among the person's own sheets, as web `loadTimesheetDraft` does; it used to open empty, and signing made a
+    /// second sheet. `findsOlder` false: a list that reads all of these people's stored sheets anyway.
+    func loadTimesheetVersionChain(
+        organizationId: String,
+        userId: String,
+        weekStart: Date,
+        findsOlder: Bool = true
+    ) async throws -> [TimesheetVersionInfo] {
         let ref = try timesheetStateDocumentRef(organizationId: organizationId, userId: userId, weekStart: weekStart)
-        return try await loadTimesheetVersionChain(organizationId: organizationId, canonicalRef: ref)
+        let chain = try await loadTimesheetVersionChain(organizationId: organizationId, canonicalRef: ref)
+        guard chain.isEmpty, findsOlder, let startDayKey = CanonicalBusinessEngine.dayKeyInOrganizationZone(weekStart),
+              let olderId = TimesheetSheetTarget.olderDocumentId(
+                in: try await olderTimesheetSheets(organizationId: organizationId, userId: userId), startDayKey: startDayKey
+              ) else { return chain }
+        return try await loadTimesheetVersionChain(organizationId: organizationId, canonicalRef: ref.parent.document(olderId))
     }
+
+    /// The person's sheets stored under an older document id, kept for `exportedHistoryMemoSeconds` (My Timesheets opens many
+    /// pay runs at once). A new sheet is always stored under today's id, so the kept answer hides none. A query the rules
+    /// refuse finds none, as before; any other failure is thrown, never read as "no sheet".
+    private func olderTimesheetSheets(organizationId: String, userId: String) async throws -> [TimesheetSheetTarget.OlderSheet] {
+        let key = "\(normalizedOrganizationId(organizationId))|\(userId)"
+        if let hit = Self.olderTimesheetsMemo[key], Date().timeIntervalSince(hit.at) < Self.exportedHistoryMemoSeconds { return hit.sheets }
+        let snapshot: QuerySnapshot
+        do {
+            snapshot = try await db.collection("organizations").document(organizationId).collection("settings")
+                .whereField("userId", isEqualTo: userId)
+                .getDocuments()
+        } catch where LiveListenerAttachPolicy.isPermissionDenied(error) {
+            return []
+        }
+        let sheets = TimesheetSheetTarget.olderSheets(
+            in: snapshot.documents.map { (documentId: $0.documentID, data: $0.data()) }, userId: userId
+        )
+        if !snapshot.metadata.isFromCache { Self.olderTimesheetsMemo[key] = (Date(), sheets) }
+        return sheets
+    }
+
+    private static var olderTimesheetsMemo: [String: (at: Date, sheets: [TimesheetSheetTarget.OlderSheet])] = [:]
 
     /// RULEBOOK 1.55.0 §8: `documentId` when it names a version of the sheet whose original is `canonical`
     /// (`parseTimesheetRevisionDocId`); else nil.
@@ -12134,7 +12175,8 @@ extension FirebaseBackend {
         let ref: DocumentReference
         let stored: [String: Any]?
         let exists: Bool
-        if let loadedId = Self.versionDocumentId(storedDocument?["__documentId"] as? String, ofCanonical: canonicalRef.documentID) {
+        if let loadedId = Self.versionDocumentId(storedDocument?["__documentId"] as? String, ofCanonical: canonicalRef.documentID)
+            ?? TimesheetSheetTarget.olderCopyId(stored: storedDocument, userId: userId, startDayKey: startDayKey) {
             ref = canonicalRef.parent.document(loadedId)
             if let documentExists {
                 exists = documentExists
@@ -12147,7 +12189,7 @@ extension FirebaseBackend {
             exists = false
             stored = nil
         } else {
-            let chain = try await loadTimesheetVersionChain(organizationId: organizationId, canonicalRef: canonicalRef)
+            let chain = try await loadTimesheetVersionChain(organizationId: organizationId, userId: userId, weekStart: weekStart)
             if let latest = CanonicalBusinessEngine.timesheetLatestVersion(chain) {
                 ref = canonicalRef.parent.document(latest.documentId)
                 exists = true
@@ -12269,7 +12311,13 @@ extension FirebaseBackend {
         // snapshot is never frozen onto a revision it was not built from. Without one, the original (canonical id).
         // The transaction refuses a version that is already exported, and answers `superseded` when a later revision
         // of it exists (it is no longer the latest).
-        let targetId = Self.versionDocumentId(documentId, ofCanonical: canonicalRef.documentID) ?? canonicalRef.documentID
+        var targetId = Self.versionDocumentId(documentId, ofCanonical: canonicalRef.documentID) ?? canonicalRef.documentID
+        // Fault 83: the caller prepared a sheet stored under an older id; that document is stamped.
+        if let documentId, documentId != targetId,
+           try await loadTimesheetVersionChain(organizationId: organizationId, userId: userId, weekStart: weekStart)
+            .contains(where: { $0.documentId == documentId }) {
+            targetId = documentId
+        }
         let ref = canonicalRef.parent.document(targetId)
         let nextRef = CanonicalBusinessEngine.parseTimesheetRevisionDocId(targetId).flatMap { version in
             CanonicalBusinessEngine.timesheetRevisionDocId(baseDocumentId: version.baseDocumentId, revision: version.revision + 1)

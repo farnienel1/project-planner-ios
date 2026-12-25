@@ -1633,7 +1633,7 @@ struct AddUserView: View {
             } catch {
                 await MainActor.run {
                     isCreating = false
-                    errorMessage = "Could not check whether this email is already in the organisation. Try again."
+                    errorMessage = InviteEmailCheckFailure.message(for: error)
                     Feedback.play(.actionRefused)
                 }
                 return

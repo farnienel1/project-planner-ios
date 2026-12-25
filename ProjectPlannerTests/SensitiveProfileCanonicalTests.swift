@@ -86,6 +86,41 @@ final class SensitiveProfileCanonicalTests: XCTestCase {
         XCTAssertEqual(Engine.sensitiveProfileDocPath(userId: "u1"), "users/u1/private/taxIds")
     }
 
+    /// Fault 126 (owner 24 Dec): a read that failed showed two empty boxes, and typing the VAT number then saved an empty
+    /// UTR over the stored one. The website's words are shown instead and nothing is saved.
+    func testNumbersThatCouldNotBeReadAreNeverShownEmptyOrWiped() throws {
+        XCTAssertEqual(TaxIdsRead.notLoadedMessage, "Billing details could not be loaded. Try again later.")
+        var vat = SensitiveFieldDraft(), utr = SensitiveFieldDraft(), read = TaxIdsRead.loading
+        vat.typed = "GB1"
+        read.finish(nil, vat: &vat, utr: &utr)
+        XCTAssertEqual(read, .failed)
+        XCTAssertFalse(vat.isDirty || utr.isDirty, "nothing to save")
+
+        // Nothing stored is an answer: both boxes, empty, as before.
+        read.finish(.init(utrNumber: "", vatNumber: "", source: "none"), vat: &vat, utr: &utr)
+        XCTAssertEqual(read, .ready)
+        XCTAssertFalse(vat.isDirty || utr.isDirty)
+
+        // Text typed before the numbers came in goes over them: the other one is kept.
+        vat = SensitiveFieldDraft(); utr = SensitiveFieldDraft(); read = .loading
+        vat.typed = "GB2"
+        read.finish(.init(utrNumber: "1234567890", vatNumber: "GB1", source: "private"), vat: &vat, utr: &utr)
+        XCTAssertEqual([vat.valueToSave, utr.valueToSave], ["GB2", "1234567890"])
+
+        // A later read never takes typed text away.
+        read.finish(nil, vat: &vat, utr: &utr)
+        XCTAssertEqual(read, .ready)
+        XCTAssertEqual([vat.valueToSave, utr.valueToSave], ["GB2", "1234567890"])
+
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let profile = try String(contentsOf: root.appendingPathComponent("Project Planner/Views/SettingsHubSupportViews.swift"), encoding: .utf8)
+        XCTAssertTrue(profile.contains("guard let userId = userStore.currentUser?.id, taxIdsRead == .ready else { return }"))
+        XCTAssertTrue(profile.contains("} else if taxIdsRead == .failed {\n                            Text(TaxIdsRead.notLoadedMessage)"))
+        let editUser = try String(contentsOf: root.appendingPathComponent("Project Planner/Views/ManageUsersView.swift"), encoding: .utf8)
+        XCTAssertTrue(editUser.contains("if canViewTaxIds && taxIdsRead == .ready && (vatDraft.isDirty || utrDraft.isDirty) {"))
+        XCTAssertTrue(editUser.contains("if canViewTaxIds && !isLoadingTaxIds && taxIdsRead == .failed {\n                    Text(TaxIdsRead.notLoadedMessage)"))
+    }
+
     func testDraftKeepsReplacesAndRemoves() {
         var draft = SensitiveFieldDraft()
         draft.reset(saved: "1234567890")

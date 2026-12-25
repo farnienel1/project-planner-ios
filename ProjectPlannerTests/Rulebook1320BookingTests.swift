@@ -118,6 +118,46 @@ final class Rulebook1320BookingTests: XCTestCase {
         XCTAssertNil(CanonicalBusinessEngine.savedOtMultiplierOverride(stored: 2.5, chosen: nil, rateShown: true, on: day))
     }
 
+    /// Fault 1 (owner 24 Dec): "Edit group" dropped the own rate of an AM, PM or Full day booking, so a 07:30–18:00 day at
+    /// its own double rate was paid at the organisation's.
+    func testAnEditedGroupKeepsEachBookingsOwnRate() throws {
+        let day = try orgDay(2026, 11, 4)
+        let control = try XCTUnwrap(CanonicalBusinessEngine.overtimeRateCreateControl(on: day))
+        let own = try XCTUnwrap(control.options.first { !$0.organization }?.value)
+        for slot in [TimeSlot.morning, .afternoon, .fullDay, .evening, .customHours] {
+            var stored = LogicFixtures.booking(on: day, slot: slot, start: "07:30", end: "18:00")
+            stored.otMultiplierOverride = own
+            // What the edit opens with: the booking as it is stored.
+            let opened = OperativeDayBookingChoice(from: stored)
+            XCTAssertEqual(ScheduleEditPrefill.savedRate(existing: stored, choice: opened, on: day), own, slot.rawValue)
+        }
+        // Custom hours show the rate, so what is picked there is saved, as before.
+        var custom = LogicFixtures.booking(on: day, slot: .customHours, start: "07:30", end: "18:00")
+        custom.otMultiplierOverride = own
+        func picked(_ rate: Double?) -> OperativeDayBookingChoice {
+            OperativeDayBookingChoice(timeSlot: .customHours, workStartTime: "07:30", workEndTime: "18:00", otMultiplierOverride: rate)
+        }
+        XCTAssertNil(ScheduleEditPrefill.savedRate(existing: custom, choice: picked(nil), on: day))
+        XCTAssertNil(ScheduleEditPrefill.savedRate(existing: custom, choice: picked(control.organizationMultiplier), on: day))
+        custom.otMultiplierOverride = nil
+        XCTAssertEqual(ScheduleEditPrefill.savedRate(existing: custom, choice: picked(own), on: day), own)
+        // A booking with no rate of its own gets none.
+        XCTAssertNil(ScheduleEditPrefill.savedRate(
+            existing: LogicFixtures.booking(on: day, slot: .fullDay), choice: .legacy(.fullDay), on: day
+        ))
+    }
+
+    /// The save of an edited booking goes through it; a new booking keeps `createOtMultiplierOverride`.
+    func testTheGroupEditSavesThroughTheKeptRate() throws {
+        let path = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Project Planner/Views/ScheduleOperativeView.swift")
+        let text = try String(contentsOf: path, encoding: .utf8)
+        XCTAssertTrue(text.contains(
+            "replaced.otMultiplierOverride = ScheduleEditPrefill.savedRate(existing: existing, choice: picked, on: date)"
+        ))
+        XCTAssertFalse(text.contains("replaced.otMultiplierOverride = choice.otMultiplierOverride"))
+    }
+
     // MARK: managers' own site bookings (owner decision 4 Nov)
 
     /// A manager site booking's stored rate goes to `payrollHoursResult` → `bookingHoursLabel` like a labour booking's
