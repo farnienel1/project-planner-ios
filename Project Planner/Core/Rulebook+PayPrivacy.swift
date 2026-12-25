@@ -241,15 +241,31 @@ extension FirebaseBackend {
     /// The pay profile document as stored, or nil when it does not exist or this viewer may not read it (the rules
     /// decide, `canViewPayOf`).
     func loadPayProfile(subjectId: String) async -> [String: Any]? {
+        guard case .stored(let profile) = await readPayProfile(subjectId: subjectId) else { return nil }
+        return profile
+    }
+
+    /// `loadPayProfile`, saying whether there is no profile or it could not be read.
+    func readPayProfile(subjectId: String) async -> PayProfileRead {
         guard let orgId = currentOrganization?.firestoreDocumentId,
-              let path = CanonicalBusinessEngine.payProfilePath(organizationId: orgId, subjectId: subjectId) else { return nil }
+              let path = CanonicalBusinessEngine.payProfilePath(organizationId: orgId, subjectId: subjectId) else { return .unread }
         do {
             let snap = try await db.document(path).getDocument(source: .server)
-            return snap.exists ? snap.data() : nil
+            guard snap.exists, let profile = snap.data() else { return .absent }
+            return .stored(profile)
         } catch {
-            return nil
+            return .unread
         }
     }
+}
+
+/// What a read of one pay profile gave.
+enum PayProfileRead {
+    case stored([String: Any])
+    /// The server says there is none.
+    case absent
+    /// No connection, or this viewer may not read it.
+    case unread
 }
 
 extension AppUser {
@@ -453,18 +469,34 @@ extension UserStore {
     /// RULEBOOK 1.26.1 §8: the record a pay editor starts from AND saves against
     /// (`CanonicalBusinessEngine.payEditorStartingValues`, through `AppUser.payShown`). With `privatePay` off it is
     /// `subject` itself and no pay profile is read. With it on: `payProfiles/{subject.id}`, else of a `formerUserIds`
-    /// id (an invited person's pay sits on the placeholder's profile, web `payEditorRecord`); a refused or missing read
-    /// keeps the stored document, without the rate of somebody whose own company is another one (1.181.0, P811).
+    /// id (an invited person's pay sits on the placeholder's profile, web `payEditorRecord`). With no profile stored, the
+    /// document without the rate of somebody whose own company is another one (1.181.0, P811). A read that failed or was
+    /// refused keeps `subject` as it is: its rate can be this company's, laid over when the people were loaded.
     func payEditorRecord(for subject: AppUser) async -> AppUser {
         guard SecuritySwitchContext.privatePay, let firebaseBackend else { return subject }
-        let organizationId = firebaseBackend.currentOrganization?.firestoreDocumentId
+        return await Self.payEditorRecord(
+            for: subject, privatePay: SecuritySwitchContext.privatePay, organizationId: firebaseBackend.currentOrganization?.firestoreDocumentId
+        ) { await firebaseBackend.readPayProfile(subjectId: $0) }
+    }
+
+    /// The choice itself, with `read` for the pay profile of one id.
+    static func payEditorRecord(
+        for subject: AppUser,
+        privatePay: Bool,
+        organizationId: String?,
+        read: @MainActor (String) async -> PayProfileRead
+    ) async -> AppUser {
+        var missed = false
         for id in [subject.id] + subject.formerUserIds where !id.isEmpty {
-            if let profile = await firebaseBackend.loadPayProfile(subjectId: id) {
-                return subject.payShown(
-                    with: profile, profileId: id, privatePay: SecuritySwitchContext.privatePay, organizationId: organizationId
-                )
+            switch await read(id) {
+            case .stored(let profile):
+                return subject.payShown(with: profile, profileId: id, privatePay: privatePay, organizationId: organizationId)
+            case .absent:
+                continue
+            case .unread:
+                missed = true
             }
         }
-        return subject.payShown(with: nil, privatePay: SecuritySwitchContext.privatePay, organizationId: organizationId)
+        return missed ? subject : subject.payShown(with: nil, privatePay: privatePay, organizationId: organizationId)
     }
 }

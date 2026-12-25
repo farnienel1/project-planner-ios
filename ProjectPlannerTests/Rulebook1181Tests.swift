@@ -227,6 +227,25 @@ final class Rulebook1181Tests: XCTestCase {
         }
     }
 
+    /// A read that failed says nothing about the rate: the row is kept, an hourly rate never turns into a day rate.
+    func testAProfileThatCouldNotBeReadKeepsTheRow() async {
+        var person = visitor(home: "TEST-home")
+        person.formerUserIds = ["U-OLD"]
+        let subject = person
+        func record(_ reads: [String: PayProfileRead]) async -> AppUser {
+            await UserStore.payEditorRecord(for: subject, privatePay: true, organizationId: open) { reads[$0] ?? .absent }
+        }
+        for unread in ["U-VIS", "U-OLD"] {
+            let kept = await record([unread: .unread])
+            XCTAssertEqual(kept, subject)
+            XCTAssertEqual(UserStore.storedPay(of: kept).basis, "hourly")
+        }
+        let noProfile = await record([:])
+        XCTAssertNil(noProfile.hourlyRate, "no profile here: the other company's rate is left out")
+        let stored = await record(["U-VIS": .unread, "U-OLD": .stored(["payBasis": "hourly", "hourlyRate": 20])])
+        XCTAssertEqual(stored.hourlyRate, 20)
+    }
+
     /// Their name can be saved without a rate here; taking the rate away or changing the type still needs one.
     func testANewNameCanBeSavedForThem() {
         let opened = visitor(home: "TEST-home").payShown(with: nil, privatePay: true, organizationId: open)
