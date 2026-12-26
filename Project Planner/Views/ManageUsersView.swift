@@ -1681,11 +1681,10 @@ struct EditUserView: View {
         user.isSuperAdmin || displayedUser.isSuperAdmin || userStore.isOrganizationCreator(userId: user.id)
     }
 
-    /// Change Super Admin is only on the signed-in Super Admin's own profile.
-    /// Being the organisation creator is not enough once that role has been passed on.
+    /// Change Super Admin is only on the signed-in Super Admin's own profile (`canChangeSuperAdmin`): the company's creator
+    /// too, with no Super Admin mark stored.
     private var canOfferChangeSuperAdmin: Bool {
-        guard let me = userStore.currentUser, me.isSuperAdmin else { return false }
-        return me.id == user.id || me.id == displayedUser.id
+        userStore.canChangeSuperAdmin(on: user) || userStore.canChangeSuperAdmin(on: displayedUser)
     }
 
     /// RULEBOOK 1.188.0 §11 `superAdminSuccessors`, by name. The two ids: the account and the row that stands for it here.

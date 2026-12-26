@@ -27,6 +27,22 @@ extension CanonicalBusinessEngine {
         return answer.compactMap { row in (row["id"] as? String).flatMap { byId[$0] } }
     }
 
+    /// `canChangeSuperAdmin(viewer, target, { creatorUserId, organizationId })`: whether Change Super Admin is offered on this
+    /// profile: the signed-in person's own, when they are the Super Admin here. The company's creator is, also with no
+    /// `isSuperAdmin` stored (point 74). The stored flag when the script did not answer.
+    @MainActor static func canChangeSuperAdmin(
+        viewer: AppUser, target: AppUser, creatorUserId: String?, organizationId: String?
+    ) -> Bool {
+        func row(_ user: AppUser) -> [String: Any] {
+            var row = RulebookPeople.person(user)
+            row["organizationId"] = user.storedOrganizationId ?? user.organizationId
+            return row
+        }
+        let options: [String: Any] = ["creatorUserId": creatorUserId ?? "", "organizationId": organizationId ?? ""]
+        return callJSON("canChangeSuperAdmin", arguments: [row(viewer), row(target), options]) as? Bool
+            ?? (viewer.isSuperAdmin && viewer.id == target.id)
+    }
+
     /// `superAdminChangeQuestion(person).message`: what is asked before it is passed on, because it cannot be undone.
     @MainActor static func superAdminChangeMessage(_ person: AppUser?) -> String {
         let answer = callJSON("superAdminChangeQuestion", arguments: [superAdminNamed(person)]) as? [String: Any]

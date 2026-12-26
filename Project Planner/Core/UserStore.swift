@@ -2555,6 +2555,16 @@ class UserStore: ObservableObject {
         return creatorUserId == userId
     }
 
+    /// `canChangeSuperAdmin`: Change Super Admin on `target`'s profile, for the signed-in person.
+    func canChangeSuperAdmin(on target: AppUser) -> Bool {
+        guard let viewer = currentUser else { return false }
+        return CanonicalBusinessEngine.canChangeSuperAdmin(
+            viewer: viewer, target: target,
+            creatorUserId: firebaseBackend?.currentOrganization?.creatorUserId,
+            organizationId: firebaseBackend?.currentOrganization?.firestoreDocumentId
+        )
+    }
+
     /// The organisation creator, or anyone still flagged super admin. Their toggles stay locked.
     func isProtectedSuperAdmin(_ user: AppUser) -> Bool {
         user.isSuperAdmin || isOrganizationCreator(userId: user.id)
@@ -2783,11 +2793,11 @@ class UserStore: ObservableObject {
     func transferSuperAdmin(to newOwnerUserId: String) async -> Bool {
         guard let firebaseBackend else { return false }
         guard let currentUser else { return false }
-        guard currentUser.isSuperAdmin else {
+        guard canChangeSuperAdmin(on: currentUser) else {
             errorMessage = "Only the Super Admin can transfer ownership."
             return false
         }
-        guard !currentUser.permissions.operativeMode else {
+        guard isOrganizationCreator(userId: currentUser.id) || !currentUser.permissions.operativeMode else {
             errorMessage = "Operatives cannot transfer ownership."
             return false
         }
