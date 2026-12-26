@@ -61,6 +61,26 @@ struct PersonDetails: Hashable {
     }
 }
 
+extension PersonDetails {
+    /// The details Edit user can hold, by their names on the record, that are not the same in both.
+    func fields(differingFrom other: PersonDetails) -> Set<String> {
+        func same(_ a: String?, _ b: String?) -> Bool { (a ?? "") == (b ?? "") }
+        let equal: [String: Bool] = [
+            "mobileNumber": same(mobileNumber, other.mobileNumber),
+            "tradeTypePreset": same(tradeTypePreset, other.tradeTypePreset),
+            "tradeTypeCustom": same(tradeTypeCustom, other.tradeTypeCustom),
+            "employmentStartDate": same(employmentStartDate, other.employmentStartDate),
+            "annualLeaveEnabled": annualLeaveEnabled == other.annualLeaveEnabled,
+            "annualLeaveDaysPerYear": annualLeaveDaysPerYear == other.annualLeaveDaysPerYear,
+            "annualLeaveYearStartMonth": annualLeaveYearStartMonth == other.annualLeaveYearStartMonth,
+            "annualLeaveYearEndMonth": annualLeaveYearEndMonth == other.annualLeaveYearEndMonth,
+            "annualLeaveCarriesOver": annualLeaveCarriesOver == other.annualLeaveCarriesOver,
+            "timesheetsEnabled": timesheetsEnabled == other.timesheetsEnabled,
+        ]
+        return Set(equal.filter { !$0.value }.keys)
+    }
+}
+
 /// Beside the open company's details on an `AppUser`: those of the account, for laying them over again and for this phone's
 /// saved copy.
 struct OtherCompanyDetailsMark: Hashable {
@@ -151,13 +171,7 @@ enum OtherCompanyDetails {
             return user.withAccountDetails
         }
         let answer = held.answer(organizationId: organizationId, userId: user.id)
-        // Timesheets not set follows the employment type here: none while this company chose none.
-        let typeHere = user.otherCompanyPay.map { $0.read == .known && !$0.typeNotChosen } ?? false
-        let key = Key(
-            organizationId: organizationId, home: home, operativeMode: user.permissions.operativeMode,
-            employmentType: typeHere ? user.employmentType.rawValue : nil, read: answer.read, record: answer.record?.text,
-            leaveDefaults: OrganizationRulebookContext.annualLeaveDefaults
-        )
+        let key = memoKey(for: user, organizationId: organizationId, home: home, read: answer.read, record: answer.record?.text)
         let details = memo.value(for: key) { here(user.id, key: key, record: answer.record?.data) }
         var out = user
         out.otherCompanyDetails = OtherCompanyDetailsMark(
@@ -165,6 +179,21 @@ enum OtherCompanyDetails {
         )
         out.details = details ?? PersonDetails(AppUser(id: user.id, email: "", organizationId: home, role: user.role))
         return out
+    }
+
+    private static func memoKey(for user: AppUser, organizationId: String, home: String, read: MemberDetailsRead, record: String?) -> Key {
+        // Timesheets not set follows the employment type here: none while this company chose none.
+        let typeHere = user.otherCompanyPay.map { $0.read == .known && !$0.typeNotChosen } ?? false
+        return Key(
+            organizationId: organizationId, home: home, operativeMode: user.permissions.operativeMode,
+            employmentType: typeHere ? user.employmentType.rawValue : nil, read: read, record: record,
+            leaveDefaults: OrganizationRulebookContext.annualLeaveDefaults
+        )
+    }
+
+    /// The details of `user` here with `record` as this company's record of them; nil when the script did not answer.
+    static func details(of user: AppUser, organizationId: String, home: String, record: [String: Any]?) -> PersonDetails? {
+        here(user.id, key: memoKey(for: user, organizationId: organizationId, home: home, read: .loaded, record: nil), record: record)
     }
 
     private static func here(_ userId: String, key: Key, record: [String: Any]?) -> PersonDetails? {

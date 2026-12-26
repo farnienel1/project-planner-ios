@@ -1636,6 +1636,8 @@ struct EditUserView: View {
     @State private var utrDraft = SensitiveFieldDraft()
     @State private var isLoadingTaxIds = false
     @State private var taxIdsRead = TaxIdsRead.loading
+    /// What was typed when they were invited, filled in and not saved: somebody whose own company is another one, for admins.
+    @State private var invitationHere: InvitationDetails?
     @State private var showingPayeDayRateWarning = false
     @State private var pendingPayeDayRateText: String?
 
@@ -2335,6 +2337,7 @@ struct EditUserView: View {
     private var hasChanges: Bool {
         if canUseAdminAccountTools && !isViewingSuperAdminProfile && accountTypeRepair != nil { return true }
         if employmentStartDateDirty { return true }
+        if invitationHere?.unsaved.isEmpty == false { return true }
         let dayRateEligible = permissions.operativeMode || permissions.manager || permissions.adminAccess
         let trimmedTradeP = tradePresetRaw.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedTradeC = tradeCustomText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2611,6 +2614,19 @@ struct EditUserView: View {
                         .padding(.top, 12)
                         .accessibilityIdentifier("editUser.accountTypeOutOfSync")
                 }
+                if invitationHere?.unsaved.isEmpty == false {
+                    // RULEBOOK 1.195.0 §11 `memberDetailsFromInvitation`: Save keeps them.
+                    Label(CanonicalBusinessEngine.memberDetailsFromInvitationMessage, systemImage: "exclamationmark.triangle.fill")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(Color.orange)
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.orange.opacity(0.12))
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .padding(.horizontal, PPMetrics.screenGutter)
+                        .padding(.top, 12)
+                        .accessibilityIdentifier("editUser.detailsFromInvitation")
+                }
                 if payRecordLoading {
                     // RULEBOOK 1.26.1 §8: with `privatePay` on, nothing is edited or saved before the starting record.
                     HStack(spacing: 8) {
@@ -2817,13 +2833,17 @@ struct EditUserView: View {
     }
 
     /// 1.195.0 §11: this company's own details of somebody whose own company is another one, once they are read; a box
-    /// changed here stays as typed.
+    /// changed here stays as typed. Then, for an admin, what was typed when they were invited, for Save to keep.
     private func takeDetailsHere() async {
         let now = displayedUser
         guard now.otherCompanyDetails?.read == .loaded else { return }
         fillDetails(now.details, over: openedUser.details)
         openedTakesDetails(now.details)
         openedUser.otherCompanyDetails = now.otherCompanyDetails
+        guard invitationHere == nil, canUseAdminAccountTools, let found = await userStore.invitationDetails(of: now),
+              !Task.isCancelled, !isUpdating else { return }
+        fillDetails(found.filledIn, over: openedUser.details)
+        invitationHere = found
     }
 
     /// Puts `next` in every box that still shows `seed`.
@@ -2845,6 +2865,27 @@ struct EditUserView: View {
     private func openedTakesDetails(_ details: PersonDetails) {
         openedUser.details = details
         leaveEntitlementSeed = AnnualLeaveEntitlementDraft.seeded(from: openedUser, formatDays: EditUserView.formatAnnualLeaveDaysText)
+    }
+
+    /// The details as on the page; what it has no box for is as `base`.
+    private func detailsOnPage(over base: PersonDetails) -> PersonDetails {
+        func text(_ draft: String) -> String? {
+            let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        }
+        var details = base
+        details.mobileNumber = text(editMobile)
+        details.tradeTypePreset = text(tradePresetRaw)
+        details.tradeTypeCustom = text(tradeCustomText)
+        details.employmentStartDate = text(employmentStartDateDraft)
+        details.annualLeaveEnabled = annualLeaveEnabledDraft
+        if annualLeaveDaysText != EditUserView.formatAnnualLeaveDaysText(base.annualLeaveDaysPerYear) {
+            details.annualLeaveDaysPerYear = parsedAnnualLeaveDaysForSave() ?? -1
+        }
+        details.annualLeaveYearStartMonth = annualLeaveStartMonth
+        details.annualLeaveYearEndMonth = annualLeaveEndMonth
+        details.annualLeaveCarriesOver = annualLeaveCarriesOver
+        return details
     }
 
     private var changeUserTypeSheet: some View {
@@ -4688,6 +4729,20 @@ struct EditUserView: View {
     private func runPersistUserEdits(dayRateEffectiveAt: Date?, employmentTypeEffectiveAt: Date?) async {
         await MainActor.run { isUpdating = true }
 
+        if let opened = invitationHere {
+            // 1.195.0 §11: asked again now. What somebody else set meanwhile stays, for every box not changed here.
+            guard let now = await userStore.invitationDetails(of: displayedUser, again: opened) else {
+                await MainActor.run {
+                    isUpdating = false
+                    saveErrorMessage = CanonicalBusinessEngine.memberDetailsNotLoadedMessage
+                }
+                return
+            }
+            fillDetails(now.filledIn, over: opened.filledIn)
+            openedTakesDetails(now.stored)
+            invitationHere = now
+        }
+
         // RULEBOOK 1.26.1 §8 (`CanonicalBusinessEngine.payEditorStartingValues`): the baseline is the editor's record.
         // `subjectUser` is the person as stored now; what was changed here is asked against `opened`.
         let subjectUser = payBaselineUser
@@ -5029,6 +5084,17 @@ struct EditUserView: View {
             if identitySuccess { typed.fill(&openedUser) }
         }
 
+        var invitationSuccess = true
+        if let invitation = invitationHere, identitySuccess, tradeSuccess, employmentStartSuccess, annualLeaveEnabledSuccess, annualLeaveSuccess {
+            // What was filled in and has no save of its own above: the same as this company's own setting, or no box here.
+            let left = invitation.left(
+                changedOnPage: detailsOnPage(over: invitation.filledIn).fields(differingFrom: invitation.filledIn),
+                saved: changedAccountFields + (mobileChanged ? ["mobileNumber"] : [])
+            )
+            invitationSuccess = await userStore.saveInvitationDetails(left, userId: user.id)
+            if invitationSuccess { invitationHere = nil }
+        }
+
         if didPersistPermissions && permissionsSuccess {
             await holidayStore.loadData()
         }
@@ -5042,7 +5108,7 @@ struct EditUserView: View {
             employmentTypeConfirmationAccepted = false
             showingEmploymentTypeEffectiveDatePicker = false
             selfBookOffConfirmationAccepted = false
-            if identitySuccess && permissionsSuccess && activeSuccess && operativeDetailsSuccess && managerDayRateSuccess && tradeSuccess && employmentTypeSuccess && employmentStartSuccess && annualLeaveEnabledSuccess && annualLeaveSuccess && billingSuccess {
+            if identitySuccess && permissionsSuccess && activeSuccess && operativeDetailsSuccess && managerDayRateSuccess && tradeSuccess && employmentTypeSuccess && employmentStartSuccess && annualLeaveEnabledSuccess && annualLeaveSuccess && billingSuccess && invitationSuccess {
                 if let rowCopyFailure {
                     saveErrorMessage = rowCopyFailure
                     Feedback.saved(false)

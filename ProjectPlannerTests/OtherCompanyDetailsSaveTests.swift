@@ -177,4 +177,55 @@ final class OtherCompanyDetailsSaveTests: XCTestCase {
         XCTAssertEqual(CanonicalBusinessEngine.memberLeaveCarriesOver(stored: false, companyDefault: true), false)
         XCTAssertEqual(CanonicalBusinessEngine.memberLeaveCarriesOver(stored: nil, companyDefault: nil), false)
     }
+
+    // MARK: What was typed when they were invited
+
+    private let invitation: [String: Any] = [
+        "organizationId": "TEST-open", "mobileNumber": "07 INVITED", "annualLeaveEnabled": true, "annualLeaveDaysPerYear": 31,
+        "timesheetsEnabled": false, "role": "operative", "dayRate": 150,
+    ]
+
+    private func details(record: [String: Any], invitation: [String: Any]? = nil) throws -> InvitationDetails {
+        try XCTUnwrap(InvitationDetails(
+            invitation: invitation ?? self.invitation, record: record, of: person(home: "TEST-B"), organizationId: open
+        ))
+    }
+
+    func testWhatWasTypedAtTheInvitationIsFilledIn() throws {
+        let found = try details(record: [:])
+        XCTAssertEqual(found.fields.keys.sorted(), ["annualLeaveDaysPerYear", "annualLeaveEnabled", "mobileNumber", "timesheetsEnabled"], "no pay, no level")
+        XCTAssertNil(found.stored.mobileNumber)
+        XCTAssertEqual(found.filledIn.mobileNumber, "07 INVITED")
+        XCTAssertEqual(found.filledIn.annualLeaveDaysPerYear, 31)
+        XCTAssertFalse(found.filledIn.timesheetsEnabled)
+
+        // The mobile was saved by its own save, the days were changed on the page: the rest is what Save still writes.
+        var page = found.filledIn
+        page.annualLeaveDaysPerYear = 20
+        let left = found.left(changedOnPage: page.fields(differingFrom: found.filledIn), saved: ["mobileNumber", "annualLeaveDaysPerYear"])
+        XCTAssertEqual(left.keys.sorted(), ["annualLeaveEnabled", "timesheetsEnabled"])
+    }
+
+    func testAskedAgainAtSaveKeepsWhatSomebodyElseSet() throws {
+        let byAnAdmin = try details(record: ["annualLeaveDaysPerYear": 15])
+        XCTAssertTrue(byAnAdmin.fields.isEmpty)
+        XCTAssertEqual(byAnAdmin.filledIn, byAnAdmin.stored)
+        XCTAssertEqual(byAnAdmin.stored.annualLeaveDaysPerYear, 15)
+
+        let byThePerson = try details(record: ["mobileNumber": "07 THEIRS"])
+        XCTAssertEqual(byThePerson.filledIn.mobileNumber, "07 THEIRS")
+        XCTAssertNil(byThePerson.unsaved["mobileNumber"])
+        XCTAssertEqual(byThePerson.filledIn.annualLeaveDaysPerYear, 31)
+
+        var elsewhere = invitation
+        elsewhere["organizationId"] = "TEST-C"
+        XCTAssertTrue(try details(record: [:], invitation: elsewhere).fields.isEmpty, "never another company's invitation")
+    }
+
+    func testTheMessageIsTheRulebooks() {
+        XCTAssertEqual(
+            CanonicalBusinessEngine.constant("MEMBER_DETAILS_FROM_INVITATION_MESSAGE", as: String.self),
+            CanonicalBusinessEngine.memberDetailsFromInvitationMessage
+        )
+    }
 }
