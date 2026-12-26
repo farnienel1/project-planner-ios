@@ -87,6 +87,9 @@ class UserStore: ObservableObject {
     private var lineManagerRecords: [String: [String: Any]] = [:]
     private var lineManagerRecordsOrg = ""
     private var lineManagerRecordsListener: ListenerRegistration?
+    private var companyListCancellable: AnyCancellable?
+    private var companyListSeen: CompanyList?
+    private var companyListReload: Task<Void, Never>?
     private var lineManagerRecordsCancellable: AnyCancellable?
     private var lineManagerRecordsFailures = 0
     /// Bumped on every attach, so a late error or retry of an earlier listener is ignored.
@@ -433,6 +436,12 @@ class UserStore: ObservableObject {
             .sink { [weak self] organizationId in
                 Task { @MainActor [weak self] in self?.listenToMemberLineManagers(organizationId: organizationId) }
             }
+        companyListCancellable = firebaseBackend.$organizationMembersSnapshot
+            .compactMap { $0 }
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] list in
+                Task { @MainActor [weak self] in self?.companyListDidChange(organizationId: list.organizationId, members: list.members) }
+            }
         organizationCancellable = firebaseBackend.$currentOrganization
             .map { $0?.firestoreDocumentId ?? "" }
             .removeDuplicates()
@@ -441,6 +450,46 @@ class UserStore: ObservableObject {
             .sink { [weak self] _ in
                 Task { @MainActor [weak self] in self?.organizationDidLoadForPay() }
             }
+    }
+
+    /// Who is on a company's list, at which level, and who made the company.
+    struct CompanyList: Equatable {
+        var organizationId: String
+        var members: [String: String]
+        var creatorUserId: String
+
+        /// Whether the list of people has to be read again after `previous`: somebody joined or left, or the level changed of
+        /// somebody whose account is not this company's. Their level is on this list (`organizationLevelFor`) and the live
+        /// query on people never returns them. Everybody else is on that query.
+        func needsRoster(after previous: CompanyList, roster: [AppUser]) -> Bool {
+            guard previous.organizationId == organizationId else { return false }
+            guard previous.creatorUserId == creatorUserId else { return true }
+            let changed = Set(previous.members.keys).union(members.keys).filter { previous.members[$0] != members[$0] }
+            return changed.contains { id in
+                guard let person = roster.first(where: { $0.id.caseInsensitiveCompare(id) == .orderedSame }) else { return true }
+                return !organizationIdsMatch(person.accountOrganizationId, organizationId)
+            }
+        }
+    }
+
+    /// Each time the company's own document arrives. The first one only starts the comparison: the list of people read the
+    /// company's list itself. A change is read once a second at most, over a read that is still running.
+    private func companyListDidChange(organizationId: String, members: [String: String]) {
+        let next = CompanyList(
+            organizationId: organizationId, members: members, creatorUserId: firebaseBackend?.currentOrganization?.creatorUserId ?? ""
+        )
+        let previous = companyListSeen
+        companyListSeen = next
+        guard let previous, next.needsRoster(after: previous, roster: unfoldedOrganizationUsers) else { return }
+        companyListReload?.cancel()
+        companyListReload = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            guard !Task.isCancelled, let self,
+                  organizationIdsMatch(self.firebaseBackend?.currentOrganization?.firestoreDocumentId, organizationId) else { return }
+            self.companyListReload = nil // a next change starts its own read, and never stops this one half way
+            self.invalidateInFlightRosterLoads()
+            await self.loadOrganizationUsers(forceRefresh: true)
+        }
     }
 
     /// RULEBOOK 1.88.0 §8, §11: ONE snapshot listener on `organizations/{orgId}/memberLineManagers` for the open
