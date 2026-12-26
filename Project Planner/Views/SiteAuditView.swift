@@ -739,14 +739,14 @@ struct SiteAuditProjectAuditsView: View {
     @EnvironmentObject var operativeStore: OperativeStore
     @EnvironmentObject var smartCache: SmartCacheService
 
-    @State private var audits: [SiteAudit] = []
+    @State private var list = SiteAuditListLoad()
     @State private var selectedTypeTab = "All"
     @State private var isLoading = false
     @State private var selectedAudit: SiteAudit?
     @State private var showingCreate = false
 
     private var visibleAudits: [SiteAudit] {
-        siteAuditsForCurrentUser(audits, userStore: userStore)
+        siteAuditsForCurrentUser(list.audits, userStore: userStore)
     }
 
     var body: some View {
@@ -755,7 +755,7 @@ struct SiteAuditProjectAuditsView: View {
                 project: project,
                 audits: .constant(visibleAudits),
                 selectedTypeTab: $selectedTypeTab,
-                isLoading: isLoading,
+                isLoading: isLoading && !list.isLoaded,
                 onSelect: { selectedAudit = $0 },
                 onCreate: { showingCreate = true },
                 // Site audit allowed AND a job the person sees (`visibleJobs`), as web `siteAuditJobAllowed`.
@@ -801,16 +801,19 @@ struct SiteAuditProjectAuditsView: View {
     private func loadAudits() async {
         guard smartCache.isOnline else {
             await MainActor.run {
-                audits = []
+                list = SiteAuditListLoad()
                 isLoading = false
             }
             return
         }
         guard let orgId = firebaseBackend.currentOrganization?.firestoreDocumentId else { return }
+        list.begin(organizationId: orgId)
         isLoading = true
         defer { isLoading = false }
         do {
-            audits = try await firebaseBackend.loadSiteAudits(organizationId: orgId, projectId: project.id)
+            let audits = try await firebaseBackend.loadSiteAudits(organizationId: orgId, projectId: project.id)
+            guard orgId == firebaseBackend.currentOrganization?.firestoreDocumentId else { return }
+            list.loaded(audits, organizationId: orgId)
         } catch {
             print("Site audit load error: \(error.localizedDescription)")
         }
@@ -827,14 +830,14 @@ struct SiteAuditProjectHubView: View {
     @EnvironmentObject var operativeStore: OperativeStore
     @EnvironmentObject var smartCache: SmartCacheService
 
-    @State private var audits: [SiteAudit] = []
+    @State private var list = SiteAuditListLoad()
     @State private var selectedTypeTab = "All"
     @State private var isLoading = false
     @State private var selectedAudit: SiteAudit?
     @State private var showingCreate = false
 
     private var visibleAudits: [SiteAudit] {
-        siteAuditsForCurrentUser(audits, userStore: userStore)
+        siteAuditsForCurrentUser(list.audits, userStore: userStore)
     }
 
     var body: some View {
@@ -842,7 +845,7 @@ struct SiteAuditProjectHubView: View {
             project: project,
             audits: .constant(visibleAudits),
             selectedTypeTab: $selectedTypeTab,
-            isLoading: isLoading,
+            isLoading: isLoading && !list.isLoaded,
             onSelect: { selectedAudit = $0 },
             onCreate: { showingCreate = true },
             // Same test as the hub's New site audit and the job's Site Audit tile (`canViewSiteAudit`).
@@ -879,16 +882,19 @@ struct SiteAuditProjectHubView: View {
     private func loadAudits() async {
         guard smartCache.isOnline else {
             await MainActor.run {
-                audits = []
+                list = SiteAuditListLoad()
                 isLoading = false
             }
             return
         }
         guard let orgId = firebaseBackend.currentOrganization?.firestoreDocumentId else { return }
+        list.begin(organizationId: orgId)
         isLoading = true
         defer { isLoading = false }
         do {
-            audits = try await firebaseBackend.loadSiteAudits(organizationId: orgId, projectId: project.id)
+            let audits = try await firebaseBackend.loadSiteAudits(organizationId: orgId, projectId: project.id)
+            guard orgId == firebaseBackend.currentOrganization?.firestoreDocumentId else { return }
+            list.loaded(audits, organizationId: orgId)
         } catch {
             print("Site audit load error: \(error.localizedDescription)")
         }

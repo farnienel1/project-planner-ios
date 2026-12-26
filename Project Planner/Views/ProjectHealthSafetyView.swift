@@ -54,6 +54,8 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
     @Published private(set) var libraryOrder = RulebookToolboxOrder()
     private var orderedOwnTalks: [HSToolboxTalk] = []
     @Published var isLoading = false
+    /// Read at least once: a colleague's change is then read again without "Loading H&S..." over the page.
+    @Published private(set) var isLoaded = false
     @Published var errorMessage: String?
     /// Signatures made on this device while offline that the server does not have yet (`PendingToolboxSignature.key`).
     @Published var pendingSyncSignatureKeys: Set<String> = []
@@ -85,6 +87,7 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
         do {
             // Opening the screen saves nothing (RULEBOOK §1, 1.162.0 §39): the built-in talks are only listed.
             data = try await firebaseBackend.loadHealthSafetyData(project: project, organizationId: orgId)
+            isLoaded = true
             libraryTalks = ToolboxTalkLibrary.listed(stored: data.talks)
             updateLibraryOrder()
             applyPendingSignatures(organizationId: orgId)
@@ -1145,7 +1148,7 @@ struct ProjectHealthSafetyView: View {
         .background(PPColor.page.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
         .overlay {
-            if vm.isLoading {
+            if vm.isLoading && !vm.isLoaded {
                 ProgressView("Loading H&S...")
                     .padding(14)
                     .background(.ultraThinMaterial)

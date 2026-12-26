@@ -10,6 +10,26 @@ import PhotosUI
 
 // MARK: - Audits list (project scoped)
 
+/// One job's audits as read on this phone. The loading page shows until the first read only: a colleague's change is
+/// read again behind the list, which stays where it is.
+struct SiteAuditListLoad: Equatable {
+    private(set) var audits: [SiteAudit] = []
+    /// The company the audits were read for; nil until they were read once.
+    private(set) var organizationId: String?
+
+    var isLoaded: Bool { organizationId != nil }
+
+    /// A read starts. Another company's audits do not stay on screen.
+    mutating func begin(organizationId: String) {
+        if let loadedFor = self.organizationId, loadedFor != organizationId { self = SiteAuditListLoad() }
+    }
+
+    mutating func loaded(_ audits: [SiteAudit], organizationId: String) {
+        self.audits = audits
+        self.organizationId = organizationId
+    }
+}
+
 struct SiteAuditProjectListView: View {
     let project: Project
     @Binding var audits: [SiteAudit]
