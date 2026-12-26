@@ -277,6 +277,23 @@ final class Rulebook1330OvertimeTests: XCTestCase {
         XCTAssertTrue(CanonicalBusinessEngine.overtimeReportOutOfDate(report, lines: reopened))
     }
 
+    /// The server takes every new report, so a second one for the range is kept out by looking: the saved reports are read
+    /// again when the app comes back to the front, and once more before a report is saved, from the lines of that moment.
+    func testTheSavedReportsAreReadAgainBeforeAReportIsSaved() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let screen = try String(
+            contentsOf: root.appendingPathComponent("Project Planner/Views/Overtime/OvertimeViews.swift"), encoding: .utf8
+        )
+        XCTAssertTrue(screen.contains(".reloadsOnForeground { await loadReports() }"))
+        let make = try XCTUnwrap(AddUserSavedDataGuardTests.declaration(startingAt: "private func generateReport() async {", in: screen))
+        let steps = [
+            "await loadReports()", "let lines = currentLines(", "guard generateReadiness(lines).ready else {",
+            "firebaseBackend.saveOvertimeReport(",
+        ].map { make.range(of: $0)?.lowerBound }
+        XCTAssertFalse(steps.contains(nil), "every step is there")
+        XCTAssertEqual(steps.compactMap { $0 }, steps.compactMap { $0 }.sorted(), "and in this order")
+    }
+
     func testAnApprovedRedXDeletesTheBookingWithItsTombstone() throws {
         let sunday = booking("TEST-B4", "2026-11-08", "07:30", "14:00")
         XCTAssertEqual(CanonicalBusinessEngine.overtimeStrikeOutcome(sunday, organization: org)?.kind, "delete")

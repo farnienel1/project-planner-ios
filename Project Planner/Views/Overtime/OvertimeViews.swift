@@ -761,7 +761,7 @@ struct OvertimeLinesView: View {
                         Text(note).font(.footnote).foregroundStyle(.secondary)
                     }
                 }
-                generateButton(lines: lines, ready: generate.ready)
+                generateButton(ready: generate.ready)
                 generateNote(generate, lines: lines)
                 ForEach(pending) { request in
                     Button("Withdraw request (\(OvertimeScreenSupport.rangeTitle(OvertimeDayRange(start: request.rangeStart, end: request.rangeEnd))))") {
@@ -783,6 +783,7 @@ struct OvertimeLinesView: View {
         .onAppear(perform: startListening)
         .onDisappear { listeners.stop() }
         .task(id: reportsKey) { await loadReports() }
+        .reloadsOnForeground { await loadReports() }
         .sheet(item: $cog) { target in
             OvertimeCogSheet(booking: target.booking, requestLine: target.requestLine, organization: org) { start, end, multiplier in
                 cog = nil
@@ -852,9 +853,9 @@ struct OvertimeLinesView: View {
     }
 
     /// Generate overtime report, with the question asked while the range is still running (1.194.2).
-    private func generateButton(lines: [OvertimeLine], ready: Bool) -> some View {
+    private func generateButton(ready: Bool) -> some View {
         Button {
-            pressGenerate(lines: lines)
+            pressGenerate()
         } label: {
             primaryLabel(
                 CanonicalBusinessEngine.overtimeText("OVERTIME_GENERATE_REPORT_LABEL", fallback: "Generate overtime report"),
@@ -868,7 +869,7 @@ struct OvertimeLinesView: View {
         }
         .alert(earlyWarning?.title ?? "", isPresented: $asksEarly, presenting: earlyWarning) { warning in
             Button(warning.cancel, role: .cancel) {}
-            Button(warning.confirm) { generateAnyway() }
+            Button(warning.confirm) { Task { await generateReport() } }
         } message: { warning in
             Text(warning.message)
         }
@@ -1452,27 +1453,29 @@ struct OvertimeLinesView: View {
 
     /// Generate: a range still running asks first (`overtimeReportEarlyWarning`, 1.194.2; owner, 26 Dec: "Add the
     /// warning"), with nothing saved until "Generate anyway". It never blocks.
-    private func pressGenerate(lines: [OvertimeLine]) {
+    private func pressGenerate() {
         if let warning = CanonicalBusinessEngine.overtimeReportEarlyWarning(rangeEnd: range.end, todayKey: OvertimeScreenSupport.todayKey()) {
             earlyWarning = warning
             asksEarly = true
         } else {
-            Task { await generateReport(lines: lines) }
+            Task { await generateReport() }
         }
     }
 
-    /// "Generate anyway": the lines as they are now, as a booking or a decision may have changed under the question.
-    private func generateAnyway() {
-        let lines = currentLines(organization: organization, personIds: personIds)
-        guard isOnline, generateReadiness(lines).ready else { return }
-        Task { await generateReport(lines: lines) }
-    }
-
-    /// Generate overtime report: the saved copy (`overtimeReportSnapshot`), then the PDF through the share sheet.
-    private func generateReport(lines: [OvertimeLine]) async {
+    /// Generate overtime report: the saved copy (`overtimeReportSnapshot`), then the PDF through the share sheet. The saved
+    /// reports are read again first, and the lines are those of now: a booking or a decision may have changed under the
+    /// question, and a report of this range may have been made on another device. The server takes every new report, so
+    /// this look is what keeps a second one from being saved; the note under the button says why.
+    private func generateReport() async {
         // One save at a time: a second press before the first has been answered does nothing.
-        guard let subject, !busy else { return }
+        guard let subject, isOnline, !busy else { return }
         let generated = await run {
+            await loadReports()
+            let lines = currentLines(organization: organization, personIds: personIds)
+            guard generateReadiness(lines).ready else {
+                Feedback.play(.actionRefused)
+                return
+            }
             guard let report = try await firebaseBackend.saveOvertimeReport(
                 person: subject,
                 companyName: firebaseBackend.currentOrganization?.name ?? "",
