@@ -267,6 +267,9 @@ final class ScheduleGridPeopleTests: XCTestCase {
     /// already stays editable, and a sub contractor can still be booked, as on the website.
     func testAnInactiveJobTakesNoNewBookingOfAPerson() {
         var inactive = job(managedBy: ["TEST-manager"])
+        // Ended long ago: the end date never stops a booking, only the switch does.
+        inactive.startDate = Date(timeIntervalSince1970: 0)
+        inactive.endDate = Date(timeIntervalSince1970: 86_400)
         for live in [true, false] {
             inactive.isLive = live
             for viewer in [admin, manager] {
