@@ -1612,10 +1612,11 @@ enum WarningsComputation {
         return .operative
     }
 
-    nonisolated private static func formatDay(_ day: Date) -> String {
+    /// "29 Dec 2026", whatever the phone's language, as the website writes it.
+    nonisolated static func formatDay(_ day: Date) -> String {
         let formatter = DateFormatter()
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .none
+        formatter.locale = Locale(identifier: "en_GB")
+        formatter.dateFormat = "d MMM yyyy"
         formatter.timeZone = CanonicalBusinessEngine.businessCalendar.timeZone
         return formatter.string(from: day)
     }

@@ -84,4 +84,10 @@ final class Audit3LeaveWarningsTests: XCTestCase {
             XCTAssertEqual(text.components(separatedBy: "return day >= bookingsStart && day <= ").count - 1, 2, path)
         }
     }
+
+    // MARK: Words
+
+    func testTheDayInAClashMessageDoesNotFollowThePhonesLanguage() throws {
+        XCTAssertEqual(WarningsComputation.formatDay(try moment("2026-12-29", 9, 0)), "29 Dec 2026")
+    }
 }
