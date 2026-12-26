@@ -253,7 +253,7 @@ final class MyProfilePhoneLinkedRowTests: XCTestCase {
     func testMyProfileHasAnEditableMobileNumberSavedAsTheSelf() throws {
         let view = try source("Project Planner/Views/SettingsHubSupportViews.swift")
         XCTAssertTrue(view.contains("accessibilityIdentifier(\"settingsProfileDetail.mobileNumber\")"))
-        XCTAssertTrue(view.contains("TextField(\"Add your mobile number\", text: $mobileDraft)"))
+        XCTAssertTrue(view.contains("TextField(\"Add your mobile number\", text: $mobileDraft, prompt: mobilePrompt)"))
         XCTAssertTrue(view.contains("userStore.updateOwnMobileNumber("), "My Profile saves the phone only, as web My Profile")
         XCTAssertFalse(view.contains("userStore.updateUserIdentityProfile("), "no names, email, other documents or managers rows")
         XCTAssertTrue(view.contains(".accessibilityLabel(\"Mobile number\")"))

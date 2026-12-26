@@ -90,9 +90,14 @@ final class OtherCompanyDetailsSaveTests: XCTestCase {
         XCTAssertTrue(identity.contains("memberDetailsRoute("))
     }
 
-    /// A changed number is asked about before the first write.
-    func testEditUserAsksAboutTheNumberFirst() throws {
+    /// The boxes of Edit user wait for the record, and a changed number is asked about before the first write.
+    func testEditUserWaitsForTheDetails() throws {
         let editor = try source("Project Planner/Views/ManageUsersView.swift")
+        XCTAssertEqual(editor.components(separatedBy: ".disabled(displayedUser.detailsNotReadHere)").count, 3, "mobile and trade")
+        let entitlement = try XCTUnwrap(AddUserSavedDataGuardTests.declaration(startingAt: "private var shouldShowAnnualLeaveEntitlementSection: Bool {", in: editor))
+        XCTAssertTrue(entitlement.contains("!displayedUser.detailsNotReadHere"))
+        let blocking = try XCTUnwrap(AddUserSavedDataGuardTests.declaration(startingAt: "private var editUserSaveBlockingMessage: String? {", in: editor))
+        XCTAssertTrue(blocking.contains("displayedUser.detailsHereError"))
         let save = try XCTUnwrap(AddUserSavedDataGuardTests.declaration(startingAt: "private func runPersistUserEdits(", in: editor))
         let asked = try XCTUnwrap(save.range(of: "(mobileChanged ? [\"mobileNumber\"] : [])) {"))
         let firstWrite = try XCTUnwrap(save.range(of: "await userStore.updateUserPermissions("))

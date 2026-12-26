@@ -324,6 +324,11 @@ extension AppUser {
     /// Always false for people of the open company.
     var detailsNotReadHere: Bool { otherCompanyDetails.map { $0.read != .loaded } ?? false }
 
+    /// `MEMBER_DETAILS_NOT_LOADED_MESSAGE` once reading them failed, for a page that needs them; nil for everybody else.
+    var detailsHereError: String? {
+        otherCompanyDetails?.read == .failed ? CanonicalBusinessEngine.memberDetailsNotLoadedMessage : nil
+    }
+
     /// One detail as a page shows it (`memberDetailText`); `empty` for somebody of the open company who has none.
     func detailShown(_ value: String?, empty: String) -> String {
         if let mark = otherCompanyDetails { return CanonicalBusinessEngine.memberDetailText(value, read: mark.read) }

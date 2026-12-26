@@ -452,12 +452,12 @@ struct SettingsProfileDetailView: View {
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(Color.primary)
                 Spacer()
-                TextField("Add your mobile number", text: $mobileDraft)
+                TextField("Add your mobile number", text: $mobileDraft, prompt: mobilePrompt)
                     .font(.subheadline)
                     .keyboardType(.phonePad)
                     .textContentType(.telephoneNumber)
                     .multilineTextAlignment(.trailing)
-                    .disabled(isSavingMobile)
+                    .disabled(isSavingMobile || userStore.currentUser?.detailsNotReadHere == true)
                     .focused($mobileFocused)
                     .accessibilityLabel("Mobile number")
                     .accessibilityIdentifier("settingsProfileDetail.mobileNumber")
@@ -476,6 +476,13 @@ struct SettingsProfileDetailView: View {
             }
         }
         .padding(.vertical, 12)
+    }
+
+    /// In a company that is not their own the number is that company's: whether it has one, or why it cannot be changed yet
+    /// (`memberDetailText`).
+    private var mobilePrompt: Text? {
+        guard let me = userStore.currentUser, me.otherCompanyDetails != nil else { return nil }
+        return Text(me.detailShown(nil, empty: ""))
     }
 
     /// The draft follows the saved profile while it is not being edited.

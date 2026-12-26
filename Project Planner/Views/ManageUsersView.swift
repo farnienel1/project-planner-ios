@@ -1908,6 +1908,15 @@ struct EditUserView: View {
         VStack(alignment: .leading, spacing: 8) {
             ManageUserSectionTitle(text: annualLeaveAllowanceCopy.toggleTitle)
             ManageUserCard {
+                if displayedUser.detailsNotReadHere {
+                    // 1.195.0: this company's leave settings for somebody of another company, "…" or "Not loaded".
+                    Text(displayedUser.detailShown(nil, empty: ""))
+                        .font(.caption)
+                        .foregroundStyle(ManageUserProfilePalette.textSecondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(14)
+                        .accessibilityIdentifier("editUser.leaveSettingsNotRead")
+                } else {
                 ManageUserPermissionToggleRow(
                     iconName: "calendar.badge.clock",
                     iconBackground: ManageUserProfilePalette.chipBlueBg,
@@ -1922,13 +1931,14 @@ struct EditUserView: View {
                     .foregroundStyle(ManageUserProfilePalette.textSecondary)
                     .padding(.horizontal, 14)
                     .padding(.bottom, 12)
+                }
             }
         }
     }
 
     private var shouldShowAnnualLeaveEntitlementSection: Bool {
         guard userStore.canEditTargetUserPermissions(displayedUser) else { return false }
-        guard annualLeaveEnabledDraft else { return false }
+        guard annualLeaveEnabledDraft, !displayedUser.detailsNotReadHere else { return false }
         // Every level, as web (17 Nov owner bug: admins and the Super Admin had no allowance fields on iPhone).
         return draftHasUserLevel
     }
@@ -2621,6 +2631,7 @@ struct EditUserView: View {
         .onAppear(perform: syncEditUserDraftsFromStore)
         .onAppear(perform: followStoredPermissionsIfDraftUnchanged)
         .task(id: "\(user.id)#\(payLoadGate.generation)") { await refreshPayFromPayProfile() }
+        .task(id: "\(user.id)#\(displayedUser.detailsNotReadHere)") { await takeDetailsHere() }
         // RULEBOOK 1.26.1 §8: a switch change re-reads the `CanonicalBusinessEngine.payEditorStartingValues` record.
         .onReceive(NotificationCenter.default.publisher(for: .securitySwitchesDidChange)) { _ in
             payLoadGate.switchChanged()
@@ -2649,7 +2660,7 @@ struct EditUserView: View {
         if let saveErrorMessage, !saveErrorMessage.isEmpty { return saveErrorMessage }
         if let lineManagerRequiredMessage { return lineManagerRequiredMessage }
         if let payRateFieldError, !payRateFieldError.isEmpty { return payRateFieldError }
-        return nil
+        return displayedUser.detailsHereError
     }
 
     @ViewBuilder
@@ -2803,6 +2814,37 @@ struct EditUserView: View {
         // selects that person's one picker option.
         selectedLineManagerUserIds = LineManagerRulebook.selectedIds(for: u, roster: userStore.unfoldedOrganizationUsers)
         selectedAssignedManagerUserId = u.assignedManagerUserId
+    }
+
+    /// 1.195.0 §11: this company's own details of somebody whose own company is another one, once they are read; a box
+    /// changed here stays as typed.
+    private func takeDetailsHere() async {
+        let now = displayedUser
+        guard now.otherCompanyDetails?.read == .loaded else { return }
+        fillDetails(now.details, over: openedUser.details)
+        openedTakesDetails(now.details)
+        openedUser.otherCompanyDetails = now.otherCompanyDetails
+    }
+
+    /// Puts `next` in every box that still shows `seed`.
+    private func fillDetails(_ next: PersonDetails, over seed: PersonDetails) {
+        func follow<T: Equatable>(_ draft: inout T, _ value: (PersonDetails) -> T) {
+            draft = PayEditorLoadGate.reseeded(draft: draft, seededWith: value(seed), record: value(next))
+        }
+        follow(&editMobile) { $0.mobileNumber ?? "" }
+        follow(&tradePresetRaw) { $0.tradeTypePreset ?? "" }
+        follow(&tradeCustomText) { $0.tradeTypeCustom ?? "" }
+        follow(&employmentStartDateDraft) { $0.employmentStartDate ?? "" }
+        follow(&annualLeaveEnabledDraft) { $0.annualLeaveEnabled }
+        follow(&annualLeaveDaysText) { EditUserView.formatAnnualLeaveDaysText($0.annualLeaveDaysPerYear) }
+        follow(&annualLeaveStartMonth) { $0.annualLeaveYearStartMonth }
+        follow(&annualLeaveEndMonth) { $0.annualLeaveYearEndMonth }
+        follow(&annualLeaveCarriesOver) { $0.annualLeaveCarriesOver }
+    }
+
+    private func openedTakesDetails(_ details: PersonDetails) {
+        openedUser.details = details
+        leaveEntitlementSeed = AnnualLeaveEntitlementDraft.seeded(from: openedUser, formatDays: EditUserView.formatAnnualLeaveDaysText)
     }
 
     private var changeUserTypeSheet: some View {
@@ -3387,12 +3429,13 @@ struct EditUserView: View {
                             iconBackground: ManageUserProfilePalette.chipTealBg,
                             iconForeground: ManageUserProfilePalette.chipTealFg,
                             label: "Mobile number",
-                            placeholder: "Optional",
+                            placeholder: displayedUser.detailShown(nil, empty: "Optional"),
                             text: $editMobile,
                             keyboard: .phonePad,
                             contentType: .telephoneNumber,
                             autocapitalization: .never
                         )
+                        .disabled(displayedUser.detailsNotReadHere)
                         }
                     } else {
                         ManageUserDetailStaticRow(
@@ -3417,10 +3460,7 @@ struct EditUserView: View {
                             iconBackground: ManageUserProfilePalette.chipTealBg,
                             iconForeground: ManageUserProfilePalette.chipTealFg,
                             label: "Mobile number",
-                            value: {
-                                if let mobileNumber = displayedUser.mobileNumber, !mobileNumber.isEmpty { return mobileNumber }
-                                return "—"
-                            }()
+                            value: displayedUser.detailShown(displayedUser.mobileNumber, empty: "—")
                         )
                         }
                     }
@@ -3679,6 +3719,11 @@ struct EditUserView: View {
         }
     }
 
+    private var tradeRowValue: String {
+        let trade = StaffTradeType.displayLabel(presetRaw: tradePresetRaw, custom: tradeCustomText)
+        return displayedUser.detailShown(trade == "—" ? nil : trade, empty: trade)
+    }
+
     private var tradeTypePickSection: some View {
         VStack(alignment: .leading, spacing: 0) {
             Menu {
@@ -3697,11 +3742,12 @@ struct EditUserView: View {
                     iconBackground: ManageUserProfilePalette.chipPinkBg,
                     iconForeground: ManageUserProfilePalette.chipPinkFg,
                     label: "Trade type",
-                    value: StaffTradeType.displayLabel(presetRaw: tradePresetRaw, custom: tradeCustomText)
+                    value: tradeRowValue
                 )
             }
             .accessibilityIdentifier("editUser.menu")
             .buttonStyle(.plain)
+            .disabled(displayedUser.detailsNotReadHere)
 
             if tradePresetRaw == StaffTradeType.other.rawValue {
                 TextField("Enter trade name", text: $tradeCustomText)

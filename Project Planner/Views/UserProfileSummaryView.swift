@@ -301,11 +301,11 @@ struct UserProfileSummaryView: View {
             rows.append(DetailRow(icon: "envelope.fill", label: "Email", value: person.email.isEmpty ? "—" : person.email))
         }
         if !person.isGhost {
-            let mobile = person.mobileNumber?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            rows.append(DetailRow(icon: "phone.fill", label: "Mobile", value: mobile.isEmpty ? "—" : mobile))
+            rows.append(DetailRow(icon: "phone.fill", label: "Mobile", value: person.detailShown(person.mobileNumber, empty: "—")))
             rows.append(DetailRow(icon: "clock.fill", label: "Last active", value: lastActiveText(userStore.newestLastSeenAt(for: person))))
         }
-        rows.append(DetailRow(icon: "hammer.fill", label: "Trade", value: person.displayTradeType))
+        let trade = person.displayTradeType
+        rows.append(DetailRow(icon: "hammer.fill", label: "Trade", value: person.detailShown(trade == "—" ? nil : trade, empty: trade)))
         if payVisible(person) {
             // Review of #269 item 5: while `privatePay` is on the users document may hold an old rate (or none), so
             // nothing is shown until the pay record (`payEditorRecord`) has loaded for this person.
