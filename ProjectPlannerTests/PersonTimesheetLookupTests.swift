@@ -224,6 +224,30 @@ final class PersonTimesheetLookupTests: XCTestCase {
         XCTAssertEqual(asked.values.filter { $0.count == 1 && $0 != [own] }, [], "no id-by-id retry after a non-refusal")
     }
 
+    /// Users → a self-employed person → Price work / Expenses: the claims made under a login from before are listed too, as
+    /// on the website. A read under another id that fails is left out; one under their own id fails the list.
+    func testClaimSheetsAreReadUnderEveryIdOfThePerson() async throws {
+        let ids = RulebookPeople.ownerIds(for: farnie, users: roster)
+        let source = documents
+        let unavailable = NSError(domain: "FIRFirestoreErrorDomain", code: 14)
+        func byId(failing: String? = nil) -> (String) async throws -> [PersonTimesheetLookup.Document] {
+            { id in
+                if id == failing { throw unavailable }
+                return source.filter { ($0.data["userId"] as? String) == id }
+            }
+        }
+        let found = try await PersonTimesheetLookup.gatherEveryId(ids: ids, byUserId: byId())
+        XCTAssertEqual(Set(found.map(\.documentId)), [
+            "timesheet_U1_1761955200", "timesheet_INVITE-1_1759276800", "timesheet_U1B_1760486400",
+        ])
+        let short = try await PersonTimesheetLookup.gatherEveryId(ids: ids, byUserId: byId(failing: "INVITE-1"))
+        XCTAssertEqual(Set(short.map(\.documentId)), ["timesheet_U1_1761955200", "timesheet_U1B_1760486400"])
+        do {
+            _ = try await PersonTimesheetLookup.gatherEveryId(ids: ids, byUserId: byId(failing: "U1"))
+            XCTFail("their own sheets could not be read")
+        } catch {}
+    }
+
     /// Final review of #259 (web `timesheetLookupPlan`): only the queries the viewer may run.
     func testLookupPlanSendsNoQueryTheRulesRefuse() {
         let ids = ["U1", "INVITE-1", "U1B"]

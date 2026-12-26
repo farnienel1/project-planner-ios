@@ -179,6 +179,20 @@ enum PersonTimesheetLookup {
         !SecuritySwitchContext.hasRead || SecuritySwitchContext.switches(organizationId: organizationId).privatePay
     }
 
+    /// The person's sheets for a list of their claims (web `loadTimesheetClaimSheets`): one query per id. A read under the
+    /// first id that fails fails the list, so it is never shown short without a word; one under another id is left out.
+    static func gatherEveryId(
+        ids: [String],
+        byUserId: @escaping (String) async throws -> [Document]
+    ) async throws -> [Document] {
+        let unique = uniqueIds(ids)
+        guard let own = unique.first else { return [] }
+        var found = try await byUserId(own)
+        let others = Array(unique.dropFirst())
+        found += await mapInBatches(others, size: 8) { id in (try? await byUserId(id)) ?? [] }.flatMap { $0 }
+        return documentsForPerson(ids: unique, documents: found)
+    }
+
     /// Review of #259 (S1, S2, N1; web `personTimesheetDocs`): reads one person's timesheet documents with the queries
     /// given — the own id (`ids[0]`, `userId ==`), the other ids in chunks of `idChunk` (`userId in`, a refused chunk
     /// asked id by id only when the rules refused it), and, when `byDocumentPrefix` is given (never for an operative: the rules refuse it), each id's

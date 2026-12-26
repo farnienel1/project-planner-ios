@@ -463,19 +463,20 @@ extension FirebaseBackend {
         return record
     }
 
-    /// A self-employed person's timesheets (`settings` where `userId ==`, ids `timesheet_*`), each read through
-    /// `parseTimesheetEntries`, as `{ id, entries }` for `timesheetClaimRows`.
-    func loadTimesheetClaimSheets(userId: String) async throws -> [[String: Any]] {
+    /// A self-employed person's timesheets (`settings` where `userId ==`, ids `timesheet_*`) under every id they go by
+    /// (`userIds`, the first their users id: a login from before is one of the others), each read through
+    /// `parseTimesheetEntries`, as `{ id, entries }` for `timesheetClaimRows` (web `loadTimesheetClaimSheets`).
+    func loadTimesheetClaimSheets(userIds: [String]) async throws -> [[String: Any]] {
         let org = try payeClaimsOrganizationRef()
-        let snapshot = try await org.collection("settings").whereField("userId", isEqualTo: userId).getDocuments()
-        let unread = FigureDates.unread("settings", snapshot.documents.map { $0.data() })
+        let documents = try await PersonTimesheetLookup.gatherEveryId(ids: userIds) { id in
+            try await org.collection("settings").whereField("userId", isEqualTo: id).getDocuments()
+                .documents.map { (documentId: $0.documentID, data: $0.data()) }
+        }
+        let unread = FigureDates.unread("settings", documents.map(\.data))
         guard unread.isEmpty else { throw FigureDates.unreadError(unread) }
         // RULEBOOK 1.55.0 §8: a revision copies its pay run's entries — list each pay run once, from its latest version
         // (`timesheetLatestVersion`), never the original and its revisions side by side.
-        let latest = FirebaseBackend.collapseTimesheetVersions(
-            snapshot.documents.map { (documentId: $0.documentID, data: $0.data()) },
-            versions: .latest
-        )
+        let latest = FirebaseBackend.collapseTimesheetVersions(documents, versions: .latest)
         return latest
             .compactMap { row -> (id: String, data: [String: Any])? in
                 guard let id = row["__documentId"] as? String, id.hasPrefix("timesheet_") else { return nil }
@@ -486,7 +487,7 @@ extension FirebaseBackend {
                     sheetDocumentId: doc.id,
                     sheet: doc.data,
                     organizationId: org.documentID,
-                    ownerUserIds: RulebookRosterSnapshot.personIds(forUserId: userId)
+                    ownerUserIds: userIds
                 ) else {
                     return nil
                 }

@@ -372,8 +372,9 @@ struct PayeClaimsRangeView: View {
             listenedIds = []
         }
         .onChange(of: personIds) { _, ids in
-            // Only while listening (not for a self-employed person's timesheet rows, not after the screen closed).
-            if !listenedIds.isEmpty && ids != listenedIds { listen(ids) }
+            // Only while the screen is open.
+            guard !listenedIds.isEmpty, ids != listenedIds else { return }
+            if selfEmployed { loadTimesheetRows(ids) } else { listen(ids) }
         }
         .sheet(isPresented: $adding) {
             if let subject {
@@ -589,18 +590,22 @@ struct PayeClaimsRangeView: View {
             didOpenAdd = true
             adding = true
         }
-        if selfEmployed {
-            Task {
-                do {
-                    let sheets = try await firebaseBackend.loadTimesheetClaimSheets(userId: subjectId)
-                    timesheetRows = CanonicalBusinessEngine.timesheetClaimRows(sheets: sheets, kind: kind, start: range.start, end: range.end)
-                } catch {
-                    loadError = FigureDates.message("Their timesheets could not be read.", error)
-                }
+        if selfEmployed { loadTimesheetRows(personIds) } else { listen(personIds) }
+    }
+
+    /// Their timesheets under every id they go by, read again when the ids change (as web).
+    private func loadTimesheetRows(_ ids: [String]) {
+        listenedIds = ids
+        Task {
+            do {
+                let sheets = try await firebaseBackend.loadTimesheetClaimSheets(userIds: ids)
+                guard ids == listenedIds else { return }
+                timesheetRows = CanonicalBusinessEngine.timesheetClaimRows(sheets: sheets, kind: kind, start: range.start, end: range.end)
+            } catch {
+                guard ids == listenedIds else { return }
+                loadError = FigureDates.message("Their timesheets could not be read.", error)
             }
-            return
         }
-        listen(personIds)
     }
 
     /// RULEBOOK 1.32.0 §26: the items and their reviews under every id of the person (`overtimePersonIds`), listened to
