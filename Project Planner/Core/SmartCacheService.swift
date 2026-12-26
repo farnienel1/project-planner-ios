@@ -181,7 +181,8 @@ class SmartCacheService: ObservableObject {
                 self?.refreshOutboxCounts()
             }
         // A site audit saved offline also counts and starts the retry timer.
-        siteAuditCancellable = SiteAuditOfflineStore.shared.$pending
+        siteAuditCancellable = SiteAuditOfflineStore.shared.$pending.map { _ in () }
+            .merge(with: SiteAuditOfflineStore.shared.$pendingPersonal.map { _ in () })
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 self?.refreshOutboxCounts()
@@ -194,6 +195,17 @@ class SmartCacheService: ObservableObject {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor in self?.clearAllCache() }
+        }
+        // RULEBOOK 1.190.0 §2: signed in again, or in another company: what this phone kept for them is sent now.
+        NotificationCenter.default.addObserver(
+            forName: .organizationDidLoad,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                guard !OfflineOutboxStore.shared.kept.isEmpty else { return }
+                await self?.refreshConnectionAndSync()
+            }
         }
         #if canImport(UIKit)
         NotificationCenter.default.addObserver(
@@ -346,6 +358,8 @@ class SmartCacheService: ObservableObject {
             refreshOutboxCounts()
         }
 
+        // RULEBOOK 1.190.0 §2: changes kept when the app signed this person out come back first.
+        await OfflineSyncCoordinator.takeBackKeptChanges(firebaseBackend: firebaseBackend)
         refreshOutboxCounts()
         guard OfflineOutboxStore.shared.pendingCount > 0 || SiteAuditOfflineStore.shared.pendingCount > 0 else {
             await SiteAuditOfflineStore.shared.syncPending(firebaseBackend: firebaseBackend, countsAsAttempt: countsAsAttempt)

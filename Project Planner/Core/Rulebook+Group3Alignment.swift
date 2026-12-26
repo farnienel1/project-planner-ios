@@ -127,6 +127,20 @@ extension CanonicalBusinessEngine {
         )
     }
 
+    /// RULEBOOK 1.190.0 §8 `timesheetExportEmailRetry({ status, retryAfter, sends, nowMs })`: whether an export email that was
+    /// not sent is asked for once more, and after how many milliseconds. `status` nil = no answer; `sends` counts the send
+    /// that failed. Nil when the script did not answer (it is not asked again).
+    nonisolated static func timesheetExportEmailRetry(
+        status: Int?, retryAfter: String?, sends: Int, nowMs: Double
+    ) -> (askAgain: Bool, waitMs: Int)? {
+        let input: [String: Any] = [
+            "status": RulebookJSON.orNull(status), "retryAfter": RulebookJSON.orNull(retryAfter), "sends": sends, "nowMs": nowMs,
+        ]
+        guard let answer = callJSON("timesheetExportEmailRetry", arguments: [input]) as? [String: Any],
+              let askAgain = answer["askAgain"] as? Bool, let waitMs = (answer["waitMs"] as? NSNumber)?.intValue else { return nil }
+        return (askAgain: askAgain, waitMs: waitMs)
+    }
+
     /// `TIMESHEET_EXPORT_TOO_LARGE_REASON`: why a run's email was not sent when its files are over the limit.
     nonisolated static var timesheetExportTooLargeReason: String {
         constant("TIMESHEET_EXPORT_TOO_LARGE_REASON", as: String.self)

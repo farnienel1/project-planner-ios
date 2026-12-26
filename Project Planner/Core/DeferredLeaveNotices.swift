@@ -21,6 +21,9 @@ nonisolated struct DeferredLeaveNotice: Codable, Equatable, Sendable {
     var endDate: Date
     var assignedManagerUserId: String?
     var cancellation: Bool
+    /// When this cancellation was asked for (RULEBOOK 1.188.0 §13, 80); nil for a request, and in a notice kept by an
+    /// older version.
+    var cancellationRequestedAt: Date? = nil
 
     func matches(entityId other: String, organizationId otherOrg: String) -> Bool {
         entityId.uppercased() == other.uppercased() && organizationId == otherOrg
@@ -118,6 +121,7 @@ extension NotificationService {
             requesterUserId: notice.requesterUserId,
             excludeUserIdMatchingRequester: notice.requesterUserId,
             cancellation: notice.cancellation,
+            cancellationRequestedAt: notice.cancellationRequestedAt,
             organizationId: notice.organizationId
         )
     }

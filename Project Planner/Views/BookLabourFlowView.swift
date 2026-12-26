@@ -25,9 +25,11 @@ struct BookLabourCandidate: Identifiable {
         user.fullName.isEmpty ? user.email : user.fullName
     }
 
+    /// The level labels on the person's row (`personRoleChips`): one for an operative, also with the manager switch on.
     var roleChips: [String] {
+        if let chips = CanonicalBusinessEngine.personRoleChips(user.permissionSubject) { return chips }
+        if user.permissions.operativeMode { return ["Operative"] }
         var chips: [String] = []
-        if user.permissions.operativeMode { chips.append("Operative") }
         if user.permissions.manager { chips.append("Manager") }
         if user.permissions.adminAccess { chips.append("Admin") }
         if chips.isEmpty { chips.append("User") }
@@ -2350,7 +2352,9 @@ struct BookLabourFlowView: View {
             await notificationService.notifyBookedUsers(
                 projectName: project.siteName,
                 bookedBy: userStore.currentUser?.fullName ?? userStore.currentUser?.email ?? "Unknown User",
-                recipients: [.init(operativeId: operative.id, dates: [day])]
+                recipients: [.init(operativeId: operative.id, dates: [day])],
+                projectId: project.id,
+                catalogue: project.isSmallWorksDocument ? "smallWorks" : "projects"
             )
             ScheduleChangeNotifier.postBookingStoreDidChange()
             let finalResult = saveResult
@@ -2729,25 +2733,28 @@ private struct BookLabourRoleChipRow: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            if person.user.permissions.operativeMode {
-                chip("Operative", bg: ProjectWorksRevampColors.blueTint, fg: ProjectWorksRevampColors.blue)
-                if let trade = person.tradeDisplayString {
-                    chip(trade, bg: ProjectWorksRevampColors.pinRoseBg, fg: ProjectWorksRevampColors.pinRoseFg)
-                }
-            } else {
-                if person.user.permissions.manager {
-                    chip("Manager", bg: ProjectWorksRevampColors.jobTypePillBg, fg: ProjectWorksRevampColors.jobTypePillInk)
-                }
-                if person.user.permissions.adminAccess {
-                    chip("Admin", bg: ProjectWorksRevampColors.jobTypePillBg, fg: ProjectWorksRevampColors.jobTypePillInk)
-                }
-                if let trade = person.tradeDisplayString {
-                    chip(trade, bg: ProjectWorksRevampColors.pinRoseBg, fg: ProjectWorksRevampColors.pinRoseFg)
-                }
-                if !person.user.permissions.manager && !person.user.permissions.adminAccess {
-                    chip("User", bg: ProjectWorksRevampColors.grayTint, fg: ProjectWorksRevampColors.muted)
-                }
+            ForEach(person.roleChips, id: \.self) { label in
+                chip(label, bg: chipBackground(label), fg: chipInk(label))
             }
+            if let trade = person.tradeDisplayString {
+                chip(trade, bg: ProjectWorksRevampColors.pinRoseBg, fg: ProjectWorksRevampColors.pinRoseFg)
+            }
+        }
+    }
+
+    private func chipBackground(_ label: String) -> Color {
+        switch label {
+        case "Operative": return ProjectWorksRevampColors.blueTint
+        case "User": return ProjectWorksRevampColors.grayTint
+        default: return ProjectWorksRevampColors.jobTypePillBg
+        }
+    }
+
+    private func chipInk(_ label: String) -> Color {
+        switch label {
+        case "Operative": return ProjectWorksRevampColors.blue
+        case "User": return ProjectWorksRevampColors.muted
+        default: return ProjectWorksRevampColors.jobTypePillInk
         }
     }
 

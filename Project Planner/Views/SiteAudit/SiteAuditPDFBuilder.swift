@@ -164,48 +164,56 @@ enum SiteAuditPDFBuilder {
 
     // MARK: - Photos of a saved audit
 
+    /// One stored photo's download: the picture, or none and whether it can never load (the file is gone, too large, or
+    /// no picture) rather than something the next try can fix. The rulebook decides which (`siteAuditPhotoAnswer`).
+    nonisolated struct StoredPhoto: @unchecked Sendable {
+        let image: UIImage?
+        let neverLoads: Bool
+
+        /// `status`: the HTTP status, nil when no answer came (no signal, a time limit).
+        static func notLoaded(status: Int?, drawable: Bool? = nil) -> StoredPhoto {
+            StoredPhoto(image: nil, neverLoads: CanonicalBusinessEngine.siteAuditPhotoNeverLoads(status: status, drawable: drawable))
+        }
+    }
+
     /// The bytes of one stored photo, for the PDF of a saved audit. Same rule as web (owner report 26 Nov, web PDFs
     /// had every photo blank): only an https download URL (`safeExternalURL`), a 20-second limit, and only a 2xx
-    /// answer counts (a refusal's JSON body is never read as a picture). Nil means the photo keeps its grey box.
-    nonisolated static func loadStoredPhoto(urlString: String?) async -> UIImage? {
-        guard let url = CanonicalBusinessEngine.safeExternalURL(urlString) else { return nil }
+    /// answer counts (a refusal's JSON body is never read as a picture). No image means the photo keeps its grey box.
+    nonisolated static func loadStoredPhoto(urlString: String?) async -> StoredPhoto {
+        guard let url = CanonicalBusinessEngine.safeExternalURL(urlString) else { return .notLoaded(status: nil) }
         var request = URLRequest(url: url)
         request.timeoutInterval = 20
-        guard let (data, response) = try? await URLSession.shared.data(for: request) else { return nil }
-        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) { return nil }
-        return UIImage(data: data)
+        guard let (data, response) = try? await URLSession.shared.data(for: request) else { return .notLoaded(status: nil) }
+        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            return .notLoaded(status: http.statusCode)
+        }
+        guard let image = UIImage(data: data) else { return .notLoaded(status: 200, drawable: false) }
+        return StoredPhoto(image: image, neverLoads: false)
     }
 
     /// A stored photo ready for the PDF (`SiteAuditMediaProcessor.normalizedForDisplay`, off the main thread). Owner
     /// report 7 Dec (Share slow) and review of #348: the prepared photo is kept while the app runs, costed by its
     /// decoded size (width × height × scale² × 4 bytes, 48 MB in all), so opening the audit again does not download or
     /// prepare it again. Emptied on sign-out, a change of signed-in user and a company switch (`SiteAuditPhotoCache`).
-    nonisolated static func loadPreparedPhoto(urlString: String?) async -> UIImage? {
-        guard let url = CanonicalBusinessEngine.safeExternalURL(urlString) else { return nil }
+    nonisolated static func loadPreparedPhoto(urlString: String?) async -> StoredPhoto {
+        guard let url = CanonicalBusinessEngine.safeExternalURL(urlString) else { return .notLoaded(status: nil) }
         let key = url.absoluteString
-        if let kept = SiteAuditPhotoCache.shared.image(for: key) { return kept }
+        if let kept = SiteAuditPhotoCache.shared.image(for: key) { return StoredPhoto(image: kept, neverLoads: false) }
         // A download that is still running when the cache is emptied (sign-out, company switch) must not refill it.
         let generation = SiteAuditPhotoCache.shared.generation
-        guard let raw = await loadStoredPhoto(urlString: urlString) else { return nil }
+        let loaded = await loadStoredPhoto(urlString: urlString)
+        guard let raw = loaded.image else { return loaded }
         let prepared = await Task.detached(priority: .utility) {
             SiteAuditMediaProcessor.normalizedForDisplay(raw)
         }.value
         SiteAuditPhotoCache.shared.keep(prepared, for: key, generation: generation)
-        return prepared
+        return StoredPhoto(image: prepared, neverLoads: false)
     }
 
-    /// What the share button says when some photos could not be drawn (nil when every photo is in the PDF). The same
-    /// words as web (`siteAuditPdfPhotosNotice`).
-    nonisolated static func photosNotDrawnNotice(photos: Int, notDrawn: Int) -> String? {
-        guard notDrawn > 0 else { return nil }
-        let what: String
-        if notDrawn == photos {
-            what = photos == 1 ? "The photo" : "All \(photos) photos"
-        } else {
-            what = "\(notDrawn) of \(photos) photos"
-        }
-        let verb = notDrawn == 1 ? "is" : "are"
-        return "The PDF was made, but \(what) could not be loaded and \(verb) shown as grey boxes. Check the connection and try again."
+    /// What the share button says when some photos could not be drawn (nil when every photo is in the PDF): the
+    /// rulebook's words (`siteAuditPdfPhotosNotice`). `neverLoad`: those of `notDrawn` that no other try can load.
+    nonisolated static func photosNotDrawnNotice(photos: Int, notDrawn: Int, neverLoad: Int = 0) -> String? {
+        CanonicalBusinessEngine.siteAuditPdfPhotosNotice(photos: photos, notDrawn: notDrawn, neverLoad: neverLoad)
     }
 
     // MARK: - Drawing the rulebook's ops

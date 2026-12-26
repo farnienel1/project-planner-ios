@@ -1025,6 +1025,9 @@ struct WeeklyReportView: View {
     /// Which of the lists the report is made from could not be loaded.
     private struct ListReads: Equatable {
         var bookingsFailed = false
+        var settingsFailed = false
+        var operativesFailed = false
+        var subcontractorsFailed = false
         var leaveFailed = false
         var bankHolidaysFailed = false
 
@@ -1032,7 +1035,8 @@ struct WeeklyReportView: View {
     }
 
     /// RULEBOOK 1.176.0 §7: the bookings of the period, the jobs, the sub contractor bookings, annual leave and the bank
-    /// holidays of the period's own years. What did not load is read again once.
+    /// holidays of the period's own years; 1.186.0: also the company settings, the operatives and the sub contractor names.
+    /// What did not load is read again once.
     private func readReportLists() async -> ListReads {
         let reads = [
             ReportReads.periodBookings(
@@ -1046,6 +1050,12 @@ struct WeeklyReportView: View {
         for list in reads {
             if await ReportReads.failed(list) { out.bookingsFailed = true }
         }
+        let settingsRead = await firebaseBackend.refreshWarningDetectionFromServer()
+        out.settingsFailed = !settingsRead
+        out.operativesFailed = await ReportReads.failed(ReportReads.operatives(operativeStore: operativeStore))
+        out.subcontractorsFailed = await ReportReads.failed(
+            ReportReads.subcontractorFirms(firebaseBackend: firebaseBackend, subcontractorStore: subcontractorStore)
+        )
         out.leaveFailed = await ReportReads.failed(ReportReads.leave(firebaseBackend: firebaseBackend, holidayStore: holidayStore))
         // Before `OrganizationBankHolidays.dayKeys` is read: a report on another year needs that year's days.
         let years = ReportReads.years(
@@ -1119,6 +1129,9 @@ struct WeeklyReportView: View {
         }
         let check = ReportReads.check(
             bookingsFailed: lists.bookingsFailed,
+            settingsFailed: lists.settingsFailed,
+            operativesFailed: lists.operativesFailed,
+            subcontractorsFailed: lists.subcontractorsFailed,
             leaveFailed: lists.leaveFailed,
             bankHolidaysFailed: lists.bankHolidaysFailed,
             payFailedNames: unreadNames,

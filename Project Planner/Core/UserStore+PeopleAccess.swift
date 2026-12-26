@@ -76,12 +76,14 @@ extension UserStore {
     /// with no manager when none is left) and the admins are told (`job_manager_removed`). Reads every job of the open
     /// organisation, as web `removeFromManagedJobs` does. Returns the number of jobs changed (0 when nothing changed or a
     /// read failed). `roster` is the unfolded roster as it was before the change. `onFailure`: why it could not be done, for a
-    /// caller that says so itself; without it `errorMessage` is set.
+    /// caller that says so itself; without it `errorMessage` is set. `onEmail`: who else has the person's email, as read for
+    /// a delete, so a colleague keeps their jobs.
     @discardableResult
     func removeFromManagedJobs(
         _ person: AppUser,
         change: RulebookPersonAccessChange,
         roster: [[String: Any]]? = nil,
+        onEmail: CompanyAccountsOnEmail? = nil,
         onFailure: ((Error) -> Void)? = nil
     ) async -> Int {
         func failed(_ error: Error) {
@@ -118,7 +120,7 @@ extension UserStore {
             return 0
         }
         let managers = (try? await orgRef.collection("managers").getDocuments(source: .server))?.documents.map {
-            ["id": $0.documentID, "email": ($0.data()["email"] as? String) ?? ""] as [String: Any]
+            PersonRosterRows.deleteRow(id: $0.documentID, data: $0.data())
         } ?? JobAccessContext.managers
         let writes = CanonicalBusinessEngine.jobManagerRemovalWrites(
             organizationId: orgId,
@@ -126,7 +128,9 @@ extension UserStore {
             change: change,
             jobs: jobs,
             roster: roster ?? unfoldedRosterRows,
-            managers: managers
+            managers: managers,
+            accounts: onEmail?.accounts,
+            emailClaimUserId: onEmail?.emailClaimUserId
         )
         guard !writes.isEmpty else { return 0 }
         let actor = Auth.auth().currentUser?.uid
@@ -150,5 +154,62 @@ extension UserStore {
         let name = person.fullName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? person.email : person.fullName
         await notificationService?.notifyJobManagerRemoved(personId: person.id, name: name, jobCount: writes.count)
         return writes.count
+    }
+
+    /// The accounts on a deleted person's email that are somebody else's (`otherPeopleOnEmail`): they stay in the lists.
+    static func colleaguesOnEmail(of user: AppUser, _ onEmail: CompanyAccountsOnEmail?) -> Set<String> {
+        guard let onEmail else { return [] }
+        let rows = CanonicalBusinessEngine.callJSON("otherPeopleOnEmail", arguments: [[
+            "person": ["id": user.id, "formerUserIds": user.formerUserIds],
+            "email": user.email, "accounts": onEmail.accounts, "emailClaimUserId": onEmail.emailClaimUserId ?? NSNull(),
+        ] as [String: Any]]) as? [[String: Any]] ?? []
+        return Set(rows.compactMap { $0["id"] as? String })
+    }
+
+    /// What follows a delete, once its account is known to be gone: the lists, the jobs and the admins' notice. Returns what
+    /// was not removed, or that it is not known yet (`userDeleteLeftMessage`).
+    func finishDelete(
+        of user: AppUser,
+        shownName: String,
+        organizationId: String,
+        outcome: UserDeleteRun.Outcome,
+        roster: [[String: Any]]
+    ) async -> PersonDeleteStopped? {
+        var stopped = outcome.left.flatMap {
+            PersonDeleteStopped.left(name: shownName, gone: outcome.gone, steps: $0.steps, outcome: $0.outcome, reason: $0.reason)
+        }
+        if outcome.formerRecordSkipped {
+            // One message when the delete also stopped part-way (as OperativeStore): iOS shows one alert at a time.
+            if let shown = stopped {
+                stopped = shown.adding(CanonicalBusinessEngine.formerPersonRecordSkippedMessage)
+            } else {
+                deleteNotice = CanonicalBusinessEngine.formerPersonRecordSkippedMessage
+            }
+        }
+        guard outcome.goneNow else { return stopped }
+        // Remember the delete. A later short fetch must not put this person back, and must not be the way anyone else
+        // disappears: a colleague on the same email stays, and a blank email is nobody's.
+        let address = StaffEmailIdentity.emailKey(user.email)
+        let stays = Self.colleaguesOnEmail(of: user, outcome.onEmail)
+        let sameEmail: (AppUser) -> Bool = {
+            !address.isEmpty && !stays.contains($0.id) && StaffEmailIdentity.emailKey($0.email).elementsEqual(address)
+        }
+        let neverBuried = Set([Auth.auth().currentUser?.uid ?? "", firebaseBackend?.currentOrganization?.creatorUserId ?? ""])
+        let removedIds = (organizationUsers.filter(sameEmail).map(\.id) + [user.id]).filter { !neverBuried.contains($0) }
+        RosterRetention.tombstone(removedIds, organizationId: organizationId)
+        organizationUsers.removeAll { sameEmail($0) || $0.id == user.id }
+        RosterRetention.save(organizationUsers, organizationId: organizationId)
+        // RULEBOOK 1.31.0 §11, §13: a deleted manager is taken off their jobs (`job_manager_removed`); the admins hear that
+        // an operative was deleted (`operative_deleted`), once the account is gone. A refusal here is said.
+        await removeFromManagedJobs(user, change: .delete, roster: roster, onEmail: outcome.onEmail) { error in
+            let jobs = PersonDeleteStopped.jobsLeft(name: shownName, error: error)
+            stopped = stopped?.adding(jobs.message) ?? jobs
+        }
+        let role = Self.staffAccountRole(for: user)
+        if role.isOperativeMode && !role.isAdmin && !role.isSuperAdmin {
+            await notificationService?.notifyOperativeDeleted(userId: user.id, name: shownName.isEmpty ? "An operative" : shownName)
+        }
+        await loadOrganizationUsers()
+        return stopped
     }
 }

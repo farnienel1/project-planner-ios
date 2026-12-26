@@ -264,6 +264,13 @@ extension CanonicalBusinessEngine {
         return callJSON("paymentRunPayDate", arguments: [invoicing, window, timeZone]) as? String
     }
 
+    /// RULEBOOK `paymentRunGlanceLines(settings)`: the "At a glance" lines of the payment run settings as they are being
+    /// edited, a line per date range or two for a weekly run. Empty when the script did not answer.
+    nonisolated static func paymentRunGlanceLines(_ settings: OrganizationInvoicingSettings) -> [String] {
+        guard let invoicing = invoicingJSON(settings) else { return [] }
+        return callJSON("paymentRunGlanceLines", arguments: [invoicing]) as? [String] ?? []
+    }
+
     /// `formatPaymentRunDay`: `2026-11-06` → `Fri 6 Nov`.
     nonisolated static func formatPaymentRunDay(_ dayKey: String) -> String {
         callJSON("formatPaymentRunDay", arguments: [dayKey]) as? String ?? dayKey
@@ -324,6 +331,29 @@ extension CanonicalBusinessEngine {
               let latitude = (row["latitude"] as? NSNumber)?.doubleValue,
               let longitude = (row["longitude"] as? NSNumber)?.doubleValue else { return nil }
         return CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
+    }
+
+    /// `companyMapCentreStays(details, stored)`: this save leaves the stored centre alone, with nothing looked up and
+    /// nothing written. Nil only when the script did not answer.
+    nonisolated static func companyMapCentreStays(details: [String: Any], stored: Organization?) -> Bool? {
+        var row: Any = NSNull()
+        if let stored {
+            let line1 = stored.officeAddressLine1 ?? ""
+            let city = stored.officeCity ?? ""
+            row = [
+                "hasOfficeAddress": !line1.isEmpty && !city.isEmpty,
+                "officeAddressLine1": line1,
+                "officeAddressLine2": stored.officeAddressLine2 ?? "",
+                "officeCity": city,
+                "officeCounty": stored.officeCounty ?? "",
+                "officePostcode": stored.officePostcode ?? "",
+                "countryCode": stored.countryCode,
+                "defaultLatitude": stored.defaultLatitude.map { $0 as Any } ?? NSNull(),
+                "defaultLongitude": stored.defaultLongitude.map { $0 as Any } ?? NSNull(),
+            ] as [String: Any]
+        }
+        guard JSONSerialization.isValidJSONObject([details, row]) else { return nil }
+        return callJSON("companyMapCentreStays", arguments: [details, row]) as? Bool
     }
 
     // MARK: - Company details (companyDetails.ts)

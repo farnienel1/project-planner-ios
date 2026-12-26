@@ -110,16 +110,17 @@ enum TimesheetDraftAdjustments {
     }
 
     /// Whether they count in the total and the invoice too: on a revision always (`timesheetDecisionsApply(sheet).inTotals`).
-    static func decisionsCountInTotals(_ draft: TimesheetDraft) -> Bool {
-        rulebookDecisionsApply(draft)?.inTotals ?? true
+    /// `viewerIsReviewer`: the total on a reviewer's own page, which takes them on an exported, unsigned sheet too (1.190.0).
+    static func decisionsCountInTotals(_ draft: TimesheetDraft, viewerIsReviewer: Bool = false) -> Bool {
+        rulebookDecisionsApply(draft, viewerIsReviewer: viewerIsReviewer)?.inTotals ?? true
     }
 
-    private static func rulebookDecisionsApply(_ draft: TimesheetDraft) -> RulebookTimesheetDecisionsApply? {
+    private static func rulebookDecisionsApply(_ draft: TimesheetDraft, viewerIsReviewer: Bool = false) -> RulebookTimesheetDecisionsApply? {
         var sheet = TimesheetDraftStore.statusPayload(for: draft)
         // Only whether there is a signed copy is read, never what is in it, nor the pictures of the signatures.
         for key in ["operativeSignatureImageBase64", "managerSignatureImageBase64"] { sheet.removeValue(forKey: key) }
         if draft.weeklyReportOverride != nil { sheet["weeklyReportOverride"] = [String: Any]() }
-        return CanonicalBusinessEngine.timesheetDecisionsApply(sheet)
+        return CanonicalBusinessEngine.timesheetDecisionsApply(sheet, viewerIsReviewer: viewerIsReviewer)
     }
 
     /// The same for one price work or expense entry: a declined one the person changed since waits at 0 on any sheet.
@@ -863,7 +864,7 @@ struct TimesheetManagerAmountEditSheet: View {
                         Text(OrgMoney.symbol())
                         TextField("Amount", text: $amountText)
                             .accessibilityIdentifier("timesheetManagerAmountEdit.amount")
-                            .keyboardType(.decimalPad)
+                            .keyboardType(.money)
                             .onChange(of: amountText) { _, _ in amountError = nil }
                     }
                     if let amountError {

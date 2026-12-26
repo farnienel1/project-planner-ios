@@ -263,12 +263,12 @@ struct AddUserView: View {
                 if ghostPayBasis == "hourly" {
                     TextField("e.g. 30", text: $ghostHourlyRateText)
                         .accessibilityIdentifier("addUser.ghostHourlyRate")
-                        .keyboardType(.decimalPad)
+                        .keyboardType(.money)
                         .monospacedDigit()
                 } else {
                     TextField("e.g. 250", text: $operativeDayRateText)
                         .accessibilityIdentifier("addUser.eG250")
-                        .keyboardType(.decimalPad)
+                        .keyboardType(.money)
                         .monospacedDigit()
                 }
                 Text(ghostPayBasis == "hourly" ? "per hour" : "per day")
@@ -948,7 +948,7 @@ struct AddUserView: View {
                                 .accessibilityHidden(true)
                             TextField("e.g. 250", text: dayRateBindingForSelectedType)
                                 .accessibilityIdentifier("addUser.eG250")
-                                .keyboardType(.decimalPad)
+                                .keyboardType(.money)
                                 .monospacedDigit()
                             Text("per day")
                                 .font(.caption)
@@ -1037,6 +1037,11 @@ struct AddUserView: View {
         let t = annualLeaveDaysText.replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespacesAndNewlines)
         guard let d = Double(t), d > 0 else { return userStore.organizationAnnualLeaveDefaults().daysPerYear }
         return AnnualLeavePolicy.clampDaysPerYear(d)
+    }
+
+    /// RULEBOOK 1.188.0 §9 (136): more than 365 days is refused, never cut without a word. Not asked with leave off.
+    private var inviteLeaveDaysRefusal: String? {
+        annualLeaveEnabledInvite ? CanonicalBusinessEngine.personLeaveDaysRefusal(typed: annualLeaveDaysText) : nil
     }
 
     private var inviteRemainingOverride: CanonicalBusinessEngine.CanonicalRemainingOverride? {
@@ -1486,6 +1491,11 @@ struct AddUserView: View {
     
     /// RULEBOOK 1.34.0 §11: Ghost account on — `ghostCreateWrites` (no invitation, no email), then `operative_created`.
     private func createGhostAccount() {
+        if let refusal = inviteLeaveDaysRefusal {
+            errorMessage = refusal
+            Feedback.play(.actionRefused)
+            return
+        }
         if let leaveYearError = CanonicalBusinessEngine.leaveYearMonthsError(
             startMonth: annualLeaveStartMonth,
             endMonth: annualLeaveEndMonth
@@ -1585,6 +1595,12 @@ struct AddUserView: View {
         if let payMessage = inviteRateError {
             rateFieldError = payMessage
             errorMessage = payMessage
+            Feedback.play(.actionRefused)
+            return
+        }
+
+        if let refusal = inviteLeaveDaysRefusal {
+            errorMessage = refusal
             Feedback.play(.actionRefused)
             return
         }

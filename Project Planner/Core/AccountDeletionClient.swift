@@ -218,6 +218,7 @@ enum AccountDeletionClient {
         baseURL: URL? = nil,
         confirmPassword: (() async throws -> Void)? = nil,
         idToken: () async throws -> String,
+        appCheckToken: () async -> String? = { nil },
         tokenUserId: () -> String? = { nil },
         transport: AccountDeletionTransport? = nil,
         statusLog: (Int) -> Void = { status in
@@ -291,6 +292,10 @@ enum AccountDeletionClient {
         request.timeoutInterval = requestTimeout
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("Bearer \(trimmedToken)", forHTTPHeaderField: "Authorization")
+        // RULEBOOK 1.185.0 §18: as the email requests do. Without a token the request goes as before.
+        if let appCheck = await appCheckToken(), !appCheck.isEmpty {
+            request.setValue(appCheck, forHTTPHeaderField: CanonicalBusinessEngine.appCheckHeader)
+        }
         request.httpBody = body
 
         let data: Data

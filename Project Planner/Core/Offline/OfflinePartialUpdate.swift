@@ -126,6 +126,9 @@ struct OfflinePartialUpdatePayload: Codable {
     /// False for a document whose rules allow only its own keys (`users/{uid}/private/taxIds`): replay adds no
     /// write metadata. Nil (entries queued before this field) means true.
     var stampsWriteMetadata: Bool? = nil
+    /// RULEBOOK 1.190.0 §2: the values the phone last had for `fields`, for `keptChangeDecision` when this change is
+    /// kept through a sign-out the app made. Nil when they are not known (and in older entries).
+    var before: [String: OfflineFieldValue]? = nil
 }
 
 enum OfflinePartialUpdateWriter {

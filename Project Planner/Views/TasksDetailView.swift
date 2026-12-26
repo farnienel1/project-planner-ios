@@ -170,22 +170,13 @@ struct TasksDetailView: View {
     private var tabCounts: [TaskTab: Int] { TaskRulebook.tabCounts(filteredScopeTasks) }
 
     private var displayedTasks: [ProjectTask] {
-        var list = filteredScopeTasks.filter { TaskRulebook.tabs(for: $0).contains(tab) }
-        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if !q.isEmpty {
-            list = list.filter { task in
-                if task.title.lowercased().contains(q) { return true }
-                if (task.details ?? "").lowercased().contains(q) { return true }
-                if let project = projectStore.projects.first(where: { $0.id == task.projectId }) {
-                    if project.jobNumber.lowercased().contains(q) { return true }
-                    if project.siteName.lowercased().contains(q) { return true }
-                }
-                if let sw = projectStore.smallWorks.first(where: { $0.id == task.projectId }) {
-                    if sw.jobNumber.lowercased().contains(q) { return true }
-                    if sw.siteName.lowercased().contains(q) { return true }
-                }
-                return false
-            }
+        let list = TaskViewingRulebook.search(
+            filteredScopeTasks.filter { TaskRulebook.tabs(for: $0).contains(tab) },
+            query: searchText,
+            index: TaskPersonIndex.current(operativeStore: operativeStore, userStore: userStore)
+        ) { task in
+            projectStore.projects.first(where: { $0.id == task.projectId })
+                ?? projectStore.smallWorks.first(where: { $0.id == task.projectId })
         }
         // RULEBOOK 1.91.0 §34 `sortTasks`: overdue first (the 1.89.0 tab order) or by due date.
         return TaskViewingRulebook.sort(list, sort: sortChoice, tab: tab)
@@ -268,9 +259,7 @@ struct TasksDetailView: View {
             .onChange(of: sortChoice) { _, next in
                 TaskViewingRulebook.rememberSort(next, scope: Self.filterScope, organizationId: organizationId)
             }
-            .onChange(of: visibilityReady) { _, ready in
-                if ready { pruneRememberedFilters() }
-            }
+            .onChange(of: pruneInputs) { _, _ in pruneRememberedFilters() }
             .refreshable {
                 await taskStore.loadData()
                 await holidayStore.loadData()
@@ -288,10 +277,19 @@ struct TasksDetailView: View {
         if visibilityReady { pruneRememberedFilters() }
     }
 
-    /// Drop remembered values no longer offered — only once everything has loaded.
+    private var pruneInputs: [Int] {
+        TaskViewingRulebook.pruneInputs(
+            ready: visibilityReady, taskStore: taskStore, projectStore: projectStore,
+            operativeStore: operativeStore, userStore: userStore
+        )
+    }
+
+    /// Drop values no longer offered, at every change — only once everything has loaded.
     private func pruneRememberedFilters() {
-        guard visibilityReady else { return }
-        let next = TaskViewingRulebook.pruned(filters, options: filterOptions, jobs: jobs, personKeys: personKeys)
+        guard visibilityReady, rememberedLoadedFor == organizationId else { return }
+        let next = TaskViewingRulebook.pruned(
+            filters, tasks: visibleTasks, jobs: jobs, personKeys: personKeys, users: userStore.unfoldedOrganizationUsers
+        )
         if next != filters { filters = next }
     }
 

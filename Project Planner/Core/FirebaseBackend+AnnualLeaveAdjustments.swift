@@ -19,6 +19,19 @@ nonisolated struct AnnualLeaveAdjustmentRefused: LocalizedError {
     var errorDescription: String? { message }
 }
 
+/// What a press of Save adjustment gives (web `AnnualLeaveAdjustmentSave`).
+struct AnnualLeaveAdjustmentSave {
+    var outcome: NewRecordOutcome
+    var id: String
+    /// What the server has: with `otherSaved` what an earlier press saved.
+    var days: Double
+    var reason: String
+    /// This press added nothing: it got the late answer to an earlier one.
+    var kept = false
+
+    var isSaved: Bool { outcome == .saved || outcome == .otherSaved }
+}
+
 extension FirebaseBackend {
     /// Live adjustments filed under these users ids — one `userId ==` query per id (review r306 #7): an `in` query is
     /// refused whole when any one id is not readable (a membership-only report, whose users document names another
@@ -50,14 +63,17 @@ extension FirebaseBackend {
         }
     }
 
-    /// Adds one adjustment for `subject` in the leave year `yearKey` (online only). Throws when the rulebook refuses it
-    /// or the write fails; the caller then tells every admin (`NotificationService.notifyAnnualLeaveAdjusted`).
+    /// Adds one adjustment for `subject` in the leave year `yearKey` (online only). Throws when the rulebook refuses it.
+    /// One document for each form: pressing again before the answer was seen is the same one, so the days are never added
+    /// twice (RULEBOOK 1.186.0 §1). `onLater`: the answer came after the wait; true when the form showed it, else the next
+    /// press gets it. The caller tells every admin once it is saved (`NotificationService.notifyAnnualLeaveAdjusted`).
     func addAnnualLeaveAdjustment(
         subject: AppUser,
         days: Double,
         reason: String,
-        yearKey: String
-    ) async throws -> String {
+        yearKey: String,
+        onLater: ((AnnualLeaveAdjustmentSave) -> Bool)? = nil
+    ) async throws -> AnnualLeaveAdjustmentSave {
         guard let orgId = currentOrganization?.firestoreDocumentId, !orgId.isEmpty else {
             throw AnnualLeaveAdjustmentRefused(message: "Organisation not loaded.")
         }
@@ -67,7 +83,7 @@ extension FirebaseBackend {
         if let problem = CanonicalBusinessEngine.annualLeaveAdjustmentValidationError(days: days, reason: reason) {
             throw AnnualLeaveAdjustmentRefused(message: problem)
         }
-        guard var fields = CanonicalBusinessEngine.annualLeaveAdjustmentCreateFields(
+        guard let sent = CanonicalBusinessEngine.annualLeaveAdjustmentCreateFields(
             userId: subject.id,
             days: days,
             reason: reason,
@@ -79,12 +95,28 @@ extension FirebaseBackend {
             throw AnnualLeaveAdjustmentRefused(message: "That adjustment could not be saved.")
         }
         // The rules require the request time (review r306 #6).
+        var fields = sent
         fields["createdAt"] = FieldValue.serverTimestamp()
-        let ref = db.collection("organizations").document(orgId)
+        let collection = db.collection("organizations").document(orgId)
             .collection(CanonicalBusinessEngine.annualLeaveAdjustmentsCollection)
-            .document(UUID().uuidString)
-        try await ref.setData(WriteMetadata.stamped(fields, userId: uid))
-        return ref.documentID
+        func known(_ result: NewRecordSave.Result) -> AnnualLeaveAdjustmentSave {
+            var save = AnnualLeaveAdjustmentSave(
+                outcome: result.outcome, id: result.id, days: days, reason: (sent["reason"] as? String) ?? reason, kept: result.kept
+            )
+            if result.outcome == .otherSaved, let stored = CanonicalBusinessEngine.parseAnnualLeaveAdjustmentDocument(
+                docId: result.id, data: FirebaseBackend.firestoreJSON(result.stored ?? [:]) as? [String: Any] ?? [:]
+            ) {
+                save.days = stored.days
+                save.reason = stored.reason
+            }
+            return save
+        }
+        return known(await NewRecordSave.save(
+            form: NewRecordSave.formKey(collection.path, subject.id, yearKey),
+            sent: sent,
+            io: .server(collection, fields: WriteMetadata.stamped(fields, userId: uid), ownerField: (field: "userId", value: subject.id)),
+            onLater: { result in onLater?(known(result)) ?? false }
+        ))
     }
 }
 

@@ -1,7 +1,7 @@
 import Foundation
 
 // RULEBOOK 1.163.0–1.164.0 §23 "A job's deadline list": `deadlineList(input)`. Display only: nothing here is stored.
-// `DLStore` narrows the deadlines (tab, search, Filter sheet) and gives them to the rule, which puts them in sections
+// `DLStore` gives the rule the deadlines with the tab, search and Filter sheet on screen; it narrows them, puts them in sections
 // and in order: by due day in the company's time zone, two on the same day A to Z by title, none due last.
 
 /// One section of `deadlineList`. Row ids are the deadlines' stored ids.
@@ -41,6 +41,18 @@ nonisolated struct RulebookDeadlineList: Hashable, Sendable {
     var sections: [RulebookDeadlineSection]
     /// Of the deadlines given that have a due date.
     var timeline: RulebookDeadlineTimeline
+    /// 1.187.0: the chosen trade as the Filter sheet lists it ("electrical" chosen, "Electrical" listed).
+    var tradeValue: String = ""
+}
+
+/// The search and the Filter sheet, as `deadlineList` takes them: "" is off.
+nonisolated struct RulebookDeadlineNarrowing: Hashable, Sendable {
+    var search = ""
+    var trade = ""
+    var location = ""
+    /// A `value` of `deadlineResponsibleOptions`.
+    var responsible = ""
+    var criticalOnly = false
 }
 
 extension CanonicalBusinessEngine {
@@ -51,6 +63,8 @@ extension CanonicalBusinessEngine {
         tab: String,
         grouping: String,
         sort: String,
+        narrowing: RulebookDeadlineNarrowing = RulebookDeadlineNarrowing(),
+        roster: [[String: Any]] = [],
         now: Date = Date(),
         timeZone: String = OrganizationRulebookContext.timeZoneIdentifier
     ) -> RulebookDeadlineList? {
@@ -59,6 +73,12 @@ extension CanonicalBusinessEngine {
             "tab": tab,
             "grouping": grouping,
             "sort": sort,
+            "search": narrowing.search,
+            "trade": narrowing.trade,
+            "location": narrowing.location,
+            "responsible": narrowing.responsible,
+            "criticalOnly": narrowing.criticalOnly,
+            "roster": roster,
             "nowMs": (now.timeIntervalSince1970 * 1000).rounded(),
             "timeZone": timeZone,
         ]
@@ -91,8 +111,59 @@ extension CanonicalBusinessEngine {
                         barDays: (bar?["days"] as? NSNumber)?.doubleValue
                     )
                 }
-            )
+            ),
+            tradeValue: answer["tradeValue"] as? String ?? narrowing.trade
         )
+    }
+}
+
+extension CanonicalBusinessEngine {
+    /// "All trades", then every trade in use, once whatever its capitals, by name.
+    nonisolated static func deadlineTradeOptions(_ items: [[String: Any]]) -> [String] {
+        callJSON("deadlineTradeOptions", arguments: [items]) as? [String] ?? []
+    }
+
+    /// `deadlineFormTrades` (RULEBOOK 1.187.0 §23): the trades the New and Edit deadline form offers, "General" first. The
+    /// deadline's own trade comes before them when it is spelled like none, so saving something else never changes it.
+    nonisolated static func deadlineFormTrades(_ current: String?) -> [String] {
+        callJSON("deadlineFormTrades", arguments: [current ?? ""]) as? [String] ?? []
+    }
+
+    /// Every floor / area in use, once whatever its capitals, by name (without the rule's own "All locations" first).
+    nonisolated static func deadlineLocationOptions(_ items: [[String: Any]]) -> [String] {
+        Array((callJSON("deadlineLocationOptions", arguments: [items]) as? [String] ?? []).dropFirst())
+    }
+
+    /// Everybody responsible once, by name (without the rule's own "Everyone" first): with the roster, somebody filed under
+    /// two ids is one.
+    nonisolated static func deadlineResponsibleOptions(_ items: [[String: Any]], roster: [[String: Any]]) -> [(value: String, label: String)] {
+        let rows = callJSON("deadlineResponsibleOptions", arguments: [items, roster]) as? [[String: Any]] ?? []
+        return rows.dropFirst().compactMap { row in
+            guard let value = row["value"] as? String, let label = row["label"] as? String else { return nil }
+            return (value: value, label: label)
+        }
+    }
+
+    /// The `deadlineHistoryLines` words of one move: "Moved 3 days from 27 Nov → 30 Nov · Weather", "Brought forward 2 days
+    /// from …". Nil when the script did not answer.
+    nonisolated static func deadlineMovedHistoryLine(
+        from: Date?,
+        to: Date,
+        at: Date,
+        reason: String,
+        timeZone: String = OrganizationRulebookContext.timeZoneIdentifier
+    ) -> String? {
+        let change: [String: Any] = [
+            "id": "",
+            "type": "rescheduled",
+            "author": "",
+            "atMs": epochMilliseconds(at),
+            "fromMs": from.map { epochMilliseconds($0) as Any } ?? NSNull(),
+            "toMs": epochMilliseconds(to),
+            "reason": reason,
+        ]
+        let rows = callJSON("deadlineHistoryLines", arguments: [["history": [change]], timeZone]) as? [[String: Any]]
+        return rows?.first?["text"] as? String
     }
 }
 

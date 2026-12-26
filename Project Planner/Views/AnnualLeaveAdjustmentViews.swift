@@ -77,7 +77,10 @@ struct AnnualLeaveAdjustmentForm: View {
     let remaining: Double?
     /// Online only (§2, Manage Users): the control is disabled offline with `OfflinePolicy.onlineOnlyMessage`.
     var isOnline: Bool = true
-    let onSave: (Double, String) async throws -> Void
+    /// The last argument is called with an answer that came after the wait, and gives whether the form showed it.
+    let onSave: (Double, String, @escaping (AnnualLeaveAdjustmentSave) -> Bool) async throws -> AnnualLeaveAdjustmentSave
+    /// The adjustment is saved and the form closed: nil, or the words of `annualLeaveAdjustmentSaveMessage`.
+    let onSaved: (String?) -> Void
 
     @State private var isOpen = false
     @State private var adds = true
@@ -85,6 +88,8 @@ struct AnnualLeaveAdjustmentForm: View {
     @State private var reason = ""
     @State private var isSaving = false
     @State private var errorText: String?
+    /// The open form is on the screen, so a late answer is seen.
+    @State private var formIsShown = false
 
     private var signedDays: Double { adds ? days : -days }
 
@@ -169,7 +174,32 @@ struct AnnualLeaveAdjustmentForm: View {
             .background(PPColor.card)
             .clipShape(RoundedRectangle(cornerRadius: PPMetrics.cardRadius, style: .continuous))
             .padding(.horizontal, 16)
+            .onAppear { formIsShown = true }
+            .onDisappear { formIsShown = false }
         }
+    }
+
+    /// The form's answer about what was `sent`. False: not shown, so the next press gets it.
+    private func show(_ save: AnnualLeaveAdjustmentSave, sent: (days: Double, reason: String), late: Bool) -> Bool {
+        // A late answer while the next press is under way: that press brings its own.
+        if late, isSaving || !isOpen || !formIsShown { return false }
+        let typedSince = save.isSaved && isOpen && (signedDays != sent.days || reason != sent.reason)
+        let message = CanonicalBusinessEngine.annualLeaveAdjustmentSaveMessage(
+            outcome: save.outcome, storedDays: save.days, kept: save.kept, typedSince: typedSince
+        )
+        guard save.isSaved, !typedSince else {
+            errorText = message
+            Feedback.saved(false)
+            return true
+        }
+        isOpen = false
+        reason = ""
+        days = 1
+        adds = true
+        errorText = nil
+        onSaved(message)
+        Feedback.saved(true)
+        return true
     }
 
     private func save() async {
@@ -180,13 +210,9 @@ struct AnnualLeaveAdjustmentForm: View {
         isSaving = true
         defer { isSaving = false }
         do {
-            try await onSave(signedDays, reason)
-            isOpen = false
-            reason = ""
-            days = 1
-            adds = true
-            errorText = nil
-            Feedback.saved(true)
+            let sent = (days: signedDays, reason: reason)
+            let answer = try await onSave(sent.days, sent.reason) { show($0, sent: sent, late: true) }
+            _ = show(answer, sent: sent, late: false)
         } catch {
             errorText = error.localizedDescription
             Feedback.saved(error: error)

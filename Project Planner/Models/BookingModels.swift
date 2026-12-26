@@ -200,6 +200,12 @@ struct OperativeDayBookingChoice: Equatable, Hashable {
     static func legacy(_ slot: TimeSlot) -> OperativeDayBookingChoice {
         OperativeDayBookingChoice(timeSlot: slot, workStartTime: nil, workEndTime: nil, isBreakRemoved: false, otMultiplierOverride: nil)
     }
+
+    /// What the Custom chip opens the Hours sheet on: the custom hours already there, else the ones typed before AM, PM
+    /// or Full day was picked (`kept`), else the slot on screen as before.
+    static func openedByCustom(_ current: OperativeDayBookingChoice, kept: OperativeDayBookingChoice?) -> OperativeDayBookingChoice {
+        current.timeSlot == .customHours ? current : (kept ?? current)
+    }
 }
 
 /// `nonisolated`: a plain value type the canonical booking readers use off the main actor (`fromStored`, `rawValue`).

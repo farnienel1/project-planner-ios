@@ -181,8 +181,7 @@ struct ScheduleManagerBookingEntry {
 extension ManagerScheduleStore {
     /// Saves the manager bookings of one Schedule booking Confirm in date order. Replace as for labour bookings (review
     /// 1.41 #10): a booking overlapping two selected days is replaced once, on the first day that saves. Every entry
-    /// has its own outcome. No "You've Been Booked" is sent for a manager booking, as the website, Quick add and Book
-    /// labour.
+    /// has its own outcome. A manager booked by somebody else is told by the store (`ManagerBookedNotice`, 1.188.0 point 66).
     func saveScheduleBookings(
         _ entries: [ScheduleManagerBookingEntry],
         labourBookings: [Booking],

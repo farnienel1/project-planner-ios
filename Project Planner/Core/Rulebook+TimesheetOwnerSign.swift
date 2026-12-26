@@ -230,6 +230,12 @@ extension CanonicalBusinessEngine {
         callJSON("timesheetEntryChangeWarning", arguments: [sheet, ["selfSigned": selfSigned]]) as? String
     }
 
+    /// `TIMESHEET_ENTRY_CHANGE_CLEARS_SIGNATURE_MESSAGE`: that sentence by itself.
+    nonisolated static var timesheetEntryChangeClearsSignatureMessage: String {
+        constant("TIMESHEET_ENTRY_CHANGE_CLEARS_SIGNATURE_MESSAGE", as: String.self)
+            ?? "Adding, changing or deleting price work or an expense removes the signature from this timesheet. You will need to sign it again."
+    }
+
     /// `timesheetOwnerEntriesNext({ before, sheet, selfSigned })`: the sheet after the person changed its price work or
     /// expenses, with the signature that change takes off. Nil when the script did not answer.
     nonisolated static func timesheetOwnerEntriesNext(before: [String: Any], sheet: [String: Any], selfSigned: Bool) -> [String: Any]? {

@@ -18,8 +18,12 @@ final class TaskNoticesAndFilePathsTests: XCTestCase {
     ]
 
     func testATaskNoticeKeepsItsRowIdWordsAndPeople() {
+        let bob = UUID(), cat = UUID(), ann = UUID()
         let rows = CanonicalBusinessEngine.taskCreatedNotices(
-            taskId: taskId, title: "Fix door", createdBy: "Ann B", accountIds: ["ANN", "BOB", "CAT"], actor: "ANN", roster: roster
+            taskId: taskId, title: "Fix door", createdBy: "Ann B",
+            assigned: (operatives: [bob, cat], managers: [ann]), actor: "ANN", roster: roster,
+            operatives: [["id": bob.uuidString, "email": "BOB@x.co"], ["id": cat.uuidString, "email": "cat@x.co"]],
+            managers: [["id": ann.uuidString, "email": "ann@x.co"]]
         )
         XCTAssertEqual(rows, [RulebookNoticeRow(
             recipientUserId: "BOB",

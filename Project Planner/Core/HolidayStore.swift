@@ -151,7 +151,8 @@ class HolidayStore: ObservableObject {
     }
 
     /// Queues a partial update of the person's own request (edit of a pending request, or asking to cancel).
-    private func queueUpdate(_ booking: HolidayBooking, fields: [String: Any]) throws {
+    /// `before`: the same fields as the phone last had them (`keptChangeDecision`, RULEBOOK 1.190.0 §2).
+    private func queueUpdate(_ booking: HolidayBooking, fields: [String: Any], before: [String: Any]) throws {
         guard !fields.isEmpty else { return }
         let orgId = try offlineOrganizationId()
         guard let uid = firebaseBackend?.currentUser?.uid,
@@ -164,7 +165,8 @@ class HolidayStore: ObservableObject {
             isCreate: false,
             userId: uid,
             organizationId: orgId,
-            entityId: booking.documentId
+            entityId: booking.documentId,
+            before: OfflineFieldValue.fields(before)
         )
     }
 
@@ -607,7 +609,11 @@ class HolidayStore: ObservableObject {
         if isOffline {
             // RULEBOOK §2: the person's own request is queued and shows Pending sync.
             if let previous = bookings.first(where: { $0.id == booking.id }) {
-                try queueUpdate(booking, fields: Self.changedFields(from: previous, to: booking))
+                try queueUpdate(
+                    booking,
+                    fields: Self.changedFields(from: previous, to: booking),
+                    before: Self.changedFields(from: booking, to: previous)
+                )
                 if let index = bookings.firstIndex(where: { $0.id == booking.id }) {
                     bookings[index] = booking
                 }
@@ -816,9 +822,12 @@ class HolidayStore: ObservableObject {
         }
     }
 
-    func requestCancellation(_ booking: HolidayBooking, by userId: String) async {
+    /// Returns when the cancellation was asked for, as stored: its notices are about this request (RULEBOOK 1.188.0 §13).
+    @discardableResult
+    func requestCancellation(_ booking: HolidayBooking, by userId: String) async -> Date {
         var updated = booking
-        updated.cancellationRequestedAt = Date()
+        let requestedAt = Date()
+        updated.cancellationRequestedAt = requestedAt
         updated.cancellationRequestedByUserId = userId
         updated.updatedAt = Date()
         do {
@@ -826,6 +835,7 @@ class HolidayStore: ObservableObject {
         } catch {
             errorMessage = error.localizedDescription
         }
+        return requestedAt
     }
 
     /// An approver refuses a cancellation request (RULEBOOK §9): the leave stays approved and the request fields are

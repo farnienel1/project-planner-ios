@@ -196,6 +196,17 @@ enum ScheduleWeekGrid {
         return nil
     }
 
+    /// RULEBOOK 1.127.0 §21 (`scheduleQuickAddTarget`, `answer`): a manager or admin who is also on the Operatives list
+    /// is a labour booking on Quick Add, as in Schedule booking and on the website, under the id the rulebook names, so
+    /// two apps never file one person twice. Everybody else is returned as they are.
+    static func filed(_ person: ScheduleWeekPerson, by answer: RulebookQuickAddTarget?) -> ScheduleWeekPerson {
+        guard let answer, answer.collection == "bookings", !person.savesAsOperativeBooking, person.bookable else { return person }
+        var filed = person
+        filed.savesAsOperativeBooking = true
+        filed.saveOperativeId = Booking.internalOperativeId(for: answer.personId)
+        return filed
+    }
+
     /// Full day, AM, and PM clocks from the shared weekday halves.
     static func slotClocks(policy: OrgPayrollTimePolicy) -> ScheduleQuickAddClocks? {
         guard let windows = CanonicalBusinessEngine.halfDayWindows(CanonicalStandardDayInput(policy: policy)) else {

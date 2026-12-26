@@ -189,14 +189,24 @@ class NotificationService: ObservableObject {
         await task.value
     }
 
+    /// RULEBOOK §13 (`materialCutOffReminderPlan`): everybody whose level is not operative. The level is the
+    /// rulebook's (`rosterListKind`), so a person with no level flag reads as a manager and is reminded too.
+    static func receivesMaterialCutOffReminder(_ user: AppUser) -> Bool {
+        !user.appearsOnOperativesList
+    }
+
+    /// RULEBOOK §13 (`qualificationExpiryReminders`): an operative is reminded of their own qualifications, everybody
+    /// else of those of the people they line-manage. By the same level.
+    static func remindedOfOwnQualifications(_ user: AppUser) -> Bool {
+        user.appearsOnOperativesList
+    }
+
     private func performDailyMaterialCutOffReminderRefresh() async {
         guard let userStore, let currentUser = userStore.currentUser else {
             await LocalNotificationService.shared.removeAllMaterialCutOffReminders()
             return
         }
-        let roleCanReceive = !currentUser.permissions.operativeMode &&
-            (currentUser.isSuperAdmin || currentUser.permissions.adminAccess || currentUser.permissions.manager || currentUser.role == .manager || currentUser.role == .admin)
-        guard roleCanReceive else {
+        guard Self.receivesMaterialCutOffReminder(currentUser) else {
             await LocalNotificationService.shared.removeAllMaterialCutOffReminders()
             return
         }
@@ -340,7 +350,7 @@ class NotificationService: ObservableObject {
 
         let myIds = myIdKeys
 
-        if currentUser.permissions.operativeMode {
+        if Self.remindedOfOwnQualifications(currentUser) {
             if let own = qualificationReminderItems(for: currentUser, operatives: operativeStore.allOperatives, roster: orgUsers) {
                 await scheduleQualificationExpiryReminders(
                     personKey: own.personKey, personName: currentUser.fullName, items: own.items, audience: .operative
@@ -499,47 +509,6 @@ class NotificationService: ObservableObject {
 
     // MARK: - Notification Creation
     
-    func notifyBookingCreated(
-        bookingId: UUID,
-        operativeId: UUID,
-        projectName: String,
-        date: Date,
-        createdBy: String,
-        projectId: UUID? = nil,
-        catalogue: String? = nil
-    ) async {
-        guard let firebaseBackend = firebaseBackend,
-              let organizationId = firebaseBackend.currentOrganization?.firestoreDocumentId else { return }
-        
-        // Notify the specific person who was booked
-        guard let userStore = userStore else { return }
-        await userStore.loadOrganizationUsers()
-        // RULEBOOK 1.16.0 §13 `bookingCreatedRecipients(bookedIds, booker, roster, catalogue)`: the booked id as stored
-        // (an operatives row, a uid or a former id) resolves to the person's account; never the booker, so booking
-        // yourself writes nothing.
-        let storedOperativeId = Booking.operativeMatchKey(for: operativeId)
-        guard let canonicalUserId = CanonicalBusinessEngine.bookingCreatedRecipients(
-            bookedIds: [storedOperativeId],
-            booker: actorPerson,
-            roster: recipientRoster,
-            catalogue: recipientCatalogue
-        )?.first else { return }
-        let dedupeId = syntheticNotificationId(from: "bookingCreated|\(bookingId.uuidString)|\(canonicalUserId)")
-        let notification = AppNotification(
-            id: dedupeId,
-            organizationId: organizationId,
-            type: .bookingCreated,
-            title: "You've Been Booked",
-            message: "\(createdBy) booked you for \(projectName) on \(date.formatted(date: .abbreviated, time: .omitted))",
-            userId: canonicalUserId,
-            relatedId: projectId ?? bookingId,
-            requiresPermission: nil,
-            dayKey: CanonicalBusinessEngine.dayKey(for: date),
-            catalogue: catalogue
-        )
-        await saveNotification(notification)
-    }
-    
     // RULEBOOK 1.10.0 §13: no ownerless "New Booking Created" row (a row without `userId` is not an inbox row).
     // Booked people are told by `notifyBookedUsers` (`bookingCreatedRecipients`).
 
@@ -567,44 +536,72 @@ class NotificationService: ObservableObject {
             await userStore.loadOrganizationUsers()
         }
         
-        // RULEBOOK 1.16.0 §13 `bookingCreatedRecipients(bookedIds, booker, roster, catalogue)`: each booked id as
-        // stored (operatives row, uid, former or same-email id) resolves to the person's signed-in account inside the
-        // rule (`notificationRecipientAccountId`); never the booker, so booking yourself writes nothing.
+        // RULEBOOK 1.188.0 §13 `bookingCreatedNotices`: one row for each person, never the booker, in the words of the
+        // website. Each booked id as stored (operatives row, uid, former or same-email id) resolves to the person's
+        // signed-in account inside the rule.
         _ = operativeStore
-        let booker = actorPerson
-        let roster = recipientRoster
-        let operativesCatalogue = recipientCatalogue
-        for recipient in recipients {
-            guard let canonicalUserId = CanonicalBusinessEngine.bookingCreatedRecipients(
-                bookedIds: [Booking.operativeMatchKey(for: recipient.operativeId)],
-                booker: booker,
-                roster: roster,
-                catalogue: operativesCatalogue
-            )?.first else { continue }
-            let dateText = recipient.dates
-                .sorted()
-                .map { $0.formatted(date: .abbreviated, time: .omitted) }
-                .joined(separator: ", ")
-            let message = dateText.isEmpty
-                ? "\(bookedBy) booked you for \(projectName)."
-                : "\(bookedBy) booked you for \(projectName) on \(dateText)."
-            let dedupeKey = "bookedUsers|\(canonicalUserId)|\(recipient.operativeId.uuidString)|\(projectName.lowercased())|\(dateText.lowercased())"
-            let dedupeRelatedId = syntheticNotificationId(from: "bookedUsersRelated|\(dedupeKey)")
-            
-            let day = recipient.dates.sorted().first
-            let notification = AppNotification(
-                id: syntheticNotificationId(from: dedupeKey),
-                organizationId: organizationId,
-                type: .bookingCreated,
-                title: "You've Been Booked",
-                message: message,
-                userId: canonicalUserId,
-                relatedId: projectId ?? dedupeRelatedId,
-                requiresPermission: nil,
-                dayKey: day.map { CanonicalBusinessEngine.dayKey(for: $0) },
-                catalogue: catalogue
+        var job: [String: Any] = ["siteName": projectName]
+        if let projectId {
+            let stored = ((projectStore?.projects ?? []) + (projectStore?.smallWorks ?? [])).first { $0.id == projectId }
+            job["id"] = stored?.documentId ?? JobKeys.storedJobId(for: projectId)
+            if let stored { job["jobNumber"] = stored.jobNumber }
+        }
+        await writeBookingCreated(
+            recipients.map { recipient in
+                RulebookBookedDays(
+                    personId: Booking.operativeMatchKey(for: recipient.operativeId),
+                    dayKeys: recipient.dates.map { CanonicalBusinessEngine.dayKey(for: $0) }
+                )
+            },
+            bookedBy: bookedBy, job: job, place: nil, catalogue: catalogue, organizationId: organizationId
+        )
+    }
+
+    /// RULEBOOK 1.188.0 §13 (point 66): the managers of these new manager bookings, all at the same place, are told. Nothing
+    /// is sent once another person or company is open.
+    func notifyManagersBooked(_ bookings: [ManagerSiteBooking], session: CancelledNoticeSession, organizationId: String) async {
+        guard let first = bookings.first else { return }
+        if let userStore, userStore.organizationUsers.isEmpty { await userStore.loadOrganizationUsers() }
+        guard session.isStill(cancelledNoticeSession),
+              organizationIdsMatch(firebaseBackend?.currentOrganization?.firestoreDocumentId, organizationId) else { return }
+        let input = CancelledBookingInput(first)
+        let known = cancelledBookingJob(input)
+        await writeBookingCreated(
+            bookings.map { RulebookBookedDays(personId: $0.userId, dayKeys: [OrganizationRulebookContext.dayKey($0.date)]) },
+            bookedBy: userStore?.currentUser?.noticeName ?? "",
+            job: known ?? input.jobId.map { ["id": $0] },
+            place: ManagerBookedNotice.place(first).place,
+            catalogue: known?["collection"] as? String ?? (input.jobId == nil ? nil : (input.locationType == "small_work" ? "smallWorks" : "projects")),
+            organizationId: organizationId
+        )
+    }
+
+    private func writeBookingCreated(
+        _ booked: [RulebookBookedDays],
+        bookedBy: String,
+        job: [String: Any]?,
+        place: [String: Any]?,
+        catalogue: String?,
+        organizationId: String
+    ) async {
+        let rows = CanonicalBusinessEngine.bookingCreatedNotices(
+            booked: booked, booker: actorPerson, roster: recipientRoster, operatives: recipientCatalogue,
+            bookedBy: bookedBy, job: job.map { $0.filter { ["id", "jobNumber", "siteName"].contains($0.key) } }, place: place
+        )
+        for row in rows {
+            await saveNotification(
+                AppNotification(
+                    id: row.id,
+                    organizationId: organizationId,
+                    type: .bookingCreated,
+                    title: row.title,
+                    message: row.message,
+                    userId: row.recipientUserId,
+                    relatedKey: row.relatedId,
+                    dayKey: row.dayKey,
+                    catalogue: catalogue
+                )
             )
-            await saveNotification(notification)
         }
     }
     
@@ -688,7 +685,8 @@ class NotificationService: ObservableObject {
             title: "Operative deleted",
             message: "\(name) was deleted.",
             relatedId: nil,
-            dedupeKey: "operativeDeleted|\(userId)"
+            // RULEBOOK 1.188.0 §13 (81): every deletion is a new notice, also of somebody who came back under the same login.
+            dedupeKey: "operativeDeleted|\(userId)|\(UUID().uuidString)"
         )
     }
 
@@ -960,6 +958,29 @@ class NotificationService: ObservableObject {
         }
     }
     
+    /// The rows `ramsSignatureWrite` gives for a press of "Send for signatures" (RULEBOOK 1.188.0 §39, point 69), written
+    /// as they are, each once at its own id. Called only once the save went through.
+    func writeToolboxNotices(_ notices: [RulebookToolboxNotice], isSmallWorks: Bool) async {
+        guard let organizationId = firebaseBackend?.currentOrganization?.firestoreDocumentId else { return }
+        var written = Set<UUID>()
+        for notice in notices {
+            guard let id = notice.id, written.insert(id).inserted else { continue }
+            await saveNotification(
+                AppNotification(
+                    id: id,
+                    organizationId: organizationId,
+                    type: .toolboxTalkIssued,
+                    title: notice.title,
+                    message: notice.message,
+                    userId: notice.userId,
+                    relatedKey: notice.relatedId,
+                    catalogue: isSmallWorks ? "smallWorks" : "projects"
+                ),
+                onlyIfMissing: true
+            )
+        }
+    }
+
     /// Notifies the admins (`companyActivityRecipients`, never the person who dismissed it) when a warning is
     /// dismissed. Appears in their notification centre. RULEBOOK 1.149.0 §5 `warningRemovedNotice`: its words, the
     /// warning's own key, and one row per dismissal, so a retry never tells an admin twice.
@@ -1026,48 +1047,19 @@ class NotificationService: ObservableObject {
         guard let firebaseBackend = firebaseBackend,
               let organizationId = firebaseBackend.currentOrganization?.firestoreDocumentId else { return }
         
-        // Notify only the specific operatives assigned to this task
-        // We need to match operative IDs to AppUser emails
         if let userStore = userStore, let operativeStore = operativeStore {
-            // Load organization users to find operative user IDs
             await userStore.loadOrganizationUsers()
-            
-            // Get operatives from operativeStore to match by ID
-            let operatives = operativeStore.allOperatives
-            
-            var assignedAccountIds: [String] = []
-            for operativeId in assignedOperativeIds {
-                // Find the operative by ID
-                if let operative = operatives.first(where: { $0.id == operativeId }) {
-                    // Find the AppUser for this operative by matching email
-                    if let operativeUser = userStore.organizationUsers.first(where: { user in
-                        user.email.lowercased() == operative.email.lowercased() && user.permissions.operativeMode
-                    }) {
-                        assignedAccountIds.append(operativeUser.id)
-                    }
-                }
-            }
-
-            let managers = operativeStore.allManagers
-            for managerId in assignedManagerIds {
-                guard let manager = managers.first(where: { $0.id == managerId }) else { continue }
-                if let managerUser = userStore.organizationUsers.first(where: { user in
-                    user.email.lowercased() == manager.email.lowercased() && !user.permissions.operativeMode
-                }) {
-                    assignedAccountIds.append(managerUser.id)
-                }
-            }
-
-            // Who is told is as before: these accounts, each resolved to the person's signed-in account, without the
-            // creator (`excludeActor`). The rows are `taskCreatedNotices`. Web also matches people this lookup misses:
-            // a question for the owner, not changed here.
+            // RULEBOOK 1.188.0 §13 (78) `taskCreatedNotices`: who is told and in what words. An active account that is
+            // assigned, or has the email of an assigned Operatives or Managers row, whatever its role; never the creator.
             let rows = CanonicalBusinessEngine.taskCreatedNotices(
                 taskId: taskId.uuidString,
                 title: taskTitle,
                 createdBy: createdBy,
-                accountIds: idsWithoutActor(assignedAccountIds),
+                assigned: (operatives: assignedOperativeIds, managers: assignedManagerIds),
                 actor: actorPerson,
-                roster: recipientRoster
+                roster: recipientRoster,
+                operatives: operativeStore.allOperatives.map { ["id": $0.id.uuidString, "email": $0.email] },
+                managers: operativeStore.allManagers.map { ["id": $0.id.uuidString, "email": $0.email] }
             )
             for row in rows {
                 await saveNotification(AppNotification(
@@ -1120,41 +1112,73 @@ class NotificationService: ObservableObject {
     }
 
     /// Writes reminder + due-today inbox rows for every assignee so they appear in Notification Center,
-    /// not only as OS banners. `createdAt` is the fire time; future rows stay hidden until then.
+    /// not only as OS banners. Each shows from its own time. When Deadlines is opened: a row that stands is left as it is.
     func syncDeadlineInboxNotifications(items: [DLDeadline], projectName: String) async {
-        guard let firebaseBackend = firebaseBackend,
-              let organizationId = firebaseBackend.currentOrganization?.firestoreDocumentId else { return }
-
+        guard let organizationId = firebaseBackend?.currentOrganization?.firestoreDocumentId else { return }
         for item in items {
-            guard item.status != .complete else { continue }
-            // When they fire and in what words: `deadlineReminderNotices` (RULEBOOK §13), the organisation's day.
-            let notices = DeadlineLocalNotifications.notices(for: item, projectName: projectName)
-            for rawId in item.assigneeUserIds {
-                // Scheduled notice (nobody caused it): `notificationRecipientAccountId` — the assignee's signed-in
-                // account; an id the roster cannot resolve is dropped (RULEBOOK 1.16.0 §13).
-                guard let canonicalUserId = CanonicalBusinessEngine.notificationRecipientAccountId(
-                    rawId,
-                    roster: recipientRoster,
-                    catalogue: recipientCatalogue
-                ) else { continue }
-
-                for notice in notices {
-                    let kind = notice.isDue ? "deadlineDue" : "deadlineReminder"
-                    let notification = AppNotification(
-                        id: syntheticNotificationId(from: "\(kind)|\(item.id.uuidString)|\(canonicalUserId)"),
-                        organizationId: organizationId,
-                        type: notice.isDue ? .deadlineDue : .deadlineReminder,
-                        title: notice.title,
-                        message: notice.message,
-                        userId: canonicalUserId,
-                        relatedId: item.id,
-                        createdAt: notice.fireAt,
-                        requiresPermission: nil
-                    )
-                    await saveNotification(notification, deliverLocalPush: false, preserveExistingReadState: true, stampsActor: false)
-                }
+            let input = deadlineReminderRowsInput(item, projectName: projectName, organizationId: organizationId)
+            for row in CanonicalBusinessEngine.deadlineReminderRowPlan(input) {
+                await writeDeadlineReminderRow(row, organizationId: organizationId)
             }
         }
+    }
+
+    /// RULEBOOK 1.188.0 §13 (67): the rows of a deadline that was just saved. An admin's save first takes back the rows that
+    /// are for another day now and have not shown yet (nobody else may); after anybody else's save the row for the new day
+    /// goes under `ifTaken` when one stands. `previous`: as the person opened it, nil for a new one.
+    func saveDeadlineReminderRows(previous: DLDeadline?, deadline: DLDeadline, projectName: String, organizationId: String) async {
+        guard let firebaseBackend else { return }
+        let input = deadlineReminderRowsInput(deadline, projectName: projectName, organizationId: organizationId)
+        // No answer from the server: as somebody who is not an admin.
+        var stored: [StoredDeadlineReminderRow]?
+        if userStore?.currentUser?.permissionLevel == .admin {
+            stored = try? await firebaseBackend.inboxRowsAbout(relatedId: deadline.id.uuidString, organizationId: organizationId)
+        }
+        if let standing = stored {
+            var gone = Set<String>()
+            for id in CanonicalBusinessEngine.deadlineReminderRowsToDelete(input, stored: standing) {
+                let deleted = try? await firebaseBackend.deleteInboxRowToCome(id: id, organizationId: organizationId)
+                if deleted == true { gone.insert(id) }
+            }
+            stored = standing.filter { !gone.contains($0.id) }
+        }
+        let rows = CanonicalBusinessEngine.deadlineReminderRowPlan(input, previous: previous?.saveDocument, stored: stored)
+        for row in rows {
+            await writeDeadlineReminderRow(row, organizationId: organizationId)
+        }
+    }
+
+    private func deadlineReminderRowsInput(
+        _ item: DLDeadline, projectName: String, organizationId: String
+    ) -> DeadlineReminderRowsInput {
+        DeadlineReminderRowsInput(
+            organizationId: organizationId, deadline: item.saveDocument, jobName: projectName,
+            timeZone: OrganizationRulebookContext.timeZoneIdentifier, roster: recipientRoster, catalogue: recipientCatalogue,
+            now: Date()
+        )
+    }
+
+    /// Creates the row at its id, or at `ifTaken` when one stands there. Never a banner on this phone, and nobody caused it.
+    private func writeDeadlineReminderRow(_ row: RulebookDeadlineReminderRow, organizationId: String) async {
+        guard let firebaseBackend else { return }
+        func notification(_ id: UUID) -> AppNotification {
+            AppNotification(
+                id: id, organizationId: organizationId, type: row.isDue ? .deadlineDue : .deadlineReminder,
+                title: row.title, message: row.message, userId: row.userId, relatedKey: row.relatedId, createdAt: row.showsAt
+            )
+        }
+        do {
+            let created = try await firebaseBackend.saveNotification(notification(row.id), organizationId: organizationId)
+            if created { return }
+        } catch {
+            guard FirebaseBackend.isPermissionDenied(error) else {
+                print("🔥🔥🔥 DEBUG: [DEADLINE ROW] not written: \(error)")
+                return
+            }
+        }
+        // It stands already: another person's row cannot be read, so the write was refused.
+        guard let takenId = row.ifTakenId else { return }
+        _ = try? await firebaseBackend.saveNotification(notification(takenId), organizationId: organizationId)
     }
 
     /// `excludeUserIdMatchingRequester` should be the Firebase Auth uid (or app user id) of the person who submitted the request.
@@ -1168,6 +1192,7 @@ class NotificationService: ObservableObject {
         requesterUserId: String? = nil,
         excludeUserIdMatchingRequester: String? = nil,
         cancellation: Bool = false,
+        cancellationRequestedAt: Date? = nil,
         organizationId requestedOrganizationId: String? = nil
     ) async {
         guard let firebaseBackend = firebaseBackend else { return }
@@ -1187,12 +1212,6 @@ class NotificationService: ObservableObject {
             }
             otherRoster = roster.users
         }
-        // Same copy and key as web `buildHolidayRequestSubmittedNotifications` (request or cancellation).
-        let dateRange = AnnualLeaveNoticeText.requestRange(start: startDate, end: endDate)
-        let keyPrefix = cancellation ? "holidayCancellation" : "holidaySubmitted"
-        let title = cancellation ? "Annual Leave Cancellation" : "Annual Leave Request"
-        let what = cancellation ? "annual leave cancellation" : "annual leave"
-
         let recipients = await holidayRequestTargets(
             requesterUserId: requesterUserId ?? excludeUserIdMatchingRequester,
             assignedManagerUserId: assignedManagerUserId,
@@ -1200,13 +1219,22 @@ class NotificationService: ObservableObject {
         )
         print("🔥🔥🔥 DEBUG: [HOLIDAY NOTIFY SUBMIT] bookingId=\(bookingId.uuidString) operative=\(operativeName) assignedManager=\(assignedManagerUserId ?? "nil") recipients=\(recipients)")
         for targetId in recipients {
-            let dedupeId = syntheticNotificationId(from: "\(keyPrefix)|\(bookingId.uuidString)|\(targetId)")
+            // RULEBOOK 1.188.0 §13 (80) `holidayRequestNotice`: its words and its id, which has the time of a request to
+            // cancel, so a second request about the same leave is told as well.
+            guard let row = CanonicalBusinessEngine.holidayRequestNotice(
+                approverUserId: targetId, holidayId: bookingId.uuidString, requesterName: operativeName,
+                startDate: startDate, endDate: endDate,
+                cancellation: cancellation, cancellationRequestedAt: cancellationRequestedAt
+            ) else {
+                print("🔥🔥🔥 DEBUG: [HOLIDAY NOTIFY SUBMIT] holidayRequestNotice did not answer; no notice written")
+                continue
+            }
             let toManager = AppNotification(
-                id: dedupeId,
+                id: row.id,
                 organizationId: organizationId,
                 type: .holidayRequestSubmitted,
-                title: title,
-                message: "\(operativeName) requested \(what) \(dateRange). Tap to review.",
+                title: row.title,
+                message: row.message,
                 userId: targetId,
                 relatedId: bookingId,
                 requiresPermission: nil
@@ -1216,38 +1244,6 @@ class NotificationService: ObservableObject {
                 deliverLocalPush: isOpenOrganization,
                 organizationId: isOpenOrganization ? nil : organizationId
             )
-        }
-    }
-
-    func notifyHolidayRequestSubmittedByUser(
-        bookingId: UUID,
-        requesterUserId: String,
-        requesterName: String,
-        startDate: Date,
-        endDate: Date,
-        assignedManagerUserId: String?
-    ) async {
-        guard let firebaseBackend = firebaseBackend,
-              let organizationId = firebaseBackend.currentOrganization?.firestoreDocumentId else { return }
-        let dateRange = AnnualLeaveNoticeText.requestRange(start: startDate, end: endDate)
-        let recipients = await holidayRequestTargets(
-            requesterUserId: requesterUserId,
-            assignedManagerUserId: assignedManagerUserId
-        )
-        print("🔥🔥🔥 DEBUG: [HOLIDAY NOTIFY SUBMIT_BY_USER] bookingId=\(bookingId.uuidString) requester=\(requesterName) assignedManager=\(assignedManagerUserId ?? "nil") recipients=\(recipients)")
-        for targetId in recipients {
-            let dedupeId = syntheticNotificationId(from: "holidaySubmitted|\(bookingId.uuidString)|\(targetId)")
-            let toManager = AppNotification(
-                id: dedupeId,
-                organizationId: organizationId,
-                type: .holidayRequestSubmitted,
-                title: "Annual Leave Request",
-                message: "\(requesterName) requested annual leave \(dateRange). Tap to review.",
-                userId: targetId,
-                relatedId: bookingId,
-                requiresPermission: nil
-            )
-            await saveNotification(toManager)
         }
     }
 
@@ -1463,7 +1459,7 @@ class NotificationService: ObservableObject {
         actionVerb: String = "approved",
         message: String? = nil,
         relatedId: UUID? = nil,
-        leave: (kind: String, holidayId: String)? = nil
+        leave: LeavePeerDecision? = nil
     ) async {
         guard let organizationId = firebaseBackend?.currentOrganization?.firestoreDocumentId else { return }
         let peers = CanonicalBusinessEngine.lineManagerPeerRecipients(

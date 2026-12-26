@@ -761,6 +761,8 @@ struct DLRescheduleSheet: View {
                     }
 
                     DatePicker("", selection: $newDate, displayedComponents: .date)
+                        .environment(\.calendar, OrganizationRulebookContext.calendar)
+                        .environment(\.timeZone, OrganizationRulebookContext.timeZone)
                         .accessibilityIdentifier("dlReschedule.datePicker")
                         .datePickerStyle(.graphical)
                         .tint(PPColor.brand)
@@ -958,6 +960,12 @@ struct DLEditDeadlineScreen: View {
         return due
     }
 
+    /// `deadlineFormTrades`: with this deadline's own trade when it is spelled like none of them.
+    private var offeredTrades: [String] {
+        let offered = CanonicalBusinessEngine.deadlineFormTrades(existing?.trade)
+        return offered.isEmpty ? tradeOptions : offered
+    }
+
     private var livePeople: [DLPerson] { people.filter(\.isLive) }
     private var extraPeople: [DLPerson] {
         let q = extraSearch.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -1120,6 +1128,8 @@ struct DLEditDeadlineScreen: View {
                     DLFieldRow(icon: "calendar", tint: HS.blue, label: "Starts") {
                         DatePicker("", selection: $start, displayedComponents: .date)
                             .closesCalendarOnDayPick(start)
+                            .environment(\.calendar, OrganizationRulebookContext.calendar)
+                            .environment(\.timeZone, OrganizationRulebookContext.timeZone)
                             .accessibilityIdentifier("dlEditDeadlineScreen.datePicker")
                             .labelsHidden().tint(PPColor.brand)
                     }
@@ -1128,6 +1138,8 @@ struct DLEditDeadlineScreen: View {
                 DLFieldRow(icon: "flag.checkered", tint: PPColor.brand, label: "Due") {
                     DatePicker("", selection: $due, displayedComponents: .date)
                         .closesCalendarOnDayPick(due)
+                        .environment(\.calendar, OrganizationRulebookContext.calendar)
+                        .environment(\.timeZone, OrganizationRulebookContext.timeZone)
                         .onChange(of: due) { _, _ in duePicked = true }
                         .accessibilityIdentifier("dlEditDeadlineScreen.datePicker2")
                         .labelsHidden().tint(PPColor.brand)
@@ -1192,7 +1204,7 @@ struct DLEditDeadlineScreen: View {
             HSRowGroup {
                 DLFieldRow(icon: "wrench.and.screwdriver.fill", tint: HS.blue, label: "Trade") {
                     Menu {
-                        ForEach(tradeOptions, id: \.self) { t in
+                        ForEach(offeredTrades, id: \.self) { t in
                             Button(t) { HSHaptic.select(); trade = t }
                                 .accessibilityIdentifier("dlEditDeadlineScreen.row.\(t).\(AccessibilityID.token(t))")
                         }
