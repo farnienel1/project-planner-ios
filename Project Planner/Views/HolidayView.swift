@@ -2323,6 +2323,8 @@ struct HolidayView: View {
             holidayStore.errorMessage = nil
             let requestedAt = await holidayStore.requestCancellation(booking, by: uid)
             guard holidayStore.errorMessage == nil else {
+                errorMessage = holidayStore.errorMessage
+                showError = true
                 Feedback.play(.actionRefused)
                 return
             }

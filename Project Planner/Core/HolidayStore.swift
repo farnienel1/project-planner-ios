@@ -111,23 +111,10 @@ class HolidayStore: ObservableObject {
         BookingWriteSession(organizationId: orgId)
     }
 
-    /// The signed-in person's own request: only those are queued offline. Deciding or booking leave for someone
-    /// else is an approval (online only, `approvals.annual_leave`).
-    private func isOwnRequest(_ booking: HolidayBooking) -> Bool {
-        guard let uid = firebaseBackend?.currentUser?.uid, !uid.isEmpty else { return false }
-        return booking.userId == uid
-    }
-
     private func offlineOrganizationId() throws -> String {
         if let orgId = firebaseBackend?.currentOrganization?.firestoreDocumentId, !orgId.isEmpty { return orgId }
         if let orgId = firebaseBackend?.resolvedOrganizationIdForOfflineWrites(), !orgId.isEmpty { return orgId }
         throw NSError(domain: "HolidayStore", code: 404, userInfo: [NSLocalizedDescriptionKey: "Organization not loaded yet. Please try again in a moment."])
-    }
-
-    /// Offline and not the person's own request: refused with the online-only message.
-    private func requireOnlineUnlessOwn(_ booking: HolidayBooking) throws {
-        guard isOffline, !isOwnRequest(booking) else { return }
-        throw NSError(domain: "HolidayStore", code: 503, userInfo: [NSLocalizedDescriptionKey: OfflinePolicy.onlineOnlyMessage])
     }
 
     /// Queues the person's own new request (`holidayRequestWriteFields`) and keeps it on screen as Pending sync.
@@ -148,26 +135,6 @@ class HolidayStore: ObservableObject {
         bookings.removeAll { $0.id == create.stored.id }
         bookings.append(create.stored)
         return create.stored
-    }
-
-    /// Queues a partial update of the person's own request (edit of a pending request, or asking to cancel).
-    /// `before`: the same fields as the phone last had them (`keptChangeDecision`, RULEBOOK 1.190.0 §2).
-    private func queueUpdate(_ booking: HolidayBooking, fields: [String: Any], before: [String: Any]) throws {
-        guard !fields.isEmpty else { return }
-        let orgId = try offlineOrganizationId()
-        guard let uid = firebaseBackend?.currentUser?.uid,
-              let queued = OfflineFieldValue.fields(fields) else {
-            throw NSError(domain: "HolidayStore", code: 503, userInfo: [NSLocalizedDescriptionKey: OfflinePolicy.onlineOnlyMessage])
-        }
-        OfflineOutboxStore.shared.enqueueAnnualLeaveRequest(
-            documentPath: "organizations/\(orgId)/holidayBookings/\(booking.documentId)",
-            fields: queued,
-            isCreate: false,
-            userId: uid,
-            organizationId: orgId,
-            entityId: booking.documentId,
-            before: OfflineFieldValue.fields(before)
-        )
     }
 
     // MARK: Live listener (RULEBOOK §1, §5, §9, §10; 1.56.0 `leaveQueryPlan`)
@@ -604,25 +571,13 @@ class HolidayStore: ObservableObject {
 
     /// A new booking creates one document (`holidayRequestWriteFields`). A booking already in the store
     /// writes only the fields that changed (partial update + `WriteMetadata`), never a full merge-set.
-    func saveBooking(_ booking: HolidayBooking) async throws {
-        guard let fb = firebaseBackend else { return }
-        try requireOnlineUnlessOwn(booking)
-        if isOffline {
-            // RULEBOOK §2: the person's own request is queued and shows Pending sync.
-            if let previous = bookings.first(where: { $0.id == booking.id }) {
-                try queueUpdate(
-                    booking,
-                    fields: Self.changedFields(from: previous, to: booking),
-                    before: Self.changedFields(from: booking, to: previous)
-                )
-                if let index = bookings.firstIndex(where: { $0.id == booking.id }) {
-                    bookings[index] = booking
-                }
-            } else {
-                _ = try queueCreate(booking)
-            }
-            return
+    /// Changing leave between full and half day and asking to cancel it are online only (RULEBOOK §2, owner decision
+    /// 14 Dec): refused offline and never held for later. A change an older build queued is still sent by the outbox.
+    func saveBooking(_ booking: HolidayBooking, action: OfflineAction = .annualLeaveChangeSlot) async throws {
+        guard OfflinePolicy.isEnabled(action, isOnline: !isOffline) else {
+            throw OnlineOnlyActionError(actionId: action.rawValue)
         }
+        guard let fb = firebaseBackend else { return }
         let orgId = try await resolveOrganizationId()
         let session = writeSession(orgId)
         if let previous = bookings.first(where: { $0.id == booking.id }) {
@@ -862,7 +817,7 @@ class HolidayStore: ObservableObject {
         updated.cancellationRequestedByUserId = userId
         updated.updatedAt = Date()
         do {
-            try await saveBooking(updated)
+            try await saveBooking(updated, action: .annualLeaveCancelRequest)
         } catch {
             errorMessage = error.localizedDescription
         }
