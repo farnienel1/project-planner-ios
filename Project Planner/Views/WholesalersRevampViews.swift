@@ -46,19 +46,7 @@ struct WholesalersListContent: View {
     @State private var showingAdd = false
     @State private var sendRecords: [MaterialSendRecord] = []
 
-    private var filtered: [Wholesaler] {
-        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let sorted = wholesalers.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-        guard !q.isEmpty else { return sorted }
-        return sorted.filter { wholesaler in
-            wholesaler.name.localizedCaseInsensitiveContains(q)
-                || (wholesaler.trade?.localizedCaseInsensitiveContains(q) ?? false)
-                || (wholesaler.cityFromAddress?.localizedCaseInsensitiveContains(q) ?? false)
-                || wholesaler.contacts.contains {
-                    $0.name.localizedCaseInsensitiveContains(q) || $0.email.localizedCaseInsensitiveContains(q)
-                }
-        }
-    }
+    private var filtered: [Wholesaler] { Wholesaler.shown(wholesalers, query: searchText) }
 
     private var totalContacts: Int {
         wholesalers.reduce(0) { $0 + $1.contacts.count }
@@ -1047,6 +1035,8 @@ struct WholesalerEditorSheet: View {
     @State private var accountNumber = ""
     @State private var contacts: [WholesalerContact] = []
     @State private var isSaving = false
+    /// Why the save was refused: the wholesaler was deleted on another device.
+    @State private var refusal: String?
     @State private var showingDeleteConfirmation = false
 
     private var isEdit: Bool {
@@ -1058,6 +1048,12 @@ struct WholesalerEditorSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
+                    if let refusal {
+                        Text(refusal)
+                            .font(.footnote)
+                            .foregroundStyle(PPColor.danger)
+                            .accessibilityIdentifier("wholesalerEditor.refusal")
+                    }
                     sectionHeader("WHOLESALER DETAILS")
                     VStack(spacing: 0) {
                         editorField(icon: "building.2.fill", tint: WholesalersTheme.chipIndigoBg, label: "Name", text: $name, required: true)
@@ -1293,6 +1289,7 @@ struct WholesalerEditorSheet: View {
     private func save() async {
         guard canSave else { return }
         isSaving = true
+        refusal = nil
         ensurePrimary()
         let trimmedContacts = contacts.filter {
             !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -1332,6 +1329,7 @@ struct WholesalerEditorSheet: View {
         } catch {
             await MainActor.run {
                 isSaving = false
+                if error is RecordDeletedElsewhereError { refusal = RecordDeletedElsewhereError.message }
                 Feedback.saved(false)
             }
         }

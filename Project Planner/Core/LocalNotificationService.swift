@@ -269,7 +269,8 @@ class LocalNotificationService {
         includeSaturday: Bool,
         includeSunday: Bool
     ) async {
-        let scheduleKey = "\(hour):\(minute):\(includeSaturday):\(includeSunday)"
+        // A changed organisation time zone sets the reminders again.
+        let scheduleKey = "\(hour):\(minute):\(includeSaturday):\(includeSunday):\(OrganizationRulebookContext.timeZoneIdentifier)"
         if lastMaterialCutoffScheduleKey == scheduleKey {
             return
         }
@@ -417,6 +418,8 @@ enum MaterialCutOffReminderPlan {
     ) -> Replacement {
         let slots = weekdays(includeSaturday: includeSaturday, includeSunday: includeSunday).map { weekday in
             var components = DateComponents()
+            // The cut-off is the organisation's clock and weekday (RULEBOOK §4.7, §13), wherever the phone is.
+            components.timeZone = OrganizationRulebookContext.timeZone
             components.weekday = weekday
             components.hour = hour
             components.minute = minute

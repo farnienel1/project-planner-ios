@@ -417,6 +417,32 @@ enum TaskPeopleRulebook {
         return (nextManagers, nextOperatives)
     }
 
+    /// Point 98, `newTaskAssignees`: the signed-in person's own row for a new task, one only: an active `managers` row on
+    /// their email, else an active `operatives` row. Nil when they have neither.
+    static func ownRow(email: String?, managers: [Manager], operatives: [Operative]) -> (kind: TaskPersonKind, id: UUID)? {
+        let input: [String: Any] = [
+            "email": email.map { $0 as Any } ?? NSNull(),
+            "managers": managers.map { ["id": $0.id.uuidString, "email": $0.email, "isActive": $0.isActive] as [String: Any] },
+            "operatives": operatives.map { ["id": $0.id.uuidString, "email": $0.email, "isActive": $0.isActive] as [String: Any] },
+        ]
+        guard let answer = CanonicalBusinessEngine.callJSON("newTaskAssignees", arguments: [input]) as? [String: Any] else { return nil }
+        func first(_ key: String) -> UUID? { (answer[key] as? [String])?.first.flatMap { UUID(uuidString: $0) } }
+        if let id = first("managerIds") { return (kind: .manager, id: id) }
+        if let id = first("operativeIds") { return (kind: .operative, id: id) }
+        return nil
+    }
+
+    /// `own` added to the people chosen, unless the same person is among them already under any of their rows.
+    static func adding(
+        _ own: (kind: TaskPersonKind, id: UUID),
+        managers: Set<UUID>,
+        operatives: Set<UUID>,
+        index: TaskPersonIndex
+    ) -> (managers: Set<UUID>, operatives: Set<UUID>) {
+        if isSelected(own.kind, own.id, managers: managers, operatives: operatives, index: index) { return (managers, operatives) }
+        return toggle(own.kind, own.id, managers: managers, operatives: operatives, index: index)
+    }
+
     /// The label for an id whose row is gone: "Unknown person · 6A9632BA" (`bookingPersonIdHint`).
     static func unknownLabel(_ id: UUID) -> String {
         let stored = WorkDocumentKeys.storedId(for: id)

@@ -287,6 +287,11 @@ class FirebaseBackend: ObservableObject {
     private var organizationLoadInProgress = false
     /// Recover is kicked from org load, stores, and the root shell. Never allow those to stack a full scan.
     var isRecoveringOrganizationLink = false
+    /// How many of this person's waiting changes the last sign-out the app made kept on this phone.
+    private(set) var keptChangesAtLastSignOut = 0
+    /// The signed-in person's notification switches as they are stored, read raw: one never stored is not in it (the
+    /// screen shows the default). Nil until they were read.
+    private(set) var storedNotificationSwitches: (userId: String, stored: [String: Any])?
     /// De-duplicates `organizationDidLoad` broadcasts for the same org within a short window.
     private var lastOrganizationDidLoadBroadcastOrgId: String?
     private var lastOrganizationDidLoadBroadcastAt: Date?
@@ -774,6 +779,10 @@ class FirebaseBackend: ObservableObject {
                     NotificationCenter.default.post(name: .userDidSignIn, object: user.email)
                 } else {
                     print("Firebase user signed out.")
+                    if !OfflineOutboxStore.shared.entries.isEmpty {
+                        // Firebase ended the session itself, with nobody asked: kept as at any sign-out the app makes.
+                        self.keptChangesAtLastSignOut = OfflineOutboxStore.shared.signedOutByApp(userId: self.lastSignedInUserId ?? "")
+                    }
                     self.stopOrganizationDocumentListener()
                     self.organizationHasFirestoreMyScheduleOptions = false
                     self.currentOrganization = nil
@@ -1082,6 +1091,12 @@ class FirebaseBackend: ObservableObject {
         }
     }
     
+    /// The reason the app signed somebody out, with `waitingChangesKeptText` under it when changes of theirs wait here.
+    func forcedSignOutMessage(_ reason: String) -> String {
+        guard let kept = CanonicalBusinessEngine.waitingChangesKeptText(count: keptChangesAtLastSignOut) else { return reason }
+        return "\(reason)\n\(kept)"
+    }
+
     /// RULEBOOK §13: the one sign-out path. Every sign-out — the Settings button (`AppSignOut`) and every forced one
     /// (expired session, blocked trial) — removes this device's push token from every `users` document it was written
     /// to, then signs out of Firebase Auth. The clean-up wait is bounded (`SignOutSequence`); a failed or slow clean-up
@@ -1090,8 +1105,9 @@ class FirebaseBackend: ObservableObject {
         if reason != .userRequested {
             let pending = OfflineOutboxStore.shared.pendingCount + SiteAuditOfflineStore.shared.pendingCount
             if pending > 0 {
-                // A forced sign-out cannot ask; the queued changes are discarded with the session (logged).
-                NSLog("FORCED_SIGN_OUT_DISCARDS_PENDING reason=%@ count=%d", reason.rawValue as NSString, pending)
+                // A forced sign-out cannot ask: the queued changes are kept for this person and company
+                // (RULEBOOK 1.190.0 §2, `waitingChangesPlan`), logged.
+                NSLog("FORCED_SIGN_OUT_KEEPS_PENDING reason=%@ count=%d", reason.rawValue as NSString, pending)
             }
         }
         // Captured before sign-out: the token, the account and the open company (same-email copies are found there).
@@ -1099,8 +1115,10 @@ class FirebaseBackend: ObservableObject {
         // Site audit drafts: a sign-out the person chose was warned (`SignOutConfirmation`) and removes their drafts;
         // a forced one keeps them (only they ever list them), so an audit they submitted that had not uploaded yet is
         // offered again when they sign back in.
-        let signedOutUserId = auth.currentUser?.uid
         let keepDrafts = reason != .userRequested
+        // Firebase may have dropped the account already when the app signs somebody out: then it is the last one that was
+        // signed in on this phone, so what waits stays theirs, is counted and its 30 days start.
+        let signedOutUserId = auth.currentUser?.uid ?? (keepDrafts ? lastSignedInUserId : nil)
         if reason == .userRequested {
             // Still signed in: stop audits uploading and delete the photos they already uploaded (as web).
             await SiteAuditOfflineStore.shared.stopUploadsAndDiscardPhotosForChosenSignOut(firebaseBackend: self)
@@ -1133,14 +1151,26 @@ class FirebaseBackend: ObservableObject {
         clearDeviceQueuesOnSignOut(draftsOfUserId: nil, keepDrafts: false)
     }
 
+    /// `keepDrafts`: the app signed them out, not the person (RULEBOOK 1.190.0 §2, point 46): their waiting changes stay
+    /// on this phone for them and that company. A sign-out they chose removes their own. Anybody else's stay either way.
     func clearDeviceQueuesOnSignOut(draftsOfUserId: String?, keepDrafts: Bool) {
-        OfflineOutboxStore.shared.clearAll()
-        SiteAuditOfflineStore.shared.clearAll()
+        if keepDrafts {
+            // Their own personal site audits wait here too (point 64), so they count in what the sign-in page says.
+            let ownAudits = SiteAuditOfflineStore.shared.pendingPersonal.filter { $0.ownerUserId == draftsOfUserId }.count
+            keptChangesAtLastSignOut = OfflineOutboxStore.shared.signedOutByApp(userId: draftsOfUserId ?? "") + ownAudits
+        } else {
+            keptChangesAtLastSignOut = 0
+            OfflineOutboxStore.shared.signedOutByPerson(userId: draftsOfUserId)
+        }
+        SiteAuditOfflineStore.shared.clearAll(keepPersonalAudits: keepDrafts, ofUserId: draftsOfUserId)
         // Site audit drafts (and their photos) kept on the phone: the next account never sees them. Saves still
         // running are refused from here on, so none comes back.
         SiteAuditDraftStore.shared.signedOut(userId: draftsOfUserId, keepDrafts: keepDrafts)
         TimesheetDraftStore.clearAll()
         sessionHasNoOrganization = false
+        // The next person on this phone may have an account that names no company: theirs is never read from this one.
+        sharedUserOrganizationId = nil
+        deviceSessionProfile = nil
         NotificationCenter.default.post(name: .appDidSignOut, object: nil)
     }
 
@@ -1308,7 +1338,7 @@ class FirebaseBackend: ObservableObject {
         } catch {
             if isSessionExpiredOrInvalidCredential(error) {
                 await signOutRemovingPushToken(reason: .sessionExpired)
-                errorMessage = FirebaseBackend.sessionExpiredMessage
+                errorMessage = forcedSignOutMessage(FirebaseBackend.sessionExpiredMessage)
             } else {
                 errorMessage = error.localizedDescription
             }
@@ -1430,6 +1460,13 @@ class FirebaseBackend: ObservableObject {
             organization.name,
             cachedOrganizationName(matching: organization.firestoreDocumentId)
         ]) ?? parsed
+    }
+
+    /// The account that last signed in on this phone (`prepareRememberedOrganizationOwner`); nil when none is known.
+    var lastSignedInUserId: String? {
+        let id = UserDefaults.standard.string(forKey: organizationOwnerUserIdKey)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return id.isEmpty ? nil : id
     }
 
     /// Clears `cached_organizationId` only when a different account is about to use this device.
@@ -2149,7 +2186,7 @@ class FirebaseBackend: ObservableObject {
         } catch {
             if isSessionExpiredOrInvalidCredential(error) {
                 await signOutRemovingPushToken(reason: .sessionExpired)
-                errorMessage = FirebaseBackend.sessionExpiredMessage
+                errorMessage = forcedSignOutMessage(FirebaseBackend.sessionExpiredMessage)
                 print("🔥🔥🔥 DEBUG: Session/credential expired – signed out so user can sign in again")
                 return
             }
@@ -3084,6 +3121,8 @@ class FirebaseBackend: ObservableObject {
             guard let edit = CanonicalBusinessEngine.taskEditFields(stored: stored, opened: openedData, next: data) else {
                 throw CanonicalWriteUnavailableError(function: "taskEditFields")
             }
+            // 1.190.0: completing while a checklist line added meanwhile is still to tick.
+            if let refusal = edit.refusal { throw RecordEditRefusedError(message: refusal) }
             saved = (Self.projectTask(documentId: ref.documentID, stored: stored, edit: edit.fields) ?? task, edit.message)
             return edit.fields
         }
@@ -3338,7 +3377,7 @@ class FirebaseBackend: ObservableObject {
             family: .siteAuditPhoto,
             uid: userId,
             unixMilliseconds: StorageUploadPolicy.unixMillisecondsNow(),
-            initialQuality: 0.72,
+            initialQuality: CGFloat(SiteAuditMediaProcessor.stored.quality),
             encodeFailedMessage: "Failed to process image",
             oversizedMessage: "Site audit photo is too large. It must be 10 MB or smaller."
         )
@@ -4258,35 +4297,38 @@ class FirebaseBackend: ObservableObject {
         /// Updates manager index documents that already use this email. Does not create a document.
         func updateManagerIdentityInPlace(
             organizationId: String,
-            previousEmail: String,
+            rowIds: Set<String>,
             firstName: String,
             lastName: String,
             email: String,
             mobileNumber: String
         ) async throws {
             let orgId = normalizedOrganizationId(organizationId)
-            let previous = previousEmail.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
             let next = email.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !orgId.isEmpty, !previous.isEmpty, !next.isEmpty else { return }
-            let snapshot = try await getDocumentsPreferringServer(
-                db.collection("organizations").document(orgId).collection("managers")
-            )
-            var updated = 0
-            for doc in snapshot.documents {
-                let stored = ((doc.data()["email"] as? String) ?? "")
-                    .lowercased()
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                guard stored == previous || stored == next else { continue }
-                try await doc.reference.updateData([
+            guard !orgId.isEmpty, !next.isEmpty else { return }
+            let managers = db.collection("organizations").document(orgId).collection("managers")
+            for rowId in rowIds.sorted() where !rowId.isEmpty && !rowId.contains("/") {
+                try await managers.document(rowId).updateData([
                     "firstName": firstName,
                     "lastName": lastName,
                     "email": next,
                     "mobileNumber": mobileNumber,
                     "updatedAt": Timestamp(date: Date())
                 ])
-                updated += 1
             }
-            print("🔥🔥🔥 DEBUG: Updated \(updated) existing manager document(s) for \(previous)")
+            print("🔥🔥🔥 DEBUG: Updated \(rowIds.count) existing manager document(s)")
+        }
+
+        /// The Managers rows as stored that have one of these emails, for `UserStore.identityFollowers`. None when they
+        /// could not be read: nothing is then written on a row nobody looked at.
+        func managerRows(organizationId: String, emails: Set<String>) async -> [(id: String, data: [String: Any])] {
+            let orgId = normalizedOrganizationId(organizationId)
+            guard !orgId.isEmpty, let snapshot = try? await getDocumentsPreferringServer(
+                db.collection("organizations").document(orgId).collection("managers")
+            ) else { return [] }
+            return snapshot.documents
+                .map { (id: $0.documentID, data: $0.data()) }
+                .filter { emails.contains(StaffEmailIdentity.emailKey($0.data["email"] as? String)) }
         }
         
         func loadManagers(organizationId: String) async throws -> [Manager] {
@@ -4474,9 +4516,19 @@ class FirebaseBackend: ObservableObject {
         try await docRef.setData(fields, merge: true)
     }
 
-    func deleteQualification(_ qualificationId: String, organizationId: String) async throws {
+    /// RULEBOOK 1.188.0 (131) `qualificationLibraryDelete`: a ready-made entry leaves a mark in its place, so it does not come
+    /// back the next time the list loads; any other entry is deleted.
+    func deleteQualification(_ qualification: Qualification, organizationId: String) async throws {
         let orgId = try await ensureReadableOrganization(organizationId)
-        try await db.collection("organizations").document(orgId).collection("qualifications").document(qualificationId).delete()
+        let ref = db.collection("organizations").document(orgId).collection("qualifications").document(qualification.id)
+        guard let mark = CanonicalBusinessEngine.qualificationLibraryMark(id: qualification.id, name: qualification.name, now: Date()) else {
+            throw CanonicalWriteUnavailableError(function: "qualificationLibraryDelete")
+        }
+        if let fields = mark.fields {
+            try await ref.setData(fields)
+        } else {
+            try await ref.delete()
+        }
     }
     
     /// RULEBOOK 1.6.0 §1, §11: the skills catalogue is saved with the rulebook's `skillsCatalogueWrites` — a partial
@@ -5524,7 +5576,12 @@ class FirebaseBackend: ObservableObject {
     }
     
     /// Admin: update company-wide warning detection settings (`organizations/{orgId}.warningDetection`).
-    func updateOrganizationWarningDetectionSettings(_ settings: OrgWarningDetectionSettings) async throws {
+    /// `opened`, here and in the settings saves below: what the page showed before anything was changed on it (RULEBOOK
+    /// 1.190.0 §1, `settingsWithMyChanges`); nil saves the settings given as they are.
+    func updateOrganizationWarningDetectionSettings(
+        _ settings: OrgWarningDetectionSettings,
+        opened: OrgWarningDetectionSettings? = nil
+    ) async throws {
         guard let orgId = currentOrganization?.firestoreDocumentId else {
             throw NSError(
                 domain: "FirebaseBackend",
@@ -5532,15 +5589,24 @@ class FirebaseBackend: ObservableObject {
                 userInfo: [NSLocalizedDescriptionKey: "No organization loaded"]
             )
         }
-        // Top-level map only. Nested settings.warningDetection is not the live document.
-        var payload: [String: Any] = [:]
-        for (key, value) in Self.warningDetectionFirestoreMap(settings) {
-            payload["warningDetection.\(key)"] = value
+        var saved = settings
+        try await saveOrganizationFields(organizationId: orgId) { data in
+            guard let merged = CanonicalBusinessEngine.settingsWithMyChanges(
+                opened: opened,
+                stored: Self.organizationSettingsFromOrgDocument(data).warningDetection,
+                draft: settings,
+                sets: ["excludedUserIdsFromUnbookedWarnings"]
+            ) else { throw Self.settingsNotWorkedOutError }
+            saved = merged
+            // Top-level map only. Nested settings.warningDetection is not the live document.
+            var payload: [String: Any] = [:]
+            for (key, value) in Self.warningDetectionFirestoreMap(merged) {
+                payload["warningDetection.\(key)"] = value
+            }
+            return payload
         }
-        let orgRef = db.collection("organizations").document(orgId)
-        try await orgRef.updateData(WriteMetadata.stamped(payload, userId: auth.currentUser?.uid))
-        guard var org = currentOrganization else { return }
-        org.settings.warningDetection = settings
+        guard var org = currentOrganization, organizationIdsMatch(org.firestoreDocumentId, orgId) else { return }
+        org.settings.warningDetection = saved
         org.updatedAt = Date()
         currentOrganization = org
         storeOrganizationLocally(org)
@@ -5807,7 +5873,11 @@ class FirebaseBackend: ObservableObject {
     /// Admin: update organisation invoicing settings (`organizations/{orgId}.invoicing`).
     /// RULEBOOK 1.32.0 §4.5: `payePayday` is the PAYE payday picked on the same screen, saved by the same Save in the same
     /// partial update (`payePaydayWriteFields` against the server copy, append-only history); nil leaves it unchanged.
-    func updateOrganizationInvoicingSettings(_ settings: OrganizationInvoicingSettings, payePayday: Int? = nil) async throws {
+    func updateOrganizationInvoicingSettings(
+        _ settings: OrganizationInvoicingSettings,
+        payePayday: Int? = nil,
+        opened: OrganizationInvoicingSettings? = nil
+    ) async throws {
         guard let orgId = currentOrganization?.firestoreDocumentId else {
             throw NSError(
                 domain: "FirebaseBackend",
@@ -5815,56 +5885,91 @@ class FirebaseBackend: ObservableObject {
                 userInfo: [NSLocalizedDescriptionKey: "No organization loaded"]
             )
         }
-        // Payment-run history is built from the server document, not the in-memory copy (§4).
-        let orgRef = db.collection("organizations").document(orgId)
-        let snap = try await orgRef.getDocument(source: .server)
-        let serverInvoicing = snap.data()?["invoicing"] as? [String: Any]
-        let previous = serverInvoicing.map { Self.organizationInvoicingFromFirestore($0) }
-            ?? OrganizationInvoicingSettings.default
         var settingsToSave = settings
-        if let recordedAtDayKey = CanonicalBusinessEngine.dayKeyInOrganizationZone(Date()),
-           let history = CanonicalBusinessEngine.paymentRunHistoryAfterChange(
-            previous: previous.paymentRunWindow(),
-            next: settings.paymentRunWindow(),
-            existingHistory: previous.paymentRunHistory,
-            recordedAtDayKey: recordedAtDayKey
-           ) {
-            settingsToSave.paymentRunHistory = history
-        } else {
-            settingsToSave.paymentRunHistory = previous.paymentRunHistory
-        }
-        let canonical = settingsToSave.canonicalInvoicingSettings()
-        if let message = CanonicalBusinessEngine.validateInvoicingSettings(canonical) {
-            throw NSError(
-                domain: "FirebaseBackend",
-                code: 400,
-                userInfo: [NSLocalizedDescriptionKey: message]
-            )
-        }
-        guard let written = CanonicalBusinessEngine.invoicingToFirestore(canonical) else {
-            throw NSError(
-                domain: "FirebaseBackend",
-                code: 400,
-                userInfo: [NSLocalizedDescriptionKey: "Could not save these payment run settings."]
-            )
-        }
-        // Partial update of the keys `invoicingToFirestore` writes; other `invoicing` keys stay as stored.
-        var patch: [String: Any] = [:]
-        if serverInvoicing == nil {
-            patch["invoicing"] = written
-        } else {
-            for (key, value) in written {
-                patch["invoicing.\(key)"] = value
+        var paydayFields: [String: Any] = [:]
+        try await saveOrganizationFields(organizationId: orgId) { data in
+            // Payment-run history is built from the server document, not the in-memory copy (§4).
+            let serverInvoicing = data["invoicing"] as? [String: Any]
+            let previous = serverInvoicing.map { Self.organizationInvoicingFromFirestore($0) }
+                ?? OrganizationInvoicingSettings.default
+            guard let merged = CanonicalBusinessEngine.settingsWithMyChanges(opened: opened, stored: previous, draft: settings) else {
+                throw Self.settingsNotWorkedOutError
             }
-        }
-        // RULEBOOK 1.78.0 §4.5: the line manager sign-off reminder's days, in the same partial update (nothing when
-        // unchanged). `invoicingToFirestore` never writes it from Swift settings (they do not carry it).
-        if let days = settings.lineManagerReminderDaysBeforePayday {
-            let reminderFields = CanonicalBusinessEngine.lineManagerReminderWriteFields(
-                storedInvoicing: serverInvoicing.map { FirebaseBackend.firestoreJSON($0) as? [String: Any] ?? [:] },
-                days: days
-            ) ?? [:]
-            for (key, value) in reminderFields {
+            settingsToSave = merged
+            // The reminders of the payment runs as they now stand, as the page works them out for its own.
+            if opened != nil, let rows = CanonicalBusinessEngine.parseTimesheetSubmissionList(merged.timesheetSubmissionListInput()) {
+                settingsToSave.timesheetSubmission = rows
+            }
+            if let recordedAtDayKey = CanonicalBusinessEngine.dayKeyInOrganizationZone(Date()),
+               let history = CanonicalBusinessEngine.paymentRunHistoryAfterChange(
+                previous: previous.paymentRunWindow(),
+                next: merged.paymentRunWindow(),
+                existingHistory: previous.paymentRunHistory,
+                recordedAtDayKey: recordedAtDayKey
+               ) {
+                settingsToSave.paymentRunHistory = history
+            } else {
+                settingsToSave.paymentRunHistory = previous.paymentRunHistory
+            }
+            let canonical = settingsToSave.canonicalInvoicingSettings()
+            if let message = CanonicalBusinessEngine.validateInvoicingSettings(canonical) {
+                throw NSError(
+                    domain: "FirebaseBackend",
+                    code: 400,
+                    userInfo: [NSLocalizedDescriptionKey: message]
+                )
+            }
+            guard let written = CanonicalBusinessEngine.invoicingToFirestore(canonical) else {
+                throw NSError(
+                    domain: "FirebaseBackend",
+                    code: 400,
+                    userInfo: [NSLocalizedDescriptionKey: "Could not save these payment run settings."]
+                )
+            }
+            // Partial update of the keys `invoicingToFirestore` writes; other `invoicing` keys stay as stored.
+            var patch: [String: Any] = [:]
+            if serverInvoicing == nil {
+                patch["invoicing"] = written
+            } else {
+                for (key, value) in written {
+                    patch["invoicing.\(key)"] = value
+                }
+            }
+            // RULEBOOK 1.78.0 §4.5: the line manager sign-off reminder's days, in the same partial update (nothing when
+            // unchanged). `invoicingToFirestore` never writes it from Swift settings (they do not carry it).
+            if let days = merged.lineManagerReminderDaysBeforePayday {
+                let reminderFields = CanonicalBusinessEngine.lineManagerReminderWriteFields(
+                    storedInvoicing: serverInvoicing.map { FirebaseBackend.firestoreJSON($0) as? [String: Any] ?? [:] },
+                    days: days
+                ) ?? [:]
+                for (key, value) in reminderFields {
+                    if var map = patch["invoicing"] as? [String: Any], key.hasPrefix("invoicing.") {
+                        map[String(key.dropFirst("invoicing.".count))] = value
+                        patch["invoicing"] = map
+                    } else {
+                        patch[key] = value
+                    }
+                }
+            }
+            paydayFields = [:]
+            if let payePayday {
+                if let message = CanonicalBusinessEngine.payePaydayValidationError(payePayday) {
+                    throw NSError(domain: "FirebaseBackend", code: 400, userInfo: [NSLocalizedDescriptionKey: message])
+                }
+                // 26 Nov (owner: the payday did not save): only the stored `invoicing` map goes to the rule — the whole
+                // organisation document could hold a value that is not JSON, and the rule then gave no answer, so nothing
+                // was written. The rule reads only `invoicing` (`payePaydayHistory`, `payePayrunPeriod`).
+                let storedInvoicing = data["invoicing"].flatMap { FirebaseBackend.firestoreJSON($0) as? [String: Any] } ?? [:]
+                let today = OrganizationRulebookContext.dayKey(Date())
+                if let fields = CanonicalBusinessEngine.payePaydayWriteFields(["invoicing": storedInvoicing], day: payePayday, todayKey: today) {
+                    paydayFields = fields
+                } else if CanonicalBusinessEngine.payePayday(["invoicing": storedInvoicing]) != payePayday {
+                    // Nil also means "already this payday"; anything else is a rule that did not answer.
+                    throw NSError(domain: "FirebaseBackend", code: 500, userInfo: [NSLocalizedDescriptionKey: "The PAYE payday could not be worked out. Nothing was saved — try again."])
+                }
+            }
+            for (key, value) in paydayFields {
+                // A brand-new `invoicing` map is written whole: its PAYE keys go inside it, not as dotted paths beside it.
                 if var map = patch["invoicing"] as? [String: Any], key.hasPrefix("invoicing.") {
                     map[String(key.dropFirst("invoicing.".count))] = value
                     patch["invoicing"] = map
@@ -5872,34 +5977,8 @@ class FirebaseBackend: ObservableObject {
                     patch[key] = value
                 }
             }
+            return patch
         }
-        var paydayFields: [String: Any] = [:]
-        if let payePayday {
-            if let message = CanonicalBusinessEngine.payePaydayValidationError(payePayday) {
-                throw NSError(domain: "FirebaseBackend", code: 400, userInfo: [NSLocalizedDescriptionKey: message])
-            }
-            // 26 Nov (owner: the payday did not save): only the stored `invoicing` map goes to the rule — the whole
-            // organisation document could hold a value that is not JSON, and the rule then gave no answer, so nothing
-            // was written. The rule reads only `invoicing` (`payePaydayHistory`, `payePayrunPeriod`).
-            let storedInvoicing = (snap.data()?["invoicing"]).flatMap { FirebaseBackend.firestoreJSON($0) as? [String: Any] } ?? [:]
-            let today = OrganizationRulebookContext.dayKey(Date())
-            if let fields = CanonicalBusinessEngine.payePaydayWriteFields(["invoicing": storedInvoicing], day: payePayday, todayKey: today) {
-                paydayFields = fields
-            } else if CanonicalBusinessEngine.payePayday(["invoicing": storedInvoicing]) != payePayday {
-                // Nil also means "already this payday"; anything else is a rule that did not answer.
-                throw NSError(domain: "FirebaseBackend", code: 500, userInfo: [NSLocalizedDescriptionKey: "The PAYE payday could not be worked out. Nothing was saved — try again."])
-            }
-        }
-        for (key, value) in paydayFields {
-            // A brand-new `invoicing` map is written whole: its PAYE keys go inside it, not as dotted paths beside it.
-            if var map = patch["invoicing"] as? [String: Any], key.hasPrefix("invoicing.") {
-                map[String(key.dropFirst("invoicing.".count))] = value
-                patch["invoicing"] = map
-            } else {
-                patch[key] = value
-            }
-        }
-        try await orgRef.updateData(WriteMetadata.stamped(patch, userId: auth.currentUser?.uid))
         guard var org = currentOrganization, organizationIdsMatch(org.firestoreDocumentId, orgId) else { return }
         if !paydayFields.isEmpty {
             var invoicing = OvertimeOrganizationDocument.invoicing(json: org.payePaydayJSON)
@@ -5970,7 +6049,8 @@ class FirebaseBackend: ObservableObject {
     /// Admin: save annual-leave defaults and bank-holiday region in one write so settings dismiss immediately.
     func updateOrganizationAnnualLeaveSettings(
         defaults: OrganizationAnnualLeaveDefaults,
-        bankHolidayRegionId: String
+        bankHolidayRegionId: String,
+        opened: (defaults: OrganizationAnnualLeaveDefaults, bankHolidayRegionId: String)? = nil
     ) async throws {
         guard let orgId = currentOrganization?.firestoreDocumentId else {
             throw NSError(
@@ -5979,22 +6059,33 @@ class FirebaseBackend: ObservableObject {
                 userInfo: [NSLocalizedDescriptionKey: "No organization loaded"]
             )
         }
-        let trimmed = bankHolidayRegionId.trimmingCharacters(in: .whitespacesAndNewlines)
+        // A region this page did not change is the stored one.
+        let trimmed = opened?.bankHolidayRegionId == bankHolidayRegionId
+            ? "" : bankHolidayRegionId.trimmingCharacters(in: .whitespacesAndNewlines)
         // Rulebook 1.4.0 §4.4: a country with no listed region (`bankHolidayRegionsForCountry` empty) has nothing
         // to choose, so the leave defaults still save and the stored region is left alone.
         // RULEBOOK 1.13.0 §4.4: the whole map, `maxCarryOverDays` included, so the cap is never dropped.
-        let payload = defaults.firestoreMap
-        var fields: [String: Any] = ["annualLeaveDefaults": payload]
-        if !trimmed.isEmpty {
-            // Dotted `settings.bankHolidayRegionId` is a path only in updateData (never setData(merge:)).
-            fields["bankHolidayRegionId"] = trimmed
-            fields["settings.bankHolidayRegionId"] = trimmed
+        var saved = defaults
+        try await saveOrganizationFields(organizationId: orgId) { data in
+            guard let merged = CanonicalBusinessEngine.settingsWithMyChanges(
+                opened: opened?.defaults,
+                stored: Self.organizationSettingsFromOrgDocument(data).annualLeaveDefaults,
+                draft: defaults
+            ) else { throw Self.settingsNotWorkedOutError }
+            if let message = CanonicalBusinessEngine.annualLeaveDefaultsError(startMonth: merged.startMonth, endMonth: merged.endMonth) {
+                throw NSError(domain: "FirebaseBackend", code: 400, userInfo: [NSLocalizedDescriptionKey: message])
+            }
+            saved = merged
+            var fields: [String: Any] = ["annualLeaveDefaults": merged.firestoreMap]
+            if !trimmed.isEmpty {
+                // Dotted `settings.bankHolidayRegionId` is a path only in updateData (never setData(merge:)).
+                fields["bankHolidayRegionId"] = trimmed
+                fields["settings.bankHolidayRegionId"] = trimmed
+            }
+            return fields
         }
-        try await db.collection("organizations").document(orgId).updateData(
-            WriteMetadata.stamped(fields, userId: auth.currentUser?.uid)
-        )
-        guard var org = currentOrganization else { return }
-        org.settings.annualLeaveDefaults = defaults
+        guard var org = currentOrganization, organizationIdsMatch(org.firestoreDocumentId, orgId) else { return }
+        org.settings.annualLeaveDefaults = saved
         if !trimmed.isEmpty {
             org.settings.bankHolidayRegionId = trimmed
         }
@@ -6033,7 +6124,7 @@ class FirebaseBackend: ObservableObject {
     }
 
     /// Company-wide material cut-off. Dotted `settings.materialCutOff` leaves the other settings keys in place.
-    func updateOrganizationMaterialCutOff(_ cutOff: OrgMaterialCutOff) async throws {
+    func updateOrganizationMaterialCutOff(_ cutOff: OrgMaterialCutOff, opened: OrgMaterialCutOff? = nil) async throws {
         guard let orgId = currentOrganization?.firestoreDocumentId else {
             throw NSError(
                 domain: "FirebaseBackend",
@@ -6041,18 +6132,22 @@ class FirebaseBackend: ObservableObject {
                 userInfo: [NSLocalizedDescriptionKey: "No organization loaded"]
             )
         }
-        guard let payload = cutOff.asFirestoreDictionary() else {
-            throw NSError(
-                domain: "FirebaseBackend",
-                code: 400,
-                userInfo: [NSLocalizedDescriptionKey: "Could not save the material cut-off."]
-            )
+        var saved = cutOff
+        try await saveOrganizationFields(organizationId: orgId) { data in
+            guard let stored = Self.storedMaterialCutOff(data),
+                  let merged = CanonicalBusinessEngine.settingsWithMyChanges(opened: opened, stored: stored, draft: cutOff),
+                  let payload = merged.asFirestoreDictionary() else {
+                throw NSError(
+                    domain: "FirebaseBackend",
+                    code: 400,
+                    userInfo: [NSLocalizedDescriptionKey: "Could not save the material cut-off."]
+                )
+            }
+            saved = merged
+            return ["settings.materialCutOff": payload]
         }
-        try await db.collection("organizations").document(orgId).updateData(
-            WriteMetadata.stamped(["settings.materialCutOff": payload], userId: auth.currentUser?.uid)
-        )
-        guard var org = currentOrganization else { return }
-        org.settings.materialCutOff = cutOff
+        guard var org = currentOrganization, organizationIdsMatch(org.firestoreDocumentId, orgId) else { return }
+        org.settings.materialCutOff = saved
         org.updatedAt = Date()
         currentOrganization = org
         storeOrganizationLocally(org)
@@ -6060,7 +6155,7 @@ class FirebaseBackend: ObservableObject {
     }
 
     /// Admin: org-wide My Schedule booking options (`organizations/{orgId}.settings.myScheduleOptions`).
-    func updateOrganizationMyScheduleOptions(_ options: MyScheduleOptions) async throws {
+    func updateOrganizationMyScheduleOptions(_ options: MyScheduleOptions, opened: MyScheduleOptions? = nil) async throws {
         guard let orgId = currentOrganization?.firestoreDocumentId else {
             throw NSError(
                 domain: "FirebaseBackend",
@@ -6068,12 +6163,19 @@ class FirebaseBackend: ObservableObject {
                 userInfo: [NSLocalizedDescriptionKey: "No organization loaded"]
             )
         }
-        // `scheduleOptionsWriteFields`: exactly the list given (trimmed, case-insensitive de-dupe), never
-        // merged with the stored list, so a deleted item stays deleted.
-        let written = CanonicalBusinessEngine.scheduleOptionsWriteFields(options) ?? options.asFirestoreDictionary()
-        try await db.collection("organizations").document(orgId).updateData(
-            WriteMetadata.stamped(["settings.myScheduleOptions": written], userId: auth.currentUser?.uid)
-        )
+        // The list as this page has it, with what somebody else added or took off meanwhile; a deleted item stays deleted.
+        // `scheduleOptionsWriteFields`: trimmed, case-insensitive de-dupe.
+        var written: [String: Any] = [:]
+        try await saveOrganizationFields(organizationId: orgId) { data in
+            guard let merged = CanonicalBusinessEngine.settingsWithMyChanges(
+                opened: opened,
+                stored: Self.organizationSettingsFromOrgDocument(data).myScheduleOptions,
+                draft: options,
+                sets: ["customItems"]
+            ) else { throw Self.settingsNotWorkedOutError }
+            written = CanonicalBusinessEngine.scheduleOptionsWriteFields(merged) ?? merged.asFirestoreDictionary()
+            return ["settings.myScheduleOptions": written]
+        }
         guard var org = currentOrganization, organizationIdsMatch(org.firestoreDocumentId, orgId) else { return }
         org.settings.myScheduleOptions = MyScheduleOptions.fromFirestore(written)
         org.updatedAt = Date()
@@ -6085,6 +6187,7 @@ class FirebaseBackend: ObservableObject {
     /// Loads per-user notification preferences from `users/{userId}.notificationPreferences`.
     func loadUserNotificationPreferences(userId: String) async throws -> NotificationSettings? {
         let doc = try await db.collection("users").document(userId).getDocument(source: .server)
+        noteStoredNotificationSwitches(of: doc, userId: userId)
         guard doc.exists, let data = doc.data(),
               let raw = data["notificationPreferences"] as? [String: Any] else {
             return nil
@@ -6108,6 +6211,27 @@ class FirebaseBackend: ObservableObject {
             }
         }
         try await db.collection("users").document(userId).updateData(data)
+        noteNotificationSwitchesWritten(keys, userId: userId)
+    }
+
+    /// No signal: the switches as this phone last read them.
+    func readStoredNotificationSwitchesFromCache(userId: String) async {
+        guard storedNotificationSwitches?.userId != userId,
+              let doc = try? await db.collection("users").document(userId).getDocument(source: .cache) else { return }
+        noteStoredNotificationSwitches(of: doc, userId: userId)
+    }
+
+    private func noteStoredNotificationSwitches(of doc: DocumentSnapshot, userId: String) {
+        guard doc.exists, let data = doc.data() else { return }
+        storedNotificationSwitches = (userId: userId, stored: data["notificationPreferences"] as? [String: Any] ?? [:])
+    }
+
+    /// Switches this phone saved or queued are what the next change of them starts from.
+    func noteNotificationSwitchesWritten(_ keys: [String: Bool], userId: String) {
+        guard let known = storedNotificationSwitches, known.userId == userId else { return }
+        var stored = known.stored
+        for (key, value) in keys { stored[key] = value }
+        storedNotificationSwitches = (userId: userId, stored: stored)
     }
 
     private func notificationSettingsFromFirestore(_ data: [String: Any]) -> NotificationSettings {
@@ -6156,7 +6280,8 @@ class FirebaseBackend: ObservableObject {
         defaultLatitude: Double?,
         defaultLongitude: Double?,
         documentAbbreviation: String?,
-        bankHolidayRegionId: String? = nil
+        bankHolidayRegionId: String? = nil,
+        opened: CompanyDetailsForm? = nil
     ) async throws {
         guard let orgId = currentOrganization?.firestoreDocumentId else {
             throw NSError(
@@ -6170,38 +6295,64 @@ class FirebaseBackend: ObservableObject {
         // the legacy nested `officeAddress` map are removed with `FieldValue.delete()`.
         // Rulebook 1.4.0 §4.1: `previous` is the saved country and region, so a country change needs a region from
         // the new country (`companyDetailsRegionPrompt`) and country + region go in this one partial update.
-        let input = CanonicalBusinessEngine.companyDetailsInput(
-            name: name,
-            hasOfficeAddress: hasOfficeAddress,
-            officeAddressLine1: officeAddressLine1,
-            officeAddressLine2: officeAddressLine2,
-            officeCity: officeCity,
-            officeCounty: officeCounty,
-            officePostcode: officePostcode,
+        let mine = CompanyDetailsForm(
+            fields: CompanyDetailsForm.Fields(
+                name: name, hasOfficeAddress: hasOfficeAddress, documentAbbreviation: documentAbbreviation ?? "",
+                officeAddressLine1: officeAddressLine1 ?? "", officeAddressLine2: officeAddressLine2 ?? "",
+                officeCity: officeCity ?? "", officeCounty: officeCounty ?? "", officePostcode: officePostcode ?? ""
+            ),
             countryCode: countryCode,
-            documentAbbreviation: documentAbbreviation,
-            defaultLatitude: defaultLatitude,
-            defaultLongitude: defaultLongitude,
-            bankHolidayRegionId: bankHolidayRegionId,
-            previousCountryCode: currentOrganization?.countryCode,
-            previousBankHolidayRegionId: currentOrganization?.settings.bankHolidayRegionId
+            bankHolidayRegionId: bankHolidayRegionId
         )
-        if let message = CanonicalBusinessEngine.companyDetailsValidationError(input) {
-            throw NSError(domain: "FirebaseBackend", code: 400, userInfo: [NSLocalizedDescriptionKey: message])
-        }
-        guard let write = CanonicalBusinessEngine.companyDetailsWriteFields(input) else {
-            throw NSError(
-                domain: "FirebaseBackend",
-                code: 0,
-                userInfo: [NSLocalizedDescriptionKey: "Could not save the company details."]
+        let previousCountryCode = currentOrganization?.countryCode
+        let previousRegionId = currentOrganization?.settings.bankHolidayRegionId
+        var write = (set: [String: Any](), remove: [String]())
+        try await saveOrganizationFields(organizationId: orgId) { data in
+            var form = mine
+            var placeChanged = true
+            var mapMoves = true
+            if let opened {
+                guard let stored = CompanyDetailsForm(stored: data), let laid = mine.laid(over: stored, opened: opened) else {
+                    throw Self.settingsNotWorkedOutError
+                }
+                form = laid.form
+                placeChanged = laid.placeChanged
+                mapMoves = laid.addressChanged || laid.placeChanged
+            }
+            var input = CanonicalBusinessEngine.companyDetailsInput(
+                name: form.fields.name,
+                hasOfficeAddress: form.fields.hasOfficeAddress,
+                officeAddressLine1: form.fields.officeAddressLine1,
+                officeAddressLine2: form.fields.officeAddressLine2,
+                officeCity: form.fields.officeCity,
+                officeCounty: form.fields.officeCounty,
+                officePostcode: form.fields.officePostcode,
+                countryCode: form.countryCode,
+                documentAbbreviation: form.fields.documentAbbreviation,
+                defaultLatitude: mapMoves ? defaultLatitude : nil,
+                defaultLongitude: mapMoves ? defaultLongitude : nil,
+                bankHolidayRegionId: form.bankHolidayRegionId,
+                previousCountryCode: previousCountryCode,
+                previousBankHolidayRegionId: previousRegionId
             )
+            if !placeChanged { input.removeValue(forKey: "previous") }
+            if let message = CanonicalBusinessEngine.companyDetailsValidationError(input) {
+                throw NSError(domain: "FirebaseBackend", code: 400, userInfo: [NSLocalizedDescriptionKey: message])
+            }
+            guard let answer = CanonicalBusinessEngine.companyDetailsWriteFields(input) else {
+                throw NSError(
+                    domain: "FirebaseBackend",
+                    code: 0,
+                    userInfo: [NSLocalizedDescriptionKey: "Could not save the company details."]
+                )
+            }
+            write = (set: answer.set, remove: answer.remove)
+            var payload: [String: Any] = answer.set
+            for path in answer.remove where payload[path] == nil {
+                payload[path] = FieldValue.delete()
+            }
+            return payload
         }
-        var payload: [String: Any] = write.set
-        for path in write.remove where payload[path] == nil {
-            payload[path] = FieldValue.delete()
-        }
-        try await db.collection("organizations").document(orgId)
-            .updateData(WriteMetadata.stamped(payload, userId: auth.currentUser?.uid))
 
         guard var org = currentOrganization, organizationIdsMatch(org.firestoreDocumentId, orgId) else { return }
         func written(_ key: String) -> String? {
@@ -6295,6 +6446,8 @@ class FirebaseBackend: ObservableObject {
             "policyAccepted": user.policyAccepted,
             "employmentType": user.employmentType.rawValue
         ]
+        // 1.189.0 `employmentTypeNotChosen`: a type nobody chose in the open company is never written.
+        if user.otherCompanyPay?.typeNotChosen == true { userData["employmentType"] = nil }
 
         if let transitionFrom = user.employmentTypeTransitionFrom {
             userData["employmentTypeTransitionFrom"] = transitionFrom.rawValue
@@ -6525,6 +6678,10 @@ class FirebaseBackend: ObservableObject {
     }
 
     private func saveUserDocument(_ user: AppUser, previous: AppUser?) async throws {
+        // 1.189.0 §8: this company's pay is never compared with the pay on the account of somebody of another company.
+        let bothHere = user.otherCompanyPay != nil && previous?.otherCompanyPay != nil
+        let user = bothHere ? user : user.withAccountPay
+        let previous = bothHere ? previous : previous?.withAccountPay
         // The leave figures this editor changed are the person's own even while the defaults were pending.
         var editedLeave: [String] = []
         if let previous, previous.id == user.id {
@@ -6745,8 +6902,10 @@ class FirebaseBackend: ObservableObject {
     }
 
     /// Writes users/{uid}/private/taxIds from `sensitiveProfileWriteFields` (blank clears), then removes the legacy
-    /// fields from users/{uid}. Does not send role, permissions, or organizationId.
-    func saveSensitiveProfile(userId: String, utrNumber: String?, vatNumber: String?) async throws {
+    /// fields from users/{uid}. Does not send role, permissions, or organizationId. A number that is nil was not touched and
+    /// stays as it is stored now (`TaxIdsSave`). Returns the numbers as they then stand.
+    @discardableResult
+    func saveSensitiveProfile(userId: String, utrNumber: String?, vatNumber: String?) async throws -> CanonicalBusinessEngine.CanonicalSensitiveProfile {
         guard let ref = sensitiveProfileRef(userId: userId),
               let signedIn = auth.currentUser?.uid,
               let write = CanonicalBusinessEngine.sensitiveProfileWriteFields(
@@ -6767,21 +6926,29 @@ class FirebaseBackend: ObservableObject {
                 : "Could not save UTR and VAT number. Try again."
             throw NSError(domain: "FirebaseBackend", code: 400, userInfo: [NSLocalizedDescriptionKey: message])
         }
-        // RULEBOOK 1.9.0 §12: the whole private document is `taxIdsDocumentFields` (its only fields), written with a
-        // set without merge plus the server `updatedAt`.
-        var document = CanonicalBusinessEngine.taxIdsDocumentFields(
-            utrNumber: utrNumber,
-            vatNumber: vatNumber,
-            updatedByUserId: signedIn
-        ) ?? [
-            "utrNumber": fields.utrNumber,
-            "vatNumber": fields.vatNumber,
-            "updatedByUserId": fields.updatedByUserId
-        ]
-        document["updatedAt"] = FieldValue.serverTimestamp()
-        try await ref.setData(document)
+        let userRef = db.collection("users").document(userId.trimmingCharacters(in: .whitespacesAndNewlines))
+        var saved = ["utrNumber": fields.utrNumber, "vatNumber": fields.vatNumber]
+        if utrNumber == nil || vatNumber == nil {
+            saved = try await TaxIdsSave.write(
+                db: db, ref: ref, userRef: userRef, utrNumber: utrNumber, vatNumber: vatNumber, updatedByUserId: signedIn
+            )
+        } else {
+            // RULEBOOK 1.9.0 §12: the whole private document is `taxIdsDocumentFields` (its only fields), written with a
+            // set without merge plus the server `updatedAt`.
+            var document = CanonicalBusinessEngine.taxIdsDocumentFields(
+                utrNumber: utrNumber,
+                vatNumber: vatNumber,
+                updatedByUserId: signedIn
+            ) ?? [
+                "utrNumber": fields.utrNumber,
+                "vatNumber": fields.vatNumber,
+                "updatedByUserId": fields.updatedByUserId
+            ]
+            document["updatedAt"] = FieldValue.serverTimestamp()
+            try await ref.setData(document)
+        }
         do {
-            try await db.collection("users").document(userId.trimmingCharacters(in: .whitespacesAndNewlines)).updateData([
+            try await userRef.updateData([
                 "utrNumber": FieldValue.delete(),
                 "vatNumber": FieldValue.delete()
             ])
@@ -6789,6 +6956,7 @@ class FirebaseBackend: ObservableObject {
             // The private document already wins on read; the legacy copy is cleared on the next save.
             print("🔥🔥🔥 DEBUG: Could not clear legacy tax fields: \((error as NSError).code)")
         }
+        return .init(utrNumber: saved["utrNumber"] ?? "", vatNumber: saved["vatNumber"] ?? "", source: "private")
     }
 
     /// Timesheets toggle only. Does not send role, permissions, or organizationId.
@@ -7008,13 +7176,14 @@ class FirebaseBackend: ObservableObject {
     }
 
     /// Keeps `organizations/{orgId}/userEmails/{email}` aligned when a member’s profile email changes.
-    func reconcileUserEmailIndex(organizationId: String, userId: String, oldEmailNormalized: String, newEmail: String) async throws {
+    func reconcileUserEmailIndex(organizationId: String, userId: String, oldEmailNormalized: String, newEmail: String, oldClaimIsTheirs: Bool) async throws {
         let orgId = try await ensureReadableOrganization(organizationId)
         let newNorm = newEmail.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
         let oldNorm = oldEmailNormalized.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
         guard !newNorm.isEmpty else { return }
         let orgRef = db.collection("organizations").document(orgId)
-        if oldNorm != newNorm {
+        // RULEBOOK 1.186.0 §11: a colleague's claim on the address they shared stays.
+        if oldNorm != newNorm, !oldNorm.isEmpty, oldClaimIsTheirs {
             try? await orgRef.collection("userEmails").document(oldNorm).delete()
         }
         try await orgRef.collection("userEmails").document(newNorm).setData(["userId": userId], merge: true)
@@ -7215,7 +7384,8 @@ class FirebaseBackend: ObservableObject {
         }
         // RULEBOOK 1.26.0 §8 `CanonicalBusinessEngine.sharedDocumentPayWrite`: pay stays off `users/{uid}` while
         // `privatePay` is on for the organisation (unchanged while it is off).
-        let shared = CanonicalBusinessEngine.sharedDocumentPayWrite(payload, privatePay: SecuritySwitchContext.privatePay)
+        // 1.189.0 `payKeptInCompanyProfile`: nor is it ever put on the account of somebody whose own company is another one.
+        let shared = CanonicalBusinessEngine.sharedDocumentPayWrite(payload, privatePay: payKeptInCompanyProfile(userId: userId))
         if Self.hasFieldsBesidesMetadata(shared) {
             batch.updateData(WriteMetadata.stamped(shared, userId: uid), forDocument: userRef)
         }
@@ -7563,19 +7733,21 @@ class FirebaseBackend: ObservableObject {
         return uid.isEmpty ? nil : uid
     }
 
+    /// True when this call created the row; false when it stood already (or nothing was to be written).
+    @discardableResult
     func saveNotification(
         _ notification: AppNotification,
         organizationId: String,
         preserveExistingReadState: Bool = false,
         onlyIfMissing: Bool = false,
         actorUserId: String? = nil
-    ) async throws {
+    ) async throws -> Bool {
         let idKey = notification.id.uuidString
         guard LaunchStartupPolicy.shouldStartInboxWrite(
             onlyIfMissing: onlyIfMissing,
             alreadyAcceptedIds: acceptedMissingNotificationIds,
             notificationId: idKey
-        ) else { return }
+        ) else { return false }
         if onlyIfMissing {
             acceptedMissingNotificationIds.insert(idKey)
         }
@@ -7586,7 +7758,7 @@ class FirebaseBackend: ObservableObject {
         // rule now always keeps the stored row.
         _ = preserveExistingReadState
         let storedExists = (try? await ref.getDocument())?.exists == true
-        if storedExists { return }
+        if storedExists { return false }
         guard let data = CanonicalBusinessEngine.notificationCreateFields(
             organizationId: notification.organizationId,
             type: notification.typeText,
@@ -7611,7 +7783,7 @@ class FirebaseBackend: ObservableObject {
         ) else {
             // No `userId` (not an inbox row), no type, or the script did not answer: nothing is written.
             if onlyIfMissing { acceptedMissingNotificationIds.remove(idKey) }
-            return
+            return false
         }
 
         do {
@@ -7623,6 +7795,7 @@ class FirebaseBackend: ObservableObject {
             throw error
         }
         print("🔥🔥🔥 DEBUG: [FIREBASE SAVE NOTIFICATION OK] org=\(organizationId) id=\(notification.id.uuidString) type=\(notification.type.rawValue) target=\(notification.userId ?? "broadcast")")
+        return true
     }
     
     /// `notificationRelatedId(type, ids)` (RULEBOOK 1.9.0 §13): the id the type names, never a random one. The row's
@@ -7868,6 +8041,25 @@ class FirebaseBackend: ObservableObject {
     }
     
     // MARK: - User Invitation
+
+    /// The leave fields of a new invitation, as the website's Add User sends them to `invitationCreateFields`: the figures
+    /// only while the allowance is on.
+    static func inviteLeaveFields(
+        enabled: Bool,
+        daysPerYear: Double,
+        startMonth: Int,
+        endMonth: Int,
+        carriesOver: Bool
+    ) -> [String: Any] {
+        guard enabled else { return ["annualLeaveEnabled": false] }
+        return [
+            "annualLeaveEnabled": true,
+            "annualLeaveDaysPerYear": daysPerYear,
+            "annualLeaveYearStartMonth": startMonth,
+            "annualLeaveYearEndMonth": endMonth,
+            "annualLeaveCarriesOver": carriesOver,
+        ]
+    }
     
     func createUserInvitation(email: String, organizationId: String, invitedBy: String, firstName: String, surname: String, mobileNumber: String?, permissions: UserPermissions, employmentType: EmploymentType = .selfEmployed, assignedManagerUserId: String? = nil, assignedManagerUserIds: [String]? = nil, hasNoLineManager: Bool = false, invitedOperativeDayRate: Double? = nil, invitedManagerDayRate: Double? = nil, invitedTradeTypePreset: String? = nil, invitedTradeTypeCustom: String? = nil, annualLeaveDaysPerYear: Double? = nil, annualLeaveYearStartMonth: Int? = nil, annualLeaveYearEndMonth: Int? = nil, annualLeaveCarriesOver: Bool? = nil, annualLeaveEnabled: Bool? = nil, annualLeaveYearAllowance: Double? = nil, annualLeaveYearAllowanceKey: String? = nil, timesheetsEnabled: Bool? = nil, vatNumber: String? = nil, utrNumber: String? = nil, inviterIsAdmin: Bool) async throws {
         print("🔥🔥🔥 DEBUG: createUserInvitation called with email: \(email), organizationId: \(organizationId), invitedBy: \(invitedBy)")
@@ -8007,11 +8199,13 @@ class FirebaseBackend: ObservableObject {
         let resolvedAnnualLeaveEnd = annualLeaveYearEndMonth.map { AnnualLeavePolicy.clampMonth($0) } ?? orgDefaults.endMonth
         let resolvedAnnualLeaveCarry = annualLeaveCarriesOver ?? orgDefaults.carriesOver
         let resolvedAnnualLeaveEnabled = annualLeaveEnabled ?? true
-        invitationData["annualLeaveDaysPerYear"] = resolvedAnnualLeaveDays
-        invitationData["annualLeaveYearStartMonth"] = resolvedAnnualLeaveStart
-        invitationData["annualLeaveYearEndMonth"] = resolvedAnnualLeaveEnd
-        invitationData["annualLeaveCarriesOver"] = resolvedAnnualLeaveCarry
-        invitationData["annualLeaveEnabled"] = resolvedAnnualLeaveEnabled
+        invitationData.merge(Self.inviteLeaveFields(
+            enabled: resolvedAnnualLeaveEnabled,
+            daysPerYear: resolvedAnnualLeaveDays,
+            startMonth: resolvedAnnualLeaveStart,
+            endMonth: resolvedAnnualLeaveEnd,
+            carriesOver: resolvedAnnualLeaveCarry
+        )) { _, new in new }
         if let annualLeaveYearAllowance, let annualLeaveYearAllowanceKey, !annualLeaveYearAllowanceKey.isEmpty {
             invitationData["annualLeaveYearAllowance"] = annualLeaveYearAllowance
             invitationData["annualLeaveYearAllowanceKey"] = annualLeaveYearAllowanceKey
@@ -8079,7 +8273,7 @@ class FirebaseBackend: ObservableObject {
             
             let inviteTp = invitedTradeTypePreset?.trimmingCharacters(in: .whitespacesAndNewlines)
             let inviteTc = invitedTradeTypeCustom?.trimmingCharacters(in: .whitespacesAndNewlines)
-            let newUser = AppUser(
+            var newUser = AppUser(
                 id: userId,
                 email: emailLower, // store lowercase for Firestore rule (userEmails claim)
                 organizationId: organizationId,
@@ -8109,6 +8303,9 @@ class FirebaseBackend: ObservableObject {
                 annualLeaveYearAllowanceKey: annualLeaveYearAllowanceKey,
                 timesheetsEnabled: resolvedTimesheetsEnabled
             )
+            // Leave off: the company's figures are not theirs, so none is stored (`annualLeavePendingOmitFields`); switched
+            // on later, they start from the company's figures of that day (`parseUserDocument`).
+            newUser.annualLeaveDefaultsPending = !resolvedAnnualLeaveEnabled
             
             do {
                 // Check current user's permissions before saving
@@ -8581,13 +8778,8 @@ class FirebaseBackend: ObservableObject {
             NSLog("BOOKING_REPLACE_NOT_CONFIRMED id=%@", documentKey)
             throw Self.bookingReplaceError(BookingReplaceMessages.notConfirmed)
         } catch {
-            switch BookingWritePatch.firestoreErrorCode(error) {
-            case 7: throw Self.bookingReplaceError(BookingReplaceMessages.refused)
-            case 5: throw Self.bookingReplaceError(BookingReplaceMessages.alreadyGone)
-            default:
-                NSLog("BOOKING_REPLACE_FAILED id=%@ error=%@", documentKey, error.localizedDescription)
-                throw Self.bookingReplaceError(BookingReplaceMessages.notConfirmed)
-            }
+            NSLog("BOOKING_REPLACE_FAILED id=%@ error=%@", documentKey, error.localizedDescription)
+            throw Self.bookingReplaceError(BookingReplaceMessages.serverFailure(code: BookingWritePatch.firestoreErrorCode(error)))
         }
         switch outcome.value {
         case "apply": return
@@ -8763,7 +8955,7 @@ class FirebaseBackend: ObservableObject {
         // RULEBOOK 1.10.0 §17: the booking queries `bookingQueryPlan` names (with `date >= start`), merged by id.
         let plan = bookingReadSources(organizationId: orgId, collection: "bookings", startingOn: start)
         let read = try await readPlannedQueryDocumentsReportingAuthority(plan.sources)
-        let bookings = bookingsFromFirestoreDocuments(read.documents)
+        let bookings = bookingsFromFirestoreDocuments(read.documents, wholeListOf: orgId)
         if bookings.isEmpty {
             NSLog("BOOKINGS_EMPTY org=%@ start=%@ plan=%@ — no booking documents in range", orgId, start.map { CanonicalBusinessEngine.isoString(from: $0) } ?? "all", plan.signature)
         }
@@ -8812,8 +9004,12 @@ class FirebaseBackend: ObservableObject {
     /// Operative bookings read through the rulebook's `parseBookingDocument`, the same reader web uses, so a
     /// lower-case status, a slot alias or a text date no longer drops a booking on iOS only.
     /// Falls back to `bookingFromFirestoreDocument` when the script does not answer.
-    func bookingsFromFirestoreDocuments(_ documents: [QueryDocumentSnapshot]) -> [Booking] {
-        let payload: [[String: Any]] = documents.map { ["id": $0.documentID, "data": Self.firestoreJSON($0.data())] }
+    /// `wholeListOf`: the documents are the company's whole booking list, so a day no calendar has is noted
+    /// (`StoredDateReads`, RULEBOOK 1.190.0 §1).
+    func bookingsFromFirestoreDocuments(_ documents: [QueryDocumentSnapshot], wholeListOf organizationId: String? = nil) -> [Booking] {
+        let stored = documents.map { (id: $0.documentID, data: $0.data()) }
+        if let organizationId { StoredDateReads.note("bookings", organizationId: organizationId, records: stored.map(\.data)) }
+        let payload: [[String: Any]] = stored.map { ["id": $0.id, "data": Self.firestoreJSON($0.data)] }
         guard let parsed = CanonicalBusinessEngine.parseBookingDocuments(payload) else {
             NSLog("BOOKINGS_PARSE_FAILED docs=%d — canonical script did not answer; using the fallback reader", documents.count)
             let fallback = documents.compactMap { bookingFromFirestoreDocument($0) }
@@ -8886,8 +9082,14 @@ class FirebaseBackend: ObservableObject {
     }
 
     /// Manager site bookings read through the rulebook's `parseManagerSiteBookingDocument` (web uses the same reader).
-    func managerSiteBookingsFromFirestoreDocuments(_ documents: [QueryDocumentSnapshot]) -> [ManagerSiteBooking] {
-        let payload: [[String: Any]] = documents.map { ["id": $0.documentID, "data": Self.firestoreJSON($0.data())] }
+    /// `wholeListOf`: as `bookingsFromFirestoreDocuments`.
+    func managerSiteBookingsFromFirestoreDocuments(
+        _ documents: [QueryDocumentSnapshot],
+        wholeListOf organizationId: String? = nil
+    ) -> [ManagerSiteBooking] {
+        let stored = documents.map { (id: $0.documentID, data: $0.data()) }
+        if let organizationId { StoredDateReads.note("managerSiteBookings", organizationId: organizationId, records: stored.map(\.data)) }
+        let payload: [[String: Any]] = stored.map { ["id": $0.id, "data": Self.firestoreJSON($0.data)] }
         guard let parsed = CanonicalBusinessEngine.parseManagerSiteBookingDocuments(payload) else {
             return documents.compactMap { managerSiteBookingFromFirestoreDocument($0) }
         }
@@ -9030,7 +9232,7 @@ class FirebaseBackend: ObservableObject {
                 print("🔥🔥🔥 DEBUG: BOOKINGS_KEPT — ignored an empty cache snapshot")
                 return
             }
-            let list = self.bookingsFromFirestoreDocuments(documents)
+            let list = self.bookingsFromFirestoreDocuments(documents, wholeListOf: orgId)
             onChange(list, fromCache)
         }
     }
@@ -9192,7 +9394,7 @@ class FirebaseBackend: ObservableObject {
         // the days booked while they were a manager, `PlannedReadSource.countsAsNoneWhenRefused`).
         let plan = bookingReadSources(organizationId: organizationId, collection: "managerSiteBookings", startingOn: start)
         let read = try await readPlannedQueryDocumentsReportingAuthority(plan.sources)
-        return (managerSiteBookingsFromFirestoreDocuments(read.documents), read.authoritative)
+        return (managerSiteBookingsFromFirestoreDocuments(read.documents, wholeListOf: organizationId), read.authoritative)
     }
 
     func managerSiteBookingFromFirestoreDocument(_ doc: QueryDocumentSnapshot) -> ManagerSiteBooking? {
@@ -9297,7 +9499,7 @@ class FirebaseBackend: ObservableObject {
                 print("🔥🔥🔥 DEBUG: manager schedule kept — ignored an empty cache snapshot")
                 return
             }
-            let list = self.managerSiteBookingsFromFirestoreDocuments(documents)
+            let list = self.managerSiteBookingsFromFirestoreDocuments(documents, wholeListOf: orgId)
             onChange(list, fromCache)
         }
     }
@@ -9408,7 +9610,8 @@ class FirebaseBackend: ObservableObject {
     }
 
     /// Approve or decline in one partial update (`holidayDecisionWriteFields`): status, approver,
-    /// optional trimmed note (blank clears it), server `approvedAt`, and `WriteMetadata`.
+    /// optional trimmed note (blank clears it), server `approvedAt`, and `WriteMetadata`. RULEBOOK 1.190.0 §9: only while
+    /// the stored request still waits for it (`LeaveDecisionSave`).
     @discardableResult
     func decideHolidayBooking(
         _ booking: HolidayBooking,
@@ -9417,7 +9620,7 @@ class FirebaseBackend: ObservableObject {
         decisionNote: String?,
         organizationId: String,
         session: BookingWriteSession? = nil
-    ) async throws -> (decision: CanonicalHolidayDecisionFields, pendingSync: Bool) {
+    ) async throws -> CanonicalHolidayDecisionFields {
         guard let decision = CanonicalBusinessEngine.holidayDecisionWriteFields(
             status: status.rawValue,
             approverUid: approverUid,
@@ -9425,8 +9628,10 @@ class FirebaseBackend: ObservableObject {
         ) else {
             throw NSError(domain: "FirebaseBackend", code: 400, userInfo: [NSLocalizedDescriptionKey: "That decision is not valid."])
         }
-        let pending = try await updateHolidayBookingFields(
-            documentId: booking.documentId,
+        try await saveLeaveDecision(
+            booking,
+            action: status == .approved ? .approve : .decline,
+            approverUid: approverUid,
             fields: [
                 "status": decision.status,
                 "approvedByUserId": decision.approvedByUserId,
@@ -9436,7 +9641,39 @@ class FirebaseBackend: ObservableObject {
             organizationId: organizationId,
             session: session
         )
-        return (decision, pending)
+        return decision
+    }
+
+    /// One decision on a leave record, in one transaction the server must answer (`LeaveDecisionSave.write`). `fields` nil
+    /// removes the record (an accepted cancellation). It returns with the server's real answer, never after a wait of its
+    /// own: a decision that was saved must be told to the person (as web).
+    func saveLeaveDecision(
+        _ booking: HolidayBooking,
+        action: LeaveDecisionSave.Action,
+        approverUid: String,
+        fields: [String: Any]?,
+        organizationId: String,
+        session: BookingWriteSession? = nil
+    ) async throws {
+        let orgId = try await resolveWritableOrganizationId(preferred: organizationId, session: session)
+        let ref = db.collection("organizations").document(orgId).collection("holidayBookings").document(booking.documentId)
+        let database = db
+        let seen = LeaveDecisionSave.seen(booking)
+        let write = fields.map { RulebookJSONBox(object: WriteMetadata.stamped($0, userId: auth.currentUser?.uid)) }
+        try await LeaveDecisionSave.answered(
+            write: { sent in
+                try await LeaveDecisionSave.write(
+                    db: database, ref: ref, action: action, approverUid: approverUid, seen: seen, fields: write, sent: sent
+                )
+            },
+            look: { await ServerCopy.of { try await ref.getDocument(source: .server) } },
+            isMade: { copy in
+                LeaveDecisionSave.state(
+                    action, approverUid: approverUid, documentId: ref.documentID,
+                    stored: copy.state == .found ? copy.fields : nil, seen: seen, sentBefore: true
+                ) == .made
+            }
+        )
     }
 
     /// Document ids in `organizations/{orgId}/dismissedWarnings`. Empty when the read fails,
@@ -9544,6 +9781,7 @@ class FirebaseBackend: ObservableObject {
         let rows: [(id: String, data: [String: Any])] = documents.map { doc in
             (id: doc.documentID, data: doc.data())
         }
+        StoredDateReads.note("holidayBookings", organizationId: orgId, records: rows.map(\.data))
         return Self.holidayBookings(fromDocuments: rows, organizationId: orgId)
     }
 
@@ -9743,7 +9981,9 @@ class FirebaseBackend: ObservableObject {
         switch rateHistoryPlan {
         case .all:
             let snapshot = try await collection.getDocuments(source: source)
-            return Self.operativeDayRateHistory(fromDocuments: snapshot.documents.map { (id: $0.documentID, data: $0.data()) })
+            return try Self.payRateHistory(
+                fromDocuments: snapshot.documents.map { (id: $0.documentID, data: $0.data()) }, organizationId: organizationId
+            )
         case .people(let ids, let operativeIds):
             // With nobody signed in on the roster yet the plan asks nothing: an empty history is not the whole of it.
             if complete, payViewerRow == nil {
@@ -9773,8 +10013,22 @@ class FirebaseBackend: ObservableObject {
                 }
             }
             if !queries.isEmpty, failures == queries.count, let firstError { throw firstError }
-            return Self.operativeDayRateHistory(fromDocuments: rows)
+            return try Self.payRateHistory(fromDocuments: rows, organizationId: organizationId)
         }
+    }
+
+    /// The history a figure or a rate save is given: RULEBOOK 1.190.0 §1, §8 (web `dayRateHistoryStorage`): a rate change
+    /// whose day is on no calendar could be in the period or not, so the read has failed. `organizationId`: noted for the
+    /// message (`StoredDateReads`).
+    static func payRateHistory(
+        fromDocuments documents: [(id: String, data: [String: Any])],
+        organizationId: String? = nil
+    ) throws -> OperativeDayRateHistoryCollection {
+        let records = documents.map(\.data)
+        if let organizationId { StoredDateReads.note("operativeDayRateHistory", organizationId: organizationId, records: records) }
+        let unread = FigureDates.unread("operativeDayRateHistory", records)
+        guard unread.isEmpty else { throw FigureDates.unreadError(unread) }
+        return operativeDayRateHistory(fromDocuments: documents)
     }
 
     /// RULEBOOK 1.6.0 §1 "Document readers", §8: `operativeDayRateHistory` rows are read only through the
@@ -10606,13 +10860,8 @@ extension FirebaseBackend {
         if effectiveAddedByUserId?.isEmpty == true {
             effectiveAddedByUserId = nil
         }
-        if effectiveAddedByUserId == nil {
-            let authUid = currentUser?.uid ?? Auth.auth().currentUser?.uid
-            if let authUid, !authUid.isEmpty {
-                effectiveAddedByUserId = authUid
-            }
-        }
-        if effectiveAddedByUserId == nil,
+        // RULEBOOK 1.188.0 §28: the claim comes before the owner is filled in below, or it would never be made.
+        if effectiveAddedByUserId == nil, serverSnapshot.exists,
            let uid = currentUser?.uid,
            await currentUserOwnsLegacyMaterial(material, organizationId: orgId) {
             // Legacy material rows predate addedByUserId. Claim with a one-field update first so rules can
@@ -10623,6 +10872,12 @@ extension FirebaseBackend {
                 print("⚠️ [FirebaseBackend] Legacy material owner backfill skipped: \(error.localizedDescription)")
             }
             effectiveAddedByUserId = uid
+        }
+        if effectiveAddedByUserId == nil {
+            let authUid = currentUser?.uid ?? Auth.auth().currentUser?.uid
+            if let authUid, !authUid.isEmpty {
+                effectiveAddedByUserId = authUid
+            }
         }
         
         guard let data = Self.materialLinePayload(material, addedByUserId: effectiveAddedByUserId) else {
@@ -10917,7 +11172,10 @@ extension FirebaseBackend {
         return fallback.isEmpty ? nil : fallback
     }
 
-    func saveSiteAudit(_ audit: SiteAudit, organizationId: String) async throws {
+    /// `opened`: the saved audit as the form opened it, for a change to it: only what was changed is written
+    /// (`SiteAuditEditSave`). Nil: a new audit. Answers what to say when a colleague took off an item changed here.
+    @discardableResult
+    func saveSiteAudit(_ audit: SiteAudit, organizationId: String, opened: SiteAudit? = nil) async throws -> String? {
         guard currentUser != nil else {
             throw NSError(
                 domain: "FirebaseBackend",
@@ -10963,6 +11221,16 @@ extension FirebaseBackend {
         let ref = db.collection("organizations").document(orgId)
             .collection("siteAudits")
             .document(WorkDocumentKeys.storedId(for: audit.id))
+        if let opened {
+            // The change waits on this phone only while the person who made it is signed in.
+            let isOpenCompany = organizationIdsMatch(currentOrganization?.firestoreDocumentId, orgId)
+            let editor = isOpenCompany ? SiteAuditVisibility.signedInPerson?.permissionSubject : nil
+            let dropped = try await SiteAuditEditSave.write(
+                db: db, ref: ref, input: SiteAuditEditSave.input(opened: opened, next: audit, user: editor),
+                date: audit.date, userId: auth.currentUser?.uid
+            )
+            return SiteAuditEditSave.droppedItemsText(dropped)
+        }
         // RULEBOOK 1.183.0 §29 (P701): "Visible to operatives" is asked again when the audit is sent, of the person who made it.
         let maker = SiteAuditVisibility.makerToAskAgain(
             createdByUserId: audit.createdByUserId,
@@ -10981,22 +11249,25 @@ extension FirebaseBackend {
             }
             return try Self.siteAuditPayload(audit, organizationId: orgId, storedItems: stored?["items"])
         }
+        return nil
+    }
+
+    static func siteAuditItemRow(_ item: SiteAuditItem) -> [String: Any] {
+        [
+            "id": WorkDocumentKeys.storedId(for: item.id),
+            "title": item.title,
+            "location": item.location,
+            "assignee": item.assignee,
+            "comments": item.comments,
+            "annotations": item.annotations,
+            "createdAt": Timestamp(date: item.createdAt),
+            "imageURL": item.imageURL ?? NSNull(),
+            "imageCapturedAt": item.imageCapturedAt.map { Timestamp(date: $0) as Any } ?? NSNull(),
+        ]
     }
 
     static func siteAuditPayload(_ audit: SiteAudit, organizationId: String, storedItems: Any?) throws -> [String: Any] {
-        let itemRows: [[String: Any]] = audit.items.map { item in
-            [
-                "id": WorkDocumentKeys.storedId(for: item.id),
-                "title": item.title,
-                "location": item.location,
-                "assignee": item.assignee,
-                "comments": item.comments,
-                "annotations": item.annotations,
-                "createdAt": Timestamp(date: item.createdAt),
-                "imageURL": item.imageURL ?? NSNull(),
-                "imageCapturedAt": item.imageCapturedAt.map { Timestamp(date: $0) as Any } ?? NSNull(),
-            ]
-        }
+        let itemRows: [[String: Any]] = audit.items.map { siteAuditItemRow($0) }
         guard let merged = CanonicalBusinessEngine.mergeStoredRows(stored: storedItems, next: itemRows) else {
             throw CanonicalWriteUnavailableError(function: "mergeStoredRows")
         }
@@ -11017,19 +11288,24 @@ extension FirebaseBackend {
         ]
     }
 
-    func loadSiteAudits(organizationId: String, projectId: UUID? = nil, createdByUserId: String? = nil) async throws -> [SiteAudit] {
+    /// `createdByUserIds`: only the audits written under one of these ids (one person can have several).
+    func loadSiteAudits(organizationId: String, projectId: UUID? = nil, createdByUserIds: [String]? = nil) async throws -> [SiteAudit] {
         var query: Query = db.collection("organizations").document(organizationId)
             .collection("siteAudits")
 
         if let projectId {
             query = query.whereField("projectId", in: JobKeys.queryValues(for: projectId))
         }
-        if let createdByUserId {
-            query = query.whereField("createdByUserId", isEqualTo: createdByUserId)
-        }
+        // Firestore takes at most 30 values in one `in`.
+        let queries: [Query] = createdByUserIds.map { ids in
+            ids.chunked(into: 30).map { query.whereField("createdByUserId", in: $0) }
+        } ?? [query]
 
-        let snapshot = try await query.getDocuments()
-        let audits = snapshot.documents.compactMap { Self.siteAudit(documentId: $0.documentID, data: $0.data()) }
+        var audits: [SiteAudit] = []
+        for query in queries {
+            let snapshot = try await query.getDocuments()
+            audits += snapshot.documents.compactMap { Self.siteAudit(documentId: $0.documentID, data: $0.data()) }
+        }
         return audits.sorted { $0.createdAt > $1.createdAt }
     }
 
@@ -11106,13 +11382,17 @@ extension FirebaseBackend {
     /// RULEBOOK 1.8.0 §1: a wholesaler saved with `wholesalerWriteFields` (contacts with the primary contact written
     /// together; each contact laid over its stored row with `wholesalerFields`, so fields web writes are kept).
     /// `opened` is the wholesaler as the screen opened it (nil for a new one): only what this person changed since is
-    /// written, so what a colleague saved meanwhile stays.
+    /// written, so what a colleague saved meanwhile stays. RULEBOOK 1.128.0 §28: an edit of a wholesaler deleted on
+    /// another device is refused (`editOfMissingDocumentIsRefused`), never re-created.
     func saveWholesaler(_ wholesaler: Wholesaler, opened: Wholesaler?, organizationId: String) async throws {
         let ref = db.collection("organizations").document(organizationId)
             .collection("wholesalers")
             .document(WorkDocumentKeys.storedId(for: wholesaler.id))
         try await writeOperationsDocument(ref, writeFields: "wholesalerWriteFields") { stored in
-            try Self.wholesalerPayload(wholesaler, opened: opened, stored: stored)
+            if RecordWritePlan.action(mode: opened == nil ? .create : .update, documentExists: stored != nil) == .refuseDeletedElsewhere {
+                throw RecordDeletedElsewhereError(collection: ref.parent.collectionID, documentId: ref.documentID)
+            }
+            return try Self.wholesalerPayload(wholesaler, opened: opened, stored: stored)
         }
     }
 
@@ -11466,7 +11746,9 @@ extension FirebaseBackend {
         // RULEBOOK 1.33.0 §17: `bookingQueryPlan` (whole collection for admins and every manager; none for operatives).
         let plan = bookingReadSources(organizationId: organizationId, collection: "subcontractorBookings", startingOn: nil)
         let read = try await readPlannedQueryDocumentsReportingAuthority(plan.sources)
-        return (Self.subcontractorBookings(fromDocuments: read.documents.map { (id: $0.documentID, data: $0.data()) }), read.authoritative)
+        let rows = read.documents.map { (id: $0.documentID, data: $0.data()) }
+        StoredDateReads.note("subcontractorBookings", organizationId: organizationId, records: rows.map(\.data))
+        return (Self.subcontractorBookings(fromDocuments: rows), read.authoritative)
     }
 
     /// RULEBOOK 1.7.0 §1 "Document readers": `subcontractorBookings/{id}` are read only through
@@ -13081,12 +13363,12 @@ extension FirebaseBackend {
     }
 
     /// What `saveToolboxTalkChange` did. `refusal`: the rulebook's words; nothing was written. `saved` false without
-    /// one: nobody was new. `data`: the job's document as it now stands. `noticeUserIds`: who is to be told.
+    /// one: nobody was new. `data`: the job's document as it now stands. `notices`: who is to be told, and how.
     struct ToolboxTalkChangeResult {
         var saved: Bool
         var refusal: String?
         var data: HSProjectSafetyData?
-        var noticeUserIds: [String]
+        var notices: [RulebookToolboxNotice]
     }
 
     /// RULEBOOK 1.162.0 §39: a talk issued (`toolboxTalkIssueWrite`) or sent to more people
@@ -13110,7 +13392,7 @@ extension FirebaseBackend {
             saved: (outcome.object["saved"] as? Bool) == true,
             refusal: outcome.object["refusal"] as? String,
             data: after.flatMap { Self.healthSafetyData(fromStored: $0, jobId: project.documentId, fallbackProjectId: project.id) },
-            noticeUserIds: outcome.object["noticeUserIds"] as? [String] ?? []
+            notices: (outcome.object["notices"] as? [[String: Any]] ?? []).compactMap { RulebookToolboxNotice($0) }
         )
     }
 
@@ -13168,7 +13450,7 @@ extension FirebaseBackend {
             return [
                 "saved": plan.writes,
                 "data": after,
-                "noticeUserIds": plan.notices.map(\.userId),
+                "notices": plan.notices.map(\.json),
             ] as NSDictionary
         }
         return RulebookJSONBox(object: (answer as? [String: Any]) ?? [:])
@@ -13177,23 +13459,15 @@ extension FirebaseBackend {
     /// RULEBOOK 1.8.0 §1: one person signing one issue — `healthSafetySignatureWriteFields`, a
     /// field-path update of `signatureRecords.{key}` plus an `arrayUnion` of the row onto `signatures` (older builds
     /// read the array), in one `update`. Two signers write different keys, so neither signature is lost.
-    func saveHealthSafetySignature(_ signature: HSToolboxSignature, project: Project, organizationId: String) async throws {
+    /// `others`: the same person's rows under their other logins, signed in the same `update` (point 94, as web).
+    func saveHealthSafetySignature(
+        _ signature: HSToolboxSignature, also others: [HSToolboxSignature] = [], project: Project, organizationId: String
+    ) async throws {
         let resolved = await resolveOrganizationIdForFirebaseWrites(preferredFallback: organizationId)
             ?? normalizedOrganizationId(organizationId)
         let orgId = try await ensureReadableOrganization(resolved)
-        guard let write = CanonicalBusinessEngine.healthSafetySignatureWriteFields(
-            issueId: signature.issueId,
-            userId: signature.userId,
-            signatureId: signature.id,
-            status: signature.status.rawValue,
-            readConfirmed: signature.readConfirmed,
-            signatureImageBase64: signature.signatureImageBase64,
-            signedAt: signature.signedAt,
-            reminderSentAt: signature.reminderSentAt
-        ) else {
-            throw CanonicalWriteUnavailableError(function: "healthSafetySignatureWriteFields")
-        }
-        let update = Self.healthSafetySignatureUpdate(write, userId: currentUser?.uid)
+        let writes = try ([signature] + others).map { try Self.healthSafetySignatureWrite($0) }
+        let update = Self.healthSafetySignatureUpdate(writes, userId: currentUser?.uid)
         let ref = hsStateDocumentRef(organizationId: orgId, project: project)
         do {
             try await ref.updateData(update)
@@ -13201,11 +13475,14 @@ extension FirebaseBackend {
             let nsError = error as NSError
             guard nsError.domain == "FIRFirestoreErrorDomain", nsError.code == 5 else { throw error }
             // Missing document: create it with the signer's entry as a nested map (never a dotted key).
-            let row = (ScriptFirestoreValue.native(write.value) as? [String: Any]) ?? write.value
-            let arrayRow = (ScriptFirestoreValue.native(write.arrayRow) as? [String: Any]) ?? write.arrayRow
+            var rows: [String: Any] = [:]
+            for write in writes {
+                rows[write.fieldPath[1]] = (ScriptFirestoreValue.native(write.value) as? [String: Any]) ?? write.value
+            }
+            let arrayRows = writes.map { (ScriptFirestoreValue.native($0.arrayRow) as? [String: Any]) ?? $0.arrayRow }
             try await ref.setData(WriteMetadata.stamped([
-                write.fieldPath[0]: [write.fieldPath[1]: row],
-                "signatures": FieldValue.arrayUnion([arrayRow]),
+                writes[0].fieldPath[0]: rows,
+                "signatures": FieldValue.arrayUnion(arrayRows),
             ], userId: currentUser?.uid), merge: true)
         }
     }
@@ -13249,6 +13526,7 @@ extension FirebaseBackend {
     /// `.signToolboxTalk`). The health & safety document already exists for an issued talk, so the update applies.
     func queueHealthSafetySignature(
         _ signature: HSToolboxSignature,
+        also others: [HSToolboxSignature] = [],
         project: Project,
         organizationId: String,
         completion: @escaping @MainActor (Error?) -> Void
@@ -13257,6 +13535,14 @@ extension FirebaseBackend {
         guard !orgId.isEmpty else {
             throw NSError(domain: "FirebaseBackend", code: 400, userInfo: [NSLocalizedDescriptionKey: "Organization ID is missing."])
         }
+        let writes = try ([signature] + others).map { try Self.healthSafetySignatureWrite($0) }
+        let update = Self.healthSafetySignatureUpdate(writes, userId: currentUser?.uid)
+        hsStateDocumentRef(organizationId: orgId, project: project).updateData(update) { error in
+            Task { @MainActor in completion(error) }
+        }
+    }
+
+    private static func healthSafetySignatureWrite(_ signature: HSToolboxSignature) throws -> CanonicalHealthSafetySignatureWrite {
         guard let write = CanonicalBusinessEngine.healthSafetySignatureWriteFields(
             issueId: signature.issueId,
             userId: signature.userId,
@@ -13269,15 +13555,12 @@ extension FirebaseBackend {
         ) else {
             throw CanonicalWriteUnavailableError(function: "healthSafetySignatureWriteFields")
         }
-        let update = Self.healthSafetySignatureUpdate(write, userId: currentUser?.uid)
-        hsStateDocumentRef(organizationId: orgId, project: project).updateData(update) { error in
-            Task { @MainActor in completion(error) }
-        }
+        return write
     }
 
-    /// The `updateData` map for a signature write: the entry at its field path, the array row unioned, metadata.
+    /// The `updateData` map for one person's signature: each entry at its field path, the array rows unioned, metadata.
     /// Instants the script passed through as epoch ms are written as Timestamps.
-    nonisolated static func healthSafetySignatureUpdate(_ write: CanonicalHealthSafetySignatureWrite, userId: String?) -> [AnyHashable: Any] {
+    nonisolated static func healthSafetySignatureUpdate(_ writes: [CanonicalHealthSafetySignatureWrite], userId: String?) -> [AnyHashable: Any] {
         func native(_ row: [String: Any]) -> [String: Any] {
             var out = row
             for key in ["signedAt", "reminderSentAt"] {
@@ -13285,10 +13568,8 @@ extension FirebaseBackend {
             }
             return out
         }
-        var update: [AnyHashable: Any] = [
-            FieldPath(write.fieldPath): native(write.value),
-            "signatures": FieldValue.arrayUnion([native(write.arrayRow)]),
-        ]
+        var update: [AnyHashable: Any] = ["signatures": FieldValue.arrayUnion(writes.map { native($0.arrayRow) })]
+        for write in writes { update[FieldPath(write.fieldPath)] = native(write.value) }
         for (key, value) in WriteMetadata.fields(userId: userId) { update[key] = value }
         return update
     }
@@ -13656,7 +13937,7 @@ extension FirebaseBackend {
             // `deadlineAssignedProjectIds`: the nested map and older literal `projects.{KEY}` fields, ids compared
             // without case. Keys are upper case (`deadlineProjectKey`); a UUID key is the job's in-app id.
             let keys = CanonicalBusinessEngine.deadlineAssignedProjectIds(data, personIds: personIds) ?? []
-            // RULEBOOK §21: with `enforcedReads` on, an operative's job reads name these jobs too (`jobDocumentIds`).
+            // RULEBOOK §21: an operative's job reads name these jobs too (`jobDocumentIds`).
             // Not when another company was opened while this was loading: its jobs are not the open company's.
             if organizationIdsMatch(currentOrganization?.firestoreDocumentId ?? "", orgId) {
                 JobAccessContext.updateOperativeJobIds(deadlineJobIds: keys)
@@ -13665,8 +13946,7 @@ extension FirebaseBackend {
                 let stored = CanonicalBusinessEngine.deadlineAssignedProjectIds(data, personIds: personIds, jobIds: jobIds) ?? []
                 let named = Set(stored.map { WorkDocumentKeys.inAppId(for: $0) })
                 // Then a UUID key naming a job not loaded yet counts too: its document is only read from now on.
-                return SecuritySwitchContext.switches(organizationId: orgId).enforcedReads
-                    ? named.union(keys.compactMap { UUID(uuidString: $0) }) : named
+                return named.union(keys.compactMap { UUID(uuidString: $0) })
             }
             return Set(keys.map { UUID(uuidString: $0) ?? WorkDocumentKeys.inAppId(for: $0) })
         } catch {

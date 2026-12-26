@@ -56,6 +56,10 @@ import XCTest
 /// typed rate is read by `typedMoney`. "1,250" is saved as 1250 (it was 1.25), and a rate that cannot be read ("1,25") is
 /// refused with the rulebook's sentence. `parseDayRate(from:)` and `inviteRateError` were recomputed with this test's own
 /// extraction. Every other recorded hash is unchanged.
+///
+/// New baseline (owner decision 26 Dec, point 59 — a deliberate behaviour change): a person invited with leave switched off
+/// gets no leave figures (`inviteLeaveFields`, `annualLeaveDefaultsPending`); with leave on everything is saved as before.
+/// The hash is the one this test itself worked out. Every other recorded hash is unchanged.
 final class AddUserSavedDataGuardTests: XCTestCase {
     private var repoRoot: URL {
         URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
@@ -83,7 +87,7 @@ final class AddUserSavedDataGuardTests: XCTestCase {
         ("Project Planner/Views/AddUserView.swift", "private var tradeRequiredAndValid: Bool {", "29d7a270a7d58f742f3483064ff5572dbfdafdaf5d8e5f4ccb62f27982ba5f0b"),
         ("Project Planner/Views/AddUserView.swift", "private var canProceed: Bool {", "f761028506ed7bc29bc0fd97fc2a9c2b601288218e751ce7fb51659aab2d6edb"),
         ("Project Planner/Views/AddUserView.swift", "private var permissionItems: [(title: String, isEnabled: Bool)] {", "5f76ebc97e2930051e69ce0887f282e12163a915c3790fd5e91506a4244fa8de"),
-        ("Project Planner/Views/AddUserView.swift", "private func createUser() {", "15ca3cedc3ebb49a87f98a6eadc4d28ae3013d80742bd008f980142d00326f42"),
+        ("Project Planner/Views/AddUserView.swift", "private func createUser() {", "6649d307211ea2441d44bd2fcc571346523b7cf0dd2862737fba257b1eabf14b"), // RULEBOOK 1.188.0 §9 (136): more than 365 days of leave is refused before anything is sent
         ("Project Planner/Views/AddUserView.swift", "private func selectAccountType(_ type: InvitedAccountType) {", "a846baaaebb8e47e6ec8c2bedc84cb80b245c804d8ac41033a4a47324a5b7f46"),
         ("Project Planner/Views/AddUserView.swift", "private func isValidEmail(_ email: String) -> Bool {", "ac5ea654949375615d90976779a1e2f18161b42a663942ca9619b587cb7dd855"),
         ("Project Planner/Views/AddUserView.swift", "private var dayRateBindingForSelectedType: Binding<String> {", "1f7fc10c322c040b92c27ab0caeb97182b6f0a1456cdb6f2a7928f32d8f6cffa"),
@@ -98,7 +102,7 @@ final class AddUserSavedDataGuardTests: XCTestCase {
         ("Project Planner/Views/AddUserView.swift", ".onChange(of: selectedLineManagerUserIds) { _, newIds in", "9bab5b123f134e7b7fb07750e10f3f244a02db4417dcf7dc414333cbe82bdac3"),
         ("Project Planner/Views/AddUserView.swift", ".onChange(of: vatNumber) { _, newValue in", "4daef6ac20d090c5836de80d90c7ec99c4fd318d7cc3b5b9b6fa7eeccf1b3379"),
         ("Project Planner/Views/AddUserView.swift", ".onChange(of: utrNumber) { _, newValue in", "8afb250c477bd0f7c77cc43adfdb2ea6ef1fa5742986d583dda31625a679fdb2"),
-        ("Project Planner/FirebaseBackend.swift", "func createUserInvitation(email: String,", "68f0ee260d971337a99c24413826396e594df4d9112a9930be712e53f8dae1ac"), // mass-assignment audit 17 Nov (#263): `inviterIsAdmin` required and the placeholder never carries `isSuperAdmin`
+        ("Project Planner/FirebaseBackend.swift", "func createUserInvitation(email: String,", "1b8142b24933d53ecb73e2de49f6326052396c2fef34b1599b0dd5c3847955ce"), // owner decision 26 Dec, point 59: with leave off no leave figures are stored
         ("Project Planner/FirebaseBackend.swift", "static func inviteUserRateFields(dayRate: Double?) -> InviteUserRateFields? {", "d048aab66526037ceaf3e3e6e90702c98ffc043e60b942f63a1bd7d19d1feffa"),
         ("Project Planner/Core/UserStore.swift", "func inviteUser(firstName: String,", "8cd7565284d571fa29e5091cdb0457734d323acbd1b0f73a84a1cc5874b74d10"), // mass-assignment audit 17 Nov (#263): one check, the inviter's level in the open organisation
         ("Project Planner/Core/AddUserPermissionSeeding.swift", "static func select(", "18c09df467b70a01b69c82b87b9025dff0b3e6ab8864ed2e6af52d0a1322dc23"),

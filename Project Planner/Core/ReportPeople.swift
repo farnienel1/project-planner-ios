@@ -253,11 +253,14 @@ extension CanonicalBusinessEngine {
 }
 
 extension UserStore {
-    /// This company's pay profiles as the roster holds them (`schedulePrivatePayOverlay`), by document id. Empty while pay
-    /// is not read from the pay profiles.
+    /// This company's pay profiles as the roster holds them (`schedulePrivatePayOverlay`), by document id. While
+    /// `privatePay` is off they are those of the people whose own company is another one (1.189.0).
     func rosterPayProfiles(organizationId: String) -> [String: [String: Any]] {
-        guard SecuritySwitchContext.privatePay, let cache = rosterPayProfileCache,
-              cache.scope == Self.rosterPayScopeKey(organizationId: organizationId, viewerId: currentUser?.id) else { return [:] }
+        let viewerId = currentUser?.id
+        let scope = SecuritySwitchContext.privatePay
+            ? Self.rosterPayScopeKey(organizationId: organizationId, viewerId: viewerId)
+            : Self.visitorPayScopeKey(organizationId: organizationId, viewerId: viewerId)
+        guard let cache = rosterPayProfileCache, cache.scope == scope else { return [:] }
         return cache.profiles
     }
 

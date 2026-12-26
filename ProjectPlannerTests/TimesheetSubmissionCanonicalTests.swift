@@ -3,6 +3,38 @@ import XCTest
 
 @MainActor
 final class TimesheetSubmissionCanonicalTests: XCTestCase {
+    /// RULEBOOK 1.190.0 §4.5: switching the payment run type and back before saving forgot the second run's reminder.
+    func testSwitchingTheRunTypeAndBackKeepsTheSecondReminder() throws {
+        func rebuilt(_ draft: OrganizationInvoicingSettings) throws -> OrganizationInvoicingSettings {
+            var draft = draft
+            draft.timesheetSubmission = try XCTUnwrap(CanonicalBusinessEngine.parseTimesheetSubmissionList(draft.timesheetSubmissionListInput()))
+            return draft
+        }
+        var draft = OrganizationInvoicingSettings.default
+        draft.paymentRunMode = .dateRanges
+        draft.paymentRunDateRanges = [PaymentRunDateRange(startDay: 1, endDay: 15), PaymentRunDateRange(startDay: 16, endDay: 31)]
+        draft.paymentDates = [5, 20]
+        draft.timesheetSubmission = nil
+        draft = try rebuilt(draft)
+        var second = try XCTUnwrap(draft.timesheetSubmission?.last).customised(notifyDay: 17)
+        second.notifyHour = 9
+        draft.timesheetSubmission?[1] = second
+
+        var kept = KeptSecondReminder()
+        draft.paymentRunMode = .recurringTimeframe
+        kept.modeChanged(&draft)
+        draft = try rebuilt(draft)
+        XCTAssertEqual(draft.timesheetSubmission?.count, 1, "a recurring timeframe has one reminder")
+
+        draft.paymentRunMode = .dateRanges
+        kept.modeChanged(&draft)
+        draft = try rebuilt(draft)
+        XCTAssertEqual(draft.timesheetSubmission?.count, 2)
+        XCTAssertEqual(draft.timesheetSubmission?.last?.notifyDay, 17)
+        XCTAssertEqual(draft.timesheetSubmission?.last?.notifyHour, 9)
+        XCTAssertEqual(draft.paymentDates, [5, 20])
+    }
+
     func testPay20AndPay5DefaultsComeFromTheScript() throws {
         let closeHour = try XCTUnwrap(CanonicalBusinessEngine.timesheetCloseOfPlayHour)
         let closeMinute = try XCTUnwrap(CanonicalBusinessEngine.timesheetCloseOfPlayMinute)

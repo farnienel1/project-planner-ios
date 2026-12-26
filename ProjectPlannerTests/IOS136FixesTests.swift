@@ -540,8 +540,8 @@ final class IOS136FixesTests: XCTestCase {
         let coordinator = try source("Project Planner/Core/OfflineSyncCoordinator.swift")
         XCTAssertEqual(
             coordinator.components(separatedBy: "SDKPendingWrites.shared.whenConfirmed(ticket: FirestoreWriteAck.pendingTicket(error))").count - 1,
-            2,
-            "labour and manager schedule replays both hold the notice"
+            3,
+            "labour and manager schedule replays both hold the notice, and a new manager booking its own (1.188.0)"
         )
     }
 }

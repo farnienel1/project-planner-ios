@@ -9,11 +9,7 @@
 //  token email, so an operatives manager asks once per form they may have been stored under, as web
 //  `userStore.deleteUser` does.
 //
-//  A resend creates the new invitation first and only then closes the earlier links (skipping the new one), so a
-//  refused create never leaves the person without a working link. Closed and refused marks are counted and shown.
-//
-//  RULEBOOK 1.181.0 (P694): "Resend sign-up email" first sends the person's open invitation again (`openInvitationId`,
-//  `pickOpenInvitation`), writing and closing nothing. Only with none open is a new one made, as above.
+//  RULEBOOK 1.190.0: "Resend sign-up email" is `ResendInvitation` (`pickOpenInvitation`, `resendInvitationPlan`).
 //
 //  RULEBOOK 1.32.0: the query constraints come from `invitationListConstraints` (this organisation, the email as typed
 //  and lower case, and for an operatives manager each sender value), and a refused read is skipped only per
@@ -47,20 +43,6 @@ nonisolated struct InvitationReadError: LocalizedError, Equatable {
     var errorDescription: String? {
         "The person's invitation could not be read, so nothing was sent. Check the connection and try again."
     }
-}
-
-/// What closing the earlier links of a resend did.
-nonisolated struct InvitationCloseResult: Equatable, Sendable {
-    /// Earlier links marked used.
-    var closed = 0
-    /// Earlier links the rules refused to close (permission denied).
-    var refused = 0
-    /// Earlier links whose mark failed for another reason (network, …).
-    var failed = 0
-    /// The earlier links could not be listed at all (not a permission denial).
-    var lookupFailed = false
-    /// The caller listed only the links they sent (an operatives manager); links others sent were not checked.
-    var ownLinksOnly = false
 }
 
 /// What the invitation queries returned.
@@ -137,11 +119,6 @@ extension InvitationDocument {
         )
     }
 
-    /// A Firestore permission denial on a write (`FirebaseBackend.isPermissionDenied`): a refused mark is counted.
-    nonisolated static func isPermissionDenied(_ error: Error) -> Bool {
-        FirebaseBackend.isPermissionDenied(error)
-    }
-
     /// `invitationReadErrorIsSkippable` on the error's Firestore code: an invitation read in a clean-up is skipped only
     /// when the rules refused it; any other failure stops the clean-up.
     nonisolated static func readErrorIsSkippable(_ error: Error) -> Bool {
@@ -183,99 +160,5 @@ extension InvitationDocument {
             fields["createdAt"] = (created.dateValue().timeIntervalSince1970 * 1000).rounded()
         }
         return ["id": id, "data": fields]
-    }
-
-    /// RULEBOOK 1.181.0 §11: the id of the invitation on `email` that is sent again (`pickOpenInvitation`), or nil when
-    /// there is none. Asked of the server, so an answer kept on this phone never stands in for it. Throws
-    /// `InvitationReadError` when the invitations could not be read; a query the rules refuse is skipped, as everywhere.
-    @MainActor
-    static func openInvitationId(organizationId: String, email: String, userStore: UserStore) async throws -> String? {
-        let lookups = lookupsForSignedInUser(organizationId: organizationId, email: email, userStore: userStore)
-        let rows: [QueryDocumentSnapshot]
-        do {
-            rows = try await fetch(lookups, db: Firestore.firestore(), source: .server).rows
-        } catch {
-            throw InvitationReadError()
-        }
-        return CanonicalBusinessEngine.pickOpenInvitation(rows.map { openInvitationRow(id: $0.documentID, data: $0.data()) })
-    }
-
-    /// The earlier links a resend closes: not yet used, and never the invitation just created. Order kept.
-    nonisolated static func closableInvitationIds(_ rows: [(id: String, isUsed: Bool)], excluding newInvitationId: String) -> [String] {
-        rows.filter { !$0.isUsed && $0.id.caseInsensitiveCompare(newInvitationId) != .orderedSame }.map(\.id)
-    }
-
-    /// Resend order: create the new invitation first, then close the earlier links (skipping the new one). A failed
-    /// create throws before anything is closed, so the earlier links keep working.
-    @MainActor
-    static func resend(
-        create: () async throws -> String,
-        closeEarlier: (_ newInvitationId: String) async -> InvitationCloseResult
-    ) async throws -> (invitationId: String, closed: InvitationCloseResult) {
-        let invitationId = try await create()
-        let closed = await closeEarlier(invitationId)
-        return (invitationId, closed)
-    }
-
-    /// Marks the earlier invitations for `email` used after a resend, through `invitationUsedWriteFields` (partial
-    /// update), skipping `newInvitationId`. Only the queries the rules accept are asked. Never throws: a refused or
-    /// failed mark is counted, and a failed listing is reported (`lookupFailed`), so the new link is still sent.
-    @MainActor
-    static func closeEarlierInvitations(
-        organizationId: String,
-        email: String,
-        excluding newInvitationId: String,
-        userStore: UserStore
-    ) async -> InvitationCloseResult {
-        var result = InvitationCloseResult()
-        result.ownLinksOnly = !signedInCallerIsAdmin(userStore: userStore)
-        let db = Firestore.firestore()
-        let lookups = lookupsForSignedInUser(organizationId: organizationId, email: email, userStore: userStore)
-        let rows: [QueryDocumentSnapshot]
-        do {
-            rows = try await fetch(lookups, db: db).rows
-        } catch {
-            result.lookupFailed = true
-            return result
-        }
-        let ids = closableInvitationIds(
-            rows.map { (id: $0.documentID, isUsed: ($0.data()["isUsed"] as? Bool) == true) },
-            excluding: newInvitationId
-        )
-        let byId = Dictionary(rows.map { ($0.documentID, $0.reference) }, uniquingKeysWith: { first, _ in first })
-        for id in ids {
-            guard let reference = byId[id] else { continue }
-            do {
-                try await reference.updateData(usedFields())
-                result.closed += 1
-            } catch let error where isPermissionDenied(error) {
-                result.refused += 1
-            } catch {
-                result.failed += 1
-            }
-        }
-        return result
-    }
-
-    /// The line shown after a resend: how many earlier links were closed, any that could not be, and — for an
-    /// operatives manager — that links others sent (an admin, say) may still work.
-    nonisolated static func closeSummary(_ result: InvitationCloseResult) -> String {
-        func links(_ count: Int) -> String { count == 1 ? "1 earlier link" : "\(count) earlier links" }
-        var parts: [String] = []
-        if result.lookupFailed {
-            parts.append("Couldn't check for earlier links; they may still work.")
-        } else {
-            parts.append(result.closed == 0 ? "No earlier links to close." : "Closed \(links(result.closed)).")
-        }
-        if result.refused > 0 {
-            parts.append("\(links(result.refused)) could not be closed (not yours to close).")
-        }
-        if result.failed > 0 {
-            parts.append("\(links(result.failed)) could not be closed; try again.")
-        }
-        if result.ownLinksOnly {
-            parts.append("Links sent by others (for example an admin) may still work.")
-        }
-        return parts.joined(separator: " ")
     }
 }

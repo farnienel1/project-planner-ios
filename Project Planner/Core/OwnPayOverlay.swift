@@ -35,10 +35,22 @@ enum PayOverlayScope: Equatable {
     case othersPay
     /// One person: every id they go by (lower case) and the name the message shows.
     case person(ids: [String], name: String)
+    /// RULEBOOK 1.190.0 §1 `employmentTypeChangeUnread`: a stored change of their employment type has a day no calendar has,
+    /// so their pay cannot be worked out, whatever was read of it. `message` says so.
+    case typeChangeUnread(message: String)
+
+    /// The scope of the signed-in person's own screens.
+    static func forSelf(_ user: AppUser?) -> PayOverlayScope {
+        guard let user, CanonicalBusinessEngine.employmentTypeChangeUnread(user) else { return .ownPay }
+        return .typeChangeUnread(message: PrivatePayOverlayReadiness.typeUnreadMessage(user, own: true))
+    }
 
     /// The scope of `user`'s screens: their id, former ids and same-email ids.
     static func forPerson(_ user: AppUser) -> PayOverlayScope {
         let ids = ([user.id] + user.formerUserIds + user.sameEmailUserIds).map { $0.lowercased() }
+        guard !CanonicalBusinessEngine.employmentTypeChangeUnread(user) else {
+            return .typeChangeUnread(message: PrivatePayOverlayReadiness.typeUnreadMessage(user, own: false))
+        }
         let name = user.fullName.trimmingCharacters(in: .whitespacesAndNewlines)
         return .person(ids: ids, name: name.isEmpty ? user.email : name)
     }
@@ -52,6 +64,8 @@ struct RosterPayOverlayResult {
     var profiles: [String: [String: Any]]
     var failedUserIds: Set<String>
     var fromCache: Bool = false
+    /// The people (ids, lower case) this viewer's plan named; nil when it named everybody.
+    var plannedIds: Set<String>?
 
     var failed: Bool { !failedUserIds.isEmpty }
 }
@@ -77,6 +91,8 @@ struct RosterPayFields: Equatable {
     var employmentType: EmploymentType
     var employmentTypeTransitionFrom: EmploymentType?
     var employmentTypeEffectiveAt: Date?
+    /// Whose own company is another one: the account's pay under this company's.
+    var otherCompanyPay: OtherCompanyPayMark?
 
     init(_ user: AppUser) {
         payBasis = user.payBasis
@@ -85,6 +101,7 @@ struct RosterPayFields: Equatable {
         employmentType = user.employmentType
         employmentTypeTransitionFrom = user.employmentTypeTransitionFrom
         employmentTypeEffectiveAt = user.employmentTypeEffectiveAt
+        otherCompanyPay = user.otherCompanyPay
     }
 
     func applied(to user: AppUser) -> AppUser {
@@ -95,6 +112,7 @@ struct RosterPayFields: Equatable {
         out.employmentType = employmentType
         out.employmentTypeTransitionFrom = employmentTypeTransitionFrom
         out.employmentTypeEffectiveAt = employmentTypeEffectiveAt
+        out.otherCompanyPay = otherCompanyPay
         return out
     }
 }
@@ -175,6 +193,12 @@ enum PrivatePayOverlayReadiness {
     static func personFailedMessage(_ name: String) -> String {
         "Pay details for \(name) could not be loaded, so their pay cannot be worked out. Check your connection and try again."
     }
+    /// RULEBOOK 1.190.0 §1: a stored change of their employment type has a day no calendar has (a failed read).
+    static func typeUnreadMessage(_ user: AppUser, own: Bool) -> String {
+        guard !own else { return ownFailedMessage }
+        let name = user.fullName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return personFailedMessage(name.isEmpty ? user.email : name)
+    }
     /// Export: the people left out because their pay details could not be loaded.
     static let exportSkippedMessage = "pay details could not be loaded, so not exported. Try again."
     static let rosterFailedMessage = "Pay details for the team could not be loaded, so pay cannot be worked out. Check your connection and try again."
@@ -192,14 +216,18 @@ enum PrivatePayOverlayReadiness {
     private(set) static var failedPersonNames: [String] = []
     /// True while the roster's last answer came from this phone's cache (offline).
     private(set) static var rosterFromCache = false
+    /// RULEBOOK 1.189.0 §8: the people whose own company is another one and whose pay here is not known.
+    private(set) static var visitors = VisitorPayReadiness()
 
     static func update(
         own: PayOverlayLoad,
         roster: PayOverlayLoad,
         failedPersonIds: Set<String> = [],
         failedPersonNames: [String] = [],
-        rosterFromCache: Bool = false
+        rosterFromCache: Bool = false,
+        visitors: VisitorPayReadiness = VisitorPayReadiness()
     ) {
+        self.visitors = visitors
         self.own = own
         self.roster = roster
         self.failedPersonIds = failedPersonIds
@@ -219,7 +247,8 @@ enum PrivatePayOverlayReadiness {
     }
 
     /// Why pay cannot be worked out yet for `scope`, else nil. Before `platformConfig/app` has answered nothing is
-    /// priced (the switch could be on). While `privatePay` is off nothing is read, so nothing is waited for.
+    /// priced (the switch could be on). While `privatePay` is off nothing is read, so nothing is waited for, but for the
+    /// people in `visitors` (1.189.0): their pay is this company's pay profile whatever the switch says.
     static func blockMessage(
         scope: PayOverlayScope,
         switchesKnown: Bool,
@@ -228,10 +257,16 @@ enum PrivatePayOverlayReadiness {
         roster: PayOverlayLoad,
         failedPersonIds: Set<String> = [],
         failedPersonNames: [String] = [],
-        rosterFromCache: Bool = false
+        rosterFromCache: Bool = false,
+        visitors: VisitorPayReadiness = VisitorPayReadiness()
     ) -> String? {
         guard switchesKnown else { return loadingMessage }
-        guard privatePay else { return nil }
+        if case .typeChangeUnread(let message) = scope { return message }
+        if case .person(let ids, let name) = scope {
+            if ids.contains(where: visitors.failedIds.contains) { return personFailedMessage(name) }
+            if ids.contains(where: visitors.waitingIds.contains) { return loadingMessage }
+        }
+        guard privatePay || (visitors.own && scope == .ownPay) else { return nil }
         switch scope {
         case .ownPay:
             switch own {
@@ -250,6 +285,8 @@ enum PrivatePayOverlayReadiness {
             if roster == .loading { return loadingMessage }
             if roster == .failed || ids.contains(where: failedPersonIds.contains) { return personFailedMessage(name) }
             return nil
+        case .typeChangeUnread(let message):
+            return message
         }
     }
 
@@ -263,24 +300,39 @@ enum PrivatePayOverlayReadiness {
         switchesKnown: Bool,
         privatePay: Bool,
         roster: PayOverlayLoad,
-        failedPersonIds: Set<String>
+        failedPersonIds: Set<String>,
+        visitors: VisitorPayReadiness = VisitorPayReadiness()
     ) -> ReportPayGate {
         guard switchesKnown else { return ReportPayGate(status: .loading, message: nil) }
-        guard privatePay else { return ReportPayGate(status: .ready, message: nil) }
-        switch roster {
-        case .failed: return ReportPayGate(status: .failed, message: reportFailedMessage)
-        case .loading: return ReportPayGate(status: .loading, message: nil)
-        case .ready: break
+        if privatePay {
+            switch roster {
+            case .failed: return ReportPayGate(status: .failed, message: reportFailedMessage)
+            case .loading: return ReportPayGate(status: .loading, message: nil)
+            case .ready: break
+            }
+        }
+        // With `privatePay` off only the people whose own company is another one are waited for.
+        let failedIds = (privatePay ? failedPersonIds : []).union(visitors.failedIds)
+        // RULEBOOK 1.190.0 §1: a change of employment type whose day is on no calendar is a failed read too.
+        let typeUnread = Set(people.filter { CanonicalBusinessEngine.employmentTypeChangeUnread($0) }.map { $0.id.lowercased() })
+        guard privatePay || !failedIds.isEmpty || !typeUnread.isEmpty || !visitors.waitingIds.isEmpty else {
+            return ReportPayGate(status: .ready, message: nil)
+        }
+        func ids(_ person: AppUser) -> [String] {
+            ([person.id] + person.formerUserIds + person.sameEmailUserIds).map { $0.lowercased() }
         }
         var seen = Set<String>()
         let failed = people
             .filter { person in
-                let ids = ([person.id] + person.formerUserIds + person.sameEmailUserIds).map { $0.lowercased() }
-                return ids.contains(where: failedPersonIds.contains) && seen.insert(person.id.lowercased()).inserted
+                (ids(person).contains(where: failedIds.contains) || typeUnread.contains(person.id.lowercased()))
+                    && seen.insert(person.id.lowercased()).inserted
             }
             .map { $0.fullName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? $0.email : $0.fullName }
             .sorted()
         guard failed.isEmpty else { return ReportPayGate(status: .failed, message: reportPeopleFailedMessage(failed)) }
+        if !visitors.waitingIds.isEmpty, people.contains(where: { ids($0).contains(where: visitors.waitingIds.contains) }) {
+            return ReportPayGate(status: .loading, message: nil)
+        }
         return ReportPayGate(status: .ready, message: nil)
     }
 
@@ -311,7 +363,8 @@ enum PrivatePayOverlayReadiness {
             switchesKnown: SecuritySwitchContext.hasRead,
             privatePay: SecuritySwitchContext.privatePay,
             roster: roster,
-            failedPersonIds: failedPersonIds
+            failedPersonIds: failedPersonIds,
+            visitors: visitors
         )
     }
 
@@ -324,7 +377,8 @@ enum PrivatePayOverlayReadiness {
             roster: roster,
             failedPersonIds: failedPersonIds,
             failedPersonNames: failedPersonNames,
-            rosterFromCache: rosterFromCache
+            rosterFromCache: rosterFromCache,
+            visitors: visitors
         )
     }
 }
@@ -461,6 +515,12 @@ extension UserStore {
         [organizationId, viewerId?.lowercased() ?? ""].joined(separator: "|")
     }
 
+    /// The same with `privatePay` off, when only the people whose own company is another one were read: never taken for an
+    /// overlay of everybody.
+    static func visitorPayScopeKey(organizationId: String, viewerId: String?) -> String {
+        rosterPayScopeKey(organizationId: organizationId, viewerId: viewerId) + "|visitors"
+    }
+
     static func rosterPaySubjectsKey(_ users: [AppUser], organizationId: String, viewerId: String?) -> String {
         let people = users
             .map { ([$0.id] + $0.formerUserIds).map { $0.lowercased() }.sorted().joined(separator: ",") }
@@ -547,8 +607,9 @@ extension UserStore {
         _ users: [AppUser],
         laid: [String: (raw: RosterPayFields, shown: RosterPayFields)]
     ) -> [AppUser] {
-        guard !laid.isEmpty else { return users }
-        return users.map { user in
+        users.map { user in
+            // 1.189.0: the account's pay of somebody of another company is kept beside what is shown.
+            if user.otherCompanyPay != nil { return user.withAccountPay }
             guard let entry = laid[user.id], RosterPayFields(user) == entry.shown else { return user }
             return entry.raw.applied(to: user)
         }
@@ -578,11 +639,33 @@ extension UserStore {
         Self.ownPayKey(user: currentUser, organizationId: ownPayOrganizationId)
     }
 
-    /// RULEBOOK §8: the signed-in person's own record with their pay profile laid over (while `privatePay` is on). Use
-    /// this — or `displayUser`, which is built from it — wherever the person's own employment type or rates are read.
+    /// The company the signed-in person's account names (their profile here can be the open company's membership).
+    private var ownHomeOrganizationId: String? {
+        firebaseBackend?.sharedUserOrganizationId ?? currentUser?.storedOrganizationId
+    }
+
+    /// RULEBOOK 1.189.0 §8 `payKeptInCompanyProfile` for the signed-in person: `privatePay` is on, or their own company is
+    /// another one.
+    private var ownPayInCompanyProfile: Bool {
+        SecuritySwitchContext.privatePay
+            || OtherCompanyPay.isVisitor(home: ownHomeOrganizationId, organizationId: ownPayOrganizationId)
+    }
+
+    /// RULEBOOK §8: the signed-in person's own record with their pay profile laid over (while `privatePay` is on, and
+    /// always where their own company is another one: that company's pay is never theirs here). Use this — or
+    /// `displayUser`, which is built from it — wherever the person's own employment type or rates are read.
     var currentUserWithPay: AppUser? {
-        guard let user = currentUser else { return nil }
-        return Self.layingOwnPay(ownPayOverlay, over: user, key: ownPayCurrentKey, privatePay: SecuritySwitchContext.privatePay)
+        guard let account = currentUser else { return nil }
+        let user = OtherCompanyPay.own(account, organizationId: ownPayOrganizationId, home: ownHomeOrganizationId)
+        let key = ownPayCurrentKey
+        var shown = Self.layingOwnPay(ownPayOverlay, over: user, key: key, privatePay: ownPayInCompanyProfile)
+        guard shown.otherCompanyPay != nil else { return shown }
+        switch Self.ownPayLoad(ownPayOverlay, key: key) {
+        case .ready: shown.otherCompanyPay?.read = .known
+        case .loading: shown.otherCompanyPay?.read = .waiting
+        case .failed: shown.otherCompanyPay?.read = .failed
+        }
+        return shown
     }
 
     /// True when the person's own employment type can be decided on: nobody is signed in, or `platformConfig/app` has
@@ -591,13 +674,13 @@ extension UserStore {
     var ownPayReady: Bool {
         guard currentUser != nil else { return true }
         guard SecuritySwitchContext.hasRead else { return false }
-        guard SecuritySwitchContext.privatePay else { return true }
+        guard ownPayInCompanyProfile else { return true }
         return Self.ownPayDecidable(ownPayOverlay, key: ownPayCurrentKey)
     }
 
     /// True when the own read finished without an answer and no good record is held (the hub says so).
     var ownPayLoadFailed: Bool {
-        guard currentUser != nil, SecuritySwitchContext.hasRead, SecuritySwitchContext.privatePay else { return false }
+        guard currentUser != nil, SecuritySwitchContext.hasRead, ownPayInCompanyProfile else { return false }
         return Self.ownPayLoad(ownPayOverlay, key: ownPayCurrentKey) == .failed
     }
 
@@ -606,23 +689,24 @@ extension UserStore {
     var ownPaySettled: Bool {
         guard currentUser != nil else { return true }
         guard SecuritySwitchContext.hasRead else { return false }
-        guard SecuritySwitchContext.privatePay else { return true }
+        guard ownPayInCompanyProfile else { return true }
         return Self.ownPayLoad(ownPayOverlay, key: ownPayCurrentKey) == .ready
     }
 
     /// Reads the signed-in person's pay profile again when the key changed (or `force`). Nothing is read while
-    /// `privatePay` is off or not yet known.
+    /// `privatePay` is off or not yet known, unless their own company is another one.
     func scheduleOwnPayOverlay(force: Bool = false, attempt: Int = 0) {
         let orgId = ownPayOrganizationId
         let key = Self.ownPayKey(user: currentUser, organizationId: orgId)
         let reader: PayProfileReading? = payProfileReaderOverride ?? firebaseBackend.map { $0 as PayProfileReading }
-        guard SecuritySwitchContext.privatePay, let user = currentUser, let reader, !orgId.isEmpty else {
+        guard ownPayInCompanyProfile, let account = currentUser, let reader, !orgId.isEmpty else {
             ownPayOverlayGeneration &+= 1
             if ownPayOverlay != OwnPayOverlayState() { ownPayOverlay = OwnPayOverlayState() }
             publishPayOverlayReadiness()
             return
         }
         guard force || ownPayOverlay.key != key else { return }
+        let user = OtherCompanyPay.own(account, organizationId: orgId, home: ownHomeOrganizationId)
         ownPayOverlayGeneration &+= 1
         let generation = ownPayOverlayGeneration
         // Keep the previous record while the same person is read again (no flicker); a new key starts empty.
@@ -695,7 +779,7 @@ extension UserStore {
     /// The app came back to the foreground (or online): a failed own read, or one answered only from this phone's
     /// cache, is tried again.
     func retryOwnPayOverlayIfFailed() {
-        guard SecuritySwitchContext.privatePay, ownPayOverlay.finished,
+        guard ownPayInCompanyProfile, ownPayOverlay.finished,
               !ownPayOverlay.readable || ownPayOverlay.answeredFromCache else { return }
         scheduleOwnPayOverlay(force: true)
     }
@@ -711,14 +795,15 @@ extension UserStore {
         }
         publishPayOverlayReadiness()
         objectWillChange.send()
-        // With `privatePay` on the own read refreshes the reminder when it finishes.
-        if !SecuritySwitchContext.privatePay {
+        // Where the own pay is read, that read refreshes the reminder when it finishes.
+        if !ownPayInCompanyProfile {
             Task { await self.notificationService?.refreshTimesheetSubmissionReminders() }
         }
     }
 
     func publishPayOverlayReadiness() {
-        let own: PayOverlayLoad = currentUser == nil || !SecuritySwitchContext.privatePay
+        let ownRead = currentUser != nil && ownPayInCompanyProfile
+        let own: PayOverlayLoad = !ownRead
             ? .ready
             : Self.ownPayLoad(ownPayOverlay, key: ownPayCurrentKey)
         let roster: PayOverlayLoad = SecuritySwitchContext.privatePay ? rosterPayOverlayLoad : .ready
@@ -728,13 +813,17 @@ extension UserStore {
             .map { $0.fullName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? $0.email : $0.fullName }
             .sorted()
         let fromCache = SecuritySwitchContext.privatePay && rosterPayFromCache
+        var visitors = visitorPay
+        visitors.own = ownRead && !SecuritySwitchContext.privatePay
         guard own != PrivatePayOverlayReadiness.own
             || roster != PrivatePayOverlayReadiness.roster
             || failed != PrivatePayOverlayReadiness.failedPersonIds
             || names != PrivatePayOverlayReadiness.failedPersonNames
-            || fromCache != PrivatePayOverlayReadiness.rosterFromCache else { return }
+            || fromCache != PrivatePayOverlayReadiness.rosterFromCache
+            || visitors != PrivatePayOverlayReadiness.visitors else { return }
         PrivatePayOverlayReadiness.update(
-            own: own, roster: roster, failedPersonIds: failed, failedPersonNames: names, rosterFromCache: fromCache
+            own: own, roster: roster, failedPersonIds: failed, failedPersonNames: names, rosterFromCache: fromCache,
+            visitors: visitors
         )
         bumpPayOverlayVersion()
         // Pay screens compute their block message in `body`: redraw them when it changes.

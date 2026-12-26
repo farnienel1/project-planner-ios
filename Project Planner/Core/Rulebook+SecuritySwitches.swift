@@ -308,7 +308,10 @@ extension FirebaseBackend {
     /// platform owner flag). Nil before the roster names them.
     var payViewerRow: [String: Any]? {
         guard let uid = currentUser?.uid,
-              let me = RulebookRosterSnapshot.users.first(where: { $0.id == uid }) else { return nil }
+              let listed = RulebookRosterSnapshot.users.first(where: { $0.id == uid }) else { return nil }
+        let me = OtherCompanyPay.reader(
+            listed: listed, session: deviceSessionProfile, organizationId: currentOrganization?.firestoreDocumentId ?? ""
+        )
         var row = me.payAccessSubject
         row["isPlatformOwner"] = CanonicalBusinessEngine.isPlatformOwnerEmail(me.email)
         return row
@@ -416,6 +419,7 @@ extension FirebaseBackend {
         let plan = CanonicalBusinessEngine.payProfileReadPlan(viewer: payViewerRow, subjects: roster, roster: roster)
         var profiles: [String: [String: Any]] = [:]
         var failedProfileIds = Set<String>()
+        var plannedIds: Set<String>?
         var everyoneFailed = false
         var fromCache = false
         let collection = db.collection("organizations").document(orgId).collection("payProfiles")
@@ -437,6 +441,7 @@ extension FirebaseBackend {
                 }
             }
         case .documents(let ids):
+            plannedIds = Set(ids.map { $0.lowercased() })
             for id in ids {
                 do {
                     let snapshot = try await collection.document(id).getDocument(source: .server)
@@ -460,7 +465,8 @@ extension FirebaseBackend {
             failedUserIds: everyoneFailed
                 ? Set(users.map { $0.id.lowercased() })
                 : Self.rosterFailedUserIds(users, profiles: profiles, failedProfileIds: failedProfileIds),
-            fromCache: fromCache
+            fromCache: fromCache,
+            plannedIds: plannedIds
         )
     }
 

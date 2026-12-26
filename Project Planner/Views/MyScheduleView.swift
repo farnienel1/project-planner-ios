@@ -2257,6 +2257,19 @@ struct ManagerScheduleContentView: View {
 
 // MARK: - Manager self-booking location picker (from + Add booking)
 
+/// The search on "Book yourself in": RULEBOOK §10 names `worksListSearch` for the website's boxes there — a job's number,
+/// site name, address and client. A number and site name typed as one piece ("C123 Station") is still found.
+enum SelfBookingJobSearch {
+    static let noMatchesText = "No matches"
+
+    static func jobs(_ jobs: [Project], query: String) -> [Project] {
+        let typed = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !typed.isEmpty else { return jobs }
+        let found = Set(CanonicalBusinessEngine.worksListSearch(jobs, query: query).map(\.id))
+        return jobs.filter { found.contains($0.id) || "\($0.jobNumber) \($0.siteName)".lowercased().contains(typed) }
+    }
+}
+
 fileprivate struct ManagerSelfBookingLocationPickerSheet: View {
     let day: Date
     let policy: OrgPayrollTimePolicy
@@ -2325,25 +2338,16 @@ fileprivate struct ManagerSelfBookingLocationPickerSheet: View {
     }
 
     private var filteredProjects: [BookingTarget] {
-        let all = projectTargets(projects, prefix: "project")
-        guard !normalizedSearch.isEmpty else { return all }
-        return all.filter { $0.title.lowercased().contains(normalizedSearch) }
+        projectTargets(SelfBookingJobSearch.jobs(projects, query: searchText), prefix: "project")
     }
 
     private var filteredSmallWorks: [BookingTarget] {
-        let all = projectTargets(smallWorks, prefix: "small")
-        guard !normalizedSearch.isEmpty else { return all }
-        return all.filter { $0.title.lowercased().contains(normalizedSearch) }
-    }
-
-    private var managedTargets: [BookingTarget] {
-        projectTargets(myManagedProjects, prefix: "managed-project")
-            + projectTargets(myManagedSmallWorks, prefix: "managed-small")
+        projectTargets(SelfBookingJobSearch.jobs(smallWorks, query: searchText), prefix: "small")
     }
 
     private var filteredManagedTargets: [BookingTarget] {
-        guard !normalizedSearch.isEmpty else { return managedTargets }
-        return managedTargets.filter { $0.title.lowercased().contains(normalizedSearch) }
+        projectTargets(SelfBookingJobSearch.jobs(myManagedProjects, query: searchText), prefix: "managed-project")
+            + projectTargets(SelfBookingJobSearch.jobs(myManagedSmallWorks, query: searchText), prefix: "managed-small")
     }
 
     var body: some View {
@@ -2377,11 +2381,20 @@ fileprivate struct ManagerSelfBookingLocationPickerSheet: View {
                     )
 
                     sectionTitle("Company locations")
-                    cardList(filteredCompanyTargets)
+                    if filteredCompanyTargets.isEmpty, !companyTargets.isEmpty {
+                        staticInfoRow(SelfBookingJobSearch.noMatchesText)
+                    } else {
+                        cardList(filteredCompanyTargets)
+                    }
 
                     sectionTitle("My projects and small works")
                     if filteredManagedTargets.isEmpty {
-                        staticInfoRow("No projects or small works assigned to you.")
+                        // Own jobs the search does not find are not "none assigned".
+                        staticInfoRow(
+                            myManagedProjects.isEmpty && myManagedSmallWorks.isEmpty
+                                ? "No projects or small works assigned to you."
+                                : SelfBookingJobSearch.noMatchesText
+                        )
                     } else {
                         cardList(filteredManagedTargets)
                     }
@@ -2394,6 +2407,7 @@ fileprivate struct ManagerSelfBookingLocationPickerSheet: View {
                                 day: day,
                                 policy: policy,
                                 targets: filteredProjects,
+                                noMatches: filteredProjects.isEmpty && !projects.isEmpty,
                                 onBook: onBook
                             )
                         } label: {
@@ -2407,6 +2421,7 @@ fileprivate struct ManagerSelfBookingLocationPickerSheet: View {
                                 day: day,
                                 policy: policy,
                                 targets: filteredSmallWorks,
+                                noMatches: filteredSmallWorks.isEmpty && !smallWorks.isEmpty,
                                 onBook: onBook
                             )
                         } label: {
@@ -2788,11 +2803,19 @@ fileprivate struct ManagerSelfBookingJobListView: View {
     let day: Date
     let policy: OrgPayrollTimePolicy
     let targets: [ManagerSelfBookingLocationPickerSheet.BookingTarget]
+    /// There are jobs, and the search on the page before finds none of them.
+    let noMatches: Bool
     let onBook: (ManagerLocationType, UUID?, String?, ManagerTimeSlot, String?, String?, Double?) -> Void
 
     var body: some View {
         ScrollView {
             VStack(spacing: 8) {
+                if noMatches {
+                    Text(SelfBookingJobSearch.noMatchesText)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(ProjectWorksRevampColors.muted)
+                        .padding(.vertical, 11)
+                }
                 ForEach(targets) { target in
                     NavigationLink {
                         ManagerSelfBookingEntryView(

@@ -110,16 +110,17 @@ enum TimesheetDraftAdjustments {
     }
 
     /// Whether they count in the total and the invoice too: on a revision always (`timesheetDecisionsApply(sheet).inTotals`).
-    static func decisionsCountInTotals(_ draft: TimesheetDraft) -> Bool {
-        rulebookDecisionsApply(draft)?.inTotals ?? true
+    /// `viewerIsReviewer`: the total on a reviewer's own page, which takes them on an exported, unsigned sheet too (1.190.0).
+    static func decisionsCountInTotals(_ draft: TimesheetDraft, viewerIsReviewer: Bool = false) -> Bool {
+        rulebookDecisionsApply(draft, viewerIsReviewer: viewerIsReviewer)?.inTotals ?? true
     }
 
-    private static func rulebookDecisionsApply(_ draft: TimesheetDraft) -> RulebookTimesheetDecisionsApply? {
+    private static func rulebookDecisionsApply(_ draft: TimesheetDraft, viewerIsReviewer: Bool = false) -> RulebookTimesheetDecisionsApply? {
         var sheet = TimesheetDraftStore.statusPayload(for: draft)
         // Only whether there is a signed copy is read, never what is in it, nor the pictures of the signatures.
         for key in ["operativeSignatureImageBase64", "managerSignatureImageBase64"] { sheet.removeValue(forKey: key) }
         if draft.weeklyReportOverride != nil { sheet["weeklyReportOverride"] = [String: Any]() }
-        return CanonicalBusinessEngine.timesheetDecisionsApply(sheet)
+        return CanonicalBusinessEngine.timesheetDecisionsApply(sheet, viewerIsReviewer: viewerIsReviewer)
     }
 
     /// The same for one price work or expense entry: a declined one the person changed since waits at 0 on any sheet.
@@ -412,20 +413,6 @@ enum TimesheetPayrollLineBookingLookup {
         ids.append(uuid.uuidString)
         ids.append(uuid.uuidString.lowercased())
         return ids
-    }
-
-    /// "Mon 23 Nov · J-1042 · Station Road · 07:00–16:00" for the review confirm (organisation-zone day; the title and
-    /// times from `timesheetLineDisplay`).
-    static func reviewLineDayAndTitle(_ row: TimesheetPayrollLineItem) -> String {
-        let display = CanonicalBusinessEngine.timesheetLineDisplay(
-            jobNumber: row.jobNumber,
-            projectName: row.projectName,
-            details: row.details,
-            date: row.date
-        )
-        return [reviewDayText(row.date), display?.title ?? "\(row.jobNumber) \(row.projectName)"]
-            .filter { !$0.isEmpty }
-            .joined(separator: " · ")
     }
 
     /// "Mon 23 Nov" in the organisation zone.
@@ -749,32 +736,11 @@ struct TimesheetManagerAdjustmentSummaryCard: View {
     let lines: [TimesheetPayrollLineItem]
     let managerName: String
 
+    /// RULEBOOK 1.190.0 §8: the rows of both platforms (`timesheetEntryAdjustmentRows`, `timesheetDayAdjustmentRows`).
     private var adjustments: [(String, TimesheetManagerDecision, String?)] {
-        var rows: [(String, TimesheetManagerDecision, String?)] = []
-        for entry in draft.expenseEntries where entry.managerDecision != .approved && entry.managerDecision != .pending {
-            let detail: String? = entry.managerDecision == .edited
-                ? "\(OrgMoney.format(entry.amount)) → \(OrgMoney.format(entry.managerRevisedAmount ?? entry.amount))"
-                : nil
-            rows.append(("Expense: \(entry.title)", entry.managerDecision, detail))
+        TimesheetDraftAdjustments.adjustmentRows(draft: draft, lines: lines).map {
+            ($0.title, TimesheetManagerDecision(rawValue: $0.decision) ?? .edited, $0.detail)
         }
-        for entry in draft.priceWorkEntries where entry.managerDecision != .approved && entry.managerDecision != .pending {
-            let detail: String? = entry.managerDecision == .edited
-                ? "\(OrgMoney.format(entry.amount)) → \(OrgMoney.format(entry.managerRevisedAmount ?? entry.amount))"
-                : nil
-            rows.append(("Price work: \(entry.title)", entry.managerDecision, detail))
-        }
-        // RULEBOOK 1.46.0: only reviews that still apply to the live line (a stale edit is not shown as current); the
-        // amount is what the review pays (`timesheetEntryEffectiveAmount`, pennies).
-        for (line, review) in TimesheetDraftAdjustments.currentPayrollAdjustments(draft: draft, lines: lines) {
-            let label = review.decision == .declined ? "Day removed" : "Day adjusted"
-            let detail: String? = review.decision == .edited
-                ? "\(OrgMoney.format(line.amount)) → \(OrgMoney.format(TimesheetDraftAdjustments.effectivePayrollAmount(line: line, draft: draft, managerHasSigned: true)))"
-                : nil
-            // RULEBOOK 1.72.0 (issue 21): name the day (organisation zone) and the job (`timesheetLineDisplay` title),
-            // never the line id: "Day adjusted · Mon 23 Nov · J-1042 · Station Road".
-            rows.append(("\(label) · \(TimesheetPayrollLineBookingLookup.reviewLineDayAndTitle(line))", review.decision, detail))
-        }
-        return rows
     }
 
     var body: some View {
@@ -863,7 +829,7 @@ struct TimesheetManagerAmountEditSheet: View {
                         Text(OrgMoney.symbol())
                         TextField("Amount", text: $amountText)
                             .accessibilityIdentifier("timesheetManagerAmountEdit.amount")
-                            .keyboardType(.decimalPad)
+                            .keyboardType(.money)
                             .onChange(of: amountText) { _, _ in amountError = nil }
                     }
                     if let amountError {
@@ -895,9 +861,9 @@ struct TimesheetManagerAmountEditSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
-                        let typed = CanonicalBusinessEngine.typedMoney(amountText)
+                        // RULEBOOK 1.190.0 §8: 0 is allowed; an empty box or too much saves nothing and says so.
+                        let typed = CanonicalBusinessEngine.timesheetReviewAmountTyped(amountText)
                         amountError = typed.error
-                        // 0 is allowed; an empty field saves nothing, as before.
                         if let value = typed.amount, value >= 0 {
                             onSave(value)
                             dismiss()

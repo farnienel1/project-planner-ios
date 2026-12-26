@@ -109,17 +109,20 @@ extension CanonicalBusinessEngine {
         callJSON("jobManagerRequiredError", arguments: [managerIds]) as? String
     }
 
-    /// `jobManagerRemovalWrites({ organizationId, person, change, jobs, roster, managers })`. Empty when nothing changes
-    /// or the script did not answer.
+    /// `jobManagerRemovalWrites({ organizationId, person, change, jobs, roster, managers, accounts, emailClaimUserId })`.
+    /// Empty when nothing changes or the script did not answer. `onEmail` (a delete): a colleague on the same email keeps
+    /// their jobs (1.186.0).
     nonisolated static func jobManagerRemovalWrites(
         organizationId: String,
         person: [String: Any],
         change: RulebookPersonAccessChange,
         jobs: [[String: Any]],
         roster: [[String: Any]],
-        managers: [[String: Any]]
+        managers: [[String: Any]],
+        accounts: [[String: Any]]? = nil,
+        emailClaimUserId: String? = nil
     ) -> [RulebookJobManagerRemovalWrite] {
-        let input: [String: Any] = [
+        var input: [String: Any] = [
             "organizationId": organizationId,
             "person": person,
             "change": change.json,
@@ -127,6 +130,10 @@ extension CanonicalBusinessEngine {
             "roster": roster,
             "managers": managers,
         ]
+        if let accounts {
+            input["accounts"] = accounts
+            input["emailClaimUserId"] = emailClaimUserId ?? NSNull()
+        }
         let rows = callJSON("jobManagerRemovalWrites", arguments: [input]) as? [[String: Any]] ?? []
         return rows.compactMap { row in
             guard let path = row["path"] as? String, let jobId = row["jobId"] as? String else { return nil }

@@ -272,11 +272,13 @@ nonisolated struct AnnualLeaveEmployment: Hashable, Sendable {
 @MainActor
 extension AnnualLeaveEmployment {
     /// The person's stored type and any scheduled change.
+    /// Leave goes by the type on the person's account, also where another company's pay is shown (as on the website).
     init(_ user: AppUser) {
+        let account = user.withAccountPay
         self.init(
-            employmentType: user.employmentType.rawValue,
-            transitionFrom: user.employmentTypeTransitionFrom?.rawValue,
-            effectiveAt: user.employmentTypeEffectiveAt
+            employmentType: account.employmentType.rawValue,
+            transitionFrom: account.employmentTypeTransitionFrom?.rawValue,
+            effectiveAt: account.employmentTypeEffectiveAt
         )
     }
 }

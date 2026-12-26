@@ -41,11 +41,14 @@ final class Rulebook1145DeclinedAmountTests: XCTestCase {
         XCTAssertEqual(try pays(.declined, typed: 40).amount, 40, accuracy: 0.0001)
     }
 
-    /// Unchanged: an entry that was not declined is `edited` at another amount, `approved` within a penny.
+    /// An entry that was not declined is `edited` at another amount, one penny included (RULEBOOK 1.190.0 §8, owner 26 Dec).
     func testAnEntryThatWasNotDeclinedIsAsBefore() throws {
         for prior in [TimesheetManagerDecision.approved, .pending, .edited] {
             XCTAssertEqual(try pays(prior, typed: 25).amount, 25, accuracy: 0.0001, prior.rawValue)
-            XCTAssertEqual(try pays(prior, typed: 40.01).decision, .approved, prior.rawValue)
+            let aPennyMore = try pays(prior, typed: 40.01)
+            XCTAssertEqual(aPennyMore.decision, .edited, prior.rawValue)
+            XCTAssertEqual(aPennyMore.amount, 40.01, accuracy: 0.0001, prior.rawValue)
+            XCTAssertEqual(try pays(prior, typed: 40).decision, .approved, prior.rawValue)
         }
     }
 

@@ -8,12 +8,14 @@
 //  - `.url`: an https address that already carries its access token (or any non-Firebase https URL), only as
 //    `safeExternalUrl` allows it (RULEBOOK 1.50.0: https, or http to localhost for the emulator).
 //  - `.storage`: a Storage object path — from a `gs://` URL (what older iOS builds stored when `downloadURL()` failed
-//    after an upload), a bare `organizations/...` path, or a Firebase download URL without a token. The app asks
-//    Storage for a fresh download URL (the signed-in member's read rule) before opening it.
-//  - nil: nothing the app can open (blank, a `file://` path from another device, an unknown scheme).
+//    after an upload), a bare `organizations/...` path, a Firebase download URL without a token, or an old plain `http://`
+//    address of one of the app's own files. The app asks Storage for a fresh https download URL (the signed-in member's
+//    read rule) before opening it; nothing is ever opened over plain http.
+//  - nil: nothing the app can open (blank, a `file://` path from another device, an unknown scheme, any other plain
+//    `http://` address).
 //
-//  The Storage path comes from the rulebook's `fileReportStoragePath` through `CanonicalBusinessEngine`; no business
-//  rule is decided here.
+//  The answer is the rulebook's `storedFileTarget` (RULEBOOK §24, web `lib/canonical/storedFileTarget.ts`) through
+//  `CanonicalBusinessEngine`; no business rule is decided here.
 //
 
 import Foundation
@@ -27,22 +29,19 @@ enum StoredFileTarget: Equatable {
 
     /// The target for a stored `fileURL`, or nil when nothing can be opened.
     nonisolated static func target(for fileRef: String?) -> StoredFileTarget? {
-        let raw = (fileRef ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !raw.isEmpty else { return nil }
-        let lower = raw.lowercased()
-        if lower.hasPrefix("http://") || lower.hasPrefix("https://") {
-            let isFirebaseObject = raw.range(of: #"/v0/b/[^/]+/o/[^?#]+"#, options: .regularExpression) != nil
-            let hasToken = raw.range(of: #"[?&]token="#, options: .regularExpression) != nil
-            if isFirebaseObject, !hasToken, let path = CanonicalBusinessEngine.fileReportStoragePath(raw), !path.isEmpty {
-                return .storage(path)
-            }
-            // RULEBOOK 1.50.0 §24 `safeExternalUrl`: https only (http to localhost for the emulator); a plain http address
-            // is no link.
-            guard let url = CanonicalBusinessEngine.safeExternalURL(raw) else { return nil }
-            return .url(url)
+        guard let fileRef, let row = CanonicalBusinessEngine.callJSON("storedFileTarget", arguments: [fileRef]) as? [String: Any] else {
+            return nil
         }
-        guard let path = CanonicalBusinessEngine.fileReportStoragePath(raw), !path.isEmpty else { return nil }
-        return .storage(path)
+        switch row["kind"] as? String {
+        case "url":
+            guard let url = (row["url"] as? String).flatMap({ URL(string: $0) }) else { return nil }
+            return .url(url)
+        case "storage":
+            guard let path = row["path"] as? String, !path.isEmpty else { return nil }
+            return .storage(path)
+        default:
+            return nil
+        }
     }
 
     /// True when the reference can be opened (a row with no openable file says "No file").

@@ -461,15 +461,13 @@ nonisolated enum JobAccessContext {
     nonisolated(unsafe) private(set) static var ownBookingIds: [String] = []
     /// The stored ids of the jobs this device loaded (a restricted manager's visible jobs).
     nonisolated(unsafe) private(set) static var visibleJobIds: [String] = []
-    /// The job ids named by an operative's own bookings (single-document job reads while `enforcedReads` is off).
+    /// The job ids named by an operative's own bookings.
     nonisolated(unsafe) private(set) static var operativeJobIds: [String] = []
-    /// The job ids an operative reads one by one with `enforcedReads` on: `operativeJobIds`, the jobs of their tasks and
-    /// deadlines and those of job-linked manager site bookings (`refreshOperativeJobIds`).
-    nonisolated(unsafe) private(set) static var enforcedOperativeJobIds: [String] = []
-    /// What `enforcedOperativeJobIds` adds, each as last loaded for the open organisation.
-    nonisolated(unsafe) private static var managerSiteJobIds: [String] = []
-    /// `managerSiteJobIds` for somebody who does not read every booking: an operative's own days as a manager.
-    nonisolated(unsafe) private static var ownDayJobIds: [String] = []
+    /// The job ids an operative reads one by one: `operativeJobIds`, the jobs of their tasks and deadlines and those of
+    /// job-linked manager site bookings (`refreshOperativeJobIds`).
+    nonisolated(unsafe) private static var readJobIds: [String] = []
+    /// What `readJobIds` adds, each as last loaded for the open organisation.
+    nonisolated(unsafe) private static var managerSiteDays: [[String: String]] = []
     nonisolated(unsafe) private static var loadedTasks: [ProjectTask] = []
     nonisolated(unsafe) private static var deadlineJobIds: [String] = []
 
@@ -615,11 +613,9 @@ nonisolated enum JobAccessContext {
         refreshOperativeJobIds()
     }
 
-    /// Manager site bookings on screen: the job of each one on a project or a small work.
+    /// Manager site bookings on screen: `jobReadIds` takes the job of each one on a project or a small work.
     @MainActor static func updateOperativeJobIds(managerBookings: [ManagerSiteBooking]) {
-        managerSiteJobIds = managerBookings
-            .filter { $0.locationType == .project || $0.locationType == .smallWork }
-            .compactMap(\.storedLocationId)
+        managerSiteDays = managerBookings.map { ["locationType": $0.locationType.rawValue, "locationId": $0.storedLocationId ?? ""] }
         refreshOperativeJobIds()
     }
 
@@ -635,21 +631,20 @@ nonisolated enum JobAccessContext {
         refreshOperativeJobIds()
     }
 
-    /// The `documentIds` of an operative's `jobQueryPlan`. Owner decision 20 Dec: with `enforcedReads` on they are also the
-    /// jobs of their tasks, deadlines and manager site bookings (§17, §21). While it is off, the jobs of their bookings,
-    /// and since 1.183.0 those of their own days as a manager, as on the website: those days are on their timesheet and
-    /// need the name of the job.
+    /// The `documentIds` of an operative's `jobQueryPlan`: the jobs of their bookings, of their own days as a manager, and
+    /// of their tasks and deadlines (§17, §21), as on the website. Point 68 (owner 26 Dec): `enforcedReads` no longer
+    /// changes them, so a job they only have a task or a deadline on is shown. A job hidden from them stays hidden
+    /// (`visibleJobs`).
     static func jobDocumentIds(enforced: Bool) -> [String] {
-        enforced ? enforcedOperativeJobIds : sortedUnique(operativeJobIds + ownDayJobIds)
+        sortedUnique(operativeJobIds + readJobIds)
     }
 
-    /// Works out `enforcedOperativeJobIds` as web `replanOperativeJobs`: `operativeJobIds(viewer, context)` over tasks and
-    /// deadlines, plus manager site bookings. Only ever adds to the jobs of their labour bookings. Staff read whole
-    /// collections (`readsEveryBooking`), so nothing is worked out for them.
+    /// RULEBOOK 1.190.0 §17 `jobReadIds(viewer, context)`: the jobs of their own labour bookings, whatever the status, of their
+    /// days as a manager, and of their tasks and deadlines. Empty for staff, who read whole collections. Only ever adds to the
+    /// jobs of their labour bookings, which are asked for before the profile is known.
     @MainActor static func refreshOperativeJobIds() {
-        var ids = operativeJobIds
-        var ownDays: [String] = []
-        if let viewer = readViewer, !CanonicalBusinessEngine.readsEveryBooking(viewer) {
+        var ids: [String] = []
+        if let viewer = readViewer {
             var context = WorksListContextBuilder.context(
                 operatives: [],
                 bookings: [],
@@ -658,16 +653,14 @@ nonisolated enum JobAccessContext {
                 deadlineJobIds: deadlineJobIds
             )
             context.operatives = operativeRows.map { ["id": $0.id, "email": $0.email ?? ""] }
-            ids += CanonicalBusinessEngine.operativeJobIds(viewer: viewer, context: context) + managerSiteJobIds
-            ownDays = sortedUnique(managerSiteJobIds)
+            context.bookings = operativeJobIds.map { ["projectId": $0] }
+            context.managerSiteBookings = managerSiteDays
+            ids = CanonicalBusinessEngine.jobReadIds(viewer: viewer, context: context)
         }
-        let next = sortedUnique(ids)
-        let ownDaysChanged = ownDays != ownDayJobIds
-        let enforcedChanged = next != enforcedOperativeJobIds
-        ownDayJobIds = ownDays
-        enforcedOperativeJobIds = next
-        // Only the ids the read plan uses now. Switching it on re-plans by itself (`SecuritySwitchContext.update`).
-        if SecuritySwitchContext.enforcedReads ? enforcedChanged : ownDaysChanged { post() }
+        let before = jobDocumentIds(enforced: false)
+        readJobIds = sortedUnique(ids)
+        // `updateOperativeJobIds(_:)` has already asked for the jobs of a booking that came.
+        if jobDocumentIds(enforced: false) != before { post() }
     }
 
     static func updateOwnBookingIds(_ ids: [String]) {
@@ -732,9 +725,11 @@ nonisolated enum JobAccessContext {
             : CanonicalBusinessEngine.canWriteBooking(viewer, booking: booking, job: job, managers: managers)
         if allowed { return nil }
         if viewer.role.isOperativeMode || !(viewer.role.isManager || viewer.role.isAdmin || viewer.role.isSuperAdmin) {
-            return "Only admins and the job's managers can change bookings."
+            return CanonicalBusinessEngine.constant("BOOKING_ADMINS_AND_MANAGERS_ONLY_MESSAGE", as: String.self)
+                ?? "Only admins and the job's managers can change bookings."
         }
-        return "You can only change bookings on jobs you manage."
+        return CanonicalBusinessEngine.constant("BOOKING_JOB_NOT_MANAGED_MESSAGE", as: String.self)
+            ?? "You can only change bookings on jobs you manage."
     }
 
     /// RULEBOOK 1.96.0 §8 `viewerCanRebook` for the timesheet review ✕ confirm: `canWriteBooking` for this booking
@@ -820,9 +815,8 @@ nonisolated enum JobAccessContext {
         ownBookingIds = []
         visibleJobIds = []
         operativeJobIds = []
-        enforcedOperativeJobIds = []
-        managerSiteJobIds = []
-        ownDayJobIds = []
+        readJobIds = []
+        managerSiteDays = []
         loadedTasks = []
         deadlineJobIds = []
     }

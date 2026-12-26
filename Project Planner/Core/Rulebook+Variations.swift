@@ -219,6 +219,28 @@ extension CanonicalBusinessEngine {
         callJSON("variationLabourText", arguments: [["operatives": operatives, "hoursEach": hoursEach, "hours": hours]]) as? String
     }
 
+    /// RULEBOOK 1.190.0 §22 `variationHoursText(hours)`: labour hours as every app shows them, two decimals at most
+    /// ("7.25", "7.5", "8").
+    nonisolated static func variationHoursText(_ hours: Double) -> String {
+        callJSON("variationHoursText", arguments: [hours.isFinite ? hours : 0]) as? String ?? String(format: "%.2f", hours)
+    }
+
+    /// RULEBOOK 1.190.0 §22 `variationMaterialQuantityTyped(typed, notANumber)`: left blank it is "1", but not on an old line
+    /// whose stored quantity is no number (`notANumber`, "1-"): that one is refused until a number is typed.
+    nonisolated static func variationMaterialQuantityTyped(_ typed: String, notANumber: String?) -> String {
+        callJSON("variationMaterialQuantityTyped", arguments: [typed, RulebookJSON.orNull(notANumber)]) as? String ?? typed
+    }
+
+    /// RULEBOOK 1.190.0 §22 `variationMaterialSuggestions({ typed, catalogue })`: best match first, each name once, with the
+    /// unit it starts with. `catalogue`: rows of `name`, `brand`, `productCode`, `category`, `size`, `length`, `defaultUnit`.
+    nonisolated static func variationMaterialSuggestions(typed: String, catalogue: [[String: Any]]) -> [(name: String, unit: String)] {
+        let rows = callJSON("variationMaterialSuggestions", arguments: [["typed": typed, "catalogue": catalogue]]) as? [[String: Any]] ?? []
+        return rows.compactMap { row in
+            guard let name = row["name"] as? String else { return nil }
+            return (name: name, unit: row["unit"] as? String ?? "no")
+        }
+    }
+
     /// `variationMaterialQuantityText(value, unit)` — "100m", "9".
     nonisolated static func variationMaterialQuantityText(_ value: Double, unit: String) -> String? {
         callJSON("variationMaterialQuantityText", arguments: [value, unit]) as? String

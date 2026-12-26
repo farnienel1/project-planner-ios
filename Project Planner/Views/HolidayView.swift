@@ -2081,6 +2081,12 @@ struct HolidayView: View {
             } else {
                 let result = await holidayStore.approveBooking(request, approvedByUserId: uid)
                 Feedback.play(result, success: .leaveApproved)
+                // Not saved (somebody else was first, or no answer): nobody is told of a decision.
+                if case .refused(let message) = result {
+                    errorMessage = message
+                    showError = true
+                    return
+                }
             }
             let approverName = userStore.currentUser?.fullName ?? userStore.currentUser?.email ?? "Admin"
             await notifyDecision(to: request, approved: true, decidedByName: approverName)
@@ -2135,6 +2141,11 @@ struct HolidayView: View {
         Task {
             let result = await holidayStore.rejectBooking(request, rejectedByUserId: uid, reason: reason)
             Feedback.play(result, success: .leaveDeclined)
+            if case .refused(let message) = result {
+                errorMessage = message
+                showError = true
+                return
+            }
             let approverName = userStore.currentUser?.fullName ?? userStore.currentUser?.email ?? "Admin"
             await notifyDecision(to: request, approved: false, decidedByName: approverName, reason: reason)
             await notifyPeerLineManagers(
@@ -2152,6 +2163,8 @@ struct HolidayView: View {
         Task {
             guard await holidayStore.refuseCancellation(request) else {
                 Feedback.play(.actionRefused)
+                errorMessage = holidayStore.errorMessage ?? HolidayStore.notSavedMessage
+                showError = true
                 return
             }
             Feedback.play(FeedbackDecision.leaveEvent(pendingSync: holidayStore.isPendingSync(request), success: .leaveDeclined))
@@ -2284,7 +2297,7 @@ struct HolidayView: View {
         guard let uid = firebaseBackend.currentUser?.uid else { return }
         Task {
             holidayStore.errorMessage = nil
-            await holidayStore.requestCancellation(booking, by: uid)
+            let requestedAt = await holidayStore.requestCancellation(booking, by: uid)
             guard holidayStore.errorMessage == nil else {
                 Feedback.play(.actionRefused)
                 return
@@ -2292,8 +2305,10 @@ struct HolidayView: View {
             // Owner decision 5: a cancellation request plays "saved" (Pending sync: the queued tick).
             Feedback.play(FeedbackDecision.leaveEvent(pendingSync: holidayStore.isPendingSync(booking), success: .leaveEdited))
             // Approvers are told now, or once the outbox confirms a request made offline (§2).
+            var notice = leaveNotice(for: booking, requesterUserId: uid, requesterName: requesterName(for: booking), cancellation: true)
+            notice.cancellationRequestedAt = requestedAt
             await notificationService.notifyHolidayRequestSubmittedWhenSynced(
-                leaveNotice(for: booking, requesterUserId: uid, requesterName: requesterName(for: booking), cancellation: true),
+                notice,
                 pendingSync: holidayStore.isPendingSync(booking)
             )
         }
@@ -2360,10 +2375,11 @@ enum OwnLeaveLists {
 /// The leave beside a request in "Also off".
 enum LeaveAlsoOff {
     /// Approved leave on the request's dates. RULEBOOK §9 (register 23 Dec): leave with a cancellation still waiting is
-    /// approved leave until the cancellation is agreed, so it counts.
+    /// approved leave until the cancellation is agreed, so it counts. The dates are the leave days of both
+    /// (`leaveRecordDayKeys`, as `leaveAlsoOff` compares them): a weekend or bank holiday inside both is not one.
     static func counts(_ booking: HolidayBooking, beside request: HolidayBooking) -> Bool {
-        booking.id != request.id && booking.status == .approved &&
-            booking.startDate <= request.endDate && booking.endDate >= request.startDate
+        guard booking.id != request.id, booking.status == .approved else { return false }
+        return !Set(LeaveRecordDays.dayKeys(for: request)).isDisjoint(with: LeaveRecordDays.dayKeys(for: booking))
     }
 }
 
@@ -2473,14 +2489,9 @@ struct HolidayRowView: View {
     }
 
     private var statusText: String {
-        if booking.cancellationRequestedAt != nil {
-            return "Cancellation requested"
-        }
-        switch booking.status {
-        case .pending: return "Pending approval"
-        case .approved: return "Approved"
-        case .rejected: return "Rejected"
-        }
+        CanonicalBusinessEngine.leaveRowStatusText(
+            status: booking.status, cancellationRequested: booking.cancellationRequestedAt != nil
+        )
     }
 
     private var statusColor: Color {
@@ -2554,7 +2565,7 @@ struct HolidayRequestRowView: View {
                 // RULEBOOK §2: annual leave approval is online only.
                 .onlineOnly(isOnline: smartCache.isOnline)
             } else {
-                Text("Pending approval")
+                Text(CanonicalBusinessEngine.leaveRowStatusText(status: .pending, cancellationRequested: false))
                     .font(.caption)
                     .foregroundColor(.orange)
             }
