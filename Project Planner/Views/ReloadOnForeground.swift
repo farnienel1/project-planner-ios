@@ -108,6 +108,8 @@ private struct ListensWhileOpenQueriesModifier: ViewModifier {
             firebaseBackend.listenOrganizationQuery(
                 key: listenerKey(queryKey),
                 organizationId: orgId,
+                // The screen waits for every query's answer: one whose rows were on this phone already answers too.
+                passesServerConfirmation: true,
                 onRefused: { onRefused?(queryKey) },
                 query: entry.query
             ) { rows, fromCache in

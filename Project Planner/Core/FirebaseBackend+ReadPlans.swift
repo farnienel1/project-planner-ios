@@ -510,8 +510,11 @@ extension FirebaseBackend {
                 // server confirming rows last delivered from cache (a network blip), so a store's "server answered"
                 // state (the timesheet bookings gate) comes back without a data change.
                 let pending = snapshot.metadata.hasPendingWrites
-                let serverConfirmsCachedRows = !snapshot.metadata.isFromCache && !pending
-                    && lastDeliveredFromCache.value
+                let serverConfirmsCachedRows = DataParityListenerLedger.serverConfirmsCachedRows(
+                    fromCache: snapshot.metadata.isFromCache,
+                    hasPendingWrites: pending,
+                    lastDeliveredFromCache: lastDeliveredFromCache.value
+                )
                 if !serverConfirmsCachedRows, DataParityListenerLedger.isMetadataOnly(
                     documentChangeCount: snapshot.documentChanges.count,
                     deliveredBefore: delivered.wasDelivered,

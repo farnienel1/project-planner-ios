@@ -37,4 +37,25 @@ final class PayHistoryLiveListenerTests: XCTestCase {
         let entries = FirebaseBackend.operativeDayRateHistory(fromDocuments: rows).entries(userIds: ["U1"], operativeIds: [])
         XCTAssertEqual(entries.map(\.dayRate), [200, 220])
     }
+
+    /// A person with more than one query: the page waits for every query, so one whose rows were already on this phone
+    /// must answer when the server confirms them, although nothing changed.
+    func testTheServersConfirmationOfRowsOnThisPhoneReachesThePage() throws {
+        let confirms = DataParityListenerLedger.serverConfirmsCachedRows
+        XCTAssertTrue(confirms(false, false, true))
+        XCTAssertFalse(confirms(true, false, true), "still this phone's own copy")
+        XCTAssertFalse(confirms(false, true, true), "a change of this phone is still on its way")
+        XCTAssertFalse(confirms(false, false, false), "the server answered already")
+
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        func source(_ path: String) throws -> String {
+            try String(contentsOf: root.appendingPathComponent("Project Planner/\(path)"), encoding: .utf8)
+        }
+        let listener = try source("Core/OrgLiveListeners.swift")
+        XCTAssertTrue(listener.contains("let confirmed = passesServerConfirmation && DataParityListenerLedger.serverConfirmsCachedRows("))
+        XCTAssertTrue(listener.contains("if !confirmed, DataParityListenerLedger.isMetadataOnly("))
+        let screens = try source("Views/ReloadOnForeground.swift")
+        let several = try XCTUnwrap(screens.range(of: "struct ListensWhileOpenQueriesModifier"))
+        XCTAssertTrue(screens[several.upperBound...].contains("passesServerConfirmation: true"))
+    }
 }

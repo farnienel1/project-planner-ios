@@ -338,6 +338,9 @@ extension FirebaseBackend {
         organizationId: String,
         targetSuffix: String = "",
         retryOnFailure: Bool = false,
+        /// For a screen that takes its rows from the server's answer only: the server confirming rows last delivered
+        /// from the cache is passed on as well, although nothing changed.
+        passesServerConfirmation: Bool = false,
         /// RULEBOOK 1.56.0: asked before a failed listener is attached again; false means its owner has planned a
         /// different read meanwhile (the annual-leave plan narrowed), so the old query is never attached again.
         stillWanted: (@MainActor () -> Bool)? = nil,
@@ -356,6 +359,7 @@ extension FirebaseBackend {
         let ledger = DataParityListenerLedger.shared
         let generation = ledger.begin(key: key, organizationId: orgId, sourceCount: 1)
         let delivered = SnapshotDeliveredFlag()
+        let lastDeliveredFromCache = SnapshotFromCacheFlag()
         // Metadata changes are on only so the data check learns when the server answered (a cache-first listener
         // whose server confirmation changes no document raises nothing otherwise); such snapshots stop at the ledger.
         let registration = makeQuery(db.collection("organizations").document(orgId))
@@ -384,6 +388,7 @@ extension FirebaseBackend {
                             organizationId: orgId,
                             targetSuffix: targetSuffix,
                             retryOnFailure: true,
+                            passesServerConfirmation: passesServerConfirmation,
                             stillWanted: stillWanted,
                             onRefused: onRefused,
                             query: makeQuery,
@@ -403,12 +408,18 @@ extension FirebaseBackend {
                     fromCache: fromCache,
                     hasPendingWrites: snapshot.metadata.hasPendingWrites
                 )
-                if DataParityListenerLedger.isMetadataOnly(
+                let confirmed = passesServerConfirmation && DataParityListenerLedger.serverConfirmsCachedRows(
+                    fromCache: fromCache,
+                    hasPendingWrites: snapshot.metadata.hasPendingWrites,
+                    lastDeliveredFromCache: lastDeliveredFromCache.value
+                )
+                if !confirmed, DataParityListenerLedger.isMetadataOnly(
                     documentChangeCount: snapshot.documentChanges.count,
                     deliveredBefore: delivered.wasDelivered,
                     heldIdsChanged: heldIdsChanged
                 ) { return }
                 _ = delivered.markDelivered()
+                lastDeliveredFromCache.value = fromCache
                 let rows: LiveDocumentRows = snapshot.documents.map { (id: $0.documentID, data: $0.data()) }
                 Task { @MainActor in
                     guard let self, self.acceptsLiveSnapshot(organizationId: orgId) else { return }
