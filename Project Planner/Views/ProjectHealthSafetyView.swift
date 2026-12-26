@@ -2766,7 +2766,7 @@ private struct HSScheduledTalkDetailView: View {
                     let user = usersById[userId]
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(user?.fullName ?? user?.email ?? userId)
+                            Text(user?.fullName ?? user?.email ?? CanonicalBusinessEngine.noticePersonUnknownName)
                             Text(StaffTradeType.displayLabel(presetRaw: user?.tradeTypePreset ?? "", custom: user?.tradeTypeCustom))
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
