@@ -28,7 +28,7 @@ final class ToolboxTalksToSignTests: XCTestCase {
             now: now,
             timeZone: "Europe/London"
         ))
-        XCTAssertEqual(answer.count, 2, "I2 once, and I3, which is scheduled, as before")
+        XCTAssertEqual(answer.count, 1, "I2 once; I3 is not published yet (RULEBOOK 1.188.0)")
         XCTAssertEqual(answer.signatureIds, ["I1": "A2", "I2": "B1"])
     }
 
