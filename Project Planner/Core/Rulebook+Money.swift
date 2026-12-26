@@ -485,6 +485,19 @@ extension CanonicalBusinessEngine {
         return (number, sequence, nil)
     }
 
+    /// RULEBOOK 1.198.0 §22 `variationWriteFields(opened, next, stored)`: the partial update of an edit, in native values.
+    /// The line lists and their totals are the script's: the changed ones laid over the ones stored now, so a line somebody
+    /// else added since the editor opened stays. Every other field is this person's. Nil when the script did not answer.
+    nonisolated static func variationWriteFields(opened: [String: Any], next: [String: Any], stored: [String: Any]) -> [String: Any]? {
+        let answer = callJSON("variationWriteFields", arguments: [peopleDocumentJSON(opened), peopleDocumentJSON(next), peopleDocumentJSON(stored)])
+        guard let write = CanonicalDocumentWrite(answer), let set = (answer as? [String: Any])?["set"] as? [String: Any] else { return nil }
+        var fields = write.firestoreFields(from: next)
+        for key in ["labour", "materials", "customLines", "subcontractorLines", "totalLabourHours", "materialLineCount"] {
+            if let value = set[key] { fields[key] = ScriptFirestoreValue.native(value) }
+        }
+        return fields
+    }
+
     /// RULEBOOK 1.96.0 `VariationIssuedNumberRow`: `{ voNumber, numberHistory: [{ from }] }`.
     nonisolated static func variationIssuedNumberRow(voNumber: String, formerNumbers: [String]) -> [String: Any] {
         ["voNumber": voNumber, "numberHistory": formerNumbers.map { ["from": $0] }]

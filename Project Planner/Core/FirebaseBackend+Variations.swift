@@ -224,11 +224,11 @@ extension FirebaseBackend {
     }
 
     /// RULEBOOK 1.52.0 §22 (review of web #330): `opened` is the copy the editor opened (nil for a new variation). The
-    /// save writes only the fields that differ from it (`variationWriteFields(opened, edited)`), never from the server
-    /// copy, so a renumber, a status change or evidence linked meanwhile on another device is never written back. The
-    /// settings copy and the log entry get the same changed fields only.
+    /// save writes only the fields that differ from it (`variationWriteFields(opened, edited, stored)`), never from the
+    /// server copy, so a renumber, a status change or evidence linked meanwhile on another device is never written back.
+    /// 1.198.0: a changed line list is laid over the stored one, so a line somebody else added meanwhile stays.
     /// `jobRows`: the job's variations as the screen has them, for a new one's number and place. Returns the variation as
-    /// it was saved (a new one with the place the job had free).
+    /// it is stored now (a new one with the place the job had free, an edit with what others changed).
     @discardableResult
     func saveVariation(_ variation: Variation, opened: Variation? = nil, jobRows: [Variation] = [], organizationId: String) async throws -> Variation {
         guard currentUser != nil else {
@@ -292,30 +292,97 @@ extension FirebaseBackend {
             }
         }
 
-        // RULEBOOK 1.8.0 §1: `variationWriteFields` against the stored copy (line lists with their counters, the
-        // status with its history and stamps, the number with its sequence written together; creator, origin and
-        // parent never rewritten). Before its two copies: it is the one the security rules judge, so a refused change
-        // leaves no copy behind and is shown to the person.
-        try await withVariationDocument(payload.id, parentId: payload.parentId, organizationId: orgId) {
-            try await writeOperationsDocument(
-                variationsCollection(organizationId: orgId).document(payload.id),
-                writeFields: "variationWriteFields",
-                base: openedMap
-            ) { _ in map }
+        let stored = try await withVariationDocument(payload.id, parentId: payload.parentId, organizationId: orgId) {
+            try await saveVariationEdit(payload, map: map, openedMap: openedMap, organizationId: orgId)
         }
-        if !waitsForSignal {
-            do {
-                try await saveVariationToSettingsFallback(payload, map: map, changedKeys: changedKeys, organizationId: orgId)
-            } catch {
-                logAndReportError("⚠️ [Variations] Settings log write failed: \(error.localizedDescription)")
-            }
+        return VariationCodec.variation(from: stored.object, documentId: payload.id) ?? payload
+    }
+
+    /// RULEBOOK 1.198.0 §22 "Two people in one variation": ONE transaction reads the variation and writes it with its two
+    /// copies (`settings/variationItem_{id}`, its entry in the job's log), the same fields on each, so the three stay
+    /// equal. A refused change writes nothing and is shown to the person. Returns the variation as it is stored now.
+    private func saveVariationEdit(_ variation: Variation, map: [String: Any], openedMap: [String: Any], organizationId: String) async throws -> RulebookJSONBox {
+        func save(logHasRoom: Bool) async throws -> RulebookJSONBox {
+            try await Self.runVariationEdit(
+                db: db,
+                mainRef: variationsCollection(organizationId: organizationId).document(variation.id),
+                itemRef: variationItemDocument(organizationId: organizationId, variationId: variation.id),
+                logRef: variationsFallbackDocument(organizationId: organizationId, parentId: variation.parentId),
+                logHasRoom: logHasRoom,
+                variation: variation,
+                map: RulebookJSONBox(object: map),
+                openedMap: RulebookJSONBox(object: openedMap),
+                organizationId: organizationId,
+                userId: currentUser?.uid
+            )
         }
         do {
-            try await saveVariationItemDocument(payload, map: map, openedMap: openedMap, organizationId: orgId)
+            return try await save(logHasRoom: true)
         } catch {
-            logAndReportError("⚠️ [Variations] Settings item write failed: \(error.localizedDescription)")
+            // A log over Firestore's 1 MiB never stops the variation itself (as in `createVariation`).
+            guard isFirestoreError(error, FirestoreErrorCode.invalidArgument) else { throw error }
+            logAndReportError("⚠️ [Variations] Saving a variation without its log entry: \(error.localizedDescription)")
+            return try await save(logHasRoom: false)
         }
-        return payload
+    }
+
+    /// The transaction of `saveVariationEdit`. `nonisolated` so the block never runs on the main actor.
+    nonisolated private static func runVariationEdit(
+        db: Firestore,
+        mainRef: DocumentReference,
+        itemRef: DocumentReference,
+        logRef: DocumentReference,
+        logHasRoom: Bool,
+        variation: Variation,
+        map: RulebookJSONBox,
+        openedMap: RulebookJSONBox,
+        organizationId: String,
+        userId: String?
+    ) async throws -> RulebookJSONBox {
+        let answer = try await db.runTransaction { transaction, errorPointer -> Any? in
+            do {
+                let stored = try transaction.getDocument(mainRef).data()
+                let item = try transaction.getDocument(itemRef).data()
+                let log = try transaction.getDocument(logRef).data()
+                // With no stored variation the whole of it is written.
+                var changes = map.object
+                if let stored {
+                    guard let edit = CanonicalBusinessEngine.variationWriteFields(opened: openedMap.object, next: map.object, stored: stored) else {
+                        throw CanonicalWriteUnavailableError(function: "variationWriteFields")
+                    }
+                    changes = edit
+                }
+                changes.removeValue(forKey: "updatedAt")
+                guard !changes.isEmpty else { return RulebookJSONBox(object: stored ?? [:]) }
+                var entry = changes.filter { !($0.value is FieldValue) }
+                for key in ["updatedAt", "updatedByUid"] { entry[key] = map.object[key] }
+                var after = (stored ?? [:]).filter { !(changes[$0.key] is FieldValue) }
+                after.merge(entry) { $1 }
+                let write = WriteMetadata.stamped(changes, userId: userId)
+                if stored != nil {
+                    transaction.updateData(write, forDocument: mainRef)
+                } else {
+                    transaction.setData(write, forDocument: mainRef)
+                }
+                if item != nil {
+                    transaction.updateData(write, forDocument: itemRef)
+                } else {
+                    let copy = Self.variationItemCopy(after, of: variation, organizationId: organizationId)
+                    transaction.setData(WriteMetadata.stamped(copy, userId: userId), forDocument: itemRef)
+                }
+                entry["id"] = variation.id
+                let logFields = logHasRoom
+                    ? try Self.variationLogFields(stored: log, entry: entry, of: variation, organizationId: organizationId)
+                    : Self.variationLogTouch(log)
+                Self.writeVariationLog(logFields, stored: log, to: logRef, in: transaction)
+                return RulebookJSONBox(object: after)
+            } catch {
+                errorPointer?.pointee = error as NSError
+                return nil
+            }
+        }
+        guard let result = answer as? RulebookJSONBox else { throw CanonicalWriteUnavailableError(function: "variationWriteFields") }
+        return result
     }
 
     /// Whether the job's log can only be read from this phone: there is no signal, so no transaction can run.
@@ -658,21 +725,6 @@ extension FirebaseBackend {
         data["parentType"] = variation.parentType.rawValue
         data["organizationId"] = organizationId
         return data
-    }
-
-    private func saveVariationItemDocument(
-        _ variation: Variation,
-        map: [String: Any],
-        openedMap: [String: Any],
-        organizationId: String
-    ) async throws {
-        let data = Self.variationItemCopy(map, of: variation, organizationId: organizationId)
-        // RULEBOOK 1.8.0 §1: the settings copy is saved with `variationWriteFields` too (1.52.0: against the opened copy).
-        try await writeOperationsDocument(
-            variationItemDocument(organizationId: organizationId, variationId: variation.id),
-            writeFields: "variationWriteFields",
-            base: Self.variationItemCopy(openedMap, of: variation, organizationId: organizationId)
-        ) { _ in data }
     }
 
     /// RULEBOOK 1.27.0 §24 (owner decision 4) `CanonicalBusinessEngine.variationEvidenceRemovalWriteFields`: unlinks one

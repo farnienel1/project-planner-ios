@@ -112,14 +112,59 @@ final class VariationSaveTransactionTests: XCTestCase {
         XCTAssertTrue(try declaration("func createVariation(").contains("storedVariationDocuments("))
     }
 
-    func testAnEditIsWrittenOnTheVariationFirstAndARefusalIsShown() throws {
+    func testAnEditIsWrittenInItsThreePlacesTogetherAndARefusalIsShown() throws {
         let save = try declaration("func saveVariation(")
-        let main = try XCTUnwrap(save.range(of: "try await withVariationDocument("))
-        let item = try XCTUnwrap(save.range(of: "saveVariationItemDocument("))
-        XCTAssertLessThan(main.lowerBound, item.lowerBound)
+        XCTAssertTrue(save.contains("try await withVariationDocument("))
         XCTAssertFalse(save.contains("Collection write skipped"), "the refusal was only printed")
+        let edit = try declaration("func runVariationEdit(")
+        for ref in ["mainRef", "itemRef"] {
+            XCTAssertTrue(edit.contains("transaction.updateData(write, forDocument: \(ref))"), ref)
+        }
+        XCTAssertTrue(edit.contains("Self.writeVariationLog(logFields, stored: log, to: logRef, in: transaction)"))
+        // Firestore refuses a read after a write in one transaction.
+        let lastRead = try XCTUnwrap(edit.range(of: "transaction.getDocument(", options: .backwards))
+        let firstWrite = try XCTUnwrap(edit.range(of: "forDocument: mainRef)"))
+        XCTAssertLessThan(lastRead.lowerBound, firstWrite.lowerBound)
         let files = try source("Project Planner/Core/FirebaseBackend+Variations.swift")
         XCTAssertTrue(files.contains("let mainOutcome = try await withVariationDocument("), "files on a variation with only its copies")
+    }
+
+    // MARK: - Two people in one variation (rulebook 1.198.0 §22)
+
+    private func line(_ id: String, _ trade: String, _ hours: Double) -> [String: Any] {
+        ["id": id, "trade": trade, "hours": hours, "operatives": 1, "hoursEach": hours]
+    }
+
+    /// Both opened the variation with L1. The other person added L2 and a skip; this one adds L3 and leaves L1 alone.
+    func testALineSomebodyElseAddedMeanwhileStays() throws {
+        let opened: [String: Any] = ["id": "V1", "heading": "Doors", "labour": [line("L1", "Electrician", 8)], "totalLabourHours": 8.0, "customLines": [[String: Any]]()]
+        var stored = opened
+        stored["labour"] = [line("L1", "Electrician", 8), line("L2", "Roofer", 5)]
+        stored["totalLabourHours"] = 13.0
+        stored["customLines"] = [["id": "C1", "name": "Skip", "description": "", "quantity": 1.0, "cost": 200.0] as [String: Any]]
+        var next = opened
+        next["labour"] = [line("L1", "Electrician", 8), line("L3", "Painter", 7)]
+        next["totalLabourHours"] = 15.0
+
+        let write = try XCTUnwrap(CanonicalBusinessEngine.variationWriteFields(opened: opened, next: next, stored: stored))
+        XCTAssertEqual(Set(write.keys), ["labour", "totalLabourHours"], "the skip is not theirs to write")
+        let labour = try XCTUnwrap(write["labour"] as? [[String: Any]])
+        XCTAssertEqual(labour.compactMap { $0["trade"] as? String }, ["Electrician", "Roofer", "Painter"])
+        XCTAssertEqual((write["totalLabourHours"] as? NSNumber)?.doubleValue, 20, "the hours follow the merged lines")
+
+        // A line this person took off goes; the other person's stays.
+        next["labour"] = [[String: Any]]()
+        next["totalLabourHours"] = 0.0
+        let removed = try XCTUnwrap(CanonicalBusinessEngine.variationWriteFields(opened: opened, next: next, stored: stored))
+        XCTAssertEqual((removed["labour"] as? [[String: Any]])?.compactMap { $0["trade"] as? String }, ["Roofer"])
+    }
+
+    /// The sheet is handed the job's live row: what this person took off is worked out from the row it opened with.
+    func testTheEditorComparesWithTheVariationItOpened() throws {
+        let editor = try source("Project Planner/Views/Variations/VariationEditorSheet.swift")
+        XCTAssertTrue(editor.contains("_persistedVariation = State(initialValue: existing)"))
+        XCTAssertTrue(editor.contains("let baseline = persistedVariation\n"))
+        XCTAssertFalse(editor.contains("persistedVariation = savedNow"), "the others' lines are not on this sheet")
     }
 
     /// Without a signal nothing changes: the edit waits as the job's log entry in Firestore's own queue, before the

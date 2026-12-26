@@ -283,6 +283,8 @@ struct VariationEditorSheet: View {
     @State private var photoItems: [PhotosPickerItem] = []
     @State private var inFlightUploads = 0
     @State private var pendingEvidenceBytes: [String: Data] = [:]
+    /// The variation as this sheet opened it, then as it last saved it. Never `existing`, which follows the job's live
+    /// list: a line somebody else adds meanwhile would look like one this person took off.
     @State private var persistedVariation: Variation?
     @State private var preparingEvidence = 0
     @State private var undoNotice: VariationUndoNotice?
@@ -299,6 +301,7 @@ struct VariationEditorSheet: View {
     init(project: Project, existing: Variation?, store: VariationStore, materialNames: [String]) {
         self.project = project
         self.existing = existing
+        _persistedVariation = State(initialValue: existing)
         self.store = store
         self.materialNames = materialNames
         let id = existing?.id ?? UUID().uuidString
@@ -2104,7 +2107,7 @@ struct VariationEditorSheet: View {
         let name = (user?.fullName.isEmpty == false ? user?.fullName : user?.email) ?? "Unknown"
         let parentType: VariationParentType = project.isSmallWorksDocument ? .smallWork : .project
         let now = Date()
-        let baseline = persistedVariation ?? existing
+        let baseline = persistedVariation
         let creating = baseline == nil
         var variation: Variation
         if var baseline {
@@ -2157,11 +2160,14 @@ struct VariationEditorSheet: View {
             )
             variation.recomputeCounts()
         }
+        /// As it is stored now: with the lines others added meanwhile.
+        var savedNow: Variation
         do {
-            variation = try await firebaseBackend.saveVariation(variation, opened: baseline, jobRows: store.variations, organizationId: orgId)
+            savedNow = try await firebaseBackend.saveVariation(variation, opened: baseline, jobRows: store.variations, organizationId: orgId)
+            if creating { variation = savedNow }
             persistedVariation = variation
             voNumber = variation.voNumber
-            store.upsert(variation)
+            store.upsert(savedNow)
             if creating {
                 await notificationService.notifyVariationAdded(
                     parentId: project.id,
@@ -2179,12 +2185,11 @@ struct VariationEditorSheet: View {
             return
         }
         let uploadError = await uploadQueuedEvidence(orgId: orgId)
-        if var saved = persistedVariation {
-            saved.evidence = evidence.filter { !$0.isPending }
-            saved.recomputeCounts()
-            persistedVariation = saved
-            store.upsert(saved)
-        }
+        savedNow.evidence = evidence.filter { !$0.isPending }
+        savedNow.recomputeCounts()
+        store.upsert(savedNow)
+        persistedVariation?.evidence = savedNow.evidence
+        persistedVariation?.recomputeCounts()
         if let uploadError {
             errorMessage = uploadError
             isSaving = false
