@@ -10,21 +10,43 @@ import Foundation
 
 extension CanonicalBusinessEngine {
     /// `superAdminSuccessors(roster, currentUserId, { organizationId })`: the people who may become Super Admin, by name.
-    /// Never somebody whose own company is another one. Empty when the script did not answer.
+    /// Never a ghost, nor somebody whose own company is another one. Empty when the script did not answer.
     @MainActor static func superAdminSuccessors(_ roster: [AppUser], currentUserId: String, organizationId: String?) -> [AppUser] {
+        superAdminList("superAdminSuccessors", roster, currentUserId: currentUserId, organizationId: organizationId)
+    }
+
+    /// `superAdminPromotable(roster, currentUserId, { organizationId })` (1.196.0): the active people who can be made an
+    /// administrator and the Super Admin in one step, by name; nobody `superAdminSuccessors` lists.
+    @MainActor static func superAdminPromotable(_ roster: [AppUser], currentUserId: String, organizationId: String?) -> [AppUser] {
+        superAdminList("superAdminPromotable", roster, currentUserId: currentUserId, organizationId: organizationId)
+    }
+
+    @MainActor private static func superAdminList(
+        _ function: String, _ roster: [AppUser], currentUserId: String, organizationId: String?
+    ) -> [AppUser] {
         let stored = roster.filter(\.isStoredUserDocument)
         let rows = stored.map { user -> [String: Any] in
-            [
+            let row: [String: Any] = [
                 "id": user.id, "firstName": user.firstName, "surname": user.surname, "email": user.email,
+                "name": user.documentName, "displayName": user.documentDisplayName,
                 "role": user.role.rawValue, "isActive": user.isActive, "passwordSet": user.passwordSet,
-                "permissions": user.permissions.rulebookMap,
-                "homeOrganizationId": user.storedOrganizationId ?? "",
+                "permissions": user.permissions.rulebookMap, "ghost": user.isGhost,
             ]
+            return row.merging(superAdminCompany(user)) { current, _ in current }
         }
         let options: [String: Any] = ["organizationId": organizationId ?? ""]
-        let answer = callJSON("superAdminSuccessors", arguments: [rows, currentUserId, options]) as? [[String: Any]] ?? []
+        let answer = callJSON(function, arguments: [rows, currentUserId, options]) as? [[String: Any]] ?? []
         let byId = Dictionary(stored.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         return answer.compactMap { row in (row["id"] as? String).flatMap { byId[$0] } }
+    }
+
+    /// What `superAdminSuccessors`, `superAdminPromotable` and `superAdminTransferWrites` read of somebody's own company:
+    /// the one their account names, and since 1.197.0 `accountNamesNoCompany`, only when the account was read and names none
+    /// (an older script does not look at it).
+    static func superAdminCompany(_ user: AppUser) -> [String: Any] {
+        var row: [String: Any] = ["homeOrganizationId": user.storedOrganizationId ?? ""]
+        if user.accountNamesNoCompany, user.storedOrganizationId == nil { row["accountNamesNoCompany"] = true }
+        return row
     }
 
     /// `canChangeSuperAdmin(viewer, target, { creatorUserId, organizationId })`: whether Change Super Admin is offered on this

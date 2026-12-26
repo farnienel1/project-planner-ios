@@ -450,6 +450,10 @@ struct AppUser: Identifiable, Codable, Hashable {
     /// the document has none. Readers may fill `organizationId` with the open organisation; this is never filled. The
     /// price work approver must have a users document naming this organisation (`priceWorkApproverCandidates`, rules).
     var storedOrganizationId: String? = nil
+    /// True only on a copy read from a `users/{id}` document that names no company (`accountNamesNoCompany` on a roster row of
+    /// the Super Admin rules, RULEBOOK §11). A copy kept on this phone, or made from anything else, does not know: false.
+    /// Not encoded.
+    var accountNamesNoCompany: Bool = false
     var role: UserRole
     var createdAt: Date
     var firstName: String

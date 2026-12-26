@@ -4977,6 +4977,7 @@ class FirebaseBackend: ObservableObject {
         // RULEBOOK 1.30.0 §26 (web `homeOrganizationId`): the organisation the users document stores, before any
         // reader fills `organizationId` with the open organisation. The price work approver check reads this.
         parsed.storedOrganizationId = organizationIdFromFirestore(data["organizationId"])
+        parsed.accountNamesNoCompany = parsed.storedOrganizationId == nil
         // RULEBOOK 1.34.0 §11: a ghost operative (`email: ''`, no login) and a converted row's kept-aside email.
         // RULEBOOK 1.34.0 review fix: `isGhostUser` is the stored Bool `true` only (as the rules), never 1 / "true".
         parsed.isGhost = row.bool("ghost") && Self.storedGhostFlag(data["ghost"])

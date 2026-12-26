@@ -1707,13 +1707,15 @@ class UserStore: ObservableObject {
 
     /// `RulebookPeople.roster` over the unfolded documents, with `organizationId` as each document stores it.
     var unfoldedRosterRows: [[String: Any]] {
-        unfoldedOrganizationUsers.map { user in
-            var row = RulebookPeople.person(user)
-            row["organizationId"] = user.storedOrganizationId ?? user.organizationId
-            row["firstName"] = user.firstName
-            row["surname"] = user.surname
-            return row
-        }
+        unfoldedOrganizationUsers.map { Self.unfoldedRosterRow($0) }
+    }
+
+    static func unfoldedRosterRow(_ user: AppUser) -> [String: Any] {
+        var row = RulebookPeople.person(user)
+        row["organizationId"] = user.storedOrganizationId ?? user.organizationId
+        row["firstName"] = user.firstName
+        row["surname"] = user.surname
+        return row
     }
 
     /// Call when the user signs out so deleted/other-org users don't persist in the UI.
@@ -2812,15 +2814,18 @@ class UserStore: ObservableObject {
             errorMessage = "You are already the Super Admin."
             return false
         }
-        guard let newOwner = organizationUsers.first(where: { $0.id == newId }), newOwner.isStoredUserDocument else {
+        // Any account of the company, not only the one listed for its email. A user type changed just before is on the listed
+        // one first.
+        guard let newOwner = superAdminAccounts.first(where: { $0.id == newId }), newOwner.isStoredUserDocument else {
             errorMessage = "User not found."
             return false
         }
-        guard !newOwner.permissions.operativeMode else {
+        let copies = [newOwner, rosterRow(for: newId) ?? newOwner]
+        guard copies.contains(where: { !$0.permissions.operativeMode }) else {
             errorMessage = "Cannot make an operative the Super Admin."
             return false
         }
-        guard newOwner.permissions.adminAccess || newOwner.role == .admin else {
+        guard copies.contains(where: { $0.permissions.adminAccess || $0.role == .admin }) else {
             errorMessage = "Only an Admin can be made Super Admin."
             return false
         }
@@ -2837,9 +2842,10 @@ class UserStore: ObservableObject {
             fromUserId: currentUser.id,
             toUserId: newId,
             previousCreatorUserId: firebaseBackend.currentOrganization?.creatorUserId,
-            roster: unfoldedRosterRows
+            roster: superAdminTransferRoster
         ) else {
-            errorMessage = "Couldn't work out the change: the rules did not load. Nothing was changed."
+            // Refused for this person (a ghost, 1.196.0), or the script did not answer: never shown as passed on.
+            errorMessage = "Could not change super admin. Nothing was changed."
             return false
         }
 

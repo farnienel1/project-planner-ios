@@ -176,15 +176,8 @@ struct DeleteMyAccountView: View {
 
     @ViewBuilder
     private var handoverLists: some View {
-        let organizationId = firebaseBackend.currentOrganization?.firestoreDocumentId
-        let ownId = userStore.currentUser?.id ?? ""
-        let ownIds: Set<String> = [ownId, userStore.rosterRow(for: ownId)?.id ?? ownId]
-        let admins = CanonicalBusinessEngine.superAdminSuccessors(
-            userStore.organizationUsers, currentUserId: ownId, organizationId: organizationId
-        ).filter { !ownIds.contains($0.id) }
-        let members = SuperAdminHandover.members(
-            userStore.organizationUsers, admins: admins, ownIds: ownIds, organizationId: organizationId
-        )
+        let admins = userStore.superAdminSuccessors
+        let members = userStore.superAdminPromotable
         VStack(alignment: .leading, spacing: 0) {
             SettingsHubChrome.sectionTitle("Make one of these admins the super admin", sentenceCase: true)
             if admins.isEmpty {

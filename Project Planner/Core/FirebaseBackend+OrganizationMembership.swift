@@ -619,6 +619,8 @@ extension FirebaseBackend {
             profile.isActive = true
         }
         profile.id = userId
+        // Made from the membership or from fields handed over, not from the account's own document.
+        profile.accountNamesNoCompany = false
         // RULEBOOK 1.30.2 `organizationSelfManageFlags`: Annual Leave Management and Timesheet self-sign for THIS
         // organisation — the membership here (or the creator), never the users document of another company.
         profile = profile.applyingOrganizationSelfManageFlags(

@@ -1687,12 +1687,9 @@ struct EditUserView: View {
         userStore.canChangeSuperAdmin(on: user) || userStore.canChangeSuperAdmin(on: displayedUser)
     }
 
-    /// RULEBOOK 1.188.0 §11 `superAdminSuccessors`, by name. The two ids: the account and the row that stands for it here.
+    /// RULEBOOK 1.188.0 §11 `superAdminSuccessors`, by name. Only on the signed-in person's own profile.
     private var superAdminTransferCandidates: [AppUser] {
-        CanonicalBusinessEngine.superAdminSuccessors(
-            userStore.organizationUsers, currentUserId: user.id,
-            organizationId: firebaseBackend.currentOrganization?.firestoreDocumentId
-        ).filter { $0.id != displayedUser.id }
+        userStore.superAdminSuccessors.filter { $0.id != user.id && $0.id != displayedUser.id }
     }
 
     private var pendingSuperAdminCandidate: AppUser? {
