@@ -685,9 +685,8 @@ class BookingStore: ObservableObject {
             }
             return result
         }
-        let message = "This booking is no longer on this phone. Close the screen and open it again."
-        errorMessage = message
-        return .refused(message)
+        errorMessage = Self.editedBookingGoneMessage
+        return .refused(Self.editedBookingGoneMessage)
     }
 
     /// `updateBooking`, then this edit's own outcome: saved, queued as Pending sync, or refused (1.33.1). Read from
@@ -726,6 +725,10 @@ class BookingStore: ObservableObject {
             session: session ?? BookingWriteSession(organizationId: organizationId)
         )
     }
+
+    /// An edit of a booking that went while Edit booking was open (deleted on another device): nothing is written, and it
+    /// is never made again as a new booking (`editOfMissingDocumentIsRefused`). Labour and manager schedule alike.
+    static let editedBookingGoneMessage = "This booking is no longer on this phone. Close the screen and open it again."
 
     /// Shown when the organisation changed between Save and the write (1.33.1): nothing is written.
     static let organizationChangedMessage = "You switched company while saving. Nothing was saved — open the booking again."

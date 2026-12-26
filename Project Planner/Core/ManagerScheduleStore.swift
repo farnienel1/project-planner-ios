@@ -477,7 +477,13 @@ class ManagerScheduleStore: ObservableObject {
         var booking = booking
         // RULEBOOK §1: organisation-zone midnight of the picked day (`BookingDay`), never the phone's midnight.
         booking.date = BookingDay.organizationMidnight(for: booking.date)
-        if let opened, let live = managerSiteBookings.first(where: { $0.id == booking.id }) {
+        if let opened {
+            // RULEBOOK 1.9.0 §2: an edit of a booking that is gone is refused as for a labour booking (`BookingStore`).
+            // Without a row to compare with it would be written, or wait to be sent, as a new booking.
+            guard let live = managerSiteBookings.first(where: { $0.id == booking.id }) else {
+                errorMessage = BookingStore.editedBookingGoneMessage
+                return .refused(BookingStore.editedBookingGoneMessage)
+            }
             booking = BookingWritePatch.managerEdit(booking, openedAs: opened, over: live)
         }
         // Both the job it was on and the job it moves to must be the viewer's, as `BookingStore.updateBooking`.
