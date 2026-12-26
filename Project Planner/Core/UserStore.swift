@@ -3313,6 +3313,7 @@ class UserStore: ObservableObject {
                     previousEmail: oldEmailNorm,
                     actor: Self.linkedRowActor(subjectUserId: userId, signedInUserId: Auth.auth().currentUser?.uid),
                     activeHere: activeHere,
+                    previousMobile: before.mobileNumber,
                     operativeStore: opStore
                 )
                 for mi in opStore.managers.indices where followers.managerRowIds.contains(opStore.managers[mi].firestoreDocumentId) {
@@ -3383,12 +3384,14 @@ class UserStore: ObservableObject {
     /// RULEBOOK 1.113 §11, §16 (web `userStore.syncLinkedOperative`): copies the saved profile onto the person's own
     /// `operatives` row through `UserStore.linkedRowCopy` with this phone's Firestore reads and write. The result's
     /// message (a failed or unanswered copy) is left in `lastLinkedRowCopyError`; it never undoes the profile save.
+    /// `previousMobile` is the number the profile had before this save: taken off, it does not stay on the row (1.195.0).
     func copyProfileToLinkedOperativeRow(
         organizationId: String,
         saved: AppUser,
         previousEmail: String?,
         actor: RulebookLinkedRosterRowActor,
         activeHere: Bool? = nil,
+        previousMobile: String? = nil,
         operativeStore: OperativeStore
     ) async {
         guard let firebaseBackend else { return }
@@ -3407,6 +3410,9 @@ class UserStore: ObservableObject {
             privatePay: SecuritySwitchContext.privatePay || !SecuritySwitchContext.hasRead
                 || OtherCompanyPay.isVisitor(saved, organizationId: organizationId),
             activeHere: activeHere,
+            previousMobile: previousMobile,
+            // The signed-in person's profile here can be this company's membership, which does not say their own company.
+            homeOrganizationId: actor == .selfSave ? firebaseBackend.sharedUserOrganizationId : nil,
             io: LinkedRowCopyIO(
                 emailClaims: { org, emails in await firebaseBackend.linkedRowEmailClaims(organizationId: org, emails: emails) },
                 storedRow: { org, rowId in try await firebaseBackend.storedOperativeRow(organizationId: org, rowId: rowId) },
@@ -3431,6 +3437,9 @@ class UserStore: ObservableObject {
     /// operative mode only (web guard) → `userEmails` claims for the signed-in email (self), the person's email and
     /// the previous email (staff only) → `linkedRosterRowFor` → the stored row (gone → nothing) →
     /// `linkedRosterRowProfileFields` → one write. Nothing here decides which row or which fields.
+    /// Somebody of another company who takes their own number off is asked about as the signed-in person here, as on the
+    /// website, so `previousMobile` does not stay on their row; no detail of their account goes onto it.
+    /// `homeOrganizationId` is the company their account names, where `saved` may not say it (nil: as `saved` says).
     static func linkedRowCopy(
         organizationId: String,
         saved: AppUser,
@@ -3441,6 +3450,8 @@ class UserStore: ObservableObject {
         signedInEmail: String?,
         privatePay: Bool,
         activeHere: Bool? = nil,
+        previousMobile: String? = nil,
+        homeOrganizationId: String? = nil,
         io: LinkedRowCopyIO
     ) async -> LinkedRowCopyResult {
         guard saved.permissions.operativeMode else { return .notOperative }
@@ -3453,7 +3464,12 @@ class UserStore: ObservableObject {
             organizationId,
             LinkedRosterRowContext.claimEmails([signedIn, saved.email, previous])
         )
-        let profile = LinkedRosterRowContext.profileDocument(saved)
+        let home = [homeOrganizationId, saved.storedOrganizationId].compactMap { $0 }.first { !$0.isEmpty }
+        var profile = LinkedRosterRowContext.profileDocument(saved)
+        if actor == .selfSave, OtherCompanyPay.isVisitor(home: home, organizationId: organizationId),
+           LinkedRosterRowContext.tookOffTheirNumber(saved, previousMobile: previousMobile) {
+            profile = LinkedRosterRowContext.signedInHere(saved, organizationId: organizationId)
+        }
         var users = roster
             .filter { $0.id.caseInsensitiveCompare(saved.id) != .orderedSame }
             .map(LinkedRosterRowContext.profileDocument)
@@ -3482,8 +3498,9 @@ class UserStore: ObservableObject {
                 actor: actor,
                 privatePay: privatePay,
                 organizationId: organizationId,
-                homeOrganizationId: saved.storedOrganizationId,
-                activeHere: activeHere
+                homeOrganizationId: home,
+                activeHere: activeHere,
+                previousMobile: previousMobile
             ) else { return .rulebookUnavailable }
             guard !write.isEmpty else { return .nothingToWrite(rowId) }
             try await io.write(organizationId, rowId, write)
@@ -3525,6 +3542,7 @@ class UserStore: ObservableObject {
                     saved: plan.saved,
                     previousEmail: nil,
                     actor: .selfSave,
+                    previousMobile: plan.previous.mobileNumber,
                     operativeStore: operativeStore
                 )
             }

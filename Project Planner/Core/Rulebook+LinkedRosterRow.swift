@@ -125,10 +125,12 @@ extension CanonicalBusinessEngine {
         return .row(id)
     }
 
-    /// `linkedRosterRowProfileFields({ user, row, actor, privatePay, kind, organizationId, homeOrganizationId, activeHere })`
-    /// for the stored `row`. With the open company and the one the account names, somebody of another company keeps the pay
-    /// and the active flag of their row here, but for `activeHere`: the status this save gave them. Nil when the script did
-    /// not answer. A `null` in `set` (none expected) is returned as `NSNull`; the writer deletes it.
+    /// `linkedRosterRowProfileFields({ user, row, actor, privatePay, kind, organizationId, homeOrganizationId, activeHere,
+    /// previousMobile })` for the stored `row`. With the open company and the one the account names, somebody of another
+    /// company keeps the pay and the active flag of their row here, but for `activeHere`: the status this save gave them.
+    /// Since 1.195.0 their row keeps its phone too when the profile has none, unless it is `previousMobile`: the number the
+    /// profile had before this save. Nil when the script did not answer. A `null` in `set` (none expected) is returned as
+    /// `NSNull`; the writer deletes it.
     nonisolated static func linkedRosterRowProfileFields(
         user: [String: Any],
         row: [String: Any],
@@ -137,7 +139,8 @@ extension CanonicalBusinessEngine {
         kind: String = "operatives",
         organizationId: String? = nil,
         homeOrganizationId: String? = nil,
-        activeHere: Bool? = nil
+        activeHere: Bool? = nil,
+        previousMobile: String? = nil
     ) -> RulebookLinkedRosterRowWrite? {
         let input: [String: Any] = [
             "user": user,
@@ -148,6 +151,7 @@ extension CanonicalBusinessEngine {
             "organizationId": organizationId.map { $0 as Any } ?? NSNull(),
             "homeOrganizationId": homeOrganizationId.map { $0 as Any } ?? NSNull(),
             "activeHere": activeHere.map { $0 as Any } ?? NSNull(),
+            "previousMobile": previousMobile.map { $0 as Any } ?? NSNull(),
         ]
         guard let answer = callJSONUncached("linkedRosterRowProfileFields", arguments: [input]) as? [String: Any] else {
             return nil
@@ -201,6 +205,21 @@ enum LinkedRosterRowContext {
         data["hourlyRate"] = user.hourlyRate.map { $0 as Any } ?? NSNull()
         document["data"] = data
         return document
+    }
+
+    /// Whether this save took the profile's number (`previousMobile`) off.
+    static func tookOffTheirNumber(_ saved: AppUser, previousMobile: String?) -> Bool {
+        func text(_ value: String?) -> String { (value ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+        return text(saved.mobileNumber).isEmpty && !text(previousMobile).isEmpty
+    }
+
+    /// The signed-in person in the open company (web `organizationSessionUser`: `organizationId` is the open one), for their
+    /// own row there. Without their account's names, trade and pay: what a company says of a person is its own (1.195.0 §11).
+    static func signedInHere(_ user: AppUser, organizationId: String) -> [String: Any] {
+        ["id": user.id, "data": [
+            "organizationId": organizationId, "email": user.email, "ghost": user.isGhost,
+            "passwordSet": user.passwordSet, "isActive": user.isActive,
+        ] as [String: Any]]
     }
 
     /// The `operatives` rows as `{ id, data }`: `{ id, email, linkedUserId, isActive }` and, since RULEBOOK 1.161.0,

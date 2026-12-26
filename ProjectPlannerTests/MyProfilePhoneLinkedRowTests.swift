@@ -300,6 +300,8 @@ final class MyProfilePhoneLinkedRowTests: XCTestCase {
         actor: RulebookLinkedRosterRowActor,
         signedInEmail: String? = " Jo@Example.test ",
         activeHere: Bool? = nil,
+        previousMobile: String? = nil,
+        homeOrganizationId: String? = nil,
         fake: FakeFirestore
     ) async -> LinkedRowCopyResult {
         await UserStore.linkedRowCopy(
@@ -312,6 +314,8 @@ final class MyProfilePhoneLinkedRowTests: XCTestCase {
             signedInEmail: signedInEmail,
             privatePay: false,
             activeHere: activeHere,
+            previousMobile: previousMobile,
+            homeOrganizationId: homeOrganizationId,
             io: fake.io
         )
     }
@@ -407,6 +411,62 @@ final class MyProfilePhoneLinkedRowTests: XCTestCase {
         colleague.stored["R-jo"] = rowHere
         _ = await copy(person(), rows: rows, actor: .staff, fake: colleague)
         XCTAssertEqual((colleague.writes.first?.1.set["dayRate"] as? NSNumber)?.doubleValue, 180)
+    }
+
+    /// RULEBOOK 1.195.0 §11: somebody of another company keeps the phone of their row here when their profile has no number,
+    /// but not the number they just took off in My Profile. Nothing else of their account goes onto the row.
+    func testANumberTakenOffElsewhereDoesNotStayOnTheRowHere() async throws {
+        let visitor = person(mobile: nil, storedOrg: "home-org")
+        let rows = [rowDoc("R-jo", email: "jo@example.test")]
+        func saved(
+            _ who: AppUser, phone: String, previousMobile: String?, actor: RulebookLinkedRosterRowActor = .selfSave,
+            home: String? = nil, claims: [String: String]? = nil
+        ) async -> [RulebookLinkedRosterRowWrite] {
+            let fake = FakeFirestore()
+            fake.claims = claims
+            var row = storedRow(phone: phone)
+            row["firstName"] = "TEST-Name here"
+            fake.stored["R-jo"] = row
+            _ = await copy(who, rows: rows, actor: actor, previousMobile: previousMobile, homeOrganizationId: home, fake: fake)
+            return fake.writes.map { $0.1 }
+        }
+        let takenOff = await saved(visitor, phone: "07700 900111", previousMobile: "07700 900111")
+        XCTAssertEqual(takenOff.map(\.remove), [["phone"]])
+        XCTAssertEqual(takenOff.first?.set.count, 0, "no name, trade or pay of the account")
+
+        let companysOwn = await saved(visitor, phone: "07700 900555", previousMobile: "07700 900111")
+        XCTAssertTrue(companysOwn.isEmpty, "a number this company gave them stays")
+        let noneBefore = await saved(visitor, phone: "07700 900555", previousMobile: nil)
+        XCTAssertTrue(noneBefore.isEmpty)
+        let changed = await saved(person(storedOrg: "home-org"), phone: "07700 900111", previousMobile: "07700 900111")
+        XCTAssertTrue(changed.isEmpty, "a changed number is not put on the row here, as before")
+        let somebodyElses = await saved(
+            visitor, phone: "07700 900111", previousMobile: "07700 900111", claims: ["jo@example.test": "uid-someone-else"]
+        )
+        XCTAssertTrue(somebodyElses.isEmpty, "never another account's row")
+
+        // Signed in here, their profile can be this company's membership: it names this company, their account another one.
+        let hereTakenOff = await saved(
+            person(mobile: nil), phone: "07700 900111", previousMobile: "07700 900111", home: "home-org"
+        )
+        XCTAssertEqual(hereTakenOff.map(\.remove), [["phone"]])
+        let hereCompanysOwn = await saved(
+            person(mobile: nil), phone: "07700 900555", previousMobile: "07700 900111", home: "home-org"
+        )
+        XCTAssertTrue(hereCompanysOwn.isEmpty)
+        let hereChanged = await saved(person(), phone: "07700 900111", previousMobile: "07700 900111", home: "home-org")
+        XCTAssertEqual(hereChanged.first?.set["phone"] as? String, "07700 900222", "a changed number, as before")
+
+        // In their own company as before: no number, no phone, whoever saves and whatever was there.
+        for actor in [RulebookLinkedRosterRowActor.selfSave, .staff] {
+            let colleague = await saved(person(mobile: nil), phone: "07700 900555", previousMobile: "07700 900111", actor: actor)
+            XCTAssertEqual(colleague.map(\.remove), [["phone"]], actor.rawValue)
+        }
+
+        let store = try source("Project Planner/Core/UserStore.swift")
+        XCTAssertTrue(store.contains("previousMobile: plan.previous.mobileNumber,"), "My Profile")
+        XCTAssertTrue(store.contains("previousMobile: before.mobileNumber,"), "Edit user")
+        XCTAssertTrue(store.contains("homeOrganizationId: actor == .selfSave ? firebaseBackend.sharedUserOrganizationId : nil,"))
     }
 
     func testAGoneRowIsNeverCreatedAndAFailedWriteIsShown() async {
