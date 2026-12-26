@@ -9548,28 +9548,40 @@ class FirebaseBackend: ObservableObject {
 
     // MARK: - Holiday Bookings
 
-    /// Creates ONE leave request document covering `startDate`–`endDate` (§9, `holidayRequestWriteFields`).
+    /// Creates one leave request document per range (§9, `holidayRequestWriteFields`), all in one write: the whole request
+    /// is saved or none of it (web `createRequests`).
     /// Use `updateHolidayBookingFields` / `decideHolidayBooking` for an existing document.
-    /// Returns the booking as stored (organisation-zone midnights, normalised slot and status).
+    /// Returns the bookings as stored (organisation-zone midnights, normalised slot and status).
     /// 1.33.1: `pendingSync` is true when the server did not confirm within the save's short wait (`LeaveWriteAck`):
     /// Firestore holds the write and sends it; a later refusal is announced (`SDKPendingWrites.settle`).
     @discardableResult
-    func saveHolidayBooking(
-        _ booking: HolidayBooking,
+    func saveHolidayBookings(
+        _ drafts: [HolidayBooking],
         organizationId: String,
         session: BookingWriteSession? = nil
-    ) async throws -> (stored: HolidayBooking, pendingSync: Bool) {
+    ) async throws -> (stored: [HolidayBooking], pendingSync: Bool) {
+        guard !drafts.isEmpty else { return ([], false) }
         let orgId = try await resolveWritableOrganizationId(preferred: organizationId, session: session)
-        let create = try Self.holidayRequestCreate(booking, organizationId: orgId)
-        let data: [String: Any] = WriteMetadata.stamped(
-            create.fields.mapValues(\.firestoreValue),
-            userId: auth.currentUser?.uid
-        )
-        let ref = db.collection("organizations").document(orgId).collection("holidayBookings").document(create.documentId)
-        let pending = try await LeaveWriteAck.run(ref: ref, organizationId: orgId, session: session) {
-            try await ref.setData(data)
+        let leave = db.collection("organizations").document(orgId).collection("holidayBookings")
+        let creates = try drafts.map { try Self.holidayRequestCreate($0, organizationId: orgId) }
+        let batch = db.batch()
+        for create in creates {
+            batch.setData(
+                WriteMetadata.stamped(create.fields.mapValues(\.firestoreValue), userId: auth.currentUser?.uid),
+                forDocument: leave.document(create.documentId)
+            )
         }
-        return (create.stored, pending)
+        // Sent once; every record waits for that one answer, so each is marked Pending sync and settled by itself.
+        let sent = Task { @MainActor in try await batch.commit() }
+        var pending = false
+        for create in creates {
+            let ref = leave.document(create.documentId)
+            let waits = try await LeaveWriteAck.run(ref: ref, organizationId: orgId, session: session) {
+                try await sent.value
+            }
+            pending = pending || waits
+        }
+        return (creates.map(\.stored), pending)
     }
 
     /// The new leave request document (`holidayRequestWriteFields`, §9) as outbox values, so the online write and an

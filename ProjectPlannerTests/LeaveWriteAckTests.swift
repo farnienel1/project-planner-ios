@@ -109,12 +109,49 @@ final class LeaveWriteAckTests: XCTestCase {
         let store = try source("Core/HolidayStore.swift")
         XCTAssertTrue(store.contains("LeaveWriteAck.isPending(documentId: booking.documentId)"))
         XCTAssertFalse(store.contains("fb.saveHolidayBooking(booking,"), "a change never writes a removed record back")
-        for call in ["fb.saveHolidayBooking(draft, organizationId: orgId, session: session)",
+        XCTAssertFalse(store.contains("fb.saveHolidayBookings([booking]"), "a change never writes a removed record back")
+        for call in ["fb.saveHolidayBookings(drafts, organizationId: orgId, session: writeSession(orgId))",
                      "session: writeSession(orgId)"] {
             XCTAssertTrue(store.contains(call), call)
         }
         XCTAssertTrue(store.contains("SDKPendingWrites.lateRefusalNotification"), "a late refusal re-reads the server's leave")
         let rows = try source("Views/HolidayView.swift")
         XCTAssertTrue(rows.contains("PendingSyncIndicator(leave: booking)"))
+    }
+
+    /// Audit 3: a request of several periods is one write, saved whole or not at all (web `createRequests`).
+    func testARequestOfSeveralPeriodsIsOneWrite() throws {
+        let backend = try source("FirebaseBackend.swift")
+        let start = try XCTUnwrap(backend.range(of: "func saveHolidayBookings("))
+        let body = backend[start.upperBound...].prefix(1700)
+        XCTAssertEqual(body.components(separatedBy: "batch.commit()").count - 1, 1)
+        XCTAssertTrue(body.contains("try await sent.value"))
+        XCTAssertFalse(body.contains("ref.setData("))
+        let store = try source("Core/HolidayStore.swift")
+        let create = try XCTUnwrap(store.range(of: "func createRequests("))
+        let rest = store[create.upperBound...]
+        let ready = try XCTUnwrap(rest.range(of: "let drafts: [HolidayBooking] = try ranges.map"))
+        let queued = try XCTUnwrap(rest.range(of: "try drafts.map { try queueCreate($0) }"))
+        let sent = try XCTUnwrap(rest.range(of: "fb.saveHolidayBookings(drafts"))
+        XCTAssertLessThan(ready.lowerBound, queued.lowerBound)
+        XCTAssertLessThan(queued.lowerBound, sent.lowerBound)
+    }
+
+    /// Several records waiting for one answer: each is marked Pending sync and released by itself.
+    @MainActor
+    func testRecordsOfOneWriteSettleTogether() async throws {
+        let sent = Task { @MainActor in try await Task.sleep(nanoseconds: 4_500_000_000) }
+        let session = BookingWriteSession(organizationId: "org-1")
+        for id in ["LEAVE-A", "LEAVE-B"] {
+            let pending = try await LeaveWriteAck.run(
+                path: "organizations/org-1/holidayBookings/\(id)", entityId: id, organizationId: "org-1", session: session
+            ) { try await sent.value }
+            XCTAssertTrue(pending)
+            XCTAssertTrue(LeaveWriteAck.isPending(documentId: id))
+        }
+        try await sent.value
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertFalse(LeaveWriteAck.isPending(documentId: "LEAVE-A"))
+        XCTAssertFalse(LeaveWriteAck.isPending(documentId: "LEAVE-B"))
     }
 }

@@ -623,13 +623,13 @@ class HolidayStore: ObservableObject {
         guard let ranges = CanonicalBusinessEngine.holidayRequestRanges(picks: keyed) else {
             throw NSError(domain: "HolidayStore", code: 500, userInfo: [NSLocalizedDescriptionKey: "Annual leave could not be prepared. Please try again."])
         }
-        var saved: [HolidayBooking] = []
-        var anyPending = false
-        let session = writeSession(orgId)
-        for range in ranges {
+        // One request of several periods is saved whole or not at all: every period is ready before the first is written.
+        let drafts: [HolidayBooking] = try ranges.map { range in
             guard let start = OrganizationRulebookContext.date(fromDayKey: range.startDayKey),
-                  let end = OrganizationRulebookContext.date(fromDayKey: range.endDayKey) else { continue }
-            let draft = HolidayBooking(
+                  let end = OrganizationRulebookContext.date(fromDayKey: range.endDayKey) else {
+                throw NSError(domain: "HolidayStore", code: 500, userInfo: [NSLocalizedDescriptionKey: "Annual leave could not be prepared. Please try again."])
+            }
+            return HolidayBooking(
                 organizationId: orgId,
                 userId: userId,
                 operativeId: operativeId,
@@ -639,19 +639,19 @@ class HolidayStore: ObservableObject {
                 timeSlot: HolidayTimeSlot(rawValue: range.timeSlot) ?? .fullDay,
                 approvedByUserId: status == .approved ? approvedByUserId : nil
             )
-            if isOffline {
-                // RULEBOOK §2: queued; approver notices wait for the server (`isPendingSync`).
-                saved.append(try queueCreate(draft))
-                continue
-            }
-            let result = try await fb.saveHolidayBooking(draft, organizationId: orgId, session: session)
-            anyPending = anyPending || result.pendingSync
-            bookings.removeAll { $0.id == result.stored.id }
-            bookings.append(result.stored)
-            saved.append(result.stored)
         }
-        lastSaveWasPendingSync = anyPending
-        return saved.sorted { $0.startDate < $1.startDate }
+        if isOffline {
+            // RULEBOOK §2: queued; approver notices wait for the server (`isPendingSync`).
+            let queued = try drafts.map { try queueCreate($0) }
+            lastSaveWasPendingSync = false
+            return queued.sorted { $0.startDate < $1.startDate }
+        }
+        let result = try await fb.saveHolidayBookings(drafts, organizationId: orgId, session: writeSession(orgId))
+        let ids = Set(result.stored.map(\.id))
+        bookings.removeAll { ids.contains($0.id) }
+        bookings.append(contentsOf: result.stored)
+        lastSaveWasPendingSync = result.pendingSync
+        return result.stored.sorted { $0.startDate < $1.startDate }
     }
 
     /// Firestore values for the keys that differ between two versions of one booking.
