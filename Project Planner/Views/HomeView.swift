@@ -667,9 +667,11 @@ struct HomeView: View {
             // ContentView owns the debounced warning scan so it still runs on other tabs.
         }
         .onChange(of: showingWarningsDetail) { _, isOpen in
-            WarningsRefreshHelper.isWarningsSheetVisible = isOpen
             if isOpen {
-                WarningsRefreshHelper.cancelInFlightRefresh()
+                // Leaves the scan of a change that just arrived running.
+                WarningsRefreshHelper.warningsSheetDidOpen()
+            } else {
+                WarningsRefreshHelper.isWarningsSheetVisible = false
             }
         }
         .onChange(of: weeklyReportLaunch != nil) { _, isOpen in
@@ -1455,8 +1457,7 @@ struct HomeView: View {
 
     private func presentWarningsDetail() {
         showingTasksDetail = false
-        WarningsRefreshHelper.isWarningsSheetVisible = true
-        WarningsRefreshHelper.cancelInFlightRefresh()
+        WarningsRefreshHelper.warningsSheetDidOpen()
         showingWarningsDetail = true
     }
 
