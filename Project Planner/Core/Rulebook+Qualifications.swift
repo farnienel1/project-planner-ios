@@ -33,6 +33,20 @@ extension CanonicalBusinessEngine {
         dates.mapValues { epochMilliseconds($0) as Any }
     }
 
+    /// `qualificationLibraryDelete`: the mark that takes the place of a ready-made library entry (the whole document), or nil
+    /// `fields` for an entry that is simply deleted. Nil when the script did not answer.
+    nonisolated static func qualificationLibraryMark(id: String, name: String, now: Date) -> (fields: [String: Any]?, id: String)? {
+        let input: [String: Any] = ["documentId": id, "name": name, "nowMs": epochMilliseconds(now)]
+        guard let answer = callJSON("qualificationLibraryDelete", arguments: [input]) as? [String: Any],
+              answer["documentId"] as? String == id else { return nil }
+        guard let write = answer["write"] as? [String: Any] else { return (fields: nil, id: id) }
+        guard var fields = write["set"] as? [String: Any] else { return nil }
+        for field in write["timestampFields"] as? [String] ?? [] {
+            fields[field] = ScriptFirestoreValue.timestamp(ms: fields[field])
+        }
+        return (fields: fields, id: id)
+    }
+
     nonisolated private static let expiryDateMemo = RulebookAnswerMemo<String, RulebookOptionalDate>(limit: 512)
 
     /// `qualificationExpiryDate(dates, qualificationId)`: the expiry of one qualification. Nil = the script did not

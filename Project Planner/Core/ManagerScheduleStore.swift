@@ -421,6 +421,7 @@ class ManagerScheduleStore: ObservableObject {
         let gone = Set(targets.filter { $0.ref.collection == "managerSiteBookings" }.map { $0.ref.bookingId.lowercased() })
         managerSiteBookings.removeAll { gone.contains($0.documentKey.lowercased()) }
         managerSiteBookings.append(normalized)
+        ManagerBookedNotice.saved(normalized, organizationId: orgId)
         // A replaced booking of the other collection leaves that store through its live listener.
         return nil
     }
@@ -540,6 +541,8 @@ class ManagerScheduleStore: ObservableObject {
                 // One notice per change: an older queued edit of this booking replays later, silently.
                 OfflineOutboxStore.shared.clearManagerSiteReopenBaseline(bookingId: normalizedBooking.id)
                 OvertimeReopenNotice.managerSite(before: previous, after: normalizedBooking, organizationId: orgId)
+            } else if replacing == nil {
+                ManagerBookedNotice.saved(normalizedBooking, organizationId: orgId)
             }
             loadData(force: true)
             return .saved
@@ -554,6 +557,11 @@ class ManagerScheduleStore: ObservableObject {
                     SDKPendingWrites.shared.whenConfirmed(ticket: FirestoreWriteAck.pendingTicket(error)) {
                         OfflineOutboxStore.shared.clearManagerSiteReopenBaseline(bookingId: after.id)
                         OvertimeReopenNotice.managerSite(before: previous, after: after, organizationId: orgId)
+                    }
+                } else if previous == nil, replacing == nil {
+                    let created = normalizedBooking
+                    SDKPendingWrites.shared.whenConfirmed(ticket: FirestoreWriteAck.pendingTicket(error)) {
+                        ManagerBookedNotice.saved(created, organizationId: orgId)
                     }
                 }
                 errorMessage = BookingStore.pendingSyncMessage

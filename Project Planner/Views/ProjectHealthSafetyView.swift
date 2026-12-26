@@ -184,7 +184,7 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
             talk: firebaseBackend.hsTalkMap(talk),
             weekCommencing: weekCommencing,
             recipientUserIds: recipients,
-            issuer: userStore.currentUser.map { RulebookPeople.person($0) } ?? ["id": issuedByUserId],
+            issuer: userStore.currentUser.map { RulebookPeople.namedPerson($0) } ?? ["id": issuedByUserId],
             job: toolboxJob(userStore: userStore),
             now: issue.issuedAt,
             timeZone: OrganizationRulebookContext.timeZoneIdentifier
@@ -499,6 +499,15 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
     /// Sending a talk to more people that got no answer, by issue: it may be stored, so the next try says so
     /// (`earlierTry`) and whoever it put on the talk is told.
     private var unansweredAdds: [String: ToolboxAddTry] = [:]
+    /// The same for "Send for signatures", by RAMS: every press opens the sheet anew.
+    private var unansweredRamsPresses: [String: ToolboxAddTry] = [:]
+
+    /// What became of a talk or a RAMS sent to people: whether it was saved, and the inbox rows to write then.
+    struct ToolboxChangeSave {
+        var saved: Bool
+        var notices: [RulebookToolboxNotice] = []
+        var noticeUserIds: [String] { notices.map(\.userId) }
+    }
 
     /// Whether the new recipients were saved and who is to be told; nil when nothing was written (no issue, nobody new).
     @discardableResult
@@ -507,7 +516,7 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
         recipientIds: [String],
         firebaseBackend: FirebaseBackend,
         userStore: UserStore
-    ) async -> (saved: Bool, noticeUserIds: [String])? {
+    ) async -> ToolboxChangeSave? {
         guard let issueIdx = data.issues.firstIndex(where: { $0.id == issueId }) else { return nil }
         var issue = data.issues[issueIdx]
         var allRecipients = Set(issue.recipientUserIds)
@@ -542,7 +551,7 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
         let change = RulebookToolboxChange.addRecipients(
             issueId: issueId,
             addedUserIds: recipientIds,
-            sender: userStore.currentUser.map { RulebookPeople.person($0) } ?? [:],
+            sender: userStore.currentUser.map { RulebookPeople.namedPerson($0) } ?? [:],
             job: toolboxJob(userStore: userStore),
             now: pressedAt,
             earlierTry: earlierTry
@@ -575,10 +584,10 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
         firebaseBackend: FirebaseBackend,
         userStore: UserStore,
         onEnd: (Error?) -> Void = { _ in }
-    ) async -> (saved: Bool, noticeUserIds: [String])? {
+    ) async -> ToolboxChangeSave? {
         guard let orgId = organizationId(firebaseBackend: firebaseBackend, userStore: userStore) else {
             errorMessage = "Cannot save without organization."
-            return (saved: false, noticeUserIds: [])
+            return ToolboxChangeSave(saved: false)
         }
         do {
             let result = try await firebaseBackend.saveToolboxTalkChange(change, project: project, organizationId: orgId)
@@ -586,20 +595,20 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
             if let refusal = result.refusal {
                 await load(firebaseBackend: firebaseBackend, userStore: userStore)
                 errorMessage = refusal
-                return (saved: false, noticeUserIds: [])
+                return ToolboxChangeSave(saved: false)
             }
             if let stored = result.data {
                 let request = ramsDocumentId.flatMap { Self.ramsRequest(for: $0, in: stored.issues) }
                 showStored(issueId: request?.id ?? issueId, from: stored)
             }
             // Nothing to write, but an earlier try put them on the talk and nobody has told them yet.
-            return result.saved || !result.noticeUserIds.isEmpty ? (saved: true, noticeUserIds: result.noticeUserIds) : nil
+            return result.saved || !result.notices.isEmpty ? ToolboxChangeSave(saved: true, notices: result.notices) : nil
         } catch {
             onEnd(error)
             let reason = error.localizedDescription
             await load(firebaseBackend: firebaseBackend, userStore: userStore)
             errorMessage = "Your change was not saved. \(reason) Try again."
-            return (saved: false, noticeUserIds: [])
+            return ToolboxChangeSave(saved: false)
         }
     }
 
@@ -693,8 +702,8 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
     }
 
     /// The press of "Send for signatures" (RULEBOOK 1.184.0 §39 `ramsSignatureWrite`): a RAMS has one request, so a later
-    /// press adds whoever it does not hold yet. `issueId`: made when the sheet opened. Nobody gets a notice, as before.
-    /// Returns whether it was saved; nil when nobody was new.
+    /// press adds whoever it does not hold yet. `issueId`: made when the sheet opened. Returns whether it was saved and who
+    /// is told (1.188.0, point 69: one notice for each person newly asked); nil when nobody was new.
     @discardableResult
     func issueRams(
         document: HSRamsDocument,
@@ -703,14 +712,17 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
         issuedByUserId: String,
         firebaseBackend: FirebaseBackend,
         userStore: UserStore
-    ) async -> Bool? {
+    ) async -> ToolboxChangeSave? {
+        let earlierTry = unansweredRamsPresses[document.id]
+        let pressedAt = Date()
         let change = RulebookToolboxChange.ramsSignatures(
             issueId: issueId,
             ramsDocumentId: document.id,
             recipientUserIds: recipients,
-            sender: userStore.currentUser.map { RulebookPeople.person($0) } ?? ["id": issuedByUserId],
+            sender: userStore.currentUser.map { RulebookPeople.namedPerson($0) } ?? ["id": issuedByUserId],
             job: toolboxJob(userStore: userStore),
-            now: Date()
+            now: pressedAt,
+            earlierTry: earlierTry
         )
         return await saveToolboxChange(
             change,
@@ -718,7 +730,11 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
             ramsDocumentId: document.id,
             firebaseBackend: firebaseBackend,
             userStore: userStore
-        )?.saved
+        ) { failure in
+            self.unansweredRamsPresses[document.id] = failure.flatMap {
+                ToolboxAddTry.kept(earlierTry, at: pressedAt, userIds: recipients, after: $0)
+            }
+        }
     }
 
     /// The request a RAMS has already (`ramsSignatureRequest`).
@@ -1058,10 +1074,10 @@ struct ProjectHealthSafetyView: View {
         project.isSmallWorksDocument ? "Small Work" : "Project"
     }
 
-    /// Everyone's unsigned rows, a scheduled talk's included as before (Q8, 23 Dec, is open). Somebody who signed under
-    /// another of their ids is not waited for (RULEBOOK §1, 1.157.0).
+    /// Everyone's unsigned rows on what has been issued, never on a talk that is not published yet (RULEBOOK 1.188.0 §39,
+    /// owner 26 Dec). Somebody who signed under another of their ids is not waited for (1.157.0).
     private var pendingSignatureCount: Int {
-        ToolboxRecipients.stillToSign(vm.data.signatures, users: userStore.organizationUsers)
+        ToolboxRecipients.stillToSign(vm.data.signatures, issues: vm.data.issues, users: userStore.organizationUsers)
     }
 
     /// What the signed-in person is asked to sign here (RULEBOOK 1.152.0 §39): one talk sent to two of their ids is one,
@@ -1278,7 +1294,7 @@ struct ProjectHealthSafetyView: View {
                         userStore: userStore
                     ) else { return }
                     Feedback.saved(added.saved)
-                    if added.saved { await notifyToolboxTalkRecipientsAdded(issue: issue, added: added.noticeUserIds) }
+                    if added.saved { await notifyToolboxTalkRecipientsAdded(issue: issue, added: added) }
                 }
             }
             .environmentObject(userStore)
@@ -1361,7 +1377,9 @@ struct ProjectHealthSafetyView: View {
                         firebaseBackend: firebaseBackend,
                         userStore: userStore
                     )
-                    if let issued { Feedback.saved(issued) }
+                    guard let issued else { return }
+                    Feedback.saved(issued.saved)
+                    if issued.saved { await notificationService.writeToolboxNotices(issued.notices, isSmallWorks: project.isSmallWorksDocument) }
                 }
             }
             .environmentObject(userStore)
@@ -1399,7 +1417,7 @@ struct ProjectHealthSafetyView: View {
                             userStore: userStore
                         ) else { return }
                         Feedback.saved(added.saved)
-                        if added.saved { await notifyToolboxTalkRecipientsAdded(issue: issue, added: added.noticeUserIds) }
+                        if added.saved { await notifyToolboxTalkRecipientsAdded(issue: issue, added: added) }
                     }
                 },
                 onRemoveRecipient: { issue, recipientId in
@@ -1488,7 +1506,12 @@ struct ProjectHealthSafetyView: View {
     /// scheduled talk's recipients) get the same `toolbox_talk_issued` as at first issue — only the newly added people
     /// (`toolboxTalkAddedRecipients`), once each, never the person adding them.
     /// `added`: the people the save says are to be told (`toolboxTalkAddedRecipients` on the stored talk).
-    private func notifyToolboxTalkRecipientsAdded(issue: HSToolboxIssue, added: [String]) async {
+    private func notifyToolboxTalkRecipientsAdded(issue: HSToolboxIssue, added: ProjectHealthSafetyViewModel.ToolboxChangeSave) async {
+        // RULEBOOK 1.188.0 §39 (point 69): more people on a RAMS get the RAMS's own words, as from "Send for signatures".
+        if issue.ramsDocumentId != nil {
+            await notificationService.writeToolboxNotices(added.notices, isSmallWorks: project.isSmallWorksDocument)
+            return
+        }
         // RULEBOOK 1.134.0 §13 (row 14): `noticePersonName`.
         let rawIssuer = userStore.currentUser?.noticeName ?? ""
         await notificationService.notifyToolboxTalkIssued(
@@ -1497,7 +1520,7 @@ struct ProjectHealthSafetyView: View {
             talkTitle: vm.issueDisplayTitle(issue),
             issuedByName: rawIssuer.isEmpty ? CanonicalBusinessEngine.noticePersonUnknownName : rawIssuer,
             issuedByUserId: userStore.currentUser?.id,
-            recipientUserIds: added,
+            recipientUserIds: added.noticeUserIds,
             issueId: issue.id,
             jobDocumentId: project.documentId,
             isSmallWorks: project.isSmallWorksDocument,
@@ -1518,7 +1541,7 @@ struct ProjectHealthSafetyView: View {
             presentDocumentPreview(HSDocumentPreviewItem(title: talk.displayTitle, remoteURL: remote, noun: "toolbox talk"))
             return
         }
-        guard let generated = HSTalkPDFBuilder.makePDF(for: talk) else { return }
+        guard let generated = ToolboxTalkPDF.library(talk) else { return }
         presentTalkShareSheet(with: generated)
     }
 
@@ -1542,7 +1565,7 @@ struct ProjectHealthSafetyView: View {
             updatedAt: Date(),
             fileURL: nil
         )
-        guard let generated = HSTalkPDFBuilder.makePDF(for: blank) else { return }
+        guard let generated = ToolboxTalkPDF.library(blank) else { return }
         presentTalkShareSheet(with: generated)
     }
 
@@ -1576,11 +1599,8 @@ struct ProjectHealthSafetyView: View {
     private func generateSignedIssuePDF(issue: HSToolboxIssue) async {
         guard let talk = vm.libraryTalks.first(where: { $0.id == issue.talkId }) else { return }
         let signatures = vm.signatures(for: issue.id)
-        let generated = await HSSignedTalkPDFBuilder.makePDF(
-            talk: talk,
-            issue: issue,
-            signatures: signatures,
-            userLookup: userStore.organizationUsers
+        let generated = ToolboxTalkPDF.signed(
+            talk: talk, issue: issue, signatures: signatures, users: userStore.organizationUsers, jobNumber: project.jobNumber
         )
         await MainActor.run {
             guard let generated else { return }
@@ -3337,7 +3357,7 @@ private struct HSSignTalkView: View {
             documentPreview = HSDocumentPreviewItem(title: talk.displayTitle, remoteURL: remote, noun: "toolbox talk")
             return
         }
-        if let talk, let generated = HSTalkPDFBuilder.makePDF(for: talk) {
+        if let talk, let generated = ToolboxTalkPDF.library(talk) {
             documentPreview = HSDocumentPreviewItem(title: talk.displayTitle, localURL: generated, noun: "toolbox talk")
         }
     }
@@ -3798,291 +3818,6 @@ private struct HSFormMenuField<MenuContent: View>: View {
             }
         }
             .accessibilityIdentifier("hsFormMenuField.select")
-    }
-}
-
-private enum HSTalkPDFBuilder {
-    static func makePDF(for talk: HSToolboxTalk) -> URL? {
-        makeStyledPDF(talk: talk, issue: nil, signatures: [], userLookup: [])
-    }
-
-    static func makeStyledPDF(
-        talk: HSToolboxTalk,
-        issue: HSToolboxIssue?,
-        signatures: [HSToolboxSignature],
-        userLookup: [AppUser]
-    ) -> URL? {
-        let safeName = talk.displayTitle.replacingOccurrences(of: " ", with: "_")
-        let fileName = "ToolboxTalk-\(safeName)-\(Int(Date().timeIntervalSince1970)).pdf"
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent(fileName)
-        let pageRect = CGRect(x: 0, y: 0, width: 595, height: 842)
-        let renderer = UIGraphicsPDFRenderer(bounds: pageRect)
-        let orgBadge = HSDocumentOrgBadge.currentDisplay
-
-        let navy = UIColor(red: 0.055, green: 0.122, blue: 0.2, alpha: 1)
-        let cyan = UIColor(red: 0.169, green: 0.733, blue: 0.937, alpha: 1)
-        let amber = UIColor(red: 0.902, green: 0.624, blue: 0.161, alpha: 1)
-        let ink = UIColor(red: 0.086, green: 0.125, blue: 0.18, alpha: 1)
-        let slate = UIColor(red: 0.357, green: 0.42, blue: 0.5, alpha: 1)
-        let line = UIColor(red: 0.902, green: 0.933, blue: 0.961, alpha: 1)
-
-        func drawPill(_ text: String, x: CGFloat, y: CGFloat, fill: UIColor, textColor: UIColor) -> CGFloat {
-            let attrs: [NSAttributedString.Key: Any] = [
-                .font: UIFont.systemFont(ofSize: 10.5, weight: .bold),
-                .foregroundColor: textColor
-            ]
-            let w = (text as NSString).size(withAttributes: attrs).width + 20
-            let h: CGFloat = 18
-            fill.setFill()
-            UIBezierPath(roundedRect: CGRect(x: x, y: y, width: w, height: h), cornerRadius: 7).fill()
-            (text as NSString).draw(at: CGPoint(x: x + 10, y: y + 4), withAttributes: attrs)
-            return w
-        }
-
-        do {
-            try renderer.writePDF(to: url) { pdf in
-                pdf.beginPage()
-
-                // Header band
-                let bandRect = CGRect(x: 0, y: 0, width: pageRect.width, height: 92)
-                navy.setFill()
-                UIRectFill(bandRect)
-                amber.setFill()
-                UIRectFill(CGRect(x: 0, y: 92, width: pageRect.width, height: 4))
-                ("PROJECT " as NSString).draw(at: CGPoint(x: 26, y: 28), withAttributes: [
-                    .font: UIFont.systemFont(ofSize: 13, weight: .bold),
-                    .foregroundColor: UIColor.white
-                ])
-                ("PLANNER" as NSString).draw(at: CGPoint(x: 88, y: 28), withAttributes: [
-                    .font: UIFont.systemFont(ofSize: 13, weight: .bold),
-                    .foregroundColor: cyan
-                ])
-                drawOrganizationDocumentBadgePDF(text: orgBadge, in: CGRect(x: 168, y: 24, width: 50, height: 36))
-                ("TOOLBOX TALK" as NSString).draw(at: CGPoint(x: 26, y: 48), withAttributes: [
-                    .font: UIFont.systemFont(ofSize: 11, weight: .medium),
-                    .foregroundColor: UIColor(red: 0.62, green: 0.70, blue: 0.81, alpha: 1)
-                ])
-                ("REF" as NSString).draw(at: CGPoint(x: pageRect.width - 126, y: 24), withAttributes: [
-                    .font: UIFont.systemFont(ofSize: 10, weight: .bold),
-                    .foregroundColor: UIColor(red: 0.5, green: 0.6, blue: 0.72, alpha: 1)
-                ])
-                (talk.id as NSString).draw(at: CGPoint(x: pageRect.width - 126, y: 40), withAttributes: [
-                    .font: UIFont.systemFont(ofSize: 18, weight: .bold),
-                    .foregroundColor: UIColor.white
-                ])
-
-                // Body
-                let margin: CGFloat = 26
-                var y: CGFloat = 114
-                (talk.displayTitle as NSString).draw(at: CGPoint(x: margin, y: y), withAttributes: [
-                    .font: UIFont.systemFont(ofSize: 26, weight: .bold),
-                    .foregroundColor: ink
-                ])
-                y += 40
-
-                let tradeLine = talk.isGeneral ? "General H&S" : talk.trades.joined(separator: ", ")
-                var x = margin
-                x += drawPill(talk.id, x: x, y: y, fill: UIColor(red: 0.91, green: 0.94, blue: 1, alpha: 1), textColor: UIColor(red: 0.145, green: 0.388, blue: 0.922, alpha: 1)) + 8
-                x += drawPill(tradeLine, x: x, y: y, fill: UIColor(red: 0.933, green: 0.953, blue: 0.976, alpha: 1), textColor: slate) + 8
-                x += drawPill("v\(talk.version)", x: x, y: y, fill: UIColor(red: 0.933, green: 0.953, blue: 0.976, alpha: 1), textColor: slate) + 8
-                _ = drawPill(talk.status.rawValue.capitalized, x: x, y: y, fill: UIColor(red: 0.894, green: 0.969, blue: 0.933, alpha: 1), textColor: UIColor(red: 0.102, green: 0.647, blue: 0.392, alpha: 1))
-                y += 34
-
-                // Info cards
-                let cardW = (pageRect.width - margin * 2 - 24) / 3
-                let info: [(String, String)] = [
-                    ("Project", issue?.projectId.uuidString.prefix(8).uppercased() ?? "Library talk"),
-                    ("Week commencing", issue.map { "W/C " + $0.weekCommencing.organisationText() } ?? "W/C —"),
-                    ("Presented by", "Project Planner")
-                ]
-                for idx in 0..<3 {
-                    let r = CGRect(x: margin + CGFloat(idx) * (cardW + 12), y: y, width: cardW, height: 58)
-                    UIColor(red: 0.965, green: 0.976, blue: 0.988, alpha: 1).setFill()
-                    UIBezierPath(roundedRect: r, cornerRadius: 10).fill()
-                    line.setStroke()
-                    UIBezierPath(roundedRect: r, cornerRadius: 10).stroke()
-                    (info[idx].0.uppercased() as NSString).draw(at: CGPoint(x: r.minX + 10, y: r.minY + 8), withAttributes: [
-                        .font: UIFont.systemFont(ofSize: 9.5, weight: .bold),
-                        .foregroundColor: UIColor(red: 0.604, green: 0.651, blue: 0.706, alpha: 1)
-                    ])
-                    (String(info[idx].1) as NSString).draw(at: CGPoint(x: r.minX + 10, y: r.minY + 25), withAttributes: [
-                        .font: UIFont.systemFont(ofSize: 12.5, weight: .semibold),
-                        .foregroundColor: ink
-                    ])
-                }
-                y += 74
-
-                func sectionTitle(_ title: String) {
-                    (title.uppercased() as NSString).draw(at: CGPoint(x: margin, y: y), withAttributes: [
-                        .font: UIFont.systemFont(ofSize: 11, weight: .bold),
-                        .foregroundColor: cyan
-                    ])
-                    y += 16
-                    line.setFill()
-                    UIRectFill(CGRect(x: margin, y: y, width: pageRect.width - margin * 2, height: 2))
-                    y += 8
-                }
-
-                sectionTitle("Purpose")
-                let purposeRect = CGRect(x: margin, y: y, width: pageRect.width - margin * 2, height: 48)
-                (talk.purpose as NSString).draw(with: purposeRect, options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [
-                    .font: UIFont.systemFont(ofSize: 13.5, weight: .regular),
-                    .foregroundColor: UIColor(red: 0.184, green: 0.243, blue: 0.314, alpha: 1)
-                ], context: nil)
-                y += 60
-
-                sectionTitle("Key control points")
-                for point in talk.keyPoints {
-                    cyan.setFill()
-                    UIBezierPath(ovalIn: CGRect(x: margin + 4, y: y + 6, width: 8, height: 8)).fill()
-                    let pointRect = CGRect(x: margin + 18, y: y, width: pageRect.width - margin * 2 - 20, height: 34)
-                    (point as NSString).draw(with: pointRect, options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [
-                        .font: UIFont.systemFont(ofSize: 12.5, weight: .regular),
-                        .foregroundColor: UIColor(red: 0.184, green: 0.243, blue: 0.314, alpha: 1)
-                    ], context: nil)
-                    y += 20
-                }
-                y += 8
-
-                sectionTitle("References")
-                let refBox = CGRect(x: margin, y: y, width: pageRect.width - margin * 2, height: 34)
-                UIColor(red: 0.965, green: 0.976, blue: 0.988, alpha: 1).setFill()
-                UIBezierPath(roundedRect: refBox, cornerRadius: 8).fill()
-                amber.setFill()
-                UIRectFill(CGRect(x: refBox.minX, y: refBox.minY, width: 3, height: refBox.height))
-                ("Master RAMS · Relevant legislation · Permit to Work (where applicable)" as NSString).draw(in: CGRect(x: refBox.minX + 10, y: refBox.minY + 9, width: refBox.width - 14, height: 20), withAttributes: [
-                    .font: UIFont.systemFont(ofSize: 11.5, weight: .regular),
-                    .foregroundColor: slate
-                ])
-                y += 46
-
-                // Sign-off table
-                ("ATTENDEE SIGN-OFF" as NSString).draw(at: CGPoint(x: margin, y: y), withAttributes: [
-                    .font: UIFont.systemFont(ofSize: 11, weight: .bold),
-                    .foregroundColor: ink
-                ])
-                y += 18
-
-                let tableX = margin
-                let tableW = pageRect.width - margin * 2
-                let rowH: CGFloat = 44
-                // Wider date column + two-line timestamp so time is never clipped.
-                let colW: [CGFloat] = [tableW * 0.24, tableW * 0.16, tableW * 0.32, tableW * 0.28]
-                let headers = ["Name", "Trade", "Signature", "Date & time"]
-                let footerReserve: CGFloat = 40
-
-                func drawTableHeader(roundedTop: Bool) {
-                    navy.setFill()
-                    if roundedTop {
-                        UIBezierPath(
-                            roundedRect: CGRect(x: tableX, y: y, width: tableW, height: 32),
-                            byRoundingCorners: [.topLeft, .topRight],
-                            cornerRadii: CGSize(width: 8, height: 8)
-                        ).fill()
-                    } else {
-                        UIRectFill(CGRect(x: tableX, y: y, width: tableW, height: 32))
-                    }
-                    var hx = tableX + 12
-                    for i in 0..<headers.count {
-                        (headers[i].uppercased() as NSString).draw(at: CGPoint(x: hx, y: y + 10), withAttributes: [
-                            .font: UIFont.systemFont(ofSize: 9.5, weight: .bold),
-                            .foregroundColor: UIColor.white
-                        ])
-                        hx += colW[i]
-                    }
-                    y += 32
-                }
-
-                drawTableHeader(roundedTop: true)
-
-                let sorted = signatures.sorted { ($0.signedAt ?? .distantPast) > ($1.signedAt ?? .distantPast) }
-                let rows = max(sorted.count, 2)
-                for idx in 0..<rows {
-                    if y + rowH > pageRect.height - footerReserve {
-                        pdf.beginPage()
-                        y = 32
-                        drawTableHeader(roundedTop: false)
-                    }
-                    let rowRect = CGRect(x: tableX, y: y, width: tableW, height: rowH)
-                    if idx % 2 == 1 {
-                        UIColor(red: 0.98, green: 0.988, blue: 0.996, alpha: 1).setFill()
-                        UIRectFill(rowRect)
-                    }
-                    line.setStroke()
-                    UIBezierPath(rect: rowRect).stroke()
-                    var cx = tableX
-                    for w in colW.dropLast() {
-                        cx += w
-                        line.setFill()
-                        UIRectFill(CGRect(x: cx, y: y, width: 1, height: rowH))
-                    }
-
-                    if idx < sorted.count {
-                        let sig = sorted[idx]
-                        let user = userLookup.first(where: { $0.id == sig.userId })
-                        let name = (user?.fullName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? user?.fullName : user?.email) ?? sig.userId
-                        let trade = user?.displayTradeType == "—" ? "" : (user?.displayTradeType ?? "")
-
-                        (name as NSString).draw(in: CGRect(x: tableX + 12, y: y + 8, width: colW[0] - 14, height: 28), withAttributes: [
-                            .font: UIFont.systemFont(ofSize: 11.5, weight: .semibold),
-                            .foregroundColor: ink
-                        ])
-                        (trade as NSString).draw(in: CGRect(x: tableX + colW[0] + 12, y: y + 8, width: colW[1] - 14, height: 28), withAttributes: [
-                            .font: UIFont.systemFont(ofSize: 11),
-                            .foregroundColor: slate
-                        ])
-
-                        if sig.status == .signed,
-                           let b64 = sig.signatureImageBase64,
-                           let data = Data(base64Encoded: b64),
-                           let img = UIImage(data: data) {
-                            img.draw(in: CGRect(x: tableX + colW[0] + colW[1] + 12, y: y + 4, width: colW[2] - 24, height: rowH - 8))
-                        } else {
-                            UIColor(red: 0.79, green: 0.84, blue: 0.89, alpha: 1).setFill()
-                            UIRectFill(CGRect(x: tableX + colW[0] + colW[1] + 12, y: y + rowH / 2, width: colW[2] - 24, height: 1))
-                        }
-
-                        let dateColor = sig.status == .signed ? slate : UIColor(red: 0.79, green: 0.635, blue: 0.29, alpha: 1)
-                        HSTalkSignatureTimestamp.draw(
-                            sig.status == .signed ? sig.signedAt : nil,
-                            in: CGRect(x: tableX + colW[0] + colW[1] + colW[2] + 10, y: y + 6, width: colW[3] - 14, height: rowH - 10),
-                            color: dateColor,
-                            font: UIFont.systemFont(ofSize: 10.5, weight: .medium)
-                        )
-                    }
-                    y += rowH
-                }
-
-                let signedCount = sorted.filter { $0.status == .signed }.count
-                ("\(signedCount) of \(max(sorted.count, 1)) operatives signed." as NSString).draw(at: CGPoint(x: margin, y: y + 6), withAttributes: [
-                    .font: UIFont.systemFont(ofSize: 10.5, weight: .semibold),
-                    .foregroundColor: slate
-                ])
-
-                // Footer
-                let footerY = pageRect.height - 26
-                line.setFill()
-                UIRectFill(CGRect(x: margin, y: footerY - 8, width: pageRect.width - margin * 2, height: 1))
-                ("Generated by Project Planner · \(talk.id) · v\(talk.version)" as NSString).draw(at: CGPoint(x: margin, y: footerY), withAttributes: [
-                    .font: UIFont.systemFont(ofSize: 9.5, weight: .regular),
-                    .foregroundColor: UIColor(red: 0.604, green: 0.651, blue: 0.706, alpha: 1)
-                ])
-            }
-            return url
-        } catch {
-            return nil
-        }
-    }
-}
-
-private enum HSSignedTalkPDFBuilder {
-    static func makePDF(
-        talk: HSToolboxTalk,
-        issue: HSToolboxIssue,
-        signatures: [HSToolboxSignature],
-        userLookup: [AppUser]
-    ) async -> URL? {
-        HSTalkPDFBuilder.makeStyledPDF(talk: talk, issue: issue, signatures: signatures, userLookup: userLookup)
     }
 }
 

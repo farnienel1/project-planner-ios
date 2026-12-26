@@ -145,7 +145,6 @@ struct WarningsComputationSnapshot: Sendable {
         let userId: String
         let date: Date
         let dayStart: Date
-        let isFullDaySlot: Bool
         let isBreakRemoved: Bool
         let hasCustomClockTimes: Bool
         let locationKind: ManagerLocationKind
@@ -365,7 +364,6 @@ enum WarningsComputation {
                 userId: booking.userId,
                 date: booking.date,
                 dayStart: cal.startOfDay(for: booking.date),
-                isFullDaySlot: booking.timeSlot == .fullDay,
                 isBreakRemoved: booking.isBreakRemoved,
                 hasCustomClockTimes: {
                     let s = booking.workStartTime?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -1711,7 +1709,9 @@ enum WarningsComputation {
             timeLabel: booking.scheduleLabel,
             startMinutes: iv.0,
             endMinutes: iv.1,
-            hoursLabel: booking.isFullDaySlot ? "Full day · \(hStr)h" : "\(hStr)h"
+            // RULEBOOK 1.188.0 §5 (144) `clashCardEntry`: only the hours. A Full day without times says so in `timeLabel`; one
+            // with times (08:00 to 12:00) shows them, not "All day".
+            hoursLabel: "\(hStr)h"
         )
     }
 }

@@ -1542,16 +1542,6 @@ class UserStore: ObservableObject {
         rosterIndex(for: userId).map { organizationUsers[$0] }
     }
 
-    /// RULEBOOK 1.182.0 §11 (P812): the id of every account of the open organisation, for `userDeleteWrites`
-    /// `accountIds`. Nil until its users documents were read: the folded roster has one row per email, so somebody who
-    /// shares the address would read as an account the company does not have.
-    func accountIds(organizationId: String) -> [String]? {
-        guard !organizationUserDocuments.isEmpty,
-              organizationUserDocumentsOrganizationId == normalizedOrganizationId(organizationId) else { return nil }
-        let documents = organizationUserDocuments.map(\.id)
-        return documents + organizationUsers.map(\.id).filter { !documents.contains($0) }
-    }
-
     /// RULEBOOK 1.31.0 §11 (platform guardrail 1): every users document of the open organisation, unfolded. Falls
     /// back to the folded roster (with each person's same-email ids as rows of their own) until a full load has read
     /// the documents for this organisation.
@@ -2392,21 +2382,24 @@ class UserStore: ObservableObject {
         members: [String: String]?,
         formerPerson: [String: Any]? = nil,
         formerRows: [String: Any] = [:],
-        emailClaimUserId: String? = nil,
-        accountIds: [String]? = nil,
+        onEmail: CompanyAccountsOnEmail? = nil,
+        passwordSet: Bool? = nil,
         now: Date = Date()
     ) -> [String: Any] {
-        [
-            // RULEBOOK 1.182.0 §11 (P812): whose the company's claim on the person's email is (null when nobody's), and
-            // every account of the company. The claim of somebody who shares the address stays.
-            "emailClaimUserId": emailClaimUserId ?? NSNull(),
-            "accountIds": accountIds ?? NSNull(),
+        var person = userDeletePerson(user)
+        if let passwordSet { person["passwordSet"] = passwordSet }
+        return [
+            // RULEBOOK 1.186.0 §11 (P812): every account of the company, read now, and whose its claim on the person's email
+            // is (null when nobody's). What is somebody else's on the address stays: their claim, entries, bookings and
+            // invitation.
+            "emailClaimUserId": onEmail?.emailClaimUserId ?? NSNull(),
+            "accounts": onEmail?.accounts ?? NSNull(),
             // RULEBOOK 1.59.0 §11: the person's own former-person record (written with the users document's delete)
             // and one per deleted Operatives / Managers row (`{collection}/{id}` → record), each optional.
             "formerPerson": formerPerson ?? NSNull(),
             "formerRows": formerRows,
             "orgId": organizationId,
-            "user": userDeletePerson(user),
+            "user": person,
             "actorUserId": actorUserId,
             "platform": "ios",
             "roster": roster,
@@ -2810,7 +2803,6 @@ class UserStore: ObservableObject {
              /// screen to show; nil otherwise. Refused before anything was written: `errorMessage`, as before.
              @discardableResult
              func deleteUser(_ user: AppUser, bookingStore: BookingStore?, operativeStore: OperativeStore?) async -> PersonDeleteStopped? {
-                 var stopped: PersonDeleteStopped?
                  guard let firebaseBackend = firebaseBackend else {
                      print("🔥🔥🔥 DEBUG: ❌ Cannot delete user - Firebase backend is nil")
                      return nil
@@ -2828,6 +2820,24 @@ class UserStore: ObservableObject {
                      return nil
                  }
                  
+                let shownName = userName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? user.email : userName
+                let runKey = UserDeleteRun.key(
+                    actorUserId: Auth.auth().currentUser?.uid ?? "",
+                    organizationId: firebaseBackend.currentOrganization?.firestoreDocumentId ?? "", userId: userId
+                )
+                // RULEBOOK 1.186.0 §11: pressed again after a delete that did not get to its end: the same plan is finished.
+                do {
+                    if let resumed = try await UserDeleteRun.resume(key: runKey) {
+                        return await finishDelete(
+                            of: user, shownName: shownName,
+                            organizationId: firebaseBackend.currentOrganization?.firestoreDocumentId ?? "",
+                            outcome: resumed, roster: unfoldedRosterRows
+                        )
+                    }
+                } catch {
+                    errorMessage = "Failed to delete user: \(error.localizedDescription)"
+                    return nil
+                }
                 // RULEBOOK 1.10.0 §11: `canDeleteUser` / `userDeleteRefusal` first — nothing is written when refused.
                 if let refusal = userDeleteRefusalMessage(targetUser: user, actingUser: currentUser) {
                     print("🔥🔥🔥 DEBUG: ❌ Delete blocked by userDeleteRefusal: \(refusal)")
@@ -2844,13 +2854,11 @@ class UserStore: ObservableObject {
                     return nil
                 }
                 let rosterBeforeDelete = unfoldedRosterRows
-                let targetRole = Self.staffAccountRole(for: user)
-                let deletedOperative = targetRole.isOperativeMode && !targetRole.isAdmin && !targetRole.isSuperAdmin
                 guard let actorUid = Auth.auth().currentUser?.uid else {
                     errorMessage = "Sign in again to delete this person."
                     return nil
                 }
-                let shownName = userName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? user.email : userName
+                let outcome: UserDeleteRun.Outcome
                 // Historic bookings keep the stored `bookedBy` name (AGENTS rule 4); deleting the booker never
                 // rewrites them.
                 do {
@@ -2865,19 +2873,37 @@ class UserStore: ObservableObject {
                     // Web `deleteUser`: the person's ids for the row and booking reads are their own id and the stored
                     // `formerUserIds` (not same-email sibling documents). `userDeleteWrites` still gets the full person.
                     let ids = Self.deleteReadPersonIds(userId: userId, stored: storedUser)
+                    // RULEBOOK 1.186.0 §11 (P812): who else in the company has this email, and whose its claim is, read now. As
+                    // the other reads of this plan, when it cannot be read nothing is deleted.
+                    var onEmail: CompanyAccountsOnEmail?
+                    if !emailNormalized.isEmpty {
+                        do {
+                            onEmail = try await CompanyAccountsReader.read(
+                                organizationId: organizationId, email: emailNormalized, everybody: true, personId: userId,
+                                reads: .server(db)
+                            )
+                        } catch {
+                            print("🔥🔥🔥 DEBUG: ❌ Delete stopped, accounts on the email not read: \(error.localizedDescription)")
+                            errorMessage = CanonicalBusinessEngine.userDeleteEmailUnreadMessage
+                            return nil
+                        }
+                    }
                     // Web `deleteUser` (Data health 2 Dec, review of #490): the person's Operatives / Managers rows,
                     // read from the server by every spelling of their email, by their own ids and by account link,
-                    // then kept when they are theirs (`PersonRosterRows.belongs`). Server rows only; a failed row read
+                    // then kept when they are theirs (`personRosterRowBelongs`). Server rows only; a failed row read
                     // stops the delete rather than guessing which rows are theirs.
                     let emailValues = PersonRosterRows.emailQueryValues([emailRaw, (storedUser["email"] as? String) ?? ""])
                     let linkIds = Array(PersonRosterRows.idSpellings(ids).prefix(30))
                     func rowsFor(_ collectionName: String) async throws -> [(id: String, data: [String: Any])] {
                         let base = orgRef.collection(collectionName)
                         var found: [(id: String, data: [String: Any])] = []
-                        func add(_ id: String, _ data: [String: Any]) {
-                            guard !id.isEmpty, !found.contains(where: { $0.id == id }),
-                                  PersonRosterRows.belongs(id: id, data: data, personIds: ids, email: emailNormalized) else { return }
-                            found.append((id, data))
+                        func add(_ id: String, _ data: [String: Any]) throws {
+                            guard !id.isEmpty, !found.contains(where: { $0.id == id }) else { return }
+                            guard let theirs = CanonicalBusinessEngine.personRosterRowBelongs(
+                                id: id, data: data, personIds: ids, email: emailNormalized,
+                                accounts: onEmail?.accounts, emailClaimUserId: onEmail?.emailClaimUserId
+                            ) else { throw EmailClaimUnread() }
+                            if theirs { found.append((id, data)) }
                         }
                         var queries: [Query] = []
                         if !emailValues.isEmpty { queries.append(base.whereField("email", in: Array(emailValues.prefix(30)))) }
@@ -2886,16 +2912,25 @@ class UserStore: ObservableObject {
                         }
                         for query in queries {
                             let snap = try await query.getDocuments(source: .server)
-                            for doc in snap.documents { add(doc.documentID, doc.data()) }
+                            for doc in snap.documents { try add(doc.documentID, doc.data()) }
                         }
                         for id in ids where !id.isEmpty && !id.contains("/") {
                             let own = try await base.document(id).getDocument(source: .server)
-                            if own.exists { add(id, own.data() ?? [:]) }
+                            if own.exists { try add(id, own.data() ?? [:]) }
                         }
                         return found
                     }
-                    let operativeRowsFound = try await rowsFor("operatives")
-                    let managerRowsFound = try await rowsFor("managers")
+                    let operativeRowsFound: [(id: String, data: [String: Any])]
+                    let managerRowsFound: [(id: String, data: [String: Any])]
+                    do {
+                        operativeRowsFound = try await rowsFor("operatives")
+                        managerRowsFound = try await rowsFor("managers")
+                    } catch {
+                        // RULEBOOK 1.188.0 (81): a row that is not seen would stay behind with its bookings.
+                        print("🔥🔥🔥 DEBUG: ❌ Delete stopped, staff rows not read: \(error.localizedDescription)")
+                        errorMessage = CanonicalBusinessEngine.userDeleteRowsUnreadMessage
+                        return nil
+                    }
                     // Labour and manager site bookings under any of the person's ids and their Operatives and Managers
                     // rows (review of #490: a manager site booking may be filed under a managers row id), in stored,
                     // upper and lower case, read from the server as web `deleteUser` does. The in-memory store may not
@@ -2934,18 +2969,6 @@ class UserStore: ObservableObject {
                             .fetch(invitationLookups, db: db, source: .server)
                             .rows
                             .map { ["id": $0.documentID, "email": ($0.data()["email"] as? String) ?? emailNormalized] }
-                    }
-                    // RULEBOOK 1.182.0 §11 (P812): as the other reads of this plan, a claim that cannot be read stops the
-                    // delete before anything is written.
-                    let emailClaimUserId: String?
-                    do {
-                        emailClaimUserId = try await Self.emailClaimUserId(organizationId: organizationId, email: user.email) { path in
-                            try await db.document(path).getDocument(source: .server).data()
-                        }
-                    } catch {
-                        print("🔥🔥🔥 DEBUG: ❌ Delete stopped, email claim not read: \(error.localizedDescription)")
-                        errorMessage = CanonicalBusinessEngine.userDeleteEmailUnreadMessage
-                        return nil
                     }
                     let membersMap = firebaseBackend.organizationMembersSnapshot.flatMap {
                         organizationIdsMatch($0.organizationId, organizationId) ? $0.members : nil
@@ -2999,116 +3022,51 @@ class UserStore: ObservableObject {
                         roster: RulebookPeople.roster(organizationUsers),
                         bookings: labourRows,
                         managerSiteBookings: managerRows,
-                        operativeRows: operativeRowsFound.map { ["id": $0.id, "email": ($0.data["email"] as? String) ?? "", "userId": PersonRosterRows.link($0.data)] as [String: Any] },
+                        operativeRows: operativeRowsFound.map { PersonRosterRows.deleteRow(id: $0.id, data: $0.data) },
                         // Review of #490 (finding 3): only admins delete managers rows (firestore.rules), so an operatives
                         // manager's plan leaves them out — otherwise the whole row step is refused after users/{id} is gone.
-                        managerRows: actorManagesOperatives ? [] : managerRowsFound.map { ["id": $0.id, "email": ($0.data["email"] as? String) ?? "", "userId": PersonRosterRows.link($0.data)] as [String: Any] },
+                        managerRows: actorManagesOperatives ? [] : managerRowsFound.map { PersonRosterRows.deleteRow(id: $0.id, data: $0.data) },
                         invitations: invitationRows,
                         actorManagesOperatives: actorManagesOperatives,
                         members: membersMap,
                         formerPerson: formerPerson,
                         formerRows: formerRows,
-                        emailClaimUserId: emailClaimUserId,
-                        accountIds: accountIds(organizationId: organizationId)
+                        onEmail: onEmail,
+                        passwordSet: (storedUser["passwordSet"] as? Bool) == true
                     )
                     guard let steps = CanonicalBusinessEngine.callJSON("userDeleteWrites", arguments: [input]) as? [[String: Any]],
                           !steps.isEmpty else {
                         errorMessage = "Couldn't delete this person: the rules did not load. Try again."
                         return nil
                     }
-                    // `userDeleteWrites`: one batch per step, in order; the account batch first, so a refusal there
-                    // leaves everything as it was. Later steps stop at the first refusal.
-                    // RULEBOOK 1.59.0 / 1.82.0 / 1.88.0: a write marked `optional` (the former-person record, the
-                    // person's `memberNames` entry, this company's `memberLineManagers` record) never stops the delete: when older security rules refuse the batch, the same
-                    // batch runs again without it.
-                    func makeBatch(_ writes: [[String: Any]]) -> WriteBatch {
-                        let batch = db.batch()
-                        for write in writes {
-                            guard let path = write["path"] as? String, !path.isEmpty else { continue }
-                            let ref = db.document(path)
-                            switch write["op"] as? String {
-                            case "delete":
-                                batch.deleteDocument(ref)
-                            case "update":
-                                var fields: [AnyHashable: Any] = [:]
-                                for field in write["deleteFields"] as? [String] ?? [] { fields[field] = FieldValue.delete() }
-                                if !fields.isEmpty { batch.updateData(fields, forDocument: ref) }
-                            case "set":
-                                var fields = write["fields"] as? [String: Any] ?? [:]
-                                for field in write["serverTimestampFields"] as? [String] ?? [] { fields[field] = FieldValue.serverTimestamp() }
-                                batch.setData(fields, forDocument: ref)
-                            default:
-                                continue
-                            }
-                        }
-                        return batch
-                    }
-                    for (index, step) in steps.enumerated() {
-                        let writes = step["writes"] as? [[String: Any]] ?? []
-                        do {
-                            do {
-                                try await makeBatch(writes).commit()
-                            } catch {
-                                guard FirebaseBackend.isPermissionDenied(error),
-                                      let retry = Self.userDeleteRetryWithoutOptional(writes) else { throw error }
-                                print("🔥🔥🔥 DEBUG: ⚠️ optional delete write skipped: \(error.localizedDescription)")
-                                // RULEBOOK 1.59.0: a skipped `set` is the former-person record — tell the deleter.
-                                if retry.formerRecordDropped { formerRecordSkipped = true }
-                                if !retry.rest.isEmpty { try await makeBatch(retry.rest).commit() }
-                            }
-                            print("🔥🔥🔥 DEBUG: ✅ userDeleteWrites step \(index) (\(step["step"] as? String ?? "?")) done")
-                        } catch {
-                            // Any `account` step refused stops the delete (an operatives manager's account step is
-                            // several single writes, RULEBOOK 1.31.0).
-                            if index == 0 || (step["step"] as? String) == "account" { throw error }
-                            print("🔥🔥🔥 DEBUG: ⚠️ userDeleteWrites step \(step["step"] as? String ?? "?") refused: \(error.localizedDescription)")
-                            stopped = PersonDeleteStopped.after(name: shownName, steps: steps, refusedAt: index, error: error)
-                            break
-                        }
-                    }
-                    if formerRecordSkipped {
-                        // One message when the delete also stopped part-way (as OperativeStore): iOS shows one alert at a time.
-                        if let shown = stopped {
-                            stopped = shown.adding(CanonicalBusinessEngine.formerPersonRecordSkippedMessage)
-                        } else {
-                            deleteNotice = CanonicalBusinessEngine.formerPersonRecordSkippedMessage
-                        }
-                    }
+                    // `userDeleteWrites`: one batch per step, in order; the account batch first, so a refusal there leaves
+                    // everything as it was. A write marked `optional` (the former-person record, the person's
+                    // `memberNames` entry, this company's `memberLineManagers` record) never stops the delete, and a
+                    // refused step is looked at on the server before it counts as refused (`UserDeleteRun`).
+                    outcome = try await UserDeleteRun.start(
+                        UserDeleteRun(
+                            userId: userId, steps: steps, formerRecordSkipped: formerRecordSkipped, onEmail: onEmail,
+                            io: .server(
+                                db, organizationId: organizationId, userId: userId,
+                                accountOrganizationId: storedUser["organizationId"] as? String
+                            )
+                        ),
+                        key: runKey
+                    )
                 } catch {
                     print("🔥🔥🔥 DEBUG: ❌ Failed to delete user \(userName) from Firebase: \(error.localizedDescription)")
                     errorMessage = "Failed to delete user: \(error.localizedDescription)"
                     return nil
                 }
-                
-                // Remember the delete. A later short fetch must not put this person back, and must not be the way anyone else disappears.
-                // A blank email is nobody's: it must not bury every other row without one.
-                let sameEmail: (AppUser) -> Bool = { !userEmail.isEmpty && $0.email.lowercased() == userEmail }
-                let neverBuried = Set([actorUid, firebaseBackend.currentOrganization?.creatorUserId ?? ""])
-                let removedIds = (organizationUsers.filter(sameEmail).map(\.id) + [userId])
-                    .filter { !neverBuried.contains($0) }
-                RosterRetention.tombstone(removedIds, organizationId: organizationId)
-                organizationUsers.removeAll { sameEmail($0) || $0.id == userId }
-                RosterRetention.save(organizationUsers, organizationId: organizationId)
-                print("🔥🔥🔥 DEBUG: ✅ User removed from local array")
-                // RULEBOOK 1.31.0 §11, §13: a deleted manager is taken off their jobs (`job_manager_removed`); the admins
-                // hear that an operative was deleted (`operative_deleted`). The delete is done; a refusal here is said.
-                await removeFromManagedJobs(user, change: .delete, roster: rosterBeforeDelete) { error in
-                    let jobs = PersonDeleteStopped.jobsLeft(name: shownName, error: error)
-                    stopped = stopped?.adding(jobs.message) ?? jobs
-                }
-                if deletedOperative {
-                    let name = userName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? userEmail : userName
-                    await notificationService?.notifyOperativeDeleted(userId: userId, name: name.isEmpty ? "An operative" : name)
-                }
-                await loadOrganizationUsers()
-                 print("🔥🔥🔥 DEBUG: ✅ Reloaded organization users after deletion")
-                 print("🔥🔥🔥 DEBUG: ========== DELETE USER COMPLETE ==========")
-                 return stopped
+                return await finishDelete(
+                    of: user, shownName: shownName, organizationId: organizationId, outcome: outcome, roster: rosterBeforeDelete
+                )
              }
              
     /// Saves display name, profile email, and phone; reconciles org `userEmails`; syncs linked operative / manager roster by **previous** email.
     /// When the signed-in user changes their own email, requests Firebase Auth **verify-before-update** so sign-in can move to the new address after they confirm.
     /// `activeHere` is the status the same save just gave the person in the open company, nil when it did not change.
+    /// `emailChecked`: the screen asked `newEmailRefusal` for this email already, before its first write.
     func updateUserIdentityProfile(
         userId: String,
         firstName: String,
@@ -3116,6 +3074,7 @@ class UserStore: ObservableObject {
         email: String,
         mobileNumber: String?,
         activeHere: Bool? = nil,
+        emailChecked: Bool = false,
         operativeStore: OperativeStore?
     ) async -> Bool {
         guard let firebaseBackend = firebaseBackend else { return false }
@@ -3165,6 +3124,14 @@ class UserStore: ObservableObject {
         // document keeps the current email; it moves to the new address only after Auth has changed
         // (`syncSignedInEmailToProfileIfNeeded` on the next sign-in). A refused request writes nothing.
         let requestedEmailChange = oldEmailNorm != trimmedEmail
+        let before = updated
+        // RULEBOOK 1.186.0 §11: an email a colleague in this company has is refused, also before a person's own new sign-in
+        // address is sent its confirmation.
+        if requestedEmailChange, !emailChecked,
+           let refusal = await newEmailRefusal(for: before, firstName: trimmedFirst, surname: trimmedSurname, email: trimmedEmail) {
+            errorMessage = refusal
+            return false
+        }
         let isSelf = Auth.auth().currentUser?.uid == userId
         var pendingSelfEmail: String?
         if requestedEmailChange && isSelf {
@@ -3191,13 +3158,18 @@ class UserStore: ObservableObject {
 
         let emailChanged = oldEmailNorm != savedEmail
         let orgId = updated.organizationId
-        let previousFirst = organizationUsers[index].firstName
-        let previousSurname = organizationUsers[index].surname
+        let previousFirst = before.firstName
+        let previousSurname = before.surname
+        // What is a colleague's on the address stays as it is (`personIdentityWrites`): read before the first write, while
+        // this person's own entries still have the name they had.
+        let followers = await identityFollowers(
+            of: before, firstName: trimmedFirst, surname: trimmedSurname, savedEmail: savedEmail, organizationId: orgId
+        )
         var idsToPatch = Set(organizationUsers.filter { person in
             let email = person.email.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
             // An empty email names nobody (ghosts, anonymised profiles; RULEBOOK 1.34.0).
             return !email.isEmpty && (email == oldEmailNorm || email == savedEmail)
-        }.map(\.id))
+        }.map(\.id)).intersection(followers.accountIds)
         idsToPatch.insert(userId)
 
         do {
@@ -3230,7 +3202,8 @@ class UserStore: ObservableObject {
                     organizationId: orgId,
                     userId: userId,
                     oldEmailNormalized: oldEmailNorm,
-                    newEmail: savedEmail
+                    newEmail: savedEmail,
+                    oldClaimIsTheirs: followers.claimIsTheirs
                 )
             }
 
@@ -3247,20 +3220,17 @@ class UserStore: ObservableObject {
                     activeHere: activeHere,
                     operativeStore: opStore
                 )
-                let managerIndexes: [Int] = oldEmailNorm.isEmpty ? [] : opStore.managers.indices.filter {
-                    opStore.managers[$0].email.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) == oldEmailNorm
-                }
-                for mi in managerIndexes {
+                for mi in opStore.managers.indices where followers.managerRowIds.contains(opStore.managers[mi].firestoreDocumentId) {
                     opStore.managers[mi].email = savedEmail
                     opStore.managers[mi].firstName = trimmedFirst
                     opStore.managers[mi].lastName = trimmedSurname
                     opStore.managers[mi].mobileNumber = mobileOut ?? ""
                     opStore.managers[mi].updatedAt = Date()
                 }
-                if !oldEmailNorm.isEmpty { do {
+                if !followers.managerRowIds.isEmpty { do {
                     try await firebaseBackend.updateManagerIdentityInPlace(
                         organizationId: orgId,
-                        previousEmail: oldEmailNorm,
+                        rowIds: followers.managerRowIds,
                         firstName: trimmedFirst,
                         lastName: trimmedSurname,
                         email: savedEmail,
@@ -3277,8 +3247,9 @@ class UserStore: ObservableObject {
                 people[offset].email = savedEmail
                 people[offset].mobileNumber = mobileOut
             }
-            if people.indices.contains(index) {
-                people[index] = updated
+            // The list can have changed while the save was on its way: found again by the person.
+            if let now = rosterIndex(for: userId), people.indices.contains(now) {
+                people[now] = updated
             }
             organizationUsers = collapseRosterByEmail(people)
             identityRevision = IdentityRevision(

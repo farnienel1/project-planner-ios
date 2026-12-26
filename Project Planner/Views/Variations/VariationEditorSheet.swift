@@ -809,17 +809,16 @@ struct VariationEditorSheet: View {
 
             if let duplicateId = labourComposer.duplicateOf,
                let existingLine = labour.first(where: { $0.id == duplicateId }) {
+                let warning = CanonicalBusinessEngine.variationLabourTwinWarning(
+                    trade: labourComposer.trade, hoursEach: existingLine.hoursEach
+                )
                 HStack(alignment: .top, spacing: 9) {
                     Text("⚠")
                         .font(.system(size: 13))
                         .foregroundStyle(VariationFormColors.amber)
                     (
-                        Text(labourComposer.trade).fontWeight(.bold).foregroundColor(VariationFormColors.amber)
-                        + Text(" is already on this variation")
-                            .fontWeight(.bold)
-                            .foregroundColor(VariationFormColors.amber)
-                        + Text(" at \(formatHours(existingLine.hoursEach)) hrs each. Merge them into one line, or add a second line if this was a separate visit.")
-                            .foregroundColor(VariationFormColors.ink2)
+                        Text(warning.bold).fontWeight(.bold).foregroundColor(VariationFormColors.amber)
+                        + Text(warning.rest).foregroundColor(VariationFormColors.ink2)
                     )
                     .font(.system(size: 12.5))
                 }

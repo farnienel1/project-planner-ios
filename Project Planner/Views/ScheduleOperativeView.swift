@@ -2179,7 +2179,7 @@ struct ScheduleOperativeView: View {
                     session: writeSession
                 )
                 saveResults.append(contentsOf: results)
-                // Never in `createdDatesByOperative`: no "You've Been Booked" for a manager booking, as on the website.
+                // Never in `createdDatesByOperative`: the store tells a manager booked by somebody else (`ManagerBookedNotice`).
                 if results.contains(where: \.keepsBooking) { ScheduleChangeNotifier.postBookingStoreDidChange() }
             }
 

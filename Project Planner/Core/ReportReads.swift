@@ -139,7 +139,29 @@ enum ReportReads {
         )
     }
 
-    /// Sub contractors and their bookings.
+    /// The operatives list, which names people and joins their ids (RULEBOOK 1.186.0 §7).
+    @MainActor
+    static func operatives(operativeStore: OperativeStore) -> CompanyList {
+        CompanyList(
+            isLoaded: { operativeStore.operativesConfirmedByServer },
+            isLoading: { operativeStore.isLoading },
+            load: { await operativeStore.confirmOperativesFromServer() }
+        )
+    }
+
+    /// The sub contractor firms, whose names the bookings do not hold (RULEBOOK 1.186.0 §7).
+    @MainActor
+    static func subcontractorFirms(firebaseBackend: FirebaseBackend, subcontractorStore: SubcontractorStore) -> CompanyList {
+        CompanyList(
+            isLoaded: {
+                organizationIdsMatch(subcontractorStore.firmsServerReadOrganizationId, firebaseBackend.currentOrganization?.firestoreDocumentId)
+            },
+            isLoading: { subcontractorStore.isLoading },
+            load: { await subcontractorStore.loadData() }
+        )
+    }
+
+    /// The bookings of sub contractors.
     @MainActor
     static func subcontractors(firebaseBackend: FirebaseBackend, subcontractorStore: SubcontractorStore) -> CompanyList {
         CompanyList(
@@ -172,6 +194,9 @@ enum ReportReads {
     /// `reportReadsCheck(input)`. Nil when the script did not answer (the report is not built either).
     static func check(
         bookingsFailed: Bool = false,
+        settingsFailed: Bool = false,
+        operativesFailed: Bool = false,
+        subcontractorsFailed: Bool = false,
         leaveFailed: Bool = false,
         bankHolidaysFailed: Bool = false,
         payFailedNames: [String] = [],
@@ -182,6 +207,9 @@ enum ReportReads {
     ) -> Check? {
         let input: [String: Any] = [
             "bookingsFailed": bookingsFailed,
+            "settingsFailed": settingsFailed,
+            "operativesFailed": operativesFailed,
+            "subcontractorsFailed": subcontractorsFailed,
             "leaveFailed": leaveFailed,
             "bankHolidaysFailed": bankHolidaysFailed,
             "payFailedNames": payFailedNames,

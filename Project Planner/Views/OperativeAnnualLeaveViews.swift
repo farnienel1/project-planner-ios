@@ -651,26 +651,47 @@ struct OperativeAnnualLeaveCalendarView: View {
         return adjustmentsModel.rows(for: RulebookPeople.ownerIds(for: subject, users: userStore.organizationUsers))
     }
 
-    private func saveAdjustment(days: Double, reason: String, yearKey: String) async throws {
+    private func saveAdjustment(
+        days: Double,
+        reason: String,
+        yearKey: String,
+        onLater: @escaping (AnnualLeaveAdjustmentSave) -> Bool
+    ) async throws -> AnnualLeaveAdjustmentSave {
         guard let subject = leaveProfileUser else {
             throw AnnualLeaveAdjustmentRefused(message: "Only people with an app account can have their leave adjusted.")
         }
         let actorName = signedInViewer.map { $0.fullName.isEmpty ? $0.email : $0.fullName } ?? ""
-        let id = try await firebaseBackend.addAnnualLeaveAdjustment(
+        let notices = notificationService
+        let personName = person.displayName
+        // The admins hear of what was saved, once: they heard already when the answer is a kept one.
+        func tellAdmins(_ save: AnnualLeaveAdjustmentSave) async {
+            guard save.isSaved, !save.kept else { return }
+            await notices.notifyAnnualLeaveAdjusted(
+                personUserId: subject.id,
+                personName: personName,
+                actorName: actorName,
+                days: save.days,
+                reason: save.reason,
+                adjustmentId: save.id
+            )
+        }
+        let save = try await firebaseBackend.addAnnualLeaveAdjustment(
             subject: subject,
             days: days,
             reason: reason,
-            yearKey: yearKey
+            yearKey: yearKey,
+            onLater: { late in
+                Task { await tellAdmins(late) }
+                return onLater(late)
+            }
         )
-        await notificationService.notifyAnnualLeaveAdjusted(
-            personUserId: subject.id,
-            personName: person.displayName,
-            actorName: actorName,
-            days: days,
-            reason: reason,
-            adjustmentId: id
-        )
-        successMessage = "Annual leave adjusted for \(person.displayName)."
+        await tellAdmins(save)
+        return save
+    }
+
+    /// The alert a saved adjustment shows: that it was adjusted, or `annualLeaveAdjustmentSaveMessage`.
+    private func showAdjustmentSaved(_ message: String?) {
+        successMessage = message ?? "Annual leave adjusted for \(person.displayName)."
         showSuccess = true
     }
 
@@ -711,9 +732,10 @@ struct OperativeAnnualLeaveCalendarView: View {
                                 personName: person.displayName,
                                 remaining: summary.remainingDays,
                                 isOnline: smartCache.isOnline,
-                                onSave: { days, reason in
-                                    try await saveAdjustment(days: days, reason: reason, yearKey: summary.yearKey)
-                                }
+                                onSave: { days, reason, onLater in
+                                    try await saveAdjustment(days: days, reason: reason, yearKey: summary.yearKey, onLater: onLater)
+                                },
+                                onSaved: showAdjustmentSaved
                             )
                         }
                         if canViewAdjustments {

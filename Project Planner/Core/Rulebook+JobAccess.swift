@@ -725,9 +725,11 @@ nonisolated enum JobAccessContext {
             : CanonicalBusinessEngine.canWriteBooking(viewer, booking: booking, job: job, managers: managers)
         if allowed { return nil }
         if viewer.role.isOperativeMode || !(viewer.role.isManager || viewer.role.isAdmin || viewer.role.isSuperAdmin) {
-            return "Only admins and the job's managers can change bookings."
+            return CanonicalBusinessEngine.constant("BOOKING_ADMINS_AND_MANAGERS_ONLY_MESSAGE", as: String.self)
+                ?? "Only admins and the job's managers can change bookings."
         }
-        return "You can only change bookings on jobs you manage."
+        return CanonicalBusinessEngine.constant("BOOKING_JOB_NOT_MANAGED_MESSAGE", as: String.self)
+            ?? "You can only change bookings on jobs you manage."
     }
 
     /// RULEBOOK 1.96.0 §8 `viewerCanRebook` for the timesheet review ✕ confirm: `canWriteBooking` for this booking

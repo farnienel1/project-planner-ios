@@ -184,14 +184,25 @@ struct BookingReplaceTarget {
     }
 }
 
-/// What a Replace that saved nothing tells the person (review 1.41 #3, #4; the same words as web).
+/// What a Replace that saved nothing tells the person (review 1.41 #3, #4): the rulebook's own sentences since 1.187.0.
 enum BookingReplaceMessages {
-    static let changed = "Changed on another device — not replaced."
-    static let alreadyGone = "The existing booking was already removed on another device — not replaced."
-    static let refused = "Not replaced — you can no longer remove the existing booking."
-    static let notConfirmed = "Not saved — check connection. If the connection comes back, the schedule shows whether the change went through."
-    static let notSaved = "This booking could not replace the existing one. Nothing was saved."
-    static let notOnThisPhone = "The existing booking is no longer on this phone — refresh and try again. Nothing was saved."
+    static let changed = words("BOOKING_REPLACE_CHANGED_MESSAGE", "Changed on another device — not replaced.")
+    static let alreadyGone = words("BOOKING_REPLACE_ALREADY_GONE_MESSAGE", "The existing booking was already removed on another device — not replaced.")
+    static let refused = words("BOOKING_REPLACE_REFUSED_MESSAGE", "Not replaced — you can no longer remove the existing booking.")
+    static let notConfirmed = words("BOOKING_REPLACE_NOT_CONFIRMED_MESSAGE", "Not saved — check connection. If the connection comes back, the schedule shows whether the change went through.")
+    static let notSaved = words("BOOKING_REPLACE_NOT_SAVED_MESSAGE", "This booking could not replace the existing one. Nothing was saved.")
+    static let notOnThisPhone = words("BOOKING_REPLACE_NOT_SHOWN_MESSAGE", "The existing booking is no longer on this phone — refresh and try again. Nothing was saved.")
+
+    private static func words(_ name: String, _ fallback: String) -> String {
+        CanonicalBusinessEngine.constant(name, as: String.self) ?? fallback
+    }
+
+    /// `onlineReplaceFailureMessage`: the server refused it (`permission-denied`), an existing booking was gone
+    /// (`not-found`), or nobody knows whether it was saved (anything else).
+    static func serverFailure(code: Int?) -> String {
+        let name = code == 7 ? "permission-denied" : (code == 5 ? "not-found" : "")
+        return CanonicalBusinessEngine.callJSON("onlineReplaceFailureMessage", arguments: [["code": name]]) as? String ?? notConfirmed
+    }
 }
 
 extension CanonicalBusinessEngine {

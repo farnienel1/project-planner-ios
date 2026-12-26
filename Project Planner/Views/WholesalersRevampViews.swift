@@ -46,19 +46,7 @@ struct WholesalersListContent: View {
     @State private var showingAdd = false
     @State private var sendRecords: [MaterialSendRecord] = []
 
-    private var filtered: [Wholesaler] {
-        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let sorted = wholesalers.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-        guard !q.isEmpty else { return sorted }
-        return sorted.filter { wholesaler in
-            wholesaler.name.localizedCaseInsensitiveContains(q)
-                || (wholesaler.trade?.localizedCaseInsensitiveContains(q) ?? false)
-                || (wholesaler.cityFromAddress?.localizedCaseInsensitiveContains(q) ?? false)
-                || wholesaler.contacts.contains {
-                    $0.name.localizedCaseInsensitiveContains(q) || $0.email.localizedCaseInsensitiveContains(q)
-                }
-        }
-    }
+    private var filtered: [Wholesaler] { Wholesaler.shown(wholesalers, query: searchText) }
 
     private var totalContacts: Int {
         wholesalers.reduce(0) { $0 + $1.contacts.count }

@@ -52,7 +52,7 @@ struct SiteAuditProjectListView: View {
     }
 
     private var photoCount: Int {
-        audits.reduce(0) { $0 + $1.items.count }
+        CanonicalBusinessEngine.siteAuditPhotoCount(audits.map { $0.items.map { $0.imageURL ?? "" } }) ?? 0
     }
 
     private var lastSubmittedLine: String? {

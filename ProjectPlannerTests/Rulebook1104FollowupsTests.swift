@@ -113,11 +113,15 @@ final class Rulebook1104FollowupsTests: XCTestCase {
     }
 
     func testRosterRowsBelongByEmailIdOrLinkNeverSomeoneElsesEmail() {
-        let ids = ["u-1", "OLD-1"]
-        XCTAssertTrue(PersonRosterRows.belongs(id: "x", data: ["email": "JANE@x.test"], personIds: ids, email: "jane@x.test"))
-        XCTAssertTrue(PersonRosterRows.belongs(id: "old-1", data: ["email": ""], personIds: ids, email: "jane@x.test"))
-        XCTAssertTrue(PersonRosterRows.belongs(id: "row", data: ["linkedUserId": "U-1"], personIds: ids, email: "jane@x.test"))
-        XCTAssertFalse(PersonRosterRows.belongs(id: "row", data: ["linkedUserId": "u-1", "email": "other@x.test"], personIds: ids, email: "jane@x.test"))
+        func belongs(_ id: String, _ data: [String: Any]) -> Bool? {
+            CanonicalBusinessEngine.personRosterRowBelongs(
+                id: id, data: data, personIds: ["u-1", "OLD-1"], email: "jane@x.test", accounts: nil, emailClaimUserId: nil
+            )
+        }
+        XCTAssertEqual(belongs("x", ["email": "JANE@x.test"]), true)
+        XCTAssertEqual(belongs("old-1", ["email": ""]), true)
+        XCTAssertEqual(belongs("row", ["linkedUserId": "U-1"]), true)
+        XCTAssertEqual(belongs("row", ["linkedUserId": "u-1", "email": "other@x.test"]), false)
         XCTAssertEqual(PersonRosterRows.emailQueryValues(["Jane@X.test", "jane@x.test"]), ["Jane@X.test", "jane@x.test"])
         XCTAssertEqual(PersonRosterRows.link(["userId": " uid-1 "]), "uid-1")
     }
@@ -200,8 +204,8 @@ final class Rulebook1104FollowupsTests: XCTestCase {
         )
 
         let store = try source("Project Planner/Core/UserStore.swift")
-        XCTAssertTrue(store.contains("stopped = PersonDeleteStopped.after(name: shownName, steps: steps, refusedAt: index, error: error)\n                            break"))
-        XCTAssertTrue(store.contains("return stopped"))
+        XCTAssertTrue(store.contains("outcome = try await UserDeleteRun.start("))
+        XCTAssertTrue(try source("Project Planner/Core/UserStore+PeopleAccess.swift").contains("PersonDeleteStopped.left(name: shownName, gone: outcome.gone"))
         let screens = try source("Project Planner/Views/ManageUsersView.swift")
         XCTAssertEqual(screens.components(separatedBy: "let stopped = await userStore.deleteUser(").count - 1, 2, "the list and Edit user")
         XCTAssertEqual(screens.components(separatedBy: "PersonDeleteStoppedAlert(stopped: $deleteStopped").count - 1, 2)

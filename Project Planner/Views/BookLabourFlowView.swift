@@ -2352,7 +2352,9 @@ struct BookLabourFlowView: View {
             await notificationService.notifyBookedUsers(
                 projectName: project.siteName,
                 bookedBy: userStore.currentUser?.fullName ?? userStore.currentUser?.email ?? "Unknown User",
-                recipients: [.init(operativeId: operative.id, dates: [day])]
+                recipients: [.init(operativeId: operative.id, dates: [day])],
+                projectId: project.id,
+                catalogue: project.isSmallWorksDocument ? "smallWorks" : "projects"
             )
             ScheduleChangeNotifier.postBookingStoreDidChange()
             let finalResult = saveResult

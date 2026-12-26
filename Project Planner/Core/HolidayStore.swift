@@ -822,9 +822,12 @@ class HolidayStore: ObservableObject {
         }
     }
 
-    func requestCancellation(_ booking: HolidayBooking, by userId: String) async {
+    /// Returns when the cancellation was asked for, as stored: its notices are about this request (RULEBOOK 1.188.0 §13).
+    @discardableResult
+    func requestCancellation(_ booking: HolidayBooking, by userId: String) async -> Date {
         var updated = booking
-        updated.cancellationRequestedAt = Date()
+        let requestedAt = Date()
+        updated.cancellationRequestedAt = requestedAt
         updated.cancellationRequestedByUserId = userId
         updated.updatedAt = Date()
         do {
@@ -832,6 +835,7 @@ class HolidayStore: ObservableObject {
         } catch {
             errorMessage = error.localizedDescription
         }
+        return requestedAt
     }
 
     /// An approver refuses a cancellation request (RULEBOOK §9): the leave stays approved and the request fields are

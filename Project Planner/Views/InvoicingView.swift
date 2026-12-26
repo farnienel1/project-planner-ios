@@ -3769,7 +3769,7 @@ struct MyTimesheetView: View {
                     }
                     .padding(.horizontal, 14)
                     .padding(.top, 10)
-                    if let totals, totals.extras > 0 || totals.submittedExtras > 0 {
+                    if let totals, shownTotals?.extrasShown == true {
                         HStack {
                             Text(shownTotals?.extrasLabel ?? "Extras (price work & expenses)")
                                 .font(.subheadline)
@@ -10201,7 +10201,7 @@ private struct InvoiceUTRBlankWarningSheet: View {
     var body: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 20) {
-                Text("Your UTR number is currently blank. Please fill this in via My Profile in Settings to ensure prompt payment.")
+                Text(CanonicalBusinessEngine.timesheetUTRBlankMessage)
                     .font(.body)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

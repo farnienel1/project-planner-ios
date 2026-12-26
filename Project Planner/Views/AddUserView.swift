@@ -1039,6 +1039,11 @@ struct AddUserView: View {
         return AnnualLeavePolicy.clampDaysPerYear(d)
     }
 
+    /// RULEBOOK 1.188.0 §9 (136): more than 365 days is refused, never cut without a word. Not asked with leave off.
+    private var inviteLeaveDaysRefusal: String? {
+        annualLeaveEnabledInvite ? CanonicalBusinessEngine.personLeaveDaysRefusal(typed: annualLeaveDaysText) : nil
+    }
+
     private var inviteRemainingOverride: CanonicalBusinessEngine.CanonicalRemainingOverride? {
         // RULEBOOK 1.40.0 (owner decision 11 Nov H35): Add User no longer sets a remaining figure. A joiner is pro
         // rata from their start date; extra days are an adjustment with a reason on their annual leave page.
@@ -1486,6 +1491,11 @@ struct AddUserView: View {
     
     /// RULEBOOK 1.34.0 §11: Ghost account on — `ghostCreateWrites` (no invitation, no email), then `operative_created`.
     private func createGhostAccount() {
+        if let refusal = inviteLeaveDaysRefusal {
+            errorMessage = refusal
+            Feedback.play(.actionRefused)
+            return
+        }
         if let leaveYearError = CanonicalBusinessEngine.leaveYearMonthsError(
             startMonth: annualLeaveStartMonth,
             endMonth: annualLeaveEndMonth
@@ -1585,6 +1595,12 @@ struct AddUserView: View {
         if let payMessage = inviteRateError {
             rateFieldError = payMessage
             errorMessage = payMessage
+            Feedback.play(.actionRefused)
+            return
+        }
+
+        if let refusal = inviteLeaveDaysRefusal {
+            errorMessage = refusal
             Feedback.play(.actionRefused)
             return
         }

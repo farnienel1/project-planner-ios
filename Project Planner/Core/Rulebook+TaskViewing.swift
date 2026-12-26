@@ -330,24 +330,36 @@ enum TaskViewingRulebook {
         UserDefaults.standard.set(sort.rawValue, forKey: defaultsKey(scope, organizationId: organizationId, "sort"))
     }
 
-    /// A remembered filter set with the values no longer offered dropped (job deleted, person key changed). Call only
-    /// once tasks, jobs, rows and the roster have all loaded (web review of #459: never prune on a partial load).
+    /// `pruneTaskFilters` (RULEBOOK 1.187.0 §34, point 125): a remembered filter set without the jobs and people no longer
+    /// offered. Call at every change, once tasks, jobs, rows and the roster have all loaded. `tasks`: every task the person
+    /// can see, not only the list shown, so a filter chosen on "Everyone" stays on "Mine". Unchanged when the script did not
+    /// answer.
     static func pruned(
         _ filters: TaskFilterSet,
-        options: (projects: [TaskFilterChoice], smallWorks: [TaskFilterChoice], creators: [TaskFilterChoice]),
+        tasks: [ProjectTask],
         jobs: [Project],
-        personKeys: [String: String]
+        personKeys: [String: String],
+        users: [AppUser]
     ) -> TaskFilterSet {
-        var next = filters
-        let projectIds = Set(jobs.filter { $0.jobKind == .projects }.map { $0.documentId.lowercased() })
-        let smallWorksIds = Set(jobs.filter { $0.jobKind == .smallWorks }.map { $0.documentId.lowercased() })
-        if !next.projectId.isEmpty, !projectIds.contains(next.projectId.lowercased()) { next.projectId = "" }
-        if !next.smallWorksId.isEmpty, !smallWorksIds.contains(next.smallWorksId.lowercased()) { next.smallWorksId = "" }
-        // Who assigned: a creator the visible tasks no longer have is dropped (the options cover every tab).
-        if !next.creatorKey.isEmpty, !options.creators.contains(where: { $0.value == next.creatorKey }) { next.creatorKey = "" }
-        let keys = Set(personKeys.values)
-        if !next.assigneeKey.isEmpty, !keys.contains(next.assigneeKey), !next.assigneeKey.hasPrefix("id:") { next.assigneeKey = "" }
-        return next
+        guard activeFilterCount(filters) > 0 else { return filters }
+        let creators = filterOptions(tasks: tasks, jobs: jobs, personKeys: personKeys, users: users).creators
+        let offered: [String: Any] = [
+            "loaded": true,
+            "locations": locations(jobs),
+            "creators": creators.map { ["value": $0.value] },
+            "personKeys": personKeys,
+        ]
+        guard let answer = CanonicalBusinessEngine.callJSON("pruneTaskFilters", arguments: [filters.json, offered]) as? [String: Any] else {
+            return filters
+        }
+        return TaskFilterSet(json: answer)
+    }
+
+    /// What `pruned` is judged on: the answer can change only when one of these does.
+    static func pruneInputs(
+        ready: Bool, taskStore: ProjectTaskStore, projectStore: ProjectStore, operativeStore: OperativeStore, userStore: UserStore
+    ) -> [Int] {
+        [ready ? 1 : 0, taskStore.revision, projectStore.revision, operativeStore.revision, userStore.revision]
     }
 
     // MARK: Assignee candidates (owner report 25 Nov)

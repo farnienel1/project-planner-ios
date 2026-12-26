@@ -5,6 +5,7 @@
 //  Settings › Personal › Delete my account
 //
 
+import FirebaseAppCheck
 import FirebaseAuth
 import SwiftUI
 
@@ -210,6 +211,7 @@ struct DeleteMyAccountView: View {
                     }
                     return try await live.getIDToken(forcingRefresh: true)
                 },
+                appCheckToken: { try? await AppCheck.appCheck().token(forcingRefresh: false).token },
                 tokenUserId: { session.user?.uid },
                 sessionAfterFailure: {
                     await Self.sessionAfterFailedDelete()

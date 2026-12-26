@@ -460,14 +460,17 @@ struct PersonalSiteAuditCreateView: View {
             return
         }
         do {
+            // RULEBOOK 1.187.0 §22 (165): as a job audit's photo, `SITE_AUDIT_PHOTO_SPEC` with the date and time on it.
+            let takenAt = Date()
+            let photo = SiteAuditMediaProcessor.addTimestampWatermark(to: image, at: takenAt)
             let data = try StorageUploadPolicy.jpegDataFittingUploadLimit(
-                image,
+                photo,
                 maxBytes: StorageUploadPolicy.standardMaxBytes,
-                initialQuality: 0.85,
+                initialQuality: CGFloat(SiteAuditMediaProcessor.stored.quality),
                 encodeFailedMessage: "This photo could not be read.",
                 oversizedMessage: "This photo is too large to upload."
             )
-            items.append(PersonalSiteAuditDraftPhoto(jpeg: data, preview: image, takenAt: Date()))
+            items.append(PersonalSiteAuditDraftPhoto(jpeg: data, preview: photo, takenAt: takenAt))
             error = nil
         } catch {
             self.error = error.localizedDescription

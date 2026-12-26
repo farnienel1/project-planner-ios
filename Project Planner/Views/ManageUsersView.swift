@@ -1748,22 +1748,12 @@ struct EditUserView: View {
         return me.id == user.id || me.id == displayedUser.id
     }
 
+    /// RULEBOOK 1.188.0 §11 `superAdminSuccessors`, by name. The two ids: the account and the row that stands for it here.
     private var superAdminTransferCandidates: [AppUser] {
-        userStore.organizationUsers
-            .filter { candidate in
-                candidate.isStoredUserDocument &&
-                candidate.id != user.id &&
-                candidate.id != displayedUser.id &&
-                !candidate.permissions.operativeMode &&
-                (candidate.permissions.adminAccess || candidate.role == .admin) &&
-                candidate.passwordSet &&
-                candidate.isActive
-            }
-            .sorted {
-                let left = $0.fullName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? $0.email : $0.fullName
-                let right = $1.fullName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? $1.email : $1.fullName
-                return left.localizedCaseInsensitiveCompare(right) == .orderedAscending
-            }
+        CanonicalBusinessEngine.superAdminSuccessors(
+            userStore.organizationUsers, currentUserId: user.id,
+            organizationId: firebaseBackend.currentOrganization?.firestoreDocumentId
+        ).filter { $0.id != displayedUser.id }
     }
 
     private var pendingSuperAdminCandidate: AppUser? {
@@ -1773,9 +1763,8 @@ struct EditUserView: View {
     }
 
     private var pendingSuperAdminConfirmationMessage: String {
-        let name = pendingSuperAdminCandidate?.fullName.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let display = name.isEmpty ? (pendingSuperAdminCandidate?.email ?? "This administrator") : name
-        return "\(display) will become the Super Admin. You will stay an administrator. Other permission toggles stay as they are."
+        guard pendingSuperAdminUserId != nil else { return "" }
+        return CanonicalBusinessEngine.superAdminChangeMessage(pendingSuperAdminCandidate)
     }
 
     private func rosterDisplayName(_ candidate: AppUser) -> String {
@@ -2385,9 +2374,20 @@ struct EditUserView: View {
         return false
     }
 
-    /// Rulebook `canViewSensitiveProfile` for this subject. False shows "Held by admin" and reads nothing.
+    /// Rulebook `sensitiveProfileBoxesShown` for this subject. False shows "Held by admin" and reads nothing.
     private var canViewTaxIds: Bool {
-        userStore.canViewSensitiveProfile(of: user.id)
+        userStore.sensitiveProfileBoxesShown(
+            of: user.id, homeOrganizationId: displayedUser.storedOrganizationId,
+            organizationId: firebaseBackend.currentOrganization?.firestoreDocumentId
+        )
+    }
+
+    /// RULEBOOK 1.187.0 (91): their own company is another one, so the numbers cannot be read here: no rows at all.
+    private var taxIdRowsLeftOut: Bool {
+        userStore.sensitiveProfileKeptByOwnCompany(
+            of: user.id, homeOrganizationId: displayedUser.storedOrganizationId,
+            organizationId: firebaseBackend.currentOrganization?.firestoreDocumentId
+        )
     }
 
     private func loadTaxIds() async {
@@ -2734,7 +2734,7 @@ struct EditUserView: View {
     @ViewBuilder
     private var editUserBillingAndTimesheetsSections: some View {
         // RULEBOOK 1.34.0 §8, §11: a ghost has no timesheets and no tax ids.
-        if !isGhostProfile && (canEditPermissionsMatrix || canViewTaxIds) {
+        if !isGhostProfile && !taxIdRowsLeftOut && (canEditPermissionsMatrix || canViewTaxIds) {
             VStack(alignment: .leading, spacing: 8) {
                 ManageUserSectionTitle(text: "Employment & timesheets")
                 billingDetailsCard
@@ -4024,7 +4024,7 @@ struct EditUserView: View {
                         iconBackground: ManageUserProfilePalette.chipPurpleBg,
                         iconForeground: ManageUserProfilePalette.chipPurpleFg,
                         title: "Change Super Admin",
-                        subtitle: "Pick another administrator to take over.",
+                        subtitle: CanonicalBusinessEngine.superAdminChangeSubtitle,
                         action: {
                             transferSuperAdminMessage = nil
                             pendingSuperAdminUserId = nil
@@ -4160,10 +4160,8 @@ struct EditUserView: View {
             let success = await userStore.transferSuperAdmin(to: newOwner.id)
             await MainActor.run {
                 isTransferringSuperAdmin = false
-                let name = newOwner.fullName.trimmingCharacters(in: .whitespacesAndNewlines)
-                let display = name.isEmpty ? newOwner.email : name
                 transferSuperAdminMessage = success
-                    ? "✅ Ownership transferred. \(display) is now Super Admin."
+                    ? "✅ \(CanonicalBusinessEngine.superAdminChangedText(newOwner))"
                     : (userStore.errorMessage ?? "❌ Failed to transfer ownership.")
                 if success { dismiss() }
                 Feedback.saved(success)
@@ -4175,7 +4173,7 @@ struct EditUserView: View {
         NavigationStack {
             Group {
                 if superAdminTransferCandidates.isEmpty {
-                    Text("You need another administrator first.")
+                    Text(CanonicalBusinessEngine.superAdminSuccessorEmpty)
                         .font(.body)
                         .multilineTextAlignment(.center)
                         .foregroundStyle(ManageUserProfilePalette.textSecondary)
@@ -4645,7 +4643,30 @@ struct EditUserView: View {
             tradeCustomChanged: tradeDirty && trimmedC != origC,
             employmentTypeEffectiveAt: employmentTypeEffectiveAt
         )
-        if let refusal = await userStore.otherCompanyEditRefusal(of: subjectUser, changedFields: changedAccountFields) {
+        let emailChanged = canEditIdentityDetails && identityDirty && !isGhostProfile
+            && StaffEmailIdentity.emailKey(editEmail) != StaffEmailIdentity.emailKey(displayedUser.email)
+        // RULEBOOK 1.187.0 §11 (92): somebody of another company keeps the email of their own company.
+        if let refusal = await userStore.otherCompanyEditRefusal(of: subjectUser, changedFields: changedAccountFields + (emailChanged ? ["email"] : [])) {
+            await MainActor.run {
+                isUpdating = false
+                saveErrorMessage = refusal
+            }
+            return
+        }
+        // RULEBOOK 1.188.0 §9 (136): more than 365 days of leave is refused before anything is written, never cut.
+        if canEditPermissionsMatrix, annualLeaveEntitlementDirty,
+           leaveEntitlementDraft.editedFields(since: leaveEntitlementSeed).contains(AnnualLeaveEntitlementDraft.daysField),
+           let refusal = CanonicalBusinessEngine.personLeaveDaysRefusal(typed: annualLeaveDaysText) {
+            await MainActor.run {
+                isUpdating = false
+                saveErrorMessage = refusal
+            }
+            return
+        }
+        // RULEBOOK 1.186.0 §11 `newEmailRefusal`: within one company an email belongs to one user. Nothing is written then.
+        if emailChanged, let refusal = await userStore.newEmailRefusal(
+            for: displayedUser, firstName: editFirstName, surname: editSurname, email: editEmail
+        ) {
             await MainActor.run {
                 isUpdating = false
                 saveErrorMessage = refusal
@@ -4912,6 +4933,7 @@ struct EditUserView: View {
                     ? nil
                     : editMobile.trimmingCharacters(in: .whitespacesAndNewlines),
                 activeHere: activeSuccess && isActive != subjectUser.isActive ? isActive : nil,
+                emailChecked: emailChanged,
                 operativeStore: operativeStore
             )
             if identitySuccess, let failure = userStore.lastLinkedRowCopyError { rowCopyFailure = failure }

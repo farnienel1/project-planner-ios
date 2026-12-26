@@ -45,7 +45,14 @@ extension FirebaseBackend {
     /// once the project has more than a handful of orgs.
     @MainActor
     func fetchOrganizationsForCurrentUser() async -> [OrgMembershipSummary] {
-        guard let userId = currentUser?.uid else { return listedOrganizationMemberships }
+        await fetchOrganizationMemberships().rows
+    }
+
+    /// `complete`: every read of the person's companies went through (RULEBOOK 1.188.0 §14, point 85: only then may the
+    /// one-trial rule refuse a company).
+    @MainActor
+    func fetchOrganizationMemberships() async -> (rows: [OrgMembershipSummary], complete: Bool) {
+        guard let userId = currentUser?.uid else { return (listedOrganizationMemberships, false) }
         let previous = listedOrganizationMemberships
         let known = knownOrganizationMembershipsBeforeScan()
         if !known.isEmpty {
@@ -113,7 +120,7 @@ extension FirebaseBackend {
             explicitOrganizationId: organizationSwitchTargetId ?? sessionOrganizationId,
             discoveryIncomplete: incomplete
         )
-        guard let ids else { return previous }
+        guard let ids else { return (previous, false) }
 
         let rows: [OrgMembershipSummary] = ids.map { organizationId in
             if let match = byId.first(where: { organizationIdsMatch($0.key, organizationId) }) {
@@ -152,7 +159,7 @@ extension FirebaseBackend {
             return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
         }
         listedOrganizationMemberships = sorted
-        return sorted
+        return (sorted, !incomplete)
     }
 
     /// Remembered company and the user-document company, before the members or creator scan.
@@ -304,11 +311,12 @@ extension FirebaseBackend {
             throw OrganizationSwitchError.notAMember
         }
 
-        let memberships = await fetchOrganizationsForCurrentUser()
+        let memberships = await fetchOrganizationMemberships()
         if let blockMessage = OrganizationTrialPolicy.loginBlockMessage(
             organizationId: trimmedId,
             orgData: orgData,
-            memberships: memberships
+            memberships: memberships.rows,
+            membershipsComplete: memberships.complete
         ) {
             throw OrganizationSwitchError.trialBlocked(blockMessage)
         }
@@ -385,11 +393,12 @@ extension FirebaseBackend {
             return false
         }
 
-        let memberships = await fetchOrganizationsForCurrentUser()
+        let memberships = await fetchOrganizationMemberships()
         guard let message = OrganizationTrialPolicy.loginBlockMessage(
             organizationId: organizationId,
             orgData: orgData,
-            memberships: memberships
+            memberships: memberships.rows,
+            membershipsComplete: memberships.complete
         ) else {
             return false
         }

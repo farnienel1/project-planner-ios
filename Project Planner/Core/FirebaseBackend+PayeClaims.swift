@@ -433,14 +433,17 @@ extension FirebaseBackend {
             rangeEnd: rangeEnd,
             items: items,
             generatedBy: uid
-        ) else { throw PayeClaimRefused(message: "The report could not be made.") }
+        ) else { throw PayeClaimRefused(message: CanonicalBusinessEngine.claimReportNotSavedMessage) }
         let collection = CanonicalBusinessEngine.payeClaimText("PAYE_CLAIM_REPORTS_COLLECTION", fallback: "payeClaimReports")
-        let ref = org.collection(collection).document()
         var readBack = snapshot
         snapshot["generatedAt"] = FieldValue.serverTimestamp()
-        try await ref.setData(WriteMetadata.stamped(snapshot, userId: uid))
+        // RULEBOOK 1.186.0 §1: a lost answer never makes the same report twice.
+        let reportId = try await NewRecordSave.ownReport(
+            org.collection(collection), snapshot: readBack,
+            fields: WriteMetadata.stamped(snapshot, userId: uid), userId: person.id
+        )
         readBack["generatedAt"] = Date().timeIntervalSince1970 * 1000
-        guard let record = CanonicalBusinessEngine.parsePayeClaimReportDocument(docId: ref.documentID, data: readBack) else {
+        guard let record = CanonicalBusinessEngine.parsePayeClaimReportDocument(docId: reportId, data: readBack) else {
             throw PayeClaimRefused(message: "The report was saved but could not be read back.")
         }
         return record

@@ -602,3 +602,16 @@ extension AppUser {
         )
     }
 }
+
+extension CanonicalBusinessEngine {
+    /// `organisationRoleCounts(users).text`: "1 admin · 3 managers · 14 ops", inactive people left out (RULEBOOK 1.188.0,
+    /// point 140). `users`: one row a person. Nil when the script did not answer.
+    @MainActor static func organisationRoleCountsText(_ users: [AppUser]) -> String? {
+        let rows = users.map { user -> [String: Any] in
+            var row = user.permissionSubject
+            row["isActive"] = user.isActive
+            return row
+        }
+        return (callJSON("organisationRoleCounts", arguments: [rows]) as? [String: Any])?["text"] as? String
+    }
+}

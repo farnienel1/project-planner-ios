@@ -596,6 +596,9 @@ final class DLStore: ObservableObject {
         return ["All trades"] + options.filter { $0 != "All trades" }
     }
 
+    /// The chosen trade as `trades` lists it (`deadlineList` `tradeValue`: capitals do not count).
+    var shownTradeFilter: String { rulebookList?.tradeValue ?? tradeFilter }
+
     var locationOptions: [String] { CanonicalBusinessEngine.deadlineLocationOptions(scopedItems.map(\.listItem)) }
 
     var responsibleOptions: [DLResponsibleOption] {
@@ -710,7 +713,8 @@ final class DLStore: ObservableObject {
     }
 
     /// RULEBOOK 1.95.0 §23 Reopen: progress and status from `deadlineReopenFields` (the last progress before it was
-    /// completed), the completed date cleared, and one status change plus the rulebook note ("Reopened at 50%").
+    /// completed), the completed date cleared, and the rulebook note ("Reopened at 50%"): one line in the history on every
+    /// app (RULEBOOK 1.187.0, owner 26 Dec).
     /// Returns false (nothing changed) when the rule did not answer.
     @discardableResult
     func reopen(_ item: DLDeadline, author: String) -> Bool {
@@ -728,7 +732,6 @@ final class DLStore: ObservableObject {
         items[i].status = fields.status
         items[i].progress = Double(fields.progressPercent) / 100
         items[i].completedAt = nil
-        items[i].history.insert(DLChange(at: now, author: author, kind: .status(to: fields.status)), at: 0)
         items[i].history.insert(DLChange(at: now, author: author, kind: .note(fields.note)), at: 0)
         notifyChange(from: before, to: items[i])
         return true

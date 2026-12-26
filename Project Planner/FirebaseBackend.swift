@@ -3372,7 +3372,7 @@ class FirebaseBackend: ObservableObject {
             family: .siteAuditPhoto,
             uid: userId,
             unixMilliseconds: StorageUploadPolicy.unixMillisecondsNow(),
-            initialQuality: 0.72,
+            initialQuality: CGFloat(SiteAuditMediaProcessor.stored.quality),
             encodeFailedMessage: "Failed to process image",
             oversizedMessage: "Site audit photo is too large. It must be 10 MB or smaller."
         )
@@ -4292,35 +4292,38 @@ class FirebaseBackend: ObservableObject {
         /// Updates manager index documents that already use this email. Does not create a document.
         func updateManagerIdentityInPlace(
             organizationId: String,
-            previousEmail: String,
+            rowIds: Set<String>,
             firstName: String,
             lastName: String,
             email: String,
             mobileNumber: String
         ) async throws {
             let orgId = normalizedOrganizationId(organizationId)
-            let previous = previousEmail.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
             let next = email.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !orgId.isEmpty, !previous.isEmpty, !next.isEmpty else { return }
-            let snapshot = try await getDocumentsPreferringServer(
-                db.collection("organizations").document(orgId).collection("managers")
-            )
-            var updated = 0
-            for doc in snapshot.documents {
-                let stored = ((doc.data()["email"] as? String) ?? "")
-                    .lowercased()
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                guard stored == previous || stored == next else { continue }
-                try await doc.reference.updateData([
+            guard !orgId.isEmpty, !next.isEmpty else { return }
+            let managers = db.collection("organizations").document(orgId).collection("managers")
+            for rowId in rowIds.sorted() where !rowId.isEmpty && !rowId.contains("/") {
+                try await managers.document(rowId).updateData([
                     "firstName": firstName,
                     "lastName": lastName,
                     "email": next,
                     "mobileNumber": mobileNumber,
                     "updatedAt": Timestamp(date: Date())
                 ])
-                updated += 1
             }
-            print("🔥🔥🔥 DEBUG: Updated \(updated) existing manager document(s) for \(previous)")
+            print("🔥🔥🔥 DEBUG: Updated \(rowIds.count) existing manager document(s)")
+        }
+
+        /// The Managers rows as stored that have one of these emails, for `UserStore.identityFollowers`. None when they
+        /// could not be read: nothing is then written on a row nobody looked at.
+        func managerRows(organizationId: String, emails: Set<String>) async -> [(id: String, data: [String: Any])] {
+            let orgId = normalizedOrganizationId(organizationId)
+            guard !orgId.isEmpty, let snapshot = try? await getDocumentsPreferringServer(
+                db.collection("organizations").document(orgId).collection("managers")
+            ) else { return [] }
+            return snapshot.documents
+                .map { (id: $0.documentID, data: $0.data()) }
+                .filter { emails.contains(StaffEmailIdentity.emailKey($0.data["email"] as? String)) }
         }
         
         func loadManagers(organizationId: String) async throws -> [Manager] {
@@ -4508,9 +4511,19 @@ class FirebaseBackend: ObservableObject {
         try await docRef.setData(fields, merge: true)
     }
 
-    func deleteQualification(_ qualificationId: String, organizationId: String) async throws {
+    /// RULEBOOK 1.188.0 (131) `qualificationLibraryDelete`: a ready-made entry leaves a mark in its place, so it does not come
+    /// back the next time the list loads; any other entry is deleted.
+    func deleteQualification(_ qualification: Qualification, organizationId: String) async throws {
         let orgId = try await ensureReadableOrganization(organizationId)
-        try await db.collection("organizations").document(orgId).collection("qualifications").document(qualificationId).delete()
+        let ref = db.collection("organizations").document(orgId).collection("qualifications").document(qualification.id)
+        guard let mark = CanonicalBusinessEngine.qualificationLibraryMark(id: qualification.id, name: qualification.name, now: Date()) else {
+            throw CanonicalWriteUnavailableError(function: "qualificationLibraryDelete")
+        }
+        if let fields = mark.fields {
+            try await ref.setData(fields)
+        } else {
+            try await ref.delete()
+        }
     }
     
     /// RULEBOOK 1.6.0 §1, §11: the skills catalogue is saved with the rulebook's `skillsCatalogueWrites` — a partial
@@ -7064,13 +7077,14 @@ class FirebaseBackend: ObservableObject {
     }
 
     /// Keeps `organizations/{orgId}/userEmails/{email}` aligned when a member’s profile email changes.
-    func reconcileUserEmailIndex(organizationId: String, userId: String, oldEmailNormalized: String, newEmail: String) async throws {
+    func reconcileUserEmailIndex(organizationId: String, userId: String, oldEmailNormalized: String, newEmail: String, oldClaimIsTheirs: Bool) async throws {
         let orgId = try await ensureReadableOrganization(organizationId)
         let newNorm = newEmail.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
         let oldNorm = oldEmailNormalized.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
         guard !newNorm.isEmpty else { return }
         let orgRef = db.collection("organizations").document(orgId)
-        if oldNorm != newNorm {
+        // RULEBOOK 1.186.0 §11: a colleague's claim on the address they shared stays.
+        if oldNorm != newNorm, !oldNorm.isEmpty, oldClaimIsTheirs {
             try? await orgRef.collection("userEmails").document(oldNorm).delete()
         }
         try await orgRef.collection("userEmails").document(newNorm).setData(["userId": userId], merge: true)
@@ -7619,19 +7633,21 @@ class FirebaseBackend: ObservableObject {
         return uid.isEmpty ? nil : uid
     }
 
+    /// True when this call created the row; false when it stood already (or nothing was to be written).
+    @discardableResult
     func saveNotification(
         _ notification: AppNotification,
         organizationId: String,
         preserveExistingReadState: Bool = false,
         onlyIfMissing: Bool = false,
         actorUserId: String? = nil
-    ) async throws {
+    ) async throws -> Bool {
         let idKey = notification.id.uuidString
         guard LaunchStartupPolicy.shouldStartInboxWrite(
             onlyIfMissing: onlyIfMissing,
             alreadyAcceptedIds: acceptedMissingNotificationIds,
             notificationId: idKey
-        ) else { return }
+        ) else { return false }
         if onlyIfMissing {
             acceptedMissingNotificationIds.insert(idKey)
         }
@@ -7642,7 +7658,7 @@ class FirebaseBackend: ObservableObject {
         // rule now always keeps the stored row.
         _ = preserveExistingReadState
         let storedExists = (try? await ref.getDocument())?.exists == true
-        if storedExists { return }
+        if storedExists { return false }
         guard let data = CanonicalBusinessEngine.notificationCreateFields(
             organizationId: notification.organizationId,
             type: notification.typeText,
@@ -7667,7 +7683,7 @@ class FirebaseBackend: ObservableObject {
         ) else {
             // No `userId` (not an inbox row), no type, or the script did not answer: nothing is written.
             if onlyIfMissing { acceptedMissingNotificationIds.remove(idKey) }
-            return
+            return false
         }
 
         do {
@@ -7679,6 +7695,7 @@ class FirebaseBackend: ObservableObject {
             throw error
         }
         print("🔥🔥🔥 DEBUG: [FIREBASE SAVE NOTIFICATION OK] org=\(organizationId) id=\(notification.id.uuidString) type=\(notification.type.rawValue) target=\(notification.userId ?? "broadcast")")
+        return true
     }
     
     /// `notificationRelatedId(type, ids)` (RULEBOOK 1.9.0 §13): the id the type names, never a random one. The row's
@@ -8661,13 +8678,8 @@ class FirebaseBackend: ObservableObject {
             NSLog("BOOKING_REPLACE_NOT_CONFIRMED id=%@", documentKey)
             throw Self.bookingReplaceError(BookingReplaceMessages.notConfirmed)
         } catch {
-            switch BookingWritePatch.firestoreErrorCode(error) {
-            case 7: throw Self.bookingReplaceError(BookingReplaceMessages.refused)
-            case 5: throw Self.bookingReplaceError(BookingReplaceMessages.alreadyGone)
-            default:
-                NSLog("BOOKING_REPLACE_FAILED id=%@ error=%@", documentKey, error.localizedDescription)
-                throw Self.bookingReplaceError(BookingReplaceMessages.notConfirmed)
-            }
+            NSLog("BOOKING_REPLACE_FAILED id=%@ error=%@", documentKey, error.localizedDescription)
+            throw Self.bookingReplaceError(BookingReplaceMessages.serverFailure(code: BookingWritePatch.firestoreErrorCode(error)))
         }
         switch outcome.value {
         case "apply": return
@@ -10686,13 +10698,8 @@ extension FirebaseBackend {
         if effectiveAddedByUserId?.isEmpty == true {
             effectiveAddedByUserId = nil
         }
-        if effectiveAddedByUserId == nil {
-            let authUid = currentUser?.uid ?? Auth.auth().currentUser?.uid
-            if let authUid, !authUid.isEmpty {
-                effectiveAddedByUserId = authUid
-            }
-        }
-        if effectiveAddedByUserId == nil,
+        // RULEBOOK 1.188.0 §28: the claim comes before the owner is filled in below, or it would never be made.
+        if effectiveAddedByUserId == nil, serverSnapshot.exists,
            let uid = currentUser?.uid,
            await currentUserOwnsLegacyMaterial(material, organizationId: orgId) {
             // Legacy material rows predate addedByUserId. Claim with a one-field update first so rules can
@@ -10703,6 +10710,12 @@ extension FirebaseBackend {
                 print("⚠️ [FirebaseBackend] Legacy material owner backfill skipped: \(error.localizedDescription)")
             }
             effectiveAddedByUserId = uid
+        }
+        if effectiveAddedByUserId == nil {
+            let authUid = currentUser?.uid ?? Auth.auth().currentUser?.uid
+            if let authUid, !authUid.isEmpty {
+                effectiveAddedByUserId = authUid
+            }
         }
         
         guard let data = Self.materialLinePayload(material, addedByUserId: effectiveAddedByUserId) else {
@@ -13170,12 +13183,12 @@ extension FirebaseBackend {
     }
 
     /// What `saveToolboxTalkChange` did. `refusal`: the rulebook's words; nothing was written. `saved` false without
-    /// one: nobody was new. `data`: the job's document as it now stands. `noticeUserIds`: who is to be told.
+    /// one: nobody was new. `data`: the job's document as it now stands. `notices`: who is to be told, and how.
     struct ToolboxTalkChangeResult {
         var saved: Bool
         var refusal: String?
         var data: HSProjectSafetyData?
-        var noticeUserIds: [String]
+        var notices: [RulebookToolboxNotice]
     }
 
     /// RULEBOOK 1.162.0 §39: a talk issued (`toolboxTalkIssueWrite`) or sent to more people
@@ -13199,7 +13212,7 @@ extension FirebaseBackend {
             saved: (outcome.object["saved"] as? Bool) == true,
             refusal: outcome.object["refusal"] as? String,
             data: after.flatMap { Self.healthSafetyData(fromStored: $0, jobId: project.documentId, fallbackProjectId: project.id) },
-            noticeUserIds: outcome.object["noticeUserIds"] as? [String] ?? []
+            notices: (outcome.object["notices"] as? [[String: Any]] ?? []).compactMap { RulebookToolboxNotice($0) }
         )
     }
 
@@ -13257,7 +13270,7 @@ extension FirebaseBackend {
             return [
                 "saved": plan.writes,
                 "data": after,
-                "noticeUserIds": plan.notices.map(\.userId),
+                "notices": plan.notices.map(\.json),
             ] as NSDictionary
         }
         return RulebookJSONBox(object: (answer as? [String: Any]) ?? [:])

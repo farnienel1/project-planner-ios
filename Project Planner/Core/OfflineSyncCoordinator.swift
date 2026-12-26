@@ -401,11 +401,19 @@ enum OfflineSyncCoordinator {
                     SDKPendingWrites.shared.whenConfirmed(ticket: FirestoreWriteAck.pendingTicket(error)) {
                         OvertimeReopenNotice.managerSite(before: previous, after: after, organizationId: organizationId, changeId: changeId)
                     }
+                } else if FirestoreWriteAck.isPendingInSDK(error), payload.changedFields == nil {
+                    let created = payload.booking
+                    let organizationId = entry.organizationId
+                    SDKPendingWrites.shared.whenConfirmed(ticket: FirestoreWriteAck.pendingTicket(error)) {
+                        ManagerBookedNotice.saved(created, organizationId: organizationId)
+                    }
                 }
                 throw error
             }
             if payload.changedFields != nil, let previous = payload.previousBooking {
                 OvertimeReopenNotice.managerSite(before: previous, after: payload.booking, organizationId: entry.organizationId, changeId: entry.id.uuidString)
+            } else if payload.changedFields == nil {
+                ManagerBookedNotice.saved(payload.booking, organizationId: entry.organizationId)
             }
 
         case .saveMaterialItem:
@@ -572,6 +580,7 @@ enum OfflineSyncCoordinator {
                     BookingCancelledNotice.managerSite(booking, organizationId: entry.organizationId)
                 }
             }
+            if let created = payload.managerBooking { ManagerBookedNotice.saved(created, organizationId: entry.organizationId) }
             return
         case "alreadyApplied":
             throw OfflineReplaceOutcome.resolved

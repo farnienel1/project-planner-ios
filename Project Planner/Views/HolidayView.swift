@@ -2284,7 +2284,7 @@ struct HolidayView: View {
         guard let uid = firebaseBackend.currentUser?.uid else { return }
         Task {
             holidayStore.errorMessage = nil
-            await holidayStore.requestCancellation(booking, by: uid)
+            let requestedAt = await holidayStore.requestCancellation(booking, by: uid)
             guard holidayStore.errorMessage == nil else {
                 Feedback.play(.actionRefused)
                 return
@@ -2292,8 +2292,10 @@ struct HolidayView: View {
             // Owner decision 5: a cancellation request plays "saved" (Pending sync: the queued tick).
             Feedback.play(FeedbackDecision.leaveEvent(pendingSync: holidayStore.isPendingSync(booking), success: .leaveEdited))
             // Approvers are told now, or once the outbox confirms a request made offline (§2).
+            var notice = leaveNotice(for: booking, requesterUserId: uid, requesterName: requesterName(for: booking), cancellation: true)
+            notice.cancellationRequestedAt = requestedAt
             await notificationService.notifyHolidayRequestSubmittedWhenSynced(
-                leaveNotice(for: booking, requesterUserId: uid, requesterName: requesterName(for: booking), cancellation: true),
+                notice,
                 pendingSync: holidayStore.isPendingSync(booking)
             )
         }

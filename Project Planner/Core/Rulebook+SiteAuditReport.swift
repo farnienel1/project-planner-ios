@@ -4,6 +4,15 @@ import Foundation
 /// `siteAuditReportLayout` lays the whole report out (wrapped lines, card heights, page breaks, "Page n of N",
 /// photo boxes); `SiteAuditPDFBuilder` only draws its ops, so the iPhone PDF matches web's.
 extension CanonicalBusinessEngine {
+    /// `siteAuditListStats(audits).photoCount`: "Photos" above a list of audits, the items that have one (RULEBOOK 1.188.0
+    /// §22, point 137). `items`: per audit, each item's photo address, "" when it has none. Nil: no answer.
+    nonisolated static func siteAuditPhotoCount(_ items: [[String]]) -> Int? {
+        let audits = items.map { photos in ["items": photos.map { ["imageURL": $0] }] }
+        let options: [String: Any] = ["typeReading": "stored"]
+        let stats = callJSON("siteAuditListStats", arguments: [audits, options]) as? [String: Any]
+        return (stats?["photoCount"] as? NSNumber)?.intValue
+    }
+
     /// `siteAuditReportLayout(input)` → `{ page, pages: [{ number, ops }], fileName, reference }`.
     nonisolated static func siteAuditReportLayout(_ input: [String: Any]) -> [String: Any]? {
         callJSON("siteAuditReportLayout", arguments: [input]) as? [String: Any]
@@ -108,4 +117,25 @@ extension CanonicalBusinessEngine {
               let expected = inputs["expected"] as? [[String: Any]] else { return nil }
         return (rows, expected)
     }
+}
+
+/// The size and JPEG quality a photo is stored or drawn at (RULEBOOK 1.187.0, point 165).
+nonisolated struct RulebookPhotoSpec: Decodable, Equatable, Sendable {
+    let maxLongEdge: Double
+    let quality: Double
+}
+
+extension CanonicalBusinessEngine {
+    /// `SITE_AUDIT_PHOTO_SPEC`, `SITE_AUDIT_PDF_PHOTO_SPEC`; the same figures when the script did not answer.
+    nonisolated static func photoSpec(_ name: String, maxLongEdge: Double, quality: Double) -> RulebookPhotoSpec {
+        constant(name, as: RulebookPhotoSpec.self) ?? RulebookPhotoSpec(maxLongEdge: maxLongEdge, quality: quality)
+    }
+
+    /// `PROFILE_PHOTO_PHONE_REDRAW.maxLongEdge`: a profile photo is redrawn at most this many pixels wide or high.
+    nonisolated static let profilePhotoMaxLongEdge: Double =
+        constant("PROFILE_PHOTO_PHONE_REDRAW", as: RulebookPhotoRedraw.self)?.maxLongEdge ?? 512
+}
+
+private nonisolated struct RulebookPhotoRedraw: Decodable, Sendable {
+    let maxLongEdge: Double
 }

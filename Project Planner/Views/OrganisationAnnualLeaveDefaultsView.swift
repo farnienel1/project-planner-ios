@@ -320,9 +320,10 @@ struct OrganisationAnnualLeaveDefaultsView: View {
         errorMessage = nil
         defer { isSaving = false }
 
-        let normalized = daysText.replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let parsedDays = Double(normalized), parsedDays > 0 else {
-            errorMessage = "Enter a valid annual leave allowance (a positive number of days)."
+        // RULEBOOK 1.175.0 §9 `annualLeaveDaysPerYearCheck`: more than 0 and up to 365 (a comma reads as a point).
+        let typed = CanonicalBusinessEngine.companyLeaveDays(typed: daysText)
+        guard let parsedDays = typed.days else {
+            errorMessage = typed.message
             return
         }
 

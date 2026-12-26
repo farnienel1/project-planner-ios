@@ -83,7 +83,7 @@ enum MaterialRequestEmailError: LocalizedError, Equatable {
 enum MaterialRequestEmailPayload {
     static let template = "material_request"
     static let functionName = "sendEmail"
-    static let appCheckHeader = "X-Firebase-AppCheck"
+    static var appCheckHeader: String { CanonicalBusinessEngine.appCheckHeader }
     static let requestTimeout: TimeInterval = 20
 
     /// `quote` / `order`, as the function and web send it.

@@ -259,9 +259,7 @@ struct TasksDetailView: View {
             .onChange(of: sortChoice) { _, next in
                 TaskViewingRulebook.rememberSort(next, scope: Self.filterScope, organizationId: organizationId)
             }
-            .onChange(of: visibilityReady) { _, ready in
-                if ready { pruneRememberedFilters() }
-            }
+            .onChange(of: pruneInputs) { _, _ in pruneRememberedFilters() }
             .refreshable {
                 await taskStore.loadData()
                 await holidayStore.loadData()
@@ -279,10 +277,19 @@ struct TasksDetailView: View {
         if visibilityReady { pruneRememberedFilters() }
     }
 
-    /// Drop remembered values no longer offered — only once everything has loaded.
+    private var pruneInputs: [Int] {
+        TaskViewingRulebook.pruneInputs(
+            ready: visibilityReady, taskStore: taskStore, projectStore: projectStore,
+            operativeStore: operativeStore, userStore: userStore
+        )
+    }
+
+    /// Drop values no longer offered, at every change — only once everything has loaded.
     private func pruneRememberedFilters() {
-        guard visibilityReady else { return }
-        let next = TaskViewingRulebook.pruned(filters, options: filterOptions, jobs: jobs, personKeys: personKeys)
+        guard visibilityReady, rememberedLoadedFor == organizationId else { return }
+        let next = TaskViewingRulebook.pruned(
+            filters, tasks: visibleTasks, jobs: jobs, personKeys: personKeys, users: userStore.unfoldedOrganizationUsers
+        )
         if next != filters { filters = next }
     }
 

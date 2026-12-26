@@ -960,6 +960,12 @@ struct DLEditDeadlineScreen: View {
         return due
     }
 
+    /// `deadlineFormTrades`: with this deadline's own trade when it is spelled like none of them.
+    private var offeredTrades: [String] {
+        let offered = CanonicalBusinessEngine.deadlineFormTrades(existing?.trade)
+        return offered.isEmpty ? tradeOptions : offered
+    }
+
     private var livePeople: [DLPerson] { people.filter(\.isLive) }
     private var extraPeople: [DLPerson] {
         let q = extraSearch.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -1198,7 +1204,7 @@ struct DLEditDeadlineScreen: View {
             HSRowGroup {
                 DLFieldRow(icon: "wrench.and.screwdriver.fill", tint: HS.blue, label: "Trade") {
                     Menu {
-                        ForEach(tradeOptions, id: \.self) { t in
+                        ForEach(offeredTrades, id: \.self) { t in
                             Button(t) { HSHaptic.select(); trade = t }
                                 .accessibilityIdentifier("dlEditDeadlineScreen.row.\(t).\(AccessibilityID.token(t))")
                         }

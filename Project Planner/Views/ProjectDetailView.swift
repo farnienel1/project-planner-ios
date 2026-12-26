@@ -2761,14 +2761,23 @@ struct ProjectDetailView: View {
         if jobTaskVisibilityReady { pruneJobRememberedFilters() }
     }
 
-    /// Drop remembered values no longer offered — only once every store has loaded (web review of #459).
+    private var jobTaskPruneInputs: [Int] {
+        TaskViewingRulebook.pruneInputs(
+            ready: jobTaskVisibilityReady, taskStore: taskStore, projectStore: projectStore,
+            operativeStore: operativeStore, userStore: userStore
+        )
+    }
+
+    /// Drop values no longer offered, at every change — only once every store has loaded (web review of #459). Judged on
+    /// every task the person can see: the filters are shared by the task lists of all jobs.
     private func pruneJobRememberedFilters() {
-        guard jobTaskVisibilityReady else { return }
+        guard jobTaskVisibilityReady, jobTaskFiltersLoadedFor == jobTaskOrganizationId else { return }
         let next = TaskViewingRulebook.pruned(
             jobTaskFilters,
-            options: jobTaskFilterOptions,
+            tasks: jobTaskVisibility.tasks,
             jobs: TaskViewingRulebook.allJobs(projectStore),
-            personKeys: jobTaskPersonKeys
+            personKeys: jobTaskPersonKeys,
+            users: userStore.unfoldedOrganizationUsers
         )
         if next != jobTaskFilters { jobTaskFilters = next }
     }
@@ -3267,9 +3276,7 @@ struct ProjectDetailView: View {
         .onChange(of: jobTaskSort) { _, next in
             TaskViewingRulebook.rememberSort(next, scope: Self.jobTaskFilterScope, organizationId: jobTaskOrganizationId)
         }
-        .onChange(of: jobTaskVisibilityReady) { _, ready in
-            if ready { pruneJobRememberedFilters() }
-        }
+        .onChange(of: jobTaskPruneInputs) { _, _ in pruneJobRememberedFilters() }
     }
     
     // MARK: - Materials Content
@@ -6130,7 +6137,7 @@ struct TaskCompletionPopupView: View {
             
             do {
                 for captured in selectedImages {
-                    let stamped = addTimestampWatermark(to: captured.image, at: captured.capturedAt)
+                    let stamped = StorageUploadPolicy.stampedProofPhoto(captured.image, takenAt: captured.capturedAt)
                     imageURLs.append(try await uploadImage(stamped))
                     uploadProgress += 1.0 / Double(totalUploads)
                 }
@@ -6200,46 +6207,6 @@ struct TaskCompletionPopupView: View {
             organizationId: organizationId,
             fileName: file.lastPathComponent
         )
-    }
-    
-    private func addTimestampWatermark(to image: UIImage, at date: Date) -> UIImage {
-        let renderer = UIGraphicsImageRenderer(size: image.size)
-        let text = Self.watermarkText(for: date)
-        let scale = max(image.size.width, image.size.height) / 1200.0
-        let fontSize = max(20, 28 * scale)
-        let attributes: [NSAttributedString.Key: Any] = [
-            .font: UIFont.boldSystemFont(ofSize: fontSize),
-            .foregroundColor: UIColor.white
-        ]
-        let textSize = text.size(withAttributes: attributes)
-        let padding: CGFloat = max(20, 24 * scale)
-        let backgroundPadding: CGFloat = max(10, 12 * scale)
-        
-        return renderer.image { _ in
-            image.draw(in: CGRect(origin: .zero, size: image.size))
-            let backgroundRect = CGRect(
-                x: padding - backgroundPadding,
-                y: image.size.height - textSize.height - padding - backgroundPadding,
-                width: textSize.width + backgroundPadding * 2,
-                height: textSize.height + backgroundPadding * 2
-            )
-            UIBezierPath(roundedRect: backgroundRect, cornerRadius: 8).addClip()
-            UIColor.black.withAlphaComponent(0.2).setFill()
-            UIRectFill(backgroundRect)
-            text.draw(
-                at: CGPoint(
-                    x: padding,
-                    y: image.size.height - textSize.height - padding
-                ),
-                withAttributes: attributes
-            )
-        }
-    }
-    
-    private static func watermarkText(for date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "dd MMM yyyy HH:mm:ss"
-        return formatter.string(from: date)
     }
 }
 

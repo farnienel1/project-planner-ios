@@ -126,7 +126,9 @@ enum WorkAccess {
         _ = surname
         let needle = normalizedEmail(email)
         guard !needle.isEmpty else { return nil }
-        return operatives.first(where: { normalizedEmail($0.email) == needle })
+        // RULEBOOK 1.188.0 (85): of two rows with this email the active one, as on the website; else the first.
+        let mine = operatives.filter { normalizedEmail($0.email) == needle }
+        return mine.first(where: \.isActive) ?? mine.first
     }
 
     /// Every operative profile for this email. Bookings are stored on one profile;

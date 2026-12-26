@@ -179,7 +179,7 @@ struct CompanyDetailsEditView: View {
                                 .padding(.vertical, 11)
                         } else {
                             SettingsHubChrome.divider()
-                            Text("Map default: \(CountryCapitalDirectory.fallbackDescription(for: countryCode))")
+                            Text(CanonicalBusinessEngine.companyMapDefaultText(countryCode))
                                 .font(.footnote)
                                 .foregroundStyle(Color.secondary)
                                 .padding(.vertical, 11)

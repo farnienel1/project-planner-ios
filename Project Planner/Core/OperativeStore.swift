@@ -316,22 +316,7 @@ class OperativeStore: ObservableObject {
             retryOnFailure: true,
             query: { $0.collection("operatives") }
         ) { [weak self] rows, fromCache in
-            guard let self else { return }
-            if !fromCache { self.markOperativesServerSnapshot(organizationId: organizationId) }
-            let incoming = FirebaseBackend.operatives(fromDocuments: rows)
-            guard let next = LiveSnapshotMerge.apply(
-                existing: self.operatives,
-                incoming: incoming,
-                fromCache: fromCache,
-                rowCount: LiveSnapshotMerge.readableRowCount(rows),
-                collection: "operatives"
-            ) else { return }
-            // `Operative ==` compares ids only, so a server snapshot always publishes (it fires only on a change).
-            if fromCache && next.count == self.operatives.count && next.map(\.id) == self.operatives.map(\.id) { return }
-            self.operatives = next
-            self.smartCache?.cacheOperatives(next)
-            NotificationCenter.default.post(name: .liveWarningInputsDidChange, object: nil)
-            NotificationCenter.default.post(name: .qualificationExpiryScheduleRefresh, object: nil)
+            self?.takeOperatives(rows, fromCache: fromCache, organizationId: organizationId)
         }
         firebaseBackend.listenOrganizationQuery(
             key: "managers",
@@ -371,6 +356,35 @@ class OperativeStore: ObservableObject {
             self.smartCache?.cacheQualifications(next)
             NotificationCenter.default.post(name: .qualificationExpiryScheduleRefresh, object: nil)
         }
+    }
+
+    /// The `operatives` documents of the open company, from the listener or from `confirmOperativesFromServer`.
+    private func takeOperatives(_ rows: [(id: String, data: [String: Any])], fromCache: Bool, organizationId: String) {
+        if !fromCache { markOperativesServerSnapshot(organizationId: organizationId) }
+        let incoming = FirebaseBackend.operatives(fromDocuments: rows)
+        guard let next = LiveSnapshotMerge.apply(
+            existing: operatives,
+            incoming: incoming,
+            fromCache: fromCache,
+            rowCount: LiveSnapshotMerge.readableRowCount(rows),
+            collection: "operatives"
+        ) else { return }
+        // `Operative ==` compares ids only, so a server snapshot always publishes (it fires only on a change).
+        if fromCache && next.count == operatives.count && next.map(\.id) == operatives.map(\.id) { return }
+        operatives = next
+        smartCache?.cacheOperatives(next)
+        NotificationCenter.default.post(name: .liveWarningInputsDidChange, object: nil)
+        NotificationCenter.default.post(name: .qualificationExpiryScheduleRefresh, object: nil)
+    }
+
+    /// Reads the open company's operatives from the server, for a report whose list has not been answered by it yet
+    /// (`ReportReads.operatives`). A read that fails changes nothing.
+    func confirmOperativesFromServer(seconds: Double = FirestoreWriteAck.defaultTimeoutSeconds) async {
+        guard let firebaseBackend, let organizationId = firebaseBackend.currentOrganization?.firestoreDocumentId else { return }
+        let collection = firebaseBackend.db.collection("organizations").document(organizationId).collection("operatives")
+        guard let snapshot = try? await BoundedWait.run(seconds: seconds, { try await collection.getDocuments(source: .server) }),
+              firebaseBackend.currentOrganization?.firestoreDocumentId == organizationId else { return }
+        takeOperatives(snapshot.documents.map { (id: $0.documentID, data: $0.data()) }, fromCache: false, organizationId: organizationId)
     }
 
     /// The `operatives` listener answered from the server for `organizationId` (see
@@ -1041,7 +1055,7 @@ class OperativeStore: ObservableObject {
         if !deleting, let smartCache, !OfflinePolicy.isEnabled(.saveQualification, isOnline: smartCache.isOnline) { return false }
         do {
             if deleting {
-                try await firebaseBackend.deleteQualification(qualification.id, organizationId: organizationId)
+                try await firebaseBackend.deleteQualification(qualification, organizationId: organizationId)
             } else {
                 try await firebaseBackend.saveQualification(qualification, organizationId: organizationId)
             }
