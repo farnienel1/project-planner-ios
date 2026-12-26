@@ -159,6 +159,44 @@ final class BookingPageDayAndRefusalTests: XCTestCase {
         XCTAssertTrue(flow.contains("saves.append(save)\n                        savedDays.append(day)"), "each answer with its day")
     }
 
+    /// Schedule booking books several people on several days: the refused are named, with their days when only some of
+    /// them were refused, and so is who is booked. It said one reason and no name.
+    func testScheduleBookingNamesTheRefusedAndTheSaved() throws {
+        let ann = UUID(), ben = UUID(), cy = UUID(), gone = UUID()
+        let names = [ann: "TEST-Ann", ben: "TEST-Ben", cy: "TEST-Cy"]
+        let monday = try XCTUnwrap(CanonicalBusinessEngine.date(fromDayKey: "2026-12-28"))
+        let tuesday = try XCTUnwrap(CanonicalBusinessEngine.date(fromDayKey: "2026-12-29"))
+        let mon = ScheduleConflictRow.dayTitle(monday), tue = ScheduleConflictRow.dayTitle(tuesday)
+        let no = BookingSaveResult.refused("Not yours."), kept = BookingSaveResult.queued(BookingStore.pendingSyncMessage)
+        func said(_ rows: [(UUID, Date?, BookingSaveResult)]) -> String? {
+            ScheduleBookingAnswer.refusalMessage(rows.map { ScheduleBookingAnswer(person: $0.0, day: $0.1, result: $0.2) }) { names[$0] }
+        }
+        XCTAssertNil(said([]))
+        XCTAssertNil(said([(ann, monday, .saved), (ben, monday, kept)]), "kept on this phone is booked")
+        XCTAssertEqual(said([(ann, monday, no), (ann, tuesday, no)]), "Not yours.", "one person, nothing saved: as before")
+        XCTAssertEqual(
+            said([(ann, monday, .saved), (ann, tuesday, no)]), "Not yours. Already saved: \(mon). The rest were not saved."
+        )
+        XCTAssertEqual(
+            said([(ann, monday, .saved), (ann, tuesday, kept), (ben, monday, no), (ben, tuesday, no)]),
+            "TEST-Ben: Not yours. Already saved: TEST-Ann. The rest were not saved."
+        )
+        XCTAssertEqual(
+            said([(ann, monday, .saved), (ann, tuesday, no), (ben, monday, no), (cy, nil, no)]),
+            "TEST-Ann (\(tue)), TEST-Ben, TEST-Cy: Not yours. Already saved: TEST-Ann (\(mon)). The rest were not saved."
+        )
+        XCTAssertEqual(said([(ann, monday, no), (gone, nil, .refused("Pick again."))]), "TEST-Ann: Not yours.\nPick again.")
+
+        let save = try part(
+            from: "private func proceedWithBooking()", to: "struct BookingClash: Identifiable", in: source("Views/ScheduleOperativeView.swift")
+        )
+        XCTAssertEqual(save.components(separatedBy: "answers.append(").count - 1, 10, "every answer has its person")
+        XCTAssertTrue(save.contains("message: refusal ?? message)"))
+        // Those already saved are not booked again: a partly saved Confirm ends with this notice and the page closes.
+        XCTAssertTrue(ScheduleBookingSaveOutcome.savedWithProblem("x").clearsSelection)
+        XCTAssertTrue(ScheduleBookingSaveOutcome.savedWithProblem("x").closesScreen)
+    }
+
     /// Quick Add shows what `commitQuickAdd` returns, and stays open while it returns something.
     func testQuickAddStaysOpenWhenRefused() throws {
         let quickAdd = try part(from: "private func commitQuickAdd(", to: "private var schedulingListWeekOverview", in: source("Views/ProjectDetailView.swift"))

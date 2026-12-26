@@ -2013,6 +2013,10 @@ struct ScheduleOperativeView: View {
             /// 1.33.1 review item 4: each booking's own outcome (saved, queued as Pending sync, refused). A booking is
             /// counted, and its notice sent, only once its outcome says it was kept.
             var saveResults: [BookingSaveResult] = []
+            /// The same answers with whose they are, for the notice when some were refused. A booking that was there
+            /// already counts as saved.
+            var answers: [ScheduleBookingAnswer] = []
+            var askedFor: [UUID: UUID] = [:]
             // RULEBOOK 1.102.0 §11: kept (pending) bookings of an edited group stay in that group.
             let groupId: String? = ScheduleEditPrefill.savedGroupId(
                 editingGroupId: editingGroupId,
@@ -2051,6 +2055,7 @@ struct ScheduleOperativeView: View {
                 guard !dates.isEmpty else { continue }
                 if case .refused(let message) = person.target {
                     saveResults.append(.refused(message))
+                    answers.append(ScheduleBookingAnswer(person: person.listId, result: .refused(message)))
                     continue
                 }
                 for date in dates {
@@ -2093,6 +2098,7 @@ struct ScheduleOperativeView: View {
                             session: writeSession
                         )
                         saveResults.append(result)
+                        answers.append(ScheduleBookingAnswer(person: person.listId, day: date, result: result))
                         if result.keepsBooking {
                             createdDatesByOperative[person.listId, default: []].insert(replaced.date)
                             createdIdsByOperative[person.listId, default: []].append(replaced.id)
@@ -2111,11 +2117,15 @@ struct ScheduleOperativeView: View {
                         if !ScheduleManagerBookingEntry.isAlreadySaved(booking, in: managerScheduleStore.managerSiteBookings) {
                             if let newDayRefusal {
                                 saveResults.append(newDayRefusal)
+                                answers.append(ScheduleBookingAnswer(person: person.listId, day: date, result: newDayRefusal))
                                 continue
                             }
+                            askedFor[booking.id] = person.listId
                             managerBookings.append(ScheduleManagerBookingEntry(
                                 booking: booking, refs: refsByOperativeDay[ovKey] ?? []
                             ))
+                        } else {
+                            answers.append(ScheduleBookingAnswer(person: person.listId, day: date, result: .saved))
                         }
                         continue
                     case .refused:
@@ -2138,6 +2148,7 @@ struct ScheduleOperativeView: View {
                     if !duplicateExists {
                         if let newDayRefusal {
                             saveResults.append(newDayRefusal)
+                            answers.append(ScheduleBookingAnswer(person: person.listId, day: date, result: newDayRefusal))
                             continue
                         }
                         let normalizedDate = OrganizationRulebookContext.calendar.startOfDay(for: date)
@@ -2154,11 +2165,14 @@ struct ScheduleOperativeView: View {
                             bookingGroupId: groupId
                         )
                         booking.updatedAt = Date()
+                        askedFor[booking.id] = person.listId
                         if let refs = refsByOperativeDay[ovKey], !refs.isEmpty {
                             replacing.append((booking, refs))
                         } else {
                             newBookings.append(booking)
                         }
+                    } else {
+                        answers.append(ScheduleBookingAnswer(person: person.listId, day: date, result: .saved))
                     }
                 }
             }
@@ -2181,10 +2195,16 @@ struct ScheduleOperativeView: View {
                     replaces: refs,
                     managerBookings: managerScheduleStore.managerSiteBookings
                 ) {
+                    answers.append(ScheduleBookingAnswer(
+                        person: askedFor[entry.booking.id] ?? entry.booking.operativeId, day: entry.booking.date, result: .refused(problem)
+                    ))
                     saveResults.append(.refused(problem))
                 } else {
                     for ref in refs { alreadyReplaced.insert("\(ref.collection)/\(ref.bookingId.lowercased())") }
                     saveResults.append(.saved)
+                    answers.append(ScheduleBookingAnswer(
+                        person: askedFor[entry.booking.id] ?? entry.booking.operativeId, day: entry.booking.date, result: .saved
+                    ))
                     createdDatesByOperative[entry.booking.operativeId, default: []].insert(entry.booking.date)
                     createdIdsByOperative[entry.booking.operativeId, default: []].append(entry.booking.id)
                 }
@@ -2200,6 +2220,9 @@ struct ScheduleOperativeView: View {
                     // A booking the store never reported on was not written: treated as not saved.
                     let result = results[booking.id] ?? .refused("This booking could not be saved.")
                     saveResults.append(result)
+                    answers.append(ScheduleBookingAnswer(
+                        person: askedFor[booking.id] ?? booking.operativeId, day: booking.date, result: result
+                    ))
                     if result.keepsBooking {
                         createdDatesByOperative[booking.operativeId, default: []].insert(booking.date)
                         createdIdsByOperative[booking.operativeId, default: []].append(booking.id)
@@ -2215,10 +2238,19 @@ struct ScheduleOperativeView: View {
                     session: writeSession
                 )
                 saveResults.append(contentsOf: results)
+                // Answered in date order (`saveScheduleBookings`).
+                for (entry, result) in zip(managerBookings.sorted(by: { $0.booking.date < $1.booking.date }), results) {
+                    guard let person = askedFor[entry.booking.id] else { continue }
+                    answers.append(ScheduleBookingAnswer(person: person, day: entry.booking.date, result: result))
+                }
                 // Never in `createdDatesByOperative`: the store tells a manager booked by somebody else (`ManagerBookedNotice`).
                 if results.contains(where: \.keepsBooking) { ScheduleChangeNotifier.postBookingStoreDidChange() }
             }
 
+            let listedPeople = bookablePeople
+            let refusal = ScheduleBookingAnswer.refusalMessage(answers) { listId in
+                listedPeople.first { $0.operativeId == listId }?.name
+            }
             // 1.33.1: the screen finishes as soon as the bookings are saved on this phone. The "You've been booked"
             // notices follow on their own task: each one waits for the server, and awaiting them here left the
             // Confirm spinner turning for ever although the booking had saved.
@@ -2229,7 +2261,7 @@ struct ScheduleOperativeView: View {
                 case .confirmed:
                     showingBookingConfirmation = true
                 case .pendingSync(let message), .savedWithProblem(let message), .notSaved(let message):
-                    saveOutcomeAlert = ScheduleBookingSaveAlert(outcome: outcome, message: message)
+                    saveOutcomeAlert = ScheduleBookingSaveAlert(outcome: outcome, message: refusal ?? message)
                 case .nothingToSave:
                     saveOutcomeAlert = ScheduleBookingSaveAlert(outcome: outcome, message: ScheduleBookingSaveOutcome.nothingToSaveMessage)
                 }

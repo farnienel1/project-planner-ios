@@ -2992,14 +2992,15 @@ enum BookLabourRefusals {
         let reason: String
     }
 
-    /// One person was picked: the reason alone. Several: who, then why; people with the same reason together.
+    /// One person was picked: the reason alone. Several: who, then why; people with the same reason together. Somebody
+    /// whose name is not known: the reason alone.
     static func message(_ refused: [Row], severalPicked: Bool) -> String {
         guard severalPicked else { return refused.first?.reason ?? "" }
         var reasons: [String] = []
         for row in refused where !reasons.contains(row.reason) { reasons.append(row.reason) }
         return reasons.map { reason in
-            let names = refused.filter { $0.reason == reason }.map(\.name).joined(separator: ", ")
-            return "\(names): \(reason)"
+            let names = refused.filter { $0.reason == reason && !$0.name.isEmpty }.map(\.name).joined(separator: ", ")
+            return names.isEmpty ? reason : "\(names): \(reason)"
         }.joined(separator: "\n")
     }
 }

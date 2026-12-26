@@ -167,6 +167,47 @@ enum ScheduleBookingSavePeople {
     }
 }
 
+/// What a Schedule booking save answered for one person on one day (no day: for the person as a whole).
+struct ScheduleBookingAnswer {
+    let person: UUID
+    var day: Date?
+    let result: BookingSaveResult
+
+    /// Why bookings were refused. With several people the refused are named, and who is booked is said too; the days are
+    /// added for somebody whose days did not all go the same way. Nil when nothing was refused.
+    static func refusalMessage(_ answers: [ScheduleBookingAnswer], name: (UUID) -> String?) -> String? {
+        var people: [UUID] = []
+        for answer in answers where !people.contains(answer.person) { people.append(answer.person) }
+        func days(_ rows: [ScheduleBookingAnswer]) -> [String] {
+            rows.compactMap(\.day).sorted().map { ScheduleConflictRow.dayTitle($0) }
+        }
+        var refused: [BookLabourRefusals.Row] = []
+        var saved: [String] = []
+        for person in people {
+            let own = answers.filter { $0.person == person }
+            let kept = own.filter { $0.result.keepsBooking }
+            var reasons: [String] = []
+            for answer in own {
+                if case .refused(let reason) = answer.result, !reasons.contains(reason) { reasons.append(reason) }
+            }
+            let who = people.count > 1 ? (name(person) ?? "") : ""
+            func label(_ rows: [ScheduleBookingAnswer]) -> String {
+                let dayNames = days(rows)
+                if who.isEmpty || dayNames.isEmpty || (kept.isEmpty && reasons.count == 1) || reasons.isEmpty { return who }
+                return "\(who) (\(dayNames.joined(separator: ", ")))"
+            }
+            for reason in reasons {
+                refused.append(BookLabourRefusals.Row(name: label(own.filter { $0.result == .refused(reason) }), reason: reason))
+            }
+            if !kept.isEmpty { saved += who.isEmpty ? days(kept) : [label(kept)] }
+        }
+        guard !refused.isEmpty else { return nil }
+        return ScheduleBookingSaveOutcome.partlySavedMessage(
+            BookLabourRefusals.message(refused, severalPicked: people.count > 1), saved: saved
+        )
+    }
+}
+
 /// One manager booking of a Schedule booking save, with the bookings its Replace removes.
 struct ScheduleManagerBookingEntry {
     let booking: ManagerSiteBooking
