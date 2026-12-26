@@ -1993,15 +1993,16 @@ struct ScheduleOperativeView: View {
                     openOrganizationId: firebaseBackend.currentOrganization?.firestoreDocumentId
                 )
             )
+            let jobTakesNewBookings = ScheduleGridTapGate.action(
+                .scheduleDay(subcontractor: false),
+                viewer: userStore.displayJobAccessViewer,
+                job: project,
+                managers: JobAccessContext.managers
+            ) == .openScheduler
             let savePeople = ScheduleBookingSavePeople.stopNewPeople(
                 tickedPeople,
                 alreadyBooked: Set(replaceBookingOnConfirmByOverrideKey.keys.compactMap { personId(ofOverrideKey: $0) }),
-                jobTakesNewBookings: ScheduleGridTapGate.action(
-                    .scheduleDay(subcontractor: false),
-                    viewer: userStore.displayJobAccessViewer,
-                    job: project,
-                    managers: JobAccessContext.managers
-                ) == .openScheduler
+                jobTakesNewBookings: jobTakesNewBookings
             )
             var newBookings: [Booking] = []
             var managerBookings: [ScheduleManagerBookingEntry] = []
@@ -2127,6 +2128,11 @@ struct ScheduleOperativeView: View {
                     }
 
                     if !duplicateExists {
+                        // An extra day for somebody already in the group is a new booking too.
+                        if let refusal = ScheduleBookingSavePeople.newDayRefusal(jobTakesNewBookings: jobTakesNewBookings) {
+                            saveResults.append(refusal)
+                            continue
+                        }
                         let normalizedDate = OrganizationRulebookContext.calendar.startOfDay(for: date)
                         var booking = Booking(
                             operativeId: operativeId,

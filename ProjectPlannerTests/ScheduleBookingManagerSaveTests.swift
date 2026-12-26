@@ -215,6 +215,29 @@ final class ScheduleBookingManagerSaveTests: XCTestCase {
         XCTAssertTrue(view.contains("let savePeople = ScheduleBookingSavePeople.stopNewPeople("))
     }
 
+    /// The same for an extra day of somebody already in the group: that day is refused, and the days already booked,
+    /// which the screen handles first as edits, are saved.
+    func testAnInactiveJobTakesNoExtraDayInAGroup() throws {
+        XCTAssertNil(ScheduleBookingSavePeople.newDayRefusal(jobTakesNewBookings: true))
+        let refusal = try XCTUnwrap(ScheduleBookingSavePeople.newDayRefusal(jobTakesNewBookings: false))
+        XCTAssertEqual(refusal, .refused(ScheduleBookingSavePeople.jobNotBookableMessage))
+        XCTAssertEqual(
+            ScheduleBookingSaveOutcome.decide(results: [.saved, refusal]),
+            .savedWithProblem(ScheduleBookingSavePeople.jobNotBookableMessage),
+            "the changed day is saved and the extra day is said"
+        )
+        let view = try String(
+            contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+                .appendingPathComponent("Project Planner/Views/ScheduleOperativeView.swift"),
+            encoding: .utf8
+        )
+        let edit = try XCTUnwrap(view.range(of: "let result = await bookingStore.updateBookingReportingProblem("))
+        let stop = try XCTUnwrap(view.range(of: "ScheduleBookingSavePeople.newDayRefusal(jobTakesNewBookings: jobTakesNewBookings)"))
+        let create = try XCTUnwrap(view.range(of: "var booking = Booking(\n                            operativeId: operativeId,"))
+        XCTAssertLessThan(edit.lowerBound, stop.lowerBound)
+        XCTAssertLessThan(stop.lowerBound, create.lowerBound)
+    }
+
     func testTheScreenSavesEveryoneTicked() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         let view = try String(

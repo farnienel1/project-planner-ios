@@ -88,6 +88,12 @@ enum ScheduleBookingSavePeople {
     /// The sentence of the website's wizard (`ScheduleOperativeForm.tsx`).
     static let jobNotBookableMessage = "This job can't be booked: it is inactive, or you don't manage it."
 
+    /// A day somebody in the edited group has no booking on yet: refused where the job takes no new booking. The days
+    /// already booked are edits and are saved.
+    static func newDayRefusal(jobTakesNewBookings: Bool) -> BookingSaveResult? {
+        jobTakesNewBookings ? nil : .refused(jobNotBookableMessage)
+    }
+
     /// RULEBOOK §21 `bookableJobs`: a job that takes no new booking (`jobTakesNewBookings` false: `ScheduleGridTapGate`)
     /// keeps the people of the group being edited, whose bookings are changed; anyone added to them is not booked.
     static func stopNewPeople(
