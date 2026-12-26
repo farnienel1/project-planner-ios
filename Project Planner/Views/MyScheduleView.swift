@@ -1035,6 +1035,12 @@ struct ManagerScheduleContentView: View {
         }
     }
 
+    private func operativeBookingTitle(_ booking: Booking) -> String {
+        let job = projectStore.projects.first(where: { $0.id == booking.projectId }) ??
+            projectStore.smallWorks.first(where: { $0.id == booking.projectId })
+        return job.map { "\($0.jobNumber) \($0.siteName)" } ?? "Project booking"
+    }
+
     private var signedInAccountIds: Set<String> {
         WorkAccess.signedInAccountIds(
             authUid: firebaseBackend.currentUser?.uid,
@@ -1488,12 +1494,13 @@ struct ManagerScheduleContentView: View {
         let policy = payrollPolicy(for: date)
         let calendar = OrganizationRulebookContext.calendar
         let days = [-1, 0, 1].compactMap { calendar.date(byAdding: .day, value: $0, to: calendar.startOfDay(for: date)) }
-        let existing = days.flatMap { mySiteBookings(on: $0) }.filter { $0.id != ignoringBookingId }
-        return BookingClashWindow.clashes(
-            request: probe.rulebookClashBooking,
-            existing: existing.map(\.rulebookClashBooking),
+        let own = BookingClashWindow.ownOverlaps(
+            with: probe,
+            manager: days.flatMap { mySiteBookings(on: $0) }.filter { $0.id != ignoringBookingId },
+            operative: days.flatMap { myOperativeBookings(on: $0) },
             policy: policy
         )
+        return !own.manager.isEmpty || !own.operative.isEmpty
     }
 
     private func isDuplicateBooking(
@@ -1634,10 +1641,14 @@ struct ManagerScheduleContentView: View {
                 )
                 if wouldClashProbe(on: day, probe: probe, ignoringBookingId: replaceBookingId) {
                     let policy = payrollPolicy(for: day)
-                    let existing = mySiteBookings(on: day)
-                        .filter { $0.id != replaceBookingId }
-                        .filter { ManagerScheduleInterval.bookingsOverlap(probe, $0, policy: policy) }
-                    let lines = existing.map { "\($0.scheduleLabel(policy: policy)) — \(locationNameString(for: $0))" }
+                    let existing = BookingClashWindow.ownOverlaps(
+                        with: probe,
+                        manager: mySiteBookings(on: day).filter { $0.id != replaceBookingId },
+                        operative: myOperativeBookings(on: day),
+                        policy: policy
+                    )
+                    let lines = existing.manager.map { "\($0.scheduleLabel(policy: policy)) — \(locationNameString(for: $0))" }
+                        + existing.operative.map { "\($0.scheduleLabel(policy: policy)) — \(operativeBookingTitle($0))" }
                     clashRows.append(.doubleBooking(
                         personKey: conflictPersonKey,
                         dayKey: dayKey,
@@ -2048,12 +2059,10 @@ struct ManagerScheduleContentView: View {
                         PPSectionHeader("Project / small works")
                         VStack(alignment: .leading, spacing: 10) {
                             ForEach(operativeBookings) { b in
-                                let p = projectStore.projects.first(where: { $0.id == b.projectId }) ??
-                                    projectStore.smallWorks.first(where: { $0.id == b.projectId })
                                 MyScheduleBookingStripeRow(
                                     family: .sites,
                                     symbol: "hammer.fill",
-                                    title: p.map { "\($0.jobNumber) \($0.siteName)" } ?? "Project booking",
+                                    title: operativeBookingTitle(b),
                                     subtitle: operativeBookingClockSubtitle(b, day: day, policy: policy),
                                     otChip: operativeBookingOtChipText(b, policy: policy),
                                     showActions: true,
