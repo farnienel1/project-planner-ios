@@ -810,7 +810,8 @@ struct CreateProjectView: View {
             } catch {
                 await MainActor.run {
                     isLoading = false
-                    errorMessage = "Failed to save project: \(error.localizedDescription). Please try again."
+                    errorMessage = (error as? RecordEditRefusedError)?.message
+                        ?? "Failed to save project: \(error.localizedDescription). Please try again."
                     Feedback.saved(false)
                 }
             }

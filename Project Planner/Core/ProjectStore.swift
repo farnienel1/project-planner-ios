@@ -1035,7 +1035,8 @@ class ProjectStore: ObservableObject {
         
         // Check if save was successful
         switch saveResult {
-        case .success:
+        case .success(let refusal):
+            if let refusal { throw await undoUnsavedCreate(project, refusal: refusal) }
             print("🔥🔥🔥 DEBUG: ✅ Save operation completed successfully")
             if firebaseBackend?.isAuthenticated == true,
                firebaseBackend?.currentOrganization != nil {
@@ -1058,6 +1059,17 @@ class ProjectStore: ObservableObject {
         print("🔥🔥🔥 DEBUG: ========== ADD PROJECT END ==========")
     }
     
+    static let companyNotLoadedMessage = "Not saved: your company has not loaded yet. Please try again."
+
+    /// A new job the server does not have is not a job: it goes off the list and out of the local copy, nobody is told
+    /// about it, and the form stays open with the reason (web `ProjectForm`). It is never sent later on its own, so
+    /// pressing Create again cannot make it twice.
+    private func undoUnsavedCreate(_ job: Project, refusal: String) async -> RecordEditRefusedError {
+        projects.removeAll { $0.id == job.id }
+        try? await persistenceService.saveProjectData(projects: projects, clients: clients)
+        return RecordEditRefusedError(message: refusal)
+    }
+
     func addSmallWorks(_ smallWork: Project) async throws {
         print("🔥🔥🔥 DEBUG: ========== ADD SMALL WORKS START ==========")
         print("🔥🔥🔥 DEBUG: addSmallWorks called with small works: \(smallWork.siteName)")
@@ -1078,16 +1090,8 @@ class ProjectStore: ObservableObject {
         
         guard let organizationId = organizationId,
               let firebaseBackend = firebaseBackend else {
-            print("🔥🔥🔥 DEBUG: ⚠️ Cannot save small works to Firebase - organization not loaded. Keeping local save.")
-            do {
-                try await persistenceService.saveProjectData(projects: projects, clients: clients)
-                print("🔥🔥🔥 DEBUG: ✅ Small Works saved locally while Firebase org is unavailable")
-            } catch {
-                print("🔥🔥🔥 DEBUG: ❌ Failed local save while org unavailable: \(error.localizedDescription)")
-                projects.removeAll { $0.id == smallWork.id }
-                throw error
-            }
-            return
+            print("🔥🔥🔥 DEBUG: ⚠️ Cannot save small works to Firebase - organization not loaded.")
+            throw await undoUnsavedCreate(smallWork, refusal: Self.companyNotLoadedMessage)
         }
         
         // CRITICAL: Ensure user document has organizationId before saving
@@ -1461,8 +1465,7 @@ class ProjectStore: ObservableObject {
 
             guard let organizationId, let firebaseBackend else {
                 print("🔥🔥🔥 DEBUG: ⚠️ Saved locally only (Firebase not available or organisation not loaded)")
-                return changes.clients.contains(where: { $0.mode == .update }) || changes.works.contains(where: { $0.mode == .update })
-                    ? "Not saved: your company has not loaded yet. Please try again." : nil
+                return changes.clients.contains(where: { $0.mode == .update }) || !changes.works.isEmpty ? Self.companyNotLoadedMessage : nil
             }
 
             // Verify and fix user document organizationId before saving

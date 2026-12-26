@@ -807,7 +807,8 @@ struct CreateSmallWorksView: View {
         } catch {
             await MainActor.run {
                 isSaving = false
-                errorMessage = "Failed to save Small Works project: \(error.localizedDescription). Please try again."
+                errorMessage = (error as? RecordEditRefusedError)?.message
+                    ?? "Failed to save Small Works project: \(error.localizedDescription). Please try again."
                 Feedback.saved(false)
             }
         }
