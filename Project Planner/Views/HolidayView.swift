@@ -512,7 +512,8 @@ struct HolidayView: View {
                 onSave: { updated in
                     Task {
                         let slotViolation: String? = await MainActor.run {
-                            guard let u = holidayProfileUser else { return nil }
+                            // Leave settings that were not read say nothing of what fits (as on the website).
+                            guard let u = holidayProfileUser, !u.detailsNotReadHere else { return nil }
                             return leaveFiguresWaitMessage(for: u) ?? AnnualLeavePolicy.slotIncreaseRefusal(
                                 booking: booking,
                                 newTimeSlot: updated.timeSlot,
@@ -675,6 +676,11 @@ struct HolidayView: View {
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(AnnualLeavePalette.red)
                     .accessibilityIdentifier("leave.adjustmentsError")
+            } else if let message = holidayProfileUser?.detailsHereError {
+                Text(message)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(AnnualLeavePalette.red)
+                    .accessibilityIdentifier("leave.detailsError")
             } else if let summary = annualLeaveSummary {
                 // The person's own balance: they may see their own employment type.
                 AnnualLeaveBalanceHero(summary: summary, pendingCaption: "Yours awaiting")
@@ -1818,7 +1824,7 @@ struct HolidayView: View {
 
     /// Validates selected calendar days + duration against current/pending usage (per leave year).
     private func allowanceViolationForProposedSelection(_ startOfDays: Set<Date>) -> String? {
-        guard !startOfDays.isEmpty, let u = holidayProfileUser, leaveFiguresLoaded(for: u) else { return nil }
+        guard !startOfDays.isEmpty, let u = holidayProfileUser, !u.detailsNotReadHere, leaveFiguresLoaded(for: u) else { return nil }
         return AnnualLeavePolicy.requestWarning(
             daySlots: Dictionary(startOfDays.map { day in
                 (day, selectedDaySlots[day] ?? selectedHolidayTimeSlot)

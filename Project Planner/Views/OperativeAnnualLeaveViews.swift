@@ -748,6 +748,12 @@ struct OperativeAnnualLeaveCalendarView: View {
                             .foregroundStyle(AnnualLeavePalette.red)
                             .padding(.horizontal, 16)
                             .accessibilityIdentifier("operativeAnnualLeave.adjustmentsError")
+                    } else if let message = leaveProfileUser?.detailsHereError {
+                        Text(message)
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(AnnualLeavePalette.red)
+                            .padding(.horizontal, 16)
+                            .accessibilityIdentifier("operativeAnnualLeave.detailsError")
                     } else if let summary = annualLeaveSummary {
                         AnnualLeaveBalanceHero(
                             summary: summary,

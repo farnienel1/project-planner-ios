@@ -108,4 +108,35 @@ final class OtherCompanyDetailsSaveTests: XCTestCase {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         return try String(contentsOf: root.appendingPathComponent(path), encoding: .utf8)
     }
+
+    // MARK: Annual leave
+
+    func testLeaveGoesByTheTypeOfThisCompany() throws {
+        func employment(home: String, profile: [String: Any]?, read: Bool = true) throws -> AnnualLeaveEmployment? {
+            try XCTUnwrap(CanonicalBusinessEngine.annualLeaveEmploymentInput(
+                person: ["employmentType": "paye"], payProfileFields: profile, privatePay: false, payProfileRead: read,
+                organizationId: open, homeOrganizationId: home
+            ))
+        }
+        XCTAssertNil(try employment(home: "TEST-B", profile: nil), "no type chosen here: the whole year counts")
+        XCTAssertNil(try employment(home: "TEST-B", profile: nil, read: false))
+        XCTAssertEqual(try employment(home: "TEST-B", profile: ["employmentType": "self_employed"])?.employmentType, "self_employed")
+        XCTAssertEqual(try employment(home: open, profile: nil)?.employmentType, "paye", "a colleague: as before")
+    }
+
+    func testNoLeaveFigureBeforeTheDetailsAreRead() {
+        OtherCompanyDetails.held = HeldMemberDetails(organizationId: open)
+        let unread = person(home: "TEST-B")
+        XCTAssertFalse(AnnualLeaveEmploymentModel().employment(for: unread, backend: FirebaseBackend()).ready)
+        XCTAssertNil(unread.detailsHereError, "still being read")
+        OtherCompanyDetails.held.stopped(refused: false)
+        XCTAssertEqual(person(home: "TEST-B").detailsHereError, CanonicalBusinessEngine.memberDetailsNotLoadedMessage)
+        XCTAssertNil(person(home: open).detailsHereError)
+    }
+
+    func testUnusedLeaveCarriesOverAsThisCompanySays() {
+        XCTAssertEqual(CanonicalBusinessEngine.memberLeaveCarriesOver(stored: nil, companyDefault: true), true)
+        XCTAssertEqual(CanonicalBusinessEngine.memberLeaveCarriesOver(stored: false, companyDefault: true), false)
+        XCTAssertEqual(CanonicalBusinessEngine.memberLeaveCarriesOver(stored: nil, companyDefault: nil), false)
+    }
 }

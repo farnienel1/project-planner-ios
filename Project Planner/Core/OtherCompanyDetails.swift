@@ -180,7 +180,12 @@ enum OtherCompanyDetails {
             read: key.read
         ) else { return nil }
         let parsed = FirebaseBackend.parseAppUserDocument(userId: userId, data: person)
-        return parsed.parsedWithoutRulebook ? nil : PersonDetails(parsed)
+        guard !parsed.parsedWithoutRulebook else { return nil }
+        var details = PersonDetails(parsed)
+        if let carriesOver = CanonicalBusinessEngine.memberLeaveCarriesOver(
+            stored: person["annualLeaveCarriesOver"], companyDefault: key.leaveDefaults?.carriesOver
+        ) { details.annualLeaveCarriesOver = carriesOver }
+        return details
     }
 
     /// The people with the open company's details laid over the ones whose own company is another one; nil when nothing
@@ -362,6 +367,15 @@ extension CanonicalBusinessEngine {
             "read": read.rawValue,
         ]
         return callJSON("organizationDetailsPerson", arguments: [input]) as? [String: Any]
+    }
+
+    /// `memberLeaveCarriesOver({ keptHere, stored, companyDefault })` of somebody whose details are kept here: what is
+    /// stored, else as this company's own setting. Nil when the script did not answer.
+    nonisolated static func memberLeaveCarriesOver(stored: Any?, companyDefault: Bool?) -> Bool? {
+        let input: [String: Any] = [
+            "keptHere": true, "stored": RulebookJSON.orNull(stored), "companyDefault": RulebookJSON.orNull(companyDefault),
+        ]
+        return callJSON("memberLeaveCarriesOver", arguments: [input]) as? Bool
     }
 
     /// `memberDetailText(value, read)`: "…", "Not loaded", "Not set" or the value.

@@ -180,16 +180,21 @@ extension CanonicalBusinessEngine {
         callJSON("annualLeaveAdjustmentAuthorName", arguments: [["createdBy": createdBy], roster]) as? String ?? "Someone"
     }
 
-    /// `annualLeaveEmploymentInput({ person, payProfile, privatePay, payProfileRead })`: the employment-type fields of
-    /// the balance from the person's pay record. `.some(nil)` means unreadable (count the whole year); nil when the
-    /// script did not answer.
+    /// `annualLeaveEmploymentInput({ person, payProfile, privatePay, payProfileRead, organizationId, homeOrganizationId })`:
+    /// the employment-type fields of the balance from the person's pay record. 1.195.0: with both companies given, only the
+    /// open one's pay profile counts for somebody whose own company is another one. `.some(nil)` means unreadable, or no
+    /// type chosen here (count the whole year); nil when the script did not answer.
     nonisolated static func annualLeaveEmploymentInput(
         person: [String: Any],
         payProfileFields: [String: Any]?,
         privatePay: Bool,
-        payProfileRead: Bool
+        payProfileRead: Bool,
+        organizationId: String? = nil,
+        homeOrganizationId: String? = nil
     ) -> AnnualLeaveEmployment?? {
         var input: [String: Any] = ["person": person, "privatePay": privatePay, "payProfileRead": payProfileRead]
+        input["organizationId"] = organizationId
+        input["homeOrganizationId"] = homeOrganizationId
         input["payProfile"] = payProfileFields.map { ["fields": $0] as Any } ?? NSNull()
         let answer = callJSON("annualLeaveEmploymentInput", arguments: [input])
         if answer is NSNull { return .some(nil) }
@@ -272,7 +277,8 @@ nonisolated struct AnnualLeaveEmployment: Hashable, Sendable {
 @MainActor
 extension AnnualLeaveEmployment {
     /// The person's stored type and any scheduled change.
-    /// Leave goes by the type on the person's account, also where another company's pay is shown (as on the website).
+    /// The type on the person's account. Of somebody whose own company is another one it never counts here
+    /// (`annualLeaveEmploymentInput`, 1.195.0).
     init(_ user: AppUser) {
         let account = user.withAccountPay
         self.init(
