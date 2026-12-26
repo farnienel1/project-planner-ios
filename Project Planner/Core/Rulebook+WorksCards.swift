@@ -107,7 +107,8 @@ struct RulebookJobManagerRoster {
 
     /// A users document as the card reads it (`JobManagerCardAccount`). `role` is the level the job manager picker
     /// reads (`AnnualLeaveApproval.rolePayload`, as `JobManagerRulebook.row`), so the card and the picker agree on who
-    /// is a current manager; `organizationId` is the stored one (another company's document is left out).
+    /// is a current manager. Everybody here is on the open company's list, so the company their account names is not given:
+    /// somebody whose own company is another one is named like everybody else, as the picker offers them.
     @MainActor static func accountRow(_ user: AppUser) -> [String: Any] {
         var row: [String: Any] = [
             "id": user.id,
@@ -125,7 +126,6 @@ struct RulebookJobManagerRoster {
             ],
         ]
         if let status = user.status { row["status"] = status }
-        if let organizationId = user.storedOrganizationId { row["organizationId"] = organizationId }
         return row
     }
 

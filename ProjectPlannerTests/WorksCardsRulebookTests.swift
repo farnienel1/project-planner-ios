@@ -203,7 +203,11 @@ final class WorksCardsRulebookTests: XCTestCase {
         XCTAssertEqual(CanonicalBusinessEngine.jobManagerDisplayName(formerOnly, roster: loaded), "", "hidden, never N/A")
 
         let otherCompany = try read("TEST-P-16", ["jobNumber": "TEST-416", "siteName": "TEST-Site", "managerIds": ["TEST-other"]])
-        XCTAssertEqual(CanonicalBusinessEngine.jobManagerDisplayName(otherCompany, roster: loaded), "", "another company's users document is not read")
+        XCTAssertEqual(CanonicalBusinessEngine.jobManagerDisplayName(otherCompany, roster: loaded), "Olga Else", "a manager here whose own company is another one")
+        XCTAssertNil(RulebookJobManagerRoster.accountRow(users[2])["organizationId"])
+        XCTAssertEqual(
+            CanonicalBusinessEngine.jobManagerCandidates(roster: JobManagerRulebook.roster([users[2]]))?.count, 1, "the picker offers her too"
+        )
 
         let placeholder = try read("TEST-P-17", ["jobNumber": "TEST-417", "siteName": "TEST-Site", "manager": "Custom"])
         XCTAssertEqual(CanonicalBusinessEngine.jobManagerDisplayName(placeholder, roster: loaded), "", "never \"Custom Manager\"")
