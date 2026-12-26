@@ -60,6 +60,6 @@ final class UserTypeOfAccountNamingNoCompanyTests: XCTestCase {
         XCTAssertFalse(change.contains("= person.organizationId"))
         XCTAssertTrue(change.contains("creatorUserId: creatorUserId"))
         let backend = try String(contentsOf: root.appendingPathComponent("Project Planner/FirebaseBackend.swift"), encoding: .utf8)
-        XCTAssertTrue(backend.contains("if !belongsByField && !queryAlreadyMatched,"), "the list shows the level it was changed to")
+        XCTAssertTrue(backend.contains("if fieldMissing,\n               memberIndex.memberRoles[userId] != nil || memberIndex.creatorUserId == userId,"), "the list shows the level it was changed to")
     }
 }

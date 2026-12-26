@@ -80,6 +80,51 @@ extension AppUser {
         return user
     }
 
+    /// Somebody whose own company is another one, as the open company has them on every list (web `withLevelHere`): the
+    /// level and the switches of their membership here (`users/{uid}/orgMemberships/{orgId}`), as their own session and
+    /// Edit user on the website read it. A switch it does not hold, and every one where the membership was not read, is
+    /// the standard of the level on this company's own list (`effectivePermissions`). None is ever the one of their other
+    /// company; the two self-manage switches are `organizationSelfManageFlags`. Everybody else is returned as they are.
+    func asOpenCompanyHasThem(
+        organizationId: String,
+        homeOrganizationId: String?,
+        membership: [String: Any]?,
+        membersRole: String?,
+        creatorUserId: String?
+    ) -> AppUser {
+        guard let homeOrganizationId,
+              CanonicalBusinessEngine.ownCompanyIsAnother(organizationId: organizationId, homeOrganizationId: homeOrganizationId) else { return self }
+        let account: [String: Any] = ["organizationId": homeOrganizationId]
+        var user = self
+        let isListed = membersRole != nil || (creatorUserId ?? "").trimmingCharacters(in: .whitespacesAndNewlines) == id
+        if membership != nil || isListed,
+           let level = CanonicalBusinessEngine.organizationLevelFor(
+               organizationId: organizationId,
+               userId: id,
+               user: account,
+               membership: membership.flatMap {
+                   FirebaseBackend.firestoreJSON(OrgMembershipSwitches.sayingItsLevel($0, listedRole: membersRole)) as? [String: Any]
+               },
+               membersRole: membersRole,
+               creatorUserId: creatorUserId
+           ),
+           level.source != "users" {
+            let held = OrgMembershipSwitches.held(membership)
+            let standard = CanonicalBusinessEngine.effectivePermissions(
+                ["role": level.level.rawValue, "isSuperAdmin": level.isSuperAdmin], level: level.level
+            ) ?? [:]
+            user.permissions = UserPermissions().applying(standard).applying(held)
+            user = user.atOrganizationLevel(level)
+            // What the account stores says their level in the other company.
+            user.operativeModeStored = held["operativeMode"] ?? (level.level == .operative)
+            user.storedLevelFlags = nil
+            user.storedRoleText = nil
+        }
+        return user.applyingOrganizationSelfManageFlags(
+            organizationId: organizationId, userDocument: account, membership: membership, creatorUserId: creatorUserId
+        )
+    }
+
     /// This person shown at `level` in the open organisation (`organizationLevelFor`). Only the in-memory roster row
     /// changes; their users document (another company's) is never rewritten from it.
     func atOrganizationLevel(_ level: RulebookOrgRosterLevel) -> AppUser {
@@ -102,5 +147,36 @@ extension AppUser {
         }
         user.isSuperAdmin = level.isSuperAdmin
         return user
+    }
+}
+
+/// The switches a membership (`users/{uid}/orgMemberships/{orgId}`) holds, as it is stored.
+nonisolated enum OrgMembershipSwitches {
+    /// Each switch it holds, in its map or beside it (web `membershipTogglesHeld`). One it does not hold is left out.
+    static func held(_ membership: [String: Any]?) -> [String: Bool] {
+        guard let membership else { return [:] }
+        let nested = membership["permissions"] as? [String: Any] ?? [:]
+        let keys = CanonicalBusinessEngine.constant("ORG_MEMBERSHIP_PERMISSION_KEYS", as: [String].self) ?? UserPermissions.rulebookFields
+        var out: [String: Bool] = [:]
+        for key in keys {
+            if let value = (nested[key] as? Bool) ?? (membership[key] as? Bool) { out[key] = value }
+        }
+        return out
+    }
+
+    /// A membership with no role, whose switches say no level either, has the level of this company's own list, as web
+    /// `membershipLevel`; an admin on the list is one there whatever the switches say.
+    static func sayingItsLevel(_ membership: [String: Any], listedRole: String?) -> [String: Any] {
+        let role = (membership["role"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard role.isEmpty || role.lowercased() == "member", let listedRole else { return membership }
+        let switches = held(membership)
+        let listedAdmin = CanonicalBusinessEngine.organizationLevelFor(
+            organizationId: "-", userId: "-", user: nil, membership: nil, membersRole: listedRole, creatorUserId: nil
+        )?.level == .admin
+        let saysAdmin = switches["adminAccess"] == true || membership["isSuperAdmin"] as? Bool == true
+        if saysAdmin || (!listedAdmin && (switches["operativeMode"] == true || switches["manager"] == true)) { return membership }
+        var out = membership
+        out["role"] = listedRole
+        return out
     }
 }

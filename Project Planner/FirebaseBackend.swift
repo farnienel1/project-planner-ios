@@ -5435,6 +5435,15 @@ class FirebaseBackend: ObservableObject {
         print("🔥🔥🔥 DEBUG: Found \(documentsById.count) user documents for organisation \(orgId)")
 
         var users: [AppUser] = []
+        // Nobody of this company costs a read here: only whose own company is another one.
+        let memberships = await membershipsHere(
+            of: documentsById.filter { row in
+                !row.value.matchedOrganizationQuery && CanonicalBusinessEngine.ownCompanyIsAnother(
+                    organizationId: orgId, homeOrganizationId: organizationIdFromFirestore(row.value.data["organizationId"])
+                )
+            }.map(\.key),
+            organizationId: orgId
+        )
 
         for (userId, collected) in documentsById {
             let data = collected.data
@@ -5462,10 +5471,10 @@ class FirebaseBackend: ObservableObject {
                 user.organizationId = orgId
             }
             // RULEBOOK 1.11.0 §11 `organizationLevelFor`: a profile whose `organizationId` is another company is shown
-            // at its level here (membership, else `members` role; the creator is super admin) — never at that
-            // company's flags. The document is not rewritten from this. 1.191.0 (point 97): an account that names no company
-            // too: this company's list is where its level is changed.
-            if !belongsByField && !queryAlreadyMatched,
+            // at its level and with its switches here (membership, else `members` role; the creator is super admin) —
+            // never with that company's. The document is not rewritten from this. 1.191.0 (point 97): an account that names
+            // no company has the level of this company's list too: this company's list is where it is changed.
+            if fieldMissing,
                memberIndex.memberRoles[userId] != nil || memberIndex.creatorUserId == userId,
                let level = CanonicalBusinessEngine.organizationLevelFor(
                    organizationId: orgId,
@@ -5477,6 +5486,14 @@ class FirebaseBackend: ObservableObject {
                ),
                level.source != "users" {
                 user = user.atOrganizationLevel(level)
+            } else if !queryAlreadyMatched {
+                user = user.asOpenCompanyHasThem(
+                    organizationId: orgId,
+                    homeOrganizationId: storedOrganizationId,
+                    membership: memberships[userId],
+                    membersRole: memberIndex.memberRoles[userId],
+                    creatorUserId: memberIndex.creatorUserId
+                )
             }
 
             users.append(user)
@@ -5496,6 +5513,46 @@ class FirebaseBackend: ObservableObject {
             userIdAliases: userIdAliases,
             anchoredUserIds: Set(anchoredUserIds),
             documents: users
+        )
+    }
+
+    /// The memberships of the open company of these people (`users/{uid}/orgMemberships/{orgId}`), as they are stored. One
+    /// that does not exist, or that this person may not read (only admins may read somebody else's), is left out.
+    private func membershipsHere(of userIds: [String], organizationId: String) async -> [String: [String: Any]] {
+        guard !userIds.isEmpty else { return [:] }
+        let snapshots = await withTaskGroup(of: (String, DocumentSnapshot?).self) { group -> [(String, DocumentSnapshot?)] in
+            for userId in userIds {
+                let ref = db.collection("users").document(userId).collection("orgMemberships").document(organizationId)
+                group.addTask { (userId, await Self.membershipSnapshot(ref)) }
+            }
+            var found: [(String, DocumentSnapshot?)] = []
+            for await row in group { found.append(row) }
+            return found
+        }
+        var memberships: [String: [String: Any]] = [:]
+        for (userId, snapshot) in snapshots {
+            if let data = snapshot?.data() { memberships[userId] = data }
+        }
+        return memberships
+    }
+
+    private nonisolated static func membershipSnapshot(_ ref: DocumentReference) async -> DocumentSnapshot? {
+        if let server = try? await readDocumentFromServer(ref, timeoutSeconds: 4) { return server }
+        return try? await ref.getDocument(source: .cache)
+    }
+
+    /// Somebody's own document, read by itself, as the open company has them (`asOpenCompanyHasThem`).
+    func asOpenCompanyHasThem(_ user: AppUser, organizationId: String) async -> AppUser {
+        let orgId = normalizedOrganizationId(organizationId)
+        guard CanonicalBusinessEngine.ownCompanyIsAnother(organizationId: orgId, homeOrganizationId: user.storedOrganizationId) else { return user }
+        let memberships = await membershipsHere(of: [user.id], organizationId: orgId)
+        let list = await companyMemberListNow(organizationId: orgId)
+        return user.asOpenCompanyHasThem(
+            organizationId: orgId,
+            homeOrganizationId: user.storedOrganizationId,
+            membership: memberships[user.id],
+            membersRole: list?.members[user.id],
+            creatorUserId: list?.creatorUserId
         )
     }
 

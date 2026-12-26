@@ -1610,7 +1610,7 @@ class UserStore: ObservableObject {
             switch LaunchStartupPolicy.rosterAbsenceDecision(read, anchored: anchoredIds.contains(id)) {
             case .keep:
                 if case .present(let user) = probe {
-                    byId[id] = user
+                    byId[id] = await firebaseBackend.asOpenCompanyHasThem(user, organizationId: organizationId)
                 } else {
                     print("🔥🔥🔥 DEBUG: ROSTER_KEPT \(byId[id]?.email ?? id) — this fetch missed them and their document was not confirmed gone")
                 }
