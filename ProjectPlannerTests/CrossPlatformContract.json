@@ -142941,6 +142941,241 @@
     },
     {
       "function": "qualificationRowPlan",
+      "name": "1.199.0: a row on the email this company gave them",
+      "input": {
+        "person": {
+          "id": "u-ann",
+          "email": "ann@site.test"
+        },
+        "viewerLevel": "admin",
+        "operatives": [
+          {
+            "id": "OP-1",
+            "email": " Ann@here.test"
+          }
+        ],
+        "users": [
+          {
+            "id": "u-ann",
+            "email": "ann@site.test",
+            "firstName": "Ann",
+            "surname": "Lee",
+            "formerUserIds": [
+              "u-ann-old"
+            ]
+          }
+        ],
+        "emailClaims": {
+          "ann@here.test": "U-ANN"
+        },
+        "listLoaded": true
+      },
+      "expected": {
+        "decision": "existing",
+        "rowId": "OP-1",
+        "viewerMayCreate": true,
+        "message": null
+      }
+    },
+    {
+      "function": "qualificationRowPlan",
+      "name": "1.199.0: that email is a colleague’s",
+      "input": {
+        "person": {
+          "id": "u-ann",
+          "email": "ann@site.test"
+        },
+        "viewerLevel": "admin",
+        "operatives": [
+          {
+            "id": "OP-1",
+            "email": " Ann@here.test"
+          }
+        ],
+        "users": [
+          {
+            "id": "u-ann",
+            "email": "ann@site.test",
+            "firstName": "Ann",
+            "surname": "Lee",
+            "formerUserIds": [
+              "u-ann-old"
+            ]
+          }
+        ],
+        "emailClaims": {
+          "ann@here.test": "u-sam"
+        },
+        "listLoaded": true
+      },
+      "expected": {
+        "decision": "create",
+        "rowId": "u-ann",
+        "viewerMayCreate": true,
+        "message": null
+      }
+    },
+    {
+      "function": "qualificationRowPlan",
+      "name": "1.199.0: that row is linked to somebody else",
+      "input": {
+        "person": {
+          "id": "u-ann",
+          "email": "ann@site.test"
+        },
+        "viewerLevel": "admin",
+        "operatives": [
+          {
+            "id": "OP-1",
+            "email": " Ann@here.test",
+            "linkedUserId": "u-gone"
+          }
+        ],
+        "users": [
+          {
+            "id": "u-ann",
+            "email": "ann@site.test",
+            "firstName": "Ann",
+            "surname": "Lee",
+            "formerUserIds": [
+              "u-ann-old"
+            ]
+          }
+        ],
+        "emailClaims": {
+          "ann@here.test": "u-ann"
+        },
+        "listLoaded": true
+      },
+      "expected": {
+        "decision": "create",
+        "rowId": "u-ann",
+        "viewerMayCreate": true,
+        "message": null
+      }
+    },
+    {
+      "function": "qualificationRowPlan",
+      "name": "1.199.0: an operative is still sent to an admin",
+      "input": {
+        "person": {
+          "id": "u-ann",
+          "email": "ann@site.test"
+        },
+        "viewerLevel": "operative",
+        "operatives": [
+          {
+            "id": "OP-1",
+            "email": " Ann@here.test"
+          }
+        ],
+        "users": [
+          {
+            "id": "u-ann",
+            "email": "ann@site.test",
+            "firstName": "Ann",
+            "surname": "Lee",
+            "formerUserIds": [
+              "u-ann-old"
+            ]
+          }
+        ],
+        "emailClaims": {
+          "ann@here.test": "u-ann"
+        },
+        "listLoaded": true
+      },
+      "expected": {
+        "decision": "create",
+        "rowId": "u-ann",
+        "viewerMayCreate": false,
+        "message": "Your account is not linked to an operative profile yet. Ask an admin to link it in Manage Users."
+      }
+    },
+    {
+      "function": "operativeRowsForPerson",
+      "name": "the row on the email of their account",
+      "input": {
+        "person": {
+          "id": "u-ann",
+          "email": "ann@site.test"
+        },
+        "operatives": [
+          {
+            "id": "OP-1",
+            "email": "ann@here.test"
+          },
+          {
+            "id": "OP-2",
+            "email": "ann@site.test"
+          }
+        ],
+        "roster": [
+          {
+            "id": "u-ann",
+            "email": "ann@site.test",
+            "firstName": "Ann",
+            "surname": "Lee",
+            "formerUserIds": [
+              "u-ann-old"
+            ]
+          }
+        ],
+        "emailClaims": null
+      },
+      "expected": [
+        {
+          "id": "OP-2",
+          "email": "ann@site.test"
+        }
+      ]
+    },
+    {
+      "function": "operativeRowsForPerson",
+      "name": "1.199.0: and the row on the email this company gave them",
+      "input": {
+        "person": {
+          "id": "u-ann",
+          "email": "ann@site.test"
+        },
+        "operatives": [
+          {
+            "id": "OP-1",
+            "email": "ann@here.test"
+          },
+          {
+            "id": "OP-2",
+            "email": "ann@site.test"
+          }
+        ],
+        "roster": [
+          {
+            "id": "u-ann",
+            "email": "ann@site.test",
+            "firstName": "Ann",
+            "surname": "Lee",
+            "formerUserIds": [
+              "u-ann-old"
+            ]
+          }
+        ],
+        "emailClaims": {
+          "ann@here.test": "u-ann"
+        }
+      },
+      "expected": [
+        {
+          "id": "OP-1",
+          "email": "ann@here.test"
+        },
+        {
+          "id": "OP-2",
+          "email": "ann@site.test"
+        }
+      ]
+    },
+    {
+      "function": "qualificationRowPlan",
       "name": "a colleague of the same name is not them",
       "input": {
         "person": {
@@ -143123,6 +143358,141 @@
         }
       },
       "expected": null
+    },
+    {
+      "function": "operativeRowDuplicateOf",
+      "name": "1.199.0: they have a row on the email this company gave them",
+      "input": {
+        "organizationId": "org-1",
+        "operatives": [
+          {
+            "id": "OP-1",
+            "data": {
+              "organizationId": "org-1",
+              "passwordSet": true,
+              "email": "ann@here.test"
+            }
+          }
+        ],
+        "users": [
+          {
+            "id": "u-ann",
+            "data": {
+              "organizationId": "org-1",
+              "passwordSet": true,
+              "email": "ann@site.test",
+              "firstName": "Ann",
+              "surname": "Lee",
+              "formerUserIds": [
+                "u-ann-old"
+              ]
+            }
+          }
+        ],
+        "matchUsersByEmail": true,
+        "draft": {
+          "id": "u-ann",
+          "email": "ann@site.test"
+        },
+        "companyEmailClaims": {
+          "ann@here.test": "u-ann"
+        }
+      },
+      "expected": {
+        "existingRowId": "OP-1",
+        "reason": "account",
+        "accountId": "u-ann"
+      }
+    },
+    {
+      "function": "operativeRowDuplicateOf",
+      "name": "1.199.0: the email this company gave them is typed",
+      "input": {
+        "organizationId": "org-1",
+        "operatives": [
+          {
+            "id": "OP-1",
+            "data": {
+              "organizationId": "org-1",
+              "passwordSet": true,
+              "email": "ann@site.test"
+            }
+          }
+        ],
+        "users": [
+          {
+            "id": "u-ann",
+            "data": {
+              "organizationId": "org-1",
+              "passwordSet": true,
+              "email": "ann@site.test",
+              "firstName": "Ann",
+              "surname": "Lee",
+              "formerUserIds": [
+                "u-ann-old"
+              ]
+            }
+          }
+        ],
+        "matchUsersByEmail": true,
+        "draft": {
+          "id": "OP-2",
+          "email": "Ann@here.test"
+        },
+        "companyEmailClaims": {
+          "ann@here.test": "u-ann"
+        }
+      },
+      "expected": {
+        "existingRowId": "OP-1",
+        "reason": "account",
+        "accountId": "u-ann"
+      }
+    },
+    {
+      "function": "operativeRowDuplicateOf",
+      "name": "1.199.0: the account’s own email is typed, their own company is another one",
+      "input": {
+        "organizationId": "org-1",
+        "operatives": [
+          {
+            "id": "OP-1",
+            "data": {
+              "organizationId": "org-1",
+              "passwordSet": true,
+              "email": "ann@here.test"
+            }
+          }
+        ],
+        "users": [
+          {
+            "id": "u-ann",
+            "data": {
+              "organizationId": "org-2",
+              "passwordSet": true,
+              "email": "ann@site.test",
+              "firstName": "Ann",
+              "surname": "Lee",
+              "formerUserIds": [
+                "u-ann-old"
+              ]
+            }
+          }
+        ],
+        "matchUsersByEmail": true,
+        "draft": {
+          "id": "OP-2",
+          "email": "ann@site.test"
+        },
+        "companyEmailClaims": {
+          "ann@here.test": "u-ann"
+        }
+      },
+      "expected": {
+        "existingRowId": "OP-1",
+        "reason": "account",
+        "accountId": "u-ann"
+      }
     },
     {
       "function": "operativeRowDuplicateOf",

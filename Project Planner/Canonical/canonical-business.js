@@ -12146,6 +12146,29 @@ var ProjectPlannerCanonical = (() => {
     };
   }
 
+  // lib/canonical/operativeRowGiven.ts
+  function operativeRowGiver(emailClaims, accounts) {
+    if (!emailClaims) return () => "";
+    const ids = /* @__PURE__ */ new Set();
+    const owners = /* @__PURE__ */ new Map();
+    for (const account of accounts ?? []) {
+      const id2 = idKey(account?.id);
+      if (!account || !id2 || personSignUpPending(account)) continue;
+      ids.add(id2);
+      const email = idKey(account.email);
+      if (email) owners.set(email, (owners.get(email) ?? /* @__PURE__ */ new Set()).add(id2));
+    }
+    return (row4) => {
+      const email = idKey(row4.email);
+      const claimed = email ? idKey(emailClaims[email]) : "";
+      if (!claimed) return "";
+      const link = idKey(row4.linkedUserId) || idKey(row4.userId) || idKey(row4.uid) || (ids.has(idKey(row4.id)) ? idKey(row4.id) : "");
+      if (link !== "" && link !== claimed) return "";
+      const own = owners.get(email);
+      return own && !own.has(claimed) ? "" : claimed;
+    };
+  }
+
   // lib/canonical/taskPeople.ts
   function text5(value) {
     return typeof value === "string" ? value.trim() : "";
@@ -12489,7 +12512,7 @@ var ProjectPlannerCanonical = (() => {
     if (!roster.some((row4) => trimId(row4?.id).toLowerCase() === personId2.toLowerCase())) {
       roster.push({ id: personId2, email: input.person.email ?? "" });
     }
-    return operativeRowsByPerson({ operatives: input.operatives, roster })(personId2);
+    return operativeRowsByPerson({ operatives: input.operatives, roster, emailClaims: input.emailClaims })(personId2);
   }
   function operativeRowsByPerson(input) {
     const rows5 = (input.operatives || []).filter(
@@ -12497,11 +12520,14 @@ var ProjectPlannerCanonical = (() => {
     );
     const index = taskPersonIndex({ managers: [], operatives: rows5, roster: input.roster });
     const byKey = /* @__PURE__ */ new Map();
+    const givenTo = operativeRowGiver(input.emailClaims, input.roster);
     for (const row4 of rows5) {
-      const key11 = index.keyOf("operative", row4.id);
-      const own = byKey.get(key11);
-      if (own) own.push(row4);
-      else byKey.set(key11, [row4]);
+      const given3 = givenTo(row4);
+      for (const key11 of /* @__PURE__ */ new Set([index.keyOf("operative", row4.id), ...given3 ? [index.keyOf("operative", given3)] : []])) {
+        const own = byKey.get(key11);
+        if (own) own.push(row4);
+        else byKey.set(key11, [row4]);
+      }
     }
     return (personId2) => {
       const id2 = trimId(personId2);
@@ -26974,8 +27000,8 @@ Replace the booking anyway?`,
   // lib/canonical/rulebookStamp.ts
   function rulebookStamp() {
     return {
-      version: true ? "1.198.0" : "",
-      sha256: true ? "40a6c1398971714a43d513dce686926b3cd27576e95bfa13b0dd52d256e39e3f" : ""
+      version: true ? "1.199.0" : "",
+      sha256: true ? "4307884363950fc5ac058cc70f59160c35f328ab92b65d731c03a11927028ea8" : ""
     };
   }
   function rulebookVersionLabel(version) {
@@ -46256,7 +46282,8 @@ Replace the booking anyway?`,
     for (const account of users) if (!logins.has(idKey(account.id))) oldEmails.delete(idKey(account.email));
     oldEmails.delete("");
     const ownNames = /* @__PURE__ */ new Set(["", name, ...users.filter((account) => logins.has(idKey(account.id))).map(fullName)]);
-    const row4 = timesheetLinkedOperative(person, rows5) ?? rows5.find((entry) => idKey(entry.id) === idKey(person.id)) ?? preferred(rows5.filter((entry) => logins.has(idKey(entry.id)) || logins.has(named(entry)))) ?? preferred(rows5.filter((entry) => oldEmails.has(idKey(entry.email)) && ownNames.has(fullName(entry)))) ?? null;
+    const givenTo = operativeRowGiver(input.emailClaims, users.filter((account) => !logins.has(idKey(account.id))));
+    const row4 = timesheetLinkedOperative(person, rows5) ?? rows5.find((entry) => idKey(entry.id) === idKey(person.id)) ?? preferred(rows5.filter((entry) => logins.has(idKey(entry.id)) || logins.has(named(entry)))) ?? preferred(rows5.filter((entry) => oldEmails.has(idKey(entry.email)) && ownNames.has(fullName(entry)))) ?? preferred(rows5.filter((entry) => logins.has(givenTo(entry)))) ?? null;
     return { row: row4, colleaguesRow: row4 || !email ? null : others.find((entry) => idKey(entry.email) === email) ?? null };
   }
 
@@ -46342,13 +46369,18 @@ Replace the booking anyway?`,
       }
     }
     if (stored) return null;
-    const person = input.users.find((row4) => draftKey !== "" && normalizeDocumentId(row4.id) === draftKey) ?? input.users.find((row4) => accountId !== "" && normalizeDocumentId(row4.id) === normalizeDocumentId(accountId));
+    const known2 = input.users.find((row4) => draftKey !== "" && normalizeDocumentId(row4.id) === draftKey) ?? input.users.find((row4) => accountId !== "" && normalizeDocumentId(row4.id) === normalizeDocumentId(accountId));
+    const claims = known2 ? null : input.companyEmailClaims;
+    const onEmail = claims ? input.users.filter((row4) => emailOf(row4.data) === email) : [];
+    const given3 = onEmail.length === 0 ? normalizeDocumentId(text83(claims?.[email])) : "";
+    const person = known2 ?? (onEmail.length === 1 ? onEmail[0] : input.users.find((row4) => given3 !== "" && normalizeDocumentId(row4.id) === given3));
     if (!person || isGhostUser(person.data) || isAnonymisedDeletedProfile(person.data)) return null;
     const read = (row4) => ({ ...row4.data, id: row4.id });
     const own = operativeRowOfPerson({
-      person: { ...read(person), email },
+      person: { ...read(person), ...known2 ? { email } : {} },
       operatives: others.map(read),
-      users: input.users.map((row4) => read(row4))
+      users: input.users.map((row4) => read(row4)),
+      emailClaims: input.companyEmailClaims
     });
     return own.row ? { existingRowId: own.row.id, reason: "account", accountId: person.id } : null;
   }
@@ -68071,7 +68103,8 @@ Add: ${secondBookingTimeLabel(request)}?`
     const viewerMayCreate = input?.viewerLevel === "admin" || input?.viewerLevel === "manager";
     const none = (message) => ({ decision: "none", rowId: null, viewerMayCreate, message });
     const id2 = text104(input?.person?.id);
-    const own = input?.person ? operativeRowOfPerson({ person: input.person, operatives: input.operatives ?? [], users: input.users }) : null;
+    const emailClaims = input?.viewerLevel === "operative" ? null : input?.emailClaims;
+    const own = input?.person ? operativeRowOfPerson({ person: input.person, operatives: input.operatives ?? [], users: input.users, emailClaims }) : null;
     if (own?.row) return { decision: "existing", rowId: own.row.id, viewerMayCreate, message: null };
     if (!id2 || !text104(input?.person?.email)) return none(QUALIFICATION_ROW_NOT_LINKED_MESSAGE);
     if (!input.listLoaded) return { decision: "wait", rowId: null, viewerMayCreate, message: OPERATIVE_ROWS_NOT_LOADED_MESSAGE };
