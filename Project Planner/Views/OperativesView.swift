@@ -107,7 +107,7 @@ struct OperativesView: View {
                         .accessibilityIdentifier("operatives.gobacktoprevioustab")
                 }
                 ToolbarItemGroup(placement: .topBarTrailing) {
-                    if userStore.canViewOperatives() {
+                    if userStore.canAddOperatives() {
                         Button {
                             showingAddOperative = true
                         } label: {

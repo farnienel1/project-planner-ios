@@ -63,12 +63,13 @@ extension UserStore {
     struct EmailClaimUnread: Error {}
 
     /// The signed-in account is a manager with the Operatives permission (not an admin): RULEBOOK 1.31.0 owner decision 7
-    /// lets them add, edit, deactivate and delete operatives only (`userDeleteRefusal` `actorManagesOperatives`).
+    /// lets them add, edit, deactivate and delete operatives only (`userDeleteRefusal` `actorManagesOperatives`). Not where
+    /// their own company is another one: the rules refuse it there.
     var actorManagesOperativesOnly: Bool {
         guard let me = currentUser else { return false }
         let role = Self.staffAccountRole(for: me)
         if role.isOperativeMode || role.isAdmin || role.isSuperAdmin { return false }
-        return role.isManager && me.effectivePermissions.operatives
+        return role.isManager && me.effectivePermissions.operatives && !visitsAsOperativesManager(me)
     }
 
     /// RULEBOOK 1.31.0 §11 `jobManagerRemovalWrites`: when `change` takes `person` off their jobs (made an operative,

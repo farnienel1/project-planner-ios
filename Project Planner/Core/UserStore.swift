@@ -836,6 +836,42 @@ class UserStore: ObservableObject {
         )
     }
 
+    /// Saves the open company's own name for a person and nothing else: `memberNames/{uid}` (`memberNameWriteFields`). For
+    /// an Operatives manager whose own company is another one (`canEditNameAndQualifications`), whom the rules refuse the
+    /// person's account. False with `errorMessage` set when it was not saved.
+    func saveNameHere(of user: AppUser, firstName: String, surname: String) async -> Bool {
+        errorMessage = nil
+        guard let firebaseBackend, let organizationId = firebaseBackend.currentOrganization?.firestoreDocumentId else {
+            errorMessage = "Organization not loaded. Please wait a moment and try again."
+            return false
+        }
+        let previous = rosterRow(for: user.id) ?? user
+        let entry: [String: Any]
+        do {
+            // With no company of their own named, the plan is this company's entry only, never the account's name.
+            let plan = try firebaseBackend.nameEditPlan(
+                subjectUserId: previous.id, firstName: firstName, surname: surname, previous: previous, homeOrganizationId: nil
+            )
+            guard let fields = plan.entryFields else { return true }
+            try await firebaseBackend.commitNameEntry(plan)
+            entry = fields
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+        guard memberNamesOrganizationId == organizationId,
+              firebaseBackend.currentOrganization?.firestoreDocumentId == organizationId else { return true }
+        // Shown at once; the listener on the company's names brings the same.
+        var names = memberNames
+        names[previous.id.lowercased()] = [
+            "userId": previous.id,
+            "firstName": (entry["firstName"] as? String) ?? "",
+            "surname": (entry["surname"] as? String) ?? "",
+        ]
+        applyMemberNames(names)
+        return true
+    }
+
     /// The open organisation is known: the own read and a roster overlay left loading with no organisation start now.
     private func organizationDidLoadForPay() {
         scheduleOwnPayOverlay()
@@ -2591,7 +2627,8 @@ class UserStore: ObservableObject {
     /// make its fields editable (`EditUserView.canEditPermissionsMatrix`), so the button never opens a read-only form.
     /// The Super Admin's (or the creator's) profile is edited only by that person; everyone else follows
     /// `canEditTargetUserPermissions` (admins; an Operatives manager for operatives). `opened` is the row the screen
-    /// was opened with when it can differ from the live roster row.
+    /// was opened with when it can differ from the live roster row. An Operatives manager whose own company is another one
+    /// opens it for the name and the qualifications only (`canEditNameAndQualifications`).
     func canOpenEditProfile(_ target: AppUser, opened: AppUser? = nil) -> Bool {
         let openedRow = opened ?? target
         let isSuperAdminProfile = openedRow.isSuperAdmin || target.isSuperAdmin || isOrganizationCreator(userId: openedRow.id)
@@ -2599,7 +2636,7 @@ class UserStore: ObservableObject {
             guard let viewer = currentUser, viewer.id == openedRow.id else { return false }
             return canEditTargetUserPermissions(target)
         }
-        return canEditTargetUserPermissions(target)
+        return canEditTargetUserPermissions(target) || canEditNameAndQualifications(target, opened: openedRow)
     }
 
     func canEditTargetUserPermissions(_ target: AppUser) -> Bool {
@@ -2612,6 +2649,7 @@ class UserStore: ObservableObject {
         if acting.permissions.operativeMode { return false }
         if hasAdminAccess() { return true }
         if isActingManagerOperativeManagementOnly() {
+            if isVisitingOperativesManager { return false }
             return target.permissions.operativeMode || target.role == .operative
         }
         return false
@@ -4826,7 +4864,8 @@ class UserStore: ObservableObject {
             writerIsAdmin: writer.isSuperAdmin || writer.permissions.adminAccess
                 || (writer.role == .admin && !writer.permissions.operativeMode),
             writerIsManager: writer.permissions.manager || writer.role == .manager,
-            writerHasOperativesAccess: writer.permissions.operatives,
+            // The rules refuse the pay of an Operatives manager whose own company is another one.
+            writerHasOperativesAccess: writer.permissions.operatives && !visitsAsOperativesManager(writer),
             writerIsOperativeMode: writer.permissions.operativeMode,
             subjectUserId: subjectUserId,
             subjectIsOperative: subjectIsOperative,

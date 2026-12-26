@@ -1022,8 +1022,9 @@ struct ManageUserRowView: View {
     }
     
     /// Password reset on the row: anyone who has completed signup, except only a super admin may reset another super admin.
+    /// Not for an Operatives manager whose own company is another one: the reset writes an invitation, which the rules refuse.
     private var canShowPasswordResetOnRow: Bool {
-        guard user.passwordSet else { return false }
+        guard user.passwordSet, !userStore.isVisitingOperativesManager else { return false }
         if user.isSuperAdmin {
             return userStore.currentUser?.isSuperAdmin == true
         }
@@ -1679,14 +1680,20 @@ struct EditUserView: View {
     }
     
     private var isManagerOperativeOnly: Bool {
-        userStore.isActingManagerOperativeManagementOnly()
+        userStore.isActingManagerOperativeManagementOnly() && !userStore.isVisitingOperativesManager
     }
     
     private var canEditPermissionsMatrix: Bool {
         // RULEBOOK 1.31.0: the Super Admin edits their own profile (photo, name, contact); their permissions stay
         // locked (the save skips them on a Super Admin profile). Nobody else edits the Super Admin.
         // One test with the profile summary's "Edit profile" button (`UserStore.canOpenEditProfile`).
-        userStore.canOpenEditProfile(displayedUser, opened: user)
+        userStore.canOpenEditProfile(displayedUser, opened: user) && !editsNameAndQualificationsOnly
+    }
+
+    /// The person at the screen is a manager with Operatives whose own company is another one: this page is then the name
+    /// this company uses and the qualifications, which is all the security rules take from them.
+    private var editsNameAndQualificationsOnly: Bool {
+        userStore.canEditNameAndQualifications(displayedUser, opened: user)
     }
 
     /// Super Admin profile: the flag, or the organisation creator when those ids have drifted apart.
@@ -1848,6 +1855,11 @@ struct EditUserView: View {
     private var identityDirty: Bool {
         guard canEditIdentityDetails else { return false }
         return identityDraft != UserIdentityDraft(openedUser)
+    }
+
+    private var nameHereDirty: Bool {
+        let opened = UserIdentityDraft(openedUser)
+        return identityDraft.firstName != opened.firstName || identityDraft.surname != opened.surname
     }
 
     /// The four contact boxes as on screen.
@@ -2335,6 +2347,7 @@ struct EditUserView: View {
     }
 
     private var hasChanges: Bool {
+        if editsNameAndQualificationsOnly { return nameHereDirty }
         if canUseAdminAccountTools && !isViewingSuperAdminProfile && accountTypeRepair != nil { return true }
         if employmentStartDateDirty { return true }
         if invitationHere?.unsaved.isEmpty == false { return true }
@@ -2532,7 +2545,7 @@ struct EditUserView: View {
             showingQualificationsEditor: $showingQualificationsEditor,
             operativeForQualificationsEditor: $operativeForQualificationsEditor,
             linkedOperative: linkedOperativeForUser,
-            canEditPermissionsMatrix: canEditPermissionsMatrix,
+            canEditPermissionsMatrix: canEditPermissionsMatrix || editsNameAndQualificationsOnly,
             operativeStore: operativeStore,
             firebaseBackend: firebaseBackend,
             userStore: userStore,
@@ -2640,8 +2653,12 @@ struct EditUserView: View {
                     .padding(.top, 12)
                     .accessibilityIdentifier("editUser.payLoading")
                 }
-                editUserFormSections
-                    .disabled(payRecordLoading)
+                if editsNameAndQualificationsOnly {
+                    nameAndQualificationsSections
+                } else {
+                    editUserFormSections
+                        .disabled(payRecordLoading)
+                }
             }
         }
         .onAppear(perform: syncEditUserDraftsFromStore)
@@ -2676,12 +2693,13 @@ struct EditUserView: View {
         if let saveErrorMessage, !saveErrorMessage.isEmpty { return saveErrorMessage }
         if let lineManagerRequiredMessage { return lineManagerRequiredMessage }
         if let payRateFieldError, !payRateFieldError.isEmpty { return payRateFieldError }
-        return displayedUser.detailsHereError
+        // The page with the name and the qualifications only shows none of those details and saves none.
+        return editsNameAndQualificationsOnly ? nil : displayedUser.detailsHereError
     }
 
     @ViewBuilder
     private var editUserSaveFooter: some View {
-        if canEditPermissionsMatrix, hasChanges || editUserSaveBlockingMessage != nil {
+        if canEditPermissionsMatrix || editsNameAndQualificationsOnly, hasChanges || editUserSaveBlockingMessage != nil {
             VStack(alignment: .leading, spacing: 8) {
                 if let message = editUserSaveBlockingMessage {
                     Text(message)
@@ -2755,6 +2773,52 @@ struct EditUserView: View {
         .padding(.bottom, 32)
     }
 
+    /// The page for `editsNameAndQualificationsOnly`: the same two rows, each where the whole page has it.
+    private var nameAndQualificationsSections: some View {
+        VStack(spacing: 18) {
+            userInfoHeader
+            VStack(alignment: .leading, spacing: 8) {
+                ManageUserSectionTitle(text: "User details")
+                ManageUserCard {
+                    VStack(spacing: 0) {
+                        ManageUserNameEditRow(firstName: $editFirstName, surname: $editSurname)
+                        nameHereNote
+                    }
+                }
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                ManageUserSectionTitle(text: operativeSetupSectionTitle)
+                ManageUserCard { qualificationsRow }
+            }
+        }
+        .padding(.horizontal, 18)
+        .padding(.bottom, 32)
+    }
+
+    /// Whose name it is, or why it cannot be changed.
+    private var nameHereNote: some View {
+        Text(userStore.canEditName(of: displayedUser)
+             ? "The name \(firebaseBackend.currentOrganization?.name ?? "this company") uses for them. Their other companies keep their own."
+             : CanonicalBusinessEngine.memberNameRefusedMessage)
+            .font(.system(size: 11))
+            .foregroundStyle(ManageUserProfilePalette.textSecondary)
+            .padding(.horizontal, 14)
+            .padding(.bottom, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var qualificationsRow: some View {
+        ManageUserNavigationSubtitleRow(
+            iconName: "graduationcap.fill",
+            iconBackground: ManageUserProfilePalette.chipBlueBg,
+            iconForeground: ManageUserProfilePalette.chipBlueFg,
+            title: "Qualifications",
+            subtitle: openingQualificationsEditor ? "Opening…" : "Manage assigned qualifications",
+            action: { openQualificationsEditor() }
+        )
+        .disabled(openingQualificationsEditor)
+    }
+
     @ViewBuilder
     private var editUserBillingAndTimesheetsSections: some View {
         // RULEBOOK 1.34.0 §8, §11: a ghost has no timesheets and no tax ids.
@@ -2782,7 +2846,7 @@ struct EditUserView: View {
                 )
         }
         ToolbarItem(placement: .navigationBarTrailing) {
-            if canEditPermissionsMatrix {
+            if canEditPermissionsMatrix || editsNameAndQualificationsOnly {
                 Button("Save") { saveChanges() }
                     .accessibilityIdentifier("editUser.save")
                     .font(.system(size: 13, weight: .semibold))
@@ -3441,16 +3505,7 @@ struct EditUserView: View {
                             .disabled(!userStore.canEditName(of: displayedUser))
                         // RULEBOOK 1.82.0 §11 (`memberNameEditPlan`): the name edited here is always this company's
                         // own name for them (their other companies keep their own).
-                        Group {
-                            Text(userStore.canEditName(of: displayedUser)
-                                 ? "The name \(firebaseBackend.currentOrganization?.name ?? "this company") uses for them. Their other companies keep their own."
-                                 : CanonicalBusinessEngine.memberNameRefusedMessage)
-                                .font(.system(size: 11))
-                                .foregroundStyle(ManageUserProfilePalette.textSecondary)
-                                .padding(.horizontal, 14)
-                                .padding(.bottom, 8)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
+                        nameHereNote
                         if !isGhostProfile {
                         ManageUserCardDivider()
                         ManageUserDetailTextFieldRow(
@@ -3630,15 +3685,7 @@ struct EditUserView: View {
                 if canEditPermissionsMatrix,
                    permissions.operativeMode || permissions.manager || permissions.adminAccess {
                     ManageUserCardDivider()
-                    ManageUserNavigationSubtitleRow(
-                        iconName: "graduationcap.fill",
-                        iconBackground: ManageUserProfilePalette.chipBlueBg,
-                        iconForeground: ManageUserProfilePalette.chipBlueFg,
-                        title: "Qualifications",
-                        subtitle: openingQualificationsEditor ? "Opening…" : "Manage assigned qualifications",
-                        action: { openQualificationsEditor() }
-                    )
-                    .disabled(openingQualificationsEditor)
+                    qualificationsRow
                 }
             }
         }
@@ -3842,7 +3889,8 @@ struct EditUserView: View {
     
     /// Whether this screen shows the person's previous rates at all (the gate `loadDayRateHistory` has always used).
     private var showsDayRateHistory: Bool {
-        permissions.operativeMode || permissions.manager || permissions.adminAccess
+        guard !editsNameAndQualificationsOnly else { return false }
+        return permissions.operativeMode || permissions.manager || permissions.adminAccess
     }
 
     /// RULEBOOK 1.36.0 §8: every users id of the person (their own, the stored former and same-email ids).
@@ -3950,6 +3998,7 @@ struct EditUserView: View {
     /// starting value and every save baseline (`payBaselineUser`). While `privatePay` is on the form and Save wait for it
     /// (`payRecordLoading`), so no save runs on the pre-read value.
     private func refreshPayFromPayProfile() async {
+        guard !editsNameAndQualificationsOnly else { return }
         let started = payLoadGate.generation
         let before = userStore.rosterRow(for: user.id) ?? user
         let after = await userStore.refreshPayFromPayProfile(of: before)
@@ -3973,7 +4022,8 @@ struct EditUserView: View {
     /// True while `privatePay` is on and the editor's starting record has not been read yet; for somebody whose own
     /// company is another one also with it off (`payKeptInCompanyProfile`).
     private var payRecordLoading: Bool {
-        payLoadGate.isLoading(privatePay: OtherCompanyPay.keptInProfile(
+        guard !editsNameAndQualificationsOnly else { return false }
+        return payLoadGate.isLoading(privatePay: OtherCompanyPay.keptInProfile(
             displayedUser, organizationId: firebaseBackend.currentOrganization?.firestoreDocumentId
         ))
     }
@@ -4040,7 +4090,7 @@ struct EditUserView: View {
     }
 
     private func openQualificationsEditor() {
-        guard canEditPermissionsMatrix else { return }
+        guard canEditPermissionsMatrix || editsNameAndQualificationsOnly else { return }
         openingQualificationsEditor = true
         Task {
             let subject = userStore.rosterRow(for: user.id) ?? user
@@ -4593,7 +4643,25 @@ struct EditUserView: View {
         editPermissionRowsView(level: editPermissionLevel == .operative ? .manager : editPermissionLevel)
     }
 
+    /// The save of `editsNameAndQualificationsOnly`: the name this company uses. The qualifications have their own Save.
+    private func saveNameHere() {
+        isUpdating = true
+        Task {
+            // A box left alone keeps what a colleague saved meanwhile.
+            let name = identityDraft.applied(since: UserIdentityDraft(openedUser), onto: UserIdentityDraft(displayedUser))
+            let saved = await userStore.saveNameHere(of: displayedUser, firstName: name.firstName, surname: name.surname)
+            isUpdating = false
+            if saved {
+                dismiss()
+            } else {
+                saveErrorMessage = userStore.errorMessage ?? "Could not save these user changes. Please try again."
+            }
+            Feedback.saved(saved)
+        }
+    }
+
     private func saveChanges() {
+        if editsNameAndQualificationsOnly { return saveNameHere() }
         isUpdating = true
         Task {
             // RULEBOOK 1.33.0 §11: a line manager once set is changed only by an admin (`canChangeLineManager`,

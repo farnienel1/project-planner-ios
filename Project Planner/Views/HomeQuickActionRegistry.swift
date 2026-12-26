@@ -301,7 +301,8 @@ enum HomeQuickActionRegistry {
                 && (userStore.canManageUsers()
                     || (!userStore.hasAdminAccess()
                          && userStore.displayUser?.permissions.manager == true
-                         && userStore.displayUser?.permissions.operatives == true))
+                         && userStore.displayUser?.permissions.operatives == true
+                         && (id != HomeQuickActionID.staffAddUser.rawValue || !userStore.isVisitingOperativesManager)))
         case HomeQuickActionID.staffHelp.rawValue:
             return userStore.canViewHelp()
         case HomeQuickActionID.staffHoliday.rawValue:
