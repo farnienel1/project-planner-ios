@@ -1903,6 +1903,11 @@ struct ProjectDetailView: View {
             }
         }
         ScheduleChangeNotifier.postBookingStoreDidChange()
+        // Refused: said on the sheet, which stays open with what was chosen (as for Replace). Kept on this phone is booked.
+        if case .refused(let reason) = saveResult {
+            Feedback.play(.actionRefused)
+            return reason
+        }
         quickAddRequest = nil
         Feedback.play(saveResult, success: .bookingSaved)
         return nil

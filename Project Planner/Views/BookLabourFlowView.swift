@@ -104,6 +104,9 @@ struct BookLabourFlowView: View {
 
     @State private var phase: Phase = .pickPerson
     @State private var errorBanner: String?
+    /// Why a new booking was refused. Held until nothing covers the page: a refusal can come while the conflict list of
+    /// the same save is still closing (`BookingNotSavedOnceUncovered`).
+    @State private var refusedMessage: String?
     /// RULEBOOK 1.16.0 `bookingLeaveConflicts`: annual leave on the day is ticked or dropped before booking.
     @StateObject private var leaveGate = BookingConflictGate()
     @State private var isSaving = false
@@ -241,6 +244,22 @@ struct BookLabourFlowView: View {
             returnRoute: ManagerSlotReturn
         )
         case pickCustomOperative(BookLabourCandidate, project: Project)
+
+        /// The same step, standing on another person of the party.
+        func standing(on person: BookLabourCandidate) -> Phase {
+            switch self {
+            case .pickPerson: return .pickPerson
+            case .pickDestination: return .pickDestination(person)
+            case .pickOtherLocation: return .pickOtherLocation(person)
+            case .pickProject(_, let smallWorks): return .pickProject(person, smallWorks: smallWorks)
+            case .pickSlotManager(_, let type, let id, let name, let route):
+                return .pickSlotManager(person, locationType: type, locationId: id, customLocationName: name, returnRoute: route)
+            case .pickSlotOperative(_, let project): return .pickSlotOperative(person, project: project)
+            case .pickCustomManager(_, let type, let id, let name, let route):
+                return .pickCustomManager(person, locationType: type, locationId: id, customLocationName: name, returnRoute: route)
+            case .pickCustomOperative(_, let project): return .pickCustomOperative(person, project: project)
+            }
+        }
     }
 
     private enum BookToTab: Hashable {
@@ -344,6 +363,11 @@ struct BookLabourFlowView: View {
             } message: {
                 Text(errorBanner ?? "")
             }
+            .bookingNotSavedAlert(
+                $refusedMessage,
+                screenCovered: leaveGate.pending != nil || errorBanner != nil || breakWarningPrompt != nil,
+                title: "Could not book"
+            )
             .alert("Unpaid break", isPresented: Binding(
                 get: { breakWarningPrompt != nil },
                 set: { if !$0 { breakWarningPrompt = nil } }
@@ -780,6 +804,16 @@ struct BookLabourFlowView: View {
 
     private func activeParty(fallback: BookLabourCandidate) -> [BookLabourCandidate] {
         bookingParty.isEmpty ? [fallback] : bookingParty
+    }
+
+    /// After a press that was refused for some of the party: only they stay picked, on the same step and with the hours
+    /// chosen. Whoever was booked, or is kept on this phone to be sent later, is off it, so the next press never books
+    /// them twice.
+    private func keepOnlyInParty(_ refused: [BookLabourCandidate]) {
+        guard let first = refused.first, bookingParty.count > 1 else { return }
+        bookingParty = refused
+        if isMultiSelectMode { selectedPersonIds = Set(refused.map(\.id)) }
+        phase = phase.standing(on: first)
     }
 
     /// RULEBOOK 1.60.0 (owner report 17 Nov): a party listed for "Half-day unbooked" with one shared gap is
@@ -2110,10 +2144,12 @@ struct BookLabourFlowView: View {
         otMultiplierOverride: Double?
     ) {
         let storedRate = storedOvertimeRate(otMultiplierOverride, slot: slot)
+        let severalPicked = bookingParty.count > 1
         isSaving = true
         Feedback.prepare()
         Task {
-            var firstError: String?
+            /// Who was not booked, and why. A booking kept on this phone (Pending sync) is not refused.
+            var refused: [(person: BookLabourCandidate, reason: String)] = []
             /// Feedback guide §4: each booking's own outcome, so the whole party plays one sound.
             var saveResults: [BookingSaveResult] = []
             let bookedBy = firebaseBackend.currentUser?.uid
@@ -2121,10 +2157,9 @@ struct BookLabourFlowView: View {
             for person in people {
                 if personUsesOperativeProjectPath(person, locationType: locationType, project: resolvedProject) {
                     guard let op = person.bookingOperative, let project = resolvedProject, let bookedBy else {
-                        if firstError == nil {
-                            firstError = "No operative profile is linked to \(person.displayName)."
-                        }
-                        saveResults.append(.refused("No operative profile is linked to \(person.displayName)."))
+                        let reason = "No operative profile is linked to \(person.displayName)."
+                        refused.append((person, reason))
+                        saveResults.append(.refused(reason))
                         continue
                     }
                     if duplicateOperativeBooking(
@@ -2154,7 +2189,7 @@ struct BookLabourFlowView: View {
                         )
                         booking.updatedAt = Date()
                         if let problem = await bookingStore.addBookingReplacing(booking, replaces: refs, managerBookings: managerScheduleStore.managerSiteBookings) {
-                            if firstError == nil { firstError = problem }
+                            refused.append((person, problem))
                             saveResults.append(.refused(problem))
                             continue
                         }
@@ -2173,6 +2208,7 @@ struct BookLabourFlowView: View {
                             otMultiplierOverride: storedRate
                         )
                         saveResults.append(result)
+                        if case .refused(let reason) = result { refused.append((person, reason)) }
                         // RULEBOOK §37: a refused booking tells nobody (as Scheduling); one kept for later does.
                         guard result.keepsBooking else { continue }
                     }
@@ -2211,10 +2247,8 @@ struct BookLabourFlowView: View {
                     )
                     if let refs = replacedByUserId[person.user.id], !refs.isEmpty {
                         let problem = await managerScheduleStore.saveBookingReplacing(booking, replaces: refs, labourBookings: bookingStore.bookings)
-                        if let problem, firstError == nil {
-                            firstError = problem
-                        }
                         if let problem {
+                            refused.append((person, problem))
                             saveResults.append(.refused(problem))
                         } else {
                             saveResults.append(.saved)
@@ -2222,17 +2256,24 @@ struct BookLabourFlowView: View {
                     } else {
                         let result = await managerScheduleStore.saveBooking(booking)
                         saveResults.append(result)
+                        if case .refused(let reason) = result { refused.append((person, reason)) }
                     }
                 }
             }
             ScheduleChangeNotifier.postBookingStoreDidChange()
+            let notBooked = refused.map { $0.person }
+            let refusal = BookLabourRefusals.message(
+                refused.map { BookLabourRefusals.Row(name: $0.person.displayName, reason: $0.reason) },
+                severalPicked: severalPicked
+            )
             let partyResults = saveResults
             await MainActor.run {
                 isSaving = false
-                if let firstError {
-                    errorBanner = firstError
-                } else {
+                if notBooked.isEmpty {
                     dismiss()
+                } else {
+                    keepOnlyInParty(notBooked)
+                    refusedMessage = refusal
                 }
                 // One sound for the party: saved, Pending sync, or (any refused) the error (owner decision 3).
                 Feedback.play(results: partyResults, success: .bookingSaved)
@@ -2335,7 +2376,7 @@ struct BookLabourFlowView: View {
                 if let problem = await bookingStore.addBookingReplacing(booking, replaces: replaces, managerBookings: managerScheduleStore.managerSiteBookings) {
                     await MainActor.run {
                         isSaving = false
-                        errorBanner = problem
+                        refusedMessage = problem
                         Feedback.play(.actionRefused)
                     }
                     return
@@ -2365,10 +2406,11 @@ struct BookLabourFlowView: View {
                 )
             }
             ScheduleChangeNotifier.postBookingStoreDidChange()
+            // Refused: said, and the page stays open with what was chosen (as for Replace). Kept on this phone is booked.
             let finalResult = saveResult
             await MainActor.run {
                 isSaving = false
-                dismiss()
+                if case .refused(let reason) = finalResult { refusedMessage = reason } else { dismiss() }
                 Feedback.play(finalResult, success: .bookingSaved)
             }
         }
@@ -2932,6 +2974,25 @@ final class MultiPersonBlockCache {
 enum BookLabourCopy {
     static let noAccessTitle = "You can't see unbooked labour for the whole company"
     static let noAccessMessage = "Unbooked labour is listed for people who can see every booking. Ask an admin to book this day."
+}
+
+/// Book labour: what is said when some of the people could not be booked.
+enum BookLabourRefusals {
+    struct Row: Equatable {
+        let name: String
+        let reason: String
+    }
+
+    /// One person was picked: the reason alone. Several: who, then why; people with the same reason together.
+    static func message(_ refused: [Row], severalPicked: Bool) -> String {
+        guard severalPicked else { return refused.first?.reason ?? "" }
+        var reasons: [String] = []
+        for row in refused where !reasons.contains(row.reason) { reasons.append(row.reason) }
+        return reasons.map { reason in
+            let names = refused.filter { $0.reason == reason }.map(\.name).joined(separator: ", ")
+            return "\(names): \(reason)"
+        }.joined(separator: "\n")
+    }
 }
 
 /// "Select all" / "Clear" on Book labour's multi-select (UI only, web #489 `onSelectAll`): ticks exactly the listed
