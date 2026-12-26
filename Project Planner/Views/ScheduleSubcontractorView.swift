@@ -23,6 +23,7 @@ struct ScheduleSubcontractorView: View {
     @State private var isSaving = false
     /// Why days were not booked; the screen stays open on them.
     @State private var notSavedMessage: String?
+    @State private var notSavedTitle = ""
     /// Every day is on this phone, but the server has not confirmed them all; the screen closes once it is read.
     @State private var pendingSyncAlert: ScheduleBookingSaveAlert?
     @State private var searchText = ""
@@ -79,7 +80,7 @@ struct ScheduleSubcontractorView: View {
             } message: {
                 Text(dateSelectionAlertMessage)
             }
-            .bookingNotSavedAlert($notSavedMessage)
+            .bookingNotSavedAlert($notSavedMessage, title: notSavedTitle)
             .alert(item: $pendingSyncAlert) { alert in
                 Alert(
                     title: Text(alert.title),
@@ -707,16 +708,14 @@ struct ScheduleSubcontractorView: View {
         isSaving = true
         Feedback.prepare()
         Task {
-            /// Feedback guide §4: one sound for every day saved.
-            var results: [BookingSaveResult] = []
-            var savedDays: [Date] = []
-            var waitSeconds = FirestoreWriteAck.defaultTimeoutSeconds
-            for date in selectedDates {
+            let days = selectedDates.sorted()
+            var bookings: [SubcontractorBooking] = []
+            for date in days {
                 let key = slotKey(for: date)
                 let slot = dateTimeSlots[key] ?? .defaultPickerSlot(on: date)
                 let contactIds: [UUID] = useGeneralAttendance ? [] : Array(selectedContactIds)
                 let times = shownTimes(for: date).stored(for: slot)
-                let booking = SubcontractorBooking(
+                bookings.append(SubcontractorBooking(
                     subcontractorId: selectedSubcontractorId,
                     projectId: project.id,
                     date: date,
@@ -725,14 +724,11 @@ struct ScheduleSubcontractorView: View {
                     workEndTime: times?.end,
                     bookedBy: "Project Planner",
                     bookedContactIds: contactIds
-                )
-                let result = await subcontractorStore.saveBooking(booking, waitSeconds: waitSeconds)
-                // The whole wait once only, as for a labour booking.
-                if case .queued = result { waitSeconds = BookingWriteSession.afterTimeoutWaitSeconds }
-                results.append(result)
-                if result.keepsBooking { savedDays.append(date) }
+                ))
             }
-            let bookedDays = savedDays
+            /// Feedback guide §4: one sound for every day saved.
+            let results = await subcontractorStore.saveNewBookings(bookings)
+            let bookedDays = zip(days, results).filter { $1.keepsBooking }.map { $0.0 }
             let refusal = Self.notSavedMessage(results: results, savedDays: bookedDays)
             let pending = Self.pendingSyncAlert(results: results)
             let savedResults = results
@@ -744,6 +740,7 @@ struct ScheduleSubcontractorView: View {
                 if let refusal {
                     // The days that are saved leave the choice, so a second press never books them again.
                     selectedDates.subtract(bookedDays)
+                    notSavedTitle = Self.notSavedTitle(refusal)
                     notSavedMessage = refusal
                 }
                 if savedResults.contains(where: { $0.keepsBooking }) { onBooked?(bookedDays) }
@@ -760,7 +757,10 @@ struct ScheduleSubcontractorView: View {
     }
 
     /// Point 33: why a day was refused, with the days that are saved named as on the website; nil when every day is saved.
+    /// Point 65: while it is not known whether a day was saved, that alone is said.
     static func notSavedMessage(results: [BookingSaveResult], savedDays: [Date]) -> String? {
+        let unknown = CanonicalBusinessEngine.subcontractorBookingUnknownMessage
+        if results.contains(.refused(unknown)) { return unknown }
         switch ScheduleBookingSaveOutcome.decide(results: results) {
         case .notSaved(let message):
             return message
@@ -770,6 +770,11 @@ struct ScheduleSubcontractorView: View {
         case .confirmed, .pendingSync, .nothingToSave:
             return nil
         }
+    }
+
+    /// "It is not known yet" is never headed as a failure.
+    static func notSavedTitle(_ message: String) -> String {
+        message == CanonicalBusinessEngine.subcontractorBookingUnknownMessage ? "Schedule subcontractor" : "Booking not saved"
     }
 }
 

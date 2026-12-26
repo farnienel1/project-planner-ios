@@ -17,6 +17,7 @@ class SubcontractorStore: ObservableObject {
     private var firebaseBackend: FirebaseBackend?
     private var readPlanObserver: NSObjectProtocol?
     private var readPlanOrganizationId: String?
+    private let newBookingPress = SubcontractorBookingPress()
 
     /// RULEBOOK 1.10.0 §17: the bookings listener follows the read plan (visible jobs, own ids, viewer).
     private func observeReadPlan(organizationId: String) {
@@ -144,10 +145,12 @@ class SubcontractorStore: ObservableObject {
     /// §4); what is written is unchanged.
     /// Point 33: waits at most `waitSeconds`. A new booking the server has not confirmed by then stays with Firestore, which
     /// sends it (Pending sync, as a labour booking); a change to a booking says there was no answer and can be saved again.
+    /// `onLateAnswer` gets the answer that comes after the wait (nil: saved).
     @discardableResult
     func saveBooking(
         _ booking: SubcontractorBooking,
-        waitSeconds: Double = FirestoreWriteAck.defaultTimeoutSeconds
+        waitSeconds: Double = FirestoreWriteAck.defaultTimeoutSeconds,
+        onLateAnswer: (@MainActor (Error?) -> Void)? = nil
     ) async -> BookingSaveResult {
         guard let firebaseBackend,
               let orgId = firebaseBackend.currentOrganization?.firestoreDocumentId else {
@@ -188,6 +191,7 @@ class SubcontractorStore: ObservableObject {
                     onSettledAfterTimeout: { [weak self] refusal in
                         // Refused after all: `SDKPendingWrites` tells the person.
                         if refusal != nil { self?.bookings.removeAll { $0.id == booking.id } }
+                        onLateAnswer?(refusal)
                     }
                 ) {
                     try await firebaseBackend.saveSubcontractorBooking(
@@ -219,6 +223,38 @@ class SubcontractorStore: ObservableObject {
             errorMessage = error.localizedDescription
             return .refused(error.localizedDescription)
         }
+    }
+
+    /// Point 65: one press of "Confirm booking" (`SubcontractorBookingPress`). The outcome of each new booking, in the order given.
+    func saveNewBookings(_ newBookings: [SubcontractorBooking]) async -> [BookingSaveResult] {
+        func refuseAll(_ message: String) -> [BookingSaveResult] {
+            errorMessage = message
+            return newBookings.map { _ in .refused(message) }
+        }
+        guard let firebaseBackend, let orgId = firebaseBackend.currentOrganization?.firestoreDocumentId else {
+            return refuseAll("Organization is not loaded yet. Please try again.")
+        }
+        for booking in newBookings {
+            if let refusal = JobAccessContext.bookingWriteRefusal(collection: "subcontractorBookings", projectId: booking.storedProjectId) {
+                return refuseAll(refusal)
+            }
+        }
+        return await newBookingPress.save(
+            newBookings,
+            owner: "\(firebaseBackend.currentUser?.uid ?? "")|\(orgId)",
+            names: { booking in
+                booking.bookedOperativeNames(subcontractor: self.subcontractors.first { $0.id == booking.subcontractorId })
+            },
+            io: firebaseBackend.subcontractorBookingPressIO(
+                organizationId: orgId, isOnline: SmartCacheService.lastKnownOnline
+            ) { booking, waitSeconds, late in
+                // The days were read in this company; another one opened meanwhile gets nothing.
+                guard organizationIdsMatch(firebaseBackend.currentOrganization?.firestoreDocumentId, orgId) else {
+                    return .refused("Organization is not loaded yet. Please try again.")
+                }
+                return await self.saveBooking(booking, waitSeconds: waitSeconds, onLateAnswer: late)
+            }
+        )
     }
 
     func deleteBooking(_ booking: SubcontractorBooking) async {
