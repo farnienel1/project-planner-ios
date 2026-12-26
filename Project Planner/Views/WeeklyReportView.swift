@@ -829,13 +829,15 @@ struct WeeklyReportView: View {
         let start = cal.startOfDay(for: range.lowerBound)
         let end = cal.startOfDay(for: range.upperBound)
         let settings = firebaseBackend.currentOrganization?.settings
+        // RULEBOOK 1.53.0 §5: with the day before, so an overnight booking ending on the first morning is seen.
+        let bookingsStart = cal.date(byAdding: .day, value: -1, to: start) ?? start
         let bookings = bookingStore.bookings.filter {
             let day = cal.startOfDay(for: $0.date)
-            return day >= start && day <= end
+            return day >= bookingsStart && day <= end
         }
         let managerBookings = managerScheduleStore.managerSiteBookings.filter {
             let day = cal.startOfDay(for: $0.date)
-            return day >= start && day <= end
+            return day >= bookingsStart && day <= end
         }
         // The reader's organisation-zone day keys (`parseHolidayDocument`).
         let startKey = OrganizationRulebookContext.dayKey(start)

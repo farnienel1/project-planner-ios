@@ -74,4 +74,14 @@ final class Audit3LeaveWarningsTests: XCTestCase {
         XCTAssertTrue(body.contains("isGreaterThanOrEqualTo: Timestamp(date: startOfToday)"))
         XCTAssertTrue(body.contains("post(name: .liveWarningInputsDidChange"))
     }
+
+    // MARK: The day before the first day (RULEBOOK 1.53.0)
+
+    func testTheScansKeepTheDayBeforeForAnOvernightBooking() throws {
+        for (path, day) in [("Core/WarningsRefreshHelper.swift", "coverageStart"), ("Views/WeeklyReportView.swift", "start")] {
+            let text = try source(path)
+            XCTAssertTrue(text.contains("let bookingsStart = cal.date(byAdding: .day, value: -1, to: \(day)) ?? \(day)"), path)
+            XCTAssertEqual(text.components(separatedBy: "return day >= bookingsStart && day <= ").count - 1, 2, path)
+        }
+    }
 }
