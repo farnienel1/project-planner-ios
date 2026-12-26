@@ -72,6 +72,17 @@ final class Rulebook1104FollowupsTests: XCTestCase {
         XCTAssertEqual(fields["personIds"] as? [String], ["op-9", "uid-jo"])
     }
 
+    /// The step that deletes the person's own account document. Since RULEBOOK 1.195.0 §11 an admin's plan starts with a step
+    /// of its own before it: one optional delete of the company's details of them (`memberDetails`).
+    private func accountStep(of userId: String, in steps: [[String: Any]]) throws -> [String: Any] {
+        let details = steps.first?["writes"] as? [[String: Any]] ?? []
+        XCTAssertEqual(details.map { $0["path"] as? String }, ["organizations/\(org)/memberDetails/\(userId)"])
+        XCTAssertEqual(details.map { $0["optional"] as? Bool }, [true])
+        let step = try XCTUnwrap(steps.dropFirst().first)
+        XCTAssertEqual((step["writes"] as? [[String: Any]])?.first?["path"] as? String, "users/\(userId)")
+        return step
+    }
+
     func testDeletePlanWritesEachRecordWithItsDocumentsDelete() throws {
         let user = account("u-1", email: "jane@x.test")
         let person = try XCTUnwrap(CanonicalBusinessEngine.formerPersonRecordFields(
@@ -91,7 +102,7 @@ final class Rulebook1104FollowupsTests: XCTestCase {
         )
         let steps = try XCTUnwrap(CanonicalBusinessEngine.callJSON("userDeleteWrites", arguments: [input]) as? [[String: Any]])
         func writes(_ step: [String: Any]) -> [[String: Any]] { step["writes"] as? [[String: Any]] ?? [] }
-        let account = try XCTUnwrap(steps.first)
+        let account = try accountStep(of: "u-1", in: steps)
         let accountRecord = writes(account).first { ($0["path"] as? String) == "organizations/\(org)/deletedPeople/u-1" }
         XCTAssertEqual(accountRecord?["op"] as? String, "set")
         XCTAssertEqual(accountRecord?["optional"] as? Bool, true, "optional: refused by older rules, the delete still goes ahead")
@@ -156,7 +167,7 @@ final class Rulebook1104FollowupsTests: XCTestCase {
             actorManagesOperatives: false, members: nil, formerPerson: person
         )
         let steps = try XCTUnwrap(CanonicalBusinessEngine.callJSON("userDeleteWrites", arguments: [input]) as? [[String: Any]])
-        let accountWrites = try XCTUnwrap(steps.first?["writes"] as? [[String: Any]])
+        let accountWrites = try XCTUnwrap(accountStep(of: "u-1", in: steps)["writes"] as? [[String: Any]])
         let retry = try XCTUnwrap(UserStore.userDeleteRetryWithoutOptional(accountWrites))
         XCTAssertTrue(retry.formerRecordDropped, "the deleter is told")
         let paths = retry.rest.compactMap { $0["path"] as? String }
@@ -183,16 +194,17 @@ final class Rulebook1104FollowupsTests: XCTestCase {
             actorManagesOperatives: false, members: nil
         )
         let steps = try XCTUnwrap(CanonicalBusinessEngine.callJSON("userDeleteWrites", arguments: [input]) as? [[String: Any]])
-        XCTAssertEqual(steps.map { $0["step"] as? String }, ["account", "bookings", "rosterRows", "invitations"])
+        // The first step is the company's own details of them, before the account's (RULEBOOK 1.195.0 §11).
+        XCTAssertEqual(steps.map { $0["step"] as? String }, ["account", "account", "bookings", "rosterRows", "invitations"])
         func said(_ index: Int) -> String? {
             PersonDeleteStopped.after(name: "TEST-Jane Smith", steps: steps, refusedAt: index, error: error)?.message
         }
-        XCTAssertEqual(said(1), "TEST-Jane Smith was deleted, but removing their future bookings, their row in the Operatives and Managers "
+        XCTAssertEqual(said(2), "TEST-Jane Smith was deleted, but removing their future bookings, their row in the Operatives and Managers "
             + "lists and their invitation failed: Missing or insufficient permissions. Check the schedule.")
-        XCTAssertEqual(said(2), "TEST-Jane Smith was deleted, but removing their row in the Operatives and Managers lists and their "
+        XCTAssertEqual(said(3), "TEST-Jane Smith was deleted, but removing their row in the Operatives and Managers lists and their "
             + "invitation failed: Missing or insufficient permissions.")
-        XCTAssertEqual(said(3), "TEST-Jane Smith was deleted, but removing their invitation failed: Missing or insufficient permissions.")
-        XCTAssertNil(said(4), "every step ran")
+        XCTAssertEqual(said(4), "TEST-Jane Smith was deleted, but removing their invitation failed: Missing or insufficient permissions.")
+        XCTAssertNil(said(5), "every step ran")
         XCTAssertEqual(
             PersonDeleteStopped.jobsLeft(name: "TEST-Jane Smith", error: error).message,
             "TEST-Jane Smith was deleted, but removing them from their jobs failed: Missing or insufficient permissions. Check their jobs' managers.",
@@ -211,6 +223,38 @@ final class Rulebook1104FollowupsTests: XCTestCase {
         XCTAssertEqual(screens.components(separatedBy: "PersonDeleteStoppedAlert(stopped: $deleteStopped").count - 1, 2)
         let operatives = try source("Project Planner/Views/OperativesView.swift")
         XCTAssertEqual(operatives.components(separatedBy: "PersonDeleteStoppedAlert(stopped: $deleteStopped").count - 1, 2)
+    }
+
+    /// RULEBOOK 1.195.0 §11: the first step (the company's own details of them) refused by the security rules stops nothing,
+    /// and nobody is told of it.
+    func testARefusedFirstStepStopsNothing() async throws {
+        let input = UserStore.userDeleteInput(
+            organizationId: org, user: account("u-1", email: "jane@x.test"), actorUserId: "admin-1", roster: [],
+            bookings: [], managerSiteBookings: [], operativeRows: [], managerRows: [], invitations: [],
+            actorManagesOperatives: false, members: nil
+        )
+        let steps = try XCTUnwrap(CanonicalBusinessEngine.callJSON("userDeleteWrites", arguments: [input]) as? [[String: Any]])
+        _ = try accountStep(of: "u-1", in: steps)
+        var saved: [String] = []
+        let io = UserDeleteIO(
+            commit: { writes in
+                let paths = writes.compactMap { $0["path"] as? String }
+                if paths.contains(where: { $0.contains("/memberDetails/") }) {
+                    throw NSError(domain: "FIRFirestoreErrorDomain", code: 7)
+                }
+                saved += paths
+            },
+            look: { _ in ServerCopy(state: .refused) },
+            lookAtAccount: { ServerCopy(state: .found) }
+        )
+        let outcome = try await UserDeleteRun.start(
+            UserDeleteRun(userId: "u-1", steps: steps, formerRecordSkipped: false, onEmail: nil, io: io), key: UUID().uuidString
+        )
+        XCTAssertTrue(outcome.gone)
+        XCTAssertFalse(outcome.formerRecordSkipped)
+        XCTAssertNil(outcome.left)
+        XCTAssertEqual(saved.first, "users/u-1")
+        XCTAssertFalse(saved.contains { $0.contains("/memberDetails/") })
     }
 
     func testRecordDueButNotBuiltIsReported() throws {

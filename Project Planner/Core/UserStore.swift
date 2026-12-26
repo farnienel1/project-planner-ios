@@ -3133,8 +3133,9 @@ class UserStore: ObservableObject {
                         errorMessage = "Couldn't delete this person: the rules did not load. Try again."
                         return nil
                     }
-                    // `userDeleteWrites`: one batch per step, in order; the account batch first, so a refusal there leaves
-                    // everything as it was. A write marked `optional` (the former-person record, the person's
+                    // `userDeleteWrites`: one batch per step, in order; the account batch before the bookings and rows, so a
+                    // refusal there leaves those as they were. A write marked `optional` (this company's `memberDetails` of
+                    // them, a step of its own before the account since 1.195.0; the former-person record, the person's
                     // `memberNames` entry, this company's `memberLineManagers` record) never stops the delete, and a
                     // refused step is looked at on the server before it counts as refused (`UserDeleteRun`).
                     outcome = try await UserDeleteRun.start(

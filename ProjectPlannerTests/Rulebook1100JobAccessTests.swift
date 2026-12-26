@@ -222,8 +222,12 @@ final class Rulebook1100JobAccessTests: XCTestCase {
             "tz": "Europe/London",
         ]
         let steps = try XCTUnwrap(CanonicalBusinessEngine.callJSON("userDeleteWrites", arguments: [input]) as? [[String: Any]])
-        XCTAssertEqual(steps.map { $0["step"] as? String }, ["account", "bookings"])
-        let account = (steps.first?["writes"] as? [[String: Any]] ?? []).compactMap { $0["path"] as? String }
+        // RULEBOOK 1.195.0 §11: before it one step of its own, the company's own details of them, which may be refused.
+        XCTAssertEqual(steps.map { $0["step"] as? String }, ["account", "account", "bookings"])
+        let details = steps.first?["writes"] as? [[String: Any]] ?? []
+        XCTAssertEqual(details.map { $0["path"] as? String }, ["organizations/ORG/memberDetails/o1"])
+        XCTAssertEqual(details.map { $0["optional"] as? Bool }, [true], "its refusal stops nothing")
+        let account = (steps.dropFirst().first?["writes"] as? [[String: Any]] ?? []).compactMap { $0["path"] as? String }
         XCTAssertEqual(account.first, "users/o1")
         XCTAssertTrue(account.contains("users/o1/orgMemberships/ORG"))
         XCTAssertTrue(account.contains("users/o1/private/taxIds"))
