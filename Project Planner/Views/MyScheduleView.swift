@@ -848,7 +848,7 @@ struct ManagerScheduleContentView: View {
             || operativeBookingEditTarget != nil
             || leaveGate.pending != nil
             || customHoursContext != nil
-            || showAddBookingSheet
+            || addBookingDay != nil
             || showingCalendarDestinationPicker
             || showingDayPicker
             || labourDeleteRefusalMessage != nil
@@ -881,7 +881,9 @@ struct ManagerScheduleContentView: View {
     @State private var isSmallWorksExpanded = false
     @State private var searchText = ""
     @State private var expandedSearchItemId: String?
-    @State private var showAddBookingSheet = false
+    /// "+ Add booking" is open for this day. It keeps the day it was opened for when the page moves on at midnight
+    /// (`OrganizationDayWatch`).
+    @State private var addBookingDay: AddBookingDay?
     @State private var addToCalendarMessage: String?
     /// `WEEKEND_WEEKDAY_MIX_MESSAGE` when a multi-day pick would mix weekdays and weekend days (RULEBOOK 1.13.1).
     @State private var weekendMixMessage: String?
@@ -1148,8 +1150,8 @@ struct ManagerScheduleContentView: View {
                 onCancel: { customHoursContext = nil }
             )
         }
-        .sheet(isPresented: $showAddBookingSheet) {
-            let bookingDay = selectedDate ?? Date()
+        .sheet(item: $addBookingDay) { opened in
+            let bookingDay = opened.date
             ManagerSelfBookingLocationPickerSheet(
                 day: bookingDay,
                 policy: payrollPolicy(for: bookingDay),
@@ -1165,12 +1167,12 @@ struct ManagerScheduleContentView: View {
                 myManagedProjects: myManagedProjects,
                 myManagedSmallWorks: myManagedSmallWorks,
                 onBook: { locationType, locationId, customName, slot, customStart, customEnd, overtimeRate in
-                    showAddBookingSheet = false
+                    addBookingDay = nil
                     let daysToBook: [Date] = {
                         if isMultiDaySelectionEnabled, !selectedDates.isEmpty {
                             return selectedDates.map { calendar.startOfDay(for: $0) }.sorted()
                         }
-                        return [calendar.startOfDay(for: selectedDate ?? Date())]
+                        return [calendar.startOfDay(for: bookingDay)]
                     }()
                     runBookingFlow(
                         days: daysToBook,
@@ -1891,7 +1893,7 @@ struct ManagerScheduleContentView: View {
 
     private func dashedAddBookingButton() -> some View {
         Button {
-            showAddBookingSheet = true
+            addBookingDay = AddBookingDay(date: selectedDate ?? Date())
         } label: {
             Text("+ Add booking")
                 .font(.body.weight(.semibold))
@@ -2357,6 +2359,11 @@ struct ManagerScheduleContentView: View {
 }
 
 // MARK: - Manager self-booking location picker (from + Add booking)
+
+private struct AddBookingDay: Identifiable {
+    let date: Date
+    var id: Date { date }
+}
 
 /// The search on "Book yourself in": RULEBOOK §10 names `worksListSearch` for the website's boxes there — a job's number,
 /// site name, address and client. A number and site name typed as one piece ("C123 Station") is still found.

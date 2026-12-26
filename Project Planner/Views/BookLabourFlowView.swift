@@ -73,13 +73,21 @@ struct BookLabourCandidate: Identifiable {
 }
 
 struct BookLabourFlowView: View {
-    let bookDate: Date
+    /// The day this page was opened for, kept for as long as it is open: the page behind it moves on at midnight
+    /// (`OrganizationDayWatch`), the booking being made does not.
+    @State private var bookDate: Date
     /// User ids from an unbooked-labour warning — always listed first so the flow
     /// opened from Warnings is never empty for the people on that card.
     var focusedUserIds: [String] = []
     /// Daily Overview already has a navigation stack. A second stack inside a cover
     /// crashes when Close is tapped, because both stacks fight over the same gesture.
     var embedsNavigationStack: Bool = true
+
+    init(bookDate: Date, focusedUserIds: [String] = [], embedsNavigationStack: Bool = true) {
+        _bookDate = State(initialValue: bookDate)
+        self.focusedUserIds = focusedUserIds
+        self.embedsNavigationStack = embedsNavigationStack
+    }
 
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject var appSettings: AppSettingsStore
