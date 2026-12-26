@@ -64,6 +64,30 @@ extension CanonicalBusinessEngine {
         return deadlineRowWithTimestamps(item, fields: write["timestampFields"] as? [String] ?? [])
     }
 
+    /// `deadlineFormSave(...)`: why the New / Edit deadline form can't be saved ("The due date is before the start
+    /// date."), nil when it can. `existing` is the deadline opened, as `DLDeadline.saveDocument`; nil for a new one.
+    nonisolated static func deadlineFormError(
+        existing: [String: Any]?,
+        title: String,
+        startDayKey: String?,
+        dueDayKey: String?
+    ) -> String? {
+        let form: [String: Any] = [
+            "title": title,
+            "startDayKey": startDayKey.map { $0 as Any } ?? NSNull(),
+            "dueDayKey": dueDayKey.map { $0 as Any } ?? NSNull(),
+        ]
+        let input: [String: Any] = [
+            "existing": existing.map { $0 as Any } ?? NSNull(),
+            "form": form,
+            "context": ["id": "", "projectId": "", "contextKind": "Project", "userId": ""],
+            "by": ["author": "", "atMs": 0] as [String: Any],
+            "timeZone": OrganizationRulebookContext.timeZoneIdentifier,
+        ]
+        guard let answer = callJSON("deadlineFormSave", arguments: [input]) as? [String: Any] else { return nil }
+        return answer["message"] as? String
+    }
+
     /// `fields` name the epoch-millisecond values to store as timestamps: `due`, `history.0.at`.
     nonisolated private static func deadlineRowWithTimestamps(_ item: [String: Any], fields: [String]) -> [String: Any] {
         var row: Any = item

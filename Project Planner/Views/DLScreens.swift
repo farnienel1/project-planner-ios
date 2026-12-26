@@ -951,7 +951,18 @@ struct DLEditDeadlineScreen: View {
         "Multiple floors"
     ]
 
-    private var canSave: Bool { !title.trimmingCharacters(in: .whitespaces).isEmpty }
+    private var canSave: Bool { !title.trimmingCharacters(in: .whitespaces).isEmpty && datesError == nil }
+
+    /// Why these dates are refused, as on the website: "The due date is before the start date."
+    private var datesError: String? {
+        guard !title.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
+        return CanonicalBusinessEngine.deadlineFormError(
+            existing: existing?.saveDocument,
+            title: title,
+            startDayKey: hasStart ? OrganizationRulebookContext.dayKey(start) : nil,
+            dueDayKey: dueToSave.map { OrganizationRulebookContext.dayKey($0) }
+        )
+    }
 
     /// The due date to save. Editing a deadline that has none keeps it with none until the person picks a day: the
     /// calendar opens on today, which nobody chose (owner 24 Dec: "No due date" on every app).
@@ -1002,7 +1013,12 @@ struct DLEditDeadlineScreen: View {
 
             HSBottomBar {
                 VStack(spacing: 8) {
-                    if !canSave {
+                    if let datesError {
+                        Text(datesError)
+                            .font(.system(size: 12))
+                            .foregroundStyle(HS.red)
+                            .accessibilityIdentifier("dlEditDeadlineScreen.datesError")
+                    } else if !canSave {
                         Text("Give the deadline a title to continue")
                             .font(.system(size: 12))
                             .foregroundStyle(HS.slate2)
