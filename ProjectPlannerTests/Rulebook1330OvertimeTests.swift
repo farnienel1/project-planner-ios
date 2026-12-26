@@ -294,6 +294,18 @@ final class Rulebook1330OvertimeTests: XCTestCase {
         XCTAssertTrue(direct.hoursChanged)
     }
 
+    /// The person's own ✕ is judged against the booking as it is stored when it is saved: one the office changed, moved or
+    /// deleted meanwhile is left as it is (web `applyDirectOvertime`).
+    func testAnOwnChangeNeverWritesOverABookingThatChangedMeanwhile() {
+        let shown = booking("TEST-B1", "2026-11-04", "07:30", "18:00")
+        XCTAssertNil(OvertimeBookingChangedMeanwhile.refusal(shown: shown, stored: shown))
+        let changed = booking("TEST-B1", "2026-11-04", "07:30", "20:00")
+        XCTAssertNotNil(OvertimeBookingChangedMeanwhile.refusal(shown: shown, stored: changed))
+        let moved = booking("TEST-B1", "2026-11-05", "07:30", "18:00")
+        XCTAssertNotNil(OvertimeBookingChangedMeanwhile.refusal(shown: shown, stored: moved))
+        XCTAssertNotNil(OvertimeBookingChangedMeanwhile.refusal(shown: shown, stored: nil))
+    }
+
     /// RULEBOOK 1.159.0 (P573): the same queued change replayed twice gives the same row, so nobody is told twice.
     func testAReplayedChangeGivesTheSameReopenRow() throws {
         let b1 = booking("TEST-B1", "2026-11-04", "06:30", "14:00")

@@ -24,6 +24,17 @@ nonisolated struct OvertimeReturnRefused: LocalizedError {
     var errorDescription: String? { message }
 }
 
+/// The person's own ✓ ✕ ⚙ on a booking somebody else changed or deleted while it was on the screen: nothing was written.
+nonisolated struct OvertimeBookingChangedMeanwhile: LocalizedError {
+    var errorDescription: String? { "Somebody else changed this booking in the meantime. Nothing was saved. Look at it and try again." }
+
+    /// Nil while `stored` still is the booking `shown` (`overtimeLineIsStale`).
+    static func refusal(shown: OvertimeBookingInput, stored: OvertimeBookingInput?) -> OvertimeBookingChangedMeanwhile? {
+        let fingerprint = CanonicalBusinessEngine.overtimeBookingFingerprint(shown)
+        return CanonicalBusinessEngine.overtimeLineIsStale(storedFingerprint: fingerprint, booking: stored) ? OvertimeBookingChangedMeanwhile() : nil
+    }
+}
+
 /// What a Return returned, sent back to the person and left out (1.33.0), and the script's `message`.
 nonisolated struct OvertimeReturnResult: Sendable {
     var appliedBookingIds: [String]
@@ -306,6 +317,14 @@ extension FirebaseBackend {
         )
     }
 
+    /// A stored booking as the overtime rules read it; nil when it is gone or could not be read.
+    nonisolated private static func storedOvertimeBooking(collection: String, _ snap: DocumentSnapshot) -> OvertimeBookingInput? {
+        guard snap.exists, let data = snap.data() else { return nil }
+        let payload: [[String: Any]] = [["id": snap.documentID, "data": FirebaseBackend.firestoreJSON(data)]]
+        if collection == "managerSiteBookings" { return OvertimeBookingInputs.managerSite(documents: payload).first }
+        return CanonicalBusinessEngine.parseBookingDocuments(payload)?.first.map { OvertimeBookingInputs.labour($0) }
+    }
+
     nonisolated private static func runOvertimeReturn(
         db: Firestore,
         org: DocumentReference,
@@ -331,15 +350,7 @@ extension FirebaseBackend {
                 var live: [String: OvertimeBookingInput] = [:]
                 for line in request.lines where !unreadable.contains(line.bookingId) {
                     let snap = try transaction.getDocument(org.collection(line.collection).document(line.bookingId))
-                    guard snap.exists, let data = snap.data() else { continue }
-                    let payload: [[String: Any]] = [["id": snap.documentID, "data": FirebaseBackend.firestoreJSON(data)]]
-                    let parsed: OvertimeBookingInput?
-                    if line.collection == "managerSiteBookings" {
-                        parsed = OvertimeBookingInputs.managerSite(documents: payload).first
-                    } else {
-                        parsed = CanonicalBusinessEngine.parseBookingDocuments(payload)?.first.map { OvertimeBookingInputs.labour($0) }
-                    }
-                    if let parsed { live[line.bookingId] = parsed }
+                    if let parsed = Self.storedOvertimeBooking(collection: line.collection, snap) { live[line.bookingId] = parsed }
                 }
                 guard let plan = CanonicalBusinessEngine.overtimeReturnWrites(
                     request: request,
@@ -419,7 +430,7 @@ extension FirebaseBackend {
     // MARK: Direct changes (PAYE admin, or a PAYE manager who may edit the booking)
 
     /// A direct tick, cross or cog (`overtimeDirectWrites`): the booking change — 1.33.0 or its delete with the tombstone,
-    /// for a red X on an all-overtime day — and the line's review in one batch. Returns the plan (its `hoursChanged`
+    /// for a red X on an all-overtime day — and the line's review in one transaction. Returns the plan (its `hoursChanged`
     /// sends `booking_hours_changed_by_owner`), or nil when not allowed.
     func applyDirectOvertime(
         booking: OvertimeBookingInput,
@@ -435,24 +446,54 @@ extension FirebaseBackend {
             reviewerId: person.id,
             organization: organization
         ) else { return nil }
-        let uid = overtimeUid
-        let batch = db.batch()
-        if let delete = plan.bookingDelete {
-            var tombstone = delete.tombstone
-            tombstone["deletedAt"] = FieldValue.serverTimestamp()
-            batch.deleteDocument(org.collection(delete.collection).document(delete.bookingId))
-            batch.setData(tombstone, forDocument: org.collection(CanonicalBusinessEngine.bookingTombstoneCollection).document(delete.bookingId))
-        }
-        if let write = plan.bookingWrite {
-            var update = write.set
-            for key in write.remove { update[key] = FieldValue.delete() }
-            batch.updateData(WriteMetadata.stamped(update, userId: uid), forDocument: org.collection(write.collection).document(write.bookingId))
-        }
-        var review = plan.reviewWrite.fields
-        review["reviewedAt"] = FieldValue.serverTimestamp()
-        batch.setData(WriteMetadata.stamped(review, userId: uid), forDocument: org.collection("overtimeReviews").document(plan.reviewWrite.docId))
-        try await batch.commit()
+        try await Self.runDirectOvertime(db: db, org: org, booking: booking, plan: plan, uid: overtimeUid)
         return plan
+    }
+
+    /// As in a Return: the booking is read in the transaction that writes, and one that is no longer the booking shown
+    /// (`overtimeLineIsStale`) is left as it is (web `applyDirectOvertime`).
+    nonisolated private static func runDirectOvertime(
+        db: Firestore,
+        org: DocumentReference,
+        booking: OvertimeBookingInput,
+        plan: OvertimeDirectPlan,
+        uid: String?
+    ) async throws {
+        let bookingRef = org.collection(booking.collection).document(booking.id)
+        _ = try await db.runTransaction { transaction, errorPointer -> Any? in
+            let snap: DocumentSnapshot
+            do {
+                snap = try transaction.getDocument(bookingRef)
+            } catch {
+                errorPointer?.pointee = error as NSError
+                return nil
+            }
+            if let refused = OvertimeBookingChangedMeanwhile.refusal(shown: booking, stored: Self.storedOvertimeBooking(collection: booking.collection, snap)) {
+                errorPointer?.pointee = refused as NSError
+                return nil
+            }
+            if let delete = plan.bookingDelete {
+                var tombstone = delete.tombstone
+                tombstone["deletedAt"] = FieldValue.serverTimestamp()
+                transaction.deleteDocument(org.collection(delete.collection).document(delete.bookingId))
+                transaction.setData(tombstone, forDocument: org.collection(CanonicalBusinessEngine.bookingTombstoneCollection).document(delete.bookingId))
+            }
+            if let write = plan.bookingWrite {
+                var update = write.set
+                for key in write.remove { update[key] = FieldValue.delete() }
+                transaction.updateData(
+                    WriteMetadata.stamped(update, userId: uid),
+                    forDocument: org.collection(write.collection).document(write.bookingId)
+                )
+            }
+            var review = plan.reviewWrite.fields
+            review["reviewedAt"] = FieldValue.serverTimestamp()
+            transaction.setData(
+                WriteMetadata.stamped(review, userId: uid),
+                forDocument: org.collection("overtimeReviews").document(plan.reviewWrite.docId)
+            )
+            return nil
+        }
     }
 
     // MARK: Reports
