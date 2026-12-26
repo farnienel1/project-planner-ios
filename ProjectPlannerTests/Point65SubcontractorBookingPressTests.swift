@@ -204,6 +204,23 @@ final class Point65SubcontractorBookingPressTests: XCTestCase {
         XCTAssertEqual(server.rows?.count, 2)
     }
 
+    /// The phone thinks it has a signal but the server does not answer the first press: nothing was sent, so it is not "not
+    /// known yet". The words are the website's.
+    func testAFirstPressTheServerNeverAnsweredSaysConnect() async throws {
+        let press = SubcontractorBookingPress(waitSeconds: 0.5), server = Server()
+        server.rows = nil
+        let first = try await confirm(press, server, "2026-12-22", "2026-12-23")
+        let connect = BookingSaveResult.refused(OfflinePolicy.onlineOnlyMessage)
+        XCTAssertEqual(first, [connect, connect])
+        XCTAssertNotEqual(connect, unknown)
+        XCTAssertTrue(server.sent.isEmpty)
+
+        server.rows = [:]
+        let next = try await confirm(press, server, "2026-12-22", "2026-12-23")
+        XCTAssertEqual(next, [.saved, .saved])
+        XCTAssertEqual(server.sent.count, 2)
+    }
+
     // MARK: A kept booking is sent later
 
     func testAKeptBookingIsSentLaterAsItWas() async throws {

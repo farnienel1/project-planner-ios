@@ -43,6 +43,12 @@ final class SubcontractorBookingPress {
             return false
         }
 
+        /// An earlier try gave it to Firestore: it may be on the server.
+        var wasSent: Bool {
+            if case .notSent = write { return false }
+            return true
+        }
+
         func settle(_ outcome: Write) {
             write = outcome
             waiting.forEach { $0.resume() }
@@ -135,12 +141,15 @@ final class SubcontractorBookingPress {
                 try await io.stored(first.addingTimeInterval(-86_400), last.addingTimeInterval(2 * 86_400))
             }
         } catch {
-            return all(FirebaseBackend.isPermissionDenied(error) ? error.localizedDescription : unknown)
+            if FirebaseBackend.isPermissionDenied(error) { return all(error.localizedDescription) }
+            // Nothing is sent without the server's copy. Only what an earlier try sent may be saved (web
+            // `saveSubcontractorBookings`).
+            return all(press.contains { $0.day.wasSent } ? unknown : OfflinePolicy.onlineOnlyMessage)
         }
         // 1.193.0: what an earlier try sent is asked for by its id too. A colleague may have moved it to another day since: it
         // is saved, and never written again.
         for row in press {
-            if case .notSent = row.day.write { continue }
+            guard row.day.wasSent else { continue }
             let copy = await io.look(row.documentId)
             switch copy.state {
             case .unreached:
