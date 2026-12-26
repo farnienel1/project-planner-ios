@@ -239,6 +239,7 @@ final class EditKeepsColleaguesChangeTests: XCTestCase {
         opened.description = "TEST-opened"
         var live = opened
         live.description = "TEST-colleague"
+        live.isLive = false
         let form = EditProjectSnapshot(
             jobNumber: opened.jobNumber, siteName: "TEST-Renamed", addressLine1: opened.addressLine1, addressLine2: "",
             townCity: opened.townCity, postcode: opened.postcode, startDate: start, endDate: start,
@@ -257,6 +258,8 @@ final class EditKeepsColleaguesChangeTests: XCTestCase {
         XCTAssertTrue(try written(comparedWith: opened).contains("siteName"))
         XCTAssertFalse(try written(comparedWith: opened).contains("description"))
         XCTAssertTrue(try written(comparedWith: live).contains("description"), "what the form did before")
+        // A job switched to inactive on the website while this phone held it as active stays inactive.
+        XCTAssertFalse(try written(comparedWith: opened).contains("isLive"))
     }
 
     func testTheEditFormSavesAgainstTheJobItOpenedWith() throws {
