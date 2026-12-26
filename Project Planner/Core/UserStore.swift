@@ -100,6 +100,9 @@ class UserStore: ObservableObject {
     private var memberNamesOrganizationId = ""
     private var memberNamesListener: ListenerRegistration?
     private var memberNamesCancellable: AnyCancellable?
+    private var memberNamesFailures = 0
+    /// Bumped on every attach, so a late error or retry of an earlier listener is ignored.
+    private var memberNamesGeneration = UUID()
     /// True while a roster pay-profile read is running (the foreground retry never starts a second one).
     private var rosterPayReadInFlight = false
     /// The pay this store laid over each roster row (raw → shown), so the next overlay starts from the raw rows.
@@ -581,28 +584,64 @@ class UserStore: ObservableObject {
     }
 
     /// RULEBOOK 1.81.0 §11: listens to `organizations/{orgId}/memberNames` for the open organisation and lays the
-    /// entries over the roster and the signed-in user. A refused or failed read keeps the users-document names.
+    /// entries over the roster and the signed-in user. A refused or failed read keeps the names shown and is asked again
+    /// (`memberNamesListenerFailed`).
     private func listenToMemberNames(organizationId: String) {
         let org = organizationId.trimmingCharacters(in: .whitespacesAndNewlines)
         guard org != memberNamesOrganizationId || memberNamesListener == nil else { return }
         memberNamesListener?.remove()
         memberNamesListener = nil
-        memberNamesOrganizationId = org
-        applyMemberNames([:])
+        if org != memberNamesOrganizationId {
+            memberNamesOrganizationId = org
+            memberNamesFailures = 0
+            applyMemberNames([:])
+        }
         guard !org.isEmpty else { return }
+        let generation = UUID()
+        memberNamesGeneration = generation
         memberNamesListener = Firestore.firestore()
             .collection("organizations").document(org).collection(CanonicalBusinessEngine.memberNamesCollection)
             .addSnapshotListener { [weak self] snapshot, error in
-                guard let snapshot, error == nil else { return }
+                if let error {
+                    NSLog("LIVE_LISTENER_FAILED key=memberNames org=%@ error=%@", org, error.localizedDescription)
+                    let permissionDenied = LiveListenerAttachPolicy.isPermissionDenied(error)
+                    Task { @MainActor [weak self] in
+                        self?.memberNamesListenerFailed(organizationId: org, generation: generation, permissionDenied: permissionDenied)
+                    }
+                    return
+                }
+                guard let snapshot else { return }
                 let docs = snapshot.documents.map { (id: $0.documentID, data: $0.data()) }
                 let serverRead = !snapshot.metadata.isFromCache
                 Task { @MainActor [weak self] in
-                    guard let self, self.memberNamesOrganizationId == org else { return }
+                    guard let self, self.memberNamesOrganizationId == org, self.memberNamesGeneration == generation else { return }
+                    if serverRead { self.memberNamesFailures = 0 }
                     let names = CanonicalBusinessEngine.parseMemberNames(docs)
                     self.applyMemberNames(names)
                     self.seedOwnMemberName(organizationId: org, names: names, serverRead: serverRead)
                 }
             }
+    }
+
+    /// A failed `memberNames` listener is attached again after `LiveListenerAttachPolicy.retryDelay`, as the line manager
+    /// records' one is, while the same company is open and someone is signed in.
+    private func memberNamesListenerFailed(organizationId org: String, generation: UUID, permissionDenied: Bool) {
+        guard memberNamesGeneration == generation, memberNamesOrganizationId == org else { return }
+        memberNamesListener?.remove()
+        memberNamesListener = nil
+        memberNamesFailures += 1
+        // Nil: no more this time; a launch, a return to the front or a company switch asks again.
+        guard let delay = LiveListenerAttachPolicy.retryDelay(afterFailures: memberNamesFailures, permissionDenied: permissionDenied) else { return }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            guard let self, self.memberNamesGeneration == generation, self.memberNamesListener == nil,
+                  LiveListenerAttachPolicy.mayRetryAttach(
+                      listenerOrganizationId: org,
+                      currentOrganizationId: self.firebaseBackend?.currentOrganization?.firestoreDocumentId,
+                      isAuthenticated: self.firebaseBackend?.isAuthenticated ?? false
+                  ) else { return }
+            self.listenToMemberNames(organizationId: org)
+        }
     }
 
     /// `orgId/uid` pairs already tried this session (one attempt each).
@@ -1470,6 +1509,11 @@ class UserStore: ObservableObject {
     /// is attached for the open organisation, the roster is read again from the server, which attaches it. A failure
     /// left by an earlier attempt is cleared, so the retry starts afresh.
     func ensureOrganizationUsersLive() {
+        if let open = firebaseBackend?.currentOrganization?.firestoreDocumentId, !open.isEmpty {
+            // The company's names for people and its line managers of visiting members; nothing happens while they listen.
+            listenToMemberNames(organizationId: open)
+            listenToMemberLineManagers(organizationId: open)
+        }
         let orgId = normalizedOrganizationId(firebaseBackend?.currentOrganization?.firestoreDocumentId ?? "")
         guard !orgId.isEmpty, !organizationUsersListenerAttached(organizationId: orgId) else { return }
         if organizationUsersListenerFailedOrganizationId == orgId { organizationUsersListenerFailedOrganizationId = nil }
