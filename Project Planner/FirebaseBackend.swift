@@ -9581,7 +9581,7 @@ class FirebaseBackend: ObservableObject {
             }
             pending = pending || waits
         }
-        return (creates.map(\.stored), pending)
+        return (creates.map { $0.stored }, pending)
     }
 
     /// The new leave request document (`holidayRequestWriteFields`, §9) as outbox values, so the online write and an
