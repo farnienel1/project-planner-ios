@@ -313,6 +313,7 @@ var ProjectPlannerCanonical = (() => {
     HEALTH_SAFETY_DOCUMENT_SEARCH_COPY: () => HEALTH_SAFETY_DOCUMENT_SEARCH_COPY,
     HEALTH_SAFETY_FILE_FIELDS: () => HEALTH_SAFETY_FILE_FIELDS,
     HEALTH_SAFETY_ISSUABLE_TEXT: () => HEALTH_SAFETY_ISSUABLE_TEXT,
+    HEALTH_SAFETY_PAGE_FULL_MESSAGE: () => HEALTH_SAFETY_PAGE_FULL_MESSAGE,
     HEALTH_SAFETY_SIGNED_OFFLINE_LABEL: () => HEALTH_SAFETY_SIGNED_OFFLINE_LABEL,
     HOLIDAY_BOOKED_FOR_YOU_NOTICE_TITLE: () => HOLIDAY_BOOKED_FOR_YOU_NOTICE_TITLE,
     HOLIDAY_CANCELLATION_NOTICE_TITLE: () => HOLIDAY_CANCELLATION_NOTICE_TITLE,
@@ -631,6 +632,7 @@ var ProjectPlannerCanonical = (() => {
     OVERLAPPING_BOOKING_REVIEWER_NOTE: () => OVERLAPPING_BOOKING_REVIEWER_NOTE,
     OVERTIME_APPROVE_LABEL: () => OVERTIME_APPROVE_LABEL,
     OVERTIME_APPROVE_REQUEST_LABEL: () => OVERTIME_APPROVE_REQUEST_LABEL,
+    OVERTIME_BOOKING_CHANGED_MEANWHILE_MESSAGE: () => OVERTIME_BOOKING_CHANGED_MEANWHILE_MESSAGE,
     OVERTIME_BOOKING_UNREADABLE_MESSAGE: () => OVERTIME_BOOKING_UNREADABLE_MESSAGE,
     OVERTIME_CANCEL_NOT_ALLOWED_MESSAGE: () => OVERTIME_CANCEL_NOT_ALLOWED_MESSAGE,
     OVERTIME_CANCEL_WARNING: () => OVERTIME_CANCEL_WARNING,
@@ -640,10 +642,12 @@ var ProjectPlannerCanonical = (() => {
     OVERTIME_DELETE_WARNING: () => OVERTIME_DELETE_WARNING,
     OVERTIME_DONE_LINE_STATES: () => OVERTIME_DONE_LINE_STATES,
     OVERTIME_EMPTY_CHOICE: () => OVERTIME_EMPTY_CHOICE,
+    OVERTIME_GENERATE_CHECKING_MESSAGE: () => OVERTIME_GENERATE_CHECKING_MESSAGE,
     OVERTIME_GENERATE_NOT_MARKED_MESSAGE: () => OVERTIME_GENERATE_NOT_MARKED_MESSAGE,
     OVERTIME_GENERATE_NOT_READY_MESSAGE: () => OVERTIME_GENERATE_NOT_READY_MESSAGE,
     OVERTIME_GENERATE_REPORT_LABEL: () => OVERTIME_GENERATE_REPORT_LABEL,
     OVERTIME_GENERATE_SAVED_MESSAGE: () => OVERTIME_GENERATE_SAVED_MESSAGE,
+    OVERTIME_GENERATE_UNREAD_MESSAGE: () => OVERTIME_GENERATE_UNREAD_MESSAGE,
     OVERTIME_GENERATE_UNSENT_MESSAGE: () => OVERTIME_GENERATE_UNSENT_MESSAGE,
     OVERTIME_HUB_LABEL: () => OVERTIME_HUB_LABEL,
     OVERTIME_LINE_STATES: () => OVERTIME_LINE_STATES,
@@ -1187,6 +1191,7 @@ var ProjectPlannerCanonical = (() => {
     TOOLBOX_SCHEDULED_COPY: () => TOOLBOX_SCHEDULED_COPY,
     TOOLBOX_SIGNER_COPY: () => TOOLBOX_SIGNER_COPY,
     TOOLBOX_SIGN_STATE_LABELS: () => TOOLBOX_SIGN_STATE_LABELS,
+    TOOLBOX_TAKE_BACK_COPY: () => TOOLBOX_TAKE_BACK_COPY,
     TOOLBOX_TALK_DEFAULT_TITLE: () => TOOLBOX_TALK_DEFAULT_TITLE,
     TOOLBOX_TALK_PDF_PAGE: () => TOOLBOX_TALK_PDF_PAGE,
     TOOLBOX_TALK_PICKER_COPY: () => TOOLBOX_TALK_PICKER_COPY,
@@ -1867,7 +1872,9 @@ var ProjectPlannerCanonical = (() => {
     healthSafetyHubStats: () => healthSafetyHubStats,
     healthSafetyIssueJob: () => healthSafetyIssueJob,
     healthSafetyIssueStatus: () => healthSafetyIssueStatus,
+    healthSafetySignatureImageSpec: () => healthSafetySignatureImageSpec,
     healthSafetySignatureKey: () => healthSafetySignatureKey,
+    healthSafetySignaturePicture: () => healthSafetySignaturePicture,
     healthSafetySignatureRemovalWrites: () => healthSafetySignatureRemovalWrites,
     healthSafetySignatureWriteFields: () => healthSafetySignatureWriteFields,
     hiddenOperativeIdsAfterToggle: () => hiddenOperativeIdsAfterToggle,
@@ -2161,6 +2168,7 @@ var ProjectPlannerCanonical = (() => {
     managerClashGroups: () => managerClashGroups,
     managerClashRows: () => managerClashRows,
     managerCoverageHours: () => managerCoverageHours,
+    managerCreatedNotices: () => managerCreatedNotices,
     managerIdsMatch: () => managerIdsMatch,
     managerRowWriteFields: () => managerRowWriteFields,
     managerSiteBookingCreateDocument: () => managerSiteBookingCreateDocument,
@@ -2360,6 +2368,7 @@ var ProjectPlannerCanonical = (() => {
     notificationRelatedIdFor: () => notificationRelatedIdFor,
     notificationShowsInInbox: () => notificationShowsInInbox,
     offlineAvailability: () => offlineAvailability,
+    offlineBookingRefusedReason: () => offlineBookingRefusedReason,
     offlineDeleteRefusalDecision: () => offlineDeleteRefusalDecision,
     offlineDeleteReplayDecision: () => offlineDeleteReplayDecision,
     offlineLastUpdatedLabel: () => offlineLastUpdatedLabel,
@@ -2572,6 +2581,7 @@ var ProjectPlannerCanonical = (() => {
     ownCompanyIsAnother: () => ownCompanyIsAnother,
     ownLeaveRemoveOutcomeText: () => ownLeaveRemoveOutcomeText,
     ownLeaveRowAction: () => ownLeaveRowAction,
+    ownLeaveSlotChangeAllowed: () => ownLeaveSlotChangeAllowed,
     ownQualificationReminders: () => ownQualificationReminders,
     ownReadIdsForAccount: () => ownReadIdsForAccount,
     ownStaffRows: () => ownStaffRows,
@@ -3022,6 +3032,7 @@ var ProjectPlannerCanonical = (() => {
     siteAuditFieldLimitError: () => siteAuditFieldLimitError,
     siteAuditGraphemes: () => siteAuditGraphemes,
     siteAuditItemTakenMs: () => siteAuditItemTakenMs,
+    siteAuditListOrder: () => siteAuditListOrder,
     siteAuditListStats: () => siteAuditListStats,
     siteAuditPdfPhotosNotice: () => siteAuditPdfPhotosNotice,
     siteAuditPhotoAnswer: () => siteAuditPhotoAnswer,
@@ -3472,6 +3483,7 @@ var ProjectPlannerCanonical = (() => {
     toolboxTalkReference: () => toolboxTalkReference,
     toolboxTalkReminder: () => toolboxTalkReminder,
     toolboxTalkSignOffTotals: () => toolboxTalkSignOffTotals,
+    toolboxTalkTakeBackRefusal: () => toolboxTalkTakeBackRefusal,
     toolboxTalkTradeText: () => toolboxTalkTradeText,
     toolboxTalksForJob: () => toolboxTalksForJob2,
     toolboxTalksToSign: () => toolboxTalksToSign,
@@ -5475,9 +5487,12 @@ var ProjectPlannerCanonical = (() => {
     if (!viewer || !me) return false;
     if (me === text(requester?.id).toLowerCase()) return false;
     if (personIdSet(requester, roster).some((id2) => idKey(id2) === me)) return false;
-    const role = viewer.role;
-    if (role && !role.isOperativeMode && (role.isAdmin || role.isSuperAdmin)) return true;
+    if (decidesAnyLeave(viewer)) return true;
     return leaveApproverIds(requester, roster).some((id2) => id2.toLowerCase() === me);
+  }
+  function decidesAnyLeave(viewer) {
+    const role = viewer?.role;
+    return Boolean(role && !role.isOperativeMode && (role.isAdmin || role.isSuperAdmin));
   }
   function holidayCancellationRequested(request) {
     if (request?.cancellationRequested === true) return true;
@@ -7533,6 +7548,21 @@ var ProjectPlannerCanonical = (() => {
   function ownCompanyIsAnother(input) {
     const home = documentOrganizationId(input?.homeOrganizationId);
     return home != null && text4(input?.organizationId) !== "" && !isHomeOrganization({ organizationId: home }, input.organizationId);
+  }
+  function isRecord2(value) {
+    return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+  }
+  function storedTrue(value) {
+    return value === true || value === 1;
+  }
+  function operativesManagerWritesAccepted(user, options) {
+    if (!isRecord2(user)) return false;
+    const flags2 = isRecord2(user.storedTopLevelFlags) ? user.storedTopLevelFlags : user;
+    if (!storedTrue(flags2.manager) || !storedTrue(flags2.operatives) || storedTrue(flags2.operativeMode)) return false;
+    const own = documentOrganizationId(user.organizationId);
+    const home = documentOrganizationId(user.homeOrganizationId) ?? own;
+    const open = documentOrganizationId(options?.organizationId) ?? own;
+    return !home || open !== null && home.toLowerCase() === open.toLowerCase();
   }
   function parseMemberLineManagerDocuments(docs) {
     const out = {};
@@ -13132,15 +13162,15 @@ Replace the booking anyway?`,
       "operative_created",
       "Operative added",
       "companyActivityRecipients",
-      ["ios"],
+      ["web", "ios"],
       "one row per admin (userId + actorUserId); never written without userId. Toggle: companyActivity."
     ),
     row(
       "manager_created",
       "Manager added",
       "companyActivityRecipients",
-      ["ios"],
-      "one row per admin (userId + actorUserId); never written without userId. Toggle: companyActivity."
+      ["web", "ios"],
+      "one row per admin (userId + actorUserId); words and id managerCreatedNotices. Toggle: companyActivity."
     ),
     row(
       "client_created",
@@ -13153,15 +13183,15 @@ Replace the booking anyway?`,
       "project_created",
       "Project created",
       "companyActivityRecipients",
-      ["ios"],
-      "web: not written yet. One row per admin (userId + actorUserId). Toggle: companyActivity."
+      ["web", "ios"],
+      "one row per admin (userId + actorUserId); words and id jobCreatedNotices. Toggle: companyActivity."
     ),
     row(
       "small_works_created",
       "Small works created",
       "companyActivityRecipients",
-      ["ios"],
-      "web: not written yet. One row per admin (userId + actorUserId). Toggle: companyActivity."
+      ["web", "ios"],
+      "one row per admin (userId + actorUserId); words and id jobCreatedNotices. Toggle: companyActivity."
     ),
     row(
       "warning_removed",
@@ -13240,6 +13270,52 @@ Replace the booking anyway?`,
     const part = (value) => value == null ? "" : String(value).trim();
     const full = [part(person?.firstName), part(person?.surname) || part(person?.lastName)].filter(Boolean).join(" ");
     return full || part(person?.displayName) || part(person?.name) || part(person?.email) || NOTICE_PERSON_UNKNOWN_NAME;
+  }
+
+  // lib/canonical/editMerge.ts
+  var isRow = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+  function changedSinceOpened(opened, next) {
+    const { set, remove } = documentWriteFields(opened ?? {}, next);
+    return { ...set, ...Object.fromEntries(remove.map((key11) => [key11, null])) };
+  }
+  function takeById(list5, ids) {
+    const at4 = list5.findIndex((row4) => ids.some((id2) => normalizeDocumentId(id2) === normalizeDocumentId(row4.id)));
+    return at4 < 0 ? null : list5.splice(at4, 1)[0];
+  }
+  function rowsOverStored(input) {
+    const saved = [...input.saved];
+    const opened = [...input.opened];
+    const out = [];
+    for (const [index, stored] of (Array.isArray(input.stored) ? input.stored : []).entries()) {
+      if (!isRow(stored)) {
+        out.push(stored);
+        continue;
+      }
+      const ids = input.idsOf(stored, index);
+      const row4 = takeById(saved, ids);
+      const was = takeById(opened, ids);
+      if (row4) out.push(input.write(row4, was, stored));
+      else if (!was) out.push(stored);
+    }
+    for (const row4 of saved) {
+      const was = takeById(opened, [row4.id]);
+      if (input.changed(row4, was)) out.push(input.write(row4, was, null));
+    }
+    return out;
+  }
+  function valuesOverStored(input) {
+    const keys = (list5) => new Set(list5.map(input.keyOf).filter(Boolean));
+    const saved = keys(input.saved);
+    const opened = keys(input.opened);
+    const kept = (Array.isArray(input.stored) ? input.stored : []).filter((entry) => !opened.has(input.keyOf(entry)) || saved.has(input.keyOf(entry)));
+    const held = keys(kept);
+    const added = input.saved.filter((entry) => {
+      const key11 = input.keyOf(entry);
+      if (!key11 || opened.has(key11) || held.has(key11)) return false;
+      held.add(key11);
+      return true;
+    });
+    return [...kept, ...added];
   }
 
   // lib/canonical/timesheetPayChangeMarker.ts
@@ -14596,52 +14672,6 @@ Replace the booking anyway?`,
     return { fieldPath: ["projects", key11], value, createFields: { projects: { [key11]: value } } };
   }
 
-  // lib/canonical/editMerge.ts
-  var isRow = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
-  function changedSinceOpened(opened, next) {
-    const { set, remove } = documentWriteFields(opened ?? {}, next);
-    return { ...set, ...Object.fromEntries(remove.map((key11) => [key11, null])) };
-  }
-  function takeById(list5, ids) {
-    const at4 = list5.findIndex((row4) => ids.some((id2) => normalizeDocumentId(id2) === normalizeDocumentId(row4.id)));
-    return at4 < 0 ? null : list5.splice(at4, 1)[0];
-  }
-  function rowsOverStored(input) {
-    const saved = [...input.saved];
-    const opened = [...input.opened];
-    const out = [];
-    for (const [index, stored] of (Array.isArray(input.stored) ? input.stored : []).entries()) {
-      if (!isRow(stored)) {
-        out.push(stored);
-        continue;
-      }
-      const ids = input.idsOf(stored, index);
-      const row4 = takeById(saved, ids);
-      const was = takeById(opened, ids);
-      if (row4) out.push(input.write(row4, was, stored));
-      else if (!was) out.push(stored);
-    }
-    for (const row4 of saved) {
-      const was = takeById(opened, [row4.id]);
-      if (input.changed(row4, was)) out.push(input.write(row4, was, null));
-    }
-    return out;
-  }
-  function valuesOverStored(input) {
-    const keys = (list5) => new Set(list5.map(input.keyOf).filter(Boolean));
-    const saved = keys(input.saved);
-    const opened = keys(input.opened);
-    const kept = (Array.isArray(input.stored) ? input.stored : []).filter((entry) => !opened.has(input.keyOf(entry)) || saved.has(input.keyOf(entry)));
-    const held = keys(kept);
-    const added = input.saved.filter((entry) => {
-      const key11 = input.keyOf(entry);
-      if (!key11 || opened.has(key11) || held.has(key11)) return false;
-      held.add(key11);
-      return true;
-    });
-    return [...kept, ...added];
-  }
-
   // lib/canonical/materialQuantity.ts
   var MATERIAL_ORDER_UNITS = ["Each", "Box", "Pack", "Drum", "Reel", "Coil", "Pallet", "Length", "Metre"];
   var MATERIAL_CONTENT_MEASURES = ["m", "mm", "pcs"];
@@ -15436,8 +15466,8 @@ Replace the booking anyway?`,
     const wholesalerIds = documentIdSpellings(context?.wholesalerId);
     const storedList3 = Array.isArray(storedContacts) ? storedContacts : [];
     const idsOf2 = (row4, index) => text13(row4.id) ? [text13(row4.id)] : wholesalerIds.map((firmId) => wholesalerContactId(firmId, index, row4));
-    const sameId2 = (a, b) => normalizeDocumentId(a) === normalizeDocumentId(b);
-    const storedRow = (id2) => rows(storedList3).find((row4) => sameId2(row4.id, id2)) ?? rows(storedList3.filter((row4, index) => !text13(record5(row4).id) && idsOf2(record5(row4), index).some((derived) => sameId2(derived, id2))))[0];
+    const sameId3 = (a, b) => normalizeDocumentId(a) === normalizeDocumentId(b);
+    const storedRow = (id2) => rows(storedList3).find((row4) => sameId3(row4.id, id2)) ?? rows(storedList3.filter((row4, index) => !text13(record5(row4).id) && idsOf2(record5(row4), index).some((derived) => sameId3(derived, id2))))[0];
     const opened = context?.opened;
     const hasId2 = (contact) => Boolean(text13(contact?.id));
     const openedContacts = (opened?.contacts ?? []).filter(hasId2);
@@ -15446,7 +15476,7 @@ Replace the booking anyway?`,
     const kept = (input?.contacts ?? []).filter(hasId2).filter((contact) => {
       if (!text13(contact.name) && !text13(contact.email)) return false;
       const stored = storedRow(contact.id);
-      const was = openedContacts.find((row4) => sameId2(row4.id, contact.id));
+      const was = openedContacts.find((row4) => sameId3(row4.id, contact.id));
       const boxes = boxesOf(contact, was, stored);
       return boxes.name && boxes.email || stored !== void 0 && !(text13(stored.name) && text13(stored.email)) || was !== void 0 && !changed2(contact, was);
     });
@@ -15468,16 +15498,16 @@ Replace the booking anyway?`,
     const own = () => kept.map((contact) => contactRow(contact, null, storedRow(contact.id)));
     const merged = opened ? rowsOverStored({ stored: storedList3, opened: openedContacts, saved: kept, idsOf: idsOf2, changed: changed2, write: contactRow }) : own();
     const isContact = (row4) => Boolean(text13(record5(row4).name) || text13(record5(row4).email));
-    const choseContacts = kept.some((contact) => changed2(contact, openedContacts.find((row4) => sameId2(row4.id, contact.id)))) || openedContacts.some((was) => !kept.some((contact) => sameId2(contact.id, was.id)));
+    const choseContacts = kept.some((contact) => changed2(contact, openedContacts.find((row4) => sameId3(row4.id, contact.id)))) || openedContacts.some((was) => !kept.some((contact) => sameId3(contact.id, was.id)));
     const withOwn = () => {
       const mine = own();
-      return [...merged.filter((row4) => !mine.some((contact) => sameId2(contact.id, record5(row4).id))), ...mine];
+      return [...merged.filter((row4) => !mine.some((contact) => sameId3(contact.id, record5(row4).id))), ...mine];
     };
     const list5 = kept.length > 0 && choseContacts && !merged.some(isContact) ? withOwn() : merged;
     const ticked = kept.find((contact) => contact.isPrimary === true);
-    const primaryId = !opened || ticked && !sameId2(ticked.id, openedContacts.find((contact) => contact.isPrimary === true)?.id) ? (ticked ?? kept[0])?.id : context.storedPrimaryContactId;
+    const primaryId = !opened || ticked && !sameId3(ticked.id, openedContacts.find((contact) => contact.isPrimary === true)?.id) ? (ticked ?? kept[0])?.id : context.storedPrimaryContactId;
     const read = parseWholesalerDocument("wholesaler", { name: "read", contacts: list5, primaryContactId: primaryId });
-    const primary = list5.find((row4) => sameId2(record5(row4).id, read?.primaryContactId));
+    const primary = list5.find((row4) => sameId3(record5(row4).id, read?.primaryContactId));
     return {
       fields: {
         ...opened ? changedSinceOpened(wholesalerBoxes(opened), wholesalerBoxes(input)) : wholesalerBoxes(input),
@@ -16852,6 +16882,7 @@ Replace the booking anyway?`,
   function optionalText4(value) {
     return text16(value) || null;
   }
+  var isRow2 = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
   function record7(value) {
     return value && typeof value === "object" && !Array.isArray(value) ? value : {};
   }
@@ -16900,6 +16931,7 @@ Replace the booking anyway?`,
     const stored = `healthSafety_${isSmallWorks ? "smallWorks" : "projects"}_${text16(jobId)}`;
     return stored === shared || !text16(jobId) ? [shared] : [shared, stored];
   }
+  var HEALTH_SAFETY_PAGE_FULL_MESSAGE = "This job's Health & Safety page is full. Nothing was saved. Please contact support.";
   var HS_SIGNATURE_RECORDS_FIELD = "signatureRecords";
   function healthSafetySignatureKey(issueId, userId) {
     const clean3 = (value) => normalizeDocumentId(value).replace(/[^a-z0-9\-]/g, "_");
@@ -16957,6 +16989,7 @@ Replace the booking anyway?`,
       status: normalizeHSSignatureStatus(row4.status),
       readConfirmed: documentBool(row4.readConfirmed) === true,
       signatureImageBase64: optionalText4(row4.signatureImageBase64),
+      signatureImageId: optionalText4(row4.signatureImageId),
       signedAtMs: documentInstantMs(row4.signedAt),
       reminderSentAtMs: documentInstantMs(row4.reminderSentAt)
     };
@@ -16975,7 +17008,7 @@ Replace the booking anyway?`,
       ...winner,
       id: a.id || b.id,
       readConfirmed: winner.readConfirmed || winner.status === "signed" && other.readConfirmed,
-      signatureImageBase64: winner.signatureImageBase64 ?? other.signatureImageBase64,
+      ...winner.signatureImageBase64 || winner.signatureImageId ? {} : { signatureImageBase64: other.signatureImageBase64, signatureImageId: other.signatureImageId },
       signedAtMs: winner.signedAtMs ?? other.signedAtMs,
       reminderSentAtMs: Math.max(winner.reminderSentAtMs ?? 0, other.reminderSentAtMs ?? 0) || null
     };
@@ -16989,6 +17022,23 @@ Replace the booking anyway?`,
       byKey.set(key11, existing ? { ...richerSignature(existing, signature), id: existing.id } : signature);
     }
     return [...byKey.values()].sort((a, b) => (b.signedAtMs ?? 0) - (a.signedAtMs ?? 0));
+  }
+  function signaturePicturePath(issueId, signatureImageId) {
+    const id2 = text16(signatureImageId);
+    const issue = healthSafetySignatureKey(issueId, "x").slice(0, -1);
+    const known2 = /^healthSafety_(projects|smallWorks)_[^/]+$/.test(id2) && issue !== "" && id2.includes(`_signature_${issue}`);
+    return known2 ? `settings/${id2}` : null;
+  }
+  function healthSafetySignaturePicture(signature) {
+    const none = { state: "none", base64: null, path: null };
+    if (normalizeHSSignatureStatus(signature?.status) !== "signed") return none;
+    const base64 = optionalText4(signature?.signatureImageBase64);
+    if (base64) return { state: "here", base64, path: null };
+    const path = signaturePicturePath(signature?.issueId, signature?.signatureImageId);
+    return path ? { state: "elsewhere", base64: null, path } : none;
+  }
+  function healthSafetySignatureImageSpec() {
+    return { maxWidth: 280, maxHeight: 90, levels: 4, maxBase64Length: 6e3 };
   }
   function parseHealthSafetyDocument(data, options) {
     const row4 = record7(data);
@@ -17061,10 +17111,11 @@ Replace the booking anyway?`,
       status,
       readConfirmed: input?.readConfirmed ?? status === "signed"
     };
-    if (text16(input?.signatureImageBase64)) value.signatureImageBase64 = text16(input?.signatureImageBase64);
     if (input?.signedAt != null) value.signedAt = input.signedAt;
     if (input?.reminderSentAt != null) value.reminderSentAt = input.reminderSentAt;
-    return { fieldPath: [HS_SIGNATURE_RECORDS_FIELD, key11], value, arrayRow: { ...value } };
+    const arrayRow = { ...value };
+    if (text16(input?.signatureImageBase64)) value.signatureImageBase64 = text16(input?.signatureImageBase64);
+    return { fieldPath: [HS_SIGNATURE_RECORDS_FIELD, key11], value, arrayRow };
   }
   var HEALTH_SAFETY_ARRAY_FIELDS = ["talks", "issues", "signatures", "ramsDocuments", "otherDocuments"];
   var HEALTH_SAFETY_FILE_FIELDS = ["fileURL", "fileName"];
@@ -17147,6 +17198,12 @@ Replace the booking anyway?`,
       return wanted.some((entry) => entry.issue === issue && (!entry.user || entry.user === user));
     };
     const removeFieldPaths = [];
+    const removedPictures = /* @__PURE__ */ new Set();
+    const keptPictures = /* @__PURE__ */ new Set();
+    const picture = (removed, issueId, entry) => {
+      const path = signaturePicturePath(issueId, entry.signatureImageId);
+      if (path) (removed ? removedPictures : keptPictures).add(path);
+    };
     for (const [key11, value] of Object.entries(record7(row4[HS_SIGNATURE_RECORDS_FIELD]))) {
       const entry = record7(value);
       let issueId = entry.issueId;
@@ -17158,13 +17215,16 @@ Replace the booking anyway?`,
           userId = userId || split[1];
         }
       }
-      if (matches(issueId, userId)) removeFieldPaths.push([HS_SIGNATURE_RECORDS_FIELD, key11]);
+      const removed = matches(issueId, userId);
+      if (removed) removeFieldPaths.push([HS_SIGNATURE_RECORDS_FIELD, key11]);
+      picture(removed, issueId, entry);
     }
     const storedSignatures2 = rows2(row4.signatures);
+    for (const entry of storedSignatures2) picture(matches(entry.issueId, entry.userId), entry.issueId, entry);
     const keptSignatures = storedSignatures2.filter((entry) => !matches(entry.issueId, entry.userId));
     const signatures2 = keptSignatures.length === storedSignatures2.length ? null : keptSignatures;
     if (removeFieldPaths.length === 0 && !signatures2) return null;
-    return { removeFieldPaths, signatures: signatures2 };
+    return { removeFieldPaths, signatures: signatures2, deletePaths: [...removedPictures].filter((path) => !keptPictures.has(path)) };
   }
   function variationLineId(variationId, kind, index, row4) {
     const line = record7(row4);
@@ -17312,8 +17372,8 @@ Replace the booking anyway?`,
   var VARIATION_NUMBER_WRITE_GROUP = ["voNumber", "sequence", "numberHistory"];
   var VARIATION_CUSTOM_LINES_WRITE_GROUP = ["customLines"];
   var VARIATION_SUBCONTRACTOR_LINES_WRITE_GROUP = ["subcontractorLines"];
-  function variationWriteFields(before, next) {
-    return documentWriteFields(before, next, {
+  function variationWriteFields(before, next, stored) {
+    const write = documentWriteFields(before, next, {
       together: [
         VARIATION_LABOUR_WRITE_GROUP,
         VARIATION_MATERIALS_WRITE_GROUP,
@@ -17325,6 +17385,42 @@ Replace the booking anyway?`,
       ],
       createOnly: ["id", "orgId", "organizationId", "createdAt", "createdByUid", "createdByName", "origin", "parentId", "parentType"]
     });
+    return stored ? { ...write, set: variationLinesOverStored(write.set, before, next, stored) } : write;
+  }
+  var VARIATION_LINE_FIELDS = {
+    labour: ["trade", "hours", "operatives", "hoursEach"],
+    materials: ["name", "quantity", "quantityValue", "unit"],
+    customLines: ["name", "description", "quantity", "cost"],
+    subcontractorLines: ["subcontractorId", "name", "quoteNumber", "quantity", "cost"]
+  };
+  function variationLinesOverStored(set, before, next, stored) {
+    const id2 = text16(next.id) || text16(before?.id) || text16(stored.id);
+    const out = { ...set };
+    for (const kind of Object.keys(VARIATION_LINE_FIELDS)) {
+      if (!(kind in set)) continue;
+      const list5 = (value) => (Array.isArray(value) ? value : []).map(
+        (entry, index) => isRow2(entry) ? { ...entry, id: text16(entry.id) || variationLineId(id2, kind, index, entry) } : entry
+      );
+      const lines = (value) => list5(value).filter(isRow2);
+      const changed2 = (line, opened) => !opened || VARIATION_LINE_FIELDS[kind].some((field) => (line[field] ?? null) !== (opened[field] ?? null));
+      out[kind] = rowsOverStored({
+        stored: list5(stored[kind]),
+        opened: lines(before?.[kind]),
+        saved: lines(next[kind]),
+        idsOf: (line) => [text16(line.id)],
+        changed: changed2,
+        write: (line, opened, now) => {
+          if (!now) return line;
+          if (!changed2(line, opened)) return now;
+          const kept = Object.fromEntries(Object.entries(now).filter(([field]) => !VARIATION_LINE_FIELDS[kind].includes(field)));
+          return { ...kept, ...line, id: now.id };
+        }
+      });
+    }
+    const counters = parseVariationDocument(id2 || "variation", out);
+    if ("labour" in set) out.totalLabourHours = counters.totalLabourHours;
+    if ("materials" in set) out.materialLineCount = counters.materialLineCount;
+    return out;
   }
   function variationRenumberWriteFields(input) {
     const row4 = record7(input?.stored);
@@ -18250,7 +18346,7 @@ Replace the booking anyway?`,
     if (viewer.isActive === false) return false;
     const level = permissionLevelOf(viewer);
     if (level === "admin") return true;
-    const operativesManager = level === "manager" && effectivePermissions(viewer).operatives === true;
+    const operativesManager = level === "manager" && effectivePermissions(viewer).operatives === true && (!options?.organizationId || operativesManagerWritesAccepted({ manager: true, operatives: true, homeOrganizationId: options.viewerHomeOrganizationId }, options));
     if (subject.catalogueOperative === true) return operativesManager;
     if (operativesManager && permissionLevelOf(subject) === "operative") return true;
     if (options?.context !== "timesheetReview") return false;
@@ -19586,7 +19682,9 @@ Replace the booking anyway?`,
     const jobText = bookingNoticePlaceText(input.job, input.place);
     const by = text21(input.bookedBy) || "Your manager";
     const message = dateText3 ? `${by} booked you for ${jobText} on ${dateText3}.` : `${by} booked you for ${jobText}.`;
-    const key11 = `bookedUsers|${recipient}|${text21(input.bookedPersonId).toUpperCase()}|${jobText.toLowerCase()}|${dateText3.toLowerCase()}`;
+    const ids = [...new Set((input.bookingIds || []).map((id2) => text21(id2).toUpperCase()).filter(Boolean))].sort();
+    const save = ids.length > 0 ? `|${ids.join(",")}` : "";
+    const key11 = `bookedUsers|${recipient}|${text21(input.bookedPersonId).toUpperCase()}|${jobText.toLowerCase()}|${dateText3.toLowerCase()}${save}`;
     return {
       id: notificationDocumentId(key11),
       title: BOOKING_CREATED_NOTICE_TITLE,
@@ -19618,10 +19716,12 @@ Replace the booking anyway?`,
     if (!Array.isArray(input?.roster) || input.roster.length === 0) return [];
     const booked = (Array.isArray(input.booked) ? input.booked : []).filter((entry) => entry && text21(entry.personId));
     const recipients = bookingCreatedRecipients(booked.map((entry) => entry.personId), input?.booker, input?.roster, input?.operatives);
-    const daysFor = new Map(recipients.map((id2) => [id2, []]));
+    const madeFor = new Map(recipients.map((id2) => [id2, { dayKeys: [], bookingIds: [] }]));
     for (const entry of booked) {
       const account = notificationRecipientAccountId(entry.personId, input.roster, input.operatives);
-      if (account) daysFor.get(account)?.push(...entry.dayKeys || []);
+      const made = account ? madeFor.get(account) : void 0;
+      made?.dayKeys.push(...entry.dayKeys || []);
+      made?.bookingIds.push(...entry.bookingIds || []);
     }
     return recipients.flatMap((recipientUserId) => {
       const notice = bookingCreatedNotice({
@@ -19630,7 +19730,8 @@ Replace the booking anyway?`,
         bookedBy: input.bookedBy,
         job: input.job,
         place: input.place,
-        dayKeys: daysFor.get(recipientUserId) || []
+        dayKeys: madeFor.get(recipientUserId)?.dayKeys || [],
+        bookingIds: madeFor.get(recipientUserId)?.bookingIds
       });
       return notice ? [{ ...notice, recipientUserId }] : [];
     });
@@ -20519,6 +20620,15 @@ Replace the booking anyway?`,
     if (status === "approved" && !holidayCancellationRequested(record26)) return "requestCancellation";
     return "none";
   }
+  function ownLeaveSlotChangeAllowed(record26, options) {
+    if (!record26) return false;
+    const status = normalizeHolidayStatus(record26.status);
+    if (status === "pending") return true;
+    if (status !== "approved") return false;
+    const me = text25(options?.viewer?.id);
+    if (!me || text25(record26.userId) === me || text25(record26.operativeId) === me) return options?.selfBooks === true;
+    return decidesAnyLeave(options?.viewer);
+  }
   var LEAVE_NOTE_HINT = "Please don't write medical details here.";
   var OWN_LEAVE_REMOVE_COPY = Object.freeze({
     confirmTitle: "Remove this booking?",
@@ -20704,7 +20814,7 @@ Replace the booking anyway?`,
     const dates = holidayDecisionDateText(input);
     return {
       // The iPhone's key: the leave record's id upper case (its `uuidString`), as `holidayRequestNotice` (1.123.0).
-      id: notificationDocumentId(`${shape.prefix}|${holidayId.toUpperCase()}|${userId}`),
+      id: notificationDocumentId([shape.prefix, holidayId.toUpperCase(), userId, ...shape.change ?? []].join("|")),
       type: shape.type,
       title: shape.title,
       // The iPhone always writes "for " before the dates, and the leave id upper case as the row's relatedId.
@@ -20714,13 +20824,16 @@ Replace the booking anyway?`,
     };
   }
   function holidayBookedForYouNotice(input) {
+    const changedAt = Number(input?.changedAtMs);
+    const change = input?.changedAtMs != null && Number.isFinite(changedAt) ? [text25(input.startDayKey), text25(input.endDayKey) || text25(input.startDayKey), text25(input.timeSlot).toUpperCase(), String(Math.round(changedAt))] : null;
     return leaveChangedNotice(
       input,
       {
         prefix: "annualLeaveBooked",
         type: "holiday_booked_for_you",
         title: HOLIDAY_BOOKED_FOR_YOU_NOTICE_TITLE,
-        message: (who, when) => `${who} booked your annual leave${when}. Tap to view your annual leave.`
+        message: (who, when) => `${who} booked your annual leave${when}. Tap to view your annual leave.`,
+        change
       },
       noticeActorName(input?.bookedByName, input?.bookedBy, "Your manager")
     );
@@ -21098,6 +21211,9 @@ Replace the booking anyway?`,
   var OVERTIME_GENERATE_NOT_MARKED_MESSAGE = "Tick, cross or change every line first.";
   var OVERTIME_GENERATE_UNSENT_MESSAGE = "Send your changes for approval first.";
   var OVERTIME_GENERATE_SAVED_MESSAGE = "A report for this range is already saved. It is marked out of date if a line changes.";
+  var OVERTIME_GENERATE_CHECKING_MESSAGE = "Checking for saved reports\u2026";
+  var OVERTIME_GENERATE_UNREAD_MESSAGE = "Saved reports could not be loaded, so a new one cannot be made yet.";
+  var OVERTIME_BOOKING_CHANGED_MEANWHILE_MESSAGE = "Somebody else changed this booking in the meantime. Nothing was saved. Look at it and try again.";
   var OVERTIME_REPORT_OUT_OF_DATE_LABEL = "Out of date";
   var OVERTIME_APPROVE_LABEL = "Approve";
   var OVERTIME_CHANGED_SINCE_REQUEST_LINE_MESSAGE = "Changed since they sent it \u2014 it goes back to them to send again.";
@@ -26858,8 +26974,8 @@ Replace the booking anyway?`,
   // lib/canonical/rulebookStamp.ts
   function rulebookStamp() {
     return {
-      version: true ? "1.197.0" : "",
-      sha256: true ? "46e9fb91939265c04a778bf98713585051fa91c4f0e448dfee1f27a18112ff7a" : ""
+      version: true ? "1.198.0" : "",
+      sha256: true ? "40a6c1398971714a43d513dce686926b3cd27576e95bfa13b0dd52d256e39e3f" : ""
     };
   }
   function rulebookVersionLabel(version) {
@@ -28526,7 +28642,7 @@ Replace the booking anyway?`,
     { id: "projects", path: "organizations/{orgId}/projects", scope: "organization", listen: true, note: "" },
     { id: "smallWorks", path: "organizations/{orgId}/smallWorks", scope: "organization", listen: true, note: "" },
     { id: "holidayBookings", path: "organizations/{orgId}/holidayBookings", scope: "organization", listen: true, note: "Annual leave, My Schedule, Daily Overview, warnings and Home." },
-    { id: "timesheets", path: "organizations/{orgId}/settings/timesheet_{uid}_{periodStart}", scope: "organization", listen: true, note: "The open sheet document; unsaved edits are never overwritten by a snapshot." },
+    { id: "timesheets", path: "organizations/{orgId}/settings/timesheet_{uid}_{periodStart}", scope: "organization", listen: true, note: "The open sheet document, and the queries of an open list (Awaiting, Signed off, Exported, My Timesheets); unsaved edits are never overwritten by a snapshot." },
     { id: "operatives", path: "organizations/{orgId}/operatives", scope: "organization", listen: true, note: "" },
     { id: "managers", path: "organizations/{orgId}/managers", scope: "organization", listen: true, note: "" },
     { id: "clients", path: "organizations/{orgId}/clients", scope: "organization", listen: true, note: "" },
@@ -31925,8 +32041,8 @@ Replace the booking anyway?`,
 
   // lib/canonical/figureDates.ts
   var STORED_DATE_UNREAD_MESSAGE = "A stored date could not be read.";
-  var isRow2 = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
-  var rows3 = (value) => Array.isArray(value) ? value.filter(isRow2) : [];
+  var isRow3 = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+  var rows3 = (value) => Array.isArray(value) ? value.filter(isRow3) : [];
   var anyOf = (row4, keys) => keys.some((key11) => dateOffCalendar(row4[key11]));
   var firstOf = (row4, keys) => dateOffCalendar(row4[keys.find((key11) => row4[key11] != null && row4[key11] !== "") ?? ""]);
   var CHECKS = {
@@ -33564,6 +33680,8 @@ Replace the booking anyway?`,
     if ((input.reports || []).some((report) => !overtimeReportOutOfDate({ report, lines }))) {
       return { ready: false, message: OVERTIME_GENERATE_SAVED_MESSAGE };
     }
+    if (input.reportsState === "reading") return { ready: false, message: OVERTIME_GENERATE_CHECKING_MESSAGE };
+    if (input.reportsState != null && input.reportsState !== "read") return { ready: false, message: OVERTIME_GENERATE_UNREAD_MESSAGE, retry: true };
     return { ready: true, message: null };
   }
   function canGenerateOvertimeReport(lines, options) {
@@ -38008,8 +38126,8 @@ Replace the booking anyway?`,
   }
 
   // lib/canonical/timesheetEntryRows.ts
-  var isRow3 = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
-  var rowsOf5 = (value) => Array.isArray(value) ? value.filter(isRow3) : [];
+  var isRow4 = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+  var rowsOf5 = (value) => Array.isArray(value) ? value.filter(isRow4) : [];
   var text61 = (value) => typeof value === "string" ? value.trim() : "";
   var DECISION_FIELDS = ["managerDecision", "managerRevisedAmount"];
   var READER_FIELDS = ["id", "kind", "reviewFingerprint", "idStored"];
@@ -38021,7 +38139,7 @@ Replace the booking anyway?`,
   function lateExtraRowKey(row4) {
     return JSON.stringify(
       row4,
-      (_key, value) => isRow3(value) ? Object.fromEntries(Object.keys(value).sort().map((key11) => [key11, value[key11]])) : value
+      (_key, value) => isRow4(value) ? Object.fromEntries(Object.keys(value).sort().map((key11) => [key11, value[key11]])) : value
     );
   }
   function keysOf(rows5) {
@@ -38387,7 +38505,7 @@ Replace the booking anyway?`,
     }
     return null;
   }
-  function isRow4(value) {
+  function isRow5(value) {
     return Boolean(value) && typeof value === "object" && !Array.isArray(value);
   }
   function rowsOf6(value) {
@@ -38410,7 +38528,7 @@ Replace the booking anyway?`,
       return value;
     }
     if (Array.isArray(value)) return value.map((entry, index) => flatten(entry, `${path}.${index}`, paths, json));
-    if (isRow4(value) && !isSdkInstant(value)) {
+    if (isRow5(value) && !isSdkInstant(value)) {
       return Object.fromEntries(Object.entries(value).map(([key11, entry]) => [key11, flatten(entry, path ? `${path}.${key11}` : key11, paths, json)]));
     }
     return value;
@@ -38418,7 +38536,7 @@ Replace the booking anyway?`,
   function alignInstants(next, stored) {
     if (next instanceof Instant) return instantMs6(stored) === next.ms ? next : stored;
     if (Array.isArray(next) && Array.isArray(stored)) return stored.map((entry, index) => alignInstants(next[index], entry));
-    if (isRow4(next) && isRow4(stored) && !isSdkInstant(next) && !isSdkInstant(stored)) {
+    if (isRow5(next) && isRow5(stored) && !isSdkInstant(next) && !isSdkInstant(stored)) {
       return Object.fromEntries(Object.entries(stored).map(([key11, entry]) => [key11, alignInstants(next[key11], entry)]));
     }
     return stored;
@@ -38442,11 +38560,11 @@ Replace the booking anyway?`,
     }
     return out;
   }
-  var datedRows = (value) => Array.isArray(value) ? value.map((row4) => isRow4(row4) ? timesAsStored(row4, DATE_FIELDS) : row4) : value;
+  var datedRows = (value) => Array.isArray(value) ? value.map((row4) => isRow5(row4) ? timesAsStored(row4, DATE_FIELDS) : row4) : value;
   function storedWithTimes(stored) {
     const out = timesAsStored(stored, SHEET_TIME_FIELDS);
     for (const key11 of ["priceWorkEntries", "expenseEntries", TIMESHEET_LATE_EXTRAS_FIELD]) if (key11 in out) out[key11] = datedRows(out[key11]);
-    if (isRow4(out.weeklyReportOverride)) {
+    if (isRow5(out.weeklyReportOverride)) {
       const copy = timesAsStored(out.weeklyReportOverride, ["approvedAt"]);
       for (const key11 of ["lines", "priceWork", "expenses"]) if (key11 in copy) copy[key11] = datedRows(copy[key11]);
       out.weeklyReportOverride = copy;
@@ -38459,7 +38577,7 @@ Replace the booking anyway?`,
     for (const list5 of lists) {
       if (!Array.isArray(sheet[list5])) continue;
       out[list5] = rowsOf6(sheet[list5]).map((entry) => {
-        if (!isRow4(entry)) return entry;
+        if (!isRow5(entry)) return entry;
         const priceWork = list5 === "priceWorkEntries" || entry.kind === "priceWork";
         const lost = (priceWork ? ["startDate", "endDate"] : ["date"]).filter((key11) => {
           const msKey = key11.replace("Date", "Ms").replace(/^date$/, "dateMs");
@@ -38470,7 +38588,7 @@ Replace the booking anyway?`,
         const kept = { ...entry };
         for (const key11 of lost) {
           const msKey = key11.replace("Date", "Ms").replace(/^date$/, "dateMs");
-          const before = [stored, loaded].map((source) => id2 ? rowsOf6(source?.[list5]).find((row4) => isRow4(row4) && row4.kind === entry.kind && normalizeDocumentId(row4.id) === id2) : void 0).map((row4) => row4 ? instant2(row4[key11], row4[msKey]) : null).find((at4) => at4 != null);
+          const before = [stored, loaded].map((source) => id2 ? rowsOf6(source?.[list5]).find((row4) => isRow5(row4) && row4.kind === entry.kind && normalizeDocumentId(row4.id) === id2) : void 0).map((row4) => row4 ? instant2(row4[key11], row4[msKey]) : null).find((at4) => at4 != null);
           if (before) kept[key11] = new Date(before.ms);
         }
         return kept;
@@ -38484,7 +38602,7 @@ Replace the booking anyway?`,
       if (!Array.isArray(sheet[list5])) continue;
       const [stored, before] = [rowsById(rowsOf6(held[list5])), rowsById(rowsOf6(loaded?.[list5]))];
       out[list5] = rowsOf6(sheet[list5]).map((entry) => {
-        if (!isRow4(entry)) return entry;
+        if (!isRow5(entry)) return entry;
         const id2 = normalizeDocumentId(entry.id);
         const now = stored.get(id2);
         const late = list5 === TIMESHEET_LATE_EXTRAS_FIELD;
@@ -38663,7 +38781,7 @@ Replace the booking anyway?`,
           { decision: review.decision, revisedAmount: review.revisedAmount ?? null, ...payrollLineEditFieldsOf(review) }
         ])
       ),
-      weeklyReportOverride: isRow4(sheet.weeklyReportOverride) ? signedCopyFields(sheet.weeklyReportOverride) : null
+      weeklyReportOverride: isRow5(sheet.weeklyReportOverride) ? signedCopyFields(sheet.weeklyReportOverride) : null
     };
   }
   function sheetServerFields(sheet) {
@@ -38794,7 +38912,7 @@ Replace the booking anyway?`,
     };
     for (const key11 of ["priceWorkEntries", "expenseEntries"]) {
       if (!Array.isArray(payload[key11])) continue;
-      const raw2 = rowsOf6(stored[key11]).filter((row4) => isRow4(row4) && typeof row4.title === "string" && row4.title.trim() !== "");
+      const raw2 = rowsOf6(stored[key11]).filter((row4) => isRow5(row4) && typeof row4.title === "string" && row4.title.trim() !== "");
       const read = rowsOf6(now[key11]);
       if (raw2.length !== read.length) continue;
       const untouched2 = base != null && sameFirestoreValue(base[key11], payload[key11]);
@@ -38826,7 +38944,7 @@ Replace the booking anyway?`,
     return out;
   }
   function lineReviewEffect(review) {
-    const row4 = isRow4(review) ? review : {};
+    const row4 = isRow5(review) ? review : {};
     if (row4.decision === "declined") return "declined";
     if (row4.decision !== "edited") return "";
     const { reviewedBookingFingerprint: _made, ...figures } = payrollLineEditFieldsOf(row4);
@@ -38839,7 +38957,7 @@ Replace the booking anyway?`,
     return stored && holdsUnseenFigures({ ...input, stored }) ? TIMESHEET_SIGN_CHANGED_MESSAGE : null;
   }
   function reviewerCopyRefusal(input) {
-    const copy = (sheet) => sheet && isRow4(sheet.weeklyReportOverride) ? clean(signedCopyFields(sheet.weeklyReportOverride)) : null;
+    const copy = (sheet) => sheet && isRow5(sheet.weeklyReportOverride) ? clean(signedCopyFields(sheet.weeklyReportOverride)) : null;
     const [had, made, held] = [copy(input.loaded), copy(input.next), copy(input.stored)];
     const makes = made != null && !sameFirestoreValue(had, made) && !sameFirestoreValue(held, made);
     const signedOff = (sheet) => sheet ? instant2(sheet.managerSignedAt, sheet.managerSignedAtMs)?.ms ?? null : null;
@@ -38852,7 +38970,7 @@ Replace the booking anyway?`,
   }
   function signedCopyPays(sheet) {
     const copy = sheet?.weeklyReportOverride;
-    if (!isRow4(copy)) return "";
+    if (!isRow5(copy)) return "";
     const figure = (value) => (Number.isFinite(Number(value)) ? Number(value) : 0).toFixed(2);
     return JSON.stringify(
       ["lines", "priceWork", "expenses"].map(
@@ -38860,7 +38978,7 @@ Replace the booking anyway?`,
       )
     );
   }
-  var lineReviewEffects = (sheet) => new Map(Object.entries(isRow4(sheet?.payrollLineReviews) ? sheet.payrollLineReviews : {}).map(([id2, review]) => [normalizeDocumentId(id2), lineReviewEffect(review)]));
+  var lineReviewEffects = (sheet) => new Map(Object.entries(isRow5(sheet?.payrollLineReviews) ? sheet.payrollLineReviews : {}).map(([id2, review]) => [normalizeDocumentId(id2), lineReviewEffect(review)]));
   function decidesHere(loaded, next) {
     const [was, is] = [lineReviewEffects(loaded), lineReviewEffects(next)];
     if ([.../* @__PURE__ */ new Set([...was.keys(), ...is.keys()])].some((id2) => (was.get(id2) ?? "") !== (is.get(id2) ?? ""))) return true;
@@ -38911,7 +39029,7 @@ Replace the booking anyway?`,
     if (unseen(late(readLateExtras(stored)), late(rowsOf6(loaded?.lateExtras)), late(rowsOf6(next.lateExtras)), stored[TIMESHEET_LATE_EXTRAS_FIELD], (row4) => row4.kind === "priceWork" ? "priceWork" : "expense")) {
       return true;
     }
-    if (isRow4(next.payrollLineReviews) || isRow4(loaded?.payrollLineReviews)) {
+    if (isRow5(next.payrollLineReviews) || isRow5(loaded?.payrollLineReviews)) {
       const [now, was, signed] = [lineReviewEffects(stored), lineReviewEffects(loaded), lineReviewEffects(next)];
       for (const id2 of /* @__PURE__ */ new Set([...now.keys(), ...was.keys()])) {
         const effect = now.get(id2) ?? "";
@@ -43600,6 +43718,12 @@ Replace the booking anyway?`,
       expiresOn: normalizeOrgComplianceExpiry(details.expiresOn) ?? null
     };
   }
+  function editedDetails(section, details, opened) {
+    const next = cleanDetails(section, details);
+    if (!opened) return next;
+    const before = cleanDetails(section, opened);
+    return Object.fromEntries(Object.entries(next).filter(([key11, value]) => value !== before[key11]));
+  }
   function parseEntry2(entry, index, section, organizationId) {
     const row4 = record22(entry);
     const path = text70(row4.path);
@@ -43693,9 +43817,9 @@ Replace the booking anyway?`,
     const index = indexOfEntry(list5, section.key, input.organizationId, input.entryId);
     if (index < 0) return { set: null, outcome: "missing", error: ORG_COMPLIANCE_MESSAGES.missing };
     const line = list5[index];
-    const next = cleanDetails(section, input.details);
+    const next = editedDetails(section, input.details, input.opened);
     const current = cleanDetails(section, line);
-    if (JSON.stringify(current) === JSON.stringify(next)) return { set: null, outcome: "unchanged", error: null };
+    if (JSON.stringify(current) === JSON.stringify({ ...current, ...next })) return { set: null, outcome: "unchanged", error: null };
     const value = [...list5];
     value[index] = { ...line, ...next, updatedAtMs: Math.floor(Number(input.updatedAtMs)) || null, updatedBy: text70(input.updatedBy) };
     return { set: { section: section.key, value }, outcome: "changed", error: null };
@@ -43716,7 +43840,7 @@ Replace the booking anyway?`,
     if (text70(line.path) === file2.path) return { set: null, outcome: "alreadyLinked", replacedPath: null, error: null };
     const value = [...list5];
     const id2 = text70(line.id) || derivedRowId(input.organizationId, `documents.${section.key}`, index, [text70(line.path)]);
-    value[index] = { ...line, id: id2, ...cleanDetails(section, input.details), ...file2, updatedAtMs: file2.uploadedAtMs, updatedBy: file2.uploadedBy };
+    value[index] = { ...line, id: id2, ...editedDetails(section, input.details, input.opened), ...file2, updatedAtMs: file2.uploadedAtMs, updatedBy: file2.uploadedBy };
     return { set: { section: section.key, value }, outcome: "replaced", replacedPath: text70(line.path) || null, error: null };
   }
   function orgComplianceRemoveWriteFields(stored, input) {
@@ -44425,7 +44549,7 @@ Replace the booking anyway?`,
   var OFFLINE_SYNC_RESULT_DETAIL_CHANGED = "changed on another device";
   var OFFLINE_SYNC_RESULT_DETAIL_WAITED_TOO_LONG = `it waited on this phone for more than ${KEPT_ON_DEVICE_DAYS} days`;
   var OFFLINE_SYNC_RESULT_DETAIL_LEFT_COMPANY = "you are no longer in that company";
-  var OFFLINE_SYNC_RESULT_KINDS = ["replace", "delete", "edit"];
+  var OFFLINE_SYNC_RESULT_KINDS = ["create", "replace", "delete", "edit"];
   var OFFLINE_SYNC_RESULT_REASONS = ["changed", "permission", "missing", "waitedTooLong", "leftCompany"];
   var MONTHS7 = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
   var WEEKDAYS5 = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -44474,7 +44598,14 @@ Replace the booking anyway?`,
     if (liveTimes && liveTimes !== offlineSyncTimesText(before)) out.push(`now ${liveTimes}`);
     return out.length ? out.join(", ") : OFFLINE_SYNC_RESULT_DETAIL_CHANGED;
   }
-  function offlineSyncResultRows(results, timeZone) {
+  function sameId2(a, b) {
+    return text74(a).toLowerCase() === text74(b).toLowerCase();
+  }
+  function offlineBookingRefusedReason(input) {
+    if (input?.member === false) return "leftCompany";
+    return input?.tombstoned === true ? "missing" : "permission";
+  }
+  function offlineSyncResultRows(results, timeZone, openOrganizationId) {
     const rows5 = [];
     for (const result2 of results || []) {
       const id2 = text74(result2?.id);
@@ -44482,22 +44613,23 @@ Replace the booking anyway?`,
       const replaced = (result2.replaced || []).filter(Boolean);
       const attempted = result2.attempted || null;
       const kind = text74(result2.kind);
-      const title = kind === "replace" ? `You tried to replace ${replaced.length ? replaced.map(offlineSyncBookingText).join(" and ") : "a booking"} with ${offlineSyncBookingText(attempted)}` : kind === "delete" ? `You tried to delete ${offlineSyncBookingText(attempted)}` : `You tried to change ${offlineSyncBookingText(attempted)}`;
+      const title = kind === "replace" ? `You tried to replace ${replaced.length ? replaced.map(offlineSyncBookingText).join(" and ") : "a booking"} with ${offlineSyncBookingText(attempted)}` : kind === "delete" ? `You tried to delete ${offlineSyncBookingText(attempted)}` : `You tried to ${kind === "create" ? "book" : "change"} ${offlineSyncBookingText(attempted)}`;
       const reason = text74(result2.reason);
       let detail;
       if (reason === "permission") detail = OFFLINE_SYNC_RESULT_DETAIL_PERMISSION;
       else if (reason === "waitedTooLong") detail = OFFLINE_SYNC_RESULT_DETAIL_WAITED_TOO_LONG;
       else if (reason === "leftCompany") detail = OFFLINE_SYNC_RESULT_DETAIL_LEFT_COMPANY;
-      else if (reason === "missing" || result2.live === null) detail = OFFLINE_SYNC_RESULT_DETAIL_DELETED;
+      else if (reason === "missing" || kind !== "create" && result2.live === null) detail = OFFLINE_SYNC_RESULT_DETAIL_DELETED;
       else if (result2.live) detail = changedText(result2.before ?? (kind === "replace" ? replaced[0] : attempted), result2.live);
       else detail = OFFLINE_SYNC_RESULT_DETAIL_CHANGED;
       const day2 = text74(result2.live?.dayKey) || text74(attempted?.dayKey) || text74(replaced[0]?.dayKey);
+      const elsewhere2 = openOrganizationId !== void 0 && !!text74(result2.organizationId) && !sameId2(result2.organizationId, openOrganizationId);
       rows5.push({
         id: id2,
         title,
         detail: detail.charAt(0).toUpperCase() + detail.slice(1),
-        whenText: whenText(result2.atMs, timeZone),
-        dayKey: /^\d{4}-\d{2}-\d{2}$/.test(day2) ? day2 : null,
+        whenText: whenText(result2.atMs, text74(result2.timeZone) || timeZone),
+        dayKey: !elsewhere2 && /^\d{4}-\d{2}-\d{2}$/.test(day2) ? day2 : null,
         openDayLabel: OFFLINE_SYNC_RESULT_OPEN_DAY_LABEL,
         dismissLabel: OFFLINE_SYNC_RESULT_DISMISS_LABEL,
         at: typeof result2.atMs === "number" && Number.isFinite(result2.atMs) ? result2.atMs : 0
@@ -47533,10 +47665,6 @@ ${lines.map((line) => `\u2022 ${line}`).join("\n")}`] : [];
     if (!a || !b) return false;
     return idsMatch(a, b) || idsMatch(bareId(a), bareId(b));
   }
-  function sameOrganisation(user, organizationId) {
-    if (!organizationId || !clean2(user.organizationId)) return true;
-    return user.organizationId === organizationId;
-  }
   function matchKeys(id2) {
     const whole = normalizeRecordId(id2);
     const bare = normalizeRecordId(bareId(id2));
@@ -47545,7 +47673,6 @@ ${lines.map((line) => `\u2022 ${line}`).join("\n")}`] : [];
   function readRoster(roster) {
     const managers = (roster?.managers || []).filter((row4) => row4 && clean2(row4.id));
     const users = (roster?.users || []).filter((row4) => row4 && clean2(row4.id));
-    const organizationId = clean2(roster?.organizationId);
     const known2 = [...managers.map((row4) => row4.id), ...users.map((row4) => row4.id)];
     let placeByKey = null;
     const rowOf2 = (id2) => {
@@ -47570,7 +47697,7 @@ ${lines.map((line) => `\u2022 ${line}`).join("\n")}`] : [];
       const ids = [...job?.managerIds || []].map(normalise);
       const primary = job?.managerId ? normalise(job.managerId) : null;
       assignmentsOf ?? (assignmentsOf = jobManagerAssignmentsFor(
-        users.filter((user) => sameOrganisation(user, organizationId)).map((user) => ({
+        users.map((user) => ({
           id: user.id,
           email: user.email ?? "",
           firstName: user.firstName ?? "",
@@ -48350,6 +48477,16 @@ ${lines.map((line) => `\u2022 ${line}`).join("\n")}`] : [];
       (audit) => audit.projectId && ids.has(audit.createdByUserId ?? "") ? [audit.projectId] : []
     );
   }
+  function siteAuditListOrder(audits, timeZone) {
+    const zone3 = zoneOrLondon(timeZone);
+    const moment = (value) => typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0;
+    const down = (a, b) => a === b ? 0 : a < b ? 1 : -1;
+    return (audits ?? []).map((audit) => {
+      const madeMs = moment(audit.createdAtMs);
+      const dateMs = moment(audit.dateMs) || madeMs;
+      return { audit, madeMs, dayKey: dateMs ? dayKeyInZone(new Date(dateMs), zone3) : "", id: normalizeDocumentId(audit.id) };
+    }).sort((a, b) => down(a.dayKey, b.dayKey) || b.madeMs - a.madeMs || down(b.id, a.id)).map((row4) => row4.audit);
+  }
   function siteAuditTypeChip(type, reading) {
     const stored = typeof type === "string" ? type : "";
     if (reading === "grouped") {
@@ -48398,6 +48535,32 @@ ${lines.map((line) => `\u2022 ${line}`).join("\n")}`] : [];
   function toolboxIssueIsScheduled(issue, nowMs2) {
     const publishAt = instant3(issue?.publishAtMs);
     return publishAt != null && publishAt > nowMs2;
+  }
+  var TOOLBOX_TAKE_BACK_COPY = {
+    scheduledTitle: "Scheduled Talk",
+    recipients: "Recipients",
+    remove: "Remove",
+    cancelTalk: "Cancel Toolbox Talk",
+    removeDetail: "Take this talk back. Nobody has signed it yet",
+    removeQuestion: "Remove this toolbox talk?",
+    removeText: "Nobody it was sent to is asked to sign it any more. This cannot be undone.",
+    cancelQuestion: "Cancel this toolbox talk?",
+    cancelText: "It does not go out, and nobody is asked to sign it. This cannot be undone.",
+    personQuestion: "Remove from this talk?",
+    /** After the person's name. */
+    personText: "will not be asked to sign it.",
+    keep: "Keep",
+    signed: "Somebody has signed this talk, so it stays.",
+    sent: "This talk has been sent, so nobody can be taken off it.",
+    notSaved: "This was not saved. Check your connection, then try again."
+  };
+  function toolboxTalkTakeBackRefusal(input) {
+    const issueId = normalizeDocumentId(input.issue?.id);
+    const signed = (input.signatures || []).some(
+      (row4) => normalizeDocumentId(row4.issueId) === issueId && normalizeHSSignatureStatus(row4.status) === "signed"
+    );
+    if (signed) return "signed";
+    return text88(input.userId) && !toolboxIssueIsScheduled(input.issue, input.nowMs) ? "sent" : null;
   }
   function toolboxRowsStillToSign(signatures2, roster) {
     const rows5 = signatures2 || [];
@@ -49302,18 +49465,6 @@ ${lines.map((line) => `\u2022 ${line}`).join("\n")}`] : [];
     if (permissionLevelOf(user) === "operative" || isStaffAccount(staffAccountRoleOf(user))) return true;
     return options?.hasMyTimesheets ?? normalizeEmploymentType(user.employmentType) === "self_employed";
   }
-  function storedTrue(value) {
-    return value === true || value === 1;
-  }
-  function operativesManagerWritesAccepted(user, options) {
-    if (!known(user)) return false;
-    const flags2 = known(user.storedTopLevelFlags) ? user.storedTopLevelFlags : user;
-    if (!storedTrue(flags2.manager) || !storedTrue(flags2.operatives) || storedTrue(flags2.operativeMode)) return false;
-    const own = documentOrganizationId(user.organizationId);
-    const home = documentOrganizationId(user.homeOrganizationId) ?? own;
-    const open = documentOrganizationId(options?.organizationId) ?? own;
-    return !home || open !== null && home.toLowerCase() === open.toLowerCase();
-  }
   function canAddPeople(user, options) {
     if (!known(user)) return false;
     const level = permissionLevelOf(user);
@@ -49779,6 +49930,21 @@ ${lines.map((line) => `\u2022 ${line}`).join("\n")}`] : [];
       organizationId: context?.organizationId,
       actorUserId: context?.actorUserId,
       actorEmail: context?.actorEmail,
+      roster: context?.roster
+    });
+  }
+  function managerCreatedNotices(person, context) {
+    const id2 = text91(person?.id);
+    if (!id2) return [];
+    return companyActivityNoticeRows({
+      type: "manager_created",
+      title: "New Manager Created",
+      message: `${noticePersonName(context?.actor)} created a new manager: ${noticePersonName(person)}`,
+      key: `managerCreated|${id2}`,
+      relatedId: id2,
+      organizationId: context?.organizationId,
+      actorUserId: context?.actor?.id,
+      actorEmail: context?.actor?.email,
       roster: context?.roster
     });
   }
@@ -54052,19 +54218,19 @@ Add: ${secondBookingTimeLabel(request)}?`
   function text97(value) {
     return typeof value === "string" ? value.trim() : value == null ? "" : String(value).trim();
   }
-  function isRow5(value) {
+  function isRow6(value) {
     return Boolean(value) && typeof value === "object" && !Array.isArray(value);
   }
   function storedLineHas(data, kind, variationId, lineId, field) {
     const list5 = Array.isArray(data[kind]) ? data[kind] : [];
     return list5.some((entry, index) => {
-      if (!isRow5(entry)) return false;
+      if (!isRow6(entry)) return false;
       const id2 = typeof entry.id === "string" && entry.id.trim() || variationLineId(variationId, kind, index, entry);
       return id2 === lineId && entry[field] != null;
     });
   }
   function variationSaveRow(docId, data, options) {
-    const row4 = isRow5(data) ? data : {};
+    const row4 = isRow6(data) ? data : {};
     const parsed = parseVariationDocument(text97(docId), row4);
     if (!parsed) return null;
     const now = options.nowMs;
@@ -54155,7 +54321,7 @@ Add: ${secondBookingTimeLabel(request)}?`
   }
   function withoutUndefined(value) {
     if (Array.isArray(value)) return value.map((entry) => entry === void 0 ? null : withoutUndefined(entry));
-    if (!isRow5(value)) return value;
+    if (!isRow6(value)) return value;
     return Object.fromEntries(Object.entries(value).filter(([, entry]) => entry !== void 0).map(([key11, entry]) => [key11, withoutUndefined(entry)]));
   }
   function variationItemCopyFields(row4, organizationId) {
@@ -54164,18 +54330,18 @@ Add: ${secondBookingTimeLabel(request)}?`
   function variationCopyDocumentIds(input) {
     return { item: `variationItem_${input.variationId}`, log: `variations_${input.parentId}` };
   }
-  function variationEditFields(base, next) {
+  function variationEditFields(base, next, stored) {
     const plain2 = (row4) => {
       const { fields } = variationFields(row4);
       delete fields.updatedAt;
       return fields;
     };
-    const write = variationWriteFields(plain2(base), plain2(next));
+    const write = variationWriteFields(plain2(base), plain2(next), stored);
     return { ...write, timestampFields: variationFields(next).timestampFields.filter((path) => path.split(".")[0] in write.set) };
   }
-  function variationLogEntryFields(base, next) {
+  function variationLogEntryFields(base, next, stored) {
     if (!base) return variationFields(next);
-    const write = variationEditFields(base, next);
+    const write = variationEditFields(base, next, stored);
     return { fields: { id: next.id, ...write.set }, timestampFields: write.timestampFields };
   }
   function variationLogSave(stored, entry, context) {

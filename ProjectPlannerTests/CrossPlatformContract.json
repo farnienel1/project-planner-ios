@@ -39163,6 +39163,303 @@
       ]
     },
     {
+      "function": "orgComplianceUpdateWriteFields",
+      "name": "1.198.0 the entry as opened: only the changed expiry, another admin’s reference stays",
+      "input": null,
+      "args": [
+        {
+          "documents": {
+            "insurance": [
+              {
+                "id": "D1",
+                "path": "organizations/ORG/compliance/u1_10.pdf",
+                "docType": "professional_indemnity",
+                "title": "Professional indemnity",
+                "issuer": "Acme",
+                "reference": "NEW-1",
+                "coverAmount": 5000000,
+                "expiresOn": "2027-03-31",
+                "uploadedBy": "u1"
+              }
+            ]
+          }
+        },
+        {
+          "section": "insurance",
+          "organizationId": "ORG",
+          "entryId": "D1",
+          "todayKey": "2026-12-26",
+          "details": {
+            "docType": "professional_indemnity",
+            "title": "Professional indemnity",
+            "issuer": "Acme",
+            "reference": "OLD-1",
+            "coverAmount": "5000000",
+            "expiresOn": "2028-03-31"
+          },
+          "updatedAtMs": 1797000000000,
+          "updatedBy": "u2",
+          "opened": {
+            "docType": "professional_indemnity",
+            "title": "Professional indemnity",
+            "issuer": "Acme",
+            "reference": "OLD-1",
+            "coverAmount": 5000000,
+            "expiresOn": "2027-03-31"
+          }
+        }
+      ],
+      "expected": {
+        "set": {
+          "section": "insurance",
+          "value": [
+            {
+              "id": "D1",
+              "path": "organizations/ORG/compliance/u1_10.pdf",
+              "docType": "professional_indemnity",
+              "title": "Professional indemnity",
+              "issuer": "Acme",
+              "reference": "NEW-1",
+              "coverAmount": 5000000,
+              "expiresOn": "2028-03-31",
+              "uploadedBy": "u1",
+              "updatedAtMs": 1797000000000,
+              "updatedBy": "u2"
+            }
+          ]
+        },
+        "outcome": "changed",
+        "error": null
+      }
+    },
+    {
+      "function": "orgComplianceUpdateWriteFields",
+      "name": "1.198.0 without `opened`: every detail of the form",
+      "input": null,
+      "args": [
+        {
+          "documents": {
+            "insurance": [
+              {
+                "id": "D1",
+                "path": "organizations/ORG/compliance/u1_10.pdf",
+                "docType": "professional_indemnity",
+                "title": "Professional indemnity",
+                "issuer": "Acme",
+                "reference": "NEW-1",
+                "coverAmount": 5000000,
+                "expiresOn": "2027-03-31",
+                "uploadedBy": "u1"
+              }
+            ]
+          }
+        },
+        {
+          "section": "insurance",
+          "organizationId": "ORG",
+          "entryId": "D1",
+          "todayKey": "2026-12-26",
+          "details": {
+            "docType": "professional_indemnity",
+            "title": "Professional indemnity",
+            "issuer": "Acme",
+            "reference": "OLD-1",
+            "coverAmount": "5000000",
+            "expiresOn": "2028-03-31"
+          },
+          "updatedAtMs": 1797000000000,
+          "updatedBy": "u2"
+        }
+      ],
+      "expected": {
+        "set": {
+          "section": "insurance",
+          "value": [
+            {
+              "id": "D1",
+              "path": "organizations/ORG/compliance/u1_10.pdf",
+              "docType": "professional_indemnity",
+              "title": "Professional indemnity",
+              "issuer": "Acme",
+              "reference": "OLD-1",
+              "coverAmount": 5000000,
+              "expiresOn": "2028-03-31",
+              "uploadedBy": "u1",
+              "updatedAtMs": 1797000000000,
+              "updatedBy": "u2"
+            }
+          ]
+        },
+        "outcome": "changed",
+        "error": null
+      }
+    },
+    {
+      "function": "orgComplianceUpdateWriteFields",
+      "name": "1.198.0 nothing changed in the form",
+      "input": null,
+      "args": [
+        {
+          "documents": {
+            "insurance": [
+              {
+                "id": "D1",
+                "path": "organizations/ORG/compliance/u1_10.pdf",
+                "docType": "professional_indemnity",
+                "title": "Professional indemnity",
+                "issuer": "Acme",
+                "reference": "NEW-1",
+                "coverAmount": 5000000,
+                "expiresOn": "2027-03-31",
+                "uploadedBy": "u1"
+              }
+            ]
+          }
+        },
+        {
+          "section": "insurance",
+          "organizationId": "ORG",
+          "entryId": "D1",
+          "todayKey": "2026-12-26",
+          "details": {
+            "docType": "professional_indemnity",
+            "title": "Professional indemnity",
+            "issuer": "Acme",
+            "reference": "OLD-1",
+            "coverAmount": 5000000,
+            "expiresOn": "2027-03-31"
+          },
+          "updatedAtMs": 1797000000000,
+          "updatedBy": "u2",
+          "opened": {
+            "docType": "professional_indemnity",
+            "title": "Professional indemnity",
+            "issuer": "Acme",
+            "reference": "OLD-1",
+            "coverAmount": 5000000,
+            "expiresOn": "2027-03-31"
+          }
+        }
+      ],
+      "expected": {
+        "set": null,
+        "outcome": "unchanged",
+        "error": null
+      }
+    },
+    {
+      "function": "managerCreatedNotices",
+      "name": "added by an admin",
+      "input": null,
+      "args": [
+        {
+          "id": "U6",
+          "firstName": "Max",
+          "surname": "Lee"
+        },
+        {
+          "organizationId": "ORG",
+          "actor": {
+            "id": "A1",
+            "firstName": "Jo",
+            "surname": "Bloggs"
+          },
+          "roster": [
+            {
+              "id": "A1",
+              "email": "a1@x.test",
+              "isActive": true,
+              "role": {
+                "isSuperAdmin": false,
+                "isAdmin": true,
+                "isManager": false,
+                "isOperativeMode": false
+              }
+            },
+            {
+              "id": "A2",
+              "email": "a2@x.test",
+              "isActive": true,
+              "role": {
+                "isSuperAdmin": false,
+                "isAdmin": true,
+                "isManager": false,
+                "isOperativeMode": false
+              }
+            }
+          ]
+        }
+      ],
+      "expected": [
+        {
+          "id": "BF1AB6A8-D6C2-4F29-862B-0FC5708584D5",
+          "type": "manager_created",
+          "title": "New Manager Created",
+          "message": "Jo Bloggs created a new manager: Max Lee",
+          "userId": "A2",
+          "actorUserId": "A1",
+          "organizationId": "ORG",
+          "relatedId": "U6",
+          "catalogue": null
+        }
+      ]
+    },
+    {
+      "function": "managerCreatedNotices",
+      "name": "a manager and an actor with no name: their emails",
+      "input": null,
+      "args": [
+        {
+          "id": "U6",
+          "email": "max@x.test"
+        },
+        {
+          "organizationId": "ORG",
+          "actor": {
+            "id": "A1",
+            "email": "a1@x.test"
+          },
+          "roster": [
+            {
+              "id": "A1",
+              "email": "a1@x.test",
+              "isActive": true,
+              "role": {
+                "isSuperAdmin": false,
+                "isAdmin": true,
+                "isManager": false,
+                "isOperativeMode": false
+              }
+            },
+            {
+              "id": "A2",
+              "email": "a2@x.test",
+              "isActive": true,
+              "role": {
+                "isSuperAdmin": false,
+                "isAdmin": true,
+                "isManager": false,
+                "isOperativeMode": false
+              }
+            }
+          ]
+        }
+      ],
+      "expected": [
+        {
+          "id": "BF1AB6A8-D6C2-4F29-862B-0FC5708584D5",
+          "type": "manager_created",
+          "title": "New Manager Created",
+          "message": "a1@x.test created a new manager: max@x.test",
+          "userId": "A2",
+          "actorUserId": "A1",
+          "organizationId": "ORG",
+          "relatedId": "U6",
+          "catalogue": null
+        }
+      ]
+    },
+    {
       "function": "editUserAccess",
       "name": "an admin and a manager",
       "input": null,
@@ -42241,6 +42538,126 @@
         }
       ],
       "expected": "none"
+    },
+    {
+      "function": "ownLeaveSlotChangeAllowed",
+      "name": "own request still waiting",
+      "input": null,
+      "args": [
+        {
+          "status": "pending",
+          "userId": "U1"
+        },
+        {
+          "selfBooks": false,
+          "viewer": {
+            "id": "U1",
+            "role": {
+              "isSuperAdmin": false,
+              "isAdmin": false,
+              "isManager": false,
+              "isOperativeMode": true
+            }
+          }
+        }
+      ],
+      "expected": true
+    },
+    {
+      "function": "ownLeaveSlotChangeAllowed",
+      "name": "approved, not a self-booker",
+      "input": null,
+      "args": [
+        {
+          "status": "approved",
+          "userId": "U1"
+        },
+        {
+          "selfBooks": false,
+          "viewer": {
+            "id": "U1",
+            "role": {
+              "isSuperAdmin": false,
+              "isAdmin": false,
+              "isManager": false,
+              "isOperativeMode": true
+            }
+          }
+        }
+      ],
+      "expected": false
+    },
+    {
+      "function": "ownLeaveSlotChangeAllowed",
+      "name": "approved, a self-booker",
+      "input": null,
+      "args": [
+        {
+          "status": "approved",
+          "userId": "U1"
+        },
+        {
+          "selfBooks": true,
+          "viewer": {
+            "id": "U1",
+            "role": {
+              "isSuperAdmin": false,
+              "isAdmin": false,
+              "isManager": false,
+              "isOperativeMode": true
+            }
+          }
+        }
+      ],
+      "expected": true
+    },
+    {
+      "function": "ownLeaveSlotChangeAllowed",
+      "name": "approved under an old invitation id",
+      "input": null,
+      "args": [
+        {
+          "status": "approved",
+          "userId": "INVITE-1"
+        },
+        {
+          "selfBooks": true,
+          "viewer": {
+            "id": "U1",
+            "role": {
+              "isSuperAdmin": false,
+              "isAdmin": false,
+              "isManager": false,
+              "isOperativeMode": true
+            }
+          }
+        }
+      ],
+      "expected": false
+    },
+    {
+      "function": "ownLeaveSlotChangeAllowed",
+      "name": "approved under an old invitation id, an admin here",
+      "input": null,
+      "args": [
+        {
+          "status": "approved",
+          "userId": "INVITE-1"
+        },
+        {
+          "selfBooks": false,
+          "viewer": {
+            "id": "U1",
+            "role": {
+              "isSuperAdmin": false,
+              "isAdmin": true,
+              "isManager": false,
+              "isOperativeMode": false
+            }
+          }
+        }
+      ],
+      "expected": true
     },
     {
       "function": "ownLeaveRemoveOutcomeText",
@@ -47524,6 +47941,27 @@
         "type": "holiday_booked_for_you",
         "title": "Annual Leave Booking Confirmation",
         "message": "Pat Lee booked your annual leave for 8 Dec 2026 (FULL DAY). Tap to view your annual leave.",
+        "userId": "U1",
+        "relatedId": "H-1"
+      }
+    },
+    {
+      "function": "holidayBookedForYouNotice",
+      "name": "1.198.0 the leave is changed to a half day: a row of its own",
+      "input": {
+        "holidayId": "h-1",
+        "recipientUserId": "U1",
+        "bookedByName": "Pat Lee",
+        "startDayKey": "2026-12-08",
+        "endDayKey": "2026-12-08",
+        "timeSlot": "AM",
+        "changedAtMs": 1797000000000
+      },
+      "expected": {
+        "id": "1BBEE68D-E535-48C7-B0E4-100CB597DC8D",
+        "type": "holiday_booked_for_you",
+        "title": "Annual Leave Booking Confirmation",
+        "message": "Pat Lee booked your annual leave for 8 Dec 2026 (AM). Tap to view your annual leave.",
         "userId": "U1",
         "relatedId": "H-1"
       }
@@ -86619,6 +87057,654 @@
       }
     },
     {
+      "function": "variationEditFields",
+      "name": "lines laid over the stored ones, the totals with them",
+      "input": null,
+      "args": [
+        {
+          "id": "V1",
+          "orgId": "org",
+          "parentType": "project",
+          "parentId": "P1",
+          "parentName": "Dock Road",
+          "origin": "app",
+          "voNumber": "VO-001",
+          "sequence": 1,
+          "voNumberLocked": false,
+          "numberHistory": [],
+          "heading": "Extra sockets",
+          "description": "Level 2",
+          "status": "open",
+          "labour": [
+            {
+              "id": "l1",
+              "trade": "Electrician",
+              "hours": 8
+            },
+            {
+              "id": "l2",
+              "trade": "Plumber",
+              "hours": 8,
+              "operatives": 2,
+              "hoursEach": 4
+            }
+          ],
+          "materials": [
+            {
+              "id": "m1",
+              "name": "Cable",
+              "quantity": "100m"
+            },
+            {
+              "id": "m2",
+              "name": "Clips",
+              "quantity": "4no",
+              "quantityValue": 4,
+              "unit": "no"
+            }
+          ],
+          "customLines": [],
+          "subcontractorLines": [],
+          "evidence": [
+            {
+              "id": "e1",
+              "fileName": "a.jpg",
+              "contentType": "image/jpeg",
+              "sizeBytes": 9,
+              "storagePath": "organizations/org/x/a.jpg",
+              "downloadURL": "",
+              "uploadedByUid": "BOSS",
+              "uploadedAtMs": 1766404800000
+            }
+          ],
+          "totalLabourHours": 16,
+          "materialLineCount": 2,
+          "evidenceCount": 1,
+          "createdByUid": "BOSS",
+          "createdByName": "Pat Hall",
+          "createdAtMs": 1766404800000,
+          "updatedByUid": "BOSS",
+          "updatedAtMs": 1766404800000,
+          "statusHistory": [
+            {
+              "status": "open",
+              "byUid": "BOSS",
+              "byName": "Pat Hall",
+              "atMs": 1766404800000
+            }
+          ],
+          "submittedAtMs": null,
+          "closedAtMs": null,
+          "isDeleted": false,
+          "removedEvidence": []
+        },
+        {
+          "id": "V1",
+          "orgId": "org",
+          "parentType": "project",
+          "parentId": "P1",
+          "parentName": "Dock Road",
+          "origin": "app",
+          "voNumber": "VO-001",
+          "sequence": 1,
+          "voNumberLocked": false,
+          "numberHistory": [],
+          "heading": "Extra sockets",
+          "description": "Level 2",
+          "status": "open",
+          "labour": [
+            {
+              "id": "l2",
+              "trade": "Plumber",
+              "hours": 12,
+              "operatives": 3,
+              "hoursEach": 4
+            },
+            {
+              "id": "l9",
+              "trade": "Painter",
+              "hours": 7,
+              "operatives": 1,
+              "hoursEach": 7
+            }
+          ],
+          "materials": [
+            {
+              "id": "m1",
+              "name": "Cable",
+              "quantity": "100m"
+            },
+            {
+              "id": "m2",
+              "name": "Clips",
+              "quantity": "4no",
+              "quantityValue": 4,
+              "unit": "no"
+            },
+            {
+              "id": "m9",
+              "name": "Paint",
+              "quantity": "2no",
+              "quantityValue": 2,
+              "unit": "no"
+            }
+          ],
+          "customLines": [
+            {
+              "id": "c9",
+              "name": "Lift",
+              "description": "",
+              "quantity": 1,
+              "cost": 90
+            }
+          ],
+          "subcontractorLines": [],
+          "evidence": [
+            {
+              "id": "e1",
+              "fileName": "a.jpg",
+              "contentType": "image/jpeg",
+              "sizeBytes": 9,
+              "storagePath": "organizations/org/x/a.jpg",
+              "downloadURL": "",
+              "uploadedByUid": "BOSS",
+              "uploadedAtMs": 1766404800000
+            }
+          ],
+          "totalLabourHours": 16,
+          "materialLineCount": 2,
+          "evidenceCount": 1,
+          "createdByUid": "BOSS",
+          "createdByName": "Pat Hall",
+          "createdAtMs": 1766404800000,
+          "updatedByUid": "BOSS",
+          "updatedAtMs": 1766404800000,
+          "statusHistory": [
+            {
+              "status": "open",
+              "byUid": "BOSS",
+              "byName": "Pat Hall",
+              "atMs": 1766404800000
+            }
+          ],
+          "submittedAtMs": null,
+          "closedAtMs": null,
+          "isDeleted": false,
+          "removedEvidence": []
+        },
+        {
+          "id": "V1",
+          "orgId": "org",
+          "parentType": "project",
+          "parentId": "P1",
+          "parentName": "Dock Road",
+          "origin": "app",
+          "voNumber": "VO-001",
+          "sequence": 1,
+          "status": "open",
+          "heading": "Extra sockets",
+          "description": "Level 2",
+          "labour": [
+            {
+              "id": "l1",
+              "trade": "Electrician",
+              "hours": 8
+            },
+            {
+              "id": "l2",
+              "trade": "Plumber",
+              "hours": 8,
+              "operatives": 2,
+              "hoursEach": 4
+            },
+            {
+              "trade": "Roofer",
+              "hours": 5
+            }
+          ],
+          "materials": [
+            {
+              "id": "m1",
+              "name": "Cable",
+              "quantity": "90m"
+            },
+            {
+              "id": "m2",
+              "name": "Clips",
+              "quantity": "4no",
+              "quantityValue": 4,
+              "unit": "no"
+            }
+          ],
+          "evidence": [
+            {
+              "id": "e1",
+              "fileName": "a.jpg",
+              "contentType": "image/jpeg",
+              "sizeBytes": 9,
+              "storagePath": "organizations/org/x/a.jpg",
+              "downloadURL": "",
+              "uploadedByUid": "BOSS",
+              "uploadedAt": 1766404800000
+            }
+          ],
+          "createdByUid": "BOSS",
+          "createdByName": "Pat Hall",
+          "createdAt": 1766404800000,
+          "updatedByUid": "BOSS",
+          "updatedAt": 1766404800000,
+          "statusHistory": [
+            {
+              "status": "open",
+              "byUid": "BOSS",
+              "byName": "Pat Hall",
+              "at": 1766404800000
+            }
+          ],
+          "numberHistory": [],
+          "customLines": [
+            {
+              "id": "c1",
+              "name": "Skip",
+              "description": "",
+              "quantity": 1,
+              "cost": 200
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "set": {
+          "labour": [
+            {
+              "id": "l2",
+              "trade": "Plumber",
+              "hours": 12,
+              "operatives": 3,
+              "hoursEach": 4
+            },
+            {
+              "trade": "Roofer",
+              "hours": 5,
+              "id": "34B6DFD1-AE92-87E3-88D1-7EABDB8FEF21"
+            },
+            {
+              "id": "l9",
+              "trade": "Painter",
+              "hours": 7,
+              "operatives": 1,
+              "hoursEach": 7
+            }
+          ],
+          "materials": [
+            {
+              "id": "m1",
+              "name": "Cable",
+              "quantity": "90m"
+            },
+            {
+              "id": "m2",
+              "name": "Clips",
+              "quantity": "4no",
+              "quantityValue": 4,
+              "unit": "no"
+            },
+            {
+              "id": "m9",
+              "name": "Paint",
+              "quantity": "2",
+              "quantityValue": 2,
+              "unit": "no"
+            }
+          ],
+          "customLines": [
+            {
+              "id": "c1",
+              "name": "Skip",
+              "description": "",
+              "quantity": 1,
+              "cost": 200
+            },
+            {
+              "id": "c9",
+              "name": "Lift",
+              "description": "",
+              "quantity": 1,
+              "cost": 90
+            }
+          ],
+          "totalLabourHours": 24,
+          "materialLineCount": 3
+        },
+        "remove": [],
+        "timestampFields": []
+      }
+    },
+    {
+      "function": "variationLogEntryFields",
+      "name": "the log entry says the same",
+      "input": null,
+      "args": [
+        {
+          "id": "V1",
+          "orgId": "org",
+          "parentType": "project",
+          "parentId": "P1",
+          "parentName": "Dock Road",
+          "origin": "app",
+          "voNumber": "VO-001",
+          "sequence": 1,
+          "voNumberLocked": false,
+          "numberHistory": [],
+          "heading": "Extra sockets",
+          "description": "Level 2",
+          "status": "open",
+          "labour": [
+            {
+              "id": "l1",
+              "trade": "Electrician",
+              "hours": 8
+            },
+            {
+              "id": "l2",
+              "trade": "Plumber",
+              "hours": 8,
+              "operatives": 2,
+              "hoursEach": 4
+            }
+          ],
+          "materials": [
+            {
+              "id": "m1",
+              "name": "Cable",
+              "quantity": "100m"
+            },
+            {
+              "id": "m2",
+              "name": "Clips",
+              "quantity": "4no",
+              "quantityValue": 4,
+              "unit": "no"
+            }
+          ],
+          "customLines": [],
+          "subcontractorLines": [],
+          "evidence": [
+            {
+              "id": "e1",
+              "fileName": "a.jpg",
+              "contentType": "image/jpeg",
+              "sizeBytes": 9,
+              "storagePath": "organizations/org/x/a.jpg",
+              "downloadURL": "",
+              "uploadedByUid": "BOSS",
+              "uploadedAtMs": 1766404800000
+            }
+          ],
+          "totalLabourHours": 16,
+          "materialLineCount": 2,
+          "evidenceCount": 1,
+          "createdByUid": "BOSS",
+          "createdByName": "Pat Hall",
+          "createdAtMs": 1766404800000,
+          "updatedByUid": "BOSS",
+          "updatedAtMs": 1766404800000,
+          "statusHistory": [
+            {
+              "status": "open",
+              "byUid": "BOSS",
+              "byName": "Pat Hall",
+              "atMs": 1766404800000
+            }
+          ],
+          "submittedAtMs": null,
+          "closedAtMs": null,
+          "isDeleted": false,
+          "removedEvidence": []
+        },
+        {
+          "id": "V1",
+          "orgId": "org",
+          "parentType": "project",
+          "parentId": "P1",
+          "parentName": "Dock Road",
+          "origin": "app",
+          "voNumber": "VO-001",
+          "sequence": 1,
+          "voNumberLocked": false,
+          "numberHistory": [],
+          "heading": "Extra sockets",
+          "description": "Level 2",
+          "status": "open",
+          "labour": [
+            {
+              "id": "l2",
+              "trade": "Plumber",
+              "hours": 12,
+              "operatives": 3,
+              "hoursEach": 4
+            },
+            {
+              "id": "l9",
+              "trade": "Painter",
+              "hours": 7,
+              "operatives": 1,
+              "hoursEach": 7
+            }
+          ],
+          "materials": [
+            {
+              "id": "m1",
+              "name": "Cable",
+              "quantity": "100m"
+            },
+            {
+              "id": "m2",
+              "name": "Clips",
+              "quantity": "4no",
+              "quantityValue": 4,
+              "unit": "no"
+            },
+            {
+              "id": "m9",
+              "name": "Paint",
+              "quantity": "2no",
+              "quantityValue": 2,
+              "unit": "no"
+            }
+          ],
+          "customLines": [
+            {
+              "id": "c9",
+              "name": "Lift",
+              "description": "",
+              "quantity": 1,
+              "cost": 90
+            }
+          ],
+          "subcontractorLines": [],
+          "evidence": [
+            {
+              "id": "e1",
+              "fileName": "a.jpg",
+              "contentType": "image/jpeg",
+              "sizeBytes": 9,
+              "storagePath": "organizations/org/x/a.jpg",
+              "downloadURL": "",
+              "uploadedByUid": "BOSS",
+              "uploadedAtMs": 1766404800000
+            }
+          ],
+          "totalLabourHours": 16,
+          "materialLineCount": 2,
+          "evidenceCount": 1,
+          "createdByUid": "BOSS",
+          "createdByName": "Pat Hall",
+          "createdAtMs": 1766404800000,
+          "updatedByUid": "BOSS",
+          "updatedAtMs": 1766404800000,
+          "statusHistory": [
+            {
+              "status": "open",
+              "byUid": "BOSS",
+              "byName": "Pat Hall",
+              "atMs": 1766404800000
+            }
+          ],
+          "submittedAtMs": null,
+          "closedAtMs": null,
+          "isDeleted": false,
+          "removedEvidence": []
+        },
+        {
+          "id": "V1",
+          "orgId": "org",
+          "parentType": "project",
+          "parentId": "P1",
+          "parentName": "Dock Road",
+          "origin": "app",
+          "voNumber": "VO-001",
+          "sequence": 1,
+          "status": "open",
+          "heading": "Extra sockets",
+          "description": "Level 2",
+          "labour": [
+            {
+              "id": "l1",
+              "trade": "Electrician",
+              "hours": 8
+            },
+            {
+              "id": "l2",
+              "trade": "Plumber",
+              "hours": 8,
+              "operatives": 2,
+              "hoursEach": 4
+            },
+            {
+              "trade": "Roofer",
+              "hours": 5
+            }
+          ],
+          "materials": [
+            {
+              "id": "m1",
+              "name": "Cable",
+              "quantity": "90m"
+            },
+            {
+              "id": "m2",
+              "name": "Clips",
+              "quantity": "4no",
+              "quantityValue": 4,
+              "unit": "no"
+            }
+          ],
+          "evidence": [
+            {
+              "id": "e1",
+              "fileName": "a.jpg",
+              "contentType": "image/jpeg",
+              "sizeBytes": 9,
+              "storagePath": "organizations/org/x/a.jpg",
+              "downloadURL": "",
+              "uploadedByUid": "BOSS",
+              "uploadedAt": 1766404800000
+            }
+          ],
+          "createdByUid": "BOSS",
+          "createdByName": "Pat Hall",
+          "createdAt": 1766404800000,
+          "updatedByUid": "BOSS",
+          "updatedAt": 1766404800000,
+          "statusHistory": [
+            {
+              "status": "open",
+              "byUid": "BOSS",
+              "byName": "Pat Hall",
+              "at": 1766404800000
+            }
+          ],
+          "numberHistory": [],
+          "customLines": [
+            {
+              "id": "c1",
+              "name": "Skip",
+              "description": "",
+              "quantity": 1,
+              "cost": 200
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "fields": {
+          "id": "V1",
+          "labour": [
+            {
+              "id": "l2",
+              "trade": "Plumber",
+              "hours": 12,
+              "operatives": 3,
+              "hoursEach": 4
+            },
+            {
+              "trade": "Roofer",
+              "hours": 5,
+              "id": "34B6DFD1-AE92-87E3-88D1-7EABDB8FEF21"
+            },
+            {
+              "id": "l9",
+              "trade": "Painter",
+              "hours": 7,
+              "operatives": 1,
+              "hoursEach": 7
+            }
+          ],
+          "materials": [
+            {
+              "id": "m1",
+              "name": "Cable",
+              "quantity": "90m"
+            },
+            {
+              "id": "m2",
+              "name": "Clips",
+              "quantity": "4no",
+              "quantityValue": 4,
+              "unit": "no"
+            },
+            {
+              "id": "m9",
+              "name": "Paint",
+              "quantity": "2",
+              "quantityValue": 2,
+              "unit": "no"
+            }
+          ],
+          "customLines": [
+            {
+              "id": "c1",
+              "name": "Skip",
+              "description": "",
+              "quantity": 1,
+              "cost": 200
+            },
+            {
+              "id": "c9",
+              "name": "Lift",
+              "description": "",
+              "quantity": 1,
+              "cost": 90
+            }
+          ],
+          "totalLabourHours": 24,
+          "materialLineCount": 3
+        },
+        "timestampFields": []
+      }
+    },
+    {
       "function": "variationStatusChangeFields",
       "name": "submitted",
       "input": null,
@@ -124626,6 +125712,114 @@
       }
     },
     {
+      "function": "toolboxTalkTakeBackRefusal",
+      "name": "a talk nobody has signed",
+      "input": {
+        "issue": {
+          "id": "this-week",
+          "publishAtMs": null
+        },
+        "signatures": [
+          {
+            "id": "THIS-WEEK-u-1",
+            "issueId": "THIS-WEEK",
+            "userId": "u-1",
+            "status": "pending"
+          },
+          {
+            "id": "last-week-u-1",
+            "issueId": "last-week",
+            "userId": "u-1",
+            "status": "signed"
+          }
+        ],
+        "nowMs": 1797422400000,
+        "userId": null
+      },
+      "expected": null
+    },
+    {
+      "function": "toolboxTalkTakeBackRefusal",
+      "name": "a signed talk",
+      "input": {
+        "issue": {
+          "id": "this-week",
+          "publishAtMs": null
+        },
+        "signatures": [
+          {
+            "id": "THIS-WEEK-u-1",
+            "issueId": "THIS-WEEK",
+            "userId": "u-1",
+            "status": "signed"
+          },
+          {
+            "id": "last-week-u-1",
+            "issueId": "last-week",
+            "userId": "u-1",
+            "status": "signed"
+          }
+        ],
+        "nowMs": 1797422400000,
+        "userId": null
+      },
+      "expected": "signed"
+    },
+    {
+      "function": "toolboxTalkTakeBackRefusal",
+      "name": "a person on a scheduled talk",
+      "input": {
+        "issue": {
+          "id": "this-week",
+          "publishAtMs": 1797422400001
+        },
+        "signatures": [
+          {
+            "id": "THIS-WEEK-u-1",
+            "issueId": "THIS-WEEK",
+            "userId": "u-1",
+            "status": "pending"
+          },
+          {
+            "id": "last-week-u-1",
+            "issueId": "last-week",
+            "userId": "u-1",
+            "status": "signed"
+          }
+        ],
+        "nowMs": 1797422400000,
+        "userId": "u-1"
+      },
+      "expected": null
+    },
+    {
+      "function": "toolboxTalkTakeBackRefusal",
+      "name": "a person on a talk that went out just now",
+      "input": {
+        "issue": {
+          "id": "this-week",
+          "publishAtMs": 1797422400000
+        },
+        "signatures": [
+          {
+            "id": "THIS-WEEK-u-1",
+            "issueId": "THIS-WEEK",
+            "userId": "u-1",
+            "status": "pending"
+          },
+          {
+            "id": "last-week-u-1",
+            "issueId": "last-week",
+            "userId": "u-1",
+            "status": "signed"
+          }
+        ],
+        "nowMs": 1797422400000,
+        "userId": "u-1"
+      },
+      "expected": "sent"
+    },
+    {
       "function": "scheduleCalendarEvents",
       "name": "a week of labour and manager schedule bookings",
       "input": {
@@ -136196,6 +137390,177 @@
         "lastByDate": null,
         "lastByCreated": null
       }
+    },
+    {
+      "function": "siteAuditListOrder",
+      "name": "by audit date, the same day the one made last first",
+      "args": [
+        [
+          {
+            "id": "B-BACKDATED",
+            "dateMs": 1793577600000,
+            "createdAtMs": 1797757200000
+          },
+          {
+            "id": "a-midday",
+            "dateMs": 1796904000000,
+            "createdAtMs": 1796904000000
+          },
+          {
+            "id": "A-MIDNIGHT",
+            "dateMs": 1796860800000,
+            "createdAtMs": 1796976000000
+          },
+          {
+            "id": "no-date",
+            "dateMs": null,
+            "createdAtMs": 1796461200000
+          },
+          {
+            "id": "late",
+            "dateMs": 1796859000000,
+            "createdAtMs": 1797062400000
+          },
+          {
+            "id": "z-same",
+            "dateMs": 1793577600000,
+            "createdAtMs": 1797757200000
+          },
+          {
+            "id": "nothing",
+            "dateMs": null,
+            "createdAtMs": null
+          }
+        ],
+        "Europe/London"
+      ],
+      "expected": [
+        {
+          "id": "A-MIDNIGHT",
+          "dateMs": 1796860800000,
+          "createdAtMs": 1796976000000
+        },
+        {
+          "id": "a-midday",
+          "dateMs": 1796904000000,
+          "createdAtMs": 1796904000000
+        },
+        {
+          "id": "late",
+          "dateMs": 1796859000000,
+          "createdAtMs": 1797062400000
+        },
+        {
+          "id": "no-date",
+          "dateMs": null,
+          "createdAtMs": 1796461200000
+        },
+        {
+          "id": "B-BACKDATED",
+          "dateMs": 1793577600000,
+          "createdAtMs": 1797757200000
+        },
+        {
+          "id": "z-same",
+          "dateMs": 1793577600000,
+          "createdAtMs": 1797757200000
+        },
+        {
+          "id": "nothing",
+          "dateMs": null,
+          "createdAtMs": null
+        }
+      ]
+    },
+    {
+      "function": "siteAuditListOrder",
+      "name": "the day is the company's own",
+      "args": [
+        [
+          {
+            "id": "B-BACKDATED",
+            "dateMs": 1793577600000,
+            "createdAtMs": 1797757200000
+          },
+          {
+            "id": "a-midday",
+            "dateMs": 1796904000000,
+            "createdAtMs": 1796904000000
+          },
+          {
+            "id": "A-MIDNIGHT",
+            "dateMs": 1796860800000,
+            "createdAtMs": 1796976000000
+          },
+          {
+            "id": "no-date",
+            "dateMs": null,
+            "createdAtMs": 1796461200000
+          },
+          {
+            "id": "late",
+            "dateMs": 1796859000000,
+            "createdAtMs": 1797062400000
+          },
+          {
+            "id": "z-same",
+            "dateMs": 1793577600000,
+            "createdAtMs": 1797757200000
+          },
+          {
+            "id": "nothing",
+            "dateMs": null,
+            "createdAtMs": null
+          }
+        ],
+        "Europe/Paris"
+      ],
+      "expected": [
+        {
+          "id": "late",
+          "dateMs": 1796859000000,
+          "createdAtMs": 1797062400000
+        },
+        {
+          "id": "A-MIDNIGHT",
+          "dateMs": 1796860800000,
+          "createdAtMs": 1796976000000
+        },
+        {
+          "id": "a-midday",
+          "dateMs": 1796904000000,
+          "createdAtMs": 1796904000000
+        },
+        {
+          "id": "no-date",
+          "dateMs": null,
+          "createdAtMs": 1796461200000
+        },
+        {
+          "id": "B-BACKDATED",
+          "dateMs": 1793577600000,
+          "createdAtMs": 1797757200000
+        },
+        {
+          "id": "z-same",
+          "dateMs": 1793577600000,
+          "createdAtMs": 1797757200000
+        },
+        {
+          "id": "nothing",
+          "dateMs": null,
+          "createdAtMs": null
+        }
+      ]
+    },
+    {
+      "function": "siteAuditListOrder",
+      "name": "no audits",
+      "args": [
+        null,
+        null
+      ],
+      "expected": []
     },
     {
       "function": "healthSafetyHubStats",
@@ -210281,6 +211646,86 @@
       ]
     },
     {
+      "function": "offlineSyncResultRows",
+      "name": "a new booking the server refused, and one removed elsewhere (1.198.0)",
+      "input": [
+        {
+          "id": "permission",
+          "kind": "create",
+          "reason": "permission",
+          "organizationId": "ORG",
+          "live": null,
+          "attempted": {
+            "dayKey": "2026-11-24",
+            "place": "Station Road",
+            "startTime": "07:00",
+            "endTime": "16:00"
+          },
+          "atMs": 1800000000000
+        },
+        {
+          "id": "missing",
+          "kind": "create",
+          "reason": "missing",
+          "organizationId": "ORG",
+          "live": null,
+          "attempted": {
+            "dayKey": "2026-11-24",
+            "place": "Station Road",
+            "startTime": "07:00",
+            "endTime": "16:00"
+          },
+          "atMs": 1800000000000
+        }
+      ],
+      "expected": [
+        {
+          "id": "permission",
+          "title": "You tried to book Tue 24 Nov · Station Road · 07:00–16:00",
+          "detail": "You no longer have permission",
+          "whenText": "15 Jan, 08:00",
+          "dayKey": "2026-11-24",
+          "openDayLabel": "Open day",
+          "dismissLabel": "Got it"
+        },
+        {
+          "id": "missing",
+          "title": "You tried to book Tue 24 Nov · Station Road · 07:00–16:00",
+          "detail": "Deleted on another device",
+          "whenText": "15 Jan, 08:00",
+          "dayKey": "2026-11-24",
+          "openDayLabel": "Open day",
+          "dismissLabel": "Got it"
+        }
+      ]
+    },
+    {
+      "function": "offlineBookingRefusedReason",
+      "name": "the company does not know this person any more",
+      "input": {
+        "member": false
+      },
+      "expected": "leftCompany"
+    },
+    {
+      "function": "offlineBookingRefusedReason",
+      "name": "made and then removed elsewhere",
+      "input": {
+        "member": true,
+        "tombstoned": true
+      },
+      "expected": "missing"
+    },
+    {
+      "function": "offlineBookingRefusedReason",
+      "name": "neither could be read",
+      "input": {
+        "member": null,
+        "tombstoned": null
+      },
+      "expected": "permission"
+    },
+    {
       "function": "keptChangeDecision",
       "name": "an edit nobody else touched; another field changed",
       "input": {
@@ -222380,6 +223825,605 @@
       }
     },
     {
+      "function": "canViewPersonPay",
+      "name": "an Operatives manager, neither company given: as before",
+      "input": null,
+      "args": [
+        {
+          "id": "OPS",
+          "email": "ops@x.test",
+          "isActive": true,
+          "role": "manager",
+          "manager": true,
+          "operatives": true,
+          "permissions": {
+            "manager": true,
+            "operatives": true
+          }
+        },
+        {
+          "id": "PAT",
+          "email": "pat@x.test",
+          "isActive": true,
+          "role": "operative",
+          "operativeMode": true,
+          "assignedManagerUserIds": [
+            "LINE"
+          ]
+        },
+        [
+          {
+            "id": "OPS",
+            "email": "ops@x.test",
+            "isActive": true,
+            "role": "manager",
+            "manager": true,
+            "operatives": true,
+            "permissions": {
+              "manager": true,
+              "operatives": true
+            }
+          },
+          {
+            "id": "PAT",
+            "email": "pat@x.test",
+            "isActive": true,
+            "role": "operative",
+            "operativeMode": true,
+            "assignedManagerUserIds": [
+              "LINE"
+            ]
+          },
+          {
+            "id": "LINE",
+            "email": "line@x.test",
+            "isActive": true,
+            "role": "manager",
+            "manager": true,
+            "permissions": {
+              "manager": true
+            }
+          }
+        ]
+      ],
+      "expected": true
+    },
+    {
+      "function": "canViewPersonPay",
+      "name": "an Operatives manager of this company",
+      "input": null,
+      "args": [
+        {
+          "id": "OPS",
+          "email": "ops@x.test",
+          "isActive": true,
+          "role": "manager",
+          "manager": true,
+          "operatives": true,
+          "permissions": {
+            "manager": true,
+            "operatives": true
+          }
+        },
+        {
+          "id": "PAT",
+          "email": "pat@x.test",
+          "isActive": true,
+          "role": "operative",
+          "operativeMode": true,
+          "assignedManagerUserIds": [
+            "LINE"
+          ]
+        },
+        [
+          {
+            "id": "OPS",
+            "email": "ops@x.test",
+            "isActive": true,
+            "role": "manager",
+            "manager": true,
+            "operatives": true,
+            "permissions": {
+              "manager": true,
+              "operatives": true
+            }
+          },
+          {
+            "id": "PAT",
+            "email": "pat@x.test",
+            "isActive": true,
+            "role": "operative",
+            "operativeMode": true,
+            "assignedManagerUserIds": [
+              "LINE"
+            ]
+          },
+          {
+            "id": "LINE",
+            "email": "line@x.test",
+            "isActive": true,
+            "role": "manager",
+            "manager": true,
+            "permissions": {
+              "manager": true
+            }
+          }
+        ],
+        {
+          "organizationId": "B",
+          "viewerHomeOrganizationId": "b"
+        }
+      ],
+      "expected": true
+    },
+    {
+      "function": "canViewPersonPay",
+      "name": "an Operatives manager whose account names no company",
+      "input": null,
+      "args": [
+        {
+          "id": "OPS",
+          "email": "ops@x.test",
+          "isActive": true,
+          "role": "manager",
+          "manager": true,
+          "operatives": true,
+          "permissions": {
+            "manager": true,
+            "operatives": true
+          }
+        },
+        {
+          "id": "PAT",
+          "email": "pat@x.test",
+          "isActive": true,
+          "role": "operative",
+          "operativeMode": true,
+          "assignedManagerUserIds": [
+            "LINE"
+          ]
+        },
+        [
+          {
+            "id": "OPS",
+            "email": "ops@x.test",
+            "isActive": true,
+            "role": "manager",
+            "manager": true,
+            "operatives": true,
+            "permissions": {
+              "manager": true,
+              "operatives": true
+            }
+          },
+          {
+            "id": "PAT",
+            "email": "pat@x.test",
+            "isActive": true,
+            "role": "operative",
+            "operativeMode": true,
+            "assignedManagerUserIds": [
+              "LINE"
+            ]
+          },
+          {
+            "id": "LINE",
+            "email": "line@x.test",
+            "isActive": true,
+            "role": "manager",
+            "manager": true,
+            "permissions": {
+              "manager": true
+            }
+          }
+        ],
+        {
+          "organizationId": "B",
+          "viewerHomeOrganizationId": null
+        }
+      ],
+      "expected": true
+    },
+    {
+      "function": "canViewPersonPay",
+      "name": "an Operatives manager whose own company is another one",
+      "input": null,
+      "args": [
+        {
+          "id": "OPS",
+          "email": "ops@x.test",
+          "isActive": true,
+          "role": "manager",
+          "manager": true,
+          "operatives": true,
+          "permissions": {
+            "manager": true,
+            "operatives": true
+          }
+        },
+        {
+          "id": "PAT",
+          "email": "pat@x.test",
+          "isActive": true,
+          "role": "operative",
+          "operativeMode": true,
+          "assignedManagerUserIds": [
+            "LINE"
+          ]
+        },
+        [
+          {
+            "id": "OPS",
+            "email": "ops@x.test",
+            "isActive": true,
+            "role": "manager",
+            "manager": true,
+            "operatives": true,
+            "permissions": {
+              "manager": true,
+              "operatives": true
+            }
+          },
+          {
+            "id": "PAT",
+            "email": "pat@x.test",
+            "isActive": true,
+            "role": "operative",
+            "operativeMode": true,
+            "assignedManagerUserIds": [
+              "LINE"
+            ]
+          },
+          {
+            "id": "LINE",
+            "email": "line@x.test",
+            "isActive": true,
+            "role": "manager",
+            "manager": true,
+            "permissions": {
+              "manager": true
+            }
+          }
+        ],
+        {
+          "organizationId": "B",
+          "viewerHomeOrganizationId": "A"
+        }
+      ],
+      "expected": false
+    },
+    {
+      "function": "canViewPersonPay",
+      "name": "the same, an operative with no login",
+      "input": null,
+      "args": [
+        {
+          "id": "OPS",
+          "email": "ops@x.test",
+          "isActive": true,
+          "role": "manager",
+          "manager": true,
+          "operatives": true,
+          "permissions": {
+            "manager": true,
+            "operatives": true
+          }
+        },
+        {
+          "id": "row-1",
+          "email": null,
+          "catalogueOperative": true
+        },
+        [
+          {
+            "id": "OPS",
+            "email": "ops@x.test",
+            "isActive": true,
+            "role": "manager",
+            "manager": true,
+            "operatives": true,
+            "permissions": {
+              "manager": true,
+              "operatives": true
+            }
+          },
+          {
+            "id": "PAT",
+            "email": "pat@x.test",
+            "isActive": true,
+            "role": "operative",
+            "operativeMode": true,
+            "assignedManagerUserIds": [
+              "LINE"
+            ]
+          },
+          {
+            "id": "LINE",
+            "email": "line@x.test",
+            "isActive": true,
+            "role": "manager",
+            "manager": true,
+            "permissions": {
+              "manager": true
+            }
+          }
+        ],
+        {
+          "organizationId": "B",
+          "viewerHomeOrganizationId": "A"
+        }
+      ],
+      "expected": false
+    },
+    {
+      "function": "canViewPersonPay",
+      "name": "the same, their own pay",
+      "input": null,
+      "args": [
+        {
+          "id": "OPS",
+          "email": "ops@x.test",
+          "isActive": true,
+          "role": "manager",
+          "manager": true,
+          "operatives": true,
+          "permissions": {
+            "manager": true,
+            "operatives": true
+          }
+        },
+        {
+          "id": "OPS",
+          "email": "ops@x.test",
+          "isActive": true,
+          "role": "manager",
+          "manager": true,
+          "operatives": true,
+          "permissions": {
+            "manager": true,
+            "operatives": true
+          }
+        },
+        [
+          {
+            "id": "OPS",
+            "email": "ops@x.test",
+            "isActive": true,
+            "role": "manager",
+            "manager": true,
+            "operatives": true,
+            "permissions": {
+              "manager": true,
+              "operatives": true
+            }
+          },
+          {
+            "id": "PAT",
+            "email": "pat@x.test",
+            "isActive": true,
+            "role": "operative",
+            "operativeMode": true,
+            "assignedManagerUserIds": [
+              "LINE"
+            ]
+          },
+          {
+            "id": "LINE",
+            "email": "line@x.test",
+            "isActive": true,
+            "role": "manager",
+            "manager": true,
+            "permissions": {
+              "manager": true
+            }
+          }
+        ],
+        {
+          "organizationId": "B",
+          "viewerHomeOrganizationId": "A"
+        }
+      ],
+      "expected": true
+    },
+    {
+      "function": "canViewPersonPay",
+      "name": "the same, on a timesheet they do not review",
+      "input": null,
+      "args": [
+        {
+          "id": "OPS",
+          "email": "ops@x.test",
+          "isActive": true,
+          "role": "manager",
+          "manager": true,
+          "operatives": true,
+          "permissions": {
+            "manager": true,
+            "operatives": true
+          }
+        },
+        {
+          "id": "PAT",
+          "email": "pat@x.test",
+          "isActive": true,
+          "role": "operative",
+          "operativeMode": true,
+          "assignedManagerUserIds": [
+            "LINE"
+          ]
+        },
+        [
+          {
+            "id": "OPS",
+            "email": "ops@x.test",
+            "isActive": true,
+            "role": "manager",
+            "manager": true,
+            "operatives": true,
+            "permissions": {
+              "manager": true,
+              "operatives": true
+            }
+          },
+          {
+            "id": "PAT",
+            "email": "pat@x.test",
+            "isActive": true,
+            "role": "operative",
+            "operativeMode": true,
+            "assignedManagerUserIds": [
+              "LINE"
+            ]
+          },
+          {
+            "id": "LINE",
+            "email": "line@x.test",
+            "isActive": true,
+            "role": "manager",
+            "manager": true,
+            "permissions": {
+              "manager": true
+            }
+          }
+        ],
+        {
+          "organizationId": "B",
+          "viewerHomeOrganizationId": "A",
+          "context": "timesheetReview"
+        }
+      ],
+      "expected": false
+    },
+    {
+      "function": "canViewPersonPay",
+      "name": "a line manager whose own company is another one, on the timesheet they review",
+      "input": null,
+      "args": [
+        {
+          "id": "LINE",
+          "email": "line@x.test",
+          "isActive": true,
+          "role": "manager",
+          "manager": true,
+          "permissions": {
+            "manager": true
+          }
+        },
+        {
+          "id": "PAT",
+          "email": "pat@x.test",
+          "isActive": true,
+          "role": "operative",
+          "operativeMode": true,
+          "assignedManagerUserIds": [
+            "LINE"
+          ]
+        },
+        [
+          {
+            "id": "OPS",
+            "email": "ops@x.test",
+            "isActive": true,
+            "role": "manager",
+            "manager": true,
+            "operatives": true,
+            "permissions": {
+              "manager": true,
+              "operatives": true
+            }
+          },
+          {
+            "id": "PAT",
+            "email": "pat@x.test",
+            "isActive": true,
+            "role": "operative",
+            "operativeMode": true,
+            "assignedManagerUserIds": [
+              "LINE"
+            ]
+          },
+          {
+            "id": "LINE",
+            "email": "line@x.test",
+            "isActive": true,
+            "role": "manager",
+            "manager": true,
+            "permissions": {
+              "manager": true
+            }
+          }
+        ],
+        {
+          "organizationId": "B",
+          "viewerHomeOrganizationId": "A",
+          "context": "timesheetReview"
+        }
+      ],
+      "expected": true
+    },
+    {
+      "function": "canViewPersonPay",
+      "name": "an administrator here whose own company is another one",
+      "input": null,
+      "args": [
+        {
+          "id": "ADM",
+          "isActive": true,
+          "role": "admin",
+          "adminAccess": true
+        },
+        {
+          "id": "PAT",
+          "email": "pat@x.test",
+          "isActive": true,
+          "role": "operative",
+          "operativeMode": true,
+          "assignedManagerUserIds": [
+            "LINE"
+          ]
+        },
+        [
+          {
+            "id": "OPS",
+            "email": "ops@x.test",
+            "isActive": true,
+            "role": "manager",
+            "manager": true,
+            "operatives": true,
+            "permissions": {
+              "manager": true,
+              "operatives": true
+            }
+          },
+          {
+            "id": "PAT",
+            "email": "pat@x.test",
+            "isActive": true,
+            "role": "operative",
+            "operativeMode": true,
+            "assignedManagerUserIds": [
+              "LINE"
+            ]
+          },
+          {
+            "id": "LINE",
+            "email": "line@x.test",
+            "isActive": true,
+            "role": "manager",
+            "manager": true,
+            "permissions": {
+              "manager": true
+            }
+          }
+        ],
+        {
+          "organizationId": "B",
+          "viewerHomeOrganizationId": "A"
+        }
+      ],
+      "expected": true
+    },
+    {
       "function": "linkedRosterRowProfileFields",
       "name": "another company, a mobile number here",
       "input": {
@@ -224238,6 +226282,172 @@
           "id": "F2C3DC07-3B1C-4905-A239-1A57C7CB4F1E",
           "title": "You've Been Booked",
           "message": "Ann Roe booked you for Yard on 28 Dec 2026, 29 Dec 2026.",
+          "dayKey": "2026-12-28",
+          "relatedId": null,
+          "recipientUserId": "U-PAT"
+        }
+      ]
+    },
+    {
+      "function": "bookingCreatedNotices",
+      "name": "a booking of its own: its id is in the row id",
+      "input": {
+        "booked": [
+          {
+            "personId": "u-pat",
+            "dayKeys": [
+              "2026-12-28"
+            ],
+            "bookingIds": [
+              "b-2",
+              "B-1",
+              "B-2"
+            ]
+          }
+        ],
+        "booker": {
+          "id": "U-ANN"
+        },
+        "roster": [
+          {
+            "id": "U-ADMIN",
+            "email": "office@site.example",
+            "role": {
+              "isSuperAdmin": false,
+              "isAdmin": true,
+              "isManager": false,
+              "isOperativeMode": false
+            },
+            "passwordSet": true
+          },
+          {
+            "id": "U-PAT",
+            "email": "pat@site.example",
+            "role": {
+              "isSuperAdmin": false,
+              "isAdmin": false,
+              "isManager": true,
+              "isOperativeMode": false
+            },
+            "passwordSet": true,
+            "formerUserIds": [
+              "Invite-Pat"
+            ]
+          },
+          {
+            "id": "U-ANN",
+            "email": "ann@site.example",
+            "role": {
+              "isSuperAdmin": false,
+              "isAdmin": false,
+              "isManager": true,
+              "isOperativeMode": false
+            },
+            "passwordSet": true
+          },
+          {
+            "id": "U-SAM",
+            "email": "sam@site.example",
+            "role": {
+              "isSuperAdmin": false,
+              "isAdmin": false,
+              "isManager": false,
+              "isOperativeMode": true
+            },
+            "passwordSet": true,
+            "assignedManagerUserIds": [
+              "U-PAT",
+              "U-ANN"
+            ]
+          }
+        ],
+        "bookedBy": "Ann Roe",
+        "place": {
+          "locationType": "office"
+        }
+      },
+      "args": [
+        {
+          "booked": [
+            {
+              "personId": "u-pat",
+              "dayKeys": [
+                "2026-12-28"
+              ],
+              "bookingIds": [
+                "b-2",
+                "B-1",
+                "B-2"
+              ]
+            }
+          ],
+          "booker": {
+            "id": "U-ANN"
+          },
+          "roster": [
+            {
+              "id": "U-ADMIN",
+              "email": "office@site.example",
+              "role": {
+                "isSuperAdmin": false,
+                "isAdmin": true,
+                "isManager": false,
+                "isOperativeMode": false
+              },
+              "passwordSet": true
+            },
+            {
+              "id": "U-PAT",
+              "email": "pat@site.example",
+              "role": {
+                "isSuperAdmin": false,
+                "isAdmin": false,
+                "isManager": true,
+                "isOperativeMode": false
+              },
+              "passwordSet": true,
+              "formerUserIds": [
+                "Invite-Pat"
+              ]
+            },
+            {
+              "id": "U-ANN",
+              "email": "ann@site.example",
+              "role": {
+                "isSuperAdmin": false,
+                "isAdmin": false,
+                "isManager": true,
+                "isOperativeMode": false
+              },
+              "passwordSet": true
+            },
+            {
+              "id": "U-SAM",
+              "email": "sam@site.example",
+              "role": {
+                "isSuperAdmin": false,
+                "isAdmin": false,
+                "isManager": false,
+                "isOperativeMode": true
+              },
+              "passwordSet": true,
+              "assignedManagerUserIds": [
+                "U-PAT",
+                "U-ANN"
+              ]
+            }
+          ],
+          "bookedBy": "Ann Roe",
+          "place": {
+            "locationType": "office"
+          }
+        }
+      ],
+      "expected": [
+        {
+          "id": "A00D7A48-FED0-44CF-9760-13547022E3FF",
+          "title": "You've Been Booked",
+          "message": "Ann Roe booked you for Office on 28 Dec 2026.",
           "dayKey": "2026-12-28",
           "relatedId": null,
           "recipientUserId": "U-PAT"
@@ -235369,6 +237579,190 @@
       }
     },
     {
+      "function": "healthSafetySignatureImageSpec",
+      "name": "the limits of a signature picture",
+      "input": {},
+      "expected": {
+        "maxWidth": 280,
+        "maxHeight": 90,
+        "levels": 4,
+        "maxBase64Length": 6000
+      }
+    },
+    {
+      "function": "healthSafetySignatureWriteFields",
+      "name": "the picture is only in the signer’s own entry",
+      "input": {
+        "issueId": "I1",
+        "userId": "U1",
+        "status": "signed",
+        "signedAt": 1798290000000,
+        "signatureId": "S1",
+        "readConfirmed": true,
+        "signatureImageBase64": "INK"
+      },
+      "expected": {
+        "fieldPath": [
+          "signatureRecords",
+          "i1__u1"
+        ],
+        "value": {
+          "id": "S1",
+          "issueId": "I1",
+          "userId": "U1",
+          "status": "signed",
+          "readConfirmed": true,
+          "signedAt": 1798290000000,
+          "signatureImageBase64": "INK"
+        },
+        "arrayRow": {
+          "id": "S1",
+          "issueId": "I1",
+          "userId": "U1",
+          "status": "signed",
+          "readConfirmed": true,
+          "signedAt": 1798290000000
+        }
+      }
+    },
+    {
+      "function": "healthSafetySignaturePicture",
+      "name": "in the record",
+      "input": {
+        "issueId": "I1",
+        "userId": "U1",
+        "status": "signed",
+        "signedAt": 1798290000000,
+        "signatureImageBase64": "INK"
+      },
+      "expected": {
+        "state": "here",
+        "base64": "INK",
+        "path": null
+      }
+    },
+    {
+      "function": "healthSafetySignaturePicture",
+      "name": "in a document of its own",
+      "input": {
+        "issueId": "I1",
+        "userId": "U1",
+        "status": "signed",
+        "signedAt": 1798290000000,
+        "signatureImageId": "healthSafety_projects_JOB1_signature_i1__u1_1798290000000"
+      },
+      "expected": {
+        "state": "elsewhere",
+        "base64": null,
+        "path": "settings/healthSafety_projects_JOB1_signature_i1__u1_1798290000000"
+      }
+    },
+    {
+      "function": "healthSafetySignaturePicture",
+      "name": "signed without a picture",
+      "input": {
+        "issueId": "I1",
+        "userId": "U1",
+        "status": "signed",
+        "signedAt": 1798290000000
+      },
+      "expected": {
+        "state": "none",
+        "base64": null,
+        "path": null
+      }
+    },
+    {
+      "function": "healthSafetySignaturePicture",
+      "name": "not signed",
+      "input": {
+        "issueId": "I1",
+        "userId": "U1",
+        "status": "pending",
+        "signedAt": 1798290000000,
+        "signatureImageId": "healthSafety_projects_JOB1_signature_i1__u1_1798290000000"
+      },
+      "expected": {
+        "state": "none",
+        "base64": null,
+        "path": null
+      }
+    },
+    {
+      "function": "healthSafetySignaturePicture",
+      "name": "an id that is not a picture",
+      "input": {
+        "issueId": "I1",
+        "userId": "U1",
+        "status": "signed",
+        "signedAt": 1798290000000,
+        "signatureImageId": "healthSafety_projects_JOB1"
+      },
+      "expected": {
+        "state": "none",
+        "base64": null,
+        "path": null
+      }
+    },
+    {
+      "function": "healthSafetySignaturePicture",
+      "name": "a picture of another talk",
+      "input": {
+        "issueId": "I1",
+        "userId": "U1",
+        "status": "signed",
+        "signedAt": 1798290000000,
+        "signatureImageId": "healthSafety_projects_JOB1_signature_i2__u1_1798290000000"
+      },
+      "expected": {
+        "state": "none",
+        "base64": null,
+        "path": null
+      }
+    },
+    {
+      "function": "healthSafetySignatureRemovalWrites",
+      "name": "a removed signature takes its picture document with it",
+      "input": null,
+      "args": [
+        {
+          "signatureRecords": {
+            "i1__u1": {
+              "issueId": "I1",
+              "userId": "U1",
+              "status": "signed",
+              "signedAt": 1798290000000,
+              "signatureImageId": "healthSafety_projects_JOB1_signature_i1__u1_1798290000000"
+            },
+            "i1__u2": {
+              "issueId": "I1",
+              "userId": "U2",
+              "status": "signed",
+              "signedAt": 1798290000000
+            }
+          }
+        },
+        [
+          {
+            "issueId": "I1",
+            "userId": "U1"
+          }
+        ]
+      ],
+      "expected": {
+        "removeFieldPaths": [
+          [
+            "signatureRecords",
+            "i1__u1"
+          ]
+        ],
+        "signatures": null,
+        "deletePaths": [
+          "settings/healthSafety_projects_JOB1_signature_i1__u1_1798290000000"
+        ]
+      }
+    },
+    {
       "function": "operativeRowsTidyConfirmText",
       "name": "the question before the save",
       "input": {
@@ -239915,7 +242309,7 @@
       ]
     },
     {
-      "name": "another company's account is not read",
+      "name": "somebody of this company whose own company is another one is named",
       "call": "jobManagerDisplayName",
       "args": [
         {
@@ -240025,10 +242419,10 @@
           "organizationId": "org-1"
         }
       ],
-      "expected": ""
+      "expected": "Eve Away"
     },
     {
-      "name": "another company's account is not read",
+      "name": "somebody of this company whose own company is another one is named",
       "call": "jobManagerDisplayNames",
       "args": [
         {
@@ -240138,7 +242532,9 @@
           "organizationId": "org-1"
         }
       ],
-      "expected": []
+      "expected": [
+        "Eve Away"
+      ]
     },
     {
       "name": "a list, everyone loaded",
@@ -240734,7 +243130,7 @@
             "label": "CAT B",
             "swatch": "blue"
           },
-          "managerName": ""
+          "managerName": "Eve Away"
         },
         {
           "status": "active",
