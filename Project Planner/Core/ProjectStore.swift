@@ -1554,9 +1554,19 @@ class ProjectStore: ObservableObject {
         }
     }
     
-    /// Why this job type would be back after a delete; nil when it can be deleted.
-    func jobTypeStays(_ jobType: String) -> JobTypeStays? {
-        CanonicalBusinessEngine.jobTypeStays(jobType, onJobs: Array(jobTypesRecoveredFromWorks(projects)))
+    /// Why this job type is not deleted (`jobTypeDeleteRefusal` against the jobs as they are now); nil when it can be. Nor is
+    /// any while the jobs could not be read, for one of them may still have it, or in another company opened meanwhile.
+    func jobTypeDeleteRefusal(_ jobType: String) async -> (title: String, message: String)? {
+        let organizationId = firebaseBackend?.currentOrganization?.firestoreDocumentId
+        guard let firebaseBackend,
+              await !ReportReads.failed(
+                  ReportReads.jobs(firebaseBackend: firebaseBackend, projectStore: self),
+                  waitSeconds: FirestoreWriteAck.defaultTimeoutSeconds
+              ),
+              organizationIdsMatch(firebaseBackend.currentOrganization?.firestoreDocumentId, organizationId) else {
+            return ("Job types", OfflinePolicy.onlineOnlyMessage)
+        }
+        return CanonicalBusinessEngine.jobTypeDeleteRefusal(jobType, onJobs: Array(jobTypesRecoveredFromWorks(projects)))
     }
 
     func removeJobType(_ jobType: String) {
