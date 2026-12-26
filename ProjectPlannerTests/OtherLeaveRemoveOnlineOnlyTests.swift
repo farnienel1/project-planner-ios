@@ -101,7 +101,7 @@ final class OtherLeaveRemoveOnlineOnlyTests: XCTestCase {
         }
     }
 
-    /// Removed from the Approved list: the person hears it too, once it is removed. The notice alone, no email.
+    /// Removed from the Approved list: the person hears it too, once it is removed.
     func testTheApprovedListTellsThePerson() throws {
         let team = try source("Views/OperativeAnnualLeaveViews.swift")
         let list = team[try XCTUnwrap(team.range(of: "struct OperativeAnnualLeaveApprovedListView")).lowerBound...]
@@ -111,8 +111,17 @@ final class OtherLeaveRemoveOnlineOnlyTests: XCTestCase {
         let notice = try XCTUnwrap(list.range(of: "notifyAnnualLeaveCancelledByManager("))
         XCTAssertLessThan(removed.lowerBound, refused.lowerBound)
         XCTAssertLessThan(refused.lowerBound, notice.lowerBound)
-        XCTAssertTrue(list[notice.lowerBound...].contains("sendsEmail: false"))
-        XCTAssertEqual(occurrences(of: "sendsEmail: false", in: team), 1, "the other ways in stay as they are")
+    }
+
+    /// Owner 26 Dec: removed leave and an accepted cancellation are told by the app notice, never by email.
+    func testRemovedLeaveIsNeverEmailed() throws {
+        let service = try source("Core/NotificationService.swift")
+        let start = try XCTUnwrap(service.range(of: "func notifyAnnualLeaveCancelledByManager("))
+        let body = service[start.lowerBound...]
+            .prefix(upTo: try XCTUnwrap(service.range(of: "func notifyAnnualLeaveCancellationRefused(")).lowerBound)
+        XCTAssertTrue(body.contains("holidayCancelledByManagerNotice"))
+        XCTAssertFalse(body.contains("AppEmailClient"))
+        XCTAssertFalse(try source("Core/AppEmailClient.swift").contains("leave_cancelled"))
     }
 
     /// Changed leave is told in a row of its own (`changedAtMs`); booked leave keeps the id it always had. Only another day

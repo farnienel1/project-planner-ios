@@ -1326,25 +1326,19 @@ class NotificationService: ObservableObject {
         await saveNotification(notification)
     }
 
-    /// In-app notice and email when a line manager deletes or cancels someone's annual leave. `sendsEmail` false: the
-    /// notice alone (as the website).
-    func notifyAnnualLeaveCancelledByManager(
-        userId: String,
-        booking: HolidayBooking,
-        managerName: String,
-        sendsEmail: Bool = true
-    ) async {
+    /// The person hears that a line manager or admin removed their annual leave: an app notice, never an email (owner 26 Dec).
+    func notifyAnnualLeaveCancelledByManager(userId: String, booking: HolidayBooking, managerName: String) async {
         guard let targetId = holidayDecisionTarget(userId) else { return }
         // RULEBOOK 1.152.0 §13 `holidayCancelledByManagerNotice`: a blank name reads "Manager" (owner 21 Dec, P410).
         var input = leaveNoticeInput(booking, recipientUserId: targetId)
         input["managerName"] = managerName
         await saveLeaveNotice(CanonicalBusinessEngine.leaveChangedNotice("holidayCancelledByManagerNotice", input: input))
-        if sendsEmail { await sendLeaveCancelledEmail(to: [targetId, userId], booking: booking) }
     }
 
     /// The answer to somebody's request to cancel their leave: the rulebook's words, type and row id, as on the website
     /// (RULEBOOK §13 `holidayDecisionNotice`, `cancellationApproved` / `cancellationDeclined`). `requesterUserId`:
-    /// `AnnualLeaveApproval.noticeUserId`. Nobody when they answered it themselves. An accepted one sends the email too.
+    /// `AnnualLeaveApproval.noticeUserId`. Nobody when they answered it themselves. Never
+    /// an email (owner 26 Dec).
     func notifyAnnualLeaveCancellationAnswered(
         requesterUserId: String?,
         booking: HolidayBooking,
@@ -1357,32 +1351,6 @@ class NotificationService: ObservableObject {
         input["decidedByName"] = decidedByName
         input["cancellationRequestedAtMs"] = booking.cancellationRequestedAt.map { $0.timeIntervalSince1970 * 1000 } ?? NSNull()
         await saveLeaveNotice(CanonicalBusinessEngine.leaveChangedNotice("holidayDecisionNotice", input: input))
-        if accepted { await sendLeaveCancelledEmail(to: [targetId, requesterUserId], booking: booking) }
-    }
-
-    /// `userIds`: the person's account ids, the first one with an email is used.
-    private func sendLeaveCancelledEmail(to userIds: [String], booking: HolidayBooking) async {
-        guard let organizationId = firebaseBackend?.currentOrganization?.firestoreDocumentId else { return }
-        let dateText = annualLeaveDateText(for: booking)
-        let email = userIds.lazy.compactMap { id in self.userStore?.organizationUsers.first(where: { $0.id == id })?.email }.first
-        let trimmedEmail = email?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        guard !trimmedEmail.isEmpty else { return }
-        // The authenticated `sendEmail` function, template `leave_cancelled` (web docs/EMAIL_FUNCTION.md): it renders
-        // "<caller> has cancelled your annual leave request for <dateText>." and sends only to an active member.
-        let sent: Bool
-        do {
-            let result = try await AppEmailClient.send(
-                template: .leaveCancelled,
-                organizationId: organizationId,
-                to: [trimmedEmail],
-                data: AppEmailPayload.leaveCancelledData(dateText: dateText)
-            )
-            sent = result.sentCount > 0
-        } catch {
-            print("🔥🔥🔥 DEBUG: [HOLIDAY CANCEL EMAIL] not sent: \(AppEmailClient.message(for: error))")
-            sent = false
-        }
-        print("🔥🔥🔥 DEBUG: [HOLIDAY CANCEL EMAIL] to=\(trimmedEmail) sent=\(sent)")
     }
 
     private func annualLeaveDateText(bookingId: UUID) -> String {

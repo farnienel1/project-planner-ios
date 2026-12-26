@@ -4,7 +4,7 @@
 //
 //  Every email the iPhone sends goes through the authenticated `sendEmail` Cloud Function with the signed-in
 //  person's ID token and one of its fixed templates (web docs/EMAIL_FUNCTION.md "iOS request contract"):
-//  `invite_setup`, `password_reset_link`, `timesheet_export`, `leave_cancelled` (here) and `material_request`
+//  `invite_setup`, `password_reset_link`, `timesheet_export` (here) and `material_request`
 //  (`MaterialRequestEmailClient`). The function renders the subject and body, chooses the From name and checks who may
 //  send to whom; the phone sends only the template name, the recipient and the template's data. Nothing calls the old,
 //  unauthenticated `sendProjectPlannerEmail` any more.
@@ -20,7 +20,6 @@ enum AppEmailTemplate: String {
     case inviteSetup = "invite_setup"
     case passwordResetLink = "password_reset_link"
     case timesheetExport = "timesheet_export"
-    case leaveCancelled = "leave_cancelled"
 }
 
 /// The request body, pure, so it is tested without a network.
@@ -56,11 +55,6 @@ enum AppEmailPayload {
         ]
         if !links.isEmpty { data["downloadLinks"] = links }
         return data
-    }
-
-    /// `leave_cancelled`: the function writes "<caller> has cancelled your annual leave request for <dateText>."
-    static func leaveCancelledData(dateText: String) -> [String: Any] {
-        ["dateText": dateText.trimmingCharacters(in: .whitespacesAndNewlines)]
     }
 
     /// Whether the files fit the function's limits (count and decoded size).

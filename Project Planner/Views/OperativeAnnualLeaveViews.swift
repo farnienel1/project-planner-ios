@@ -359,8 +359,7 @@ private struct OperativeAnnualLeaveApprovedListView: View {
                                     await notificationService.notifyAnnualLeaveCancelledByManager(
                                         userId: ownerId,
                                         booking: booking,
-                                        managerName: userStore.currentUser?.fullName ?? userStore.currentUser?.email ?? "Manager",
-                                        sendsEmail: false
+                                        managerName: userStore.currentUser?.fullName ?? userStore.currentUser?.email ?? "Manager"
                                     )
                                 }
                             }

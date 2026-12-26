@@ -132,12 +132,6 @@ final class IOSScanFixesTests: XCTestCase {
         XCTAssertFalse(AppEmailPayload.attachmentsFit([(fileName: "big.pdf", data: Data(count: AppEmailPayload.maxAttachmentBytes + 1))]))
     }
 
-    func testLeaveCancelledSendsOnlyTheDates() {
-        let data = AppEmailPayload.leaveCancelledData(dateText: " 3 Nov 2026 ")
-        XCTAssertEqual(data["dateText"] as? String, "3 Nov 2026")
-        XCTAssertEqual(data.count, 1)
-    }
-
     // MARK: 3. Material line edits (RULEBOOK §1 partial writes, `editOfMissingDocumentIsRefused`)
 
     /// Failure before: an edit of a line deleted on web re-created it (whole `setData`).
