@@ -135,6 +135,13 @@ enum ScheduleEditPrefill {
         return keptNotBookableNote
     }
 
+    /// The booking an edited day saves over: the copy on this phone. One that went while the form was open (deleted on
+    /// another device) is the copy the form opened with, so the day stays an edit and `BookingStore` refuses it
+    /// (`editedBookingGoneMessage`); it is never made again as a new booking.
+    static func bookingToEdit(_ id: UUID, live: [Booking], opened: [UUID: Booking]) -> Booking? {
+        live.first { $0.id == id } ?? opened[id]
+    }
+
     /// The group id an edit saves: a fresh one for several people, none for one — but when bookings of the group are
     /// kept as they are (`splitGroup`), the edited group's own id, so the kept bookings stay in the group with the rest.
     static func savedGroupId(editingGroupId: String?, keptCount: Int, bookedPeopleCount: Int, newId: () -> String = { UUID().uuidString }) -> String? {

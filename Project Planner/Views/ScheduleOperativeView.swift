@@ -2066,7 +2066,9 @@ struct ScheduleOperativeView: View {
                     // delete then a create, which offline left both bookings (each paid, RULEBOOK §8) and online could
                     // leave none when the create failed (launch data audit #7). An update also queues offline.
                     if let rid = replaceBookingOnConfirmByOverrideKey[ovKey],
-                       let existing = bookingStore.bookings.first(where: { $0.id == rid }) {
+                       let existing = ScheduleEditPrefill.bookingToEdit(
+                           rid, live: bookingStore.bookings, opened: openedBookingsForEdit
+                       ) {
                         // 1.33.1: the key is kept until the outcome is known, so a refused edit stays an edit when the
                         // booker tries again (the whole map is cleared once something saved).
                         var replaced = existing
