@@ -927,7 +927,7 @@ struct DLEditDeadlineScreen: View {
     @State private var presetFloors: [String] = []
     @State private var trade = "General"
     @State private var due = Date()
-    /// The person moved the Due calendar while this form was open (`dueToSave`).
+    /// The person put a due date on a deadline that has none, while this form was open (`dueToSave`).
     @State private var duePicked = false
     @State private var start = Date()
     @State private var hasStart = true
@@ -964,11 +964,13 @@ struct DLEditDeadlineScreen: View {
         )
     }
 
-    /// The due date to save. Editing a deadline that has none keeps it with none until the person picks a day: the
-    /// calendar opens on today, which nobody chose (owner 24 Dec: "No due date" on every app).
-    private var dueToSave: Date? {
-        if let existing, existing.due == nil, !duePicked { return nil }
-        return due
+    /// The due date to save: the one in the Due box. Editing a deadline that has none, the box is empty until the person
+    /// taps it (`deadlineFormSave` keeps such a deadline with none).
+    private var dueToSave: Date? { Self.dueToSave(existing: existing, shown: due, picked: duePicked) }
+
+    static func dueToSave(existing: DLDeadline?, shown: Date, picked: Bool) -> Date? {
+        if let existing, existing.due == nil, !picked { return nil }
+        return shown
     }
 
     /// `deadlineFormTrades`: with this deadline's own trade when it is spelled like none of them.
@@ -1155,13 +1157,48 @@ struct DLEditDeadlineScreen: View {
                 }
                 HSDivider(inset: 62)
                 DLFieldRow(icon: "flag.checkered", tint: PPColor.brand, label: "Due") {
-                    DatePicker("", selection: $due, displayedComponents: .date)
-                        .closesCalendarOnDayPick(due)
-                        .environment(\.calendar, OrganizationRulebookContext.calendar)
-                        .environment(\.timeZone, OrganizationRulebookContext.timeZone)
-                        .onChange(of: due) { _, _ in duePicked = true }
-                        .accessibilityIdentifier("dlEditDeadlineScreen.datePicker2")
-                        .labelsHidden().tint(PPColor.brand)
+                    if dueToSave == nil {
+                        // Empty, as on the website: a tap puts the date in (today, to change from there).
+                        Button {
+                            HSHaptic.select()
+                            duePicked = true
+                        } label: {
+                            Text("No due date")
+                                .font(.system(size: 14.5, weight: .semibold))
+                                .foregroundStyle(HS.slate2)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 7)
+                                .background(HS.fill)
+                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(HSPressStyle())
+                        .accessibilityIdentifier("dlEditDeadlineScreen.noDueDate")
+                        .accessibilityHint("Adds a due date")
+                    } else {
+                        HStack(spacing: 10) {
+                            DatePicker("", selection: $due, displayedComponents: .date)
+                                .closesCalendarOnDayPick(due)
+                                .environment(\.calendar, OrganizationRulebookContext.calendar)
+                                .environment(\.timeZone, OrganizationRulebookContext.timeZone)
+                                .accessibilityIdentifier("dlEditDeadlineScreen.datePicker2")
+                                .labelsHidden().tint(PPColor.brand)
+                            if let existing, existing.due == nil {
+                                Button {
+                                    HSHaptic.select()
+                                    duePicked = false
+                                } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .font(.system(size: 18))
+                                        .foregroundStyle(HS.slate2)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(HSPressStyle())
+                                .accessibilityLabel("Clear due date")
+                                .accessibilityIdentifier("dlEditDeadlineScreen.clearDueDate")
+                            }
+                        }
+                    }
                 }
             }
             .hsGutter()
