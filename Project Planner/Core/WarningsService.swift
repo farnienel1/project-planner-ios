@@ -217,10 +217,11 @@ class WarningsService: ObservableObject {
     func adoptOrganization(_ organizationId: String) {
         let trimmed = organizationId.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        // Before the check below: the approvals may have to be listened to again for the same company.
+        WarningResolutionStore.shared.adoptOrganization(trimmed)
         guard cacheOrganizationId != trimmed else { return }
         cancelInFlightUpdate()
         cacheOrganizationId = trimmed
-        WarningResolutionStore.shared.adoptOrganization(trimmed)
         clearPublishedWarnings()
         WarningsRefreshHelper.postWarningsCountDidChange()
         print("🔥🔥🔥 DEBUG: WarningsService adopted org=\(trimmed) active=\(activeWarnings.count)")

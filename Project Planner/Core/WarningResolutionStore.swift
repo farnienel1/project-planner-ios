@@ -39,6 +39,12 @@ final class WarningResolutionStore: ObservableObject {
     private var organizationId: String?
     private var resolutionListener: ListenerRegistration?
     private var acceptedClashListener: ListenerRegistration?
+    /// The two listeners above were refused or failed and are not listening now. Each attach has its own generation, so
+    /// a late error of a replaced one changes nothing.
+    private(set) var listenersStopped = false
+    private(set) var listenersGeneration = UUID()
+    private var listenerFailures = 0
+    private var listenersAnsweredByServer: Set<String> = []
     /// The signed-in person's staff flags. Nil writes nothing.
     private var actorRole: CanonicalBusinessEngine.CanonicalStaffAccountRole?
     private var cachedDecisions: [String: Any]?
@@ -55,9 +61,32 @@ final class WarningResolutionStore: ObservableObject {
     /// Approvals and dismissals belong to one organisation. Switching must not hide the other org's warnings.
     func adoptOrganization(_ organizationId: String) {
         let trimmed = organizationId.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, self.organizationId != trimmed else { return }
+        guard !trimmed.isEmpty else { return }
+        guard self.organizationId != trimmed else {
+            // The same company again (sign-in, launch, back to the front): listening starts again when it had stopped,
+            // so an approval made on another device still reaches this phone.
+            if listenersStopped {
+                listenerFailures = 0
+                attachListeners(organizationId: trimmed)
+            }
+            return
+        }
         self.organizationId = trimmed
         loadKeys(for: trimmed)
+    }
+
+    /// Nobody is signed in: nothing is listened to and nothing of the last person stays in memory. The next sign-in
+    /// adopts its company anew, the same one included. The phone's own copy per company stays, as before.
+    func clearOnSignOut() {
+        organizationId = nil
+        removeListeners()
+        listenerFailures = 0
+        actorRole = nil
+        approvedResolutionKeys = []
+        dismissedResolutionKeys = []
+        unsyncedApprovedKeys = []
+        unsyncedDismissedKeys = []
+        forgetLoadedRows()
     }
 
     // MARK: - Who may write
@@ -101,20 +130,26 @@ final class WarningResolutionStore: ObservableObject {
         }
         approvedResolutionKeys = Set((defaults.stringArray(forKey: approvedKey) ?? []).map(Self.migratedResolutionKey))
         dismissedResolutionKeys = Set((defaults.stringArray(forKey: dismissedKey) ?? []).map(Self.migratedResolutionKey))
-        acceptedClashes = []
-        resolutionsLoaded = false
-        acceptedClashesLoaded = false
-        clashApprovalsLoaded = false
         loadUnsyncedLegacyKeys(for: organizationId)
-        legacyKeysByResolutionKey = [:]
-        legacyWarnings = [:]
-        migratedKeys = []
-        invalidateDecisions()
+        listenerFailures = 0
+        forgetLoadedRows()
         // Next turn, as before: the store can be created before Firebase is configured.
         Task { @MainActor [weak self] in
             guard let self, self.organizationId == organizationId else { return }
             self.attachListeners(organizationId: organizationId)
         }
+    }
+
+    private func forgetLoadedRows() {
+        acceptedClashes = []
+        storedResolutionRows = []
+        resolutionsLoaded = false
+        acceptedClashesLoaded = false
+        clashApprovalsLoaded = false
+        legacyKeysByResolutionKey = [:]
+        legacyWarnings = [:]
+        migratedKeys = []
+        invalidateDecisions()
     }
 
     /// RULEBOOK 1.8.0 §5: a stored key in its shared form (`sharedWarningResolutionKey`): older iOS manager-clash
@@ -127,35 +162,75 @@ final class WarningResolutionStore: ObservableObject {
 
     // MARK: - Live listeners
 
-    private func attachListeners(organizationId: String) {
+    private func removeListeners() {
         resolutionListener?.remove()
         acceptedClashListener?.remove()
         resolutionListener = nil
         acceptedClashListener = nil
+        listenersStopped = false
+        listenersAnsweredByServer = []
+        listenersGeneration = UUID()
+    }
+
+    private func attachListeners(organizationId: String) {
+        removeListeners()
+        let generation = listenersGeneration
         let org = Firestore.firestore().collection("organizations").document(organizationId)
         resolutionListener = org.collection("warningResolutions").addSnapshotListener { [weak self] snapshot, error in
             if let error {
                 // A refused read keeps this phone's copy as it is.
                 print("🔥🔥🔥 DEBUG: warningResolutions listener error: \(error.localizedDescription)")
+                let permissionDenied = LiveListenerAttachPolicy.isPermissionDenied(error)
+                Task { @MainActor in self?.listenersFailed(generation: generation, permissionDenied: permissionDenied) }
                 return
             }
             guard let snapshot else { return }
             let rows = Self.resolutionRows(snapshot.documents)
             let fromCache = snapshot.metadata.isFromCache
             Task { @MainActor in
+                if !fromCache { self?.listenerAnswered("warningResolutions", generation: generation) }
                 self?.applyResolutionRows(rows, fromCache: fromCache, organizationId: organizationId)
             }
         }
         acceptedClashListener = org.collection("acceptedBookingClashes").addSnapshotListener { [weak self] snapshot, error in
             if let error {
                 print("🔥🔥🔥 DEBUG: acceptedBookingClashes listener error: \(error.localizedDescription)")
+                let permissionDenied = LiveListenerAttachPolicy.isPermissionDenied(error)
+                Task { @MainActor in self?.listenersFailed(generation: generation, permissionDenied: permissionDenied) }
                 return
             }
             guard let snapshot else { return }
             let rows = Self.acceptedClashRows(snapshot.documents)
+            let fromCache = snapshot.metadata.isFromCache
             Task { @MainActor in
+                if !fromCache { self?.listenerAnswered("acceptedBookingClashes", generation: generation) }
                 self?.applyAcceptedClashRows(rows, organizationId: organizationId)
             }
+        }
+    }
+
+    /// Both answered by the server: the next failure is the first again.
+    private func listenerAnswered(_ collection: String, generation: UUID) {
+        guard listenersGeneration == generation else { return }
+        listenersAnsweredByServer.insert(collection)
+        if listenersAnsweredByServer.count == 2 { listenerFailures = 0 }
+    }
+
+    /// A refused or failed listener stops for good at Firestore. Both start again after
+    /// `LiveListenerAttachPolicy.retryDelay` while somebody is signed in and the same company is held; when that says
+    /// to stop, the next launch, return to the front or sign-in does it (`adoptOrganization`). What is held stays.
+    func listenersFailed(generation: UUID, permissionDenied: Bool) {
+        guard listenersGeneration == generation, let organizationId, !listenersStopped else { return }
+        removeListeners()
+        listenersStopped = true
+        listenerFailures += 1
+        let stopped = listenersGeneration
+        guard let delay = LiveListenerAttachPolicy.retryDelay(afterFailures: listenerFailures, permissionDenied: permissionDenied) else { return }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            guard let self, self.listenersGeneration == stopped, self.organizationId == organizationId,
+                  Auth.auth().currentUser != nil else { return }
+            self.attachListeners(organizationId: organizationId)
         }
     }
 

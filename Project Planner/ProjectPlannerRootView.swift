@@ -111,6 +111,8 @@ enum PlannerStoreWiring {
               !organizationId.isEmpty else { return }
         // A launch, foreground return or organisation switch starts listener retries afresh.
         LiveListenerClock.shared.resetFailures(organizationId: organizationId)
+        // Approvals and dismissals: listened to again when that had stopped.
+        WarningResolutionStore.shared.adoptOrganization(organizationId)
         holidayStore.startLiveUpdates(organizationId: organizationId)
         projectStore.startLiveUpdates(organizationId: organizationId)
         operativeStore.startLiveUpdates(organizationId: organizationId)
@@ -557,6 +559,8 @@ struct ProjectPlannerRootView: View {
             JobAccessContext.updateLeaveViewer(operativeLevel: false, email: nil)
             JobAccessContext.updateViewer(nil)
             SiteAuditVisibility.signedInPerson = nil
+            // Approvals and dismissals of warnings: the next sign-in listens anew, also in the same company.
+            WarningResolutionStore.shared.clearOnSignOut()
         }
         .onChange(of: legalCacheGraceKey) { _, _ in
             // A server copy, or another signed-in person, ends the cache-only phase: the next one waits afresh.
