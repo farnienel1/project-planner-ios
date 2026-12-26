@@ -93,40 +93,31 @@ final class AnnualLeaveLogicTests: XCTestCase {
             cursor = calendar.date(byAdding: .day, value: 1, to: cursor)!
         }
         let extra = LogicFixtures.day(2026, 6, 1, calendar: calendar)
-        let blocked = AnnualLeavePolicy.validateProposedDayBookingsAgainstAllowance(
-            selectedStartOfDays: [extra],
-            timeSlot: .fullDay,
-            bookings: used,
-            daysPerYear: 25,
-            startMonth: 1,
-            endMonth: 12,
-            carriesOver: false,
-            calendar: calendar
+        let inputs = AnnualLeaveAllowanceInputs(
+            daysPerYear: 25, startMonth: 1, endMonth: 12, carriesOver: false, nonWorkingDayKeys: [], maxCarryOverDays: nil
         )
+        let blocked = AnnualLeavePolicy.requestWarning(daySlots: [extra: .fullDay], bookings: used, inputs: inputs)
         XCTAssertNotNil(blocked)
 
-        let halfDayStillBlocked = AnnualLeavePolicy.validateProposedDaySlots(
-            daySlots: [extra: .morning],
-            bookings: used,
-            daysPerYear: 25,
-            startMonth: 1,
-            endMonth: 12,
-            carriesOver: false,
-            calendar: calendar
-        )
+        let halfDayStillBlocked = AnnualLeavePolicy.requestWarning(daySlots: [extra: .morning], bookings: used, inputs: inputs)
         XCTAssertNotNil(halfDayStillBlocked)
 
-        let within = AnnualLeavePolicy.validateProposedDayBookingsAgainstAllowance(
-            selectedStartOfDays: [extra],
-            timeSlot: .fullDay,
-            bookings: Array(used.prefix(24)),
-            daysPerYear: 25,
-            startMonth: 1,
-            endMonth: 12,
-            carriesOver: false,
-            calendar: calendar
+        let within = AnnualLeavePolicy.requestWarning(
+            daySlots: [extra: .fullDay], bookings: Array(used.prefix(24)), inputs: inputs
         )
         XCTAssertNil(within)
+
+        // The days left that are shown: an adjustment on top makes room, one taken off gives the warning.
+        func adjusted(_ days: Double) -> AnnualLeaveAllowanceInputs {
+            var changed = inputs
+            changed.adjustments = [AnnualLeaveAdjustmentRecord(id: "a", userId: userId, days: days, reason: "", yearKey: "2026-01-01", createdBy: "", createdAtMs: nil)]
+            return changed
+        }
+        XCTAssertNil(AnnualLeavePolicy.requestWarning(daySlots: [extra: .fullDay], bookings: used, inputs: adjusted(1)))
+        XCTAssertEqual(
+            AnnualLeavePolicy.requestWarning(daySlots: [extra: .fullDay], bookings: Array(used.prefix(24)), inputs: adjusted(-1)),
+            "In Jan 2026 – Dec 2026 you have 0 days of annual leave left (after booked and pending), but this selection needs 1 days. You can still send it, and your line manager can allow it."
+        )
     }
 
     func testPendingLeaveReducesRemainingAndRejectedDoesNot() {

@@ -362,6 +362,21 @@ extension CanonicalBusinessEngine {
         return row
     }
 
+    /// RULEBOOK 1.123.0 §9 `leaveRequestCheck(...).warning`: the words when the picked days are more than the days left.
+    nonisolated static func leaveRequestWarning(
+        picks: [(dayKey: String, timeSlot: String)],
+        records: [CanonicalLeaveBooking],
+        balance: AnnualLeaveAllowanceInputs,
+        timeZone: String = OrganizationRulebookContext.timeZoneIdentifier
+    ) -> String? {
+        let answer = callJSON("leaveRequestCheck", arguments: [[
+            "picks": picks.map { ["dayKey": $0.dayKey, "timeSlot": $0.timeSlot] },
+            "records": records.map(leaveBookingJSON),
+            "balance": balance.json(timeZone: timeZone),
+        ] as [String: Any]]) as? [String: Any]
+        return answer?["warning"] as? String
+    }
+
     /// RULEBOOK 1.124.0 §9 `leaveSlotIncreaseCheck`: the words that refuse changing `record` to a longer day than the
     /// days left; nil when it fits.
     nonisolated static func leaveSlotIncreaseCheck(

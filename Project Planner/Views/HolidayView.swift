@@ -1801,19 +1801,13 @@ struct HolidayView: View {
     /// Validates selected calendar days + duration against current/pending usage (per leave year).
     private func allowanceViolationForProposedSelection(_ startOfDays: Set<Date>) -> String? {
         guard let u = holidayProfileUser else { return nil }
-        let sorted = startOfDays.sorted()
-        guard !sorted.isEmpty else { return nil }
-        return AnnualLeavePolicy.validateProposedDaySlots(
+        guard !startOfDays.isEmpty else { return nil }
+        return AnnualLeavePolicy.requestWarning(
             daySlots: Dictionary(startOfDays.map { day in
                 (day, selectedDaySlots[day] ?? selectedHolidayTimeSlot)
             }, uniquingKeysWith: { first, _ in first }),
             bookings: holidayStore.myBookings(account: u, operatives: operativeStore.allOperatives, operativeId: currentOperative?.id),
-            daysPerYear: u.annualLeaveDaysPerYear,
-            startMonth: u.annualLeaveYearStartMonth,
-            endMonth: u.annualLeaveYearEndMonth,
-            carriesOver: u.annualLeaveCarriesOver,
-            employmentStartDayKey: u.employmentStartDate,
-            calendar: calendar
+            inputs: leaveAllowanceInputs(for: u)
         )
     }
 

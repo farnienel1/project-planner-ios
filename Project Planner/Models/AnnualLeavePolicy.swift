@@ -174,115 +174,20 @@ nonisolated enum AnnualLeavePolicy {
         return String(format: "%.1f", d)
     }
 
-    /// Groups each start-of-day into the leave-year window that contains it.
-    private static func bucketStartOfDaysByLeaveYear(
-        _ startOfDays: [Date],
-        startMonth: Int,
-        endMonth: Int,
-        calendar: Calendar
-    ) -> [((start: Date, end: Date), [Date])] {
-        let sm = clampMonth(startMonth)
-        let em = clampMonth(endMonth)
-        var buckets: [((start: Date, end: Date), [Date])] = []
-        for raw in startOfDays {
-            let day = calendar.startOfDay(for: raw)
-            guard let range = leaveYearRange(containing: day, startMonth: sm, endMonth: em, calendar: calendar) else { continue }
-            if let idx = buckets.firstIndex(where: { $0.0.start == range.start && $0.0.end == range.end }) {
-                if !buckets[idx].1.contains(day) {
-                    buckets[idx].1.append(day)
-                }
-            } else {
-                buckets.append((range, [day]))
-            }
-        }
-        for i in buckets.indices {
-            buckets[i].1.sort()
-        }
-        return buckets
-    }
-
-    /// Validates a **new** set of same-slot day bookings (not yet in `bookings`). Returns a user-facing error, or `nil` if within allowance for every touched leave year.
-    static func validateProposedDayBookingsAgainstAllowance(
-        selectedStartOfDays: [Date],
-        timeSlot: HolidayTimeSlot,
-        bookings: [HolidayBooking],
-        daysPerYear: Double,
-        startMonth: Int,
-        endMonth: Int,
-        carriesOver: Bool,
-        employmentStartDayKey: String? = nil,
-        calendar: Calendar = OrganizationRulebookContext.calendar
-    ) -> String? {
-        let sod = selectedStartOfDays.map { calendar.startOfDay(for: $0) }
-        let unique = Array(Set(sod)).sorted()
-        guard !unique.isEmpty else { return nil }
-
-        let buckets = bucketStartOfDaysByLeaveYear(unique, startMonth: startMonth, endMonth: endMonth, calendar: calendar)
-        guard !buckets.isEmpty else {
-            return "Could not determine your leave year for one or more selected dates."
-        }
-
-        for (range, days) in buckets {
-            let ref = days.first ?? range.start
-            let summary = usageSummary(
-                bookings: bookings,
-                daysPerYear: daysPerYear,
-                startMonth: startMonth,
-                endMonth: endMonth,
-                carriesOver: carriesOver,
-                referenceDate: ref,
-                calendar: calendar,
-                employmentStartDayKey: employmentStartDayKey
-            )
-            let requested = Double(days.count) * timeSlot.dayValue
-            guard summary.hasAllowance, let remaining = summary.remainingDays else { continue }
-            if requested > remaining + allowanceEpsilon {
-                let rem = formatAllowanceDays(remaining)
-                let req = formatAllowanceDays(requested)
-                return "In \(summary.leaveYearLabel) you have \(rem) days of annual leave left (after booked and pending), but this selection needs \(req) days. Remove dates, choose shorter slots, or wait until your allowance renews."
-            }
-        }
-        return nil
-    }
-
-    /// Same allowance check when each selected day can be full, AM, or PM.
-    static func validateProposedDaySlots(
+    /// RULEBOOK 1.123.0 §9 `leaveRequestCheck`: the warning when the picked days (each full, AM or PM) are more than the
+    /// days left in a leave year, against the figures My annual leave shows (`inputs`). The request can still be sent.
+    static func requestWarning(
         daySlots: [Date: HolidayTimeSlot],
         bookings: [HolidayBooking],
-        daysPerYear: Double,
-        startMonth: Int,
-        endMonth: Int,
-        carriesOver: Bool,
-        employmentStartDayKey: String? = nil,
-        calendar: Calendar = OrganizationRulebookContext.calendar
+        inputs: AnnualLeaveAllowanceInputs
     ) -> String? {
-        let normalized = Dictionary(daySlots.map { (calendar.startOfDay(for: $0.key), $0.value) }, uniquingKeysWith: { first, _ in first })
-        guard !normalized.isEmpty else { return nil }
-        let buckets = bucketStartOfDaysByLeaveYear(Array(normalized.keys), startMonth: startMonth, endMonth: endMonth, calendar: calendar)
-        guard !buckets.isEmpty else {
-            return "Could not determine your leave year for one or more selected dates."
-        }
-        for (_, days) in buckets {
-            let ref = days.first ?? Date()
-            let summary = usageSummary(
-                bookings: bookings,
-                daysPerYear: daysPerYear,
-                startMonth: startMonth,
-                endMonth: endMonth,
-                carriesOver: carriesOver,
-                referenceDate: ref,
-                calendar: calendar,
-                employmentStartDayKey: employmentStartDayKey
-            )
-            let requested = days.reduce(0.0) { $0 + (normalized[$1] ?? .fullDay).dayValue }
-            guard summary.hasAllowance, let remaining = summary.remainingDays else { continue }
-            if requested > remaining + allowanceEpsilon {
-                let rem = formatAllowanceDays(remaining)
-                let req = formatAllowanceDays(requested)
-                return "In \(summary.leaveYearLabel) you have \(rem) days of annual leave left (after booked and pending), but this selection needs \(req) days. You can still send it, and your line manager can allow it."
-            }
-        }
-        return nil
+        CanonicalBusinessEngine.leaveRequestWarning(
+            picks: daySlots.sorted { $0.key < $1.key }.map {
+                (dayKey: CanonicalBusinessEngine.dayKey(for: $0.key), timeSlot: $0.value.rawValue)
+            },
+            records: bookings.map(leaveRecord),
+            balance: inputs
+        )
     }
 
     /// RULEBOOK 1.124.0 §9 `leaveSlotIncreaseCheck`: changing one of your own records to a longer day has to fit the
