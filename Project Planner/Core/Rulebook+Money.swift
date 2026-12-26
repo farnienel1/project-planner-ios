@@ -464,6 +464,27 @@ extension CanonicalBusinessEngine {
         return (voNumber, answer["error"] as? String)
     }
 
+    /// RULEBOOK 1.168.0 §22 `newVariationRow`: the number a new variation is saved with (`newVariationNumberChoice`) and its
+    /// place (`sequence`, one past the highest on the job, removed ones included), or why it is refused. Nil when the
+    /// script did not answer.
+    nonisolated static func newVariationPlace(
+        voNumber: String,
+        existing: [Variation]
+    ) -> (voNumber: String, sequence: Int, error: String?)? {
+        let rows: [[String: Any]] = existing.map { row in
+            var out = variationIssuedNumberRow(voNumber: row.voNumber, formerNumbers: row.numberHistory.map(\.from))
+            out["id"] = row.id
+            out["sequence"] = row.sequence
+            return out
+        }
+        let input: [String: Any] = ["voNumber": voNumber, "existing": rows, "actor": ["uid": "", "name": ""], "nowMs": 0]
+        guard let answer = callJSON("newVariationRow", arguments: [input]) as? [String: Any] else { return nil }
+        if let error = answer["error"] as? String { return (voNumber, 0, error) }
+        guard let row = answer["row"] as? [String: Any], let number = row["voNumber"] as? String,
+              let sequence = (row["sequence"] as? NSNumber)?.intValue else { return nil }
+        return (number, sequence, nil)
+    }
+
     /// RULEBOOK 1.96.0 `VariationIssuedNumberRow`: `{ voNumber, numberHistory: [{ from }] }`.
     nonisolated static func variationIssuedNumberRow(voNumber: String, formerNumbers: [String]) -> [String: Any] {
         ["voNumber": voNumber, "numberHistory": formerNumbers.map { ["from": $0] }]

@@ -2158,7 +2158,7 @@ struct VariationEditorSheet: View {
             variation.recomputeCounts()
         }
         do {
-            try await firebaseBackend.saveVariation(variation, opened: baseline, organizationId: orgId)
+            variation = try await firebaseBackend.saveVariation(variation, opened: baseline, jobRows: store.variations, organizationId: orgId)
             persistedVariation = variation
             voNumber = variation.voNumber
             store.upsert(variation)
@@ -2268,7 +2268,7 @@ struct VariationEditorSheet: View {
             var linkError: Error?
             for attempt in 0..<2 {
                 do {
-                    outcome = try await firebaseBackend.linkVariationEvidence(variationId: variationId, entries: uploaded, organizationId: orgId)
+                    outcome = try await firebaseBackend.linkVariationEvidence(variationId: variationId, parentId: project.documentId, entries: uploaded, organizationId: orgId)
                     break
                 } catch {
                     linkError = error

@@ -227,7 +227,10 @@ extension FirebaseBackend {
     /// save writes only the fields that differ from it (`variationWriteFields(opened, edited)`), never from the server
     /// copy, so a renumber, a status change or evidence linked meanwhile on another device is never written back. The
     /// settings copy and the log entry get the same changed fields only.
-    func saveVariation(_ variation: Variation, opened: Variation? = nil, organizationId: String) async throws {
+    /// `jobRows`: the job's variations as the screen has them, for a new one's number and place. Returns the variation as
+    /// it was saved (a new one with the place the job had free).
+    @discardableResult
+    func saveVariation(_ variation: Variation, opened: Variation? = nil, jobRows: [Variation] = [], organizationId: String) async throws -> Variation {
         guard currentUser != nil else {
             throw NSError(
                 domain: "FirebaseBackend",
@@ -264,67 +267,286 @@ extension FirebaseBackend {
         guard payload.totals != nil else { throw CanonicalWriteUnavailableError(function: "variationTotals") }
         payload.recomputeCounts()
         let map = try VariationCodec.firestoreMap(from: payload)
-        var openedMap: [String: Any]? = nil
-        if var base = opened {
-            base.orgId = orgId
-            base.recomputeCounts()
-            openedMap = try VariationCodec.firestoreMap(from: base)
+        guard var base = opened else {
+            return try await createVariation(payload, map: map, jobRows: jobRows, organizationId: orgId)
         }
-        // The fields this edit changed (all of them for a new variation).
-        var changedKeys: Set<String>? = nil
-        if let openedMap {
-            guard let write = CanonicalBusinessEngine.peopleDocumentWrite("variationWriteFields", before: openedMap, next: map) else {
-                throw CanonicalWriteUnavailableError(function: "variationWriteFields")
+        base.orgId = orgId
+        base.recomputeCounts()
+        let openedMap = try VariationCodec.firestoreMap(from: base)
+        // The fields this edit changed.
+        guard let write = CanonicalBusinessEngine.peopleDocumentWrite("variationWriteFields", before: openedMap, next: map) else {
+            throw CanonicalWriteUnavailableError(function: "variationWriteFields")
+        }
+        var changedKeys = Set(write.setKeys).union(write.removeKeys)
+        changedKeys.remove("updatedAt")
+        changedKeys.remove("updatedByUid")
+        if changedKeys.isEmpty { return payload }
+
+        // Without a signal the change waits in Firestore's own queue as the job's log entry (this returns when it is sent).
+        let waitsForSignal = await variationSaveWaitsForSignal(parentId: payload.parentId, organizationId: orgId)
+        if waitsForSignal {
+            do {
+                try await saveVariationToSettingsFallback(payload, map: map, changedKeys: changedKeys, organizationId: orgId, waitsForSignal: true)
+            } catch {
+                logAndReportError("⚠️ [Variations] Settings log write failed: \(error.localizedDescription)")
             }
-            changedKeys = Set(write.setKeys).union(write.removeKeys)
-            changedKeys?.remove("updatedAt")
-            changedKeys?.remove("updatedByUid")
-            if changedKeys?.isEmpty == true { return }
         }
 
-        // Production still denies `variations/{id}` until those rules are published.
-        // H&S / deadlines already persist on `settings/{docId}` — that is the success path.
-        var lastError: Error?
-        var wrote = false
-
-        do {
-            try await saveVariationToSettingsFallback(payload, map: map, changedKeys: changedKeys, organizationId: orgId)
-            wrote = true
-        } catch {
-            lastError = error
-            logAndReportError("⚠️ [Variations] Settings log write failed: \(error.localizedDescription)")
-        }
-
-        do {
-            try await saveVariationItemDocument(payload, map: map, openedMap: openedMap, organizationId: orgId)
-            wrote = true
-        } catch {
-            lastError = lastError ?? error
-            logAndReportError("⚠️ [Variations] Settings item write failed: \(error.localizedDescription)")
-        }
-
-        do {
-            // RULEBOOK 1.8.0 §1: `variationWriteFields` against the stored copy (line lists with their counters, the
-            // status with its history and stamps, the number with its sequence written together; creator, origin and
-            // parent never rewritten). A new variation is created whole.
+        // RULEBOOK 1.8.0 §1: `variationWriteFields` against the stored copy (line lists with their counters, the
+        // status with its history and stamps, the number with its sequence written together; creator, origin and
+        // parent never rewritten). Before its two copies: it is the one the security rules judge, so a refused change
+        // leaves no copy behind and is shown to the person.
+        try await withVariationDocument(payload.id, parentId: payload.parentId, organizationId: orgId) {
             try await writeOperationsDocument(
                 variationsCollection(organizationId: orgId).document(payload.id),
                 writeFields: "variationWriteFields",
                 base: openedMap
             ) { _ in map }
-            wrote = true
+        }
+        if !waitsForSignal {
+            do {
+                try await saveVariationToSettingsFallback(payload, map: map, changedKeys: changedKeys, organizationId: orgId)
+            } catch {
+                logAndReportError("⚠️ [Variations] Settings log write failed: \(error.localizedDescription)")
+            }
+        }
+        do {
+            try await saveVariationItemDocument(payload, map: map, openedMap: openedMap, organizationId: orgId)
         } catch {
-            lastError = lastError ?? error
-            print("⚠️ [Variations] Collection write skipped: \(error.localizedDescription)")
+            logAndReportError("⚠️ [Variations] Settings item write failed: \(error.localizedDescription)")
         }
+        return payload
+    }
 
-        guard wrote else {
-            throw lastError ?? NSError(
-                domain: "FirebaseBackend",
-                code: 7,
-                userInfo: [NSLocalizedDescriptionKey: "Could not save this variation to Firebase."]
-            )
+    /// Whether the job's log can only be read from this phone: there is no signal, so no transaction can run.
+    private func variationSaveWaitsForSignal(parentId: String, organizationId: String) async -> Bool {
+        do {
+            return try await variationsFallbackDocument(organizationId: organizationId, parentId: parentId).getDocument().metadata.isFromCache
+        } catch {
+            return hasNoFirestoreConnection(error)
         }
+    }
+
+    // MARK: - A new variation (RULEBOOK 1.168.0 §22 "Saving a variation", web `createVariation`)
+
+    /// The tries of a save while others keep saving on the same job.
+    nonisolated private static let variationSaveTries = 5
+
+    /// The job's documents in `variations`, removed ones included, asked of the server. The page's listener has the same
+    /// query, and Firestore can answer a second read of it from that copy, which may be behind; the limit makes this a
+    /// query of its own. A failed read throws: no number is decided from a partial list.
+    private func storedVariationDocuments(parentId: String, organizationId: String) async throws -> [QueryDocumentSnapshot] {
+        try await variationsCollection(organizationId: organizationId)
+            .whereField("parentId", in: variationParentIdForms(parentId))
+            .limit(to: 10_000)
+            .getDocuments(source: .server)
+            .documents
+    }
+
+    /// Adds a variation: ONE transaction checks its number and works out its place (`newVariationRow`) from the job's log
+    /// and `variations`, and writes `variations/{id}`, its `settings/variationItem_{id}` copy and the log entry together.
+    /// Every save of the job writes the same log, so when somebody saved since the list was read it is read again: two
+    /// people adding at once never get the same number. `variations/{id}` is never read here: the security rules refuse
+    /// a read of one that is not there.
+    private func createVariation(_ variation: Variation, map: [String: Any], jobRows: [Variation], organizationId: String) async throws -> Variation {
+        let logRef = variationsFallbackDocument(organizationId: organizationId, parentId: variation.parentId)
+        do {
+            var log = StoredDocumentCopy(try await logRef.getDocument(source: .server).data())
+            var logHasRoom = true
+            for _ in 0..<Self.variationSaveTries {
+                let listed = try await storedVariationDocuments(parentId: variation.parentId, organizationId: organizationId)
+                    .compactMap { VariationCodec.variation(from: $0.data(), documentId: $0.documentID) }
+                if let saved = listed.first(where: { $0.id.lowercased() == variation.id.lowercased() }) {
+                    // Saved by an earlier press whose answer was lost: what was typed since goes in as an edit (its number
+                    // stays the one it was saved with), never a second variation and never refused for its own number.
+                    var draft = saved
+                    draft.heading = variation.heading
+                    draft.description = variation.description
+                    draft.labour = variation.labour
+                    draft.materials = variation.materials
+                    draft.customLines = variation.customLines
+                    draft.subcontractorLines = variation.subcontractorLines
+                    draft.updatedByUid = variation.updatedByUid
+                    draft.updatedAt = variation.updatedAt
+                    return try await saveVariation(draft, opened: saved, organizationId: organizationId)
+                }
+                do {
+                    let answer = try await Self.runVariationCreate(
+                        db: db,
+                        mainRef: variationsCollection(organizationId: organizationId).document(variation.id),
+                        itemRef: variationItemDocument(organizationId: organizationId, variationId: variation.id),
+                        logRef: logRef,
+                        log: log,
+                        logHasRoom: logHasRoom,
+                        variation: variation,
+                        map: RulebookJSONBox(object: map),
+                        jobRows: jobRows + listed,
+                        organizationId: organizationId,
+                        userId: currentUser?.uid
+                    )
+                    switch answer {
+                    case .logChanged(let now):
+                        log = now
+                    case .saved(let voNumber, let sequence):
+                        var saved = variation
+                        saved.voNumber = voNumber
+                        saved.sequence = sequence
+                        return saved
+                    }
+                } catch {
+                    // Firestore refuses a document over 1 MiB, and the whole save with it: a log with no room for the
+                    // entry never stops the variation itself.
+                    guard logHasRoom, isFirestoreError(error, FirestoreErrorCode.invalidArgument) else { throw error }
+                    logAndReportError("⚠️ [Variations] Saving a new variation without its log entry: \(error.localizedDescription)")
+                    logHasRoom = false
+                }
+            }
+        } catch {
+            guard hasNoFirestoreConnection(error) else { throw error }
+            throw OnlineOnlyActionError(actionId: UnlistedOfflineAction.createVariation.rawValue)
+        }
+        throw VariationNumberChangeError.refused(CanonicalBusinessEngine.variationRenumberStaleMessage)
+    }
+
+    /// The transaction of `createVariation`. `nonisolated` so the block never runs on the main actor.
+    nonisolated private static func runVariationCreate(
+        db: Firestore,
+        mainRef: DocumentReference,
+        itemRef: DocumentReference,
+        logRef: DocumentReference,
+        log: StoredDocumentCopy,
+        logHasRoom: Bool,
+        variation: Variation,
+        map: RulebookJSONBox,
+        jobRows: [Variation],
+        organizationId: String,
+        userId: String?
+    ) async throws -> VariationCreateAnswer {
+        let answer = try await db.runTransaction { transaction, errorPointer -> Any? in
+            do {
+                let stored = try transaction.getDocument(logRef).data()
+                guard log.isSame(as: stored) else { return VariationCreateAnswer.logChanged(StoredDocumentCopy(stored)) }
+                let others = (jobRows + variationsFromFallbackDocument(stored)).filter { $0.id.lowercased() != variation.id.lowercased() }
+                guard let place = CanonicalBusinessEngine.newVariationPlace(voNumber: variation.voNumber, existing: others) else {
+                    throw CanonicalWriteUnavailableError(function: "newVariationRow")
+                }
+                if let refusal = place.error { throw VariationNumberChangeError.refused(refusal) }
+                var fields = map.object
+                fields["voNumber"] = place.voNumber
+                fields["sequence"] = place.sequence
+                let logFields = logHasRoom
+                    ? try Self.variationLogFields(stored: stored, entry: fields, of: variation, organizationId: organizationId)
+                    : Self.variationLogTouch(stored)
+                transaction.setData(WriteMetadata.stamped(fields, userId: userId), forDocument: mainRef, merge: true)
+                let item = Self.variationItemCopy(fields, of: variation, organizationId: organizationId)
+                transaction.setData(WriteMetadata.stamped(item, userId: userId), forDocument: itemRef, merge: true)
+                Self.writeVariationLog(logFields, stored: stored, to: logRef, in: transaction)
+                return VariationCreateAnswer.saved(voNumber: place.voNumber, sequence: place.sequence)
+            } catch {
+                errorPointer?.pointee = error as NSError
+                return nil
+            }
+        }
+        guard let result = answer as? VariationCreateAnswer else { throw CanonicalWriteUnavailableError(function: "newVariationRow") }
+        return result
+    }
+
+    // MARK: - A variation with only its settings copies (web `createFromSettingsCopies`, `withVariationDocument`)
+
+    /// Runs a change of `variations/{id}`. Refused because the variation has only its settings copies (an earlier version of
+    /// this app saved it only there, and the security rules refuse a read of a missing one): its document is made from
+    /// them and the change runs again. A refusal for another reason is then simply given again; nothing of a refused
+    /// change is written, so running it again is safe.
+    private func withVariationDocument<T>(
+        _ variationId: String,
+        parentId: String,
+        organizationId: String,
+        _ change: () async throws -> T
+    ) async throws -> T {
+        do {
+            return try await change()
+        } catch {
+            guard isFirestoreError(error, FirestoreErrorCode.permissionDenied) else { throw error }
+            do {
+                try await createVariationsFromCopies([variationId], parentId: parentId, organizationId: organizationId)
+            } catch let copyError {
+                print("⚠️ [Variations] \(variationId) could not be made from its copies: \(copyError.localizedDescription)")
+                throw error
+            }
+            return try await change()
+        }
+    }
+
+    /// Creates `variations/{id}` from its newest settings copy for each of `ids` that has none, in one transaction with
+    /// the job's log (see `createVariation`), so two people doing it at once never write over each other's change. A
+    /// removed one is left as it is. Returns how many were made.
+    @discardableResult
+    private func createVariationsFromCopies(_ ids: [String], parentId: String, organizationId: String) async throws -> Int {
+        let logRef = variationsFallbackDocument(organizationId: organizationId, parentId: parentId)
+        let collection = variationsCollection(organizationId: organizationId)
+        var log = StoredDocumentCopy(try await logRef.getDocument(source: .server).data())
+        for _ in 0..<Self.variationSaveTries {
+            let listed = Set(try await storedVariationDocuments(parentId: parentId, organizationId: organizationId).map { $0.documentID.lowercased() })
+            let missing = ids.filter { !$0.isEmpty && !listed.contains($0.lowercased()) }
+            guard !missing.isEmpty else { return 0 }
+            let answer = try await Self.runVariationsFromCopies(
+                db: db,
+                refs: missing.map { ($0, collection.document($0), variationItemDocument(organizationId: organizationId, variationId: $0)) },
+                logRef: logRef,
+                log: log
+            )
+            switch answer {
+            case .logChanged(let now): log = now
+            case .made(let count): return count
+            }
+        }
+        throw VariationNumberChangeError.refused(CanonicalBusinessEngine.variationRenumberStaleMessage)
+    }
+
+    /// The transaction of `createVariationsFromCopies`. `nonisolated` so the block never runs on the main actor.
+    nonisolated private static func runVariationsFromCopies(
+        db: Firestore,
+        refs: [(id: String, main: DocumentReference, item: DocumentReference)],
+        logRef: DocumentReference,
+        log: StoredDocumentCopy
+    ) async throws -> VariationsFromCopiesAnswer {
+        let answer = try await db.runTransaction { transaction, errorPointer -> Any? in
+            do {
+                let stored = try transaction.getDocument(logRef).data()
+                guard log.isSame(as: stored) else { return VariationsFromCopiesAnswer.logChanged(StoredDocumentCopy(stored)) }
+                var made: [(ref: DocumentReference, fields: [String: Any])] = []
+                for ref in refs {
+                    let item = try transaction.getDocument(ref.item).data()
+                    guard let fields = Self.variationFieldsFromCopies(id: ref.id, log: stored, item: item) else { continue }
+                    made.append((ref: ref.main, fields: fields))
+                }
+                for document in made { transaction.setData(document.fields, forDocument: document.ref) }
+                if !made.isEmpty { Self.writeVariationLog(Self.variationLogTouch(stored), stored: stored, to: logRef, in: transaction) }
+                return VariationsFromCopiesAnswer.made(made.count)
+            } catch {
+                errorPointer?.pointee = error as NSError
+                return nil
+            }
+        }
+        return (answer as? VariationsFromCopiesAnswer) ?? .made(0)
+    }
+
+    /// The fields `variations/{id}` is made from when only its settings copies are there: the newer of its item copy and
+    /// its log entry (`mergeVariationSources`), as stored, without the item copy's own fields. Nil without a copy and for a
+    /// removed variation.
+    nonisolated static func variationFieldsFromCopies(id: String, log: [String: Any]?, item: [String: Any]?) -> [String: Any]? {
+        let entry = fallbackItemMaps(from: log ?? [:]).first { ($0["id"] as? String)?.lowercased() == id.lowercased() }
+        let itemRow = item.flatMap { VariationCodec.variation(from: $0, documentId: id) }
+        let entryRow = entry.flatMap { VariationCodec.variation(from: $0, documentId: id) }
+        let newest = mergeVariationSources(collection: [], fallback: [entryRow].compactMap { $0 }, itemDocs: [itemRow].compactMap { $0 }).first
+        guard let newest, !newest.isDeleted, !newest.parentId.isEmpty, var fields = newest == itemRow ? item : entry else { return nil }
+        fields.removeValue(forKey: "recordType")
+        fields.removeValue(forKey: "organizationId")
+        fields["id"] = id
+        fields["parentId"] = newest.parentId
+        fields["parentType"] = newest.parentType.rawValue
+        fields["isDeleted"] = false
+        return fields
     }
 
     /// The job's variations as the server has them now (its log, which every save writes), read before a new one is saved.
@@ -335,34 +557,72 @@ extension FirebaseBackend {
                 .getDocument(source: .server)
             return variationsFromFallbackDocument(log.data())
         } catch {
-            let failure = error as NSError
-            let noConnection = [FirestoreErrorCode.unavailable.rawValue, FirestoreErrorCode.deadlineExceeded.rawValue]
-            guard failure.domain == FirestoreErrorDomain, noConnection.contains(failure.code) else { throw error }
+            guard hasNoFirestoreConnection(error) else { throw error }
             throw OnlineOnlyActionError(actionId: UnlistedOfflineAction.createVariation.rawValue)
         }
     }
 
+    /// RULEBOOK 1.9.0 §1: the variation's entry in the job's log, read and written in one transaction (1.168.0: a log
+    /// rewritten from an older read would lose somebody else's entry). `changedKeys`, 1.52.0 §22: only the changed fields of
+    /// an existing entry (nil: the whole entry). `waitsForSignal`: no transaction runs without a signal, so the entry goes on
+    /// this phone's copy of the log and waits in Firestore's queue.
     private func saveVariationToSettingsFallback(
         _ variation: Variation,
         map: [String: Any],
         changedKeys: Set<String>?,
-        organizationId: String
+        organizationId: String,
+        waitsForSignal: Bool = false
     ) async throws {
         let ref = variationsFallbackDocument(organizationId: organizationId, parentId: variation.parentId)
+        var entry = map
+        if let changedKeys {
+            entry = entry.filter { changedKeys.contains($0.key) || $0.key == "updatedAt" || $0.key == "updatedByUid" }
+        }
+        entry["id"] = variation.id
+        guard waitsForSignal else {
+            try await Self.runVariationLogSave(db: db, ref: ref, entry: RulebookJSONBox(object: entry), variation: variation, organizationId: organizationId)
+            return
+        }
         let existing = try await ref.getDocument()
         let stored = existing.exists ? existing.data() : nil
-        // RULEBOOK 1.9.0 §1: `variationLogWriteFields` — the stored entries (each with its id from `variationLogItems`,
-        // never random), this entry laid over the one with the same id or appended; never another entry removed and
-        // never the log rewritten from a local copy. A new log also carries its parent fields.
-        // RULEBOOK 1.52.0 §22: only the changed fields of an existing entry (the whole entry for a new variation).
-        var map = map
-        if let changedKeys {
-            map = map.filter { changedKeys.contains($0.key) || $0.key == "updatedAt" || $0.key == "updatedByUid" }
+        let fields = try Self.variationLogFields(stored: stored, entry: entry, of: variation, organizationId: organizationId)
+        if stored != nil {
+            try await ref.updateData(fields)
+        } else {
+            try await ref.setData(fields, merge: true)
         }
-        map["id"] = variation.id
+    }
+
+    nonisolated private static func runVariationLogSave(
+        db: Firestore,
+        ref: DocumentReference,
+        entry: RulebookJSONBox,
+        variation: Variation,
+        organizationId: String
+    ) async throws {
+        _ = try await db.runTransaction { transaction, errorPointer -> Any? in
+            do {
+                let stored = try transaction.getDocument(ref).data()
+                let fields = try Self.variationLogFields(stored: stored, entry: entry.object, of: variation, organizationId: organizationId)
+                Self.writeVariationLog(fields, stored: stored, to: ref, in: transaction)
+            } catch {
+                errorPointer?.pointee = error as NSError
+            }
+            return nil
+        }
+    }
+
+    /// `variationLogWriteFields`: the stored entries (each with its id from `variationLogItems`, never random), `entry` laid
+    /// over the one with the same id or appended; never another entry removed. A new log also carries its parent fields.
+    nonisolated private static func variationLogFields(
+        stored: [String: Any]?,
+        entry: [String: Any],
+        of variation: Variation,
+        organizationId: String
+    ) throws -> [String: Any] {
         guard let set = CanonicalBusinessEngine.variationLogWriteFields(
             stored: stored,
-            entry: map,
+            entry: entry,
             parentId: variation.parentId,
             parentType: variation.parentType.rawValue,
             organizationId: organizationId
@@ -372,33 +632,46 @@ extension FirebaseBackend {
         var fields: [String: Any] = [:]
         for (key, value) in set { fields[key] = ScriptFirestoreValue.native(value) }
         fields["updatedAt"] = Timestamp(date: Date())
+        return fields
+    }
+
+    /// Only the log's own time, so another save of the job at the same moment still sees this one. Nothing for a log
+    /// without one: a new field may not fit either.
+    nonisolated private static func variationLogTouch(_ stored: [String: Any]?) -> [String: Any] {
+        stored?["updatedAt"] == nil ? [:] : ["updatedAt": Timestamp(date: Date())]
+    }
+
+    nonisolated private static func writeVariationLog(_ fields: [String: Any], stored: [String: Any]?, to ref: DocumentReference, in transaction: Transaction) {
+        guard !fields.isEmpty else { return }
         if stored != nil {
-            try await ref.updateData(fields)
+            transaction.updateData(fields, forDocument: ref)
         } else {
-            try await ref.setData(fields, merge: true)
+            transaction.setData(fields, forDocument: ref, merge: true)
         }
+    }
+
+    /// The fields of `settings/variationItem_{id}`: the variation's own and what the copy carries beside them.
+    nonisolated private static func variationItemCopy(_ fields: [String: Any], of variation: Variation, organizationId: String) -> [String: Any] {
+        var data = fields
+        data["recordType"] = "variationItem"
+        data["parentId"] = variation.parentId
+        data["parentType"] = variation.parentType.rawValue
+        data["organizationId"] = organizationId
+        return data
     }
 
     private func saveVariationItemDocument(
         _ variation: Variation,
         map: [String: Any],
-        openedMap: [String: Any]?,
+        openedMap: [String: Any],
         organizationId: String
     ) async throws {
-        func itemCopy(_ fields: [String: Any]) -> [String: Any] {
-            var data = fields
-            data["recordType"] = "variationItem"
-            data["parentId"] = variation.parentId
-            data["parentType"] = variation.parentType.rawValue
-            data["organizationId"] = organizationId
-            return data
-        }
-        let data = itemCopy(map)
+        let data = Self.variationItemCopy(map, of: variation, organizationId: organizationId)
         // RULEBOOK 1.8.0 §1: the settings copy is saved with `variationWriteFields` too (1.52.0: against the opened copy).
         try await writeOperationsDocument(
             variationItemDocument(organizationId: organizationId, variationId: variation.id),
             writeFields: "variationWriteFields",
-            base: openedMap.map(itemCopy)
+            base: Self.variationItemCopy(openedMap, of: variation, organizationId: organizationId)
         ) { _ in data }
     }
 
@@ -510,11 +783,20 @@ extension FirebaseBackend {
         let collection = variationsCollection(organizationId: orgId)
         // A variation added since the screen loaded is not in `baseRows` (web: `readCollectionVariations`, a read
         // that fails reads as none).
-        let currentDocs = (try? await collection.whereField("parentId", in: variationParentIdForms(parentId)).getDocuments())?.documents ?? []
-        let current = currentDocs.compactMap { VariationCodec.variation(from: $0.data(), documentId: $0.documentID) }
+        var currentDocs = (try? await collection.whereField("parentId", in: variationParentIdForms(parentId)).getDocuments())?.documents ?? []
+        var current = currentDocs.compactMap { VariationCodec.variation(from: $0.data(), documentId: $0.documentID) }
         let baseIds = Set(baseRows.map { $0.id.lowercased() })
         if current.contains(where: { !baseIds.contains($0.id.lowercased()) }) {
             throw VariationOrderSaveError.changed(CanonicalBusinessEngine.variationRenumberStaleMessage)
+        }
+        // A row with only its settings copies gets its document first, so it can move with the others.
+        let listed = Set(currentDocs.map { $0.documentID.lowercased() })
+        let copiesOnly = baseRows.filter { !$0.isDeleted && !listed.contains($0.id.lowercased()) }.map(\.id)
+        if !copiesOnly.isEmpty,
+           let made = try? await createVariationsFromCopies(copiesOnly, parentId: parentId, organizationId: orgId), made > 0,
+           let docs = try? await storedVariationDocuments(parentId: parentId, organizationId: orgId) {
+            currentDocs = docs
+            current = docs.compactMap { VariationCodec.variation(from: $0.data(), documentId: $0.documentID) }
         }
         guard let staleLocks = CanonicalBusinessEngine.variationStaleNumberLocks(rows: current.map(\.rulebookInput)) else {
             throw CanonicalWriteUnavailableError(function: "variationStaleNumberLocks")
@@ -614,7 +896,12 @@ extension FirebaseBackend {
         let uid = currentUser?.uid ?? ""
         let collection = variationsCollection(organizationId: orgId)
         let trackerRef = variationTrackerDocument(organizationId: orgId, parentId: parentId)
-        let currentDocs = try await collection.whereField("parentId", in: variationParentIdForms(parentId)).getDocuments().documents
+        var currentDocs = try await collection.whereField("parentId", in: variationParentIdForms(parentId)).getDocuments().documents
+        if !currentDocs.contains(where: { $0.documentID.lowercased() == variationId.lowercased() }),
+           let made = try? await createVariationsFromCopies([variationId], parentId: parentId, organizationId: orgId), made > 0 {
+            // It had only its settings copies: its document is made from them first.
+            currentDocs = try await storedVariationDocuments(parentId: parentId, organizationId: orgId)
+        }
         var collectionIds: [String: String] = [:]
         for doc in currentDocs { collectionIds[doc.documentID.lowercased()] = doc.documentID }
         let notFound = CanonicalBusinessEngine.constant("VARIATION_NUMBER_CHANGE_NOT_FOUND_MESSAGE", as: String.self)
@@ -1251,6 +1538,7 @@ extension FirebaseBackend {
     /// linked — and the refused ones (the 10-file limit). Throws when the link on `variations/{id}` failed.
     func linkVariationEvidence(
         variationId: String,
+        parentId: String,
         entries: [VariationEvidenceItem],
         organizationId: String
     ) async throws -> (linked: Set<String>, refused: Set<String>) {
@@ -1270,7 +1558,9 @@ extension FirebaseBackend {
             ]
         }
         let main = variationsCollection(organizationId: orgId).document(variationId)
-        let mainOutcome = try await Self.runVariationEvidenceLink(db: db, ref: main, entries: rows, userId: uid)
+        let mainOutcome = try await withVariationDocument(variationId, parentId: parentId, organizationId: orgId) {
+            try await Self.runVariationEvidenceLink(db: db, ref: main, entries: rows, userId: uid)
+        }
         // The settings copy: best effort when `variations/{id}` exists; the answer when only the copy exists (review of
         // #235: a variation saved only as its settings copy reports what was linked there, not "did not upload").
         var copyOutcome: (added: [String], alreadyLinked: [String], refused: [String])?
@@ -1405,6 +1695,7 @@ extension FirebaseBackend {
 
     func linkVariationEvidence(
         variationId: String,
+        parentId: String,
         entries: [VariationEvidenceItem],
         organizationId: String
     ) async throws -> (linked: Set<String>, refused: Set<String>) {
@@ -1476,6 +1767,27 @@ nonisolated final class VariationUploadWatch: @unchecked Sendable {
         }
         return false
     }
+}
+
+/// What `createVariation`'s transaction did: saved with this number and place, or nothing, because somebody saved on the
+/// job since its variations were read (the log as it is now).
+nonisolated private enum VariationCreateAnswer: Sendable {
+    case saved(voNumber: String, sequence: Int)
+    case logChanged(StoredDocumentCopy)
+}
+
+nonisolated private enum VariationsFromCopiesAnswer: Sendable {
+    case made(Int)
+    case logChanged(StoredDocumentCopy)
+}
+
+nonisolated private func isFirestoreError(_ error: Error, _ code: FirestoreErrorCode.Code) -> Bool {
+    let failure = error as NSError
+    return failure.domain == FirestoreErrorDomain && failure.code == code.rawValue
+}
+
+nonisolated private func hasNoFirestoreConnection(_ error: Error) -> Bool {
+    isFirestoreError(error, FirestoreErrorCode.unavailable) || isFirestoreError(error, FirestoreErrorCode.deadlineExceeded)
 }
 
 /// Resumes a continuation once, whichever callback comes first.

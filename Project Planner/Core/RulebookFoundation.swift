@@ -151,3 +151,17 @@ nonisolated enum WriteMetadata {
         return out
     }
 }
+
+/// A document as it was read (`data` nil: there is none), so a transaction can tell whether somebody changed it since.
+nonisolated struct StoredDocumentCopy: @unchecked Sendable {
+    let data: [String: Any]?
+
+    init(_ data: [String: Any]?) {
+        self.data = data
+    }
+
+    func isSame(as now: [String: Any]?) -> Bool {
+        guard let data, let now else { return data == nil && now == nil }
+        return NSDictionary(dictionary: data).isEqual(to: now)
+    }
+}
