@@ -11399,30 +11399,57 @@ extension FirebaseBackend {
     /// gets the server copy (nil when the document is missing) and returns the native fields the save would write
     /// (`NSNull` / `FieldValue.delete()` for "no value"). A missing document is created whole; otherwise only the
     /// fields `writeFields` names are written, with `WriteMetadata`. Never a whole-document overwrite.
-    /// `base` (1.52.0): the copy the editor opened. When given and the document exists, the save writes only what
-    /// differs from that copy (never every difference from the server copy).
+    /// RULEBOOK 1.174.0 §1: the copy it is worked out from and the write are one step. When somebody saved the document
+    /// since it was read, nothing is written and `makePayload` is asked again with their copy.
     func writeOperationsDocument(
         _ ref: DocumentReference,
         writeFields: String,
-        base: [String: Any]? = nil,
         makePayload: ([String: Any]?) throws -> [String: Any]
     ) async throws {
         let uid = auth.currentUser?.uid
-        let snapshot = try await ref.getDocument(source: .server)
-        let stored = snapshot.exists ? snapshot.data() : nil
-        let payload = try makePayload(stored)
-        guard let stored else {
-            let createPayload = payload.filter { !($0.value is FieldValue) && !($0.value is NSNull) }
-            try await ref.setData(WriteMetadata.stamped(createPayload, userId: uid))
-            return
+        // Asked of the server first: without a signal this fails at once, a transaction only after its own tries.
+        var stored = StoredDocumentCopy(try await ref.getDocument(source: .server).data())
+        for _ in 0..<5 {
+            let payload = try makePayload(stored.data)
+            var fields = payload.filter { !($0.value is FieldValue) && !($0.value is NSNull) }
+            if let before = stored.data {
+                guard let write = CanonicalBusinessEngine.peopleDocumentWrite(writeFields, before: before, next: payload) else {
+                    throw CanonicalWriteUnavailableError(function: writeFields)
+                }
+                fields = write.firestoreFields(from: payload)
+                fields.removeValue(forKey: "updatedAt")
+                guard !fields.isEmpty else { return }
+            }
+            let write = RulebookJSONBox(object: WriteMetadata.stamped(fields, userId: uid))
+            guard let now = try await Self.commitOperationsWrite(db: db, ref: ref, write: write, over: stored) else { return }
+            stored = now
         }
-        guard let write = CanonicalBusinessEngine.peopleDocumentWrite(writeFields, before: base ?? stored, next: payload) else {
-            throw CanonicalWriteUnavailableError(function: writeFields)
+        throw CanonicalWriteUnavailableError(function: writeFields)
+    }
+
+    /// Writes `write` when the document is still `stored` (nil then); otherwise writes nothing and returns it as it is now.
+    /// `nonisolated` so the transaction block never runs on the main actor.
+    nonisolated private static func commitOperationsWrite(
+        db: Firestore,
+        ref: DocumentReference,
+        write: RulebookJSONBox,
+        over stored: StoredDocumentCopy
+    ) async throws -> StoredDocumentCopy? {
+        let answer = try await db.runTransaction { transaction, errorPointer -> Any? in
+            do {
+                let now = try transaction.getDocument(ref).data()
+                guard stored.isSame(as: now) else { return StoredDocumentCopy(now) }
+                if now == nil {
+                    transaction.setData(write.object, forDocument: ref)
+                } else {
+                    transaction.updateData(write.object, forDocument: ref)
+                }
+            } catch {
+                errorPointer?.pointee = error as NSError
+            }
+            return nil
         }
-        var changes = write.firestoreFields(from: payload)
-        changes.removeValue(forKey: "updatedAt")
-        guard !changes.isEmpty else { return }
-        try await ref.updateData(WriteMetadata.stamped(changes, userId: uid))
+        return answer as? StoredDocumentCopy
     }
 
     /// RULEBOOK 1.8.0 §1: a wholesaler saved with `wholesalerWriteFields` (contacts with the primary contact written
