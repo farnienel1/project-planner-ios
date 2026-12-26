@@ -640,7 +640,7 @@ extension UserStore {
     }
 
     /// The company the signed-in person's account names (their profile here can be the open company's membership).
-    private var ownHomeOrganizationId: String? {
+    var ownHomeOrganizationId: String? {
         firebaseBackend?.sharedUserOrganizationId ?? currentUser?.storedOrganizationId
     }
 

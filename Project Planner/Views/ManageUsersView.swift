@@ -3443,7 +3443,7 @@ struct EditUserView: View {
                     ManageUserCardDivider()
                     // RULEBOOK §8: employment type is pay (`canChangePersonPay`); 1.13.0 `canViewPersonPay` decides
                     // whether it is shown at all. 1.34.0 §11: a ghost is always self-employed — not shown.
-                    if isGhostProfile || !userStore.canViewPay(of: displayedUser, context: .profile) {
+                    if isGhostProfile || !userStore.canViewPay(of: displayedUser, context: .profile, asksCompany: false) {
                         EmptyView()
                     } else if canEditPermissionsMatrix && userStore.canChangePay(of: displayedUser) {
                         Menu {
@@ -3499,7 +3499,7 @@ struct EditUserView: View {
                     lineManagerPickRow
                     ManageUserCardDivider()
                 }
-                if userStore.canViewPay(of: displayedUser, context: .profile), let payChangedElsewhere {
+                if userStore.canViewPay(of: displayedUser, context: .profile, asksCompany: false), let payChangedElsewhere {
                     // RULEBOOK 1.184.0 §8 (P811): their rate is another company's, so it is not shown; this says where it
                     // is changed. 1.189.0: or that their pay here could not be read, so none is shown or saved.
                     ManageUserDetailStaticRow(
@@ -3511,7 +3511,7 @@ struct EditUserView: View {
                     )
                     .accessibilityIdentifier("editUser.payChangedElsewhere")
                     ManageUserCardDivider()
-                } else if userStore.canViewPay(of: displayedUser, context: .profile) {
+                } else if userStore.canViewPay(of: displayedUser, context: .profile, asksCompany: false) {
                 ManageUserDayRateEditRow(dayRateText: payRateFieldText, currencySymbol: localeCurrencySymbol())
                     .onChange(of: dayRateText) { _, newValue in
                         payRateFieldError = nil
@@ -3536,7 +3536,7 @@ struct EditUserView: View {
                 ManageUserCardDivider()
                 }
                 tradeTypePickSection
-                if userStore.canViewPay(of: displayedUser, context: .profile), (permissions.operativeMode || permissions.manager || permissions.adminAccess) && !dayRateHistory.isEmpty {
+                if userStore.canViewPay(of: displayedUser, context: .profile, asksCompany: false), (permissions.operativeMode || permissions.manager || permissions.adminAccess) && !dayRateHistory.isEmpty {
                     ManageUserCardDivider()
                     dayRateHistoryChromeBlock
                 }
@@ -3915,7 +3915,7 @@ struct EditUserView: View {
         let subject = payBaselineUser
         // The rate field is on the setup card; without it the person could not be given a rate here. 1.184.0: nor is a rate
         // asked for that is changed in another company.
-        guard showOperativeSetupCard, userStore.canViewPay(of: subject, context: .profile), userStore.canChangePay(of: subject),
+        guard showOperativeSetupCard, userStore.canViewPay(of: subject, context: .profile, asksCompany: false), userStore.canChangePay(of: subject),
               payChangedElsewhere == nil else { return nil }
         let stored = UserStore.storedPay(of: subject)
         let amount = isPayrollRateDirty(versus: subject) ? parseDayRate(dayRateText) : stored.amount
@@ -3934,7 +3934,7 @@ struct EditUserView: View {
     /// RULEBOOK 1.181.0 §4.2 `typedMoney`: why the rate on the field cannot be read ("1,25"), else nil. Nothing is saved
     /// while there is one. Only where the field is shown.
     private var payRateTypedMessage: String? {
-        guard showOperativeSetupCard, userStore.canViewPay(of: displayedUser, context: .profile) else { return nil }
+        guard showOperativeSetupCard, userStore.canViewPay(of: displayedUser, context: .profile, asksCompany: false) else { return nil }
         return typedDayRate(dayRateText).error
     }
 

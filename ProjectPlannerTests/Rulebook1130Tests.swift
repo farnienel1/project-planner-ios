@@ -187,6 +187,30 @@ final class Rulebook1130Tests: XCTestCase {
         XCTAssertTrue(CanonicalBusinessEngine.canViewPersonPay(viewer: operativesManager, subject: op, roster: roster, context: .profile))
         XCTAssertTrue(CanonicalBusinessEngine.canViewPersonPay(viewer: admin, subject: op, roster: roster, context: .profile))
         XCTAssertFalse(CanonicalBusinessEngine.canViewPersonPay(viewer: operativesManager, subject: lineManager, roster: roster, context: .profile))
+
+        // The open company and the viewer's own one go with the question, and change nothing for who has one company.
+        for viewer in roster {
+            for context in [RulebookPayViewContext.profile, .timesheetReview] {
+                XCTAssertEqual(
+                    CanonicalBusinessEngine.canViewPersonPay(
+                        viewer: viewer, subject: op, roster: roster, context: context, organizationId: "TEST-B", viewerHomeOrganizationId: "TEST-B"
+                    ),
+                    CanonicalBusinessEngine.canViewPersonPay(viewer: viewer, subject: op, roster: roster, context: context)
+                )
+            }
+        }
+        let options = CanonicalBusinessEngine.payViewOptions(context: .profile, organizationId: "TEST-B", viewerHomeOrganizationId: "TEST-A")
+        XCTAssertEqual(options as? [String: String], ["context": "profile", "organizationId": "TEST-B", "viewerHomeOrganizationId": "TEST-A"])
+        XCTAssertEqual(
+            CanonicalBusinessEngine.payViewOptions(context: .profile, organizationId: "", viewerHomeOrganizationId: nil) as? [String: String],
+            ["context": "profile"]
+        )
+        // Their own pay and a line manager's timesheet review do not ask it.
+        for (viewer, subject) in [(op, op), (lineManager, op)] {
+            XCTAssertTrue(CanonicalBusinessEngine.canViewPersonPay(
+                viewer: viewer, subject: subject, roster: roster, context: .timesheetReview, organizationId: "TEST-B", viewerHomeOrganizationId: "TEST-A"
+            ))
+        }
     }
 
     // MARK: Carry-over and pro rata (1.13.0 Q4 §4.4)

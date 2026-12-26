@@ -62,14 +62,28 @@ extension CanonicalBusinessEngine {
     /// Operatives access for operatives, and the platform owner. RULEBOOK 1.32.0 §8 (owner decisions 5 Nov): a line
     /// manager who is none of those sees a report's pay only with `context` `.timesheetReview` (the timesheets they
     /// review); `.profile` (people profile, Manage Users, rate history) never. False when the script did not answer
-    /// (pay stays hidden).
+    /// (pay stays hidden). With `organizationId` (the open company) and `viewerHomeOrganizationId` (the one the viewer's
+    /// account names) Operatives access counts only where the server accepts it: not for a manager here whose own company
+    /// is another one.
     nonisolated static func canViewPersonPay(
         viewer: [String: Any],
         subject: [String: Any],
         roster: [[String: Any]],
-        context: RulebookPayViewContext
+        context: RulebookPayViewContext,
+        organizationId: String? = nil,
+        viewerHomeOrganizationId: String? = nil
     ) -> Bool {
-        callJSON("canViewPersonPay", arguments: [viewer, subject, roster, ["context": context.rawValue]]) as? Bool ?? false
+        let options = payViewOptions(context: context, organizationId: organizationId, viewerHomeOrganizationId: viewerHomeOrganizationId)
+        return callJSON("canViewPersonPay", arguments: [viewer, subject, roster, options]) as? Bool ?? false
+    }
+
+    nonisolated static func payViewOptions(
+        context: RulebookPayViewContext, organizationId: String?, viewerHomeOrganizationId: String?
+    ) -> [String: Any] {
+        var options: [String: Any] = ["context": context.rawValue]
+        if let organizationId, !organizationId.isEmpty { options["organizationId"] = organizationId }
+        if let viewerHomeOrganizationId, !viewerHomeOrganizationId.isEmpty { options["viewerHomeOrganizationId"] = viewerHomeOrganizationId }
+        return options
     }
 
     // MARK: Weekly report pay summary (1.32.0 §7, §8)
@@ -164,14 +178,17 @@ extension UserStore {
     /// RULEBOOK 1.13.0 §8 `canViewPersonPay`: whether the signed-in person may see `subject`'s pay, pay basis and
     /// employment type. The platform owner (`isPlatformOwnerEmail`) always may. RULEBOOK 1.32.0: `context` says where
     /// the pay is shown — `.profile` for Manage Users and profiles (a plain line manager never), `.timesheetReview` only
-    /// on the timesheets a line manager reviews.
-    func canViewPay(of subject: AppUser, context: RulebookPayViewContext) -> Bool {
+    /// on the timesheets a line manager reviews. `asksCompany`: a manager here whose own company is another one is not
+    /// given an operative's pay by the server, so no pay is shown to them; Edit user does not ask it yet.
+    func canViewPay(of subject: AppUser, context: RulebookPayViewContext, asksCompany: Bool = true) -> Bool {
         guard let viewerRow = payViewerRow else { return false }
         return CanonicalBusinessEngine.canViewPersonPay(
             viewer: viewerRow,
             subject: subject.payAccessSubject,
             roster: organizationUsers.map { $0.payAccessSubject },
-            context: context
+            context: context,
+            organizationId: asksCompany ? ownPayOrganizationId : nil,
+            viewerHomeOrganizationId: asksCompany ? ownHomeOrganizationId : nil
         )
     }
 
