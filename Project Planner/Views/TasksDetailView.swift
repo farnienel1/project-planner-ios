@@ -45,6 +45,7 @@ struct TasksDetailView: View {
     @State private var filters: TaskFilterSet = .none
     @State private var sortChoice: TaskSortChoice = .overdueFirst
     @State private var showingFilters = false
+    @State private var showingNewTask = false
     /// Accepting a leave cancellation was refused: the message, in an alert.
     @State private var leaveRemovalError: String?
     @State private var rememberedLoadedFor: String? = nil
@@ -225,12 +226,32 @@ struct TasksDetailView: View {
                         .fontWeight(.semibold)
                         .foregroundStyle(.white)
                 }
+                if access.canCreate {
+                    ToolbarItem(placement: .navigationBarTrailing) {
+                        Button("New task") { showingNewTask = true }
+                            .accessibilityIdentifier("tasksDetail.newTask")
+                            .fontWeight(.semibold)
+                            .foregroundStyle(.white)
+                    }
+                }
             }
             .task(id: firebaseBackend.currentOrganization?.firestoreDocumentId ?? "") {
                 guard !(firebaseBackend.currentOrganization?.firestoreDocumentId ?? "").isEmpty else { return }
                 loadRememberedFilters()
                 await taskStore.loadData()
                 await holidayStore.loadData()
+            }
+            .sheet(isPresented: $showingNewTask) {
+                AddProjectTaskView(
+                    project: nil,
+                    isPresented: $showingNewTask,
+                    jobs: TaskViewingRulebook.newTaskJobs(jobs)
+                )
+                .environmentObject(taskStore)
+                .environmentObject(operativeStore)
+                .environmentObject(userStore)
+                .environmentObject(notificationService)
+                .environmentObject(firebaseBackend)
             }
             .sheet(isPresented: $showingFilters) {
                 TaskFilterSheet(
