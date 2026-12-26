@@ -305,11 +305,14 @@ struct DeadlineOwnEdits {
         return copies
     }
 
-    /// `opened`, with what the same form sent before and nobody answered for: one of those may be the stored copy. A new
-    /// deadline may also not be stored at all (nil, last), so it is never added twice and never lost.
-    static func withUnanswered(_ earlier: [DLDeadline], opened: [DLDeadline?]) -> [DLDeadline?] {
-        guard !earlier.isEmpty else { return opened }
-        return opened.isEmpty ? earlier + [nil] : opened + earlier
+    /// What `next` is compared with: `opened` (for a new deadline: not stored, nil), and only then what the same form sent
+    /// before and nobody answered for, as one of those may be the stored copy. Never one that is `next` itself: compared
+    /// with that nothing was changed, so the form would close as saved while nothing is stored.
+    static func withUnanswered(_ earlier: [DLDeadline], opened: [DLDeadline?], next: DLDeadline) -> [DLDeadline?] {
+        let sent: [DLDeadline?] = earlier.filter { !($0.saveDocument as NSDictionary).isEqual(to: next.saveDocument) }
+        guard !sent.isEmpty else { return opened }
+        let first: [DLDeadline?] = opened.isEmpty ? [nil] : opened
+        return first + sent
     }
 
     /// The person's own newest copy of what a form opened; the same copy when they changed nothing since.

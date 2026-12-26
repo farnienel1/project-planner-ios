@@ -535,6 +535,8 @@ final class DLStore: ObservableObject {
     @Published var responsibleFilter: String = ""
     @Published var criticalOnly: Bool = false
     @Published var sort: DLSort = .dueDate
+    /// Why a change was not saved, for the deadline page on top: a deadline's own page covers the list and its alerts.
+    @Published var notSaved: String?
 
     var now: Date = Date()
     /// When set (operative mode), stats and lists only include deadlines assigned to this user.

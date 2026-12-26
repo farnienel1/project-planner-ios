@@ -95,7 +95,7 @@ struct ProjectDeadlinesView: View {
                         guard Task.isCancelled else { return refusal }
                         // The form was closed while it was being saved, so this page says it.
                         store.unanswered[deadline.id] = nil
-                        if let refusal { errorMessage = refusal }
+                        if let refusal { store.notSaved = refusal }
                         return nil
                     },
                     onBack: { dismiss() },
@@ -233,7 +233,7 @@ struct ProjectDeadlinesView: View {
             if let answered = edit.answered {
                 answered(refusal)
             } else if let refusal {
-                errorMessage = refusal
+                store.notSaved = refusal
             }
         }
         persistTask = task
@@ -242,7 +242,7 @@ struct ProjectDeadlinesView: View {
 
     private func openedCopies(of edit: DLDeadlineEdit) -> [FirebaseBackend.DeadlineOpenedCopy] {
         let earlier = edit.answered == nil ? [] : store.unanswered[edit.to.id] ?? []
-        return DeadlineOwnEdits.withUnanswered(earlier, opened: ownEdits.opened(by: edit)).map { copy in
+        return DeadlineOwnEdits.withUnanswered(earlier, opened: ownEdits.opened(by: edit), next: edit.to).map { copy in
             FirebaseBackend.DeadlineOpenedCopy(item: copy, storedRow: copy.flatMap { storedRows[$0] })
         }
     }

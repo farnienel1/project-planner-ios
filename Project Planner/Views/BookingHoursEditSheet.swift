@@ -2600,9 +2600,9 @@ enum ScheduleBookingEditSave {
 
 extension View {
     /// "Booking not saved" with why, for a screen whose Edit booking sheet closes before the save answers.
-    func bookingNotSavedAlert(_ message: Binding<String?>) -> some View {
+    func bookingNotSavedAlert(_ message: Binding<String?>, title: String = "Booking not saved") -> some View {
         alert(
-            "Booking not saved",
+            title,
             isPresented: Binding(
                 get: { message.wrappedValue != nil },
                 set: { if !$0 { message.wrappedValue = nil } }
@@ -2618,14 +2618,17 @@ extension View {
     /// The same for a screen whose Edit booking sheet closes on Save: SwiftUI drops an alert asked for while a sheet is
     /// up or still closing, so the message waits until nothing covers the screen (`screenCovered`), then for the time
     /// `BookingConflictGate` gives a closing sheet.
-    func bookingNotSavedAlert(_ message: Binding<String?>, screenCovered: Bool) -> some View {
-        modifier(BookingNotSavedOnceUncovered(message: message, screenCovered: screenCovered))
+    func bookingNotSavedAlert(
+        _ message: Binding<String?>, screenCovered: Bool, title: String = "Booking not saved"
+    ) -> some View {
+        modifier(BookingNotSavedOnceUncovered(message: message, screenCovered: screenCovered, title: title))
     }
 }
 
 struct BookingNotSavedOnceUncovered: ViewModifier {
     @Binding var message: String?
     let screenCovered: Bool
+    var title = "Booking not saved"
     @State private var shown: String?
 
     /// Why, after the booking it is about ("Sam Lee, 7 Nov 2026"): a slow refusal can show after another booking's sheet.
@@ -2641,7 +2644,7 @@ struct BookingNotSavedOnceUncovered: ViewModifier {
     func body(content: Content) -> some View {
         let due = Self.due(message: message, shown: shown, screenCovered: screenCovered)
         content
-            .bookingNotSavedAlert($shown)
+            .bookingNotSavedAlert($shown, title: title)
             .task(id: due) {
                 guard let due else { return }
                 try? await Task.sleep(nanoseconds: 450_000_000)

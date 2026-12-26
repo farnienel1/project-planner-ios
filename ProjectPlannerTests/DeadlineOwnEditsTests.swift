@@ -202,7 +202,7 @@ final class DeadlineOwnEditsTests: XCTestCase {
         XCTAssertTrue(screen.contains("ownEdits.newest(of: opened)"))
         XCTAssertTrue(screen.contains("item.changes(since: opened, on: newest)"))
         XCTAssertTrue(screen.contains("store.upsert(item, opened: base)"))
-        XCTAssertTrue(screen.contains("opened: ownEdits.opened(by: edit)).map"))
+        XCTAssertTrue(screen.contains("opened: ownEdits.opened(by: edit), next: edit.to).map"))
     }
 }
 

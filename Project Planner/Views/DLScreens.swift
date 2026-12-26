@@ -123,6 +123,7 @@ struct DLDeadlinesScreen: View {
                 }
             )
         }
+        .bookingNotSavedAlert($store.notSaved, screenCovered: openItem != nil || showingAdd || showingFilter, title: "Deadlines")
     }
 
     // MARK: Nav
@@ -445,6 +446,11 @@ struct DLDeadlineDetailSheet: View {
             SiteAuditDetailView(audit: audit, project: project)
         }
         .fileReportSheet($reportTarget)
+        .bookingNotSavedAlert($store.notSaved, screenCovered: isCovered, title: "Deadlines")
+    }
+
+    private var isCovered: Bool {
+        editing != nil || showReschedule || preview != nil || openAudit != nil || reportTarget != nil
     }
 
     // MARK: Progress
