@@ -319,6 +319,7 @@ private struct OperativeAnnualLeaveApprovedListView: View {
                             }
                             .accessibilityIdentifier("operativeAnnualLeaveApprovedList.row.\(booking.id).removeAnnualLeaveBooking")
                             .buttonStyle(.plain)
+                            .disabled(holidayStore.isDeciding(booking))
                             .accessibilityLabel("Remove annual leave booking")
                             // RULEBOOK §2 `annual_leave.remove_for_other`: online only.
                             .offlinePolicy(.annualLeaveRemoveForOther, isOnline: smartCache.isOnline, showsMessage: false)
@@ -342,6 +343,7 @@ private struct OperativeAnnualLeaveApprovedListView: View {
                         onYes: {
                             guard let booking = bookingPendingRemoval else { return }
                             bookingPendingRemoval = nil
+                            guard holidayStore.beginDecision(booking) else { return }
                             Task {
                                 let result = await holidayStore.deleteBooking(booking)
                                 // Owner decision 5: removing leave plays "removed".
