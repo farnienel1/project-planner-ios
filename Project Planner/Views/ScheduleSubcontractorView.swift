@@ -765,8 +765,9 @@ struct ScheduleSubcontractorView: View {
         case .notSaved(let message):
             return message
         case .savedWithProblem(let message):
-            let days = savedDays.sorted().map { ScheduleConflictRow.dayTitle($0) }.joined(separator: "; ")
-            return "\(message) Already saved: \(days). The rest were not saved."
+            return ScheduleBookingSaveOutcome.partlySavedMessage(
+                message, saved: savedDays.sorted().map { ScheduleConflictRow.dayTitle($0) }
+            )
         case .confirmed, .pendingSync, .nothingToSave:
             return nil
         }

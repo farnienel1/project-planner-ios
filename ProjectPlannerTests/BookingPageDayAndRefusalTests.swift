@@ -55,6 +55,53 @@ final class BookingPageDayAndRefusalTests: XCTestCase {
         )
     }
 
+    /// The website's words (`partialSaveMessage`).
+    func testThoseWhoAreBookedAreNamedToo() {
+        let said = ScheduleBookingSaveOutcome.partlySavedMessage
+        XCTAssertEqual(said("TEST-Bob: Not yours.", []), "TEST-Bob: Not yours.")
+        XCTAssertEqual(
+            said("TEST-Bob: Not yours.", ["TEST-Ann", "TEST-Cy"]),
+            "TEST-Bob: Not yours. Already saved: TEST-Ann; TEST-Cy. The rest were not saved."
+        )
+        XCTAssertEqual(
+            said("TEST-Bob: It could not replace the existing one. Nothing was saved.", ["TEST-Ann"]),
+            "TEST-Bob: It could not replace the existing one. Already saved: TEST-Ann. The rest were not saved."
+        )
+        XCTAssertEqual(
+            said("TEST-Bob: Cancelled — nothing was saved.", ["TEST-Ann"]),
+            "TEST-Bob: Cancelled. Already saved: TEST-Ann. The rest were not saved."
+        )
+        XCTAssertEqual(
+            said("TEST-Bob: \(OfflinePolicy.onlineOnlyMessage)", ["TEST-Ann"]),
+            "TEST-Bob: \(OfflinePolicy.onlineOnlyMessage). Already saved: TEST-Ann. The rest were not saved."
+        )
+    }
+
+    /// One saved and one refused: with both still in the group the next press was stopped by the saved one's own new
+    /// booking, so the refused one was never booked. The saved one has left the group by then.
+    func testThePersonWhoIsBookedDoesNotStopTheNextPress() throws {
+        func person(_ id: String) -> RulebookMultiPersonSelection { RulebookMultiPersonSelection(personKey: id, name: id, ids: [id]) }
+        func blocks(_ people: [RulebookMultiPersonSelection]) -> [String]? {
+            CanonicalBusinessEngine.multiPersonBookingBlocks(
+                people: people, dayKeys: ["2026-12-28"],
+                bookings: [RulebookMultiPersonBooking(id: "B1", personId: "TEST-Ann", dayKey: "2026-12-28", status: "Confirmed")]
+            )?.map(\.personKey)
+        }
+        XCTAssertEqual(blocks([person("TEST-Ann"), person("TEST-Ben")]), ["TEST-Ann"])
+        XCTAssertEqual(blocks([person("TEST-Ben")]), [])
+        XCTAssertEqual(blocks([person("TEST-Ben"), person("TEST-Cy")]), [], "two refused, still a group")
+        let labour = try source("Views/BookLabourFlowView.swift")
+        let press = try part(from: "private func savePartyBookings(", to: "private func commitPartyBookings(", in: labour)
+        XCTAssertTrue(press.contains("let people = activeParty(fallback: fallbackPerson)"))
+        XCTAssertTrue(press.contains("guard let blocks = multiPersonBlocks(for: people) else {"))
+        let kept = try part(from: "private func keepOnlyInParty(", to: "private var partyLeaveCoverGap", in: labour)
+        let hours = try XCTUnwrap(kept.range(of: "setOperativeDraft(for: project.id"))
+        let left = try XCTUnwrap(kept.range(of: "bookingParty = refused\n"))
+        XCTAssertLessThan(hours.lowerBound, left.lowerBound, "the hours on screen are kept before the first person changes")
+        XCTAssertTrue(kept.contains("if isMultiSelectMode { selectedPersonIds = Set(refused.map(\\.id)) }"))
+        XCTAssertTrue(kept.contains("phase = phase.standing(on: first)"))
+    }
+
     /// The step, the job and the place stay; only the person it stands on changes.
     func testThePageStaysOnTheStepForThoseLeft() throws {
         func person(_ id: String) -> BookLabourCandidate {
@@ -88,9 +135,10 @@ final class BookingPageDayAndRefusalTests: XCTestCase {
         let labour = try source("Views/BookLabourFlowView.swift")
         let party = try part(from: "private func commitPartyBookings(", to: "private func saveOperativeBooking(", in: labour)
         XCTAssertEqual(
-            party.components(separatedBy: "if case .refused(let reason) = result { refused.append((person, reason)) }").count - 1, 2,
-            "a labour booking and a manager's"
+            party.components(separatedBy: "if case .refused(let reason) = result {").count - 1, 2, "a labour booking and a manager's"
         )
+        XCTAssertEqual(party.components(separatedBy: "refused.append((person, reason))").count - 1, 3, "and nobody to book it for")
+        XCTAssertTrue(party.contains("let booked = people.filter { person in !notBooked.contains { $0.id == person.id } }.map(\\.displayName)"))
         XCTAssertEqual(party.components(separatedBy: "refused.append((person, problem))").count - 1, 2, "Replace, both kinds")
         XCTAssertTrue(party.contains("if notBooked.isEmpty {\n                    dismiss()\n                } else {\n                    keepOnlyInParty(notBooked)"))
         XCTAssertEqual(party.components(separatedBy: "dismiss()").count - 1, 1)

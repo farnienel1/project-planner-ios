@@ -811,6 +811,10 @@ struct BookLabourFlowView: View {
     /// them twice.
     private func keepOnlyInParty(_ refused: [BookLabourCandidate]) {
         guard let first = refused.first, bookingParty.count > 1 else { return }
+        // The hours on screen can be the opening ones, worked out for the person the page stood on: they stay too.
+        if case .pickSlotOperative(let person, let project) = phase, let op = person.bookingOperative {
+            setOperativeDraft(for: project.id, draft: operativeDraft(for: project.id, operativeId: op.id))
+        }
         bookingParty = refused
         if isMultiSelectMode { selectedPersonIds = Set(refused.map(\.id)) }
         phase = phase.standing(on: first)
@@ -2262,9 +2266,14 @@ struct BookLabourFlowView: View {
             }
             ScheduleChangeNotifier.postBookingStoreDidChange()
             let notBooked = refused.map { $0.person }
-            let refusal = BookLabourRefusals.message(
-                refused.map { BookLabourRefusals.Row(name: $0.person.displayName, reason: $0.reason) },
-                severalPicked: severalPicked
+            // Everybody else is booked: saved, kept on this phone, or there already.
+            let booked = people.filter { person in !notBooked.contains { $0.id == person.id } }.map(\.displayName)
+            let refusal = ScheduleBookingSaveOutcome.partlySavedMessage(
+                BookLabourRefusals.message(
+                    refused.map { BookLabourRefusals.Row(name: $0.person.displayName, reason: $0.reason) },
+                    severalPicked: severalPicked
+                ),
+                saved: booked
             )
             let partyResults = saveResults
             await MainActor.run {
