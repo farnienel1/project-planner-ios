@@ -115,7 +115,7 @@ final class EditKeepsColleaguesChangeTests: XCTestCase {
         live.workEndTime = nil
         live.otMultiplierOverride = 2
         var moved = opened
-        moved.projectId = UUID()
+        moved.projectId = Manager.stableId(forFirestoreDocumentId: "TEST-job")
         moved.projectKey = "TEST-job"
         let saved = BookingWritePatch.labourEdit(moved, openedAs: opened, over: live)
         XCTAssertEqual(BookingWritePatch.changedLabourFields(from: live, to: saved), ["projectId"])

@@ -102,7 +102,7 @@ final class AddUserSavedDataGuardTests: XCTestCase {
         ("Project Planner/Views/AddUserView.swift", "private var tradeRequiredAndValid: Bool {", "29d7a270a7d58f742f3483064ff5572dbfdafdaf5d8e5f4ccb62f27982ba5f0b"),
         ("Project Planner/Views/AddUserView.swift", "private var canProceed: Bool {", "f761028506ed7bc29bc0fd97fc2a9c2b601288218e751ce7fb51659aab2d6edb"),
         ("Project Planner/Views/AddUserView.swift", "private var permissionItems: [(title: String, isEnabled: Bool)] {", "5f76ebc97e2930051e69ce0887f282e12163a915c3790fd5e91506a4244fa8de"),
-        ("Project Planner/Views/AddUserView.swift", "private func createUser() {", "b90d5239b8b702166bb3b550efa32e80579c18628915a5e0d98a9bf267b4bb21"), // RULEBOOK 1.188.0 §9 (136): more than 365 days of leave is refused before anything is sent
+        ("Project Planner/Views/AddUserView.swift", "private func createUser() {", "ce928ab0de86334658b7809a6ea91f9573b7f14b931c0346eb1511284fe4e6e1"), // §13: the notice "Operative added" carries the new person's id, no longer the email; before that 1.188.0 §9 (136)
         ("Project Planner/Views/AddUserView.swift", "private func selectAccountType(_ type: InvitedAccountType) {", "a846baaaebb8e47e6ec8c2bedc84cb80b245c804d8ac41033a4a47324a5b7f46"),
         ("Project Planner/Views/AddUserView.swift", "private func isValidEmail(_ email: String) -> Bool {", "ac5ea654949375615d90976779a1e2f18161b42a663942ca9619b587cb7dd855"),
         ("Project Planner/Views/AddUserView.swift", "private var dayRateBindingForSelectedType: Binding<String> {", "1f7fc10c322c040b92c27ab0caeb97182b6f0a1456cdb6f2a7928f32d8f6cffa"),
