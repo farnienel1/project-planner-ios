@@ -164,6 +164,26 @@ nonisolated enum OrgMembershipSwitches {
         return out
     }
 
+    /// `person` as the user type rules read them, with the switches of their membership here in place of their account's.
+    /// One the membership does not hold is no longer there.
+    static func subject(_ person: [String: Any], holding held: [String: Bool]) -> [String: Any] {
+        var out = person
+        for key in UserPermissions.rulebookFields { out[key] = nil }
+        for (key, value) in held { out[key] = value }
+        out["permissions"] = held
+        return out
+    }
+
+    /// Of a planned change of user type only the level and the switches the sheet showed go on their membership here; every
+    /// other switch it holds stays as it is.
+    static func writingOnly(shown: [String: Bool]?, _ writes: [RulebookAccountTypeWrite]) -> [RulebookAccountTypeWrite] {
+        let written = Set((shown ?? [:]).keys).union(["adminAccess", "manager", "operativeMode"])
+        return writes.map { write in
+            guard case .membership(let path, let role, let permissions) = write else { return write }
+            return .membership(path: path, role: role, permissions: permissions.filter { written.contains($0.key) })
+        }
+    }
+
     /// A membership with no role, whose switches say no level either, has the level of this company's own list, as web
     /// `membershipLevel`; an admin on the list is one there whatever the switches say.
     static func sayingItsLevel(_ membership: [String: Any], listedRole: String?) -> [String: Any] {
@@ -178,5 +198,13 @@ nonisolated enum OrgMembershipSwitches {
         var out = membership
         out["role"] = listedRole
         return out
+    }
+}
+
+extension CanonicalBusinessEngine {
+    /// `COMPANY_DETAILS_UNREAD_MESSAGE`.
+    nonisolated static var companyDetailsUnreadMessage: String {
+        constant("COMPANY_DETAILS_UNREAD_MESSAGE", as: String.self)
+            ?? "This company's details could not be read, so nothing was changed. Try again."
     }
 }

@@ -4008,13 +4008,22 @@ class UserStore: ObservableObject {
             account = stored
         }
         personRow["organizationId"] = account.accountOrganizationId
+        // Somebody whose own company is another one: the switches of their membership here, read now, never the ones of
+        // their account. Nothing is changed when it cannot be read.
+        let isOfAnotherCompany = ownCompanyIsAnother(account)
+        if isOfAnotherCompany {
+            guard let held = await firebaseBackend.membershipSwitchesNow(userId: planId, organizationId: orgId) else {
+                errorMessage = CanonicalBusinessEngine.companyDetailsUnreadMessage
+                return (false, nil)
+            }
+            personRow = OrgMembershipSwitches.subject(personRow, holding: held)
+        }
         // For those, and for somebody of another company, this company's own list and its creator decide: read when this
         // phone does not hold them, and nothing is changed when they cannot be read.
         var creatorUserId = firebaseBackend.currentOrganization?.creatorUserId ?? ""
         if !organizationIdsMatch(account.accountOrganizationId, orgId), membersMap == nil || creatorUserId.isEmpty {
             guard let list = await firebaseBackend.companyMemberListNow(organizationId: orgId) else {
-                errorMessage = CanonicalBusinessEngine.constant("COMPANY_DETAILS_UNREAD_MESSAGE", as: String.self)
-                    ?? "This company's details could not be read, so nothing was changed. Try again."
+                errorMessage = CanonicalBusinessEngine.companyDetailsUnreadMessage
                 return (false, nil)
             }
             membersMap = list.members
@@ -4050,7 +4059,8 @@ class UserStore: ObservableObject {
         case .refused(_, let message):
             errorMessage = message
             return (false, nil)
-        case .ok(let role, let effective, let writes, let note):
+        case .ok(let role, let effective, let planned, let note):
+            let writes = isOfAnotherCompany ? OrgMembershipSwitches.writingOnly(shown: sheetToggles, planned) : planned
             do {
                 try await firebaseBackend.commitAccountTypeChangeWrites(
                     writes,
@@ -4106,6 +4116,37 @@ class UserStore: ObservableObject {
             // Never delete leave (owner decision 4 Nov): a type change only affects future leave.
             return (true, note)
         }
+    }
+
+    /// The switches "Change user type" starts from: the ones on the account, or, for somebody whose own company is another
+    /// one, the ones of their membership here, read now.
+    enum UserTypeSwitches: Equatable {
+        case onAccount
+        case here([String: Bool])
+        case unread
+    }
+
+    /// Whether `userTypeSwitches` has something to read: their own company is another one, or this phone's copy of them does
+    /// not say which company it is.
+    func userTypeSwitchesNeedReading(_ person: AppUser) -> Bool {
+        ownCompanyIsAnother(person) || (person.storedOrganizationId == nil && !person.accountNamesNoCompany)
+    }
+
+    func userTypeSwitches(userId: String) async -> UserTypeSwitches {
+        guard let firebaseBackend, let person = rosterRow(for: userId) else { return .onAccount }
+        let orgId = normalizedOrganizationId(firebaseBackend.currentOrganization?.firestoreDocumentId ?? "")
+        let members = firebaseBackend.organizationMembersSnapshot.flatMap {
+            organizationIdsMatch($0.organizationId, orgId) ? $0.members : nil
+        }
+        // The account `changeAccountType` writes for.
+        let planId = Self.membersKeyId(for: person, members: members)
+        var account = unfoldedOrganizationUsers.first { $0.id.caseInsensitiveCompare(planId) == .orderedSame } ?? person
+        if account.storedOrganizationId == nil, !account.accountNamesNoCompany,
+           case .present(let stored) = await firebaseBackend.probeOrganizationUser(userId: planId, organizationId: orgId) {
+            account = stored
+        }
+        guard ownCompanyIsAnother(account) else { return .onAccount }
+        return await firebaseBackend.membershipSwitchesNow(userId: planId, organizationId: orgId).map { UserTypeSwitches.here($0) } ?? .unread
     }
 
     /// The id of `person` that the organisation's `members` map is keyed by: the row's own id when the map has it (or

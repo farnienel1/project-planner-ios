@@ -1603,6 +1603,9 @@ struct EditUserView: View {
     @State private var operativeTransitionSiteAudit = true
     @State private var isApplyingUserType = false
     @State private var userTypeChangeMessage: String?
+    /// Somebody whose own company is another one: the switches their membership here holds, as the sheet read them.
+    @State private var userTypeSwitchesHere: [String: Bool]?
+    @State private var userTypeSwitchesUnread = false
     @State private var showingPromoteToAdminConfirmation = false
     @State private var showingDeactivateConfirmation = false
     @State private var annualLeaveDaysText: String
@@ -2142,8 +2145,40 @@ struct EditUserView: View {
         return changeUserTypeDraft == .administrator && (currentKind == .manager || currentKind == .operative)
     }
 
+    /// Somebody whose own company is another one, as the user type rules read them: with the switches of this company.
+    private func userTypeSubjectHere(_ stored: AppUser) -> [String: Any]? {
+        userTypeSwitchesHere.map {
+            OrgMembershipSwitches.subject(["role": stored.role.rawValue, "isSuperAdmin": stored.isSuperAdmin], holding: $0)
+        }
+    }
+
+    private static func rulebookLevel(of kind: ManagedAccountKind) -> RulebookPermissionLevel {
+        kind == .administrator ? .admin : kind == .manager ? .manager : .operative
+    }
+
+    /// The sheet of somebody whose own company is another one starts from the switches of their membership here, read as it
+    /// opens. Nothing is saved while that has not been read. Everybody else: nothing to read.
+    private func readUserTypeSwitchesHere() async {
+        guard userStore.userTypeSwitchesNeedReading(userStore.rosterRow(for: user.id) ?? user) else { return }
+        isApplyingUserType = true
+        let read = await userStore.userTypeSwitches(userId: user.id)
+        isApplyingUserType = false
+        userTypeSwitchesUnread = read == .unread
+        userTypeChangeMessage = userTypeSwitchesUnread ? CanonicalBusinessEngine.companyDetailsUnreadMessage : nil
+        if case .here(let held) = read {
+            userTypeSwitchesHere = held
+            applyDraftsForChangeUserTypeSelection()
+        }
+    }
+
     private var changeUserTypeIsNoOp: Bool {
-        let currentKind = UserRoleTransitionPolicy.kind(for: permissions)
+        if userTypeSwitchesUnread { return false }
+        let currentKind = UserRoleTransitionPolicy.kind(for: self.permissions)
+        var permissions = self.permissions
+        if let here = userTypeSubjectHere(userStore.rosterRow(for: user.id) ?? user),
+           let kept = CanonicalBusinessEngine.accountTypePermissions(kind: Self.rulebookLevel(of: currentKind), previous: here) {
+            permissions = permissions.applying(kept)
+        }
         if changeUserTypeDraft != currentKind { return false }
         switch changeUserTypeDraft {
         case .operative:
@@ -2171,7 +2206,7 @@ struct EditUserView: View {
         let stored = userStore.rosterRow(for: user.id) ?? user
         if let kept = CanonicalBusinessEngine.accountTypePermissions(
             kind: level,
-            previous: CanonicalBusinessEngine.permissionSubject(
+            previous: userTypeSubjectHere(stored) ?? CanonicalBusinessEngine.permissionSubject(
                 permissions: stored.permissions,
                 role: stored.role.rawValue,
                 isSuperAdmin: stored.isSuperAdmin
@@ -3056,6 +3091,11 @@ struct EditUserView: View {
     }
 
     private func applyChangeUserType() async {
+        if userTypeSwitchesUnread {
+            // Read again first; the next Apply saves what the sheet shows then.
+            await readUserTypeSwitchesHere()
+            return
+        }
         await MainActor.run {
             isApplyingUserType = true
             userTypeChangeMessage = nil
@@ -4070,10 +4110,13 @@ struct EditUserView: View {
                         action: {
                             followStoredPermissionsIfDraftUnchanged()
                             changeUserTypeDraft = storedAccountKind(of: displayedUser)
+                            userTypeSwitchesHere = nil
+                            userTypeSwitchesUnread = false
                             applyDraftsForChangeUserTypeSelection()
                             userTypeChangeMessage = nil
                             showingPromoteToAdminConfirmation = false
                             showingChangeUserType = true
+                            Task { await readUserTypeSwitchesHere() }
                         }
                     )
                     .disabled(!smartCache.isOnline)

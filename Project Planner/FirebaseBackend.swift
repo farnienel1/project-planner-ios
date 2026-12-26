@@ -5536,6 +5536,14 @@ class FirebaseBackend: ObservableObject {
         return memberships
     }
 
+    /// The switches somebody's membership of this company holds, read from the server now: empty when it holds none or they
+    /// have no membership, nil when it cannot be read.
+    func membershipSwitchesNow(userId: String, organizationId: String) async -> [String: Bool]? {
+        let ref = db.collection("users").document(userId).collection("orgMemberships").document(normalizedOrganizationId(organizationId))
+        guard let snapshot = try? await Self.readDocumentFromServer(ref, timeoutSeconds: 4) else { return nil }
+        return OrgMembershipSwitches.held(snapshot.data())
+    }
+
     private nonisolated static func membershipSnapshot(_ ref: DocumentReference) async -> DocumentSnapshot? {
         if let server = try? await readDocumentFromServer(ref, timeoutSeconds: 4) { return server }
         return try? await ref.getDocument(source: .cache)
