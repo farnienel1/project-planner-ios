@@ -530,7 +530,8 @@ struct ProjectPlannerRootView: View {
         }
     }
 
-    var body: some View {
+    /// The screen with what follows the sign-in and the app itself. In two parts, so that the compiler can work each out.
+    private var launchedShell: some View {
         ZStack {
             if showMainExperience {
                 authenticatedShell
@@ -704,6 +705,11 @@ struct ProjectPlannerRootView: View {
                 await bootstrapPass
             }
         }
+    }
+
+    /// And what follows the open company and the person.
+    var body: some View {
+        launchedShell
         .onChange(of: firebaseBackend.currentOrganization?.firestoreDocumentId) { oldId, newId in
             // RULEBOOK §13: save this device's push token whenever the organisation loads (a device-owned field).
             if newId != nil {
