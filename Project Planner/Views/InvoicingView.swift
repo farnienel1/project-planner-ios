@@ -21,6 +21,8 @@ struct InvoicingView: View {
     @EnvironmentObject var notificationService: NotificationService
     @Environment(\.dismiss) private var dismiss
     @State private var landingVersion = 0
+    /// RULEBOOK §2: the counts follow other people's sign-offs and exports while this page is on the screen.
+    @State private var landingQueries = TimesheetListQueries.none
     /// RULEBOOK 1.66.0 §8 (web User Timesheets load error): the every-age sheet load failed; the counts are from this
     /// device's cache until a reload works.
     @State private var landingQueueLoadError: String?
@@ -194,6 +196,10 @@ struct InvoicingView: View {
                     managerScheduleStore.loadData(force: true)
                 }
                 await syncLandingDraftsFromCloud()
+            }
+            .listensToTimesheetLists(keyPrefix: "timesheets.landing", firebaseBackend: firebaseBackend, queries: landingQueries) {
+                guard let orgId = firebaseBackend.currentOrganization?.firestoreDocumentId else { return }
+                await loadLandingLists(orgId: orgId, changed: true)
             }
             // Web `rosterLoaded`: an admin's "Unknown person" exported sheets count only once the roster has loaded.
             .onChange(of: userStore.organizationUsersFinishedLoadOrganizationId) { _, _ in
@@ -660,6 +666,11 @@ struct InvoicingView: View {
                 )
             }
         }
+        await loadLandingLists(orgId: orgId)
+    }
+
+    /// `changed`: a sheet changed while the page was on the screen.
+    private func loadLandingLists(orgId: String, changed: Bool = false) async {
         // RULEBOOK 1.66.0 §8: every stored sheet of the people listed, under every id they go by, however old — one
         // `userId in` query per 10 ids (before 1.66.0 one query per person, skipped for an admin with over 25 people).
         let listUsers = await MainActor.run { () -> [AppUser] in
@@ -682,12 +693,18 @@ struct InvoicingView: View {
         landingQueueLoadError = loadError
         landingQueueLoaded = true
         landingVersion += 1
-        await refreshLandingExportedCount()
+        await refreshLandingExportedCount(changed: changed)
+        guard canShowOperativeTimesheets, let viewer = userStore.displayUser,
+              orgId == firebaseBackend.currentOrganization?.firestoreDocumentId else { return }
+        landingQueries = UserTimesheetQueueRulebook.listQueries(
+            users: listUsers, roster: landingRoster, recentRunSettings: isAdminViewer ? settings : nil,
+            exportedUsers: userStore.exportedTimesheetHistoryUsers(viewer: viewer)
+        )
     }
 
     /// Issue 20: the landing's Exported figure is the row count of User Timesheets → Exported, read the same way
     /// (`ExportedTimesheetHistoryLoader`; web's hub tile counts `loadExportedTimesheetHistory` rows).
-    private func refreshLandingExportedCount() async {
+    private func refreshLandingExportedCount(changed: Bool = false) async {
         guard canShowOperativeTimesheets, let viewer = userStore.displayUser else { return }
         // Review of #268 (M2): only the latest load's answer is shown, and never one from another organisation.
         landingExportedGeneration += 1
@@ -700,7 +717,8 @@ struct InvoicingView: View {
             userStore: userStore,
             settings: settings,
             // The same key as User Timesheets (its open period), so the two share one cached answer (review of #268, M1).
-            extraWeekStart: (pendingReviewWeek ?? WeekRange.current(settings: settings)).start
+            extraWeekStart: (pendingReviewWeek ?? WeekRange.current(settings: settings)).start,
+            forceRefresh: changed
         )
         guard generation == landingExportedGeneration,
               orgId == firebaseBackend.currentOrganization?.firestoreDocumentId else { return }
@@ -713,6 +731,7 @@ struct InvoicingView: View {
         landingExportedCount = nil
         landingQueueLoadError = nil
         landingExportedGeneration += 1
+        landingQueries = .none
     }
 
     private func captureTimesheetDeepLink() {
@@ -2554,6 +2573,8 @@ private struct MyTimesheetsHubView: View {
     /// Guardrail 1: a pay run whose sheet is filed under another id the person goes by (a former invite id, a second
     /// users document on their email) — period identity → that id. The period screen opens and saves that document.
     @State private var aliasSheetIds: [String: String] = [:]
+    /// RULEBOOK §2: the statuses follow a sign-off or an export by somebody else while this list is on the screen.
+    @State private var liveQueries = TimesheetListQueries.none
 
     /// The other id `week`'s sheet is filed under, else nil (the period screen then uses the person's own id).
     private func sheetUserIdIfAlias(for week: WeekRange) -> String? {
@@ -2634,11 +2655,13 @@ private struct MyTimesheetsHubView: View {
         return "\(start)|\(end)"
     }
 
-    private func loadPastWeeks() async {
+    /// `changed`: a sheet changed while the list was on the screen. The list then stays as it is until the sheets are read,
+    /// and nothing is drawn once a timesheet was opened (`isOnScreen`).
+    private func loadPastWeeks(changed: Bool = false) async {
         guard let userId = userStore.displayUser?.id else { return }
 
         await MainActor.run {
-            refreshPastWeeksFromLocalCache(userId: userId)
+            if !changed { refreshPastWeeksFromLocalCache(userId: userId) }
             isLoadingPastWeeks = true
         }
         defer { Task { @MainActor in isLoadingPastWeeks = false } }
@@ -2711,14 +2734,19 @@ private struct MyTimesheetsHubView: View {
                 keep(week)
             }
             let aliases = PersonTimesheetLookup.otherIdSheets(ownSheets, ownId: userId)
-            await MainActor.run { aliasSheetIds = aliases }
+            if changed && !isOnScreen { return }
+            await MainActor.run {
+                aliasSheetIds = aliases
+                liveQueries = .mine(ids: plan.ids, includeDocumentPrefix: plan.includeDocumentPrefix)
+            }
 
             for week in TimesheetPayrollPolicy.selectablePayPeriods(settings: settings, notBeforeDayKey: listStartDayKey) {
                 keep(week)
             }
 
             // Soft-refresh only the most recent periods from cloud (listing is local/policy; avoid 120 network hits).
-            let recentToRefresh = byPeriod.values.sorted(by: { $0.start > $1.start }).prefix(24)
+            // The sheet that changed came with the read above.
+            let recentToRefresh = byPeriod.values.sorted(by: { $0.start > $1.start }).prefix(changed ? 0 : 24)
             for week in recentToRefresh {
                 _ = await TimesheetDraftStore.refreshFromCloud(
                     userId: aliases[periodIdentity(week)] ?? userId,
@@ -2865,6 +2893,10 @@ private struct MyTimesheetsHubView: View {
         }
         .task(id: organizationId) {
             await loadPastWeeks()
+        }
+        .listensToTimesheetLists(keyPrefix: "timesheets.mine", firebaseBackend: firebaseBackend, queries: liveQueries) {
+            guard isOnScreen else { return }
+            await loadPastWeeks(changed: true)
         }
     }
 
@@ -5482,6 +5514,10 @@ struct OperativeTimesheetsView: View {
     /// Review of #268 (M2): the latest Exported load; an older one's answer is dropped.
     @State private var exportedHistoryGeneration = 0
     @State private var queueLoadedOnce = false
+    /// RULEBOOK §2: the three lists and their counts follow other people's sign-offs and exports while they are on the screen.
+    @State private var liveQueries = TimesheetListQueries.none
+    /// The list is not drawn again under an open timesheet: that could take the timesheet's row away, and its page with it.
+    @State private var isOnScreen = false
     @State private var exportedSearch = ""
     @State private var exportedSort = "dateNewest"
     @State private var exportedRunKey = "all"
@@ -5944,7 +5980,17 @@ struct OperativeTimesheetsView: View {
             await loadExportedHistory()
             openDeepLinkedTimesheetIfNeeded()
         }
+        .listensToTimesheetLists(
+            keyPrefix: "timesheets.team", firebaseBackend: firebaseBackend, queries: liveQueries, held: { isExporting }
+        ) {
+            guard isOnScreen else { return }
+            await loadQueue(changed: true)
+            guard isOnScreen else { return }
+            await loadExportedHistory(forceRefresh: true)
+        }
+        .onDisappear { isOnScreen = false }
         .onAppear {
+            isOnScreen = true
             rebuildAwaitingRows()
         }
         // Rows were built only on appear and after the first fetch. When the roster arrives or is replaced
@@ -6178,17 +6224,22 @@ struct OperativeTimesheetsView: View {
         return letters.isEmpty ? "U" : letters.uppercased()
     }
 
-    private func refreshFromCloud() async {
-        guard let orgId = firebaseBackend.currentOrganization?.firestoreDocumentId else { return }
+    /// The people whose sheets the lists read.
+    private var listedUsers: [AppUser] {
         var users = managerScopeUsers
         if let extra = extraReviewUser, !users.contains(where: { $0.id == extra.id }) {
             users.append(extra)
         }
+        return users
+    }
+
+    private func refreshFromCloud() async {
+        guard let orgId = firebaseBackend.currentOrganization?.firestoreDocumentId else { return }
         let prefetchWeeks = TimesheetDraftStore.weeksToPrefetchForManagerReview(
             settings: settings,
             extraWeekStart: week.start
         )
-        for user in users {
+        for user in listedUsers {
             for weekStart in prefetchWeeks {
                 // Sheets under an older document id come with the list read below.
                 _ = await TimesheetDraftStore.refreshFromCloud(
@@ -6200,6 +6251,13 @@ struct OperativeTimesheetsView: View {
                 )
             }
         }
+        await loadQueue()
+    }
+
+    /// `changed`: a sheet changed while the lists were on the screen.
+    private func loadQueue(changed: Bool = false) async {
+        guard let orgId = firebaseBackend.currentOrganization?.firestoreDocumentId else { return }
+        let users = listedUsers
         // RULEBOOK 1.66.0 §8: every stored sheet of these people, under every id they go by (`personIdSet`), however old.
         let roster = userStore.organizationUsers
         var loadError: String?
@@ -6211,7 +6269,12 @@ struct OperativeTimesheetsView: View {
         } catch {
             loadError = UserTimesheetQueueRulebook.loadFailedMessage
         }
+        // Read into this phone's copy; drawn when the list comes back.
+        if changed && !isOnScreen { return }
         await MainActor.run {
+            liveQueries = UserTimesheetQueueRulebook.listQueries(
+                users: users, roster: roster, recentRunSettings: isAdminViewer ? settings : nil, exportedUsers: usersForExportedHistory()
+            )
             queueLoadError = loadError
             queueLoadedOnce = true
             rebuildAwaitingRows()
@@ -6904,8 +6967,20 @@ private enum ExportedTimesheetHistoryLoader {
     }
 
     /// Web #414c / review of #414: the organisation's `deletedPeople` records (admins and managers may read them), never
-    /// waiting more than 5 s. A refused, failed or slow read gives [] (the rows keep "Unknown person · <hint>").
+    /// waiting more than 5 s. A refused, failed or slow read gives [] (the rows keep "Unknown person · <hint>"). The names
+    /// are kept for `cacheSeconds`, so a list that follows other people's exports does not read them again each time.
     static func formerPeople(firebaseBackend: FirebaseBackend, organizationId: String) async -> [[String: Any]] {
+        if let held = formerPeopleHeld, held.organizationId == organizationId, Date().timeIntervalSince(held.at) < cacheSeconds {
+            return held.rows
+        }
+        let rows = await readFormerPeople(firebaseBackend: firebaseBackend, organizationId: organizationId)
+        if !rows.isEmpty { formerPeopleHeld = (organizationId, rows, Date()) }
+        return rows
+    }
+
+    private static var formerPeopleHeld: (organizationId: String, rows: [[String: Any]], at: Date)?
+
+    private static func readFormerPeople(firebaseBackend: FirebaseBackend, organizationId: String) async -> [[String: Any]] {
         await withTaskGroup(of: [[String: Any]]?.self) { group -> [[String: Any]] in
             group.addTask { await firebaseBackend.loadFormerPeople(organizationId: organizationId) }
             group.addTask {
@@ -6922,6 +6997,7 @@ private enum ExportedTimesheetHistoryLoader {
     static func invalidate() {
         cache.removeAll()
         inFlight.removeAll()
+        FirebaseBackend.forgetExportedTimesheets()
     }
 
     /// `users` is `UserStore.exportedTimesheetHistoryUsers(viewer:)`; `extraWeekStart` a pay run this device's own copies
@@ -6948,7 +7024,9 @@ private enum ExportedTimesheetHistoryLoader {
             rosterLoaded: rosterLoaded,
             extraWeekStart: extraWeekStart
         )
-        if !forceRefresh {
+        if forceRefresh {
+            FirebaseBackend.forgetExportedTimesheets()
+        } else {
             if let entry = cache[key], now.timeIntervalSince(entry.at) < cacheSeconds { return entry.rows }
             if let running = inFlight[key] { return await running.value }
         }

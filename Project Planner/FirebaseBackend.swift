@@ -12992,6 +12992,11 @@ extension FirebaseBackend {
         return rows
     }
 
+    /// A sheet was exported or changed: the next list reads again.
+    static func forgetExportedTimesheets() {
+        exportedTimesheetsMemo.removeAll()
+    }
+
     static let exportedHistoryMemoSeconds: TimeInterval = 20
     /// The end of a Firestore document-id prefix range: U+F8FF, the highest code point used in ids.
     static let documentIdPrefixEnd = "\u{F8FF}"

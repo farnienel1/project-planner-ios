@@ -472,7 +472,7 @@ extension FirebaseBackend {
             try await org.collection("settings").whereField("userId", isEqualTo: id).getDocuments()
                 .documents.map { (documentId: $0.documentID, data: $0.data()) }
         }
-        let unread = FigureDates.unread("settings", documents.map(\.data))
+        let unread = FigureDates.unread("settings", documents.map { $0.data })
         guard unread.isEmpty else { throw FigureDates.unreadError(unread) }
         // RULEBOOK 1.55.0 §8: a revision copies its pay run's entries — list each pay run once, from its latest version
         // (`timesheetLatestVersion`), never the original and its revisions side by side.

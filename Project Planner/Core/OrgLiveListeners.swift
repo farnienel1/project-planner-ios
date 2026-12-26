@@ -341,6 +341,8 @@ extension FirebaseBackend {
         /// RULEBOOK 1.56.0: asked before a failed listener is attached again; false means its owner has planned a
         /// different read meanwhile (the annual-leave plan narrowed), so the old query is never attached again.
         stillWanted: (@MainActor () -> Bool)? = nil,
+        /// The rules refused this query (a screen that asks several can then ask narrower ones).
+        onRefused: (@MainActor () -> Void)? = nil,
         query makeQuery: @escaping (DocumentReference) -> Query,
         onChange: @escaping @MainActor (_ rows: LiveDocumentRows, _ fromCache: Bool) -> Void
     ) {
@@ -368,8 +370,10 @@ extension FirebaseBackend {
                         afterFailures: failures,
                         permissionDenied: LiveListenerAttachPolicy.isPermissionDenied(error)
                     ) : nil
+                    let denied = LiveListenerAttachPolicy.isPermissionDenied(error)
                     Task { @MainActor [weak self] in
                         if let value = token.value { registry.remove(key: key, token: value) }
+                        if denied { onRefused?() }
                         guard let delay else { return }
                         try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
                         guard let self, self.isAuthenticated,
@@ -381,6 +385,7 @@ extension FirebaseBackend {
                             targetSuffix: targetSuffix,
                             retryOnFailure: true,
                             stillWanted: stillWanted,
+                            onRefused: onRefused,
                             query: makeQuery,
                             onChange: onChange
                         )
@@ -559,7 +564,7 @@ nonisolated enum IOSLiveListenerCoverage {
         "projects": "ProjectStore.startLiveUpdates (key projects)",
         "smallWorks": "ProjectStore.startLiveUpdates (key smallWorks)",
         "holidayBookings": "HolidayStore live listener (key holidayBookings)",
-        "timesheets": "InvoicingView open sheet (listenOrganizationDocument settings/timesheet_*)",
+        "timesheets": "InvoicingView open sheet (listenOrganizationDocument settings/timesheet_*) and lists (listensToTimesheetLists)",
         "operatives": "OperativeStore.startLiveUpdates (key operatives)",
         "managers": "OperativeStore.startLiveUpdates (key managers)",
         "clients": "ProjectStore.startLiveUpdates (key clients)",

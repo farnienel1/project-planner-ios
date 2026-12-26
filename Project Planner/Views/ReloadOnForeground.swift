@@ -71,6 +71,7 @@ private struct ListensWhileOpenQueriesModifier: ViewModifier {
     let keyPrefix: String
     let firebaseBackend: FirebaseBackend
     let queries: [(key: String, query: (DocumentReference) -> Query)]
+    let onRefused: (@MainActor (_ queryKey: String) -> Void)?
     let onRows: @MainActor (_ queryKey: String, _ rows: LiveDocumentRows) -> Void
 
     @State private var attachedKeys: Set<String> = []
@@ -103,9 +104,11 @@ private struct ListensWhileOpenQueriesModifier: ViewModifier {
         for entry in queries {
             let queryKey = entry.key
             let onRows = onRows
+            let onRefused = onRefused
             firebaseBackend.listenOrganizationQuery(
                 key: listenerKey(queryKey),
                 organizationId: orgId,
+                onRefused: { onRefused?(queryKey) },
                 query: entry.query
             ) { rows, fromCache in
                 // Only server data: a cache snapshot is what the screen already loaded.
@@ -151,12 +154,14 @@ extension View {
 
     /// While this view is on screen it holds one listener per entry of `queries` (keys `keyPrefix.<entry key>`) under the
     /// open organisation, for the `LIVE_COLLECTIONS` row `collectionId`; each server snapshot hands that entry's rows to
-    /// `onRows`. Entries that leave `queries` are removed; all are removed when the view disappears.
+    /// `onRows` (`onRefused`: the rules refused it). Entries that leave `queries` are removed; all are removed when the
+    /// view disappears.
     func listensWhileOpen(
         _ collectionId: String,
         keyPrefix: String,
         firebaseBackend: FirebaseBackend,
         queries: [(key: String, query: (DocumentReference) -> Query)],
+        onRefused: (@MainActor (_ queryKey: String) -> Void)? = nil,
         onRows: @escaping @MainActor (_ queryKey: String, _ rows: LiveDocumentRows) -> Void
     ) -> some View {
         modifier(ListensWhileOpenQueriesModifier(
@@ -164,6 +169,7 @@ extension View {
             keyPrefix: keyPrefix,
             firebaseBackend: firebaseBackend,
             queries: queries,
+            onRefused: onRefused,
             onRows: onRows
         ))
     }
