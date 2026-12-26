@@ -138,4 +138,21 @@ final class OperativeJobReadsTests: XCTestCase {
         XCTAssertEqual(JobAccessContext.jobDocumentIds(enforced: true), [])
         XCTAssertEqual(JobAccessContext.jobDocumentIds(enforced: false), [])
     }
+
+    /// A job an operative last worked on before this week left their Projects list: the list knew only the bookings of the
+    /// launch window. It asks for all their own bookings when it opens, and only for somebody who reads just their own.
+    func testAnOperativesListsReadAllTheirOwnBookings() throws {
+        XCTAssertTrue(WorksListOwnHistory.isNeeded(for: viewer(operative: true)))
+        XCTAssertFalse(WorksListOwnHistory.isNeeded(for: viewer(manager: true)))
+        XCTAssertFalse(WorksListOwnHistory.isNeeded(for: nil), "the profile is not known yet: never everybody's archive")
+        let plan = try XCTUnwrap(CanonicalBusinessEngine.bookingQueryPlan(viewer(operative: true), visibleJobIds: [], ownBookingIds: [uid]))
+        let queries = try XCTUnwrap(plan["queries"] as? [[String: Any]])
+        XCTAssertEqual(queries.compactMap { $0["kind"] as? String }, ["own"], "one query for the person's own bookings")
+
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        for name in ["ProjectsView", "SmallWorksView"] {
+            let source = try String(contentsOf: root.appendingPathComponent("Project Planner/Views/\(name).swift"), encoding: .utf8)
+            XCTAssertTrue(source.contains("await WorksListOwnHistory.load(firebaseBackend: firebaseBackend,"), name)
+        }
+    }
 }

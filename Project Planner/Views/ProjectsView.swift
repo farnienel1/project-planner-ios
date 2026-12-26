@@ -274,6 +274,9 @@ struct ProjectsView: View {
                 openPendingCatalogueJob()
                 refreshMyWorksListener()
             }
+            .task(id: firebaseBackend.currentOrganization?.firestoreDocumentId) {
+                await WorksListOwnHistory.load(firebaseBackend: firebaseBackend, bookingStore: bookingStore, managerScheduleStore: managerScheduleStore)
+            }
             .onChange(of: firebaseBackend.currentOrganization?.firestoreDocumentId) { _, _ in
                 // Organisation context: a switch re-subscribes; the previous company's picks are never shown.
                 refreshMyWorksListener()
