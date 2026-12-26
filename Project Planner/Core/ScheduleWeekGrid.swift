@@ -122,8 +122,9 @@ enum ScheduleWeekGrid {
             users: users,
             resolve: resolve
         )
+        let kept = StaffEmailIdentity.KeptAccounts(users)
         return buckets.map { bucket in
-            person(from: bucket, operatives: operatives, users: users)
+            person(from: bucket, operatives: operatives, users: users, kept: kept)
         }
         // RULEBOOK 1.44.0 §21 (owner decision 14 Nov, question H option 1): a booking whose id names nobody this device
         // has loaded is never hidden. Its row reads `scheduleRowPerson`'s label ("Unknown person · 6A9632BA") with the
@@ -369,10 +370,11 @@ enum ScheduleWeekGrid {
     private static func person(
         from bucket: StaffEmailIdentity.SchedulePersonBucket,
         operatives: [Operative],
-        users: [AppUser]
+        users: [AppUser],
+        kept: StaffEmailIdentity.KeptAccounts
     ) -> ScheduleWeekPerson {
         let accounts = accounts(for: bucket, operatives: operatives, users: users)
-        let leading = leadingAccount(accounts)
+        let leading = leadingAccount(kept.onePerEmail(accounts))
         // RULEBOOK 1.102.0 §11 (web `preferBookableAccount`, review of #486 N3): a kept pending invite placeholder gives
         // way to the person's live signed-up account on the same email (or the one listing it in `formerUserIds`); an
         // account still not `isBookablePerson` leaves the row without Quick Add. A row with no account is a catalogue
@@ -398,7 +400,7 @@ enum ScheduleWeekGrid {
                 ?? bucket.key,
             name: role == .unknown
                 ? unresolvedLabel(bucket: bucket, operatives: operatives, users: users)
-                : displayName(account: leading?.user, bucket: bucket, operatives: operatives, users: users),
+                : displayName(account: leading?.user, bucket: bucket, operatives: operatives, users: users, kept: kept),
             role: role,
             operativeIds: operativeIds,
             userIds: userIds,
@@ -431,16 +433,18 @@ enum ScheduleWeekGrid {
         account: AppUser?,
         bucket: StaffEmailIdentity.SchedulePersonBucket,
         operatives: [Operative],
-        users: [AppUser]
+        users: [AppUser],
+        kept: StaffEmailIdentity.KeptAccounts
     ) -> String {
         if let account {
             let name = account.fullName.trimmingCharacters(in: .whitespacesAndNewlines)
             if !name.isEmpty { return name }
         }
-        return StaffEmailIdentity.bucketDisplayName(bucket, operatives: operatives, users: users)
+        return StaffEmailIdentity.bucketDisplayName(bucket, operatives: operatives, users: users, kept: kept)
     }
 
-    /// Admin wins, then manager, then the preferred remaining account.
+    /// `users`: the row's accounts, one per email (`KeptAccounts`), so the level shown is the kept account's, as on web.
+    /// Among accounts on different emails: admin wins, then manager, then the preferred remaining account.
     private static func leadingAccount(_ users: [AppUser]) -> (role: ScheduleWeekAccountRole, user: AppUser)? {
         let admins = users.filter(\.isRosterAdmin)
         if let user = StaffEmailIdentity.preferredUser(admins) {

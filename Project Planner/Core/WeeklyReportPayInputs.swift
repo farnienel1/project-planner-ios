@@ -196,19 +196,19 @@ enum WeeklyReportPayInputs {
         return row
     }
 
-    /// One person per kept users document (same-email documents folded in, `StaffEmailIdentity.preferredUser`) and one
+    /// One person per kept users document (same-email documents folded in, `StaffEmailIdentity.KeptAccounts`) and one
     /// per catalogue `operatives` row with no account. Each person's ids are `overtimePersonIds` plus the same-email ids
     /// and every stored booking person id the app's booking resolver (`resolveBookingPerson`) gives them.
     private static func buildPeople(_ s: Sources, labour: [Booking], manager: [ManagerSiteBooking]) -> [String: Person] {
         var people: [String: Person] = [:]
         var extraIds: [String: Set<String>] = [:]
 
+        let keptAccounts = StaffEmailIdentity.KeptAccounts(s.users)
         func kept(_ user: AppUser) -> AppUser {
-            StaffEmailIdentity.preferredUser(sharing: user.email, in: s.users) ?? user
+            keptAccounts.account(sharing: user.email) ?? user
         }
         func accountFor(_ operative: Operative) -> AppUser? {
-            guard !operative.email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-            return StaffEmailIdentity.preferredUser(sharing: operative.email, in: s.users)
+            keptAccounts.account(sharing: operative.email)
         }
         func addUser(_ user: AppUser) -> String {
             let keptUser = kept(user)
