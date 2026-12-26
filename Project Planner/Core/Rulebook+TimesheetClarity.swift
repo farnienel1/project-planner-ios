@@ -346,6 +346,38 @@ extension SignedTimesheetChanges {
 }
 
 extension CanonicalBusinessEngine {
+    /// RULEBOOK 1.181.0 §8 (P765) `timesheetGenerateButton({ signed, lineManagerSigns, signedOff, loadingText, change }).reason`:
+    /// the line under a grey "Generate Timesheet". `signedOff`: every signature is on the sheet and nothing changed since.
+    /// `beingRebuilt` is left out (when the button can be pressed is the screen's, unchanged). Nil when it can be pressed.
+    nonisolated static func timesheetGenerateButtonReason(
+        signed: Bool,
+        lineManagerSigns: Bool,
+        signedOff: Bool,
+        loadingText: String?,
+        change: RulebookSignedTimesheetChange?
+    ) -> String? {
+        let input: [String: Any] = [
+            "signed": signed,
+            "lineManagerSigns": lineManagerSigns,
+            "signedOff": signedOff,
+            "loadingText": RulebookJSON.orNull(loadingText),
+            "change": change.map { $0.scriptJSON as Any } ?? NSNull(),
+        ]
+        if let answer = callJSON("timesheetGenerateButton", arguments: [input]) as? [String: Any] {
+            return answer["reason"] as? String
+        }
+        // No answer from the script: the lines the iPhone had before 1.181.0.
+        if signedOff { return loadingText }
+        if !signed {
+            return lineManagerSigns
+                ? "Add any expenses or price work, then sign your timesheet. Your line manager will counter-sign before you can generate it."
+                : "Add any expenses or price work, then confirm and approve your timesheet to unlock Generate Timesheet."
+        }
+        return lineManagerSigns
+            ? "Timesheet pending manager signature — Generate Timesheet unlocks after your line manager counter-signs."
+            : "Re-sign your timesheet to generate it."
+    }
+
     /// RULEBOOK 1.100.0 `timesheetReviewerChangesForPerson({ sheet, liveBookings, jobs, roster, timeZone })`: the
     /// "Changed by your line manager" card, in the `signedTimesheetChangeDetails` shape. Empty when the script did not
     /// answer.

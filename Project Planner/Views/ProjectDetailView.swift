@@ -5146,7 +5146,9 @@ private struct EditProjectTaskView: View {
     @EnvironmentObject var userStore: UserStore
     @EnvironmentObject var firebaseBackend: FirebaseBackend
     
-    let task: ProjectTask
+    /// The task as it was when this form opened, kept while a colleague saves it: only what this person changed since is
+    /// written (`taskEditFields`).
+    @State private var task: ProjectTask
     let project: Project
     @Binding var isPresented: Bool
     
@@ -5202,7 +5204,7 @@ private struct EditProjectTaskView: View {
     }
     
     init(task: ProjectTask, project: Project, isPresented: Binding<Bool>) {
-        self.task = task
+        _task = State(initialValue: task)
         self.project = project
         self._isPresented = isPresented
         
@@ -5487,19 +5489,18 @@ private struct EditProjectTaskView: View {
         
         saveError = nil
         Task {
-            let current = taskStore.tasks.first(where: { $0.id == task.id }) ?? task
-            var updatedTask = current
+            var updatedTask = task
             updatedTask.title = trimmedTitle
             updatedTask.details = detailsValue
             updatedTask.items = items
             // RULEBOOK 1.89.0 §34 bug B4: an edit never resets ticks; only ticks on removed items go.
-            updatedTask.completedItemIds = TaskRulebook.checklistAfterEdit(items: items, completedItemIds: current.completedItemIds)
+            updatedTask.completedItemIds = TaskRulebook.checklistAfterEdit(items: items, completedItemIds: task.completedItemIds)
             // The day is the organisation's, as every list reads it; a day not changed here keeps its stored value.
             updatedTask.dueDate = OrganizationRulebookContext.pickedDay(dueDate, stored: task.dueDate)
             updatedTask.priority = priority
             // Bug B7: To do / In progress only; a completed task keeps Completed and its who / when.
-            let nextStatus = TaskRulebook.editStatus(stored: current.status, chosen: status)
-            if nextStatus != current.status {
+            let nextStatus = TaskRulebook.editStatus(stored: task.status, chosen: status)
+            if nextStatus != task.status {
                 guard let changed = TaskRulebook.applyingStatus(nextStatus, to: updatedTask, by: userStore.currentUser?.fullName ?? "") else {
                     isSaving = false
                     saveError = "Couldn't save. The app's rules did not load — close and reopen the app, then try again."
@@ -5515,7 +5516,7 @@ private struct EditProjectTaskView: View {
             updatedTask.assignedManagerIds = Array(selectedManagers)
             updatedTask.assignedManagerId = selectedManagers.first
             
-            let ok = await taskStore.updateTaskReportingError(updatedTask)
+            let ok = await taskStore.updateTaskReportingError(updatedTask, opened: task)
             isSaving = false
             if ok {
                 isPresented = false
@@ -5567,8 +5568,9 @@ private enum CompleteTaskUXPalette {
 struct TaskCompletionPopupView: View {
     let task: ProjectTask
     @Binding var isPresented: Bool
-    /// completionNotes may be nil or empty when the user leaves notes blank.
-    let onComplete: (String, [String], [String], String?) -> Void
+    /// The task as this step opened, then who completed it, photos, files and notes. completionNotes may be nil or empty
+    /// when the user leaves notes blank.
+    let onComplete: (ProjectTask, String, [String], [String], String?) -> Void
     
     @EnvironmentObject var firebaseBackend: FirebaseBackend
     @EnvironmentObject var userStore: UserStore
@@ -5588,8 +5590,19 @@ struct TaskCompletionPopupView: View {
     /// RULEBOOK 1.50.0 §24 (review of #235): a picked photo the rulebook refused (over 40 MB / 50 MP).
     @State private var photoRefusal: String?
     
-    private var displayTask: ProjectTask {
-        taskStore.tasks.first(where: { $0.id == task.id }) ?? task
+    /// The task as it was when this step opened, kept while a colleague saves it: only what differs from it is this
+    /// person's change (RULEBOOK 1.174.0 §34 `taskEditFields`), so a photo added meanwhile is never read as taken off.
+    @State private var displayTask: ProjectTask
+
+    init(
+        task: ProjectTask,
+        isPresented: Binding<Bool>,
+        onComplete: @escaping (ProjectTask, String, [String], [String], String?) -> Void
+    ) {
+        self.task = task
+        self._isPresented = isPresented
+        self.onComplete = onComplete
+        _displayTask = State(initialValue: task)
     }
     
     /// RULEBOOK 1.89.0 §34 `taskCompleteStep` (F2, F25): Complete needs every real item ticked; no row is made from
@@ -6121,7 +6134,7 @@ struct TaskCompletionPopupView: View {
             if complete {
                 await MainActor.run {
                     isUploading = false
-                    onComplete(completedBy, imageURLs, fileURLs, notesOut)
+                    onComplete(displayTask, completedBy, imageURLs, fileURLs, notesOut)
                     isPresented = false
                 }
                 return
@@ -6134,7 +6147,7 @@ struct TaskCompletionPopupView: View {
             updatedTask.completionFiles = fileURLs
             updatedTask.completionNotes = notesOut
             updatedTask.updatedAt = Date()
-            let ok = await taskStore.updateTaskReportingError(updatedTask)
+            let ok = await taskStore.updateTaskReportingError(updatedTask, opened: displayTask)
             
             await MainActor.run {
                 isUploading = false
@@ -6576,8 +6589,9 @@ struct CompletedTaskDetailView: View {
         case .complete:
             showingCarryOut = true
         case .start, .reopen:
+            let opened = displayTask
             guard let status = TaskRulebook.actionStatus(action),
-                  let updated = TaskRulebook.applyingStatus(status, to: displayTask, by: userStore.currentUser?.fullName ?? "") else {
+                  let updated = TaskRulebook.applyingStatus(status, to: opened, by: userStore.currentUser?.fullName ?? "") else {
                 actionError = "Couldn't save. The app's rules did not load — close and reopen the app, then try again."
                 Feedback.saved(false)
                 return
@@ -6585,7 +6599,7 @@ struct CompletedTaskDetailView: View {
             actionBusy = true
             actionError = nil
             Task {
-                let ok = await taskStore.updateTaskReportingError(updated)
+                let ok = await taskStore.updateTaskReportingError(updated, opened: opened)
                 actionBusy = false
                 if !ok { actionError = taskStore.lastWriteError }
                 Feedback.saved(ok)
@@ -6784,9 +6798,9 @@ struct CompletedTaskDetailView: View {
                 TaskCompletionPopupView(
                     task: displayTask,
                     isPresented: $showingCarryOut,
-                    onComplete: { completedBy, images, files, notes in
+                    onComplete: { opened, completedBy, images, files, notes in
                         Task {
-                            await applyCompletion(completedBy: completedBy, images: images, files: files, notes: notes)
+                            await applyCompletion(of: opened, completedBy: completedBy, images: images, files: files, notes: notes)
                         }
                     }
                 )
@@ -7275,9 +7289,10 @@ struct CompletedTaskDetailView: View {
         return decoded.components(separatedBy: "/").last ?? "File"
     }
 
-    private func applyCompletion(completedBy: String, images: [String], files: [String], notes: String?) async {
+    /// `opened` is the task as the complete step opened it: a photo a colleague added meanwhile stays (`taskEditFields`).
+    private func applyCompletion(of opened: ProjectTask, completedBy: String, images: [String], files: [String], notes: String?) async {
         // RULEBOOK 1.89.0 §34: who and when from `taskStatusChangeFields`; ticks are the real items (F25), older kept.
-        guard var updatedTask = TaskRulebook.applyingStatus(.completed, to: displayTask, by: completedBy) else {
+        guard var updatedTask = TaskRulebook.applyingStatus(.completed, to: opened, by: completedBy) else {
             actionError = "Couldn't save. The app's rules did not load — close and reopen the app, then try again."
             Feedback.saved(false)
             return
@@ -7289,7 +7304,7 @@ struct CompletedTaskDetailView: View {
         updatedTask.completionFiles = files
         updatedTask.completionNotes = notes
         updatedTask.updatedAt = Date()
-        guard await taskStore.updateTaskReportingError(updatedTask) else {
+        guard await taskStore.updateTaskReportingError(updatedTask, opened: opened) else {
             actionError = taskStore.lastWriteError
             Feedback.saved(false)
             return

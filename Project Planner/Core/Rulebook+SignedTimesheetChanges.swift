@@ -455,6 +455,29 @@ enum SignedTimesheetChangeInputs {
         return sheet
     }
 
+    /// RULEBOOK 1.183.0 §8: another stored timesheet of the person, with the fields `ownTimesheetManagerBookings` reads
+    /// (`OwnTimesheetSheet`) as they are stored. A signed copy this app made names its bookings by their in-app id, so
+    /// those are spelled as Firestore stores them, as in `sheet`.
+    static func otherStoredSheet(_ data: [String: Any], keys: [UUID: String]) -> [String: Any] {
+        var sheet: [String: Any] = [:]
+        for field in ["operativeSignedAt", "managerSignedAt", "approvedAt", "exportedAt", "invoiceGeneratedAt",
+                      "operativeSignedBookings", "reviewerBookingEdits"] {
+            if let value = data[field] { sheet[field] = FirebaseBackend.firestoreJSON(value) }
+        }
+        if let copy = data["weeklyReportOverride"] as? [String: Any] {
+            let lines = (copy["lines"] as? [Any] ?? []).compactMap { $0 as? [String: Any] }
+            sheet["weeklyReportOverride"] = ["lines": lines.map { line -> [String: Any] in
+                let id = line["id"] as? String ?? ""
+                return [
+                    "id": id,
+                    "bookingId": storedBookingId(line["bookingId"] as? String, keys: keys) ?? NSNull(),
+                    "bookingCollection": collection(forLineId: id, fallback: line["bookingCollection"] as? String),
+                ]
+            }] as [String: Any]
+        }
+        return sheet
+    }
+
     /// The collector's lines in the rule's line shape (`SignedTimesheetLine`).
     static func liveLines(_ lines: [TimesheetPayrollLineItem], keys: [UUID: String]) -> [[String: Any]] {
         lines.map { line in

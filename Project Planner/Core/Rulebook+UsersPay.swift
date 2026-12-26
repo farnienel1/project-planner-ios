@@ -363,55 +363,120 @@ extension CanonicalBusinessEngine {
 
     /// `payRateRequiredError({ employmentType, payBasis, dayRate, hourlyRate })` for a person as they will be saved
     /// (`employmentType` is the new type, also for a dated change). Nil when the save may go ahead, or when the script
-    /// did not answer.
+    /// did not answer. `visitor` (1.181.0, P811) is `{ organizationId, homeOrganizationId, opened }`: somebody whose own
+    /// company is another one can have no rate here, and a save that leaves their type and pay as opened is not refused.
     nonisolated static func payRateRequiredError(
         employmentType: String?,
         payBasis: String?,
         dayRate: Double?,
-        hourlyRate: Double?
+        hourlyRate: Double?,
+        visitor: [String: Any]? = nil
     ) -> String? {
-        let input: [String: Any] = [
+        let input = payRateRequiredInput(employmentType: employmentType, payBasis: payBasis, dayRate: dayRate, hourlyRate: hourlyRate)
+        var arguments: [Any] = [input]
+        if let visitor { arguments.append(visitor) }
+        return callJSON("payRateRequiredError", arguments: arguments) as? String
+    }
+
+    /// One person as `payRateRequiredError` reads them, the one saved and the one opened alike.
+    nonisolated static func payRateRequiredInput(
+        employmentType: String?,
+        payBasis: String?,
+        dayRate: Double?,
+        hourlyRate: Double?
+    ) -> [String: Any] {
+        [
             "employmentType": employmentType ?? NSNull(),
             "payBasis": payBasis ?? NSNull(),
             "dayRate": dayRate.map { $0 as Any } ?? NSNull(),
             "hourlyRate": hourlyRate.map { $0 as Any } ?? NSNull(),
         ]
-        return callJSON("payRateRequiredError", arguments: [input]) as? String
     }
 
-    /// `usersMissingPayRate(roster)`: ids of active self-employed people with no rate above 0. Nil when the script
-    /// did not answer.
-    nonisolated static func usersMissingPayRate(roster: [[String: Any]]) -> [String]? {
-        callJSON("usersMissingPayRate", arguments: [roster]) as? [String]
+    /// RULEBOOK 1.184.0 §8, §11 `organizationUsersMissingPayRate`: ids of active self-employed people with no rate above 0 in
+    /// the open company (the rate somebody has at another company is none here; while `privatePay` is off they are not
+    /// listed, because it is changed there). `payProfiles` are documents as stored, by id. Nil when the script did not
+    /// answer.
+    nonisolated static func organizationUsersMissingPayRate(
+        organizationId: String,
+        privatePay: Bool,
+        roster: [[String: Any]],
+        payProfiles: [String: [String: Any]]
+    ) -> [String]? {
+        let parsed = payProfiles.compactMap { id, profile in
+            callJSON("parsePayProfileDocument", arguments: [id, FirebaseBackend.firestoreJSON(profile)])
+        }
+        let input: [String: Any] = [
+            "organizationId": organizationId,
+            "privatePay": privatePay,
+            "roster": roster,
+            "payProfiles": parsed,
+        ]
+        return callJSON("organizationUsersMissingPayRate", arguments: [input]) as? [String]
     }
 }
 
 /// Manage Users inputs for the 1.14.0 pay-rate rule. Swift only maps fields; the rule is `payRateRequiredError` /
-/// `usersMissingPayRate` above.
+/// `organizationUsersMissingPayRate` above.
 @MainActor
 enum PayRateRequiredRulebook {
     /// `payRateRequiredError` for a person as they will be saved: their employment type (the draft's new type) and
-    /// the rate on the single rate field, read with the stored basis (`readStoredRates`).
-    static func error(employmentType: EmploymentType, payBasis: String, amount: Double?) -> String? {
-        CanonicalBusinessEngine.payRateRequiredError(
+    /// the rate on the single rate field, read with the stored basis (`readStoredRates`). `opened` is the record Edit
+    /// User started from (1.181.0, P811): with the open company it is the rule's `visitor`. Nil in Add user.
+    static func error(
+        employmentType: EmploymentType,
+        payBasis: String,
+        amount: Double?,
+        opened: AppUser? = nil,
+        openOrganizationId: String? = nil
+    ) -> String? {
+        let visitor: [String: Any]? = opened.map { person in
+            let stored = UserStore.storedPay(of: person)
+            return [
+                "organizationId": openOrganizationId ?? NSNull(),
+                "homeOrganizationId": person.storedOrganizationId ?? NSNull(),
+                "opened": CanonicalBusinessEngine.payRateRequiredInput(
+                    employmentType: person.employmentType.rawValue,
+                    payBasis: stored.basis,
+                    dayRate: stored.basis == "hourly" ? nil : stored.amount,
+                    hourlyRate: stored.basis == "hourly" ? stored.amount : nil
+                ),
+            ]
+        }
+        return CanonicalBusinessEngine.payRateRequiredError(
             employmentType: employmentType.rawValue,
             payBasis: payBasis,
             dayRate: payBasis == "hourly" ? nil : amount,
-            hourlyRate: payBasis == "hourly" ? amount : nil
+            hourlyRate: payBasis == "hourly" ? amount : nil,
+            visitor: visitor
         )
     }
 
-    /// One `usersMissingPayRate` roster row: the line-manager roster row (ids, email, names, `isActive`) plus the
-    /// stored pay fields.
+    /// One `organizationUsersMissingPayRate` roster row: the line-manager roster row (ids, email, names, `isActive`) plus
+    /// the stored pay fields and the company the account names (`storedOrganizationId`).
     static func row(_ user: AppUser) -> [String: Any] {
         var row = LineManagerRulebook.row(user)
         for (key, value) in user.payProfileFieldsJSON { row[key] = value }
+        row["organizationId"] = user.storedOrganizationId.map { $0 as Any } ?? NSNull()
         return row
     }
 
-    /// `usersMissingPayRate(roster)` as roster users, in roster order. Empty when the script did not answer.
-    static func usersMissingPayRate(_ users: [AppUser]) -> [AppUser] {
-        guard let ids = CanonicalBusinessEngine.usersMissingPayRate(roster: users.map { row($0) }) else { return [] }
+    /// `organizationUsersMissingPayRate` as roster users, in roster order. Empty when the script did not answer. The
+    /// roster holds everybody's pay with their pay profile laid over already, so only the profiles of people whose
+    /// account names another company are sent with it.
+    static func usersMissingPayRate(
+        _ users: [AppUser],
+        organizationId: String = "",
+        privatePay: Bool = false,
+        payProfiles: [String: [String: Any]] = [:]
+    ) -> [AppUser] {
+        var sent: [String: [String: Any]] = [:]
+        for user in users where !organizationId.isEmpty && (user.storedOrganizationId ?? organizationId) != organizationId {
+            for id in [user.id] + user.formerUserIds { sent[id] = payProfiles[id] }
+        }
+        guard let ids = CanonicalBusinessEngine.organizationUsersMissingPayRate(
+            organizationId: organizationId, privatePay: privatePay, roster: users.map { row($0) }, payProfiles: sent
+        ) else { return [] }
         let missing = Set(ids.map { $0.lowercased() })
         return users.filter { missing.contains($0.id.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()) }
     }

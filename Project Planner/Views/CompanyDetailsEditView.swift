@@ -570,27 +570,21 @@ struct CompanyDetailsEditView: View {
         baselineRegionId = bankHolidayRegionId
     }
     
-    private func resolveMapCenter() async -> (Double, Double) {
-        if hasOfficeAddress {
-            let parts = [
-                officeAddressLine1.trimmingCharacters(in: .whitespacesAndNewlines),
-                officeAddressLine2.trimmingCharacters(in: .whitespacesAndNewlines),
-                officeCity.trimmingCharacters(in: .whitespacesAndNewlines),
-                officeCounty.trimmingCharacters(in: .whitespacesAndNewlines),
-                officePostcode.trimmingCharacters(in: .whitespacesAndNewlines)
-            ].filter { !$0.isEmpty }
-            let query = parts.joined(separator: ", ")
-            if !query.isEmpty, let coord = await GeocodingCacheService.shared.coordinate(for: query) {
-                return (coord.latitude, coord.longitude)
-            }
+    /// RULEBOOK 1.184.0 §4.1 (P111): where the company's map opens. The whole office address is looked up
+    /// (`companyMapCentreQuery`); without one, or when it is not found, the capital of the country (`companyMapCentre`).
+    private func resolveMapCenter() async -> CLLocationCoordinate2D? {
+        var found: CLLocationCoordinate2D?
+        if let query = CanonicalBusinessEngine.companyMapCentreQuery(
+            hasOfficeAddress: hasOfficeAddress,
+            officeAddressLine1: officeAddressLine1,
+            officeAddressLine2: officeAddressLine2,
+            officeCity: officeCity,
+            officeCounty: officeCounty,
+            officePostcode: officePostcode
+        ) {
+            found = await GeocodingCacheService.shared.coordinate(for: query)
         }
-        if countryCode.uppercased() == "GB" {
-            return (51.5074, -0.1278)
-        }
-        if let c = CountryCapitalDirectory.option(for: countryCode) {
-            return (c.latitude, c.longitude)
-        }
-        return (51.5074, -0.1278)
+        return CanonicalBusinessEngine.companyMapCentre(geocoded: found, countryCode: countryCode)
     }
     
     private func save() async {
@@ -601,7 +595,7 @@ struct CompanyDetailsEditView: View {
         isSaving = true
         errorMessage = nil
         successMessage = nil
-        let (lat, lon) = await resolveMapCenter()
+        let mapCenter = await resolveMapCenter()
         let regionToSave = CanonicalBusinessEngine.normalizeBankHolidayRegionId(bankHolidayRegionId)
         let regionChanged = bankHolidayRegionId != baselineRegionId || countryCode != baselineCountry
         do {
@@ -614,8 +608,8 @@ struct CompanyDetailsEditView: View {
                 officeCounty: hasOfficeAddress ? officeCounty : nil,
                 officePostcode: hasOfficeAddress ? officePostcode : nil,
                 countryCode: countryCode,
-                defaultLatitude: lat,
-                defaultLongitude: lon,
+                defaultLatitude: mapCenter?.latitude,
+                defaultLongitude: mapCenter?.longitude,
                 documentAbbreviation: documentAbbreviation,
                 bankHolidayRegionId: regionToSave
             )

@@ -4,6 +4,7 @@ import XCTest
 
 /// RULEBOOK 1.156.0 §28 `wholesalerFields`: a wholesaler save keeps what the phone does not know about a contact,
 /// also when the contact was stored without an id. Swift only passes the stored list as it is and writes the result.
+/// 1.174.0: only what this person changed since they opened the wholesaler is written, so a colleague's change stays.
 @MainActor
 final class WholesalerSaveTests: XCTestCase {
     private let made = Timestamp(seconds: 1_700_000_000, nanoseconds: 123_000_000)
@@ -23,10 +24,15 @@ final class WholesalerSaveTests: XCTestCase {
         try XCTUnwrap(payload["contacts"] as? [[String: Any]])
     }
 
+    /// The fields saving `item` writes over a document that is still as it was opened.
+    private func saveFields(_ item: Wholesaler, stored contacts: [[String: Any]]) throws -> [String: Any] {
+        try FirebaseBackend.wholesalerPayload(item, opened: try wholesaler(contacts), stored: ["name": "TEST-Supplies", "contacts": contacts])
+    }
+
     func testAContactStoredWithoutAnIdKeepsItsOtherFields() throws {
         var item = try wholesaler(storedContacts)
         item.contacts[0].phone = "07700 900123"
-        let payload = try FirebaseBackend.wholesalerPayload(item, storedContacts: storedContacts)
+        let payload = try saveFields(item, stored: storedContacts)
         let saved = try rows(payload)
         XCTAssertEqual(saved.count, 2)
         XCTAssertEqual(saved[0]["branch"] as? String, "TEST-Leeds")
@@ -41,7 +47,7 @@ final class WholesalerSaveTests: XCTestCase {
         var item = try wholesaler(storedContacts)
         item.contacts.append(WholesalerContact(name: "TEST-New", email: "new@test.com"))
         item.contacts.append(WholesalerContact(name: "TEST-Half", email: ""))
-        let saved = try rows(FirebaseBackend.wholesalerPayload(item, storedContacts: storedContacts))
+        let saved = try rows(saveFields(item, stored: storedContacts))
         XCTAssertEqual(saved.compactMap { $0["name"] as? String }, ["TEST-Sam", "TEST-No email", "TEST-New"])
         XCTAssertTrue(saved[2]["createdAt"] is Timestamp)
     }
@@ -56,14 +62,50 @@ final class WholesalerSaveTests: XCTestCase {
         var removed = try wholesaler(stored)
         removed.contacts = []
         for item in [blank, removed] {
-            let payload = try FirebaseBackend.wholesalerPayload(item, storedContacts: stored)
-            XCTAssertEqual(payload["name"] as? String, "TEST-Supplies")
-            XCTAssertEqual(try rows(payload).count, 0)
-            XCTAssertTrue(payload["primaryContactId"] is NSNull)
+            let fields = try saveFields(item, stored: stored)
+            XCTAssertNil(fields["name"], "the name was not changed, so it is not written")
+            XCTAssertEqual(try rows(fields).count, 0)
+            XCTAssertTrue(fields["primaryContactId"] is NSNull)
         }
-        XCTAssertEqual(try FirebaseBackend.wholesalerPayload(blank, storedContacts: stored)["trade"] as? String, "Electrical")
+        XCTAssertEqual(try saveFields(blank, stored: stored)["trade"] as? String, "Electrical")
         blank.name = " "
-        XCTAssertThrowsError(try FirebaseBackend.wholesalerPayload(blank, storedContacts: stored))
+        XCTAssertThrowsError(try saveFields(blank, stored: stored)) { error in
+            XCTAssertEqual(error.localizedDescription, "Add the wholesaler’s name.")
+        }
+    }
+
+    /// Ann opens the wholesaler with Sam; a colleague adds Col and the trade; Ann changes the address. Both changes are
+    /// kept: before, Ann's save wrote the list and the trade as her screen had opened them.
+    func testAColleaguesContactAndTradeStay() throws {
+        let sam: [String: Any] = ["id": "TEST-A", "name": "TEST-Sam", "email": "sam@test.com", "createdAt": made, "isPrimary": true]
+        let col: [String: Any] = ["id": "TEST-C", "name": "TEST-Col", "email": "col@test.com", "createdAt": made, "isPrimary": false]
+        let opened = try wholesaler([sam])
+        var form = opened
+        form.address = "1 High St"
+        let stored: [String: Any] = ["name": "TEST-Supplies", "trade": "Electrical", "contacts": [sam, col], "primaryContactId": "TEST-A", "createdAt": made]
+        let fields = try FirebaseBackend.wholesalerPayload(form, opened: opened, stored: stored)
+        XCTAssertEqual(fields["address"] as? String, "1 High St")
+        XCTAssertNil(fields["trade"], "the colleague's trade is not written over")
+        XCTAssertNil(fields["name"])
+        XCTAssertEqual(try rows(fields).compactMap { $0["name"] as? String }, ["TEST-Sam", "TEST-Col"])
+        XCTAssertEqual(try rows(fields)[1]["createdAt"] as? Timestamp, made)
+
+        // Taking Sam off takes off only Sam.
+        form.contacts = []
+        XCTAssertEqual(
+            try rows(FirebaseBackend.wholesalerPayload(form, opened: opened, stored: stored)).compactMap { $0["name"] as? String },
+            ["TEST-Col"]
+        )
+    }
+
+    /// A wholesaler that is not stored yet is written whole, whatever the screen opened with.
+    func testANewWholesalerIsWrittenWhole() throws {
+        let item = try wholesaler([["id": "TEST-A", "name": "TEST-Sam", "email": "sam@test.com", "createdAt": made]])
+        for opened in [nil, item] {
+            let fields = try FirebaseBackend.wholesalerPayload(item, opened: opened, stored: nil)
+            XCTAssertEqual(fields["name"] as? String, "TEST-Supplies")
+            XCTAssertEqual(try rows(fields).count, 1)
+        }
     }
 
     /// A time goes back to the server exactly: whole seconds and whole milliseconds, not the nearest `Date`.
@@ -82,6 +124,6 @@ final class WholesalerSaveTests: XCTestCase {
         let stored: [[String: Any]] = [["id": "TEST-A", "name": "TEST-Sam", "email": "sam@test.com", "phone": "1", "createdAt": made, "isPrimary": true]]
         var item = try wholesaler(stored)
         item.contacts[0].phone = ""
-        XCTAssertEqual(try rows(FirebaseBackend.wholesalerPayload(item, storedContacts: stored))[0]["phone"] as? String, "")
+        XCTAssertEqual(try rows(saveFields(item, stored: stored))[0]["phone"] as? String, "")
     }
 }

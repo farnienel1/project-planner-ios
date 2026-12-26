@@ -2,8 +2,8 @@ import FirebaseFirestore
 import XCTest
 @testable import Project_Planner
 
-/// RULEBOOK §1 (1.8.0, 1.9.0) `healthSafetyDocumentWriteFields`, `healthSafetySignatureRemovalWrites`: signing, removing,
-/// uploading and sending RAMS. Before, each wrote whole lists from the phone's copy, so a talk, person, document or
+/// RULEBOOK §1 (1.8.0, 1.9.0) `healthSafetyDocumentWriteFields`, `healthSafetySignatureRemovalWrites`: signing, removing
+/// and uploading. Before, each wrote whole lists from the phone's copy, so a talk, person, document or
 /// signature another device had added since was lost. Expected values checked in node against the packed script.
 final class HealthSafetyListSaveTests: XCTestCase {
     private let uploadedAt = Timestamp(seconds: 1_799_000_000, nanoseconds: 997_123_000)
@@ -94,38 +94,42 @@ final class HealthSafetyListSaveTests: XCTestCase {
     }
 
     func testUploadingKeepsWhatSomebodyElseUploaded() throws {
-        let talk = try write(.adding(["talks": [["id": "U1", "title": "Mine"]]]), stored)
+        let talk = try write(.upload(uploadedTalk("U1")), stored)
         XCTAssertEqual(ids(talk, "talks"), ["U1", "X", "-"])
         XCTAssertEqual((rows(talk, "talks")[1]["extra"] as? NSNumber)?.intValue, 7)
         XCTAssertEqual(Set(talk.set.keys), ["talks"])
 
-        let first = try write(.adding(["otherDocuments": [["id": "D1", "title": "Mine"]]]), nil)
+        let document = HealthSafetyUpload.otherDocument(
+            id: "D1", title: "Mine", trade: nil, siteWide: false, issuableToClient: true, fileURL: nil, fileName: nil, now: Date()
+        )
+        let first = try write(.upload(document), nil)
         XCTAssertEqual(ids(first, "otherDocuments"), ["D1"])
     }
 
-    /// The first send of a RAMS: its row stays as stored with its exact time, and Ann's signature entry is not touched.
-    func testSendingRamsKeepsTalksAndSignatures() throws {
-        let change = HealthSafetyListChange.adding([
-            "ramsDocuments": [["id": "R1", "title": "Old title"]],
-            "issues": [["id": "IR", "ramsDocumentId": "R1", "recipientUserIds": ["BO"], "status": "awaiting"]],
-            "signatures": [["id": "SR", "issueId": "IR", "userId": "BO", "status": "pending"]],
-        ])
-        let result = try write(change, stored)
-        XCTAssertEqual(Set(result.set.keys), ["issues", "signatures"], "R1 is already stored")
-        XCTAssertEqual(ids(result, "issues"), ["IR", "I1", "I0"])
-        XCTAssertEqual(ids(result, "signatures"), ["SR", "S1", "S2", "S3"])
-        XCTAssertTrue(result.removeFieldPaths.isEmpty)
+    private func uploadedTalk(_ id: String) -> HealthSafetyUpload {
+        .talk(
+            id: id, title: "Mine", category: "general", general: true, trades: [], purpose: "", keyPoints: [],
+            ownerOrganizationId: nil, fileURL: nil, now: Date()
+        )
+    }
 
-        let upload = try write(.adding(["ramsDocuments": [["id": "R2", "title": "New"]]]), stored)
+    /// A new RAMS goes before the stored one, which keeps its exact time. Nobody is asked to sign: that is
+    /// `ramsSignatureWrite` (`Rulebook1184Tests`).
+    func testUploadingARamsKeepsTheStoredOnes() throws {
+        let upload = try write(.upload(.rams(
+            id: "R2", title: "New", trade: "General", reviewDate: nil, attachedDocTitles: [], fileURL: nil, fileName: nil, now: Date()
+        )), stored)
         XCTAssertEqual(ids(upload, "ramsDocuments"), ["R2", "R1"])
         XCTAssertEqual(rows(upload, "ramsDocuments").last?["uploadedAt"] as? Timestamp, uploadedAt, "the stored time, exactly")
+        XCTAssertEqual(Set(upload.set.keys), ["ramsDocuments"])
+        XCTAssertTrue(upload.removeFieldPaths.isEmpty)
     }
 
     /// A transaction runs again when its first save went through and the answer was lost.
-    func testTheSameAddTwiceSavesItOnce() throws {
+    func testTheSameUploadTwiceSavesItOnce() throws {
         var after = stored
         after["talks"] = [["id": "U1", "title": "Mine"] as [String: Any]]
-        XCTAssertTrue(try write(.adding(["talks": [["id": "u1", "title": "Mine"]]]), after).isEmpty)
+        XCTAssertTrue(try write(.upload(uploadedTalk("u1")), after).isEmpty)
     }
 
     /// Each press on the screen sends its own change; none sends the phone's lists.
@@ -140,9 +144,11 @@ final class HealthSafetyListSaveTests: XCTestCase {
             let ends = ["\n    func ", "\n    private func ", "\n    @discardableResult"].compactMap { rest.range(of: $0)?.lowerBound }
             return String(rest[..<(ends.min() ?? rest.endIndex)])
         }
-        XCTAssertTrue(try body("addUploadedTalk").contains(".adding([\"talks\": [firebaseBackend.hsTalkMap(talk)]])"))
-        XCTAssertTrue(try body("addOtherDoc").contains(".adding([\"otherDocuments\": [firebaseBackend.hsOtherDocMap(doc)]])"))
-        XCTAssertTrue(try body("issueRams").contains("\"issues\": [firebaseBackend.hsIssueMap(issue, jobId: project.documentId)]"))
+        for upload in ["addUploadedTalk", "addRams", "addOtherDoc"] {
+            XCTAssertTrue(try body(upload).contains("return await saveUpload(upload,"), upload)
+        }
+        XCTAssertTrue(try body("saveUpload").contains("saveChange(.upload(upload)"))
+        XCTAssertTrue(try body("issueRams").contains("RulebookToolboxChange.ramsSignatures("))
         XCTAssertTrue(try body("removeIssue").contains("saveChange(.removeIssue(issueId: issueId)"))
         XCTAssertTrue(try body("removeRecipient").contains(".removeRecipient(issueId: issueId, userId: recipientId)"))
         XCTAssertTrue(try body("signTalk").contains("saveHealthSafetySignature(signature"))

@@ -36,28 +36,34 @@ enum TimesheetSignatureNotices {
         ).map(NotificationService.syntheticNotificationId(fromKey:))
     }
 
-    /// The `timesheet_signed_by_manager` row id. Nil when the script did not answer.
-    static func signedNoticeId(subjectId: String, weekStart: Date, signature: Signature) -> UUID? {
-        CanonicalBusinessEngine.timesheetNotificationDedupeKey(
-            type: AppNotification.NotificationType.timesheetSignedByManager.rawValue,
-            subjectId: subjectId,
-            periodStartDayKey: OrganizationRulebookContext.dayKey(weekStart),
-            timeZone: OrganizationRulebookContext.timeZoneIdentifier,
-            revision: signature.revision,
-            signedAt: signature.signedAt
-        ).map(NotificationService.syntheticNotificationId(fromKey:))
-    }
-
-    /// The counter-signature's peer summary, as both apps have always written it ("Sam's timesheet (1–15 Nov)").
-    static func peerSummary(operativeName: String, weekTitle: String) -> String {
-        "\(operativeName)'s timesheet (\(weekTitle))"
-    }
-
-    /// The `line_manager_peer_update` row id a counter-signature writes for one peer (`lineManagerPeerNoticeKey`, the id
-    /// `NotificationService.notifyLineManagerPeerAction` writes). Nil when the script did not answer.
-    static func counterSignPeerNoticeId(signedByName: String, summary: String, peerId: String, signature: Signature) -> UUID? {
-        CanonicalBusinessEngine.lineManagerPeerNoticeKey(
-            actorName: signedByName, actionSummary: summary, peerId: peerId, actionVerb: "signed", signedAt: signature.signedAt
-        ).map(NotificationService.syntheticNotificationId(fromKey:))
+    /// RULEBOOK 1.181.0 (P671) `timesheetSignedNotices`: every row a counter-signature writes, the person's first, then their
+    /// other line managers'. `signer` is the signed-in user as the recipient rules read them. Empty when the script did
+    /// not answer.
+    static func signedNotices(
+        subject: AppUser,
+        signer: Any,
+        signedByName: String,
+        weekStart: Date,
+        weekEnd: Date,
+        signature: Signature,
+        changedByReviewer: Bool = false,
+        payChanged: Bool = false,
+        roster: [[String: Any]]
+    ) -> [RulebookTimesheetSignedNotice] {
+        // The recipient rules' person with the name fields the notices read.
+        let person = RulebookPeople.person(subject).merging(subject.noticePerson) { _, name in name }
+        return CanonicalBusinessEngine.timesheetSignedNotices([
+            "subject": person,
+            "signer": signer,
+            "signedByName": signedByName,
+            "periodStartDayKey": OrganizationRulebookContext.dayKey(weekStart),
+            "periodEndDayKey": OrganizationRulebookContext.dayKey(weekEnd),
+            "timeZone": OrganizationRulebookContext.timeZoneIdentifier,
+            "revision": signature.revision.map { $0 as Any } ?? NSNull(),
+            "signedAtMs": signature.signedAt.map { ($0.timeIntervalSince1970 * 1000).rounded(.down) as Any } ?? NSNull(),
+            "changedByReviewer": changedByReviewer,
+            "payChanged": payChanged,
+            "roster": roster,
+        ])
     }
 }

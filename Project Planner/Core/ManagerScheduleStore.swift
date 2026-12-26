@@ -34,6 +34,9 @@ class ManagerScheduleStore: ObservableObject {
     private var listenerAuthority: BookingListenerAuthority?
     /// The organisation and window the live listener was last asked for (review r318: stale listeners are ignored).
     private var liveWindow: BookingServerCoverage?
+    /// Moves on each `discardInMemoryForOrganizationSwitch` (as `BookingStore.discardEpoch`): a load started before it
+    /// never fills the next company's list, nor listens for the old one.
+    private var discardEpoch = 0
 
     private var firebaseBackend: FirebaseBackend?
     private var smartCache: SmartCacheService?
@@ -197,6 +200,9 @@ class ManagerScheduleStore: ObservableObject {
     }
 
     func discardInMemoryForOrganizationSwitch() {
+        discardEpoch += 1
+        isLoading = false
+        lastLoadFailed = false
         managerSiteBookings = []
         finishedLoadOrganizationId = nil
         serverCoverage = nil
@@ -234,12 +240,15 @@ class ManagerScheduleStore: ObservableObject {
         errorMessage = nil
         // RULEBOOK 1.43.0 §8 (review r318, 2nd round): a new read (window or plan may change) clears the period gate.
         serverCoverage = nil
+        let epoch = discardEpoch
         Task { @MainActor [weak self] in
             guard let self else { return }
             do {
                 fb.prepareLaunchScheduleQueryIfNeeded()
                 let queryStart = fb.scheduleBookingQueryStart()
                 let read = try await fb.loadManagerSiteBookingsReportingAuthority(organizationId: orgId, startingOn: queryStart)
+                // Another company was opened meanwhile (or they signed out): its own load fills the list.
+                guard self.discardEpoch == epoch else { return }
                 let list = read.bookings
                 // RULEBOOK 1.43.0 §8 (review r318): only a read every query of which the server answered covers a period.
                 self.serverCoverage = BookingServerCoverage.afterRead(
@@ -248,8 +257,12 @@ class ManagerScheduleStore: ObservableObject {
                     readAuthoritative: read.authoritative,
                     listener: self.listenerAuthority
                 )
-                self.managerSiteBookings = self.sortedOnce(self.withoutQueuedDeletes(list, organizationId: orgId))
-                OfflineManagerScheduleLocalStore.save(self.managerSiteBookings, organizationId: orgId)
+                // RULEBOOK 1.183.0 §17: their own manager bookings had no answer just now (never an error): what is shown
+                // stays, and the period gate above waits for the server.
+                if read.authoritative || !list.isEmpty || self.managerSiteBookings.isEmpty {
+                    self.managerSiteBookings = self.sortedOnce(self.withoutQueuedDeletes(list, organizationId: orgId))
+                    OfflineManagerScheduleLocalStore.save(self.managerSiteBookings, organizationId: orgId)
+                }
                 self.lastLoadAt = Date()
                 self.lastLoadFailed = false
                 self.smartCache?.markSynced()
@@ -283,6 +296,7 @@ class ManagerScheduleStore: ObservableObject {
                 }
                 NotificationCenter.default.post(name: self.didChangeNotificationName, object: nil)
             } catch {
+                guard self.discardEpoch == epoch else { return }
                 NSLog("MANAGER_BOOKINGS_LOAD_FAILED org=%@ error=%@", orgId, error.localizedDescription)
                 self.lastLoadFailed = true
                 self.serverCoverage = nil
@@ -677,7 +691,9 @@ class ManagerScheduleStore: ObservableObject {
     private func applyRemoteManagerBookings(_ remote: [ManagerSiteBooking], organizationId: String) {
         // RULEBOOK 1.33.0 §2: a queued delete stays gone until the outbox replays it.
         let remote = withoutQueuedDeletes(remote, organizationId: organizationId)
-        if remote.isEmpty && !managerSiteBookings.isEmpty {
+        // RULEBOOK 1.183.0 §17: for somebody who reads only their own, the server's "none" is the answer: a day taken off
+        // must leave their timesheet. (A snapshot from this phone's copy that is empty never gets here.)
+        if remote.isEmpty && !managerSiteBookings.isEmpty && !Self.readsOnlyOwnBookings {
             let lowerBound = firebaseBackend?.scheduleBookingQueryStart()
             managerSiteBookings = managerSiteBookings.filter {
                 LaunchStartupPolicy.launchBookingIncludes(date: $0.date, lowerBound: lowerBound)
@@ -702,6 +718,11 @@ class ManagerScheduleStore: ObservableObject {
         lastLoadAt = Date()
         NotificationCenter.default.post(name: didChangeNotificationName, object: nil)
         ScheduleChangeNotifier.postBookingStoreDidChange()
+    }
+
+    /// `readsEveryBooking` says no for the signed-in person. False before their profile is known.
+    private static var readsOnlyOwnBookings: Bool {
+        JobAccessContext.readViewer.map { !CanonicalBusinessEngine.readsEveryBooking($0) } ?? false
     }
 
     func bookings(for userId: String, on date: Date) -> [ManagerSiteBooking] {

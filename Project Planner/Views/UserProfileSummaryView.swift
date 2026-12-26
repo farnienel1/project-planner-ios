@@ -313,7 +313,10 @@ struct UserProfileSummaryView: View {
                 : (payRecord ?? person)
             if let record {
                 rows.append(DetailRow(icon: "briefcase.fill", label: "Employment", value: record.employmentType.title))
-                if let rate = rateRow(record) {
+                if let elsewhere = userStore.payChangedElsewhereText(for: person) {
+                    // RULEBOOK 1.184.0 §8 (P811): their rate is another company's, so it is not shown.
+                    rows.append(DetailRow(icon: "sterlingsign.circle.fill", label: "Pay rate", value: elsewhere))
+                } else if let rate = rateRow(record) {
                     rows.append(DetailRow(icon: "sterlingsign.circle.fill", label: rate.label, value: rate.value))
                 }
             } else {

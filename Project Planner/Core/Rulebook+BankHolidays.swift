@@ -42,6 +42,16 @@ nonisolated struct BankHolidayCountry: Hashable, Sendable {
     let title: String
 }
 
+/// `bankHolidayServiceAnswer(httpStatus)`: what the bank holiday service answered for a country and year.
+nonisolated enum BankHolidayServiceAnswer: String, Sendable {
+    /// Read the rows.
+    case list
+    /// The service has no list for that country: it has no bank holidays.
+    case noList = "none"
+    /// The bank holidays did not load.
+    case failed
+}
+
 /// `companyDetailsRegionPrompt(previous, next)`: whether a country change must choose the region again.
 nonisolated struct CompanyDetailsRegionPrompt: Equatable, Sendable {
     let required: Bool
@@ -181,6 +191,11 @@ extension CanonicalBusinessEngine {
             "bankHolidayRegionId": previousBankHolidayRegionId ?? NSNull(),
         ] as [String: Any]
         return input
+    }
+
+    /// RULEBOOK 1.176.0 §4.1 `bankHolidayServiceAnswer(httpStatus)`. Nil when the script did not answer.
+    nonisolated static func bankHolidayServiceAnswer(httpStatus: Int) -> BankHolidayServiceAnswer? {
+        (callJSON("bankHolidayServiceAnswer", arguments: [httpStatus]) as? String).flatMap(BankHolidayServiceAnswer.init(rawValue:))
     }
 
     /// The region whose holidays annual leave and scheduling use: the saved region (already

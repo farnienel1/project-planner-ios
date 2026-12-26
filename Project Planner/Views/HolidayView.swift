@@ -2121,7 +2121,8 @@ struct HolidayView: View {
             subject: requesterUser,
             actionVerb: actionVerb,
             message: peerNotice(for: request, requester: requesterUser, actorName: actorName, actionVerb: actionVerb),
-            relatedId: request.id
+            relatedId: request.id,
+            leave: AnnualLeaveNoticeText.peerDecision(request, actionVerb: actionVerb)
         )
     }
 

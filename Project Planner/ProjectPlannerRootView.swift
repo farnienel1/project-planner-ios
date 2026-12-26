@@ -556,6 +556,7 @@ struct ProjectPlannerRootView: View {
             JobAccessContext.updateOwnAccount(nil)
             JobAccessContext.updateLeaveViewer(operativeLevel: false, email: nil)
             JobAccessContext.updateViewer(nil)
+            SiteAuditVisibility.signedInPerson = nil
         }
         .onChange(of: legalCacheGraceKey) { _, _ in
             // A server copy, or another signed-in person, ends the cache-only phase: the next one waits afresh.
@@ -778,9 +779,8 @@ struct ProjectPlannerRootView: View {
             operativeStore.discardInMemoryForOrganizationSwitch()
             bookingStore.discardInMemoryForOrganizationSwitch()
             managerScheduleStore.discardInMemoryForOrganizationSwitch()
-            holidayStore.bookings = []
-            subcontractorStore.subcontractors = []
-            subcontractorStore.bookings = []
+            holidayStore.discardInMemoryForOrganizationSwitch()
+            subcontractorStore.discardInMemoryForOrganizationSwitch()
             taskStore.discardInMemoryForOrganizationSwitch()
             notificationService.discardForOrganizationSwitch()
             appSettings.loadSettings()

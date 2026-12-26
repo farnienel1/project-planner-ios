@@ -638,10 +638,10 @@ class UserStore: ObservableObject {
     }
 
     /// The `operatives` roster row for this app user, so qualifications can attach (`OperativeProfileLinkPolicy`).
-    /// The person's own row is matched by their ids and email only (`operativeRow(for:in:)`, `bookingIdsForAccount`),
-    /// never by name. A missing row is created only by staff (never from an operative-level account) and only once the
-    /// `operatives` list has come from the server — a cache copy without the row proves nothing and created duplicates
-    /// with random ids. The create is confirmed by the server before the row is used (`OperativeStore.addOperative`).
+    /// The person's own row is the rulebook's (`qualificationRowPlan`, 1.184.0): by their email and their logins, never by
+    /// name and never a colleague's on a shared email. A missing row is created only by staff (never from an
+    /// operative-level account) and only once the `operatives` list has come from the server — a cache copy without the
+    /// row proves nothing and created duplicates with random ids. The create is confirmed by the server before the row is used (`OperativeStore.addOperative`).
     /// Nil when nothing may be created or the create failed; `operativeProfileLinkError` then says why.
     func ensureOperativeProfileForAppUser(_ user: AppUser, operativeStore: OperativeStore) async -> Operative? {
         operativeProfileLinkError = nil
@@ -650,7 +650,7 @@ class UserStore: ObservableObject {
             subject: user,
             actorLevel: currentUser?.permissionLevel,
             operatives: rows,
-            bookingIds: OperativeProfileLinkPolicy.bookingIds(for: user, operatives: rows),
+            users: unfoldedOrganizationUsers,
             listConfirmedByServer: operativeStore.operativesConfirmedByServer
         )
         switch decision {
@@ -673,7 +673,8 @@ class UserStore: ObservableObject {
             phone: user.mobileNumber,
             startDate: OrganizationRulebookContext.calendar.startOfDay(for: Date()),
             // Pay fields of `operatives/{id}` are written only by someone who may change this person's pay (§8).
-            dayRate: canChangePay(of: user) ? user.dayRate : nil,
+            // Never the rate of another company (`accountForNewEntry`, 1.179.0).
+            dayRate: canChangePay(of: user) && !ownCompanyIsAnother(user) ? user.dayRate : nil,
             tradeTypePreset: user.tradeTypePreset,
             tradeTypeCustom: user.tradeTypeCustom
         )
@@ -1231,6 +1232,12 @@ class UserStore: ObservableObject {
         print("🔥🔥🔥 DEBUG: ROSTER_PUBLISHED count=\(published.count) admins=\(admins) managers=\(managers) operatives=\(operatives)")
     }
 
+    /// Every `users` document read for `organizationId`'s roster (`organizationUserDocuments`); empty until a roster load
+    /// of that organisation has finished.
+    func rosterDocuments(organizationId: String) -> [AppUser] {
+        organizationIdsMatch(organizationUserDocumentsOrganizationId, organizationId) ? organizationUserDocuments : []
+    }
+
     /// RULEBOOK 1.38.0 §27 (data check): the users document ids this device holds for the roster query
     /// (`users` where `organizationId` = the open organisation), before the `rosterPeople` fold and any rulebook
     /// filter: `organizationUserDocuments` whose stored organisation is the open one. Nil until a roster load of the
@@ -1533,6 +1540,16 @@ class UserStore: ObservableObject {
     /// The roster row for `userId` under any of the person's ids (`rosterIndex(for:)`).
     func rosterRow(for userId: String) -> AppUser? {
         rosterIndex(for: userId).map { organizationUsers[$0] }
+    }
+
+    /// RULEBOOK 1.182.0 §11 (P812): the id of every account of the open organisation, for `userDeleteWrites`
+    /// `accountIds`. Nil until its users documents were read: the folded roster has one row per email, so somebody who
+    /// shares the address would read as an account the company does not have.
+    func accountIds(organizationId: String) -> [String]? {
+        guard !organizationUserDocuments.isEmpty,
+              organizationUserDocumentsOrganizationId == normalizedOrganizationId(organizationId) else { return nil }
+        let documents = organizationUserDocuments.map(\.id)
+        return documents + organizationUsers.map(\.id).filter { !documents.contains($0) }
     }
 
     /// RULEBOOK 1.31.0 §11 (platform guardrail 1): every users document of the open organisation, unfolded. Falls
@@ -2250,11 +2267,9 @@ class UserStore: ObservableObject {
         return CanonicalBusinessEngine.canManageVariationTracker(Self.staffAccountRole(for: u))
     }
     
-    /// Super admins, admins, and managers may set whether a site audit is visible to operative-mode users.
+    /// RULEBOOK 1.183.0 §29 `canSetSiteAuditVisibility(user)`: who may set whether a site audit is visible to operatives.
     func canManageSiteAuditOperativeVisibility() -> Bool {
-        guard let u = displayUser else { return false }
-        if isOperativeMode() { return false }
-        return u.isSuperAdmin || u.permissions.adminAccess || u.permissions.manager
+        CanonicalBusinessEngine.canSetSiteAuditVisibility(displayUser?.permissionSubject)
     }
     
     /// Manager account with operative management only (no admin / super admin).
@@ -2370,9 +2385,15 @@ class UserStore: ObservableObject {
         members: [String: String]?,
         formerPerson: [String: Any]? = nil,
         formerRows: [String: Any] = [:],
+        emailClaimUserId: String? = nil,
+        accountIds: [String]? = nil,
         now: Date = Date()
     ) -> [String: Any] {
         [
+            // RULEBOOK 1.182.0 §11 (P812): whose the company's claim on the person's email is (null when nobody's), and
+            // every account of the company. The claim of somebody who shares the address stays.
+            "emailClaimUserId": emailClaimUserId ?? NSNull(),
+            "accountIds": accountIds ?? NSNull(),
             // RULEBOOK 1.59.0 §11: the person's own former-person record (written with the users document's delete)
             // and one per deleted Operatives / Managers row (`{collection}/{id}` → record), each optional.
             "formerPerson": formerPerson ?? NSNull(),
@@ -2907,6 +2928,18 @@ class UserStore: ObservableObject {
                             .rows
                             .map { ["id": $0.documentID, "email": ($0.data()["email"] as? String) ?? emailNormalized] }
                     }
+                    // RULEBOOK 1.182.0 §11 (P812): as the other reads of this plan, a claim that cannot be read stops the
+                    // delete before anything is written.
+                    let emailClaimUserId: String?
+                    do {
+                        emailClaimUserId = try await Self.emailClaimUserId(organizationId: organizationId, email: user.email) { path in
+                            try await db.document(path).getDocument(source: .server).data()
+                        }
+                    } catch {
+                        print("🔥🔥🔥 DEBUG: ❌ Delete stopped, email claim not read: \(error.localizedDescription)")
+                        errorMessage = CanonicalBusinessEngine.userDeleteEmailUnreadMessage
+                        return nil
+                    }
                     let membersMap = firebaseBackend.organizationMembersSnapshot.flatMap {
                         organizationIdsMatch($0.organizationId, organizationId) ? $0.members : nil
                     }
@@ -2967,7 +3000,9 @@ class UserStore: ObservableObject {
                         actorManagesOperatives: actorManagesOperatives,
                         members: membersMap,
                         formerPerson: formerPerson,
-                        formerRows: formerRows
+                        formerRows: formerRows,
+                        emailClaimUserId: emailClaimUserId,
+                        accountIds: accountIds(organizationId: organizationId)
                     )
                     guard let steps = CanonicalBusinessEngine.callJSON("userDeleteWrites", arguments: [input]) as? [[String: Any]],
                           !steps.isEmpty else {
@@ -3066,12 +3101,14 @@ class UserStore: ObservableObject {
              
     /// Saves display name, profile email, and phone; reconciles org `userEmails`; syncs linked operative / manager roster by **previous** email.
     /// When the signed-in user changes their own email, requests Firebase Auth **verify-before-update** so sign-in can move to the new address after they confirm.
+    /// `activeHere` is the status the same save just gave the person in the open company, nil when it did not change.
     func updateUserIdentityProfile(
         userId: String,
         firstName: String,
         surname: String,
         email: String,
         mobileNumber: String?,
+        activeHere: Bool? = nil,
         operativeStore: OperativeStore?
     ) async -> Bool {
         guard let firebaseBackend = firebaseBackend else { return false }
@@ -3200,6 +3237,7 @@ class UserStore: ObservableObject {
                     saved: updated,
                     previousEmail: oldEmailNorm,
                     actor: Self.linkedRowActor(subjectUserId: userId, signedInUserId: Auth.auth().currentUser?.uid),
+                    activeHere: activeHere,
                     operativeStore: opStore
                 )
                 let managerIndexes: [Int] = oldEmailNorm.isEmpty ? [] : opStore.managers.indices.filter {
@@ -3277,6 +3315,7 @@ class UserStore: ObservableObject {
         saved: AppUser,
         previousEmail: String?,
         actor: RulebookLinkedRosterRowActor,
+        activeHere: Bool? = nil,
         operativeStore: OperativeStore
     ) async {
         guard let firebaseBackend else { return }
@@ -3292,6 +3331,7 @@ class UserStore: ObservableObject {
             signedInEmail: Auth.auth().currentUser?.email,
             // Before `platformConfig/app` has answered, as if `privatePay` were on: no pay key is written.
             privatePay: SecuritySwitchContext.privatePay || !SecuritySwitchContext.hasRead,
+            activeHere: activeHere,
             io: LinkedRowCopyIO(
                 emailClaims: { org, emails in await firebaseBackend.linkedRowEmailClaims(organizationId: org, emails: emails) },
                 storedRow: { org, rowId in try await firebaseBackend.storedOperativeRow(organizationId: org, rowId: rowId) },
@@ -3325,6 +3365,7 @@ class UserStore: ObservableObject {
         actor: RulebookLinkedRosterRowActor,
         signedInEmail: String?,
         privatePay: Bool,
+        activeHere: Bool? = nil,
         io: LinkedRowCopyIO
     ) async -> LinkedRowCopyResult {
         guard saved.permissions.operativeMode else { return .notOperative }
@@ -3364,7 +3405,10 @@ class UserStore: ObservableObject {
                 user: profile["data"] as? [String: Any] ?? [:],
                 row: stored,
                 actor: actor,
-                privatePay: privatePay
+                privatePay: privatePay,
+                organizationId: organizationId,
+                homeOrganizationId: saved.storedOrganizationId,
+                activeHere: activeHere
             ) else { return .rulebookUnavailable }
             guard !write.isEmpty else { return .nothingToWrite(rowId) }
             try await io.write(organizationId, rowId, write)
@@ -3558,6 +3602,22 @@ class UserStore: ObservableObject {
         return true
     }
 
+             /// RULEBOOK 1.174.0 §11 `homeCompanyEditRefusal`: what stops this save of a person from the open company, or nil.
+             /// Each save asks before it writes. The person's own company is the one their account names, read now when
+             /// this device does not hold it.
+             func otherCompanyEditRefusal(of user: AppUser, changedFields: [String]) async -> String? {
+                 guard let firebaseBackend, !changedFields.isEmpty else { return nil }
+                 let home = await firebaseBackend.homeOrganizationForNameEdit(userId: user.id, known: user.storedOrganizationId)
+                 return CanonicalBusinessEngine.homeCompanyEditRefusal(
+                     organizationId: firebaseBackend.currentOrganization?.firestoreDocumentId,
+                     homeOrganizationId: home,
+                     changedFields: changedFields,
+                     firstName: user.firstName,
+                     privatePay: SecuritySwitchContext.privatePay,
+                     isSelf: user.id == currentUser?.id
+                 )
+             }
+
              func updateUserPermissions(
                  userId: String,
                  permissions: UserPermissions,
@@ -3568,6 +3628,15 @@ class UserStore: ObservableObject {
                  guard let firebaseBackend = firebaseBackend else { return false }
                  // A message from an earlier save must not be shown as the reason this one failed.
                  errorMessage = nil
+                 // Change user type (`role`) is saved per company already, so only a toggle save is asked about.
+                 if role == nil, let row = rosterRow(for: userId),
+                    let refusal = await otherCompanyEditRefusal(
+                        of: row,
+                        changedFields: UserPermissionsDraftMerge.changedFields(from: row.permissions, to: permissions)
+                    ) {
+                     errorMessage = refusal
+                     return false
+                 }
 
                  do {
                      if let index = rosterIndex(for: userId) {
@@ -3902,6 +3971,13 @@ class UserStore: ObservableObject {
         fields: Set<String>? = nil
     ) async -> Bool {
         guard let firebaseBackend = firebaseBackend else { return false }
+        let changedFields = (fields.map { Array($0) } ?? CanonicalBusinessEngine.userAnnualLeaveFigureFields)
+            + (writeYearAllowance ? ["annualLeaveYearAllowance"] : [])
+        if let row = rosterRow(for: userId),
+           let refusal = await otherCompanyEditRefusal(of: row, changedFields: changedFields) {
+            errorMessage = refusal
+            return false
+        }
         guard let index = rosterIndex(for: userId) else { return false }
         var updated = organizationUsers[index]
         guard mayChangeEmploymentAndLeaveFields(of: updated) else { return false }
@@ -3959,6 +4035,11 @@ class UserStore: ObservableObject {
     /// joined is pro rata from it (`annualLeaveBalance` `employmentStartDayKey`).
     func updateUserEmploymentStartDate(userId: String, dayKey: String?) async -> Bool {
         guard let firebaseBackend, hasAdminAccess() else { return false }
+        if let row = rosterRow(for: userId),
+           let refusal = await otherCompanyEditRefusal(of: row, changedFields: ["employmentStartDate"]) {
+            errorMessage = refusal
+            return false
+        }
         do {
             try await firebaseBackend.updateEmploymentStartDate(userId: userId, dayKey: dayKey)
             if let index = rosterIndex(for: userId) {
@@ -3977,6 +4058,11 @@ class UserStore: ObservableObject {
 
     func updateUserAnnualLeaveEnabled(userId: String, enabled: Bool) async -> Bool {
         guard let firebaseBackend = firebaseBackend else { return false }
+        if let row = rosterRow(for: userId),
+           let refusal = await otherCompanyEditRefusal(of: row, changedFields: ["annualLeaveEnabled"]) {
+            errorMessage = refusal
+            return false
+        }
         guard let index = rosterIndex(for: userId) else { return false }
         var updated = organizationUsers[index]
         guard mayChangeEmploymentAndLeaveFields(of: updated) else { return false }
@@ -4002,12 +4088,37 @@ class UserStore: ObservableObject {
         }
     }
 
+    /// `user` as saving `employmentType` leaves them (`applyEmploymentTypeChange`): Timesheets follows the type.
+    private static func withEmploymentType(_ employmentType: EmploymentType, on user: AppUser, effectiveAt: Date?) -> AppUser? {
+        guard let change = CanonicalBusinessEngine.applyEmploymentTypeChange(
+            previousType: user.employmentType.rawValue,
+            nextType: employmentType.rawValue,
+            previousTransitionFrom: user.employmentTypeTransitionFrom?.rawValue,
+            previousEffectiveAt: user.employmentTypeEffectiveAt,
+            effectiveAt: effectiveAt
+        ) else { return nil }
+        var updated = user
+        updated.employmentType = EmploymentType.fromCanonical(change.employmentType)
+        updated.employmentTypeTransitionFrom = change.employmentTypeTransitionFrom.map { EmploymentType.fromCanonical($0) }
+        updated.employmentTypeEffectiveAt = change.employmentTypeEffectiveAt
+        updated.timesheetsEnabled = updated.employmentType(on: Date()) == .selfEmployed
+        return updated
+    }
+
+    /// Whether saving this employment type also switches Timesheets on or off on the person's account (admin saves).
+    func employmentTypeChangeSwitchesTimesheets(for user: AppUser, employmentType: EmploymentType, effectiveAt: Date?) -> Bool {
+        guard hasAdminAccess(),
+              let next = Self.withEmploymentType(employmentType, on: user, effectiveAt: effectiveAt) else { return false }
+        return next.timesheetsEnabled != user.timesheetsEnabled
+    }
+
     func updateUserEmploymentType(userId: String, employmentType: EmploymentType, effectiveAt: Date? = nil) async -> Bool {
         guard let firebaseBackend = firebaseBackend else { return false }
         guard let storedRow = rosterRow(for: userId) else { return false }
         // RULEBOOK 1.26.1 §8 `CanonicalBusinessEngine.payEditorStartingValues`: the previous employment type is the
         // pay editor's record (the pay profile while `privatePay` is on; the users document as stored while it is off).
         var updated = await payEditorRecord(for: storedRow)
+        let opened = updated
         guard let index = rosterIndex(for: userId) else { return false }
         guard mayChangeEmploymentAndLeaveFields(of: updated) else { return false }
         // RULEBOOK §8: employment type is pay, so it follows `canChangePersonPay`.
@@ -4015,20 +4126,11 @@ class UserStore: ObservableObject {
             errorMessage = Self.payChangeRefusedMessage
             return false
         }
-        guard let change = CanonicalBusinessEngine.applyEmploymentTypeChange(
-            previousType: updated.employmentType.rawValue,
-            nextType: employmentType.rawValue,
-            previousTransitionFrom: updated.employmentTypeTransitionFrom?.rawValue,
-            previousEffectiveAt: updated.employmentTypeEffectiveAt,
-            effectiveAt: effectiveAt
-        ) else {
+        guard let changed = Self.withEmploymentType(employmentType, on: updated, effectiveAt: effectiveAt) else {
             errorMessage = "Could not save employment type."
             return false
         }
-        updated.employmentType = EmploymentType.fromCanonical(change.employmentType)
-        updated.employmentTypeTransitionFrom = change.employmentTypeTransitionFrom.map { EmploymentType.fromCanonical($0) }
-        updated.employmentTypeEffectiveAt = change.employmentTypeEffectiveAt
-        updated.timesheetsEnabled = updated.employmentType(on: Date()) == .selfEmployed
+        updated = changed
 
         do {
             if hasAdminAccess() {
@@ -4051,7 +4153,11 @@ class UserStore: ObservableObject {
             } else {
                 return false
             }
-            organizationUsers[index] = updated
+            // 1.184.0 (P811): the roster keeps the rate it had for somebody of another company.
+            organizationUsers[index] = Self.rosterCopy(
+                saved: updated, opened: opened, listed: organizationUsers[index],
+                organizationId: firebaseBackend.currentOrganization?.firestoreDocumentId
+            )
             if var cu = currentUser, cu.id == userId {
                 cu.employmentType = updated.employmentType
                 cu.employmentTypeTransitionFrom = updated.employmentTypeTransitionFrom
@@ -4204,7 +4310,11 @@ class UserStore: ObservableObject {
                         dayRate: mirrored.amount,
                         payBasis: mirrored.basis
                     )
-                    organizationUsers[index] = updatedUser
+                    // 1.184.0 (P811): the roster keeps the rate it had for somebody of another company.
+                    organizationUsers[index] = Self.rosterCopy(
+                        saved: updatedUser, opened: original, listed: organizationUsers[index],
+                        organizationId: openOrganizationId
+                    )
                     if let operativeStore {
                         await syncActiveOperativesWithUserAccounts(operativeStore: operativeStore)
                     }
@@ -4352,6 +4462,10 @@ class UserStore: ObservableObject {
     
     func updateUserStaffTrade(for user: AppUser, tradeTypePreset: String?, tradeTypeCustom: String?, operativeStore: OperativeStore) async -> Bool {
         guard let firebaseBackend = firebaseBackend else { return false }
+        if let refusal = await otherCompanyEditRefusal(of: user, changedFields: ["tradeTypePreset", "tradeTypeCustom"]) {
+            errorMessage = refusal
+            return false
+        }
         guard let index = organizationUsers.firstIndex(where: { $0.id == user.id }) else { return false }
         guard user.permissions.operativeMode
             || user.role == .operative
@@ -4674,6 +4788,14 @@ class UserStore: ObservableObject {
         }
     }
     
+    /// `ownCompanyIsAnother` for the open company: the rate on this person's account is another company's.
+    private func ownCompanyIsAnother(_ user: AppUser) -> Bool {
+        CanonicalBusinessEngine.ownCompanyIsAnother(
+            organizationId: firebaseBackend?.currentOrganization?.firestoreDocumentId,
+            homeOrganizationId: user.storedOrganizationId
+        )
+    }
+
     /// The `operatives` row `syncActiveOperativesWithUserAccounts` and the trade copy write a person onto: of their own
     /// rows (`OperativeStore.operativeRow(for:in:)`, never a row matched on an empty email), RULEBOOK 1.161.0 §11
     /// `preferredOperativeRow`, so a row switched off on the website is not switched on beside an active one. Only
@@ -4703,8 +4825,9 @@ class UserStore: ObservableObject {
                 changed = true
             }
             // Pay on `operatives/{id}` is mirrored only by someone who may change this person's pay
-            // (`canChangePersonPay`). Everyone else sends only the changed non-pay fields.
-            let mayMirrorPay = canChangePay(of: user)
+            // (`canChangePersonPay`). Everyone else sends only the changed non-pay fields. The rate on the account of
+            // somebody whose own company is another one is that company's: it never lands on a row here (1.184.0).
+            let mayMirrorPay = canChangePay(of: user) && !ownCompanyIsAnother(user)
             let stored = Self.storedPay(of: user)
             if !mayMirrorPay {
                 // Leave the row's pay as it is.

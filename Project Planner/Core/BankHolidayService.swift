@@ -67,6 +67,8 @@ final class BankHolidayService: ObservableObject {
     /// (Company details, leave defaults) keeps them instead of narrowing the set a leave screen asked for.
     private var loadedYears: Set<Int> = []
     private var loadedScope: String?
+    /// Region and year answered with an empty list since the app started.
+    private var emptyYearsAsked: Set<String> = []
     /// Bank holidays are organisation business days: organisation zone, not the device zone.
     private var calendar: Calendar { OrganizationRulebookContext.calendar }
     /// 5: rulebook 1.121.0 `bankHolidaysForRegion` decides each row (a cache built by the old Swift filter is refetched).
@@ -193,7 +195,7 @@ final class BankHolidayService: ObservableObject {
 
         let cacheValid = !forceRefresh
             && activeRegionId == region.id
-            && years.allSatisfy({ yearHasUsableCachedHolidays(regionId: region.id, year: $0) })
+            && yearsToAsk(years, regionId: region.id).isEmpty
 
         if cacheValid {
             loadMergedCache(regionId: region.id, years: years)
@@ -204,38 +206,79 @@ final class BankHolidayService: ObservableObject {
         lastErrorMessage = nil
         defer { isLoading = false }
 
-        var cache = readCache(regionId: region.id)
-            ?? CacheFile(regionId: region.id, schemaVersion: cacheSchemaVersion, years: [:], updatedAt: Date())
-
-        if cache.schemaVersion < cacheSchemaVersion {
-            cache = CacheFile(regionId: region.id, schemaVersion: cacheSchemaVersion, years: [:], updatedAt: Date())
-        }
-
-        for year in years {
-            let yearKey = String(year)
-            let existing = cache.years[yearKey] ?? []
-            let needsFetch = forceRefresh || existing.isEmpty
-            guard needsFetch else { continue }
-            do {
-                let fetched = try await fetchYear(region: region, year: year)
-                cache.years[yearKey] = fetched
-            } catch {
-                lastErrorMessage = error.localizedDescription
-                print("🔥🔥🔥 DEBUG: Bank holiday fetch failed for \(region.id) \(year): \(error.localizedDescription)")
-            }
-        }
-
-        cache.schemaVersion = cacheSchemaVersion
-        cache.updatedAt = Date()
-        writeCache(cache)
+        await saveMissingYears(years, region: region, forceRefresh: forceRefresh)
         // A load replaced by another organisation's (`organizationDidChange`) keeps its cache but never publishes.
         guard !Task.isCancelled else { return }
         activeRegionId = region.id
         loadMergedCache(regionId: region.id, years: years)
 
-        if holidaysByDayKey.isEmpty, lastErrorMessage == nil {
+        // A country with no list has none (`bankHolidayServiceAnswer`): nothing failed, so nothing is said.
+        if holidaysByDayKey.isEmpty, lastErrorMessage == nil, !hasYears(years, regionId: region.id) {
             lastErrorMessage = "No bank holidays could be loaded for \(region.title). Check your connection and try again."
         }
+    }
+
+    /// RULEBOOK 1.176.0 §4.1, §7: whether the bank holidays of `years` are known, for a report over them. The years this
+    /// phone holds no list for are asked for (once again when that failed) and shown with those already loaded, so
+    /// `OrganizationBankHolidays.dayKeys` covers the report. False: they could not be loaded and no copy is saved.
+    func loadYearsForReport(_ years: [Int], region: BankHolidayRegion) async -> Bool {
+        let organizationId = OrganizationRulebookContext.organizationId
+        await waitForOrganizationHolidays()
+        for _ in 0..<2 where !hasYears(years, regionId: region.id) {
+            await saveMissingYears(years, region: region)
+        }
+        // Another company was opened meanwhile: its own load decides what is shown.
+        guard OrganizationRulebookContext.organizationId == organizationId,
+              hasYears(years, regionId: region.id) else { return false }
+        let scope = Self.loadScope(organizationId: organizationId, regionId: region.id)
+        let shown = Self.yearsToLoad(requested: years, previouslyLoaded: loadedScope == scope ? loadedYears : [])
+        loadedScope = scope
+        loadedYears = Set(shown)
+        activeRegionId = region.id
+        loadMergedCache(regionId: region.id, years: shown)
+        return true
+    }
+
+    /// Whether this phone holds the list of each of `years`. An empty list counts: that country has none that year.
+    private func hasYears(_ years: [Int], regionId: String) -> Bool {
+        guard let cache = readCache(regionId: regionId), cache.schemaVersion >= cacheSchemaVersion else { return false }
+        return years.allSatisfy { cache.years[String($0)] != nil }
+    }
+
+    /// The years to ask the service for: those with no saved list, and those saved as empty that have not been asked for
+    /// since the app started (a list the service adds later is then found).
+    private func yearsToAsk(_ years: [Int], regionId: String) -> [Int] {
+        guard let cache = readCache(regionId: regionId), cache.schemaVersion >= cacheSchemaVersion else { return years }
+        return years.filter { year in
+            guard let saved = cache.years[String(year)] else { return true }
+            return saved.isEmpty && !emptyYearsAsked.contains(Self.yearKey(regionId: regionId, year: year))
+        }
+    }
+
+    private static func yearKey(regionId: String, year: Int) -> String { "\(regionId)|\(year)" }
+
+    /// Asks the service for the years of `region` that need it (`yearsToAsk`; all of them with `forceRefresh`) and saves
+    /// the answers. A year that did not load keeps what was saved, so it is asked for again next time.
+    private func saveMissingYears(_ years: [Int], region: BankHolidayRegion, forceRefresh: Bool = false) async {
+        var fetched: [String: [BankHolidayDay]] = [:]
+        for year in forceRefresh ? years : yearsToAsk(years, regionId: region.id) {
+            do {
+                let list = try await fetchYear(region: region, year: year)
+                fetched[String(year)] = list
+                if list.isEmpty { emptyYearsAsked.insert(Self.yearKey(regionId: region.id, year: year)) }
+            } catch {
+                lastErrorMessage = error.localizedDescription
+                print("🔥🔥🔥 DEBUG: Bank holiday fetch failed for \(region.id) \(year): \(error.localizedDescription)")
+            }
+        }
+        // Read again: another load may have saved years while this one waited.
+        var cache = readCache(regionId: region.id)
+            ?? CacheFile(regionId: region.id, schemaVersion: cacheSchemaVersion, years: [:], updatedAt: Date())
+        if cache.schemaVersion < cacheSchemaVersion { cache.years = [:] }
+        cache.years.merge(fetched) { _, new in new }
+        cache.schemaVersion = cacheSchemaVersion
+        cache.updatedAt = Date()
+        writeCache(cache)
     }
 
     /// Which loaded years a load keeps: organisation and region together. Another organisation or region starts afresh.
@@ -253,13 +296,6 @@ final class BankHolidayService: ObservableObject {
     static func prefetchYears(for referenceDate: Date, calendar: Calendar = OrganizationRulebookContext.calendar) -> [Int] {
         let year = calendar.component(.year, from: referenceDate)
         return [year - 1, year, year + 1, year + 2]
-    }
-
-    private func yearHasUsableCachedHolidays(regionId: String, year: Int) -> Bool {
-        guard let cache = readCache(regionId: regionId) else { return false }
-        guard cache.schemaVersion >= cacheSchemaVersion else { return false }
-        guard let yearHolidays = cache.years[String(year)] else { return false }
-        return !yearHolidays.isEmpty
     }
 
     private func loadMergedCache(regionId: String, years: [Int]) {
@@ -285,8 +321,12 @@ final class BankHolidayService: ObservableObject {
             throw URLError(.badURL)
         }
         let (data, response) = try await urlSession.data(from: url)
-        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
-            throw URLError(.badServerResponse)
+        // RULEBOOK 1.176.0 §4.1 `bankHolidayServiceAnswer`: a country the service has no list for has no bank holidays;
+        // any other refusal means they did not load.
+        switch (response as? HTTPURLResponse).flatMap({ CanonicalBusinessEngine.bankHolidayServiceAnswer(httpStatus: $0.statusCode) }) {
+        case .list?: break
+        case .noList?: return []
+        case .failed?, nil: throw URLError(.badServerResponse)
         }
         // RULEBOOK 1.121.0 §4.1: the raw Nager rows go to `bankHolidaysForRegion` unchanged (a row without `counties`
         // or `countryCode` reaches the rule as web passes it); the rule decides which rows are the region's days.

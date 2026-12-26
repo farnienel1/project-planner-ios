@@ -241,15 +241,35 @@ extension FirebaseBackend {
     /// The pay profile document as stored, or nil when it does not exist or this viewer may not read it (the rules
     /// decide, `canViewPayOf`).
     func loadPayProfile(subjectId: String) async -> [String: Any]? {
+        guard case .stored(let profile) = await readPayProfile(subjectId: subjectId) else { return nil }
+        return profile
+    }
+
+    /// `loadPayProfile`, saying whether there is no profile or it could not be read.
+    func readPayProfile(subjectId: String) async -> PayProfileAnswer {
         guard let orgId = currentOrganization?.firestoreDocumentId,
-              let path = CanonicalBusinessEngine.payProfilePath(organizationId: orgId, subjectId: subjectId) else { return nil }
+              let path = CanonicalBusinessEngine.payProfilePath(organizationId: orgId, subjectId: subjectId) else { return .unread }
         do {
             let snap = try await db.document(path).getDocument(source: .server)
-            return snap.exists ? snap.data() : nil
+            guard snap.exists, let profile = snap.data() else { return .absent }
+            return .stored(profile)
         } catch {
-            return nil
+            let failure = error as NSError
+            let isRefusal = failure.domain == FirestoreErrorDomain && failure.code == FirestoreErrorCode.permissionDenied.rawValue
+            return isRefusal ? .refused : .unread
         }
     }
+}
+
+/// What a read of one pay profile gave.
+enum PayProfileAnswer {
+    case stored([String: Any])
+    /// The server says there is none.
+    case absent
+    /// This viewer may not read it.
+    case refused
+    /// No connection, or another failure.
+    case unread
 }
 
 extension AppUser {
@@ -270,17 +290,35 @@ extension AppUser {
 extension AppUser {
     /// RULEBOOK 1.26.1 §8 `CanonicalBusinessEngine.payEditorStartingValues(person, profile, { privatePay })`: the pay a
     /// screen shows and an editor starts from — and saves against. `record` is the person with their pay profile laid
-    /// over while `privatePay` is on; the users document exactly as stored while it is off (`source` `users`: `self`
-    /// is returned unchanged). `profile` is the `payProfiles/{profileId}` document as stored (the person's own id, else
-    /// a former invite id), or nil.
-    func payShown(with profile: [String: Any]?, profileId: String? = nil, privatePay: Bool) -> AppUser {
+    /// over while `privatePay` is on; the users document exactly as stored while it is off. `profile` is the
+    /// `payProfiles/{profileId}` document as stored (the person's own id, else a former invite id), or nil.
+    ///
+    /// 1.181.0 (P811): `organizationId` is the open company, given by a pay editor (`UserStore.payEditorRecord`). The rate
+    /// on the account of somebody whose own company (`storedOrganizationId`) is another one is that company's: the
+    /// `record` leaves it out, also when no pay profile was laid over (`source` `users`) and, since 1.184.0, while
+    /// `privatePay` is off. Everybody else is unchanged.
+    func payShown(
+        with profile: [String: Any]?,
+        profileId: String? = nil,
+        privatePay: Bool,
+        organizationId: String? = nil
+    ) -> AppUser {
+        var person = payProfileFieldsJSON
+        // The company the document stores, never `organizationId` (which can be filled with the open one).
+        if let home = storedOrganizationId, !home.isEmpty { person["organizationId"] = home }
         guard let answer = CanonicalBusinessEngine.payEditorStartingValues(
-            person: payProfileFieldsJSON,
+            person: person,
             profileId: profileId ?? id,
             profile: profile.flatMap { FirebaseBackend.firestoreJSON($0) as? [String: Any] },
-            privatePay: privatePay
-        ), answer.fromPayProfile else { return self }
-        return applyingPayRecord(answer.record)
+            privatePay: privatePay,
+            organizationId: organizationId
+        ) else { return self }
+        if answer.fromPayProfile { return applyingPayRecord(answer.record) }
+        var out = self
+        if answer.record["payBasis"] == nil { out.payBasis = nil }
+        if answer.record["dayRate"] == nil { out.dayRate = nil }
+        if answer.record["hourlyRate"] == nil { out.hourlyRate = nil }
+        return out
     }
 
     /// `self` with its pay read pay profile first (`overlayPayProfile`), the users document second. `profile` is the
@@ -395,18 +433,22 @@ extension Operative {
 extension CanonicalBusinessEngine {
     /// RULEBOOK 1.26.1 §8 `payEditorStartingValues(person, parsePayProfileDocument(profileId, profile), { privatePay })`
     /// → its `record` and whether it came from the pay profile (`source`). Nil when the script did not answer.
+    /// 1.181.0: a pay editor also gives `organizationId`, the open company.
     nonisolated static func payEditorStartingValues(
         person: [String: Any],
         profileId: String,
         profile: [String: Any]?,
-        privatePay: Bool
+        privatePay: Bool,
+        organizationId: String? = nil
     ) -> (record: [String: Any], fromPayProfile: Bool)? {
         var parsed: Any = NSNull()
         if let profile {
             guard let row = callJSON("parsePayProfileDocument", arguments: [profileId, profile]) else { return nil }
             parsed = row
         }
-        guard let answer = callJSON("payEditorStartingValues", arguments: [person, parsed, ["privatePay": privatePay]]) as? [String: Any],
+        var options: [String: Any] = ["privatePay": privatePay]
+        if let organizationId, !organizationId.isEmpty { options["organizationId"] = organizationId }
+        guard let answer = callJSON("payEditorStartingValues", arguments: [person, parsed, options]) as? [String: Any],
               let record = answer["record"] as? [String: Any] else { return nil }
         return (record, (answer["source"] as? String) == "payProfile")
     }
@@ -420,27 +462,101 @@ extension UserStore {
     /// RULEBOOK 1.26.0 §8: only while `privatePay` is on for the organisation (`AppUser.payShown`). While it is off pay
     /// is read from the users document as stored: an older build writes pay only there, so a pay profile may be stale,
     /// and seeding the editor from it would show (and save back) an old rate.
+    ///
+    /// 1.184.0 (P811): the record leaves out the rate somebody has at another company. The roster is what timesheets are
+    /// worked out from, so it keeps the pay it had for them (`rosterCopy`).
     @discardableResult
     func refreshPayFromPayProfile(of subject: AppUser) async -> AppUser {
         let overlaid = await payEditorRecord(for: subject)
-        if overlaid != subject, let index = organizationUsers.firstIndex(where: { $0.id == subject.id }) {
-            organizationUsers[index] = overlaid
+        if let index = organizationUsers.firstIndex(where: { $0.id == subject.id }) {
+            let listed = Self.rosterCopy(
+                saved: overlaid, opened: overlaid, listed: subject, organizationId: firebaseBackend?.currentOrganization?.firestoreDocumentId
+            )
+            if listed != subject { organizationUsers[index] = listed }
         }
         return overlaid
+    }
+
+    /// A person as the roster holds them after a save that started from a pay editor's record (web `savedUserForRoster`,
+    /// 1.184.0). `opened` is that record: for somebody whose own company is another one it has no rate of that company. The
+    /// roster keeps the rate it had for them (`listed`) unless this save changed it, so no timesheet on this phone is worked
+    /// out without a rate because their page was opened. Everybody else is `saved`.
+    static func rosterCopy(saved: AppUser, opened: AppUser, listed: AppUser, organizationId: String?) -> AppUser {
+        let rateUnchanged = saved.payBasis == opened.payBasis && saved.dayRate == opened.dayRate && saved.hourlyRate == opened.hourlyRate
+        guard rateUnchanged,
+              CanonicalBusinessEngine.ownCompanyIsAnother(
+                  organizationId: organizationId, homeOrganizationId: opened.storedOrganizationId
+              ) else { return saved }
+        var out = saved
+        out.payBasis = listed.payBasis
+        out.dayRate = listed.dayRate
+        out.hourlyRate = listed.hourlyRate
+        return out
+    }
+
+    /// RULEBOOK 1.184.0 §8, §11 (P811) `homeCompanyEditRefusal` for the pay fields: "Change this in Sam's own company."
+    /// for somebody of another company while their rate cannot be set in the open one, else nil. A page with this sentence
+    /// shows no rate.
+    func payChangedElsewhereText(for person: AppUser) -> String? {
+        guard let organizationId = firebaseBackend?.currentOrganization?.firestoreDocumentId, !organizationId.isEmpty else { return nil }
+        return CanonicalBusinessEngine.homeCompanyEditRefusal(
+            organizationId: organizationId,
+            homeOrganizationId: person.storedOrganizationId,
+            changedFields: ["payBasis", "dayRate", "hourlyRate"],
+            firstName: person.firstName,
+            privatePay: SecuritySwitchContext.privatePay,
+            isSelf: false
+        )
     }
 
     /// RULEBOOK 1.26.1 §8: the record a pay editor starts from AND saves against
     /// (`CanonicalBusinessEngine.payEditorStartingValues`, through `AppUser.payShown`). With `privatePay` off it is
     /// `subject` itself and no pay profile is read. With it on: `payProfiles/{subject.id}`, else of a `formerUserIds`
-    /// id (an invited person's pay sits on the placeholder's profile, web `payEditorRecord`); a refused or missing read
-    /// keeps the stored document.
+    /// id (an invited person's pay sits on the placeholder's profile, web `payEditorRecord`). With no profile stored, the
+    /// document.
+    ///
+    /// Switch on or off, the rate of somebody whose own company is another one is left out (1.184.0, P811). A read that
+    /// failed or was refused keeps `subject` as it is; for them it answers with this company's pay profile the roster
+    /// already holds (`held`), so an hourly rate here never turns into a day rate, and without one with no rate.
     func payEditorRecord(for subject: AppUser) async -> AppUser {
-        guard SecuritySwitchContext.privatePay, let firebaseBackend else { return subject }
-        for id in [subject.id] + subject.formerUserIds where !id.isEmpty {
-            if let profile = await firebaseBackend.loadPayProfile(subjectId: id) {
-                return subject.payShown(with: profile, profileId: id, privatePay: SecuritySwitchContext.privatePay)
+        guard let firebaseBackend else { return subject }
+        let organizationId = firebaseBackend.currentOrganization?.firestoreDocumentId
+        guard SecuritySwitchContext.privatePay else {
+            return subject.payShown(with: nil, privatePay: false, organizationId: organizationId)
+        }
+        return await Self.payEditorRecord(
+            for: subject,
+            privatePay: SecuritySwitchContext.privatePay,
+            organizationId: organizationId,
+            held: rosterPayProfiles(organizationId: organizationId ?? "")
+        ) { await firebaseBackend.readPayProfile(subjectId: $0) }
+    }
+
+    /// The choice itself, with `read` for the pay profile of one id.
+    static func payEditorRecord(
+        for subject: AppUser,
+        privatePay: Bool,
+        organizationId: String?,
+        held: [String: [String: Any]] = [:],
+        read: @MainActor (String) async -> PayProfileAnswer
+    ) async -> AppUser {
+        var missed = false
+        let ids = [subject.id] + subject.formerUserIds
+        for id in ids where !id.isEmpty {
+            switch await read(id) {
+            case .stored(let profile):
+                return subject.payShown(with: profile, profileId: id, privatePay: privatePay, organizationId: organizationId)
+            case .absent:
+                continue
+            case .refused:
+                // A line manager may not read the profile of an old invite id: that says nothing about the person's own.
+                if id == subject.id { missed = true }
+            case .unread:
+                missed = true
             }
         }
-        return subject
+        let withoutProfile = subject.payShown(with: nil, privatePay: privatePay, organizationId: organizationId)
+        guard missed, withoutProfile != subject, let id = ids.first(where: { held[$0] != nil }) else { return withoutProfile }
+        return subject.payShown(with: held[id], profileId: id, privatePay: privatePay, organizationId: organizationId)
     }
 }

@@ -201,6 +201,9 @@ struct TimesheetDraft: Codable {
     var previousVersionKnown: Bool? = nil
     /// RULEBOOK 1.55.0 §8: the ORIGINAL's stored `userId` (the invoice number's person). Read only, never written.
     var originalStoredUserId: String? = nil
+    /// Local only (never stored, on this phone neither): the stored sheet this draft was read from (RULEBOOK 1.171.0 §8), which
+    /// its saves are compared with.
+    var loadedSheet: TimesheetLoadedSheet? = nil
 }
 
 /// RULEBOOK 1.54.0 §8: one late extra — a price work or expense entry added after the line manager signed. Its own

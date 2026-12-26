@@ -46,6 +46,25 @@ final class SubcontractorFirmSaveTests: XCTestCase {
         XCTAssertEqual(write.removeKeys, [])
     }
 
+    /// RULEBOOK 1.174.0 §30: Ann opens the firm; a colleague changes its trade and website and Sam's phone; Ann changes
+    /// the firm's name and Sam's email. Before, Ann's save put the trade, website and phone back as she had opened them.
+    func testAColleaguesFirmDetailsAndPhoneStay() throws {
+        let opened = try firm([stored("TEST-SAM", "Sam")])
+        var form = opened
+        form.name = "TEST-Firm 2"
+        form.contacts[0].email = "sam@example.test"
+        let payload = try FirebaseBackend.subcontractorEditPayload(
+            form, opened: opened, storedContacts: [stored("TEST-SAM", "Sam", extra: ["contactNumber": "07700 900123"])]
+        )
+        XCTAssertEqual(payload["name"] as? String, "TEST-Firm 2")
+        XCTAssertNil(payload["subcontractorType"], "not changed here, so not written")
+        XCTAssertNil(payload["website"])
+        XCTAssertNil(payload["address"])
+        let sam = try XCTUnwrap((payload["contacts"] as? [[String: Any]])?.first)
+        XCTAssertEqual(sam["contactNumber"] as? String, "07700 900123")
+        XCTAssertEqual(sam["email"] as? String, "sam@example.test")
+    }
+
     func testRemovingAnOperativeRemovesOnlyThatOne() throws {
         let sam = stored("TEST-SAM", "Sam")
         let ben = stored("TEST-BEN", "Ben")

@@ -207,7 +207,7 @@ class ProjectTaskStore: ObservableObject {
             OfflineTaskLocalStore.shared.addUnconfirmedNewTask(task, organizationId: organizationId)
             OfflineTaskLocalStore.shared.upsert(task, organizationId: organizationId)
         }
-        await save(task)
+        await save(task, opened: nil)
     }
     
     enum TaskLimitError: LocalizedError {
@@ -229,14 +229,11 @@ class ProjectTaskStore: ObservableObject {
         tasks(for: projectId, includeCompleted: true).filter { $0.isCompleted }.count
     }
     
-    func updateTask(_ task: ProjectTask) async {
-        _ = await updateTaskReportingError(task)
-    }
-
     /// Saves an edited task and says whether the server accepted it. On a refusal the row on screen goes back to the
-    /// stored copy and `lastWriteError` says why.
+    /// stored copy and `lastWriteError` says why. `opened` is the task as the person's screen opened it: only what they
+    /// changed since is written (RULEBOOK 1.174.0 §34 `taskEditFields`).
     @discardableResult
-    func updateTaskReportingError(_ task: ProjectTask) async -> Bool {
+    func updateTaskReportingError(_ task: ProjectTask, opened: ProjectTask) async -> Bool {
         guard let index = tasks.firstIndex(where: { $0.id == task.id }) else {
             // The list no longer holds it: deleted on another device while this screen was open.
             let mode = (firebaseBackend?.currentOrganization?.firestoreDocumentId).map { saveMode(for: task.id, organizationId: $0) }
@@ -250,14 +247,16 @@ class ProjectTaskStore: ObservableObject {
         if let organizationId = firebaseBackend?.currentOrganization?.firestoreDocumentId {
             OfflineTaskLocalStore.shared.upsert(task, organizationId: organizationId)
         }
-        let ok = await save(task)
-        if !ok, let back = tasks.firstIndex(where: { $0.id == task.id }) {
-            tasks[back] = previous
+        let saved = await save(task, opened: opened)
+        // The task as it is stored now, not the copy this screen held: a colleague's photo or tick stays on the screen.
+        if let back = tasks.firstIndex(where: { $0.id == task.id }) {
+            let shown = saved ?? previous
+            tasks[back] = shown
             if let organizationId = firebaseBackend?.currentOrganization?.firestoreDocumentId {
-                OfflineTaskLocalStore.shared.upsert(previous, organizationId: organizationId)
+                OfflineTaskLocalStore.shared.upsert(shown, organizationId: organizationId)
             }
         }
-        return ok
+        return saved != nil
     }
     
     func deleteTask(_ task: ProjectTask) async {
@@ -303,22 +302,28 @@ class ProjectTaskStore: ObservableObject {
         return confirmedTaskIds.contains(taskId) || local.tracksUnconfirmedNewTasks(organizationId: organizationId) ? .update : .create
     }
 
+    /// The task as it is stored after the save, or nil when it was not saved (`lastWriteError` says why).
     @discardableResult
-    private func save(_ task: ProjectTask) async -> Bool {
+    private func save(_ task: ProjectTask, opened: ProjectTask?) async -> ProjectTask? {
         lastWriteError = nil
         guard let firebaseBackend = firebaseBackend,
               let organizationId = firebaseBackend.currentOrganization?.firestoreDocumentId else {
             lastWriteError = "Couldn't save the task. Try again."
-            return false
+            return nil
         }
 
         do {
-            try await firebaseBackend.saveProjectTask(task, organizationId: organizationId, mode: saveMode(for: task.id, organizationId: organizationId))
+            let saved = try await firebaseBackend.saveProjectTask(
+                task,
+                opened: opened,
+                organizationId: organizationId,
+                mode: saveMode(for: task.id, organizationId: organizationId)
+            )
             confirm([task.id], organizationId: organizationId)
-            return true
+            return saved.task
         } catch {
             lastWriteError = Self.writeErrorText(error, deleting: false)
-            return false
+            return nil
         }
     }
 

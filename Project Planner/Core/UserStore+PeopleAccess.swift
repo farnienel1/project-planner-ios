@@ -39,6 +39,29 @@ extension UserStore {
         return names.isEmpty ? message : "\(message)\n\n\(names)"
     }
 
+    /// RULEBOOK 1.182.0 §11 (P812): whose the open company's claim on `email` is, before the person is deleted
+    /// (`userEmailClaimPath`, `parseUserEmailClaim`). Nil when there is no claim, it names nobody, or the person has no
+    /// email. Throws when the claim could not be read. `read` gives the document's fields, nil when it does not exist.
+    static func emailClaimUserId(
+        organizationId: String,
+        email: String,
+        read: (String) async throws -> [String: Any]?
+    ) async throws -> String? {
+        guard let place = CanonicalBusinessEngine.callJSON("userEmailClaimPath", arguments: [organizationId, email]) else {
+            throw EmailClaimUnread()
+        }
+        guard let path = place as? String else { return nil }
+        var claim: [String: Any] = [:]
+        if let userId = try await read(path)?["userId"] as? String { claim["userId"] = userId }
+        guard let answer = CanonicalBusinessEngine.callJSON("parseUserEmailClaim", arguments: [claim]) else {
+            throw EmailClaimUnread()
+        }
+        return answer as? String
+    }
+
+    /// The rulebook did not answer whose an email is.
+    struct EmailClaimUnread: Error {}
+
     /// The signed-in account is a manager with the Operatives permission (not an admin): RULEBOOK 1.31.0 owner decision 7
     /// lets them add, edit, deactivate and delete operatives only (`userDeleteRefusal` `actorManagesOperatives`).
     var actorManagesOperativesOnly: Bool {

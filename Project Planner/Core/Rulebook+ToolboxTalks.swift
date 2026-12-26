@@ -76,7 +76,26 @@ nonisolated struct RulebookToolboxChange: Sendable {
         return RulebookToolboxChange(function: "toolboxTalkAddRecipientsWrite", input: RulebookJSONBox(object: input))
     }
 
-    /// The job's part of either input.
+    /// `ramsSignatureWrite` (1.184.0, P710), only for a press of "Send for signatures": a RAMS has one request. The first
+    /// press makes it with `issueId`, a later one adds the people it does not hold yet. Nobody gets a notice.
+    static func ramsSignatures(
+        issueId: String,
+        ramsDocumentId: String,
+        recipientUserIds: [String],
+        sender: [String: Any],
+        job: [String: Any],
+        now: Date
+    ) -> RulebookToolboxChange {
+        var input = job
+        input["issueId"] = issueId
+        input["ramsDocument"] = ["id": ramsDocumentId]
+        input["recipientUserIds"] = recipientUserIds
+        input["sender"] = sender
+        input["nowMs"] = CanonicalBusinessEngine.epochMilliseconds(now)
+        return RulebookToolboxChange(function: "ramsSignatureWrite", input: RulebookJSONBox(object: input))
+    }
+
+    /// The job's part of each input.
     static func job(id: String, isSmallWorks: Bool, siteName: String, roster: [[String: Any]]) -> [String: Any] {
         ["jobId": id, "jobCollection": isSmallWorks ? "smallWorks" : "projects", "siteName": siteName, "roster": roster]
     }
@@ -102,7 +121,21 @@ nonisolated struct ToolboxAddTry: Equatable, Sendable {
     }
 }
 
-/// `toolboxTalkIssueWrite` / `toolboxTalkAddRecipientsWrite`'s answer.
+/// `ramsRecipientChoices`' answer: who can be asked to sign a RAMS.
+nonisolated struct RulebookRamsRecipients: Equatable, Sendable {
+    nonisolated struct Person: Equatable, Sendable {
+        let userId: String
+        let name: String
+        let trade: String
+    }
+
+    /// "All", "Live" (booked on the job), then the trades.
+    let trades: [String]
+    /// The people the search and the chosen chip leave, trade by trade.
+    let people: [Person]
+}
+
+/// The answer of a function that writes a talk or a RAMS request (`toolboxTalkIssueWrite`, …).
 nonisolated struct RulebookToolboxWrite {
     /// False: there is nothing to save (nobody new, or refused).
     let writes: Bool
@@ -320,6 +353,35 @@ extension CanonicalBusinessEngine {
         )
     }
 
+    /// `ramsRecipientChoices` (1.184.0, P710): the people who can sign, "Live" after "All", without those already asked.
+    /// Nil when the script did not answer.
+    nonisolated static func ramsRecipientChoices(_ input: [String: Any]) -> RulebookRamsRecipients? {
+        guard let answer = callJSON("ramsRecipientChoices", arguments: [input]) as? [String: Any],
+              let trades = answer["trades"] as? [String],
+              let groups = answer["groups"] as? [[String: Any]] else { return nil }
+        let people = groups.flatMap { $0["people"] as? [[String: Any]] ?? [] }
+        return RulebookRamsRecipients(
+            trades: trades,
+            people: people.compactMap { row -> RulebookRamsRecipients.Person? in
+                guard let userId = row["userId"] as? String else { return nil }
+                return RulebookRamsRecipients.Person(
+                    userId: userId,
+                    name: row["name"] as? String ?? "",
+                    trade: row["trade"] as? String ?? ""
+                )
+            }
+        )
+    }
+
+    /// `ramsSignatureRequest`: the id of the request a RAMS has already; nil when it has none.
+    nonisolated static func ramsSignatureRequestId(
+        _ issues: [(id: String, ramsDocumentId: String?)],
+        ramsDocumentId: String
+    ) -> String? {
+        let rows = issues.compactMap { issue in issue.ramsDocumentId.map { ["id": issue.id, "ramsDocumentId": $0] } }
+        return (callJSON("ramsSignatureRequest", arguments: [rows, ramsDocumentId]) as? [String: Any])?["id"] as? String
+    }
+
     nonisolated private static func toolboxNotice(_ row: [String: Any]) -> RulebookToolboxNotice? {
         guard let userId = row["userId"] as? String, !userId.isEmpty,
               let title = row["title"] as? String, let message = row["message"] as? String else { return nil }
@@ -349,15 +411,70 @@ enum ToolboxRecipients {
     /// `toolboxTalkRecipientEligible`: never somebody who has not finished signing up (owner, 24 Dec) or has no app login
     /// (owner, 7 Nov); neither could sign. Listed when the script does not answer.
     static func canBeSentATalk(_ user: AppUser) -> Bool {
-        var row = BookablePeople.row(user).merging(RulebookPeople.person(user)) { _, person in person }
-        // As stored, by name: `operative` alone is enough, without the "operative mode" permission.
-        row["role"] = user.role.rawValue
-        // A person with no access level at all reads as manager level (RULEBOOK §11, 1.23.1), so they stay listed.
-        if user.rosterListKind == .managers { row["manager"] = true }
+        let row = personRow(user)
         guard let data = try? JSONSerialization.data(withJSONObject: row, options: [.sortedKeys]),
               let key = String(data: data, encoding: .utf8) else { return true }
         return memo.value(for: key) {
             CanonicalBusinessEngine.callJSON("toolboxTalkRecipientEligible", arguments: [row]) as? Bool
         } ?? true
+    }
+
+    private static func personRow(_ user: AppUser) -> [String: Any] {
+        var row = BookablePeople.row(user).merging(RulebookPeople.person(user)) { _, person in person }
+        // As stored, by name: `operative` alone is enough, without the "operative mode" permission.
+        row["role"] = user.role.rawValue
+        // A person with no access level at all reads as manager level (RULEBOOK §11, 1.23.1), so they stay listed.
+        if user.rosterListKind == .managers { row["manager"] = true }
+        return row
+    }
+
+    // MARK: A RAMS to be signed
+
+    private static let ramsMemo = RulebookAnswerMemo<String, RulebookRamsRecipients>(limit: 16)
+
+    /// Who is booked on the job, for `ramsChoices`.
+    static func ramsJob(
+        id: UUID,
+        bookings: [Booking],
+        managerSiteBookings: [ManagerSiteBooking],
+        operatives: [Operative],
+        managers: [Manager]
+    ) -> RulebookJSONBox {
+        let jobId = id.uuidString
+        return RulebookJSONBox(object: [
+            "jobId": jobId,
+            "bookings": bookings.filter { $0.projectId == id }.map { booking -> [String: Any] in
+                ["projectId": jobId, "operativeId": booking.storedOperativeId, "status": booking.status.rawValue]
+            },
+            "managerSiteBookings": managerSiteBookings.filter { $0.locationId == id }.map { booking -> [String: Any] in
+                ["locationId": jobId, "locationType": booking.locationType.rawValue, "userId": booking.userId]
+            },
+            "operatives": operatives.map { ["id": $0.documentId, "email": $0.email] as [String: Any] },
+            "managers": managers.map { ["id": $0.id.uuidString, "email": $0.email] as [String: Any] },
+        ])
+    }
+
+    /// `ramsRecipientChoices` for the "Send RAMS for signatures" list. Empty when the script does not answer.
+    static func ramsChoices(
+        users: [AppUser],
+        job: RulebookJSONBox,
+        alreadySentUserIds: Set<String>,
+        search: String,
+        trade: String
+    ) -> RulebookRamsRecipients {
+        var input = job.object
+        input["users"] = users.map { user -> [String: Any] in
+            var row = personRow(user)
+            row["tradeTypePreset"] = RulebookJSON.orNull(user.tradeTypePreset)
+            row["tradeTypeCustom"] = RulebookJSON.orNull(user.tradeTypeCustom)
+            return row
+        }
+        input["alreadySentUserIds"] = alreadySentUserIds.sorted()
+        input["search"] = search
+        input["trade"] = trade
+        let none = RulebookRamsRecipients(trades: ["All", "Live"], people: [])
+        guard let data = try? JSONSerialization.data(withJSONObject: input, options: [.sortedKeys]),
+              let key = String(data: data, encoding: .utf8) else { return none }
+        return ramsMemo.value(for: key) { CanonicalBusinessEngine.ramsRecipientChoices(input) } ?? none
     }
 }

@@ -78,7 +78,7 @@ final class OrphanBookingIdTests: XCTestCase {
         let byName = operativeRow(email: "someone.else@example.test")
         let decision = OperativeProfileLinkPolicy.decide(
             subject: subject, actorLevel: .admin, operatives: [byName, byEmail],
-            bookingIds: OperativeProfileLinkPolicy.bookingIds(for: subject, operatives: [byName, byEmail]),
+            users: [subject],
             listConfirmedByServer: true
         )
         XCTAssertEqual(decision, .existing(byEmail.id))
@@ -87,13 +87,13 @@ final class OrphanBookingIdTests: XCTestCase {
     func testANameMatchAloneIsNeverTheirRow() {
         let subject = user(id: "TEST-UID-2", email: "new.person@example.test")
         let sameName = operativeRow(email: "drifted@example.test")
-        XCTAssertNil(OperativeProfileLinkPolicy.existingRow(for: subject, in: [sameName], bookingIds: ["TEST-UID-2", "new.person@example.test"]))
+        XCTAssertNil(OperativeProfileLinkPolicy.existingRow(for: subject, in: [sameName], users: [subject]))
     }
 
     func testNoRowIsCreatedFromACacheCopy() {
         let subject = user(id: "TEST-UID-3", email: "cache@example.test")
         let decision = OperativeProfileLinkPolicy.decide(
-            subject: subject, actorLevel: .admin, operatives: [], bookingIds: ["TEST-UID-3"], listConfirmedByServer: false
+            subject: subject, actorLevel: .admin, operatives: [], users: [subject], listConfirmedByServer: false
         )
         XCTAssertEqual(decision, .refuseListNotLoaded)
     }
@@ -101,11 +101,11 @@ final class OrphanBookingIdTests: XCTestCase {
     func testAnOperativeAccountNeverCreatesOrLinksARow() {
         let subject = user(id: "TEST-UID-4", email: "op@example.test")
         let decision = OperativeProfileLinkPolicy.decide(
-            subject: subject, actorLevel: .operative, operatives: [], bookingIds: ["TEST-UID-4"], listConfirmedByServer: true
+            subject: subject, actorLevel: .operative, operatives: [], users: [subject], listConfirmedByServer: true
         )
         XCTAssertEqual(decision, .refuseNotStaff)
         XCTAssertEqual(
-            OperativeProfileLinkPolicy.decide(subject: subject, actorLevel: nil, operatives: [], bookingIds: ["TEST-UID-4"], listConfirmedByServer: true),
+            OperativeProfileLinkPolicy.decide(subject: subject, actorLevel: nil, operatives: [], users: [subject], listConfirmedByServer: true),
             .refuseNotStaff,
             "an unknown actor creates nothing"
         )
@@ -115,13 +115,15 @@ final class OrphanBookingIdTests: XCTestCase {
         let subject = user(id: "TEST-UID-5", email: "missing@example.test")
         let decision = OperativeProfileLinkPolicy.decide(
             subject: subject, actorLevel: .manager, operatives: [operativeRow(email: "other@example.test")],
-            bookingIds: ["TEST-UID-5"], listConfirmedByServer: true
+            users: [subject], listConfirmedByServer: true
         )
         XCTAssertEqual(decision, .create)
         XCTAssertEqual(
-            OperativeProfileLinkPolicy.decide(subject: subject, actorLevel: .manager, operatives: [], bookingIds: nil, listConfirmedByServer: true),
+            OperativeProfileLinkPolicy.decide(
+                subject: user(id: "TEST-UID-6", email: " "), actorLevel: .manager, operatives: [], users: [subject], listConfirmedByServer: true
+            ),
             .refuseCannotMatch,
-            "no rulebook answer: nothing is guessed"
+            "no email to match on: nothing is guessed"
         )
     }
 

@@ -288,6 +288,9 @@ extension FirebaseBackend {
             throw OrganizationSwitchError.organizationNotFound
         }
 
+        // RULEBOOK 1.171.0 §8: a timesheet decision pressed just before is saved in the company it was pressed in.
+        try await TimesheetSaveOrder.shared.endInThisCompany()
+
         let orgDoc = try await db.collection("organizations").document(trimmedId).getDocument(source: FirestoreSource.server)
         guard orgDoc.exists, let orgData = orgDoc.data() else {
             throw OrganizationSwitchError.organizationNotFound

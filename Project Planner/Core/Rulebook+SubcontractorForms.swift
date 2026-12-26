@@ -24,8 +24,10 @@ nonisolated struct CanonicalSubcontractorFirmFields {
 }
 
 extension CanonicalBusinessEngine {
-    /// `subcontractorFirmFields(firm, { nowMs, storedContacts, openedContacts })` for an edit. `storedContacts` is the
-    /// stored `contacts` list as it is. Nil without a name or a trade, or when the script did not answer.
+    /// `subcontractorFirmFields(firm, { nowMs, storedContacts, opened })` for an edit. `storedContacts` is the stored
+    /// `contacts` list as it is. RULEBOOK 1.174.0 §30: with `opened`, the firm as the editor opened it, `fields` holds the
+    /// name, trade, website and address only when this person changed them, and of an operative only the boxes they
+    /// changed. Nil without a name or a trade, or when the script did not answer.
     @MainActor static func subcontractorFirmFields(
         _ firm: Subcontractor,
         opened: Subcontractor?,
@@ -45,18 +47,20 @@ extension CanonicalBusinessEngine {
                 ]
             }
         }
-        let input: [String: Any] = [
-            "id": firm.documentId,
-            "name": firm.name,
-            "subcontractorType": firm.subcontractorType,
-            "website": firm.website ?? "",
-            "address": firm.address ?? "",
-            "contacts": rows(firm.contacts),
-            "createdAtMs": firm.createdAt.timeIntervalSince1970 * 1000,
-        ]
+        func input(_ firm: Subcontractor) -> [String: Any] {
+            [
+                "id": firm.documentId,
+                "name": firm.name,
+                "subcontractorType": firm.subcontractorType,
+                "website": firm.website ?? "",
+                "address": firm.address ?? "",
+                "contacts": rows(firm.contacts),
+                "createdAtMs": firm.createdAt.timeIntervalSince1970 * 1000,
+            ]
+        }
         var context: [String: Any] = ["nowMs": now.timeIntervalSince1970 * 1000]
         if let storedContacts { context["storedContacts"] = FirebaseBackend.firestoreJSON(storedContacts) }
-        if let opened { context["openedContacts"] = rows(opened.contacts) }
-        return CanonicalSubcontractorFirmFields(callJSON("subcontractorFirmFields", arguments: [input, context]))
+        if let opened { context["opened"] = input(opened) }
+        return CanonicalSubcontractorFirmFields(callJSON("subcontractorFirmFields", arguments: [input(firm), context]))
     }
 }

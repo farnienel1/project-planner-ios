@@ -125,14 +125,19 @@ extension CanonicalBusinessEngine {
         return .row(id)
     }
 
-    /// `linkedRosterRowProfileFields({ user, row, actor, privatePay, kind })` for the stored `row`. Nil when the script
-    /// did not answer. A `null` in `set` (none expected) is returned as `NSNull`; the writer deletes it.
+    /// `linkedRosterRowProfileFields({ user, row, actor, privatePay, kind, organizationId, homeOrganizationId, activeHere })`
+    /// for the stored `row`. With the open company and the one the account names, somebody of another company keeps the pay
+    /// and the active flag of their row here, but for `activeHere`: the status this save gave them. Nil when the script did
+    /// not answer. A `null` in `set` (none expected) is returned as `NSNull`; the writer deletes it.
     nonisolated static func linkedRosterRowProfileFields(
         user: [String: Any],
         row: [String: Any],
         actor: RulebookLinkedRosterRowActor,
         privatePay: Bool,
-        kind: String = "operatives"
+        kind: String = "operatives",
+        organizationId: String? = nil,
+        homeOrganizationId: String? = nil,
+        activeHere: Bool? = nil
     ) -> RulebookLinkedRosterRowWrite? {
         let input: [String: Any] = [
             "user": user,
@@ -140,6 +145,9 @@ extension CanonicalBusinessEngine {
             "actor": actor.rawValue,
             "privatePay": privatePay,
             "kind": kind,
+            "organizationId": organizationId.map { $0 as Any } ?? NSNull(),
+            "homeOrganizationId": homeOrganizationId.map { $0 as Any } ?? NSNull(),
+            "activeHere": activeHere.map { $0 as Any } ?? NSNull(),
         ]
         guard let answer = callJSONUncached("linkedRosterRowProfileFields", arguments: [input]) as? [String: Any] else {
             return nil

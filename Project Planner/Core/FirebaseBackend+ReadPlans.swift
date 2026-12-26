@@ -7,7 +7,8 @@
 //  `bookingQueryPlan` (through `CanonicalBusinessEngine`, see `Rulebook+JobAccess.swift`): one Firestore query per
 //  plan entry (plus `date >= bookingLoadStart` where the collection has it), merged by document id. 1.33.0: admins
 //  and every manager (outside operative mode) read whole job and booking collections (`seesEveryJob`,
-//  `readsEveryBooking`); operatives read single job documents and their own bookings (`operativeId in`). The
+//  `readsEveryBooking`); operatives read single job documents and their own bookings (`operativeId in`, 1.183.0 also
+//  their own manager site bookings, `userId in`). The
 //  per-manager (`managerUserIds array-contains`), per-kind and per-job queries are gone. App plumbing only; no rule is
 //  decided here.
 //
@@ -23,6 +24,10 @@ nonisolated struct PlannedReadSource {
         case document(DocumentReference)
     }
     let kind: Kind
+    /// RULEBOOK 1.183.0 §17 (web `OrgPlanPart.optional`): the person's own manager site bookings. When the security rules
+    /// refuse this query the answer is "none", and when it cannot be read just now nothing on the screen is an error: only
+    /// the signature waits for its answer (`authoritative`).
+    var countsAsNoneWhenRefused = false
 }
 
 /// Several listeners that together are one list: each source's latest documents, merged by document id. Until every
@@ -173,8 +178,9 @@ extension FirebaseBackend {
     }
 
     /// The booking reads for `collection` (`bookings`, `managerSiteBookings`, `subcontractorBookings`):
-    /// `bookingQueryPlan(viewer, visibleJobIds, { ownBookingIds })`, adding `date >= start` to `bookings` and
-    /// `managerSiteBookings` when the download is bounded. Before the profile is known, the whole collection.
+    /// `bookingQueryPlan(viewer, visibleJobIds, { ownBookingIds, ownManagerBookingIds })`, adding `date >= start` to
+    /// `bookings` and `managerSiteBookings` when the download is bounded. Before the profile is known, the whole
+    /// collection.
     func bookingReadSources(
         organizationId orgId: String,
         collection: String,
@@ -190,12 +196,14 @@ extension FirebaseBackend {
             ))
         }
         let startPart = start.map { String(Int($0.timeIntervalSince1970)) } ?? "-"
+        let enforced = SecuritySwitchContext.switches(organizationId: orgId).enforcedReads
         guard let viewer = JobAccessContext.readViewer,
               let plan = CanonicalBusinessEngine.bookingQueryPlan(
                 viewer,
                 visibleJobIds: JobAccessContext.visibleJobIds,
-                ownBookingIds: JobAccessContext.ownBookingIds.isEmpty ? nil : JobAccessContext.ownBookingIds,
-                enforced: SecuritySwitchContext.switches(organizationId: orgId).enforcedReads
+                ownBookingIds: JobAccessContext.bookingReadIds(organizationId: orgId, enforced: enforced),
+                ownManagerBookingIds: JobAccessContext.managerBookingReadIds(organizationId: orgId, enforced: enforced),
+                enforced: enforced
               ),
               let queries = plan["queries"] as? [[String: Any]] else {
             return ([bounded(base)], "all|\(startPart)")
@@ -208,13 +216,16 @@ extension FirebaseBackend {
                 sources.append(bounded(base))
                 parts.append("all")
             case "own":
-                // RULEBOOK 1.33.0 §17: the only filtered booking query left is the viewer's own (`operativeId in`).
+                // RULEBOOK 1.33.0 §17: the only filtered booking queries left are the viewer's own (`operativeId in`;
+                // 1.183.0: their manager site bookings, `userId in`).
                 guard let field = query["field"] as? String,
                       let values = query["values"] as? [String], !values.isEmpty else { continue }
                 let filtered: Query = (query["op"] as? String) == "=="
                     ? base.whereField(field, isEqualTo: values[0])
                     : base.whereField(field, in: values)
-                sources.append(bounded(filtered))
+                var source = bounded(filtered)
+                source.countsAsNoneWhenRefused = collection == "managerSiteBookings"
+                sources.append(source)
                 parts.append("\(field):\(values.joined(separator: "+"))")
             default:
                 continue
@@ -287,6 +298,12 @@ extension FirebaseBackend {
         var authoritative = true
         for source in sources {
             guard case let .query(query, withoutDateBound) = source.kind else { continue }
+            if source.countsAsNoneWhenRefused {
+                let read = await readOwnManagerBookingQuery(query, withoutDateBound: withoutDateBound)
+                if !read.authoritative { authoritative = false }
+                for doc in read.documents where seen.insert(doc.documentID).inserted { out.append(doc) }
+                continue
+            }
             do {
                 let snapshot: QuerySnapshot
                 do {
@@ -306,6 +323,30 @@ extension FirebaseBackend {
         }
         if answered == 0, let firstError { throw firstError }
         return (out, authoritative)
+    }
+
+    /// RULEBOOK 1.183.0 §17: one query of the person's own manager site bookings. It never throws. Refused by the rules is
+    /// the answer "none" (never the copy this phone may still hold); no answer gives what the phone holds of it, not
+    /// authoritative.
+    private func readOwnManagerBookingQuery(
+        _ query: Query,
+        withoutDateBound: Query?
+    ) async -> (documents: [QueryDocumentSnapshot], authoritative: Bool) {
+        do {
+            let snapshot: QuerySnapshot
+            do {
+                snapshot = try await Self.readCollectionFromServer(query, timeoutSeconds: 8)
+            } catch {
+                guard let withoutDateBound, Self.isFailedPrecondition(error) else { throw error }
+                snapshot = try await Self.readCollectionFromServer(withoutDateBound, timeoutSeconds: 8)
+            }
+            return (snapshot.documents, !snapshot.metadata.isFromCache)
+        } catch {
+            NSLog("OWN_MANAGER_BOOKINGS_READ_FAILED error=%@", error.localizedDescription)
+            if Self.isPermissionDenied(error) { return ([], true) }
+            let held = try? await query.getDocuments(source: .cache)
+            return (held?.documents ?? [], false)
+        }
     }
 
     /// Every document the plan names (queries and single documents), as `(id, data)` rows for a rulebook reader.
@@ -404,6 +445,7 @@ extension FirebaseBackend {
             Task { @MainActor in onAuthority(authoritative) }
         }
         func attach(_ index: Int, _ query: Query, fallback: Query?, attempt: Int = 0) {
+            let countsAsNoneWhenRefused = sources[index].countsAsNoneWhenRefused
             // RULEBOOK 1.38.0 §27: metadata changes only tell the ledger the server answered; they never reach the store.
             let delivered = SnapshotDeliveredFlag()
             let lastDeliveredFromCache = SnapshotFromCacheFlag()
@@ -415,9 +457,22 @@ extension FirebaseBackend {
                         return
                     }
                     NSLog("PLANNED_LISTENER_FAILED label=%@ source=%d attempt=%d error=%@", label, index, attempt, error.localizedDescription)
+                    if countsAsNoneWhenRefused, Self.isPermissionDenied(error) {
+                        // RULEBOOK 1.183.0 §17: refused is the answer "none". Nothing is told to the screens; it is asked
+                        // again on the next re-plan (`onRefused` forgets the target).
+                        ledgerRecord(index, [], false, false)
+                        deliver(index, [], false)
+                        if let onRefused { Task { @MainActor in onRefused() } }
+                        return
+                    }
                     ledgerFailed(index)
-                    // Counted as answered (from cache), so the other sources can still add their rows.
-                    deliver(index, [], true)
+                    if countsAsNoneWhenRefused {
+                        // No answer just now: the rows shown stay, and only the signature waits for the server.
+                        reportAuthority(index, fromCache: true, pendingWrites: false)
+                    } else {
+                        // Counted as answered (from cache), so the other sources can still add their rows.
+                        deliver(index, [], true)
+                    }
                     // RULEBOOK 1.26.0: refused by the rules (a security switch the plan did not know about yet, or a
                     // passing refusal: billing reopened, a membership or token race). The owner also marks this plan for
                     // re-attach, so the next re-plan (switch change, foreground, plan input) replaces it — which removes
@@ -428,7 +483,7 @@ extension FirebaseBackend {
                     // A failed listener is dead: say so (the "Last updated" offline state) and attach it again
                     // with backoff (2 s, 4 s, … up to 60 s) until it answers or the plan is replaced. The other sources
                     // of the plan keep delivering; this one counts as answered from cache meanwhile.
-                    Self.postPlannedListenerFailed(label: label, error: error)
+                    if !countsAsNoneWhenRefused { Self.postPlannedListenerFailed(label: label, error: error) }
                     let delay: Double
                     if cappedRetries {
                         guard let capped = LiveListenerAttachPolicy.retryDelay(

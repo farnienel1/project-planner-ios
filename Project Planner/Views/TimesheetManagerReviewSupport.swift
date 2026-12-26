@@ -103,11 +103,23 @@ enum TimesheetDraftAdjustments {
 
     /// RULEBOOK 1.167.0 §8: whether the decisions on labour and entries count on the page and its invoice: before anybody
     /// signs too, as in the copy a signature makes. An exported sheet no line manager signed keeps the figures it was
-    /// exported with: the decided ones when it holds a signed copy (web `decisionsApply`; `timesheetInvoiceRows` does the
-    /// same for every other reader).
+    /// exported with: the decided ones when it holds a signed copy (`timesheetDecisionsApply`, 1.171.0; `timesheetInvoiceRows`
+    /// does the same for every other reader).
     static func decisionsApply(_ draft: TimesheetDraft) -> Bool {
-        TimesheetApprovalPolicy.recordedSignatureDate(draft.managerSignedAt) != nil || draft.exportedAt == nil
-            || draft.weeklyReportOverride != nil
+        rulebookDecisionsApply(draft)?.onLines ?? true
+    }
+
+    /// Whether they count in the total and the invoice too: on a revision always (`timesheetDecisionsApply(sheet).inTotals`).
+    static func decisionsCountInTotals(_ draft: TimesheetDraft) -> Bool {
+        rulebookDecisionsApply(draft)?.inTotals ?? true
+    }
+
+    private static func rulebookDecisionsApply(_ draft: TimesheetDraft) -> RulebookTimesheetDecisionsApply? {
+        var sheet = TimesheetDraftStore.statusPayload(for: draft)
+        // Only whether there is a signed copy is read, never what is in it, nor the pictures of the signatures.
+        for key in ["operativeSignatureImageBase64", "managerSignatureImageBase64"] { sheet.removeValue(forKey: key) }
+        if draft.weeklyReportOverride != nil { sheet["weeklyReportOverride"] = [String: Any]() }
+        return CanonicalBusinessEngine.timesheetDecisionsApply(sheet)
     }
 
     /// The same for one price work or expense entry: a declined one the person changed since waits at 0 on any sheet.
@@ -820,6 +832,8 @@ struct TimesheetManagerAmountEditSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var amountText: String
+    /// RULEBOOK 1.181.0 §4.2 `typedMoney`: why the amount cannot be read, after Save was pressed.
+    @State private var amountError: String?
 
     init(
         title: String,
@@ -850,6 +864,13 @@ struct TimesheetManagerAmountEditSheet: View {
                         TextField("Amount", text: $amountText)
                             .accessibilityIdentifier("timesheetManagerAmountEdit.amount")
                             .keyboardType(.decimalPad)
+                            .onChange(of: amountText) { _, _ in amountError = nil }
+                    }
+                    if let amountError {
+                        Text(amountError)
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                            .accessibilityIdentifier("timesheetManagerAmountEdit.amountError")
                     }
                     Text("Original: \(OrgMoney.format(originalAmount))")
                         .font(.caption)
@@ -874,8 +895,10 @@ struct TimesheetManagerAmountEditSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
-                        let cleaned = amountText.replacingOccurrences(of: OrgMoney.symbol(), with: "").trimmingCharacters(in: .whitespaces)
-                        if let value = Double(cleaned), value >= 0 {
+                        let typed = CanonicalBusinessEngine.typedMoney(amountText)
+                        amountError = typed.error
+                        // 0 is allowed; an empty field saves nothing, as before.
+                        if let value = typed.amount, value >= 0 {
                             onSave(value)
                             dismiss()
                         }

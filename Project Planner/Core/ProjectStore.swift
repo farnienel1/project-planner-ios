@@ -34,6 +34,9 @@ class ProjectStore: ObservableObject {
     @Published var isLoading: Bool = false
     /// The organisation whose jobs load last finished (read or failed). Warnings wait for it.
     private(set) var finishedLoadOrganizationId: String?
+    /// The organisation whose projects and small works the server answered in the last `loadData`; nil when either read
+    /// failed or this phone's own copy answered it. The Weekly report waits for it (RULEBOOK 1.176.0 §7).
+    private(set) var serverReadOrganizationId: String?
     @Published var errorMessage: String?
     @Published var isOffline: Bool = false
     /// True when the latest Firebase read was empty/failed and the list is coming from memory or disk.
@@ -369,6 +372,8 @@ class ProjectStore: ObservableObject {
                         let cachedProjects = diskCache.projects.filter { !$0.isSmallWorksDocument }
                         let cachedSmallWorks = diskCache.projects.filter { $0.isSmallWorksDocument }
                         guard loadGeneration == generation else { return }
+                        serverReadOrganizationId = projectsLoaded && smallWorksLoaded
+                            && firebaseBackend.jobCollectionsReadFromCache.isEmpty ? organizationId : nil
                         let merged = self.applyWorkLoad(
                             remoteProjects: projectsLoaded ? firebaseProjects : nil,
                             remoteSmallWorks: smallWorksLoaded ? firebaseSmallWorks : nil,
@@ -870,6 +875,7 @@ class ProjectStore: ObservableObject {
         pendingReloadAfterCurrentLoad = false
         isLoading = false
         finishedLoadOrganizationId = nil
+        serverReadOrganizationId = nil
         projects = []
         smallWorksDocuments = []
         clients = []

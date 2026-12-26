@@ -210,33 +210,11 @@ struct ManageUsersView: View {
                     if !userStore.canDeleteUser(user) {
                         Text("Cannot delete the organization creator.")
                     } else {
-                        let isManager = user.permissions.manager || user.permissions.adminAccess
-                        let isOperative = user.permissions.operativeMode
-                        
-                        if isManager {
-                            let bookingCount = bookingStore.bookings.filter { $0.bookedBy == user.fullName }.count
-                            if bookingCount > 0 {
-                                Text("Are you sure you want to delete \(user.fullName)?\n\nThis manager has \(bookingCount) booking\(bookingCount == 1 ? "" : "s"). All bookings will be reassigned to the super admin.\n\nThis action cannot be undone.")
-                            } else {
-                                Text("Are you sure you want to delete \(user.fullName)? This action cannot be undone.")
-                            }
-                        } else if isOperative {
-                            // Count bookings for this operative (by operativeId matching user email or name)
-                            // RULEBOOK 1.101.0 §11: bookings under every id the person goes by — their Operatives
-                            // row and their login account (`bookingIdsForAccount`), as the delete plan reads them.
-                            let personIds = labourBookingIds(for: user, operatives: operativeStore.allOperatives)
-                                .union(operativeStore.operativeRow(for: user).map { [$0.id] } ?? [])
-                            let operativeBookings = bookingStore.bookings.filter { personIds.contains($0.operativeId) }
-                            let bookingCount = operativeBookings.count
-                            
-                            if bookingCount > 0 {
-                                Text("Are you sure you want to delete \(user.fullName)?\n\nThis operative has \(bookingCount) booking\(bookingCount == 1 ? "" : "s") that will be deleted.\n\nThis action cannot be undone.")
-                            } else {
-                                Text("Are you sure you want to delete \(user.fullName)?\n\nThis will delete the operative and all associated data.\n\nThis action cannot be undone.")
-                            }
-                        } else {
-                            Text("Are you sure you want to delete \(user.fullName)? This action cannot be undone.")
-                        }
+                        // RULEBOOK 1.181.0 §11 (P483) `deleteUserQuestion`, with what `userDeleteWrites` does to their bookings.
+                        Text(CanonicalBusinessEngine.deleteUserQuestionText(
+                            firstName: user.firstName, surname: user.surname, email: user.email,
+                            actorManagesOperatives: userStore.actorManagesOperativesOnly
+                        ))
                     }
                 }
             }
@@ -326,8 +304,9 @@ struct ManageUsersView: View {
         AnnualLeaveApproval.usersMissingLineManager(userStore.organizationUsers)
     }
 
-    /// RULEBOOK 1.14.0 §8, §11 `usersMissingPayRate`: active self-employed people saved before the pay-rate rule with no
-    /// rate above 0 (a missing employment type reads as self-employed). Admins only, like web.
+    /// RULEBOOK 1.14.0 §8, §11: active self-employed people saved before the pay-rate rule with no rate above 0 (a missing
+    /// employment type reads as self-employed). Admins only, like web. 1.184.0 `organizationUsersMissingPayRate`: the
+    /// rate somebody has at another company is none here.
     ///
     /// 25 Nov (owner: a ghost with a day rate was listed): while `privatePay` is on the rate is on the person's pay
     /// profile, laid over the roster only once it has been read. Nobody is listed until the roster overlay is ready and
@@ -336,7 +315,13 @@ struct ManageUsersView: View {
         let privatePay = SecuritySwitchContext.privatePay
         if privatePay && userStore.rosterPayOverlayLoad != .ready { return [] }
         let failed = privatePay ? userStore.rosterPayFailedIds : []
-        return PayRateRequiredRulebook.usersMissingPayRate(rosterListed(userStore.organizationUsers, segment: .active))
+        let organizationId = firebaseBackend.currentOrganization?.firestoreDocumentId ?? ""
+        return PayRateRequiredRulebook.usersMissingPayRate(
+            rosterListed(userStore.organizationUsers, segment: .active),
+            organizationId: organizationId,
+            privatePay: privatePay,
+            payProfiles: userStore.rosterPayProfiles(organizationId: organizationId)
+        )
             .filter { person in
                 !([person.id] + person.formerUserIds).contains { failed.contains($0.lowercased()) }
             }
@@ -1215,12 +1200,27 @@ struct ManageUserRowView: View {
         Task {
             let db = Firestore.firestore()
             do {
-                // Always a brand new invitation (never reuse an old link), created FIRST; only then are the earlier
-                // links closed, skipping the new one (RULEBOOK 1.31.1 §16: the queries name `organizationId` + `email`,
-                // + `invitedBy` for an operatives manager), so a refused create leaves the old link working.
                 // AGENTS rule 2: the invitation is for the open organisation (never `user.organizationId`, the person's
                 // home company), so `sendEmail` finds it in the organisation it is sent from.
                 let openOrgId = try userStore.requireOpenOrganizationId()
+                // RULEBOOK 1.181.0 §11 (P694) `pickOpenInvitation`: the open invitation goes out again, so the link in the first
+                // email keeps working; nothing is written or closed. With none, a new one as below.
+                if let openInvitationId = try await InvitationDocument.openInvitationId(
+                    organizationId: openOrgId, email: user.email, userStore: userStore
+                ) {
+                    let emailProblem = await userStore.sendSignUpEmailWithVerification(
+                        email: user.email,
+                        firstName: user.firstName,
+                        surname: user.surname,
+                        invitationId: openInvitationId,
+                        organizationId: openOrgId
+                    )
+                    showSignUpEmailResult(problem: emailProblem, closedNote: nil)
+                    return
+                }
+                // A brand new invitation, created FIRST; only then are the earlier links closed, skipping the new one
+                // (RULEBOOK 1.31.1 §16: the queries name `organizationId` + `email`, + `invitedBy` for an operatives
+                // manager), so a refused create leaves the old link working.
                 // RULEBOOK 1.12.0 §11 `invitationIsOperativeOnly` (mass-assignment review of #263): the invitation actually
                 // written is checked (`checkedCreateFields`) against the inviter's level in THIS organisation
                 // (`organizationLevelFor`); when that level cannot be read nothing is written and the old link keeps working.
@@ -1281,17 +1281,7 @@ struct ManageUserRowView: View {
                     invitationId: invitationId,
                     organizationId: openOrgId
                 )
-                let success = emailProblem == nil
-
-                await MainActor.run {
-                    isSendingSignUpEmail = false
-                    if success {
-                        rowEmailFeedback = "✅ Sign-up email with verification code sent successfully to \(user.email)\n\(closedNote)"
-                    } else {
-                        rowEmailFeedback = "❌ The sign-up email was not sent: \(emailProblem ?? "unknown error"). Please try again."
-                    }
-                    Feedback.saved(success)
-                }
+                showSignUpEmailResult(problem: emailProblem, closedNote: closedNote)
             } catch {
                 await MainActor.run {
                     isSendingSignUpEmail = false
@@ -1300,6 +1290,18 @@ struct ManageUserRowView: View {
                 }
             }
         }
+    }
+
+    /// `closedNote` names the earlier links a new invitation closed; nil when the open one was sent again.
+    private func showSignUpEmailResult(problem: String?, closedNote: String?) {
+        isSendingSignUpEmail = false
+        if let problem {
+            rowEmailFeedback = "❌ The sign-up email was not sent: \(problem). Please try again."
+        } else {
+            rowEmailFeedback = (["✅ Sign-up email with verification code sent successfully to \(user.email)"] + [closedNote].compactMap { $0 })
+                .joined(separator: "\n")
+        }
+        Feedback.saved(problem == nil)
     }
     
     private func sendPasswordResetFromRow() {
@@ -1323,7 +1325,6 @@ struct ManageUserRowView: View {
 
 private struct EditUserDialogModifier: ViewModifier {
     let user: AppUser
-    let bookingStore: BookingStore
     @EnvironmentObject var notificationService: NotificationService
     @Binding var showingDeleteConfirmation: Bool
     @Binding var showingDeactivateConfirmation: Bool
@@ -1490,19 +1491,12 @@ private struct EditUserDialogModifier: ViewModifier {
         )
     }
 
-    @ViewBuilder
+    /// RULEBOOK 1.181.0 §11 (P483) `deleteUserQuestion`, with what `userDeleteWrites` does to their bookings.
     private var deleteUserAlertMessage: some View {
-        let isManager = user.permissions.manager || user.permissions.adminAccess
-        if isManager {
-            let bookingCount = bookingStore.bookings.filter { $0.bookedBy == user.fullName }.count
-            if bookingCount > 0 {
-                Text("Are you sure you want to permanently delete \(user.fullName)? This cannot be undone.\n\nThis manager has \(bookingCount) booking\(bookingCount == 1 ? "" : "s"). All bookings will be reassigned to the super admin.")
-            } else {
-                Text("Are you sure you want to permanently delete \(user.fullName)? This cannot be undone.")
-            }
-        } else {
-            Text("Are you sure you want to permanently delete \(user.fullName)? This cannot be undone.")
-        }
+        Text(CanonicalBusinessEngine.deleteUserQuestionText(
+            firstName: user.firstName, surname: user.surname, email: user.email,
+            actorManagesOperatives: userStore.actorManagesOperativesOnly
+        ))
     }
 
     private var employmentTypeEffectiveDateSheet: some View {
@@ -1608,7 +1602,8 @@ struct EditUserView: View {
     @State private var dayRateText: String
     /// RULEBOOK 1.26.1 §8: the pay editor's record (`UserStore.payEditorRecord`, `CanonicalBusinessEngine`
     /// `payEditorStartingValues`) — the starting value AND the save baseline. Nil until read; while `privatePay` is off
-    /// it is never read and the stored document is used, as before.
+    /// it is never read and the stored document is used, as before. 1.184.0: switch off, it is kept for somebody whose
+    /// rate is changed in another company (`payChangedElsewhere`), without that rate.
     @State private var payRecord: AppUser?
     /// RULEBOOK 1.26.1 §8: read again when the security switches change while the editor is open (`PayEditorLoadGate`).
     @State private var payLoadGate = PayEditorLoadGate()
@@ -2508,7 +2503,6 @@ struct EditUserView: View {
         .modifier(PersonDeleteStoppedAlert(stopped: $deleteStopped, onClose: { dismiss() }))
         .modifier(EditUserDialogModifier(
             user: user,
-            bookingStore: bookingStore,
             showingDeleteConfirmation: $showingDeleteConfirmation,
             showingDeactivateConfirmation: $showingDeactivateConfirmation,
             saveErrorMessage: $saveErrorMessage,
@@ -3489,13 +3483,25 @@ struct EditUserView: View {
                     lineManagerPickRow
                     ManageUserCardDivider()
                 }
-                if userStore.canViewPay(of: displayedUser, context: .profile) {
-                ManageUserDayRateEditRow(dayRateText: $dayRateText, currencySymbol: localeCurrencySymbol())
+                if userStore.canViewPay(of: displayedUser, context: .profile), let payChangedElsewhere {
+                    // RULEBOOK 1.184.0 §8 (P811): their rate is another company's, so it is not shown; this says where it
+                    // is changed.
+                    ManageUserDetailStaticRow(
+                        iconName: "sterlingsign",
+                        iconBackground: ManageUserProfilePalette.chipCoralBg,
+                        iconForeground: ManageUserProfilePalette.chipCoralFg,
+                        label: "Pay rate",
+                        value: payChangedElsewhere
+                    )
+                    .accessibilityIdentifier("editUser.payChangedElsewhere")
+                    ManageUserCardDivider()
+                } else if userStore.canViewPay(of: displayedUser, context: .profile) {
+                ManageUserDayRateEditRow(dayRateText: payRateFieldText, currencySymbol: localeCurrencySymbol())
                     .onChange(of: dayRateText) { _, newValue in
                         payRateFieldError = nil
                         guard employmentTypeDraft == .paye else { return }
                         guard parseDayRate(newValue) != nil else { return }
-                        guard parseDayRate(newValue) != displayedPayrollRate(for: displayedUser) else { return }
+                        guard parseDayRate(newValue) != displayedPayrollRate(for: payBaselineUser) else { return }
                         pendingPayeDayRateText = newValue
                         showingPayeDayRateWarning = true
                     }
@@ -3839,7 +3845,7 @@ struct EditUserView: View {
         // A switch change since this read began starts a newer read; this one is dropped.
         guard !Task.isCancelled, payLoadGate.finish(generation: started) else { return }
         let seed = payDraftSeed ?? before
-        payRecord = SecuritySwitchContext.privatePay ? after : nil
+        payRecord = SecuritySwitchContext.privatePay || payChangedElsewhere != nil ? after : nil
         payDraftSeed = after
         dayRateText = PayEditorLoadGate.reseeded(
             draft: dayRateText,
@@ -3858,6 +3864,22 @@ struct EditUserView: View {
         payLoadGate.isLoading(privatePay: SecuritySwitchContext.privatePay)
     }
 
+    /// RULEBOOK 1.184.0 §8, §11 (P811): "Change this in Sam's own company.", shown in place of the rate, or nil when the
+    /// rate is set here.
+    private var payChangedElsewhere: String? {
+        userStore.payChangedElsewhereText(for: displayedUser)
+    }
+
+    /// The rate field. Empty while the starting record is read for somebody of another company: the list of people can
+    /// hold that company's rate, which is never shown here.
+    private var payRateFieldText: Binding<String> {
+        guard payRecordLoading, CanonicalBusinessEngine.ownCompanyIsAnother(
+            organizationId: firebaseBackend.currentOrganization?.firestoreDocumentId,
+            homeOrganizationId: displayedUser.storedOrganizationId
+        ) else { return $dayRateText }
+        return .constant("")
+    }
+
     /// The save baseline (RULEBOOK 1.26.1 §8): the stored person with the pay fields of the editor's record — the same
     /// record the drafts started from. Without a record (switch off) the stored person, exactly as before.
     private var payBaselineUser: AppUser {
@@ -3870,15 +3892,34 @@ struct EditUserView: View {
     /// not set this person's pay (`canChangePersonPay`) or the rule passes.
     private var payRateRequiredMessageForSave: String? {
         let subject = payBaselineUser
-        // The rate field is on the setup card; without it the person could not be given a rate here.
-        guard showOperativeSetupCard, userStore.canViewPay(of: subject, context: .profile), userStore.canChangePay(of: subject) else { return nil }
+        // The rate field is on the setup card; without it the person could not be given a rate here. 1.184.0: nor is a rate
+        // asked for that is changed in another company.
+        guard showOperativeSetupCard, userStore.canViewPay(of: subject, context: .profile), userStore.canChangePay(of: subject),
+              payChangedElsewhere == nil else { return nil }
         let stored = UserStore.storedPay(of: subject)
         let amount = isPayrollRateDirty(versus: subject) ? parseDayRate(dayRateText) : stored.amount
-        return PayRateRequiredRulebook.error(employmentType: employmentTypeDraft, payBasis: stored.basis, amount: amount)
+        // 1.181.0 (P811): somebody of another company with no rate here can still have their name or line manager changed;
+        // `opened` is the record this form started from.
+        return PayRateRequiredRulebook.error(
+            employmentType: employmentTypeDraft,
+            payBasis: stored.basis,
+            amount: amount,
+            opened: payDraftSeed ?? user,
+            openOrganizationId: firebaseBackend.currentOrganization?.firestoreDocumentId
+        )
     }
 
+    /// RULEBOOK 1.181.0 §4.2 `typedMoney`: why the rate on the field cannot be read ("1,25"), else nil. Nothing is saved
+    /// while there is one. Only where the field is shown.
+    private var payRateTypedMessage: String? {
+        guard showOperativeSetupCard, userStore.canViewPay(of: displayedUser, context: .profile) else { return nil }
+        return typedDayRate(dayRateText).error
+    }
+
+    /// A rate that cannot be read counts as an edit too, so Save is there and says why.
     private func isPayrollRateDirty(versus user: AppUser) -> Bool {
-        parseDayRate(dayRateText) != displayedPayrollRate(for: user)
+        let typed = typedDayRate(dayRateText)
+        return typed.error != nil || typed.amount != displayedPayrollRate(for: user)
     }
 
     private func openQualificationsEditor() {
@@ -3887,7 +3928,12 @@ struct EditUserView: View {
         Task {
             let subject = userStore.rosterRow(for: user.id) ?? user
             let op: Operative?
-            if let linked = linkedOperativeForUser {
+            // The row that is theirs, or a new one (`OperativeProfileLinkPolicy`). Only while another email is typed and
+            // not saved yet, the entry on that email.
+            let typedEmail = editEmail.trimmingCharacters(in: .whitespacesAndNewlines)
+            let emailIsBeingChanged = canEditIdentityDetails && !typedEmail.isEmpty
+                && typedEmail.caseInsensitiveCompare(subject.email.trimmingCharacters(in: .whitespacesAndNewlines)) != .orderedSame
+            if emailIsBeingChanged, let linked = linkedOperativeForUser {
                 op = linked
             } else {
                 op = await userStore.ensureOperativeProfileForAppUser(subject, operativeStore: operativeStore)
@@ -4451,9 +4497,10 @@ struct EditUserView: View {
                 }
                 return
             }
+            // RULEBOOK 1.181.0 §4.2 `typedMoney`: a rate that cannot be read is never guessed.
             // RULEBOOK 1.14.0 §8, §11 `payRateRequiredError`: a self-employed person as this save leaves them (including
             // a change to self-employed, immediate or dated) needs a rate above 0. Only when the writer may set pay.
-            if let payMessage = payRateRequiredMessageForSave {
+            if let payMessage = payRateTypedMessage ?? payRateRequiredMessageForSave {
                 await MainActor.run {
                     isUpdating = false
                     payRateFieldError = payMessage
@@ -4525,6 +4572,40 @@ struct EditUserView: View {
         }
     }
 
+    /// The `users/{uid}` fields this save would write that every company of the person shares: the toggles, trade,
+    /// Timesheets on or off and annual leave settings, each under the condition its own write has below. Change user
+    /// type is not here: it is saved per company.
+    private func accountFieldsChanged(
+        of subjectUser: AppUser,
+        tradePresetChanged: Bool,
+        tradeCustomChanged: Bool,
+        employmentTypeEffectiveAt: Date?
+    ) -> [String] {
+        var fields: [String] = []
+        if employmentStartDateDirty { fields.append("employmentStartDate") }
+        guard canEditPermissionsMatrix else { return fields }
+        if !isViewingSuperAdminProfile {
+            if canUseAdminAccountTools {
+                let edited = UserPermissionsDraftMerge.applyingEdits(from: permissionsBaseline, to: permissions, onto: subjectUser.permissions)
+                fields += UserPermissionsDraftMerge.changedFields(from: subjectUser.permissions, to: edited)
+            } else if isManagerOperativeOnly {
+                fields += ["materials", "siteAudit"].filter { permissions.flag($0) != subjectUser.permissions.flag($0) }
+            }
+        }
+        if tradePresetChanged { fields.append("tradeTypePreset") }
+        if tradeCustomChanged { fields.append("tradeTypeCustom") }
+        if employmentTypeChanged,
+           userStore.employmentTypeChangeSwitchesTimesheets(for: subjectUser, employmentType: employmentTypeDraft, effectiveAt: employmentTypeEffectiveAt) {
+            fields.append("timesheetsEnabled")
+        }
+        if annualLeaveAccessDirty { fields.append("annualLeaveEnabled") }
+        if annualLeaveEntitlementDirty {
+            fields += leaveEntitlementDraft.editedFields(since: leaveEntitlementSeed)
+            if remainingLeaveText != baselineRemainingText { fields.append("annualLeaveYearAllowance") }
+        }
+        return fields
+    }
+
     /// Persists edit-user changes. When `dayRateEffectiveAt` is non-nil, day-rate history uses that calendar day as the effective start (weekly report / future invoicing).
     private func runPersistUserEdits(dayRateEffectiveAt: Date?, employmentTypeEffectiveAt: Date?) async {
         await MainActor.run { isUpdating = true }
@@ -4548,6 +4629,21 @@ struct EditUserView: View {
             await MainActor.run {
                 isUpdating = false
                 saveErrorMessage = tradeError
+            }
+            return
+        }
+
+        // RULEBOOK 1.174.0 §11 `homeCompanyEditRefusal`: asked before the first write, so a refused save writes nothing.
+        let changedAccountFields = accountFieldsChanged(
+            of: subjectUser,
+            tradePresetChanged: tradeDirty && trimmedP != origP,
+            tradeCustomChanged: tradeDirty && trimmedC != origC,
+            employmentTypeEffectiveAt: employmentTypeEffectiveAt
+        )
+        if let refusal = await userStore.otherCompanyEditRefusal(of: subjectUser, changedFields: changedAccountFields) {
+            await MainActor.run {
+                isUpdating = false
+                saveErrorMessage = refusal
             }
             return
         }
@@ -4625,7 +4721,8 @@ struct EditUserView: View {
             selectedLineManagerUserIds, from: subjectUser, roster: userStore.unfoldedOrganizationUsers
         )
         let hasNoLineManagerChanged = hasNoLineManagerDraft != subjectUser.hasNoLineManager
-        let operativeDayRateChanged = isPayrollRateDirty(versus: subjectUser)
+        // A text that cannot be read is refused before this point (`payRateTypedMessage`); it never becomes "no rate".
+        let operativeDayRateChanged = typedDayRate(dayRateText).error == nil && isPayrollRateDirty(versus: subjectUser)
         let operativeProfileChanged =
             (permissions.operativeMode && (managerAssignmentChanged || operativeDayRateChanged || hasNoLineManagerChanged))
             || ((permissions.manager || permissions.adminAccess) && (managerAssignmentChanged || hasNoLineManagerChanged))
@@ -4668,7 +4765,7 @@ struct EditUserView: View {
 
         var managerDayRateSuccess = true
         let staffDayRateChanged = !permissions.operativeMode && (permissions.manager || permissions.adminAccess)
-            && isPayrollRateDirty(versus: subjectUser)
+            && operativeDayRateChanged
         if canEditPermissionsMatrix && staffDayRateChanged {
             let parsed = parseDayRate(dayRateText)
             let effective = dayRateEffectiveAt ?? calendarStartOfDay(Date())
@@ -4809,6 +4906,7 @@ struct EditUserView: View {
                 mobileNumber: editMobile.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     ? nil
                     : editMobile.trimmingCharacters(in: .whitespacesAndNewlines),
+                activeHere: activeSuccess && isActive != subjectUser.isActive ? isActive : nil,
                 operativeStore: operativeStore
             )
             if identitySuccess, let failure = userStore.lastLinkedRowCopyError { rowCopyFailure = failure }
@@ -4848,23 +4946,23 @@ struct EditUserView: View {
         }
     }
 
-    /// The stored amount for the stored basis (`readStoredRates`), as the single rate field shows it.
+    /// The stored amount for the stored basis (`readStoredRates`), as the single rate field shows it: "200.00", or in
+    /// full when it has more than two decimals (18.375; RULEBOOK 1.181.0 §4.2).
     private static func formatPayrollRateText(user: AppUser) -> String {
         guard let amount = UserStore.storedPay(of: user).amount else { return "" }
-        return String(format: "%.2f", amount)
+        return CanonicalBusinessEngine.moneyFieldText(amount, usual: String(format: "%.2f", amount))
+    }
+
+    /// RULEBOOK 1.181.0 §4.2 `typedMoney`: the typed rate, or the stored one while the field still shows it.
+    private func typedDayRate(_ input: String) -> RulebookTypedMoney {
+        CanonicalBusinessEngine.typedMoney(input, stored: UserStore.storedPay(of: payDraftSeed ?? user).amount)
     }
 
     private func parseDayRate(_ input: String) -> Double? {
-        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        let normalized = trimmed
-            .replacingOccurrences(of: ",", with: ".")
-            .replacingOccurrences(of: localeCurrencySymbol(), with: "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        return Double(normalized)
+        typedDayRate(input).amount
     }
 
-    /// Organisation currency symbol (RULEBOOK §4.2), stripped from a typed rate.
+    /// Organisation currency symbol (RULEBOOK §4.2), shown beside the rate.
     private func localeCurrencySymbol() -> String {
         OrgMoney.symbol()
     }
@@ -4889,7 +4987,7 @@ struct EditUserView: View {
         isResendingEmail = true
         resendEmailMessage = nil
         
-        // Pending managers/operatives get sign-up email with verification code (always fresh link)
+        // Pending managers/operatives get sign-up email with verification code
         let isPendingManagerOrOperative = !user.passwordSet &&
                                          (user.permissions.manager || user.permissions.operativeMode) &&
                                          !user.permissions.adminAccess &&
@@ -4900,7 +4998,7 @@ struct EditUserView: View {
             return
         }
         
-        // Other pending users: always create a brand new invitation and send (never reuse old link)
+        // Other pending users: their open invitation again, else a brand new one
         Task {
             await createNewInvitation()
         }
@@ -4909,12 +5007,30 @@ struct EditUserView: View {
     private func createNewInvitation() async {
         let db = Firestore.firestore()
         do {
-            // A brand new invitation, created FIRST; only then are the earlier links closed, skipping the new one
-            // (RULEBOOK 1.31.1 §16: the queries name `organizationId` + `email`, + `invitedBy` for an operatives
-            // manager), so a refused create leaves the old link working.
             // AGENTS rule 2: the invitation is for the open organisation (never `user.organizationId`, the person's
             // home company), so `sendEmail` finds it in the organisation it is sent from.
             let openOrgId = try userStore.requireOpenOrganizationId()
+            // RULEBOOK 1.181.0 §11 (P694) `pickOpenInvitation`: the open invitation goes out again, so the link in the first
+            // email keeps working; nothing is written or closed. With none, a new one as below.
+            if let openInvitationId = try await InvitationDocument.openInvitationId(
+                organizationId: openOrgId, email: user.email, userStore: userStore
+            ) {
+                let emailProblem = await userStore.resendInvitationEmail(
+                    email: user.email,
+                    firstName: user.firstName,
+                    surname: user.surname,
+                    invitationId: openInvitationId,
+                    organizationId: openOrgId
+                )
+                resendEmailMessage = emailProblem.map { "❌ The email was not sent: \($0). Please try again." }
+                    ?? "✅ Verification email sent successfully to \(user.email)"
+                isResendingEmail = false
+                Feedback.saved(refusal: emailProblem)
+                return
+            }
+            // A brand new invitation, created FIRST; only then are the earlier links closed, skipping the new one
+            // (RULEBOOK 1.31.1 §16: the queries name `organizationId` + `email`, + `invitedBy` for an operatives
+            // manager), so a refused create leaves the old link working.
             // RULEBOOK 1.12.0 §11 `invitationIsOperativeOnly` (mass-assignment review of #263): the invitation actually
             // written is checked (`checkedCreateFields`) against the inviter's level in THIS organisation
             // (`organizationLevelFor`); when that level cannot be read nothing is written and the old link keeps working.
@@ -4984,6 +5100,10 @@ struct EditUserView: View {
                 isResendingEmail = false
                 Feedback.saved(refusal: emailProblem)
             }
+        } catch let error as InvitationReadError {
+            resendEmailMessage = "❌ \(error.localizedDescription)"
+            isResendingEmail = false
+            Feedback.saved(false)
         } catch {
             await MainActor.run {
                 resendEmailMessage = "❌ Failed to create invitation: \(error.localizedDescription)"
@@ -5002,12 +5122,27 @@ struct EditUserView: View {
         Task {
             let db = Firestore.firestore()
             do {
-                // Always a brand new invitation (never reuse an old link), created FIRST; only then are the earlier
-                // links closed, skipping the new one (RULEBOOK 1.31.1 §16: the queries name `organizationId` + `email`,
-                // + `invitedBy` for an operatives manager), so a refused create leaves the old link working.
                 // AGENTS rule 2: the invitation is for the open organisation (never `user.organizationId`, the person's
                 // home company), so `sendEmail` finds it in the organisation it is sent from.
                 let openOrgId = try userStore.requireOpenOrganizationId()
+                // RULEBOOK 1.181.0 §11 (P694) `pickOpenInvitation`: the open invitation goes out again, so the link in the first
+                // email keeps working; nothing is written or closed. With none, a new one as below.
+                if let openInvitationId = try await InvitationDocument.openInvitationId(
+                    organizationId: openOrgId, email: user.email, userStore: userStore
+                ) {
+                    let emailProblem = await userStore.sendSignUpEmailWithVerification(
+                        email: user.email,
+                        firstName: user.firstName,
+                        surname: user.surname,
+                        invitationId: openInvitationId,
+                        organizationId: openOrgId
+                    )
+                    showSignUpEmailResult(problem: emailProblem, closedNote: nil)
+                    return
+                }
+                // A brand new invitation, created FIRST; only then are the earlier links closed, skipping the new one
+                // (RULEBOOK 1.31.1 §16: the queries name `organizationId` + `email`, + `invitedBy` for an operatives
+                // manager), so a refused create leaves the old link working.
                 // RULEBOOK 1.12.0 §11 `invitationIsOperativeOnly` (mass-assignment review of #263): the invitation actually
                 // written is checked (`checkedCreateFields`) against the inviter's level in THIS organisation
                 // (`organizationLevelFor`); when that level cannot be read nothing is written and the old link keeps working.
@@ -5068,20 +5203,7 @@ struct EditUserView: View {
                     invitationId: invitationId,
                     organizationId: openOrgId
                 )
-                let success = emailProblem == nil
-
-                await MainActor.run {
-                    isSendingSignUpEmail = false
-                    isResendingEmail = false
-                    if success {
-                        signUpEmailMessage = "✅ Sign-up email with verification code sent successfully to \(user.email)\n\(closedNote)"
-                        resendEmailMessage = "✅ Sign-up email with verification code sent successfully to \(user.email)\n\(closedNote)"
-                    } else {
-                        signUpEmailMessage = "❌ The sign-up email was not sent: \(emailProblem ?? "unknown error"). Please try again."
-                        resendEmailMessage = "❌ The sign-up email was not sent: \(emailProblem ?? "unknown error"). Please try again."
-                    }
-                    Feedback.saved(success)
-                }
+                showSignUpEmailResult(problem: emailProblem, closedNote: closedNote)
             } catch {
                 await MainActor.run {
                     isSendingSignUpEmail = false
@@ -5092,6 +5214,22 @@ struct EditUserView: View {
                 }
             }
         }
+    }
+
+    /// `closedNote` names the earlier links a new invitation closed; nil when the open one was sent again.
+    private func showSignUpEmailResult(problem: String?, closedNote: String?) {
+        isSendingSignUpEmail = false
+        isResendingEmail = false
+        let text: String
+        if let problem {
+            text = "❌ The sign-up email was not sent: \(problem). Please try again."
+        } else {
+            text = (["✅ Sign-up email with verification code sent successfully to \(user.email)"] + [closedNote].compactMap { $0 })
+                .joined(separator: "\n")
+        }
+        signUpEmailMessage = text
+        resendEmailMessage = text
+        Feedback.saved(problem == nil)
     }
     
     private func deleteUser() {

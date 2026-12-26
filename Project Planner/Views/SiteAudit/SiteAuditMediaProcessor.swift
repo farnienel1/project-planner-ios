@@ -59,12 +59,19 @@ enum SiteAuditMediaProcessor {
         return UIImage(cgImage: cgImage)
     }
 
+    /// RULEBOOK 1.181.0 `siteAuditPhotoStampText`: the company's time zone, "21 Dec 2026, 14:05". The phone's own words
+    /// only when the rulebook did not answer.
+    nonisolated static func timestampText(for date: Date) -> String {
+        if let text = CanonicalBusinessEngine.siteAuditPhotoStampText(takenAt: date), !text.isEmpty { return text }
+        let formatter = DateFormatter()
+        formatter.dateFormat = "dd MMM yyyy HH:mm:ss"
+        return formatter.string(from: date)
+    }
+
     nonisolated static func addTimestampWatermark(to image: UIImage, at date: Date) -> UIImage {
         let base = resized(image, maxPixelDimension: displayMaxPixelDimension)
         let renderer = UIGraphicsImageRenderer(size: base.size)
-        let formatter = DateFormatter()
-        formatter.dateFormat = "dd MMM yyyy HH:mm:ss"
-        let text = formatter.string(from: date)
+        let text = timestampText(for: date)
         let fontSize = max(16, min(28, base.size.width / 36))
         let attributes: [NSAttributedString.Key: Any] = [
             .font: UIFont.boldSystemFont(ofSize: fontSize),

@@ -160,8 +160,11 @@ final class Rulebook1102Tests: XCTestCase {
     // MARK: Export compares pay itself
 
     func testExportPassesPricedLinesAndPayLoaded() throws {
+        // Since 1.176.0 the check is `TimesheetExportReadySheet`'s, asked when Export prepares and again of the sheet it stamps.
+        let check = try source("Project Planner/Core/TimesheetExportReadySheet.swift")
+        XCTAssertTrue(check.contains("lines: pricedLines,\n            payLoaded: payLoaded"))
         let invoicing = try source("Project Planner/Views/InvoicingView.swift")
-        XCTAssertTrue(invoicing.contains("lines: pricedLines,\n                payLoaded: payInputsState == .loaded"))
+        XCTAssertEqual(invoicing.components(separatedBy: "history: dayRateHistoryCollection, payLoaded: payInputsState == .loaded").count, 3)
     }
 
     // MARK: Pay rows and the changed-back wording

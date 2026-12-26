@@ -95,3 +95,30 @@ extension CanonicalBusinessEngine {
         )
     }
 }
+
+/// One row of `deadlinePeopleForJob`: somebody a deadline may be given to.
+nonisolated struct RulebookDeadlinePerson: Hashable, Sendable {
+    var id: String
+    var name: String
+    /// "On this job", "On this job · Electrician"; anybody else their trade, or "Operative" / "Staff".
+    var subtitle: String
+    /// Booked on the job or on one of its tasks.
+    var isLive: Bool
+}
+
+extension CanonicalBusinessEngine {
+    /// RULEBOOK 1.181.0 `deadlinePeopleForJob(input)` (`WorkAccess.deadlinePeopleInput`), in the order to show them. Nil when
+    /// the script did not answer.
+    nonisolated static func deadlinePeopleForJob(_ input: [String: Any]) -> [RulebookDeadlinePerson]? {
+        guard let rows = callJSON("deadlinePeopleForJob", arguments: [input]) as? [[String: Any]] else { return nil }
+        return rows.compactMap { row in
+            guard let id = row["id"] as? String else { return nil }
+            return RulebookDeadlinePerson(
+                id: id,
+                name: row["name"] as? String ?? "",
+                subtitle: row["subtitle"] as? String ?? "",
+                isLive: (row["isLive"] as? NSNumber)?.boolValue ?? false
+            )
+        }
+    }
+}

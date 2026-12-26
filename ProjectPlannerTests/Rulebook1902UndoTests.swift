@@ -108,6 +108,48 @@ final class Rulebook1902UndoTests: XCTestCase {
         XCTAssertEqual(bookingId, "b3")
     }
 
+    /// 1.173.0 (P785): a decline undone here paid £0 for good, because the decision kept on the entry itself stayed.
+    func testCancelChangesPutsTheEntrysOwnDecisionBack() throws {
+        let day = Timestamp(seconds: 1_763_337_600, nanoseconds: 0)
+        let expenses: [[String: Any]] = [
+            ["id": "E0", "title": "Parking", "amount": 7.0, "date": day, "managerDecision": "approved", "managerRevisedAmount": NSNull()],
+            ["id": "E1", "title": "Fuel", "amount": 12.5, "date": day, "managerDecision": "declined", "managerRevisedAmount": NSNull(), "kept": "as stored"],
+        ]
+        func stored(_ record: [String: Any]) -> [String: Any] {
+            [
+                "operativeSignedAt": Timestamp(seconds: 1_763_400_000, nanoseconds: 0),
+                "managerSignedAt": Timestamp(seconds: 1_763_500_000, nanoseconds: 0),
+                "expenseEntries": expenses,
+                "extraEntryReviews": ["E1": ["decision": "declined", "reviewedAmount": 12.5]],
+                "reviewerBookingEdits": ["review__extra__e1": record.merging([
+                    "kind": "extraReview", "entryId": "E1", "editedBy": "lm",
+                    "forSignedAtMs": 1_763_400_000_000.0, "forManagerSignedAtMs": 1_763_500_000_000.0,
+                ]) { $1 }],
+            ]
+        }
+        let approved: [String: Any] = ["decision": "approved", "revisedAmount": NSNull(), "reviewedAmount": 12.5]
+        let records: [(String, [String: Any])] = [
+            ("recorded by 1.173.0", ["before": approved, "beforeEntry": ["managerDecision": "approved", "managerRevisedAmount": NSNull()]]),
+            ("recorded before 1.173.0", ["before": approved]),
+        ]
+        for (name, record) in records {
+            let raw = stored(record)
+            let sheet = try XCTUnwrap(FirebaseBackend.firestoreJSON(raw) as? [String: Any])
+            let plan = try XCTUnwrap(CanonicalBusinessEngine.timesheetReviewerUndoPlan(sheet: sheet, bookings: []))
+            XCTAssertEqual(plan.entries.map(\.id), ["E1"], name)
+            let lists = plan.entryLists(stored: raw)
+            XCTAssertEqual(Array(lists.keys), ["expenseEntries"], name)
+            let rows = try XCTUnwrap(lists["expenseEntries"] as? [[String: Any]])
+            XCTAssertEqual(rows.count, 2, name)
+            XCTAssertEqual(rows[0] as NSDictionary, expenses[0] as NSDictionary, name)
+            var expected = expenses[1]
+            expected["managerDecision"] = "approved"
+            XCTAssertEqual(rows[1] as NSDictionary, expected as NSDictionary, "\(name): only the decision changes; the Timestamp stays one")
+            // An entry that is not at its place any more is left alone.
+            XCTAssertTrue(plan.entryLists(stored: ["expenseEntries": [[String: Any]]()])["expenseEntries"]?.isEmpty ?? true, name)
+        }
+    }
+
     func testReviewRecordOnlyWhileMakingChanges() {
         let sheet: [String: Any] = ["operativeSignedAt": signed, "managerSignedAt": counter]
         XCTAssertNil(CanonicalBusinessEngine.timesheetReviewerReviewRecord(

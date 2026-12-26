@@ -338,7 +338,7 @@ struct VariationDetailView: View {
     }
 
     private func costRow(symbol: String, title: String, detail: String, quantity: Double, cost: Double) -> some View {
-        let total = CanonicalBusinessEngine.variationLineTotal(quantity: String(quantity), cost: String(cost)) ?? 0
+        let total = CanonicalBusinessEngine.variationLineTotal(quantity: String(quantity), cost: .stored(cost)) ?? 0
         return HStack(spacing: 13) {
             PPIconTile(symbol: symbol, family: .trade)
             VStack(alignment: .leading, spacing: 2) {

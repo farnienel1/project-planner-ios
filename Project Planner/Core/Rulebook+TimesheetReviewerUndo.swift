@@ -63,9 +63,44 @@ nonisolated struct RulebookTimesheetReviewerUndoPlan {
     var reviewSet: [String: Any]
     /// Dotted `extraEntryReviews.{id}` paths to remove.
     var reviewRemove: [String]
+    /// The decisions kept on the entries themselves, to put back on the stored lists (1.173.0).
+    var entries: [Entry]
     /// `reviewerBookingEdits.{key}` records to remove once their write succeeded.
     var removeRecordKeys: [String]
     var changeCount: Int
+
+    /// One entry's own decision to put back, by its place in the stored list.
+    struct Entry {
+        /// `priceWorkEntries` or `expenseEntries`.
+        var list: String
+        var index: Int
+        var id: String
+        /// `managerDecision` and `managerRevisedAmount` (NSNull for none).
+        var set: [String: Any]
+
+        init?(json: Any) {
+            guard let row = json as? [String: Any], let list = row["list"] as? String, let set = row["set"] as? [String: Any],
+                  let index = (row["index"] as? NSNumber)?.intValue, index >= 0 else { return nil }
+            self.list = list
+            self.index = index
+            self.id = row["id"] as? String ?? ""
+            self.set = set
+        }
+    }
+
+    /// The stored lists named by `entries`, as they are stored with only the decisions replaced (Timestamps and every
+    /// other field stay). An entry that is not at its place is left alone.
+    func entryLists(stored: [String: Any]) -> [String: [Any]] {
+        var out: [String: [Any]] = [:]
+        for entry in entries {
+            guard var rows = out[entry.list] ?? (stored[entry.list] as? [Any]), rows.indices.contains(entry.index),
+                  var row = rows[entry.index] as? [String: Any] else { continue }
+            for (key, value) in entry.set { row[key] = value }
+            rows[entry.index] = row
+            out[entry.list] = rows
+        }
+        return out
+    }
 }
 
 /// One record of `timesheetReviewerSessionRecords`.
@@ -120,18 +155,21 @@ extension CanonicalBusinessEngine {
         return callJSON("timesheetReviewerEditBefore", arguments: [["data": stored, "deleted": deleted]]) as? [String: Any]
     }
 
-    /// `timesheetReviewerReviewRecord({ sheet, entryId, before, editedBy, makingChanges, after })`. Nil when nothing is
-    /// recorded (no session, exported, a late extra, or already recorded in the session).
+    /// `timesheetReviewerReviewRecord({ sheet, sheetDocId, entryId, before, editedBy, makingChanges, after })`. Nil when
+    /// nothing is recorded (no session, exported, a late extra, or already recorded in the session). `sheetDocId`
+    /// (1.173.0) finds an entry stored without an id by the id every reader gives it.
     nonisolated static func timesheetReviewerReviewRecord(
         sheet: [String: Any],
         entryId: String,
         before: [String: Any]?,
         editedBy: String,
         makingChanges: Bool,
-        after: [String: Any]?
+        after: [String: Any]?,
+        sheetDocId: String? = nil
     ) -> RulebookTimesheetReviewerBookingEdit? {
         let input: [String: Any] = [
             "sheet": sheet,
+            "sheetDocId": sheetDocId.map { $0 as Any } ?? NSNull(),
             "entryId": entryId,
             "before": before.map { $0 as Any } ?? NSNull(),
             "editedBy": editedBy,
@@ -183,6 +221,7 @@ extension CanonicalBusinessEngine {
             actions: (row["actions"] as? [Any] ?? []).compactMap { RulebookTimesheetReviewerUndoAction(json: $0) },
             reviewSet: reviews["set"] as? [String: Any] ?? [:],
             reviewRemove: reviews["remove"] as? [String] ?? [],
+            entries: (row["entries"] as? [Any] ?? []).compactMap { RulebookTimesheetReviewerUndoPlan.Entry(json: $0) },
             removeRecordKeys: row["removeRecordKeys"] as? [String] ?? [],
             changeCount: (row["changeCount"] as? NSNumber)?.intValue ?? 0
         )
@@ -424,6 +463,8 @@ nonisolated enum TimesheetReviewerUndoWriter {
             var update: [AnyHashable: Any] = [:]
             for (dotted, value) in plan.reviewSet { update[fieldPath(dotted)] = TimesheetReviewerFirestoreValue.value(value) }
             for dotted in plan.reviewRemove { update[fieldPath(dotted)] = FieldValue.delete() }
+            // RULEBOOK 1.173.0 §8 (P785): an entry's own lower decision wins, so it goes back in the same write.
+            for (list, rows) in plan.entryLists(stored: rawSheet) { update[FieldPath([list])] = rows }
             for key in plan.removeRecordKeys where !actionKeys.contains(key) { update[FieldPath([editsField, key])] = FieldValue.delete() }
             guard !update.isEmpty else { return 0 }
             update["updatedAt"] = FieldValue.serverTimestamp()

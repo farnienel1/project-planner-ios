@@ -157,7 +157,7 @@ struct EditWholesalerContactView: View {
                 return
             }
             do {
-                try await firebaseBackend.saveWholesaler(updatedWholesaler, organizationId: organizationId)
+                try await firebaseBackend.saveWholesaler(updatedWholesaler, opened: wholesaler, organizationId: organizationId)
                 await MainActor.run {
                     isDeleting = false
                     onDismiss()

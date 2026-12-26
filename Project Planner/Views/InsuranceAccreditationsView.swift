@@ -286,11 +286,12 @@ struct InsuranceAccreditationsView: View {
             }
             PPGroupedCard {
                 ForEach(Array(active.enumerated()), id: \.element.id) { index, link in
+                    let line = link.rowText(in: OrganizationRulebookContext.timeZone)
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("\(link.documents.count) document\(link.documents.count == 1 ? "" : "s")").font(.body)
-                            Text(linkDetail(link)).font(.footnote).foregroundStyle(.secondary)
-                            if let status = link.statusText {
+                            Text(line.title).font(.body)
+                            Text(line.detail).font(.footnote).foregroundStyle(.secondary)
+                            if let status = line.warning {
                                 Text(status).font(.footnote.weight(.semibold)).foregroundStyle(.red)
                             }
                         }
@@ -305,17 +306,6 @@ struct InsuranceAccreditationsView: View {
                 }
             }
         }
-    }
-
-    private func linkDetail(_ link: OrgComplianceShareLinkRow) -> String {
-        let expires = link.expiresAtMs.map { Date(timeIntervalSince1970: $0 / 1000) }
-        let formatter = DateFormatter()
-        formatter.timeZone = OrganizationRulebookContext.timeZone
-        formatter.locale = Locale(identifier: "en_GB")
-        formatter.dateFormat = "d MMM yyyy, HH:mm"
-        let expiresText = expires.map { "Expires \(formatter.string(from: $0))" } ?? ""
-        let opens = "Opened \(link.openCount) time\(link.openCount == 1 ? "" : "s")"
-        return [expiresText, opens].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
     private func downloadZip(_ chosen: [OrgComplianceSelectedDocument]) async {

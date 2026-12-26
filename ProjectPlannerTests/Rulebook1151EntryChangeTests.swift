@@ -370,7 +370,9 @@ final class Rulebook1151EntryChangeTests: XCTestCase {
 
         let save = try part("static func saveToCloud(", to: "static let rosterNotLoadedMessage")
         for line in [
-            "if !reviewer {\n            let loaded = loadedCopy(userId: userId, weekStart: weekStart, organizationId: organizationId)\n            guard let answer = TimesheetOwnerChange.signatureAnswer(\n                draft: edited,",
+            "if !reviewer {\n            guard let answer = TimesheetOwnerChange.signatureAnswer(\n                draft: edited,",
+            // Fault 32 with 1.171.0: what they are told is judged on the sheet this page was read from, as the answer is.
+            "signatureRemovedNotice = TimesheetOwnerChange.signatureRemovedNotice(answer, loaded: loadedSheet)",
             "if let refusal = answer.refusal { return refusal }\n            signatures = answer",
             "for (key, blank) in signatures.cleared { fields[key] = blank }",
             "guard let changedEntryIds = TimesheetOwnerChange.changedEntryIds(from: entriesBefore, to: asFirestoreMap(edited)) else {",
@@ -379,6 +381,9 @@ final class Rulebook1151EntryChangeTests: XCTestCase {
         ] {
             XCTAssertTrue(save.contains(line), line)
         }
+        // Of several presses only the save that is sent tells them (`TimesheetSaveOrder`), so the page's one save call asks it.
+        XCTAssertEqual(view.components(separatedBy: "onSignatureRemoved?(").count, 2)
+        XCTAssertTrue(view.contains("turn: turn,\n                onSignatureRemoved: {"))
 
         let change = try part("private func applyEntryChangeSaving(", to: "private func saveDraft(")
         XCTAssertTrue(change.contains(

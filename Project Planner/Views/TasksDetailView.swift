@@ -760,8 +760,8 @@ private struct MyTasksRedesignTaskCard: View {
             TaskCompletionPopupView(
                 task: resolvedTask,
                 isPresented: $showingCarryOut,
-                onComplete: { completedBy, images, files, notes in
-                    Task { await applyTaskCompletion(completedBy: completedBy, images: images, files: files, notes: notes) }
+                onComplete: { opened, completedBy, images, files, notes in
+                    Task { await applyTaskCompletion(of: opened, completedBy: completedBy, images: images, files: files, notes: notes) }
                 }
             )
             .environmentObject(firebaseBackend)
@@ -771,10 +771,11 @@ private struct MyTasksRedesignTaskCard: View {
         }
     }
 
-    private func applyTaskCompletion(completedBy: String, images: [String], files: [String], notes: String?) async {
+    /// `opened` is the task as the complete step opened it: a photo a colleague added meanwhile stays (`taskEditFields`).
+    private func applyTaskCompletion(of opened: ProjectTask, completedBy: String, images: [String], files: [String], notes: String?) async {
         // RULEBOOK 1.89.0 §34: who and when come from `taskStatusChangeFields`; ticks are the task's real items only
         // (F25), older ticks kept.
-        guard var updatedTask = TaskRulebook.applyingStatus(.completed, to: resolvedTask, by: completedBy) else {
+        guard var updatedTask = TaskRulebook.applyingStatus(.completed, to: opened, by: completedBy) else {
             actionError = "Couldn't save. The app's rules did not load — close and reopen the app, then try again."
             Feedback.saved(false)
             return
@@ -786,7 +787,7 @@ private struct MyTasksRedesignTaskCard: View {
         updatedTask.completionFiles = files
         updatedTask.completionNotes = notes
         updatedTask.updatedAt = Date()
-        guard await taskStore.updateTaskReportingError(updatedTask) else {
+        guard await taskStore.updateTaskReportingError(updatedTask, opened: opened) else {
             actionError = taskStore.lastWriteError
             Feedback.saved(false)
             return
@@ -840,8 +841,9 @@ private struct MyTasksRedesignTaskCard: View {
             showingCarryOut = true
         case .start, .reopen:
             let name = userStore.currentUser?.fullName ?? ""
+            let opened = resolvedTask
             guard let status = TaskRulebook.actionStatus(action),
-                  let updated = TaskRulebook.applyingStatus(status, to: resolvedTask, by: name) else {
+                  let updated = TaskRulebook.applyingStatus(status, to: opened, by: name) else {
                 actionError = "Couldn't save. The app's rules did not load — close and reopen the app, then try again."
                 Feedback.saved(false)
                 return
@@ -849,7 +851,7 @@ private struct MyTasksRedesignTaskCard: View {
             actionBusy = true
             actionError = nil
             Task {
-                let ok = await taskStore.updateTaskReportingError(updated)
+                let ok = await taskStore.updateTaskReportingError(updated, opened: opened)
                 actionBusy = false
                 if !ok { actionError = taskStore.lastWriteError ?? "Couldn't save. Check the connection and try again." }
                 Feedback.saved(ok)

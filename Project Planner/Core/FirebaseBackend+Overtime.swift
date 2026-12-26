@@ -131,10 +131,12 @@ extension FirebaseBackend {
     /// Live bookings of one person for the Overtime screens (web `listenPersonOvertimeBookings`): labour bookings under
     /// each of their ids (`operativeId ==`, one query per id, as the read rules require) and their manager site bookings
     /// (`userId ==`), read through `parseBookingDocument` / `parseManagerSiteBookingDocument`. Job number and name come
-    /// from `jobs`.
+    /// from `jobs`. `managerBookingsMayBeNone` (RULEBOOK 1.183.0 §25, web `isOperative`): the person is at operative level,
+    /// so the manager site bookings are from when they were a manager; when they cannot be read they count as none.
     func listenPersonOvertimeBookings(
         operativeIds: [String],
         userIds: [String],
+        managerBookingsMayBeNone: Bool = false,
         jobs: @escaping () -> [Project],
         into listeners: OvertimeListeners,
         onChange: @escaping ([OvertimeBookingInput]) -> Void,
@@ -171,7 +173,15 @@ extension FirebaseBackend {
             let key = "m:\(id)"
             listeners.add(org.collection("managerSiteBookings").whereField("userId", isEqualTo: id).addSnapshotListener { snapshot, error in
                 if let error {
-                    Task { @MainActor in onError(error) }
+                    guard managerBookingsMayBeNone else {
+                        Task { @MainActor in onError(error) }
+                        return
+                    }
+                    NSLog("OWN_MANAGER_BOOKINGS_OVERTIME_READ_FAILED error=%@", error.localizedDescription)
+                    Task { @MainActor in
+                        box.parts[key] = []
+                        emit()
+                    }
                     return
                 }
                 let payload: [[String: Any]] = (snapshot?.documents ?? []).map {

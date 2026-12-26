@@ -132,7 +132,7 @@ struct ProjectDeadlinesView: View {
     }
 
     private var people: [DLPerson] {
-        WorkAccess.peopleForJob(
+        WorkAccess.deadlinePeopleForJob(
             projectId: project.id,
             userStore: userStore,
             bookingStore: bookingStore,

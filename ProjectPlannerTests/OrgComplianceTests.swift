@@ -137,10 +137,11 @@ final class OrgComplianceTests: XCTestCase {
             try JSONDecoder().decode(OrgComplianceShareLinkRow.self, from: Data(json.utf8))
         }
         let base = #""id":"l1","documents":["insurance:a"],"openCount":0"#
-        XCTAssertEqual(try row("{\(base),\"state\":\"active\",\"creatorStopped\":true}").statusText,
+        let london = try XCTUnwrap(TimeZone(identifier: "Europe/London"))
+        XCTAssertEqual(try row("{\(base),\"state\":\"active\",\"creatorStopped\":true}").rowText(in: london).warning,
                        "Stopped — creator is no longer an admin")
-        XCTAssertNil(try row("{\(base),\"state\":\"active\",\"creatorStopped\":false}").statusText)
-        XCTAssertNil(try row("{\(base),\"state\":\"active\"}").statusText)
-        XCTAssertNil(try row("{\(base),\"state\":\"revoked\",\"creatorStopped\":true}").statusText)
+        XCTAssertNil(try row("{\(base),\"state\":\"active\",\"creatorStopped\":false}").rowText(in: london).warning)
+        XCTAssertNil(try row("{\(base),\"state\":\"active\"}").rowText(in: london).warning)
+        XCTAssertNil(try row("{\(base),\"state\":\"revoked\",\"creatorStopped\":true}").rowText(in: london).warning)
     }
 }

@@ -144,6 +144,20 @@ extension CanonicalBusinessEngine {
         ]]) as? [String: Any]
     }
 
+    /// RULEBOOK 1.181.0 §22 `variationHourShortcuts({ policy, dayKey })`: the buttons under "Hours each" ("Half day",
+    /// "Full day", "Day + 2") from the working hours in effect on `dayKey`. None when no paid day can be worked out or the
+    /// script did not answer.
+    nonisolated static func variationHourShortcuts(policy: OrgPayrollTimePolicy, dayKey: String) -> [(label: String, hours: Double)] {
+        guard let policyJSON = payrollPolicyJSON(policy),
+              let rows = callJSON("variationHourShortcuts", arguments: [["policy": policyJSON, "dayKey": dayKey] as [String: Any]]) as? [[String: Any]] else {
+            return []
+        }
+        return rows.compactMap { row in
+            guard let label = row["label"] as? String, let hours = (row["hours"] as? NSNumber)?.doubleValue else { return nil }
+            return (label, hours)
+        }
+    }
+
     // MARK: - Checks
 
     /// `variationMaterialQuantityError(value)`: `VARIATION_QUANTITY_MESSAGE`, or nil when the quantity is fine.
@@ -152,14 +166,15 @@ extension CanonicalBusinessEngine {
         callJSON("variationMaterialQuantityError", arguments: [value]) as? String
     }
 
-    /// `variationCustomLineError({ name, quantity, cost })`.
-    nonisolated static func variationCustomLineError(name: String, quantity: String, cost: String) -> String? {
-        callJSON("variationCustomLineError", arguments: [["name": name, "quantity": quantity, "cost": cost]]) as? String
+    /// `variationCustomLineError({ name, quantity, cost })`. 1.181.0: `cost` is `moneyFieldValue` (§4.2), so a comma is a
+    /// thousands comma there; in the quantity "2,5" stays 2.5.
+    nonisolated static func variationCustomLineError(name: String, quantity: String, cost: RulebookMoneyValue) -> String? {
+        callJSON("variationCustomLineError", arguments: [["name": name, "quantity": quantity, "cost": cost.json]]) as? String
     }
 
     /// `variationSubcontractorLineError({ name, quantity, cost })`.
-    nonisolated static func variationSubcontractorLineError(name: String, quantity: String, cost: String) -> String? {
-        callJSON("variationSubcontractorLineError", arguments: [["name": name, "quantity": quantity, "cost": cost]]) as? String
+    nonisolated static func variationSubcontractorLineError(name: String, quantity: String, cost: RulebookMoneyValue) -> String? {
+        callJSON("variationSubcontractorLineError", arguments: [["name": name, "quantity": quantity, "cost": cost.json]]) as? String
     }
 
     /// `VARIATION_MATERIAL_UNITS` (`no`, `m`, `box`, `kg`).
@@ -174,9 +189,10 @@ extension CanonicalBusinessEngine {
 
     // MARK: - Figures and text
 
-    /// `variationLineTotal({ quantity, cost })`: quantity (missing or 0 → 1) × cost, rounded to pennies.
-    nonisolated static func variationLineTotal(quantity: String, cost: String) -> Double? {
-        (callJSON("variationLineTotal", arguments: [["quantity": quantity, "cost": cost]]) as? NSNumber)?.doubleValue
+    /// `variationLineTotal({ quantity, cost })`: quantity (missing or 0 → 1) × cost, rounded to pennies. 1.181.0: a cost
+    /// given as a text is read as typed money (§4.2), so a stored cost is given as `.stored`, never as its text.
+    nonisolated static func variationLineTotal(quantity: String, cost: RulebookMoneyValue) -> Double? {
+        (callJSON("variationLineTotal", arguments: [["quantity": quantity, "cost": cost.json]]) as? NSNumber)?.doubleValue
     }
 
     /// `variationTotals(variation)`.

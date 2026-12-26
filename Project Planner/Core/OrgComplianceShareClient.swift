@@ -24,12 +24,18 @@ nonisolated struct OrgComplianceShareLinkRow: Decodable, Hashable, Sendable, Ide
     /// (`orgComplianceShareCreatorActive`, worked out by the web list route). Missing from an older server: false.
     let creatorStopped: Bool?
 
-    /// Shown on an active link whose creator is no longer an active admin (same text as web).
-    static let creatorStoppedText = "Stopped — creator is no longer an admin"
-
-    /// Why a listed link no longer works, or nil when it works.
-    var statusText: String? {
-        state == "active" && creatorStopped == true ? Self.creatorStoppedText : nil
+    /// RULEBOOK 1.184.0 §31 (P110) `orgComplianceShareLinkRowText`: the line of a link in the list, in pieces: "3 documents",
+    /// "Expires 18 Dec 2026, 14:05 · Opened 2 times" (the company's time zone), and why it no longer works, or nil.
+    func rowText(in timeZone: TimeZone) -> (title: String, detail: String, warning: String?) {
+        let link: [String: Any] = [
+            "documents": documents,
+            "expiresAtMs": expiresAtMs.map { $0 as Any } ?? NSNull(),
+            "openCount": openCount,
+            "state": state,
+            "creatorStopped": creatorStopped ?? false,
+        ]
+        let row = CanonicalBusinessEngine.callJSON("orgComplianceShareLinkRowText", arguments: [link, timeZone.identifier]) as? [String: Any]
+        return ((row?["title"] as? String) ?? "", (row?["detail"] as? String) ?? "", row?["warning"] as? String)
     }
 }
 

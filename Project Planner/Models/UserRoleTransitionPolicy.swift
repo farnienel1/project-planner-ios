@@ -234,6 +234,11 @@ enum UserPermissionsDraftMerge {
         }
         return result
     }
+
+    /// The `users/{uid}` toggle fields that differ between two copies (what `homeCompanyEditRefusal` is asked about).
+    static func changedFields(from stored: UserPermissions, to next: UserPermissions) -> [String] {
+        UserPermissions.rulebookFields.filter { stored.flag($0) != next.flag($0) }
+    }
 }
 
 /// Edit User copy for switching Annual Leave Management off. Owner decision 4 Nov ("Never delete leave"): the toggle

@@ -235,34 +235,49 @@ extension CanonicalBusinessEngine {
     /// `wholesalerFields(input, storedContacts, { nowIso, wholesalerId })` (1.156.0): the fields of a wholesaler save, or
     /// the message to show. `storedContacts` is the stored `contacts` list as it is; one stored without a created time
     /// takes the wholesaler's, as the reader shows it. Nil when the script did not answer.
+    /// RULEBOOK 1.174.0 §28: `opened` is the wholesaler as the editor opened it (nil for a new one) and
+    /// `storedPrimaryContactId` the stored one. `fields` then holds the name, address, trade and account number only when
+    /// this person changed them, and a contact a colleague added stays. `contactsOptional`: this app's screens save a
+    /// wholesaler with no usable contact, and have no place to say it was refused.
     @MainActor static func wholesalerFields(
         _ wholesaler: Wholesaler,
+        opened: Wholesaler?,
         storedContacts: Any?,
+        storedPrimaryContactId: Any?,
         now: Date
     ) -> (fields: [String: Any]?, contactTimestampFields: [String], error: String?)? {
-        let input: [String: Any] = [
-            "name": wholesaler.name,
-            "address": wholesaler.address ?? "",
-            "trade": wholesaler.trade ?? "",
-            "accountNumber": wholesaler.accountNumber ?? "",
-            "contacts": wholesaler.contacts.map { contact -> [String: Any] in
-                [
-                    "id": WorkDocumentKeys.storedId(for: contact.id),
-                    "name": contact.name,
-                    "email": contact.email,
-                    "phone": contact.phone ?? "",
-                    "isPrimary": contact.isPrimary,
-                ]
-            },
-        ]
+        func input(_ wholesaler: Wholesaler) -> [String: Any] {
+            [
+                "name": wholesaler.name,
+                "address": wholesaler.address ?? "",
+                "trade": wholesaler.trade ?? "",
+                "accountNumber": wholesaler.accountNumber ?? "",
+                "contacts": wholesaler.contacts.map { contact -> [String: Any] in
+                    [
+                        "id": WorkDocumentKeys.storedId(for: contact.id),
+                        "name": contact.name,
+                        "email": contact.email,
+                        "phone": contact.phone ?? "",
+                        "isPrimary": contact.isPrimary,
+                    ]
+                },
+            ]
+        }
         let created = FirebaseBackend.firestoreJSON(wholesaler.createdAt)
         let stored = ((storedContacts as? [Any]) ?? []).map { entry -> Any in
-            guard var row = FirebaseBackend.firestoreJSON(entry) as? [String: Any] else { return NSNull() }
+            let plain = FirebaseBackend.firestoreJSON(entry)
+            guard var row = plain as? [String: Any] else { return plain }
             if row["createdAt"] == nil || row["createdAt"] is NSNull { row["createdAt"] = created }
             return row
         }
-        let context: [String: Any] = ["nowIso": isoString(from: now), "wholesalerId": WorkDocumentKeys.storedId(for: wholesaler.id)]
-        guard let answer = callJSON("wholesalerFields", arguments: [input, stored, context]) as? [String: Any] else { return nil }
+        let context: [String: Any] = [
+            "nowIso": isoString(from: now),
+            "wholesalerId": WorkDocumentKeys.storedId(for: wholesaler.id),
+            "opened": opened.map { input($0) as Any } ?? NSNull(),
+            "storedPrimaryContactId": storedPrimaryContactId.map { FirebaseBackend.firestoreJSON($0) } ?? NSNull(),
+            "contactsOptional": true,
+        ]
+        guard let answer = callJSON("wholesalerFields", arguments: [input(wholesaler), stored, context]) as? [String: Any] else { return nil }
         return (
             answer["fields"] as? [String: Any],
             (answer["contactTimestampFields"] as? [Any])?.compactMap { $0 as? String } ?? [],
@@ -299,6 +314,26 @@ extension CanonicalBusinessEngine {
         callJSON("taskFields", arguments: [peopleDocumentJSON(input)]) as? [String: Any]
     }
 
+    /// RULEBOOK 1.174.0 §34 `taskEditFields({ stored, opened, next })`: the native fields of an edit of a task two people may
+    /// have open. `opened` and `next` are `taskFields` of the task as this person's screen opened it and as they save it;
+    /// only what they changed is in `fields`, laid over what is stored now (`NSNull`: they emptied it). `message` tells
+    /// them their PDF replaced a colleague's. Nil when the script did not answer.
+    nonisolated static func taskEditFields(
+        stored: [String: Any],
+        opened: [String: Any],
+        next: [String: Any]
+    ) -> (fields: [String: Any], message: String?)? {
+        let input: [String: Any] = [
+            "stored": peopleDocumentJSON(stored),
+            "opened": peopleDocumentJSON(opened),
+            "next": peopleDocumentJSON(next),
+        ]
+        guard let answer = callJSON("taskEditFields", arguments: [input]) as? [String: Any],
+              let fields = answer["fields"] as? [String: Any],
+              let native = ScriptFirestoreValue.native(fields) as? [String: Any] else { return nil }
+        return (native, answer["message"] as? String)
+    }
+
     // MARK: settings/jobTypes, settings/tradeTypeInventory, operativeProfiles
 
     /// `parseJobTypesDocument(data, organization)`: canonical names, de-duplicated, sorted.
@@ -310,6 +345,11 @@ extension CanonicalBusinessEngine {
     /// `mergeJobTypeCatalogues(stored, recovered)`: the stored list with recovered names and the restored defaults.
     nonisolated static func mergeJobTypeCatalogues(stored: [String], recovered: [String]) -> [String]? {
         (callJSON("mergeJobTypeCatalogues", arguments: [stored, recovered]) as? [Any])?.compactMap { $0 as? String }
+    }
+
+    /// RULEBOOK 1.175.0 `jobTypeNameRefusal(typed, shown)`: why the typed name cannot be added to the list shown, or nil.
+    nonisolated static func jobTypeNameRefusal(_ typed: String, shown: [String]) -> String? {
+        callJSON("jobTypeNameRefusal", arguments: [typed, shown]) as? String
     }
 
     /// `jobTypesWriteFields(stored, next, { removed })`: the names to write, or nil when the list is unchanged, or

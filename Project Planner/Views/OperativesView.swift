@@ -13,15 +13,11 @@ private func defaultCurrencySymbol() -> String {
     OrgMoney.symbol()
 }
 
-/// Reads a typed amount: any currency symbol, letters, spaces and thousands commas are dropped.
-/// The stored symbol is always the organisation currency.
-private func parseOrganisationAmount(_ input: String) -> (amount: Double?, symbol: String?) {
-    let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
-    if trimmed.isEmpty { return (nil, nil) }
-    let cleaned = trimmed
-        .replacingOccurrences(of: ",", with: "")
-        .replacingOccurrences(of: "[^0-9.\\-]", with: "", options: .regularExpression)
-    return (Double(cleaned), defaultCurrencySymbol())
+/// Reads a typed amount with `typedMoney` (RULEBOOK 1.181.0 §4.2); `stored` is the amount the field was opened with.
+/// `error` is the sentence to show when it cannot be read. The stored symbol is always the organisation currency.
+private func parseOrganisationAmount(_ input: String, stored: Double?) -> (amount: Double?, symbol: String?, error: String?) {
+    let typed = CanonicalBusinessEngine.typedMoney(input, stored: stored)
+    return (typed.amount, typed.amount == nil ? nil : defaultCurrencySymbol(), typed.error)
 }
 
 struct OperativesView: View {
@@ -531,12 +527,9 @@ struct OperativesView: View {
                         .accessibilityIdentifier("operatives.delete2")
                 } message: {
                     if let op = operativeToDelete {
-                        let count = bookingStore.bookings.filter { $0.operativeId == op.id }.count
-                        if count > 0 {
-                            Text("Are you sure you want to delete \(op.name)? This will also delete \(count) booking\(count == 1 ? "" : "s"). This cannot be undone.")
-                        } else {
-                            Text("Are you sure you want to delete \(op.name)? This cannot be undone.")
-                        }
+                        // RULEBOOK 1.181.0 §11 (P483) `deleteUserQuestion`: a delete here removes the bookings from today on,
+                        // whoever does it, so no `actorManagesOperatives`.
+                        Text(CanonicalBusinessEngine.deleteUserQuestionText(firstName: op.firstName, surname: op.lastName, email: op.email))
                     } else {
                         Text("")
                     }
@@ -861,11 +854,7 @@ struct EditOperativeView: View {
         self._phone = State(initialValue: operative.phone ?? "")
         self._startDate = State(initialValue: operative.startDate)
         self._selectedQualifications = State(initialValue: operative.qualifications)
-        self._dayRate = State(initialValue: {
-            let amount = operative.dayRate ?? operative.hourlyRate
-            guard let amount else { return "" }
-            return OrgMoney.format(amount)
-        }())
+        self._dayRate = State(initialValue: Self.rateText(operative))
         self._notes = State(initialValue: operative.notes ?? "")
         self._isActive = State(initialValue: operative.isActive)
         self._tradePresetRaw = State(initialValue: operative.tradeTypePreset ?? "")
@@ -1043,12 +1032,10 @@ struct EditOperativeView: View {
             }
                 .accessibilityIdentifier("editOperative.delete")
         } message: {
-            let bookingCount = bookingStore.bookings.filter { $0.operativeId == operative.id }.count
-            if bookingCount > 0 {
-                Text("Are you sure you want to delete \(operative.name)?\n\nThis will also delete \(bookingCount) booking\(bookingCount == 1 ? "" : "s") associated with this operative.\n\nThis action cannot be undone.")
-            } else {
-                Text("Are you sure you want to delete \(operative.name)? This action cannot be undone.")
-            }
+            // RULEBOOK 1.181.0 §11 (P483) `deleteUserQuestion`, as on the Operatives list.
+            Text(CanonicalBusinessEngine.deleteUserQuestionText(
+                firstName: operative.firstName, surname: operative.lastName, email: operative.email
+            ))
         }
     }
     
@@ -1066,9 +1053,11 @@ struct EditOperativeView: View {
     /// is off.
     private var payBaseline: Operative { payRecord ?? operative }
 
+    /// The stored rate as the field opens: "£200.00", or in full ("18.375") when it has more than two decimals
+    /// (RULEBOOK 1.181.0 §4.2).
     private static func rateText(_ row: Operative) -> String {
         guard let amount = row.dayRate ?? row.hourlyRate else { return "" }
-        return OrgMoney.format(amount)
+        return CanonicalBusinessEngine.moneyFieldText(amount, usual: OrgMoney.format(amount))
     }
 
     /// RULEBOOK 1.26.1 §8 `CanonicalBusinessEngine.payEditorStartingValues`: with `privatePay` on, reads
@@ -1093,8 +1082,12 @@ struct EditOperativeView: View {
     }
 
     private func updateOperative() {
-        // Parse the hourly rate, preserving currency symbols
-        let parsedRate = parseCurrencyAmount(dayRate)
+        let openedWith = payDraftSeed ?? operative
+        let parsedRate = parseOrganisationAmount(dayRate, stored: openedWith.dayRate ?? openedWith.hourlyRate)
+        if let unclear = parsedRate.error {
+            payErrorMessage = unclear
+            return
+        }
         let tp = tradePresetRaw.trimmingCharacters(in: .whitespacesAndNewlines)
         let tc = tradeCustomText.trimmingCharacters(in: .whitespacesAndNewlines)
         
@@ -1121,8 +1114,8 @@ struct EditOperativeView: View {
             : userStore.organizationUsers.first(where: {
                 $0.email.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) == emailNorm
             })
-        // Compared in hundredths: the field shows two decimals, so an untouched field is not a change.
-        let payChanged = previousAmount.map { ($0 * 100).rounded() } != newAmount.map { ($0 * 100).rounded() }
+        // An untouched field is the stored amount itself (`moneyFieldValue`), so it is not a change.
+        let payChanged = previousAmount != newAmount
         if payChanged && !userStore.canChangePay(of: linkedUser) {
             payErrorMessage = UserStore.payChangeRefusedMessage
             return
@@ -1200,10 +1193,6 @@ struct EditOperativeView: View {
                 Feedback.saved(true)
             }
         }
-    }
-    
-    private func parseCurrencyAmount(_ input: String) -> (amount: Double?, symbol: String?) {
-        parseOrganisationAmount(input)
     }
 }
 

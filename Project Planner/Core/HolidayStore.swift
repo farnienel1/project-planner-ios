@@ -20,6 +20,9 @@ class HolidayStore: ObservableObject {
     /// The organisation whose annual leave last finished loading (read, listener snapshot, or failed).
     /// Warnings wait for it (`WarningInputsReadiness`): leave not read yet must not list people as unbooked.
     private(set) var finishedLoadOrganizationId: String?
+    /// The organisation whose annual leave the server answered in the last `loadData`; nil when that read failed or this
+    /// phone's own copy answered it. The Weekly report waits for it (RULEBOOK 1.176.0 §7).
+    private(set) var serverReadOrganizationId: String?
 
     private var firebaseBackend: FirebaseBackend?
     private var smartCache: SmartCacheService?
@@ -266,6 +269,13 @@ class HolidayStore: ObservableObject {
         let pending = bookings.filter { isPendingSync($0) }
         if bookings != pending { bookings = pending }
         finishedLoadOrganizationId = nil
+        serverReadOrganizationId = nil
+    }
+
+    /// Another company was opened: nothing of the previous one stays.
+    func discardInMemoryForOrganizationSwitch() {
+        bookings = []
+        serverReadOrganizationId = nil
     }
 
     /// Sign-out: forget the plan, the refusals and every leave row.
@@ -284,6 +294,7 @@ class HolidayStore: ObservableObject {
         pendingLoadRequested = false
         if !bookings.isEmpty { bookings = [] }
         finishedLoadOrganizationId = nil
+        serverReadOrganizationId = nil
         errorMessage = nil
     }
 
@@ -552,7 +563,8 @@ class HolidayStore: ObservableObject {
                 pendingLoadRequested = true
                 return
             }
-            bookings = loaded
+            bookings = loaded.bookings
+            serverReadOrganizationId = loaded.fromServer ? orgId : nil
             print("🔥🔥🔥 DEBUG: HolidayStore loaded \(bookings.count) holiday bookings")
         } catch {
             // A stale load's failure is not this screen's error (review of #246).
@@ -561,6 +573,7 @@ class HolidayStore: ObservableObject {
                 pendingLoadRequested = true
                 return
             }
+            serverReadOrganizationId = nil
             let nsError = error as NSError
             print("🔥🔥🔥 DEBUG: HolidayStore loadData failed: \(error.localizedDescription)")
             if nsError.domain == "FIRFirestoreErrorDomain" && nsError.code == 7 {

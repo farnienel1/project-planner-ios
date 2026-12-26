@@ -883,6 +883,8 @@ struct AddPayeClaimSheet: View {
     @State private var to = Date()
     @State private var approver = ""
     @State private var amount = ""
+    /// The amount a saved item opened with; nil when adding (`moneyFieldValue`).
+    @State private var openedAmount: Double?
     /// Saved evidence kept on an edit (`existing`) and picked files uploaded on save (`evidence`).
     @State private var existingEvidence: [PayeClaimEvidence] = []
     @State private var evidence: [PendingPayeClaimEvidence] = []
@@ -903,19 +905,22 @@ struct AddPayeClaimSheet: View {
         CanonicalBusinessEngine.priceWorkApproverCandidates(person: person, roster: roster, organizationId: organizationId)
     }
 
+    /// RULEBOOK 1.181.0 §4.2 `moneyFieldValue`: what the claim rules read by `typedMoney`.
+    private var amountValue: Any { CanonicalBusinessEngine.moneyFieldValue(amount, stored: openedAmount).json }
+
     /// The rulebook's shape check before upload (paths are checked again on save), as web does.
     private var draftError: String? {
         if priceWork {
             let draft: [String: Any] = [
                 "title": title, "details": details, "jobNumber": jobNumber, "startDate": fromKey, "endDate": toKey,
-                "approvedByUserId": approver, "amount": amount,
+                "approvedByUserId": approver, "amount": amountValue,
             ]
             return CanonicalBusinessEngine.priceWorkValidationError(draft: draft, person: person, roster: roster, organizationId: organizationId)
         }
         let placeholders: [[String: Any]] = (existingEvidence.map(\.json) as [[String: Any]])
             + evidence.map { _ in ["path": "", "name": "", "kind": "file"] }
         let draft: [String: Any] = [
-            "title": title, "details": details, "jobNumber": jobNumber, "date": fromKey, "amount": amount, "evidence": placeholders,
+            "title": title, "details": details, "jobNumber": jobNumber, "date": fromKey, "amount": amountValue, "evidence": placeholders,
         ]
         return CanonicalBusinessEngine.expenseValidationError(draft: draft, organizationId: nil, userId: nil)
     }
@@ -1102,7 +1107,10 @@ struct AddPayeClaimSheet: View {
             jobNumber = draft["jobNumber"] as? String ?? (editing.jobNumber ?? "")
             approver = draft["approvedByUserId"] as? String ?? (editing.approvedByUserId ?? "")
             if let value = (draft["amount"] as? NSNumber)?.doubleValue {
-                amount = value == value.rounded() ? String(Int(value)) : String(format: "%.2f", value)
+                openedAmount = value
+                amount = CanonicalBusinessEngine.moneyFieldText(
+                    value, usual: value == value.rounded() ? String(Int(value)) : String(format: "%.2f", value)
+                )
             }
             existingEvidence = editing.evidence
             let start = (draft["startDate"] as? String) ?? (draft["date"] as? String)
@@ -1145,12 +1153,12 @@ struct AddPayeClaimSheet: View {
             if priceWork {
                 draft = [
                     "title": title, "details": details, "jobNumber": jobNumber, "startDate": fromKey, "endDate": toKey,
-                    "approvedByUserId": approver, "amount": amount, "evidence": evidenceJSON,
+                    "approvedByUserId": approver, "amount": amountValue, "evidence": evidenceJSON,
                 ]
             } else {
                 draft = [
                     "title": title, "details": details, "jobNumber": jobNumber, "date": fromKey,
-                    "amount": amount, "evidence": evidenceJSON,
+                    "amount": amountValue, "evidence": evidenceJSON,
                 ]
             }
             if let editing {

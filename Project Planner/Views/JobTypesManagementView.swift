@@ -205,13 +205,9 @@ struct AddJobTypeView: View {
     private func addJobType() {
         let trimmedJobType = jobTypeName.trimmingCharacters(in: .whitespacesAndNewlines)
         
-        guard !trimmedJobType.isEmpty else {
-            errorMessage = "Job type name cannot be empty"
-            return
-        }
-        
-        guard !projectStore.jobTypes.contains(trimmedJobType) else {
-            errorMessage = "This job type already exists"
+        // RULEBOOK 1.175.0 `jobTypeNameRefusal`: an empty name, or one already listed.
+        if let refusal = CanonicalBusinessEngine.jobTypeNameRefusal(jobTypeName, shown: Array(projectStore.jobTypes)) {
+            errorMessage = refusal
             return
         }
         

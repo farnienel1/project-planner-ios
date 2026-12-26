@@ -6,8 +6,8 @@
 //  row is that person's. Found while tracing "Unknown person" booking ids in Data health: rows were created with a
 //  random id whenever the phone's list (possibly only a cache copy) had no row on the email, and an operative's own
 //  phone re-linked another row's email by a name match. Neither may happen again:
-//  - a row is matched only by the person's ids and email — `OperativeStore.operativeRow(for:in:)` (`personDedupeKey`)
-//    and `bookingIdsForAccount` (the ids the rulebook says this account goes by) — never by name;
+//  - which row is theirs is RULEBOOK 1.184.0 §11 `qualificationRowPlan` (P674): the row on their email, under one of
+//    their logins or linked to one; never by name, and never a colleague's row on a shared email;
 //  - a row is created only once the `operatives` list has had a server snapshot, so "no row" is a fact;
 //  - an operative-level account never creates or re-links a row (only staff do, through Manage Users).
 //
@@ -42,16 +42,56 @@ enum OperativeProfileLinkPolicy {
         }
     }
 
-    /// The row in `operatives` that is `subject`'s, by the rulebook's person matching only (never a name).
-    /// `bookingIds`: `bookingIdsForAccount` for the subject (nil when the script did not answer).
-    static func existingRow(for subject: AppUser, in operatives: [Operative], bookingIds: [String]?) -> Operative? {
-        if let row = OperativeStore.operativeRow(for: subject, in: operatives) { return row }
-        let ids = Set((bookingIds ?? []).map { $0.lowercased() })
-        guard !ids.isEmpty else { return nil }
-        return operatives.first { row in
-            ids.contains(row.documentId.lowercased())
-                || (row.linkedUserId.map { ids.contains($0.lowercased()) } ?? false)
-        }
+    /// `qualificationRowPlan` for `subject`: the id of their own row, and whether one would be made for them. `users` is
+    /// every account of the company (`UserStore.unfoldedOrganizationUsers`). Nil when the script did not answer.
+    static func plan(
+        for subject: AppUser,
+        actorLevel: RulebookPermissionLevel?,
+        operatives: [Operative],
+        users: [AppUser],
+        listConfirmedByServer: Bool
+    ) -> (decision: String, rowId: String?)? {
+        let input: [String: Any] = [
+            "person": account(subject),
+            "viewerLevel": actorLevel.map { $0.rawValue as Any } ?? NSNull(),
+            "operatives": operatives.map { row in
+                row.catalogueOperativeRow
+                    .merging(row.rulebookQualificationOperativeRow) { current, _ in current }
+                    .merging([
+                        "firstName": row.firstName,
+                        "lastName": row.lastName,
+                        "updatedAt": CanonicalBusinessEngine.epochMilliseconds(row.updatedAt),
+                    ]) { current, _ in current }
+            },
+            "users": users.map(account),
+            "listLoaded": listConfirmedByServer,
+        ]
+        guard let answer = CanonicalBusinessEngine.callJSON("qualificationRowPlan", arguments: [input]) as? [String: Any],
+              let decision = answer["decision"] as? String else { return nil }
+        return (decision, answer["rowId"] as? String)
+    }
+
+    private static func account(_ user: AppUser) -> [String: Any] {
+        [
+            "id": user.id,
+            "email": user.email,
+            "firstName": user.firstName,
+            "surname": user.surname,
+            "formerUserIds": user.formerUserIds,
+            "isActive": user.isActive,
+            "passwordSet": user.passwordSet,
+        ]
+    }
+
+    /// The row in `operatives` that is `subject`'s own (`qualificationRowPlan`), or nil.
+    static func existingRow(for subject: AppUser, in operatives: [Operative], users: [AppUser]) -> Operative? {
+        guard let plan = Self.plan(for: subject, actorLevel: nil, operatives: operatives, users: users, listConfirmedByServer: true) else { return nil }
+        return Self.row(of: plan, in: operatives)
+    }
+
+    private static func row(of plan: (decision: String, rowId: String?), in operatives: [Operative]) -> Operative? {
+        guard plan.decision == "existing", let rowId = plan.rowId else { return nil }
+        return operatives.first { $0.documentId.caseInsensitiveCompare(rowId) == .orderedSame }
     }
 
     /// What to do for `subject` when `actor` needs their `operatives` row.
@@ -61,31 +101,20 @@ enum OperativeProfileLinkPolicy {
         subject: AppUser,
         actorLevel: RulebookPermissionLevel?,
         operatives: [Operative],
-        bookingIds: [String]?,
+        users: [AppUser],
         listConfirmedByServer: Bool
     ) -> Decision {
-        if let row = existingRow(for: subject, in: operatives, bookingIds: bookingIds) { return .existing(row.id) }
+        let plan = Self.plan(
+            for: subject, actorLevel: actorLevel, operatives: operatives, users: users, listConfirmedByServer: listConfirmedByServer
+        )
+        if let plan, let row = Self.row(of: plan, in: operatives) { return .existing(row.id) }
         guard let actorLevel, actorLevel != .operative else { return .refuseNotStaff }
         guard listConfirmedByServer else { return .refuseListNotLoaded }
-        let email = subject.email.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !email.isEmpty, bookingIds != nil else { return .refuseCannotMatch }
+        // `none`: no email to match on, or the only entry on it is a colleague's, which a second one would hide. The
+        // rulebook's own text for the colleague is with the owner, so the message is the one this phone had.
+        guard plan?.decision == "create" else { return .refuseCannotMatch }
         // RULEBOOK 1.34.0 §11: a ghost is a users document only; it never gets an `operatives` row.
         guard !subject.isGhost else { return .refuseCannotMatch }
         return .create
-    }
-
-    /// `bookingIdsForAccount` for `subject` against the phone's `operatives` rows. Nil when the script did not answer.
-    static func bookingIds(for subject: AppUser, operatives: [Operative]) -> [String]? {
-        CanonicalBusinessEngine.bookingIdsForAccount(
-            CanonicalBusinessEngine.CanonicalBookingPersonAccount(
-                id: subject.id,
-                email: subject.email,
-                formerIds: subject.formerUserIds,
-                aliasIds: subject.sameEmailUserIds
-            ),
-            operatives: operatives.map {
-                CanonicalBusinessEngine.CanonicalBookingPersonOperative(id: $0.documentId, email: $0.email)
-            }
-        )
     }
 }

@@ -85,10 +85,16 @@ enum OvertimeScreenSupport {
         return ids.isEmpty ? [user.id] : ids
     }
 
-    /// Manager site bookings belong to managers and admins; an operative has none (and may not query them).
+    /// The ids their manager site bookings are read under. RULEBOOK 1.183.0 §25: somebody at operative level has them too,
+    /// from when they were a manager (web `OvertimeScreen`, `subjectIsOperative`).
     static func managerSiteIds(for user: AppUser, users: [AppUser]) -> [String] {
-        if user.permissions.operativeMode && !user.permissions.adminAccess && !user.isSuperAdmin { return [] }
-        return RulebookPeople.ownerIds(for: user, users: users)
+        RulebookPeople.ownerIds(for: user, users: users)
+    }
+
+    /// `permissionLevelOf`: their manager site bookings are from when they were a manager, and count as none when those
+    /// cannot be read.
+    static func isAtOperativeLevel(_ user: AppUser) -> Bool {
+        user.permissionLevel == .operative
     }
 
     static func hours(_ value: Double) -> String { "\(ScheduleCoverageFormat.hours(value))h" }
@@ -446,7 +452,7 @@ struct OvertimeRangesView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("overtime.range.custom")
-                    let pending = requests.filter(\.isPending)
+                    let pending = CanonicalBusinessEngine.overtimePendingRequests(requests)
                     if !pending.isEmpty {
                         Text("WAITING FOR APPROVAL")
                             .font(.caption.weight(.semibold))
@@ -681,9 +687,7 @@ struct OvertimeLinesView: View {
             jobs: jobRows
         )
         let bookingById = Dictionary(bookings.map { ($0.id.lowercased(), $0) }, uniquingKeysWith: { first, _ in first })
-        let pending = requests
-            .filter { $0.isPending && $0.rangeStart <= range.end && $0.rangeEnd >= range.start }
-            .sorted { ($0.createdAtMs ?? 0) > ($1.createdAtMs ?? 0) }
+        let pending = CanonicalBusinessEngine.overtimePendingRequests(requests, range: (range.start, range.end))
         let rangeReports = reports.filter { $0.rangeStart == range.start && $0.rangeEnd == range.end }
         let today = OvertimeScreenSupport.todayKey()
         // RULEBOOK 1.32.0 (option 2): tick, cross and cog up to the end of the current PAYE payrun.
@@ -1148,6 +1152,7 @@ struct OvertimeLinesView: View {
         firebaseBackend.listenPersonOvertimeBookings(
             operativeIds: ids,
             userIds: managerIds,
+            managerBookingsMayBeNone: subject.map { OvertimeScreenSupport.isAtOperativeLevel($0) } ?? false,
             jobs: { store.projects + store.smallWorks },
             into: listeners,
             onChange: { bookings = $0 },

@@ -224,6 +224,7 @@ struct MaterialsWhatsAppSheet: View {
         guard let organizationId = firebaseBackend.currentOrganization?.firestoreDocumentId,
               var wholesaler = owningWholesaler,
               let contactId = activeRecipient.flatMap({ UUID(uuidString: $0.id) }) else { return }
+        let opened = wholesaler
         isSavingPhone = true
         defer { isSavingPhone = false }
         let trimmed = phone.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -235,7 +236,7 @@ struct MaterialsWhatsAppSheet: View {
         }
         wholesaler.updatedAt = Date()
         do {
-            try await firebaseBackend.saveWholesaler(wholesaler, organizationId: organizationId)
+            try await firebaseBackend.saveWholesaler(wholesaler, opened: opened, organizationId: organizationId)
             hint = "Mobile number saved to this contact."
             onContactPhoneSaved()
             Feedback.saved(true)

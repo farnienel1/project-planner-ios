@@ -136,8 +136,12 @@ struct AddUserView: View {
         return row.visible
     }
 
+    private var ghostRateText: String {
+        ghostPayBasis == "hourly" ? ghostHourlyRateText : operativeDayRateText
+    }
+
     private func parsedGhostRate() -> Double? {
-        parseDayRate(from: ghostPayBasis == "hourly" ? ghostHourlyRateText : operativeDayRateText)
+        parseDayRate(from: ghostRateText)
     }
 
     /// The `GhostDraft` the rulebook reads (`ghostCreateError`, `ghostCreateWrites`).
@@ -174,7 +178,10 @@ struct AddUserView: View {
     private var ghostDraftError: String? {
         switch CanonicalBusinessEngine.ghostCreateError(draft: ghostDraft, roster: LineManagerRulebook.roster(userStore.organizationUsers)) {
         case .none: return "Fill in the required fields to continue"
-        case .some(let message): return message
+        case .some(let message):
+            // RULEBOOK 1.181.0 §4.2 `typedMoney`: a rate is there but cannot be read ("1,25"), so say that.
+            guard message == CanonicalBusinessEngine.ghostRateRequiredMessage else { return message }
+            return CanonicalBusinessEngine.typedMoney(ghostRateText).error ?? message
         }
     }
 
@@ -1746,8 +1753,10 @@ struct AddUserView: View {
             && PayRateRequiredRulebook.error(employmentType: employmentType, payBasis: "day", amount: nil) != nil
     }
 
-    /// `payRateRequiredError` for the invite as it will be saved: a day rate (Add User writes `payBasis` `day`).
+    /// `payRateRequiredError` for the invite as it will be saved: a day rate (Add User writes `payBasis` `day`). A rate that
+    /// cannot be read (`typedMoney`, RULEBOOK 1.181.0 §4.2) is refused first: nobody is added without the rate typed.
     private var inviteRateError: String? {
+        if let unclear = CanonicalBusinessEngine.typedMoney(selectedDayRateTextForReview).error { return unclear }
         guard adderMaySetInvitePay else { return nil }
         return PayRateRequiredRulebook.error(
             employmentType: employmentType,
@@ -1756,11 +1765,9 @@ struct AddUserView: View {
         )
     }
 
+    /// RULEBOOK 1.181.0 §4.2 `typedMoney`.
     private func parseDayRate(from text: String) -> Double? {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        let normalized = trimmed.replacingOccurrences(of: ",", with: ".")
-        return Double(normalized)
+        CanonicalBusinessEngine.typedMoney(text).amount
     }
 }
 
