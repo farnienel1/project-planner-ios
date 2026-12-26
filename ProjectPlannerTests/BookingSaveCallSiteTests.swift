@@ -56,7 +56,11 @@ final class BookingSaveCallSiteTests: XCTestCase {
     /// RULEBOOK 1.160.0 §4.3: the save can only tell untouched wheels from the times they opened on.
     func testMyScheduleAndDailyOverviewPassTheTimesTheWheelsOpenedOn() throws {
         let mySchedule = try source("Views/MyScheduleView.swift")
-        XCTAssertEqual(count("openedTimes: ScheduleBookingEditSave.openedTimesWithoutChips(", in: mySchedule), 2)
+        XCTAssertEqual(count("let opened = ScheduleBookingEditSave.openedTimes(", in: mySchedule), 2)
+        XCTAssertEqual(count("openedTimes: opened)", in: mySchedule) + count("openedTimes: opened\n", in: mySchedule), 2)
+        for marker in ["func saveManagerBookingEdit(", "func saveLabourBookingEdit("] {
+            XCTAssertTrue(try function(marker, in: mySchedule).contains("openedTimes: openedTimes\n"), marker)
+        }
         let overview = try source("Views/DailyOverviewView.swift")
         XCTAssertEqual(count("openedTimes: labourOpened", in: overview), 1)
         XCTAssertEqual(count("openedTimes: managerOpened", in: overview), 1)
