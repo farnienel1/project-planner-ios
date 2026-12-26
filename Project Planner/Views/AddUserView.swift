@@ -1740,7 +1740,7 @@ struct AddUserView: View {
                 if blocked {
                     await MainActor.run {
                         isCreating = false
-                        errorMessage = "A user with the email address '\(email)' already exists in this organization. Each email address can only be used once per organization."
+                        errorMessage = InviteEmailCheckFailure.alreadyUsedMessage
                         Feedback.play(.actionRefused)
                     }
                     return

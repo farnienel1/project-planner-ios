@@ -8112,7 +8112,7 @@ class FirebaseBackend: ObservableObject {
                 code: decision.action == "block" ? 409 : 503,
                 userInfo: [
                     NSLocalizedDescriptionKey: decision.action == "block"
-                        ? "A user with the email address '\(email)' already exists in this organization. Each email address can only be used once per organization."
+                        ? InviteEmailCheckFailure.alreadyUsedMessage
                         : "Could not check whether \(email) is already in this organisation. Try again."
                 ]
             )
