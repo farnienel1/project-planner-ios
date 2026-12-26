@@ -40,6 +40,25 @@ extension CanonicalBusinessEngine {
         return RulebookOrgRosterLevel(level: level, isSuperAdmin: row["isSuperAdmin"] as? Bool ?? false, source: row["source"] as? String ?? "users")
     }
 
+    /// `isActiveHere({ organizationId, person, membership, staffRows })` (1.191.0 §11): whether a person is active in the open
+    /// company. Somebody whose own company is another one: `accountActive` of their membership here (`organizationMemberActive`),
+    /// and without it this company's own Operatives and Managers entries for them (`ownStaffRows`); never their account.
+    /// Everybody else: `isActive` as given. Nil when the script did not answer.
+    nonisolated static func isActiveHere(
+        organizationId: String,
+        person: (id: String, homeOrganizationId: String?, isActive: Bool),
+        membership: [String: Any]?,
+        staffRows: [[String: Any]]
+    ) -> Bool? {
+        var input: [String: Any] = [
+            "organizationId": organizationId,
+            "person": ["id": person.id, "organizationId": person.homeOrganizationId ?? "", "isActive": person.isActive] as [String: Any],
+            "staffRows": staffRows,
+        ]
+        if let membership { input["membership"] = FirebaseBackend.firestoreJSON(membership) }
+        return callJSON("isActiveHere", arguments: [input]) as? Bool
+    }
+
     /// `rosterMembersForOrganization(...)` → `anchoredIds` and `unreadIds` (the people this device must keep on the
     /// roster even when their document could not be read). Nil when the script did not answer.
     nonisolated static func rosterAnchors(
@@ -84,18 +103,27 @@ extension AppUser {
     /// level and the switches of their membership here (`users/{uid}/orgMemberships/{orgId}`), as their own session and
     /// Edit user on the website read it. A switch it does not hold, and every one where the membership was not read, is
     /// the standard of the level on this company's own list (`effectivePermissions`). None is ever the one of their other
-    /// company; the two self-manage switches are `organizationSelfManageFlags`. Everybody else is returned as they are.
+    /// company; the two self-manage switches are `organizationSelfManageFlags`. Active or inactive is `isActiveHere`, asked of
+    /// the same membership and, where it was not read, of `staffRows`: this company's own entries for them. Everybody else is
+    /// returned as they are.
     func asOpenCompanyHasThem(
         organizationId: String,
         homeOrganizationId: String?,
         membership: [String: Any]?,
         membersRole: String?,
-        creatorUserId: String?
+        creatorUserId: String?,
+        staffRows: [[String: Any]] = []
     ) -> AppUser {
         guard let homeOrganizationId,
               CanonicalBusinessEngine.ownCompanyIsAnother(organizationId: organizationId, homeOrganizationId: homeOrganizationId) else { return self }
         let account: [String: Any] = ["organizationId": homeOrganizationId]
         var user = self
+        user.isActive = CanonicalBusinessEngine.isActiveHere(
+            organizationId: organizationId,
+            person: (id: id, homeOrganizationId: homeOrganizationId, isActive: isActive),
+            membership: membership,
+            staffRows: staffRows
+        ) ?? isActive
         let isListed = membersRole != nil || (creatorUserId ?? "").trimmingCharacters(in: .whitespacesAndNewlines) == id
         if membership != nil || isListed,
            let level = CanonicalBusinessEngine.organizationLevelFor(
@@ -147,6 +175,19 @@ extension AppUser {
         }
         user.isSuperAdmin = level.isSuperAdmin
         return user
+    }
+}
+
+/// Why Deactivate or Reactivate of somebody whose own company is another one changed nothing.
+nonisolated enum StatusHereError: LocalizedError, Equatable {
+    case unread
+    case noMembership
+
+    var errorDescription: String? {
+        switch self {
+        case .unread: return CanonicalBusinessEngine.companyDetailsUnreadMessage
+        case .noMembership: return "This company has no record of their access, so nothing was changed."
+        }
     }
 }
 

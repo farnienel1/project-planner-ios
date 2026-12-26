@@ -104,6 +104,6 @@ final class OpenCompanySwitchesTests: XCTestCase {
         XCTAssertTrue(load.contains("user = user.asOpenCompanyHasThem("))
         XCTAssertTrue(load.contains("membership: memberships[userId],"))
         let store = try String(contentsOf: root.appendingPathComponent("Project Planner/Core/UserStore.swift"), encoding: .utf8)
-        XCTAssertTrue(store.contains("byId[id] = await firebaseBackend.asOpenCompanyHasThem(user, organizationId: organizationId)"))
+        XCTAssertTrue(store.contains("byId[id] = await firebaseBackend.asOpenCompanyHasThem(user, organizationId: organizationId, staff: staff)"))
     }
 }

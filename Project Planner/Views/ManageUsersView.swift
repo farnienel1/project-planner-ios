@@ -4967,7 +4967,6 @@ struct EditUserView: View {
                 surname: contact.surname,
                 email: contact.email,
                 mobileNumber: contact.mobile.isEmpty ? nil : contact.mobile,
-                activeHere: activeSuccess && activeChanged ? isActive : nil,
                 emailChecked: emailChanged,
                 operativeStore: operativeStore
             )

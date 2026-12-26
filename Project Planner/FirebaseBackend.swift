@@ -2037,7 +2037,7 @@ class FirebaseBackend: ObservableObject {
     }
 
     /// Off the main actor. A server read that never returns must not freeze the splash or Home.
-    private nonisolated static func readDocumentFromServer(
+    nonisolated static func readDocumentFromServer(
         _ ref: DocumentReference,
         timeoutSeconds: Double
     ) async throws -> DocumentSnapshot {
@@ -5163,6 +5163,8 @@ class FirebaseBackend: ObservableObject {
         var email: String
         var rawEmail: String
         var fromManagers: Bool
+        /// The entry as `CompanyStaffHere` holds it.
+        var entry: [String: Any]
     }
 
     /// Operative and manager documents are indexes. They are not user rows.
@@ -5194,11 +5196,33 @@ class FirebaseBackend: ObservableObject {
                     documentId: docId,
                     email: email,
                     rawEmail: rawEmail,
-                    fromManagers: fromManagers
+                    fromManagers: fromManagers,
+                    entry: ["collection": name, "id": doc.documentID, "data": CompanyStaffHere.identity(data)]
                 ))
             }
         }
         return links
+    }
+
+    /// The open company's own Operatives and Managers entries and email claims as the server has them now, with `users` as the
+    /// list of people holds them. Throws when one cannot be read.
+    func companyStaffNow(organizationId: String, users: [[String: Any]]) async throws -> CompanyStaffHere {
+        let organization = db.collection("organizations").document(organizationId)
+        func read(_ name: String) async throws -> [QueryDocumentSnapshot] {
+            try await Self.readCollectionFromServer(organization.collection(name), timeoutSeconds: 8).documents
+        }
+        var staff = CompanyStaffHere(users: users)
+        for name in ["operatives", "managers"] {
+            let entries = try await read(name)
+            staff.rows += entries.map { ["collection": name, "id": $0.documentID, "data": Self.firestoreJSON($0.data())] }
+        }
+        var claims: [String: String] = [:]
+        for doc in try await read("userEmails") {
+            let email = doc.documentID.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+            if let userId = Self.firestoreLinkedUserId(doc.data()["userId"]), !email.isEmpty { claims[email] = userId }
+        }
+        staff.emailClaims = claims
+        return staff
     }
 
     private enum LinkedUserLookup {
@@ -5459,6 +5483,11 @@ class FirebaseBackend: ObservableObject {
             }.map(\.key),
             organizationId: orgId
         )
+        let staff = CompanyStaffHere(
+            rows: staffLinks.map(\.entry),
+            users: documentsById.filter(\.value.matchedOrganizationQuery).map { ["id": $0.key, "data": CompanyStaffHere.identity($0.value.data)] },
+            emailClaims: memberIndex.emailClaimsLoaded ? memberIndex.userIdByEmail : nil
+        )
 
         for (userId, collected) in documentsById {
             let data = collected.data
@@ -5507,7 +5536,8 @@ class FirebaseBackend: ObservableObject {
                     homeOrganizationId: storedOrganizationId,
                     membership: memberships[userId],
                     membersRole: memberIndex.memberRoles[userId],
-                    creatorUserId: memberIndex.creatorUserId
+                    creatorUserId: memberIndex.creatorUserId,
+                    staffRows: memberships[userId] == nil ? staffRowsHere(of: user, organizationId: orgId, staff: staff) : []
                 )
             }
 
@@ -5527,8 +5557,32 @@ class FirebaseBackend: ObservableObject {
             claimedEmails: claimedEmails,
             userIdAliases: userIdAliases,
             anchoredUserIds: Set(anchoredUserIds),
-            documents: users
+            documents: users,
+            memberships: memberships,
+            staff: staff
         )
+    }
+
+    /// The open company's own entries for somebody whose own company is another one (`ownStaffRows`); none for everybody else.
+    private func staffRowsHere(of user: AppUser, organizationId: String, staff: CompanyStaffHere) -> [[String: Any]] {
+        guard CanonicalBusinessEngine.ownCompanyIsAnother(organizationId: organizationId, homeOrganizationId: user.storedOrganizationId) else { return [] }
+        return CanonicalBusinessEngine.ownStaffRows(
+            organizationId: organizationId, user: LinkedRosterRowContext.profileDocument(user), staff: staff
+        ).compactMap { $0["data"] as? [String: Any] }
+    }
+
+    /// Hears one membership of the open company (web `watchMembershipHere`). Refused: nothing more is heard.
+    func observeMembershipHere(
+        userId: String,
+        organizationId: String,
+        onChange: @escaping @MainActor ([String: Any]) -> Void
+    ) -> ListenerRegistration {
+        db.collection("users").document(userId).collection("orgMemberships").document(normalizedOrganizationId(organizationId))
+            .addSnapshotListener { snapshot, _ in
+                guard let snapshot, snapshot.exists || !snapshot.metadata.isFromCache else { return }
+                let data = snapshot.data() ?? [:]
+                Task { @MainActor in onChange(data) }
+            }
     }
 
     /// The memberships of the open company of these people (`users/{uid}/orgMemberships/{orgId}`), as they are stored. One
@@ -5564,8 +5618,9 @@ class FirebaseBackend: ObservableObject {
         return try? await ref.getDocument(source: .cache)
     }
 
-    /// Somebody's own document, read by itself, as the open company has them (`asOpenCompanyHasThem`).
-    func asOpenCompanyHasThem(_ user: AppUser, organizationId: String) async -> AppUser {
+    /// Somebody's own document, read by itself, as the open company has them (`asOpenCompanyHasThem`). `staff` is what the
+    /// list of people read of this company's own entries.
+    func asOpenCompanyHasThem(_ user: AppUser, organizationId: String, staff: CompanyStaffHere) async -> AppUser {
         let orgId = normalizedOrganizationId(organizationId)
         guard CanonicalBusinessEngine.ownCompanyIsAnother(organizationId: orgId, homeOrganizationId: user.storedOrganizationId) else { return user }
         let memberships = await membershipsHere(of: [user.id], organizationId: orgId)
@@ -5575,7 +5630,8 @@ class FirebaseBackend: ObservableObject {
             homeOrganizationId: user.storedOrganizationId,
             membership: memberships[user.id],
             membersRole: list?.members[user.id],
-            creatorUserId: list?.creatorUserId
+            creatorUserId: list?.creatorUserId,
+            staffRows: memberships[user.id] == nil ? staffRowsHere(of: user, organizationId: orgId, staff: staff) : []
         )
     }
 

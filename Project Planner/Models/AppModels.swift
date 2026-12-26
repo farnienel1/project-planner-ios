@@ -401,6 +401,11 @@ struct OrganizationUserRoster {
     /// must reach every document of a person (`accountTypeChangeWrites`, `userActiveWrites`, `jobManagerCandidates`,
     /// `lineManagerReports`) read this, never the fold.
     var documents: [AppUser] = []
+    /// The memberships of the open company this load read (`users/{uid}/orgMemberships/{orgId}`), by users id: people whose
+    /// own company is another one only.
+    var memberships: [String: [String: Any]] = [:]
+    /// This company's own entries, users documents and email claims, as this load read them.
+    var staff = CompanyStaffHere()
 }
 
 // MARK: - User roster segments (Manage Users, Managers, Operatives)

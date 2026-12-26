@@ -207,7 +207,26 @@ extension FirebaseBackend {
             return true
         }
         if !snap.exists && !createIfMissing { return false }
-        let stored: Any = snap.exists ? Self.firestoreJSON(snap.data() ?? [:]) : NSNull()
+        guard let write = try Self.membershipWrite(
+            organizationId: orgId, stored: snap.exists ? snap.data() ?? [:] : nil, next: next, writer: writer
+        ) else { return false }
+        if write.create {
+            try await ref.setData(write.fields)
+            return true
+        }
+        guard !write.fields.isEmpty else { return false }
+        try await ref.updateData(write.fields)
+        return true
+    }
+
+    /// What `orgMembershipWriteFields` writes for `next` over the `stored` membership, as Firestore takes it. Nil: nothing.
+    private static func membershipWrite(
+        organizationId orgId: String,
+        stored: [String: Any]?,
+        next: [String: Any],
+        writer: String
+    ) throws -> (create: Bool, fields: [String: Any])? {
+        let stored: Any = stored.map { firestoreJSON($0) } ?? NSNull()
         let nowMarker = "__serverNow__"
         guard let write = CanonicalBusinessEngine.callJSON(
             "orgMembershipWriteFields",
@@ -216,16 +235,61 @@ extension FirebaseBackend {
             throw CanonicalWriteUnavailableError(function: "orgMembershipWriteFields")
         }
         guard let row = write as? [String: Any],
-              var fields = row["fields"] as? [String: Any] else { return false }
+              var fields = row["fields"] as? [String: Any] else { return nil }
         for (key, value) in fields where (value as? String) == nowMarker { fields[key] = FieldValue.serverTimestamp() }
-        if (row["mode"] as? String) == "create" {
-            try await ref.setData(fields)
-            return true
-        }
+        if (row["mode"] as? String) == "create" { return (true, fields) }
         for key in row["remove"] as? [String] ?? [] { fields[key] = FieldValue.delete() }
-        guard !fields.isEmpty else { return false }
-        try await ref.updateData(fields)
-        return true
+        return (false, fields)
+    }
+
+    /// RULEBOOK 1.191.0 §11, Deactivate or Reactivate here of somebody whose own company is another one: `accountActive` on
+    /// their membership here and `staffRowsActiveWrites` on this company's own entries for them, which a manager's list
+    /// reads, both put in `batch`. Their account is not written. All is read from the server first; nothing goes in the batch
+    /// when that fails or they have no membership here (one is never created).
+    func addStatusHere(
+        of user: AppUser,
+        homeOrganizationId: String,
+        isActive: Bool,
+        users: [[String: Any]],
+        organizationId: String,
+        to batch: WriteBatch
+    ) async throws {
+        let orgId = normalizedOrganizationId(organizationId)
+        let ref = orgMembershipsCollection(userId: user.id).document(orgId)
+        let staff: CompanyStaffHere
+        let snapshot: DocumentSnapshot
+        do {
+            staff = try await companyStaffNow(organizationId: orgId, users: users)
+            snapshot = try await Self.readDocumentFromServer(ref, timeoutSeconds: 8)
+        } catch {
+            throw StatusHereError.unread
+        }
+        guard let stored = snapshot.data() else { throw StatusHereError.noMembership }
+        guard let entries = CanonicalBusinessEngine.staffRowsActiveWrites(
+            organizationId: orgId,
+            homeOrganizationId: homeOrganizationId,
+            user: LinkedRosterRowContext.profileDocument(user),
+            staff: staff,
+            membership: stored,
+            isActive: isActive,
+            level: user.permissionLevel.rawValue
+        ) else { throw CanonicalWriteUnavailableError(function: "staffRowsActiveWrites") }
+        var fields = try Self.membershipWrite(
+            organizationId: orgId, stored: stored, next: ["accountActive": isActive], writer: "admin"
+        )?.fields ?? [:]
+        for (key, value) in entries.membershipSet { fields[key] = value }
+        for key in entries.membershipRemove { fields[key] = FieldValue.delete() }
+        if !fields.isEmpty {
+            fields["updatedAt"] = FieldValue.serverTimestamp()
+            batch.updateData(fields, forDocument: ref)
+        }
+        let organization = db.collection("organizations").document(orgId)
+        for entry in entries.entries {
+            batch.updateData(
+                WriteMetadata.stamped(["isActive": entry.isActive], userId: auth.currentUser?.uid),
+                forDocument: organization.collection(entry.collection).document(entry.id)
+            )
+        }
     }
 
     /// RULEBOOK 1.88.0 §8, §11: this company's own line-manager record for `userId` here

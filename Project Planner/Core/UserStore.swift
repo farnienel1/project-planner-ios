@@ -90,6 +90,9 @@ class UserStore: ObservableObject {
     private var companyListCancellable: AnyCancellable?
     private var companyListSeen: CompanyList?
     private var companyListReload: Task<Void, Never>?
+    /// The memberships here the list of people was read from (`membershipContent`), by users id, and a listener on each.
+    private var membershipsRead: [String: NSDictionary] = [:]
+    private var membershipListeners: [ListenerRegistration] = []
     private var lineManagerRecordsCancellable: AnyCancellable?
     private var lineManagerRecordsFailures = 0
     /// Bumped on every attach, so a late error or retry of an earlier listener is ignored.
@@ -479,7 +482,7 @@ class UserStore: ObservableObject {
     }
 
     /// Each time the company's own document arrives. The first one only starts the comparison: the list of people read the
-    /// company's list itself. A change is read once a second at most, over a read that is still running.
+    /// company's list itself.
     private func companyListDidChange(organizationId: String, members: [String: String]) {
         let next = CompanyList(
             organizationId: organizationId, members: members, creatorUserId: firebaseBackend?.currentOrganization?.creatorUserId ?? ""
@@ -487,6 +490,34 @@ class UserStore: ObservableObject {
         let previous = companyListSeen
         companyListSeen = next
         guard let previous, next.needsRoster(after: previous, roster: unfoldedOrganizationUsers) else { return }
+        readRosterAgain(organizationId: organizationId)
+    }
+
+    /// Hears the memberships here the list was just read from (web `watchMembershipHere`), so a status, level or switch
+    /// changed elsewhere shows without a reload. Only people whose own company is another one have one here, and only
+    /// admins may read them: for everybody else nothing is heard.
+    private func followMembershipsHere(_ read: [String: [String: Any]], organizationId: String) {
+        let followed = Set(membershipsRead.keys)
+        membershipsRead = read.mapValues(Self.membershipContent)
+        guard membershipListeners.isEmpty || followed != Set(read.keys) else { return }
+        membershipListeners.forEach { $0.remove() }
+        membershipListeners = read.keys.compactMap { userId in
+            firebaseBackend?.observeMembershipHere(userId: userId, organizationId: organizationId) { [weak self] data in
+                guard let self, self.organizationUsersListenerOrganizationId == organizationId,
+                      let read = self.membershipsRead[userId], Self.membershipContent(data) != read else { return }
+                self.membershipsRead[userId] = Self.membershipContent(data)
+                self.readRosterAgain(organizationId: organizationId)
+            }
+        }
+    }
+
+    /// A membership as it is compared: when it was written says nothing about the person.
+    static func membershipContent(_ data: [String: Any]) -> NSDictionary {
+        data.filter { $0.key != "updatedAt" } as NSDictionary
+    }
+
+    /// Reads the list of people again from the server: once a second at most, over a read that is still running.
+    private func readRosterAgain(organizationId: String) {
         companyListReload?.cancel()
         companyListReload = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 1_000_000_000)
@@ -1261,7 +1292,8 @@ class UserStore: ObservableObject {
             let healed = await healRosterKeepingKnownPeople(
                 incoming: users,
                 organizationId: requestedOrganizationId,
-                anchoredIds: anchored
+                anchoredIds: anchored,
+                staff: roster.staff
             )
             // Healing probes absent people for up to 8 seconds. A save made meanwhile (a role change) ends this
             // load: its server copy is older than what the save wrote, so it is never published.
@@ -1297,6 +1329,7 @@ class UserStore: ObservableObject {
             organizationUserDocumentsOrganizationId = requestedOrganizationId
             publishRoster(listed, organizationId: requestedOrganizationId)
             startOrganizationUsersListener(organizationId: requestedOrganizationId)
+            followMembershipsHere(roster.memberships, organizationId: requestedOrganizationId)
         } catch {
             errorMessage = "Failed to load organization users: \(error.localizedDescription)"
             print("🔥🔥🔥 DEBUG: Error loading organization users: \(error)")
@@ -1441,6 +1474,8 @@ class UserStore: ObservableObject {
         organizationUsersListener?.remove()
         organizationUsersListener = nil
         organizationUsersListenerOrganizationId = nil
+        membershipListeners.forEach { $0.remove() }
+        membershipListeners = []
     }
 
     /// Attaches the live roster listener for `organizationId` (replacing one for another organisation).
@@ -1607,7 +1642,8 @@ class UserStore: ObservableObject {
     private func healRosterKeepingKnownPeople(
         incoming: [AppUser],
         organizationId: String,
-        anchoredIds: Set<String> = []
+        anchoredIds: Set<String> = [],
+        staff: CompanyStaffHere
     ) async -> [AppUser] {
         guard let firebaseBackend else { return incoming }
         var byId: [String: AppUser] = [:]
@@ -1660,7 +1696,7 @@ class UserStore: ObservableObject {
             switch LaunchStartupPolicy.rosterAbsenceDecision(read, anchored: anchoredIds.contains(id)) {
             case .keep:
                 if case .present(let user) = probe {
-                    byId[id] = await firebaseBackend.asOpenCompanyHasThem(user, organizationId: organizationId)
+                    byId[id] = await firebaseBackend.asOpenCompanyHasThem(user, organizationId: organizationId, staff: staff)
                 } else {
                     print("🔥🔥🔥 DEBUG: ROSTER_KEPT \(byId[id]?.email ?? id) — this fetch missed them and their document was not confirmed gone")
                 }
@@ -3297,7 +3333,6 @@ class UserStore: ObservableObject {
              
     /// Saves display name, profile email, and phone; reconciles org `userEmails`; syncs linked operative / manager roster by **previous** email.
     /// When the signed-in user changes their own email, requests Firebase Auth **verify-before-update** so sign-in can move to the new address after they confirm.
-    /// `activeHere` is the status the same save just gave the person in the open company, nil when it did not change.
     /// `emailChecked`: the screen asked `newEmailRefusal` for this email already, before its first write.
     func updateUserIdentityProfile(
         userId: String,
@@ -3305,7 +3340,6 @@ class UserStore: ObservableObject {
         surname: String,
         email: String,
         mobileNumber: String?,
-        activeHere: Bool? = nil,
         emailChecked: Bool = false,
         operativeStore: OperativeStore?
     ) async -> Bool {
@@ -3449,7 +3483,6 @@ class UserStore: ObservableObject {
                     saved: updated,
                     previousEmail: oldEmailNorm,
                     actor: Self.linkedRowActor(subjectUserId: userId, signedInUserId: Auth.auth().currentUser?.uid),
-                    activeHere: activeHere,
                     previousMobile: before.mobileNumber,
                     operativeStore: opStore
                 )
@@ -3527,7 +3560,6 @@ class UserStore: ObservableObject {
         saved: AppUser,
         previousEmail: String?,
         actor: RulebookLinkedRosterRowActor,
-        activeHere: Bool? = nil,
         previousMobile: String? = nil,
         operativeStore: OperativeStore
     ) async {
@@ -3546,7 +3578,6 @@ class UserStore: ObservableObject {
             // 1.189.0: nor for somebody whose own company is another one.
             privatePay: SecuritySwitchContext.privatePay || !SecuritySwitchContext.hasRead
                 || OtherCompanyPay.isVisitor(saved, organizationId: organizationId),
-            activeHere: activeHere,
             previousMobile: previousMobile,
             // The signed-in person's profile here can be this company's membership, which does not say their own company.
             homeOrganizationId: actor == .selfSave ? firebaseBackend.sharedUserOrganizationId : nil,
@@ -4935,6 +4966,8 @@ class UserStore: ObservableObject {
              /// organisation (their same-email copies included, read from the unfolded roster) and `accountActive` on their
              /// membership, in one batch. A line manager is not deactivated while anyone reports to them
              /// (`lineManagerChangeBlock`); a deactivated manager is taken off their jobs (`jobManagerRemovalWrites`).
+             /// Somebody whose own company is another one is turned off or on here only (1.191.0): their membership here and
+             /// this company's own entries for them, in the same batch, or nothing at all and the reason.
              func updateUserActiveStatus(for user: AppUser, isActive: Bool) async -> Bool {
                  guard firebaseBackend != nil else {
                      errorMessage = "Unable to connect."
@@ -4953,12 +4986,16 @@ class UserStore: ObservableObject {
                      return false
                  }
                  let rosterBeforeChange = unfoldedRosterRows
+                 let homeOrganizationId = user.storedOrganizationId ?? user.organizationId
+                 let isOfAnotherCompany = CanonicalBusinessEngine.ownCompanyIsAnother(
+                     organizationId: organizationId, homeOrganizationId: homeOrganizationId
+                 )
                  let writes = CanonicalBusinessEngine.userActiveWrites(
                      organizationId: organizationId,
                      personId: user.id,
                      email: user.email,
                      // RULEBOOK 1.33.0: the person's own company; another company's users document is never written.
-                     personOrganizationId: user.storedOrganizationId ?? user.organizationId,
+                     personOrganizationId: homeOrganizationId,
                      isActive: isActive,
                      roster: unfoldedOrganizationUsers.map { row in
                          ["id": row.id, "email": row.email, "organizationId": row.storedOrganizationId ?? row.organizationId]
@@ -4976,17 +5013,34 @@ class UserStore: ObservableObject {
                  let batch = db.batch()
                  let actor = Auth.auth().currentUser?.uid
                  var memberships: [(userId: String, fields: [String: Any])] = []
+                 var writesAnAccount = false
                  for write in writes {
                      var fields: [String: Any] = [:]
                      for (key, value) in write.fields { fields[key] = value }
                      if write.kind == "membership" {
                          let parts = write.path.split(separator: "/").map(String.init)
-                         if actorIsAdmin, parts.count == 4 { memberships.append((parts[1], fields)) }
+                         if actorIsAdmin, !isOfAnotherCompany, parts.count == 4 { memberships.append((parts[1], fields)) }
                          continue
                      }
                      batch.updateData(WriteMetadata.stamped(fields, userId: actor), forDocument: db.document(write.path))
+                     writesAnAccount = true
+                 }
+                 guard writesAnAccount || actorIsAdmin else {
+                     errorMessage = "This account belongs to another company. Only an admin can change whether it is active here."
+                     return false
                  }
                  do {
+                     if isOfAnotherCompany, actorIsAdmin {
+                         try await firebaseBackend?.addStatusHere(
+                             of: user,
+                             homeOrganizationId: homeOrganizationId,
+                             isActive: isActive,
+                             users: rosterDocuments(organizationId: organizationId)
+                                 .filter { !ownCompanyIsAnother($0) }.map(LinkedRosterRowContext.profileDocument),
+                             organizationId: organizationId,
+                             to: batch
+                         )
+                     }
                      try await batch.commit()
                  } catch {
                      errorMessage = "Failed to update active status: \(error.localizedDescription)"
@@ -5016,6 +5070,8 @@ class UserStore: ObservableObject {
                  if !isActive {
                      await removeFromManagedJobs(user, change: .deactivate, roster: rosterBeforeChange)
                  }
+                 // A read of the list that started before this change says the status they had: nobody hears it change.
+                 if isOfAnotherCompany { invalidateInFlightRosterLoads() }
                  await loadOrganizationUsers()
                  return true
              }
@@ -5128,7 +5184,9 @@ class UserStore: ObservableObject {
             else { continue }
             var op = operativeStore.operatives[idx]
             var changed = false
-            if !op.isActive {
+            // 1.191.0 §11: the entries of somebody whose own company is another one are turned off and on by Deactivate and
+            // Reactivate only (`staffRowsActiveWrites`); this list can be older than the change that turned one off.
+            if !op.isActive, !ownCompanyIsAnother(user) {
                 op.isActive = true
                 changed = true
             }
