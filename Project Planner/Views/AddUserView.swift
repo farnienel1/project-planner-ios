@@ -83,6 +83,13 @@ struct AddUserView: View {
     @State private var duplicateNameMatches: [RulebookSameNamePerson] = []
     @State private var showingDuplicateNameWarning = false
     @State private var duplicateNameConfirmed = false
+    /// Point 172: the company's former people (admins only), the ones on this email, and what was answered: true links their
+    /// old records, false keeps them separate, nil not asked. An answer counts for one save.
+    @State private var formerPeople: [[String: Any]] = []
+    @State private var formerOffer: [[String: Any]] = []
+    @State private var showingFormerOffer = false
+    @State private var formerLinkAnswer: Bool?
+    @State private var formerLinkNote: String?
     @State private var showSuccess = false
     @State private var errorMessage: String?
     /// RULEBOOK 1.14.0 `payRateRequiredError`, shown under the rate field after a refused create.
@@ -332,6 +339,26 @@ struct AddUserView: View {
                 .accessibilityIdentifier("addUser.duplicateName.confirm")
             } message: { matches in
                 Text(duplicateNameAlertMessage(matches))
+            }
+            // Point 172: the website's question, with its two answers. Cancel adds nobody.
+            .alert(
+                FormerPersonLink.title,
+                isPresented: $showingFormerOffer,
+                presenting: formerOffer
+            ) { _ in
+                Button("Cancel", role: .cancel) {}
+                    .accessibilityIdentifier("addUser.formerPerson.cancel")
+                Button(FormerPersonLink.skipLabel) { createUserAfterFormerAnswer(link: false) }
+                    .accessibilityIdentifier("addUser.formerPerson.skip")
+                Button(FormerPersonLink.linkLabel) { createUserAfterFormerAnswer(link: true) }
+                    .accessibilityIdentifier("addUser.formerPerson.link")
+            } message: { people in
+                Text(FormerPersonLink.message(people))
+            }
+            .task {
+                guard userStore.canManageUsers(),
+                      let organizationId = firebaseBackend.currentOrganization?.firestoreDocumentId else { return }
+                formerPeople = await firebaseBackend.loadFormerPeople(organizationId: organizationId)
             }
             .onChange(of: firstName) { _, _ in duplicateNameConfirmed = false }
             .onChange(of: surname) { _, _ in duplicateNameConfirmed = false }
@@ -1340,6 +1367,14 @@ struct AddUserView: View {
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
                 }
+
+                if let formerLinkNote {
+                    Text(formerLinkNote)
+                        .font(.subheadline)
+                        .foregroundStyle(.red)
+                        .multilineTextAlignment(.center)
+                        .accessibilityIdentifier("addUser.success.formerNotLinked")
+                }
             }
             
             Spacer()
@@ -1583,6 +1618,42 @@ struct AddUserView: View {
         return ([CanonicalBusinessEngine.duplicateNameWarningMessage] + lines).joined(separator: "\n")
     }
 
+    /// Point 172, after the duplicate-name warning as on the website: true when the save stops to look up, and to ask about,
+    /// a former person on this email. The Operatives entries are read only when there is one.
+    private func stopForFormerPeople() -> Bool {
+        if formerLinkAnswer != nil { return false }
+        formerOffer = []
+        guard let organizationId = firebaseBackend.currentOrganization?.firestoreDocumentId else { return false }
+        let found = FormerPersonLink.offered(
+            email: email, formerPeople: formerPeople, roster: userStore.unfoldedRosterRows, operatives: nil
+        )
+        guard !found.isEmpty, !isCreating else { return false }
+        isCreating = true
+        errorMessage = nil
+        Task {
+            let entries = await firebaseBackend.loadFormerLinkEntries(organizationId: organizationId)
+            isCreating = false
+            guard firebaseBackend.currentOrganization?.firestoreDocumentId == organizationId else { return }
+            formerOffer = FormerPersonLink.offered(
+                email: email, formerPeople: formerPeople, roster: userStore.unfoldedRosterRows, operatives: entries
+            )
+            if formerOffer.isEmpty {
+                createUserAfterFormerAnswer(link: false)
+            } else {
+                showingFormerOffer = true
+            }
+        }
+        return true
+    }
+
+    private func createUserAfterFormerAnswer(link: Bool) {
+        formerLinkAnswer = link
+        duplicateNameConfirmed = true
+        createUser()
+        duplicateNameConfirmed = false
+        formerLinkAnswer = nil
+    }
+
     private func createUser() {
         if ghostMode {
             createGhostAccount()
@@ -1631,10 +1702,15 @@ struct AddUserView: View {
         // RULEBOOK 1.36.0 §11 (owner decision 10 Nov): the duplicate-name warning, after the form's own checks.
         if stopForDuplicateName() { return }
 
+        // Point 172: a former person on this email, asked about before anybody is added.
+        if stopForFormerPeople() { return }
+
         guard !isCreating else { return }
         
+        let formerToLink = formerLinkAnswer == true ? formerOffer : []
         isCreating = true
         errorMessage = nil
+        formerLinkNote = nil
         
         Task {
             guard let organizationId = firebaseBackend.currentOrganization?.firestoreDocumentId else {
@@ -1684,6 +1760,9 @@ struct AddUserView: View {
                 custom: tradeCustomText
             )
             let managerIds = hasNoLineManager ? [] : Array(selectedLineManagerUserIds)
+            // Point 172: read again just before, so an old id somebody goes by since is not linked.
+            let formerLinkPeople = formerToLink.isEmpty
+                ? nil : await firebaseBackend.loadFormerLinkPeople(organizationId: organizationId, email: email)
             let success = await userStore.inviteUser(
                 firstName: firstName,
                 surname: surname,
@@ -1708,7 +1787,20 @@ struct AddUserView: View {
                 annualLeaveYearAllowanceKey: inviteRemainingOverride?.annualLeaveYearAllowanceKey,
                 timesheetsEnabled: AppUser.defaultTimesheetsEnabled(for: permissions, employmentType: employmentType),
                 vatNumber: canEnterTaxIds ? vatNumber : nil,
-                utrNumber: canEnterTaxIds ? utrNumber : nil
+                utrNumber: canEnterTaxIds ? utrNumber : nil,
+                afterPersonSaved: { newUserId in
+                    guard !formerToLink.isEmpty else { return }
+                    let write = FormerPersonLink.writeFields(
+                        personId: newUserId, formerPeople: formerToLink, people: formerLinkPeople,
+                        actorUserId: firebaseBackend.currentUser?.uid ?? ""
+                    )
+                    if let write {
+                        if await firebaseBackend.linkFormerPeople(write, to: newUserId) { return }
+                    } else if formerLinkPeople != nil {
+                        return // Nothing is left to link: every old id is somebody's now.
+                    }
+                    formerLinkNote = FormerPersonLink.failedNote
+                }
             )
             
             // RULEBOOK 1.31.0 §13 (owner decision 7): the admins hear that an operative was added (`operative_created`,

@@ -65,6 +65,11 @@ import XCTest
 /// as on the website; an hourly one is saved as `payBasis` `hourly` with `hourlyRate` and no `dayRate`. A day rate is saved
 /// as before. `createUser()`, `inviteRateError`, `createUserInvitation` and `inviteUser` were recomputed. Every other
 /// recorded hash is unchanged.
+///
+/// New baseline (owner list point 172 — a deliberate behaviour change): when a deleted person had this email, an admin is
+/// asked whether to link their old records before anybody is added, and they are linked once the person is saved, before
+/// the email (`FormerPersonLink`). What is saved of the person is unchanged. `createUser()`, `createUserInvitation` and
+/// `inviteUser` were recomputed. Every other recorded hash is unchanged.
 final class AddUserSavedDataGuardTests: XCTestCase {
     private var repoRoot: URL {
         URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
@@ -92,7 +97,7 @@ final class AddUserSavedDataGuardTests: XCTestCase {
         ("Project Planner/Views/AddUserView.swift", "private var tradeRequiredAndValid: Bool {", "29d7a270a7d58f742f3483064ff5572dbfdafdaf5d8e5f4ccb62f27982ba5f0b"),
         ("Project Planner/Views/AddUserView.swift", "private var canProceed: Bool {", "f761028506ed7bc29bc0fd97fc2a9c2b601288218e751ce7fb51659aab2d6edb"),
         ("Project Planner/Views/AddUserView.swift", "private var permissionItems: [(title: String, isEnabled: Bool)] {", "5f76ebc97e2930051e69ce0887f282e12163a915c3790fd5e91506a4244fa8de"),
-        ("Project Planner/Views/AddUserView.swift", "private func createUser() {", "65076993b8c9410f6a96cb15750c0b4c09c06c8e7eb74915a90bcb12ceb99a64"), // RULEBOOK 1.188.0 §9 (136): more than 365 days of leave is refused before anything is sent
+        ("Project Planner/Views/AddUserView.swift", "private func createUser() {", "6d5e03bdce070b71a1dfdf95c4c0697d7fa156fdf5220996222be8e61b9a278c"), // RULEBOOK 1.188.0 §9 (136): more than 365 days of leave is refused before anything is sent
         ("Project Planner/Views/AddUserView.swift", "private func selectAccountType(_ type: InvitedAccountType) {", "a846baaaebb8e47e6ec8c2bedc84cb80b245c804d8ac41033a4a47324a5b7f46"),
         ("Project Planner/Views/AddUserView.swift", "private func isValidEmail(_ email: String) -> Bool {", "ac5ea654949375615d90976779a1e2f18161b42a663942ca9619b587cb7dd855"),
         ("Project Planner/Views/AddUserView.swift", "private var dayRateBindingForSelectedType: Binding<String> {", "1f7fc10c322c040b92c27ab0caeb97182b6f0a1456cdb6f2a7928f32d8f6cffa"),
@@ -107,9 +112,9 @@ final class AddUserSavedDataGuardTests: XCTestCase {
         ("Project Planner/Views/AddUserView.swift", ".onChange(of: selectedLineManagerUserIds) { _, newIds in", "9bab5b123f134e7b7fb07750e10f3f244a02db4417dcf7dc414333cbe82bdac3"),
         ("Project Planner/Views/AddUserView.swift", ".onChange(of: vatNumber) { _, newValue in", "4daef6ac20d090c5836de80d90c7ec99c4fd318d7cc3b5b9b6fa7eeccf1b3379"),
         ("Project Planner/Views/AddUserView.swift", ".onChange(of: utrNumber) { _, newValue in", "8afb250c477bd0f7c77cc43adfdb2ea6ef1fa5742986d583dda31625a679fdb2"),
-        ("Project Planner/FirebaseBackend.swift", "func createUserInvitation(email: String,", "ee66870f88094e06ded59bdce49b25d8b88f10a66467ebbb9935e969136fde26"), // owner decision 26 Dec, point 59: with leave off no leave figures are stored
+        ("Project Planner/FirebaseBackend.swift", "func createUserInvitation(email: String,", "1fc04f484ca7cedf78b7e09b89af9cc7ef2b8a1f110270853fa95f406376c0fc"), // owner decision 26 Dec, point 59: with leave off no leave figures are stored
         ("Project Planner/FirebaseBackend.swift", "static func inviteUserRateFields(dayRate: Double?) -> InviteUserRateFields? {", "d048aab66526037ceaf3e3e6e90702c98ffc043e60b942f63a1bd7d19d1feffa"),
-        ("Project Planner/Core/UserStore.swift", "func inviteUser(firstName: String,", "466b563168e5af4f073fb32056ac081b65c0149da6f41b3c7a7983d1cab8223e"), // mass-assignment audit 17 Nov (#263): one check, the inviter's level in the open organisation
+        ("Project Planner/Core/UserStore.swift", "func inviteUser(firstName: String,", "927d9f01c137a0514c103e22ab76de0a7f8906caf2ded75cf8e6f9e868dd2d13"), // mass-assignment audit 17 Nov (#263): one check, the inviter's level in the open organisation
         ("Project Planner/Core/AddUserPermissionSeeding.swift", "static func select(", "18c09df467b70a01b69c82b87b9025dff0b3e6ab8864ed2e6af52d0a1322dc23"),
     ]
 
