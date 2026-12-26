@@ -118,7 +118,7 @@ final class RulebookBypassGuardTests: XCTestCase {
         "emailEquality": [
             "Core/ProjectManagerPickerSupport.swift": 3,
             "Core/ScheduleBookingConflictSupport.swift": 3,
-            "Core/StaffEmailIdentity.swift": 3,
+            "Core/StaffEmailIdentity.swift": 2,
             "Core/UserStore.swift": 2,
             "Core/WorkAccess.swift": 4,
             "Views/BookLabourFlowView.swift": 2,

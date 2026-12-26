@@ -89,6 +89,8 @@ struct AddUserView: View {
     @State private var formerOffer: [[String: Any]] = []
     @State private var showingFormerOffer = false
     @State private var formerLinkAnswer: Bool?
+    /// The name the duplicate-name check had let through when the old records were looked up: another one is asked about again.
+    @State private var formerCheckedName: [String] = []
     @State private var formerLinkNote: String?
     @State private var showSuccess = false
     @State private var errorMessage: String?
@@ -1630,6 +1632,7 @@ struct AddUserView: View {
         guard !found.isEmpty, !isCreating else { return false }
         isCreating = true
         errorMessage = nil
+        formerCheckedName = [firstName, surname]
         Task {
             let entries = await firebaseBackend.loadFormerLinkEntries(organizationId: organizationId)
             isCreating = false
@@ -1648,7 +1651,7 @@ struct AddUserView: View {
 
     private func createUserAfterFormerAnswer(link: Bool) {
         formerLinkAnswer = link
-        duplicateNameConfirmed = true
+        duplicateNameConfirmed = formerCheckedName == [firstName, surname]
         createUser()
         duplicateNameConfirmed = false
         formerLinkAnswer = nil

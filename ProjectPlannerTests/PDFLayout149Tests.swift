@@ -159,15 +159,18 @@ final class PDFLayout149Tests: XCTestCase {
         XCTAssertFalse(texts.joined().contains("(cont.)"), "a row that fits a page is never split")
     }
 
-    /// A row taller than a page carries on over it, with its date and job number again.
+    /// A row taller than a page carries on over it, with its date and job number again. As on the website it starts on a
+    /// page of its own, under its date and job number and with no "(cont.)" yet.
     func testATimesheetRowTallerThanAPageCarriesOn() throws {
         var row = timesheetContext().lineItems[0]
         row.documentDetails = (1...1500).map { "word\($0)." }.joined(separator: " ")
         let url = try XCTUnwrap(InvoicePDFBuilder.makePDF(context: timesheetContext([row])))
         let texts = pages(try XCTUnwrap(PDFDocument(url: url)))
-        XCTAssertGreaterThan(texts.count, 1)
-        for text in texts.dropFirst() where text.contains("word") {
-            XCTAssertTrue(text.contains("(cont.)") && text.contains("Wed 16 Sept") && text.contains("J-1"))
+        let printed = texts.filter { $0.contains("word") }
+        XCTAssertGreaterThan(printed.count, 1)
+        for (index, text) in printed.enumerated() {
+            XCTAssertTrue(text.contains("Wed 16 Sept") && text.contains("J-1"), "page \(index + 1) of the row")
+            XCTAssertEqual(text.contains("(cont.)"), index > 0, "page \(index + 1) of the row")
         }
         let all = texts.joined(separator: " ")
         for index in 1...1500 { XCTAssertTrue(all.contains("word\(index)."), "word \(index) is printed") }

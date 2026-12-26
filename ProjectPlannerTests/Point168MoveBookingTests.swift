@@ -88,10 +88,20 @@ final class Point168MoveBookingTests: XCTestCase {
         let store = ManagerScheduleStore()
         Self.retained += [backend, store]
         store.setFirebaseBackend(backend)
-        let stored = ManagerSiteBooking(userId: "TEST-manager", date: try monday(), timeSlot: .fullDay, locationType: .office)
+        var stored = ManagerSiteBooking(userId: "TEST-manager", date: try monday(), timeSlot: .fullDay, locationType: .office)
+        // As the website writes it: the id in small letters.
+        stored.documentId = stored.id.uuidString.lowercased()
         store.managerSiteBookings = [stored]
         var written: [Set<String>] = []
-        store.saveWriteTestSeam = { _, changedFields in written.append(changedFields ?? ["a new booking"]) }
+        var documents: [String] = []
+        var onPhone: [UUID] = []
+        // Looked at while the change is sent: once it is accepted the store reads the bookings again, and nobody is signed
+        // in here.
+        store.saveWriteTestSeam = { [unowned store] booking, changedFields in
+            written.append(changedFields ?? ["a new booking"])
+            documents.append(booking.documentKey)
+            onPhone = store.managerSiteBookings.map(\.id)
+        }
         let organizationId = backend.resolvedOrganizationIdForOfflineWrites() ?? "TEST-org"
         let result = await store.saveBookingReportingProblem(
             BookingJobMove.moved(stored, to: job()), organizationId: organizationId
@@ -99,7 +109,8 @@ final class Point168MoveBookingTests: XCTestCase {
         XCTAssertEqual(result, .saved)
         XCTAssertEqual(written.count, 1)
         XCTAssertEqual(written.first, ["locationType", "locationId"])
-        XCTAssertEqual(store.managerSiteBookings.map(\.id), [stored.id])
+        XCTAssertEqual(documents, [stored.id.uuidString.lowercased()], "the stored booking itself, in its own letters")
+        XCTAssertEqual(onPhone, [stored.id], "one booking on the schedule, not two")
     }
 
     func testBothKindsOfBookingOnDailyOverviewOfferTheMove() throws {

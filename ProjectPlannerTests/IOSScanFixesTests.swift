@@ -595,7 +595,11 @@ final class IOSScanFixesTests: XCTestCase {
         XCTAssertTrue(backend.contains("invitationId: String, organizationId: String? = nil) async -> String? {"))
         XCTAssertTrue(backend.contains("organizationId: String) async -> String? {"), "the reset link email returns its problem")
         let manage = try source("Project Planner/Views/ManageUsersView.swift")
-        XCTAssertTrue(manage.contains("if let emailProblem {"))
+        // Every resend (the row's, the person's page and its Resend Invitation) takes the problem and shows it.
+        XCTAssertEqual(manage.components(separatedBy: "let emailProblem = await userStore.").count - 1, 3)
+        XCTAssertEqual(manage.components(separatedBy: "showSignUpEmailResult(problem: emailProblem)").count - 1, 2)
+        XCTAssertEqual(manage.components(separatedBy: "❌ The sign-up email was not sent: \\(problem). Please try again.").count - 1, 2)
+        XCTAssertTrue(manage.contains("resendEmailMessage = emailProblem.map { \"❌ The email was not sent: \\($0). Please try again.\" }"))
         XCTAssertFalse(manage.contains("\"❌ Failed to send password reset email.\""))
         // Resend invitations are written for the open organisation, never the person's home company.
         XCTAssertFalse(manage.contains("\"organizationId\": user.organizationId"))

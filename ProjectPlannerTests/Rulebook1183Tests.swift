@@ -182,7 +182,8 @@ final class Rulebook1183Tests: XCTestCase {
     func testTheOwnTimesheetPageUsesTheRuleAndTheReviewersPageDoesNot() throws {
         let page = try source("Project Planner/Views/InvoicingView.swift")
         XCTAssertEqual(page.components(separatedBy: "OwnManagerDays.bookings(").count, 2)
-        XCTAssertTrue(page.contains("guard let onSheet = ownSheetManagerBookings(live: live) else { return live }"))
+        XCTAssertTrue(page.contains("let onSheet = ownSheetManagerBookings(live: live).map { collectedLines(managerBookings: $0) } ?? live"))
+        XCTAssertTrue(page.contains("onSheet, draft: draft, waitingFor: changeSinceSigned(live: live)?.waitingFor,"), "the sheet shows those lines")
         // A signed sheet is compared with every booking.
         XCTAssertTrue(page.contains("lines: live ?? livePayrollLines"))
         XCTAssertTrue(page.contains("RulebookRosterSnapshot.hasLoaded && ownSheetsReady"))

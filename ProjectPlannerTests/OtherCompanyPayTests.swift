@@ -54,9 +54,11 @@ final class OtherCompanyPayTests: XCTestCase {
     }
 
     func testAVisitorHasThisCompanysPayOrNone() {
+        // One account for both sides: each new one is made at another moment (`createdAt`).
+        let account = person(home: "TEST-B")
         for privatePay in [true, false] {
             SecuritySwitchContext.update(config: ["privatePay": privatePay])
-            let stripped = OtherCompanyPay.withoutAccountPay([person(home: "TEST-B")], organizationId: open)
+            let stripped = OtherCompanyPay.withoutAccountPay([account], organizationId: open)
             XCTAssertNil(stripped[0].dayRate)
             XCTAssertNil(stripped[0].payBasis)
             XCTAssertEqual(stripped[0].employmentTypeTitle(), "Loading…")
@@ -74,7 +76,7 @@ final class OtherCompanyPayTests: XCTestCase {
             XCTAssertEqual(here.employmentType, .selfEmployed)
             XCTAssertFalse(here.employmentTypeNotChosenHere)
             XCTAssertTrue(here.isSelfEmployedHere)
-            XCTAssertEqual(here.withAccountPay, person(home: "TEST-B"), "the account's own pay is kept aside")
+            XCTAssertEqual(here.withAccountPay, account, "the account's own pay is kept aside")
         }
     }
 

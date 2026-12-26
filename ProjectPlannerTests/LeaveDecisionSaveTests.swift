@@ -128,9 +128,9 @@ final class LeaveDecisionSaveTests: XCTestCase {
             XCTAssertFalse(store.isDeciding(booking))
         }
 
-        // Each place that sends a decision asks first.
+        // Each place that sends a decision asks first; removing somebody's approved leave from their list is the fifth.
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-        for (name, places) in [("HolidayView", 2), ("TasksDetailView", 2), ("OperativeAnnualLeaveViews", 4)] {
+        for (name, places) in [("HolidayView", 2), ("TasksDetailView", 2), ("OperativeAnnualLeaveViews", 5)] {
             let text = try String(contentsOf: root.appendingPathComponent("Project Planner/Views/\(name).swift"), encoding: .utf8)
             XCTAssertEqual(text.components(separatedBy: "holidayStore.beginDecision(").count - 1, places, name)
             XCTAssertTrue(text.contains("holidayStore.isDeciding("), name)
