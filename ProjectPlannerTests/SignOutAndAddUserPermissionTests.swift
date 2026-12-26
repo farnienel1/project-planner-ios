@@ -86,6 +86,19 @@ final class SignOutAndAddUserPermissionTests: XCTestCase {
         XCTAssertTrue(body.contains("try auth.signOut()"))
     }
 
+    /// The other documents on the same email are asked for by that email, in the open company: never a list of its people
+    /// that stops at a number.
+    func testTheCleanupAsksForTheEmailAndNotForEverybody() throws {
+        let backend = try String(contentsOf: repoRoot.appendingPathComponent("Project Planner/FirebaseBackend.swift"), encoding: .utf8)
+        let start = try XCTUnwrap(backend.range(of: "private func removePushToken("))
+        let end = try XCTUnwrap(backend.range(of: "private func writePushTokens(", range: start.upperBound..<backend.endIndex))
+        let body = backend[start.upperBound..<end.lowerBound]
+        XCTAssertTrue(body.contains(".whereField(\"organizationId\", isEqualTo: organizationId)"))
+        XCTAssertTrue(body.contains("for spelling in PersonRosterRows.emailQueryValues([email])"))
+        XCTAssertTrue(body.contains(".whereField(\"email\", isEqualTo: spelling)"))
+        XCTAssertFalse(body.contains(".limit(to:"))
+    }
+
     // MARK: Add User: the toggles shown are the toggles saved
 
     private func subject(_ permissions: UserPermissions, _ level: RulebookPermissionLevel) -> [String: Any] {

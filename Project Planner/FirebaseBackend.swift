@@ -7711,7 +7711,7 @@ class FirebaseBackend: ObservableObject {
         }
 #endif
         guard !token.isEmpty else { return nil }
-        let email = authUser.email?.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let email = authUser.email?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let openOrg = currentOrganization?.firestoreDocumentId ?? ""
         let orgId = openOrg.isEmpty ? sessionOrganizationId : openOrg
         return (token, authUser.uid, email, orgId)
@@ -7720,17 +7720,15 @@ class FirebaseBackend: ObservableObject {
     private func removePushToken(_ token: String, uid: String, email: String, organizationId: String) async {
         var docIds: [String] = [uid]
         if !email.isEmpty, !organizationId.isEmpty {
-            // Same company only, as the old mirror wrote it. Users are never listed by email alone.
+            // Same company only, as the old mirror wrote it. Users are never listed by email alone. Asked by the address, so
+            // it finds them however many people the company has.
             do {
-                let orgUsers = try await db.collection("users")
-                    .whereField("organizationId", isEqualTo: organizationId)
-                    .limit(to: 250)
-                    .getDocuments()
-                for doc in orgUsers.documents where doc.documentID != uid {
-                    let docEmail = (doc.data()["email"] as? String)?
-                        .trimmingCharacters(in: .whitespacesAndNewlines)
-                        .lowercased() ?? ""
-                    if docEmail == email { docIds.append(doc.documentID) }
+                for spelling in PersonRosterRows.emailQueryValues([email]) {
+                    let sameEmail = try await db.collection("users")
+                        .whereField("email", isEqualTo: spelling)
+                        .whereField("organizationId", isEqualTo: organizationId)
+                        .getDocuments()
+                    docIds.append(contentsOf: sameEmail.documents.map(\.documentID).filter { !docIds.contains($0) })
                 }
             } catch {
                 print("🔥🔥🔥 DEBUG: Sign-out token cleanup could not list same-email users: \(error.localizedDescription)")
