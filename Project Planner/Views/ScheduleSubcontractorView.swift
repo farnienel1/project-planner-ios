@@ -19,6 +19,8 @@ struct ScheduleSubcontractorView: View {
     @State private var showingDateSelectionAlert = false
     @State private var dateSelectionAlertMessage = ""
     @State private var isSaving = false
+    /// Why days were not booked; the screen stays open on them.
+    @State private var notSavedMessage: String?
     @State private var searchText = ""
     @State private var selectedTypeFilter = "All Types"
     
@@ -73,6 +75,7 @@ struct ScheduleSubcontractorView: View {
             } message: {
                 Text(dateSelectionAlertMessage)
             }
+            .bookingNotSavedAlert($notSavedMessage)
         }
     }
 
@@ -638,6 +641,7 @@ struct ScheduleSubcontractorView: View {
         Task {
             /// Feedback guide §4: one sound for every day saved.
             var results: [BookingSaveResult] = []
+            var savedDays: [Date] = []
             for date in selectedDates {
                 let key = slotKey(for: date)
                 let slot = dateTimeSlots[key] ?? .defaultPickerSlot(on: date)
@@ -652,15 +656,35 @@ struct ScheduleSubcontractorView: View {
                 )
                 let result = await subcontractorStore.saveBooking(booking)
                 results.append(result)
+                if result.keepsBooking { savedDays.append(date) }
             }
-            let bookedDays = Array(selectedDates)
+            let bookedDays = savedDays
             let savedResults = results
+            let refusal = Self.notSavedMessage(results: savedResults, savedDays: bookedDays)
             await MainActor.run {
                 isSaving = false
-                dismiss()
+                if refusal == nil { dismiss() }
                 Feedback.play(results: savedResults, success: .bookingSaved)
+                if let refusal {
+                    // The days that are saved leave the choice, so a second press never books them again.
+                    selectedDates.subtract(bookedDays)
+                    notSavedMessage = refusal
+                }
                 if savedResults.contains(where: { $0.keepsBooking }) { onBooked?(bookedDays) }
             }
+        }
+    }
+
+    /// Point 33: why a day was refused, with the days that are saved named as on the website; nil when every day is saved.
+    static func notSavedMessage(results: [BookingSaveResult], savedDays: [Date]) -> String? {
+        switch ScheduleBookingSaveOutcome.decide(results: results) {
+        case .notSaved(let message):
+            return message
+        case .savedWithProblem(let message):
+            let days = savedDays.sorted().map { ScheduleConflictRow.dayTitle($0) }.joined(separator: "; ")
+            return "\(message) Already saved: \(days). The rest were not saved."
+        case .confirmed, .pendingSync, .nothingToSave:
+            return nil
         }
     }
 }

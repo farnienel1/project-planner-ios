@@ -38,7 +38,8 @@ struct DLDeadlinesScreen: View {
                                   "Drylining", "Painting", "Roofing", "Demolition",
                                   "Steel Fixing", "Plant"]
     /// The deadline to save, the copy the Edit form was opened on (nil for a new one) and a picked file.
-    var onCommit: ((DLDeadline, DLDeadline?, URL?) -> Void)? = nil
+    /// Saves what the form sends; the answer is why it was not saved, nil once it is.
+    var onCommit: ((DLDeadline, DLDeadline?, URL?) async -> String?)? = nil
     var onBack: (() -> Void)? = nil
     var project: Project? = nil
     var jobSiteAudits: [SiteAudit] = []
@@ -116,11 +117,9 @@ struct DLDeadlinesScreen: View {
                 tradeOptions: tradeOptions,
                 authorName: authorName,
                 onSave: { deadline, fileURL in
-                    if let onCommit {
-                        onCommit(deadline, nil, fileURL)
-                    } else {
-                        store.upsert(deadline)
-                    }
+                    if let onCommit { return await onCommit(deadline, nil, fileURL) }
+                    store.upsert(deadline)
+                    return nil
                 }
             )
         }
@@ -324,7 +323,8 @@ struct DLDeadlineDetailSheet: View {
     var tradeOptions: [String] = ["General"]
     var contextKind: String = "Project"
     /// The deadline to save, the copy the Edit form was opened on (nil for a new one) and a picked file.
-    var onCommit: ((DLDeadline, DLDeadline?, URL?) -> Void)? = nil
+    /// Saves what the form sends; the answer is why it was not saved, nil once it is.
+    var onCommit: ((DLDeadline, DLDeadline?, URL?) async -> String?)? = nil
 
     @Environment(\.dismiss) private var dismiss
     @State private var showReschedule = false
@@ -432,11 +432,9 @@ struct DLDeadlineDetailSheet: View {
                 tradeOptions: tradeOptions,
                 authorName: authorName,
                 onSave: { deadline, fileURL in
-                    if let onCommit {
-                        onCommit(deadline, opened, fileURL)
-                    } else {
-                        store.upsert(deadline, opened: opened)
-                    }
+                    if let onCommit { return await onCommit(deadline, opened, fileURL) }
+                    store.upsert(deadline, opened: opened)
+                    return nil
                 }
             )
         }
@@ -915,7 +913,8 @@ struct DLEditDeadlineScreen: View {
     var projectId: UUID? = nil
     var pendingFileURL: URL? = nil
     var pendingFileName: String? = nil
-    var onSave: ((DLDeadline, URL?) -> Void)? = nil
+    /// Why it was not saved; nil once it is, and then the form closes.
+    var onSave: ((DLDeadline, URL?) async -> String?)? = nil
 
     @Environment(\.dismiss) private var dismiss
 
@@ -941,6 +940,10 @@ struct DLEditDeadlineScreen: View {
     @State private var showingFilePicker = false
     @State private var pickedFileURL: URL?
     @State private var pickedFileName: String?
+    @State private var saving = false
+    @State private var notSaved: String?
+    /// What the last press sent, so a second press is the same deadline and never a second one (`draftToSend`).
+    @State private var sent: DLDeadline?
 
     private let locationPresets = [
         "Ground Floor",
@@ -996,7 +999,7 @@ struct DLEditDeadlineScreen: View {
         VStack(spacing: 0) {
             HSNavBar(title: existing == nil ? "New deadline" : "Edit deadline",
                      subtitle: contextTitle.isEmpty ? contextKind : contextTitle,
-                     onBack: { dismiss() },
+                     onBack: { if !saving { dismiss() } },
                      backSymbol: "xmark") { EmptyView() }
                 .modifier(DLNavyBand())
 
@@ -1026,15 +1029,14 @@ struct DLEditDeadlineScreen: View {
                             .foregroundStyle(HS.slate2)
                     }
                     Button {
-                        onSave?(builtDeadline(), pickedFileURL)
-                        dismiss()
+                        save()
                     } label: {
-                        Text(existing == nil ? "Add deadline" : "Save changes")
+                        Text(saving ? "Saving…" : existing == nil ? "Add deadline" : "Save changes")
                     }
                     .accessibilityIdentifier("dlEditDeadlineScreen.addDeadline")
                     .buttonStyle(HSFilledButton(tone: .blue))
-                    .disabled(!canSave)
-                    .opacity(canSave ? 1 : 0.45)
+                    .disabled(!canSave || saving)
+                    .opacity(canSave && !saving ? 1 : 0.45)
                 }
             }
         }
@@ -1056,6 +1058,44 @@ struct DLEditDeadlineScreen: View {
             }
         }
         .onAppear { hydrateFromExisting() }
+        .interactiveDismissDisabled(saving)
+        .alert("Deadline not saved", isPresented: Binding(
+            get: { notSaved != nil },
+            set: { if !$0 { notSaved = nil } }
+        )) {
+            Button("OK", role: .cancel) { notSaved = nil }
+                .accessibilityIdentifier("dlEditDeadlineScreen.notSavedOk")
+        } message: {
+            Text(notSaved ?? "")
+        }
+    }
+
+    /// Point 33: the form closes once the deadline is saved. Refused, it stays as typed and says why.
+    private func save() {
+        guard !saving else { return }
+        saving = true
+        let draft = Self.draftToSend(builtDeadline(), after: sent)
+        sent = draft
+        Task {
+            let refusal = await onSave?(draft, pickedFileURL)
+            saving = false
+            if let refusal {
+                notSaved = refusal
+            } else {
+                dismiss()
+            }
+        }
+    }
+
+    /// A press after one that was refused sends the same deadline (its id, and its history when nothing else changed), so
+    /// one that was stored after all while its answer was lost is not added twice (`deadlineListSavePlan`).
+    static func draftToSend(_ draft: DLDeadline, after sent: DLDeadline?) -> DLDeadline {
+        guard let sent else { return draft }
+        var next = draft
+        next.id = sent.id
+        var asSent = next
+        asSent.history = sent.history
+        return asSent == sent ? sent : next
     }
 
     private var whatSection: some View {

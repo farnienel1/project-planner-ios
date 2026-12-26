@@ -19,6 +19,8 @@ struct ProjectDeadlinesView: View {
 
     @StateObject private var store = DLStore(items: [])
     @State private var isLoading = true
+    /// The list has been on screen: a reload never takes it, nor a form open on it, away again.
+    @State private var wasShown = false
     @State private var errorMessage: String?
     @State private var siteAudits: [SiteAudit] = []
     /// The deadlines as last loaded from (or written to) the server: what the screen goes back to when a change is not
@@ -48,7 +50,7 @@ struct ProjectDeadlinesView: View {
 
     var body: some View {
         Group {
-            if isLoading && store.items.isEmpty {
+            if isLoading && !wasShown && store.items.isEmpty {
                 VStack(spacing: 0) {
                     VStack(alignment: .leading, spacing: 0) {
                         HSNavBar(title: "Deadlines",
@@ -86,12 +88,13 @@ struct ProjectDeadlinesView: View {
                     siteAudits: siteAudits.map { WorkAccess.siteAuditRef($0) },
                     tradeOptions: CanonicalBusinessEngine.deadlineFormTrades(nil),
                     onCommit: { deadline, opened, fileURL in
-                        Task { await commit(deadline, opened: opened, localFileURL: fileURL) }
+                        await commit(deadline, opened: opened, localFileURL: fileURL)
                     },
                     onBack: { dismiss() },
                     project: project,
                     jobSiteAudits: siteAudits
                 )
+                .onAppear { wasShown = true }
             }
         }
         .navigationBarHidden(true)
@@ -217,7 +220,13 @@ struct ProjectDeadlinesView: View {
         let previous = persistTask
         let task = Task { @MainActor in
             await previous?.value
-            await saveDeadlineChanges(items, edit: edit)
+            let refusal = await saveDeadlineChanges(items, edit: edit)
+            // Point 33: the form that is open on this change shows why itself; any other change is told here.
+            if let answered = edit.answered {
+                answered(refusal)
+            } else if let refusal {
+                errorMessage = refusal
+            }
         }
         persistTask = task
         await task.value
@@ -229,17 +238,17 @@ struct ProjectDeadlinesView: View {
         }
     }
 
-    private func saveDeadlineChanges(_ items: [DLDeadline], edit: DLDeadlineEdit) async {
+    /// Why it was not saved; nil when it was.
+    private func saveDeadlineChanges(_ items: [DLDeadline], edit: DLDeadlineEdit) async -> String? {
         guard let orgId = organizationId() else {
             ownEdits.notSaved(edit)
-            return
+            return "Cannot save without organization."
         }
         guard OfflinePolicy.isEnabled(.saveDeadlines, isOnline: smartCache.isOnline) else {
             ownEdits.notSaved(edit)
             store.replaceAll(DeadlineScreenMerge.screenAfterSave(sent: items, saved: serverBaseItems, onScreen: store.items))
-            errorMessage = OnlineOnlyActionError(actionId: OfflineAction.saveDeadlines.rawValue).localizedDescription
             Feedback.saved(false)
-            return
+            return OnlineOnlyActionError(actionId: OfflineAction.saveDeadlines.rawValue).localizedDescription
         }
         do {
             let result = try await firebaseBackend.saveDeadlineChanges(
@@ -275,28 +284,28 @@ struct ProjectDeadlinesView: View {
                 organizationId: orgId,
                 updatedAt: store.lastKnownUpdatedAt
             )
-            if let message = result.message { errorMessage = message }
             Feedback.saved(result.message == nil)
+            return result.message
         } catch {
             ownEdits.notSaved(edit)
             // Puts back only what this save sent; a newer edit made since stays (its own save follows).
             store.replaceAll(DeadlineScreenMerge.screenAfterSave(sent: items, saved: serverBaseItems, onScreen: store.items))
-            errorMessage = error.localizedDescription
             Feedback.saved(false)
+            return error.localizedDescription
         }
     }
 
-    private func commit(_ draft: DLDeadline, opened: DLDeadline?, localFileURL: URL?) async {
+    /// Saves what the form sends. The answer is why it was not saved, for the form to show and stay open on; nil once it
+    /// is saved, and only then are new people told.
+    private func commit(_ draft: DLDeadline, opened: DLDeadline?, localFileURL: URL?) async -> String? {
         guard let orgId = organizationId() else {
-            errorMessage = "Cannot save without organization."
             Feedback.saved(false)
-            return
+            return "Cannot save without organization."
         }
         // RULEBOOK §2: deadlines are online only (not in `OFFLINE_ACTIONS`); nothing is saved on the device.
         guard OfflinePolicy.isEnabled(.saveDeadlines, isOnline: smartCache.isOnline) else {
-            errorMessage = OnlineOnlyActionError(actionId: OfflineAction.saveDeadlines.rawValue).localizedDescription
             Feedback.saved(false)
-            return
+            return OnlineOnlyActionError(actionId: OfflineAction.saveDeadlines.rawValue).localizedDescription
         }
         var item = draft
         item.projectId = project.id
@@ -318,9 +327,8 @@ struct ProjectDeadlinesView: View {
                 item.fileName = name
                 item.history.insert(DLChange(at: Date(), author: authorName, kind: .fileAttached(name: name)), at: 0)
             } catch {
-                errorMessage = error.localizedDescription
                 Feedback.saved(false)
-                return
+                return error.localizedDescription
             }
         }
         if let auditId = item.siteAuditId,
@@ -337,9 +345,13 @@ struct ProjectDeadlinesView: View {
             }
         }
         let previous = store.items.first(where: { $0.id == item.id })
-        store.upsert(item, opened: base)
+        let refusal: String? = await withCheckedContinuation { answer in
+            store.upsert(item, opened: base) { answer.resume(returning: $0) }
+        }
+        guard refusal == nil else { return refusal }
         await notifyNewAssignees(previous: previous, current: item)
         await syncDeadlineAlerts(store.items)
+        return nil
     }
 
     /// The alerts of this phone. The inbox rows are written when Deadlines is opened and after each save.
@@ -447,10 +459,11 @@ extension DLStore {
         persist: @escaping ([DLDeadline], DLDeadlineEdit) async -> Void,
         syncNotifications: @escaping ([DLDeadline]) async -> Void
     ) {
-        onItemsChanged = { items, edit in
+        onItemsChanged = { [weak self] items, edit in
             Task {
                 await persist(items, edit)
-                await syncNotifications(items)
+                // What stands after the save: a change that was refused is off the list again and sets no alert.
+                await syncNotifications(self?.items ?? items)
             }
         }
     }

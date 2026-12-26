@@ -85,7 +85,7 @@ struct SubcontractorBookingEditSheet: View {
     let onDismiss: () -> Void
 
     @State private var isSaving = false
-    /// Why the save did not happen, shown before the sheet closes.
+    /// Why the save did not happen; the sheet stays open with what was typed.
     @State private var saveRefusalMessage: String?
     @State private var selectedContactIds: Set<UUID>
 
@@ -149,10 +149,6 @@ struct SubcontractorBookingEditSheet: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .bookingNotSavedAlert($saveRefusalMessage)
-        // The sheet closes after a refused save, as before, once the message is read.
-        .onChange(of: saveRefusalMessage) { old, new in
-            if old != nil, new == nil { onDismiss() }
-        }
     }
 
     @ViewBuilder
