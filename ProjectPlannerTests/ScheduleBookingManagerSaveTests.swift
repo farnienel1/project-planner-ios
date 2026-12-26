@@ -188,6 +188,33 @@ final class ScheduleBookingManagerSaveTests: XCTestCase {
 
     /// The screen itself: the save goes through these functions, with the shared outcome. A
     /// manager booking sends no "You've Been Booked" from here: the store tells them (1.188.0); labour bookings keep it.
+    /// RULEBOOK §21 `bookableJobs`: "Edit group" on an inactive job changes the bookings of the people in the group; a
+    /// person added to it would be a new booking and is refused, as on the page itself.
+    func testAnInactiveJobTakesNobodyNewInAGroup() throws {
+        let inGroup = ScheduleBookingSavePerson(listId: UUID(), target: .labour(operativeId: UUID()))
+        let added = ScheduleBookingSavePerson(listId: UUID(), target: .labour(operativeId: UUID()))
+        let addedManager = ScheduleBookingSavePerson(listId: UUID(), target: .manager(userId: "TEST-m", locationType: .project))
+        let unknown = ScheduleBookingSavePerson(listId: UUID(), target: .refused("TEST-why"))
+        let everyone = [inGroup, added, addedManager, unknown]
+        func saved(live: Bool) -> [ScheduleBookingSavePerson] {
+            ScheduleBookingSavePeople.stopNewPeople(everyone, alreadyBooked: [inGroup.listId], jobTakesNewBookings: live)
+        }
+        XCTAssertEqual(saved(live: true), everyone)
+        XCTAssertEqual(saved(live: false).map(\.listId), everyone.map(\.listId), "everybody is answered for")
+        XCTAssertEqual(saved(live: false).map(\.target), [
+            inGroup.target,
+            .refused(ScheduleBookingSavePeople.jobNotBookableMessage),
+            .refused(ScheduleBookingSavePeople.jobNotBookableMessage),
+            .refused("TEST-why"),
+        ])
+        let view = try String(
+            contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+                .appendingPathComponent("Project Planner/Views/ScheduleOperativeView.swift"),
+            encoding: .utf8
+        )
+        XCTAssertTrue(view.contains("let savePeople = ScheduleBookingSavePeople.stopNewPeople("))
+    }
+
     func testTheScreenSavesEveryoneTicked() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         let view = try String(

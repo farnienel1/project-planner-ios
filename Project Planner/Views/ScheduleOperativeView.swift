@@ -677,6 +677,10 @@ struct ScheduleOperativeView: View {
         "\(operativeId.uuidString)|\(slotKey(for: date))"
     }
 
+    private func personId(ofOverrideKey key: String) -> UUID? {
+        key.split(separator: "|").first.flatMap { UUID(uuidString: String($0)) }
+    }
+
     private func baseChoice(for date: Date) -> OperativeDayBookingChoice {
         dateSlotChoices[slotKey(for: date)] ?? sharedBulkChoice
     }
@@ -1975,7 +1979,7 @@ struct ScheduleOperativeView: View {
             let savingOrganizationId = firebaseBackend.resolvedOrganizationIdForOfflineWrites()
             // Everyone ticked, each with where they are saved: labour bookings as before, and a manager or admin with
             // no active Operatives row as a manager booking (`scheduleQuickAddTarget`, as the website). Nobody is left out.
-            let savePeople = ScheduleBookingSavePeople.resolve(
+            let tickedPeople = ScheduleBookingSavePeople.resolve(
                 ticked: selectedOperatives,
                 people: bookablePeople,
                 labour: selectableOperatives,
@@ -1988,6 +1992,16 @@ struct ScheduleOperativeView: View {
                     loadedOrganizationId: operativeStore.operativesLoadedOrganizationId,
                     openOrganizationId: firebaseBackend.currentOrganization?.firestoreDocumentId
                 )
+            )
+            let savePeople = ScheduleBookingSavePeople.stopNewPeople(
+                tickedPeople,
+                alreadyBooked: Set(replaceBookingOnConfirmByOverrideKey.keys.compactMap { personId(ofOverrideKey: $0) }),
+                jobTakesNewBookings: ScheduleGridTapGate.action(
+                    .scheduleDay(subcontractor: false),
+                    viewer: userStore.displayJobAccessViewer,
+                    job: project,
+                    managers: JobAccessContext.managers
+                ) == .openScheduler
             )
             var newBookings: [Booking] = []
             var managerBookings: [ScheduleManagerBookingEntry] = []

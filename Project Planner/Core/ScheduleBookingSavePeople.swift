@@ -85,6 +85,23 @@ enum ScheduleBookingSavePeople {
         "\(name) cannot be booked from here."
     }
 
+    /// The sentence of the website's wizard (`ScheduleOperativeForm.tsx`).
+    static let jobNotBookableMessage = "This job can't be booked: it is inactive, or you don't manage it."
+
+    /// RULEBOOK §21 `bookableJobs`: a job that takes no new booking (`jobTakesNewBookings` false: `ScheduleGridTapGate`)
+    /// keeps the people of the group being edited, whose bookings are changed; anyone added to them is not booked.
+    static func stopNewPeople(
+        _ people: [ScheduleBookingSavePerson], alreadyBooked: Set<UUID>, jobTakesNewBookings: Bool
+    ) -> [ScheduleBookingSavePerson] {
+        guard !jobTakesNewBookings else { return people }
+        return people.map { person in
+            if case .refused = person.target { return person }
+            return alreadyBooked.contains(person.listId)
+                ? person
+                : ScheduleBookingSavePerson(listId: person.listId, target: .refused(jobNotBookableMessage))
+        }
+    }
+
     /// Every ticked person, each with where they are saved. Anyone with an Operatives row or an operative account
     /// (`labour`, the screen's own rows) is a labour booking exactly as before; the rulebook is asked only for the rest.
     static func resolve(
