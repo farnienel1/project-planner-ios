@@ -240,7 +240,7 @@ final class Audit3NoticeTests: XCTestCase {
     /// The person's account, by whichever id the leave is filed under; with nobody found, the id on the record.
     func testWhoHearsAboutALeaveDecision() {
         func leave(_ userId: String?, operativeId: UUID? = nil) -> HolidayBooking {
-            HolidayBooking(organizationId: "TEST-org", operativeId: operativeId, userId: userId, startDate: Date(), endDate: Date(), status: .approved)
+            HolidayBooking(organizationId: "TEST-org", userId: userId, operativeId: operativeId, startDate: Date(), endDate: Date(), status: .approved)
         }
         func told(_ booking: HolidayBooking) -> String? {
             AnnualLeaveApproval.noticeUserId(for: booking, users: [], operatives: [])
