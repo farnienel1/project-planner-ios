@@ -242,6 +242,7 @@ struct VariationEditorSheet: View {
     @EnvironmentObject var firebaseBackend: FirebaseBackend
     @EnvironmentObject var userStore: UserStore
     @EnvironmentObject var notificationService: NotificationService
+    @EnvironmentObject private var smartCache: SmartCacheService
     @Environment(\.dismiss) private var dismiss
 
     @State private var variationId: String
@@ -2023,6 +2024,13 @@ struct VariationEditorSheet: View {
 
     private func save() async {
         guard canSave else { return }
+        // RULEBOOK 1.168.0 (point 47): a new variation needs a connection, so two people never get the same number. What was
+        // typed stays on the page. An edit can still wait for the signal.
+        if voNumberEditable, !OfflinePolicy.isEnabled(.createVariation, isOnline: smartCache.isOnline) {
+            errorMessage = OnlineOnlyActionError(actionId: UnlistedOfflineAction.createVariation.rawValue).localizedDescription
+            Feedback.saved(false)
+            return
+        }
         isSaving = true
         errorMessage = nil
         let orgId = (await firebaseBackend.resolveOrganizationIdForFirebaseWrites(
@@ -2038,7 +2046,17 @@ struct VariationEditorSheet: View {
         // the sheet opened, unchecked).
         var newVoNumber = voNumber
         if voNumberEditable {
-            let choice = store.newVariationNumberChoice(shownVoNumber, excludingId: variationId)
+            // The numbers of the job as stored now: another phone may have used this one since the page opened.
+            let stored: [Variation]
+            do {
+                stored = try await firebaseBackend.storedVariationsOfJob(parentId: project.documentId, organizationId: orgId)
+            } catch {
+                errorMessage = error.localizedDescription
+                isSaving = false
+                Feedback.saved(false)
+                return
+            }
+            let choice = store.newVariationNumberChoice(shownVoNumber, excludingId: variationId, alsoStored: stored)
             if let error = choice.error {
                 errorMessage = error
                 isSaving = false

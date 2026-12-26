@@ -138,6 +138,9 @@ nonisolated enum UnlistedOfflineAction: String, Sendable, CaseIterable {
     case sendMaterialRequest = "materials.send_request"
     /// The VO tracker's reorder (RULEBOOK §22): not in `OFFLINE_ACTIONS`, so online only.
     case renumberVariations = "variations.renumber"
+    /// Adding a variation (RULEBOOK 1.168.0 §22, point 47): its number is checked with the server, so online only. An edit
+    /// can still wait for the signal.
+    case createVariation = "variations.create"
     /// Signing a toolbox talk or RAMS (RULEBOOK §1 `healthSafetySignatureWriteFields`): `allowedOffline` in
     /// `OFFLINE_ACTIONS` from rulebook 1.96.0 (§2), so it is queued offline (Firestore's own write queue +
     /// `PendingToolboxSignatureStore`) and shows "Signed — will sync when online".

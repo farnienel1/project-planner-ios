@@ -327,6 +327,21 @@ extension FirebaseBackend {
         }
     }
 
+    /// The job's variations as the server has them now (its log, which every save writes), read before a new one is saved.
+    /// Never this phone's copy: with no connection it throws `OnlineOnlyActionError` and nothing is saved (point 47).
+    func storedVariationsOfJob(parentId: String, organizationId: String) async throws -> [Variation] {
+        do {
+            let log = try await variationsFallbackDocument(organizationId: organizationId, parentId: parentId)
+                .getDocument(source: .server)
+            return variationsFromFallbackDocument(log.data())
+        } catch {
+            let failure = error as NSError
+            let noConnection = [FirestoreErrorCode.unavailable.rawValue, FirestoreErrorCode.deadlineExceeded.rawValue]
+            guard failure.domain == FirestoreErrorDomain, noConnection.contains(failure.code) else { throw error }
+            throw OnlineOnlyActionError(actionId: UnlistedOfflineAction.createVariation.rawValue)
+        }
+    }
+
     private func saveVariationToSettingsFallback(
         _ variation: Variation,
         map: [String: Any],
