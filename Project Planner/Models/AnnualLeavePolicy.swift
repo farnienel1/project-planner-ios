@@ -96,14 +96,7 @@ nonisolated enum AnnualLeavePolicy {
         adjustments: [AnnualLeaveAdjustmentRecord] = []
     ) -> AnnualLeaveUsageSummary {
         _ = calendar
-        let records: [CanonicalBusinessEngine.CanonicalLeaveBooking] = bookings.map { booking in
-            CanonicalBusinessEngine.CanonicalLeaveBooking(
-                startDayKey: booking.startDayKey,
-                endDayKey: booking.endDayKey,
-                timeSlot: booking.timeSlot.rawValue,
-                status: booking.status.rawValue
-            )
-        }
+        let records = bookings.map(leaveRecord)
         // Bank holidays inside a multi-day record are not taken from the allowance (§9).
         // RULEBOOK 1.13.0 §4.4: pro rata in the year joined (`employmentStartDayKey`) and the carry-over cap.
         // RULEBOOK 1.40.0 §4.4: the allowance applies only on PAYE days (`employment`), with this leave year's manual
@@ -292,58 +285,29 @@ nonisolated enum AnnualLeavePolicy {
         return nil
     }
 
-    /// Validates increasing `timeSlot` day-value on an existing booking (e.g. AM → full day). Downgrades always pass.
-    static func validateTimeSlotIncreaseAgainstAllowance(
+    /// RULEBOOK 1.124.0 §9 `leaveSlotIncreaseCheck`: changing one of your own records to a longer day has to fit the
+    /// days left on My annual leave (`inputs`, the figures shown there). Nil when it fits, else the words that refuse it.
+    static func slotIncreaseRefusal(
         booking: HolidayBooking,
         newTimeSlot: HolidayTimeSlot,
         bookings: [HolidayBooking],
-        daysPerYear: Double,
-        startMonth: Int,
-        endMonth: Int,
-        carriesOver: Bool,
-        employmentStartDayKey: String? = nil,
-        calendar: Calendar = OrganizationRulebookContext.calendar
+        inputs: AnnualLeaveAllowanceInputs
     ) -> String? {
-        let deltaPerDay = newTimeSlot.dayValue - booking.timeSlot.dayValue
-        if deltaPerDay <= allowanceEpsilon { return nil }
+        CanonicalBusinessEngine.leaveSlotIncreaseCheck(
+            record: leaveRecord(booking),
+            newTimeSlot: newTimeSlot.rawValue,
+            records: bookings.map(leaveRecord),
+            balance: inputs
+        )
+    }
 
-        var d = calendar.startOfDay(for: booking.startDate)
-        let endB = calendar.startOfDay(for: booking.endDate)
-        var daysInBooking: [Date] = []
-        while d <= endB {
-            daysInBooking.append(d)
-            guard let nx = calendar.date(byAdding: .day, value: 1, to: d) else { break }
-            d = nx
-        }
-
-        var extraByYear: [Date: Double] = [:]
-        for day in daysInBooking {
-            guard let range = leaveYearRange(containing: day, startMonth: startMonth, endMonth: endMonth, calendar: calendar) else {
-                return "Could not determine your leave year for this booking."
-            }
-            let key = range.start
-            extraByYear[key, default: 0] += deltaPerDay
-        }
-
-        for (yearStart, extra) in extraByYear {
-            let summary = usageSummary(
-                bookings: bookings,
-                daysPerYear: daysPerYear,
-                startMonth: startMonth,
-                endMonth: endMonth,
-                carriesOver: carriesOver,
-                referenceDate: yearStart,
-                calendar: calendar,
-                employmentStartDayKey: employmentStartDayKey
-            )
-            guard summary.hasAllowance, let remaining = summary.remainingDays else { continue }
-            if extra > remaining + allowanceEpsilon {
-                let rem = formatAllowanceDays(remaining)
-                let ex = formatAllowanceDays(extra)
-                return "In \(summary.leaveYearLabel) you have \(rem) days of annual leave left; changing to \(newTimeSlot.rawValue) would need \(ex) more days than you have available."
-            }
-        }
-        return nil
+    private static func leaveRecord(_ booking: HolidayBooking) -> CanonicalBusinessEngine.CanonicalLeaveBooking {
+        CanonicalBusinessEngine.CanonicalLeaveBooking(
+            startDayKey: booking.startDayKey,
+            endDayKey: booking.endDayKey,
+            timeSlot: booking.timeSlot.rawValue,
+            status: booking.status.rawValue
+        )
     }
 
     private static func formattedLeaveYearLabel(startDayKey: String, endDayKey: String) -> String {

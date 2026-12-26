@@ -62,6 +62,7 @@ struct HolidayView: View {
     @State private var declineReason = ""
     @State private var showSelfServeBookedAnnualLeaveSheet = false
     @State private var halfDayBookingEditor: HolidayBooking?
+    @State private var halfDayEditorError: String?
     @ObservedObject private var bankHolidayService = BankHolidayService.shared
     @State private var bankHolidayTooltip: String?
     @State private var bankHolidayAlertTitle = "Annual leave calendar"
@@ -138,6 +139,27 @@ struct HolidayView: View {
             // adjustments on top.
             employment: employment.employment,
             adjustments: adjustmentsModel.rows(for: ownerIds)
+        )
+    }
+
+    /// The same figures as `annualLeaveSummary` for the checks of what fits in them (`leaveSlotIncreaseCheck`,
+    /// `leaveRequestCheck`).
+    private func leaveAllowanceInputs(for u: AppUser) -> AnnualLeaveAllowanceInputs {
+        let org = firebaseBackend.currentOrganization?.settings.annualLeaveDefaults ?? .default
+        return AnnualLeaveAllowanceInputs(
+            annualLeaveEnabled: u.annualLeaveEnabled,
+            daysPerYear: u.annualLeaveDaysPerYear,
+            startMonth: u.annualLeaveYearStartMonth,
+            endMonth: u.annualLeaveYearEndMonth,
+            carriesOver: u.annualLeaveCarriesOver,
+            orgDaysPerYear: org.daysPerYear,
+            orgStartMonth: org.startMonth,
+            orgEndMonth: org.endMonth,
+            yearAllowance: u.annualLeaveYearAllowance,
+            yearAllowanceKey: u.annualLeaveYearAllowanceKey,
+            employmentStartDayKey: u.employmentStartDate,
+            employment: employmentModel.employment(for: u, backend: firebaseBackend).employment,
+            adjustments: adjustmentsModel.rows(for: RulebookPeople.ownerIds(for: u, users: userStore.organizationUsers))
         )
     }
 
@@ -478,22 +500,16 @@ struct HolidayView: View {
                     Task {
                         let slotViolation: String? = await MainActor.run {
                             guard let u = holidayProfileUser else { return nil }
-                            return AnnualLeavePolicy.validateTimeSlotIncreaseAgainstAllowance(
+                            return AnnualLeavePolicy.slotIncreaseRefusal(
                                 booking: booking,
                                 newTimeSlot: updated.timeSlot,
                                 bookings: holidayStore.myBookings(account: u, operatives: operativeStore.allOperatives, operativeId: currentOperative?.id),
-                                daysPerYear: u.annualLeaveDaysPerYear,
-                                startMonth: u.annualLeaveYearStartMonth,
-                                endMonth: u.annualLeaveYearEndMonth,
-                                carriesOver: u.annualLeaveCarriesOver,
-                                employmentStartDayKey: u.employmentStartDate,
-                                calendar: calendar
+                                inputs: leaveAllowanceInputs(for: u)
                             )
                         }
                         if let slotViolation {
                             await MainActor.run {
-                                errorMessage = slotViolation
-                                showError = true
+                                halfDayEditorError = slotViolation
                             }
                             return
                         }
@@ -511,8 +527,7 @@ struct HolidayView: View {
                             }
                         } catch {
                             await MainActor.run {
-                                errorMessage = error.localizedDescription
-                                showError = true
+                                halfDayEditorError = error.localizedDescription
                                 Feedback.play(.actionRefused)
                             }
                         }
@@ -520,6 +535,16 @@ struct HolidayView: View {
                 },
                 onCancel: { halfDayBookingEditor = nil }
             )
+            // Said on the sheet itself: the page's own alert cannot open while the sheet covers it.
+            .alert("Error", isPresented: Binding(
+                get: { halfDayEditorError != nil },
+                set: { if !$0 { halfDayEditorError = nil } }
+            )) {
+                Button("OK") { halfDayEditorError = nil }
+                    .accessibilityIdentifier("halfDayHolidayBookingEditor.ok")
+            } message: {
+                Text(halfDayEditorError ?? "")
+            }
         }
     }
 
