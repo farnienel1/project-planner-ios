@@ -83,11 +83,23 @@ struct HSToolboxSignature: Identifiable, Codable, Hashable {
     var readConfirmed: Bool
     /// Base64 encoded PNG bytes from signature pad.
     var signatureImageBase64: String?
+    /// The document holding the picture when it is not in the record itself (RULEBOOK 1.198.0 §1).
+    var signatureImageId: String? = nil
     var signedAt: Date?
     var reminderSentAt: Date?
 
+    /// Never depends on the picture, which can be in a document of its own (RULEBOOK 1.198.0 §1).
     var isSigned: Bool {
-        status == .signed && readConfirmed && signatureImageBase64?.isEmpty == false && signedAt != nil
+        status == .signed && readConfirmed && signedAt != nil
+    }
+
+    /// The document of a picture that still has to be loaded (`healthSafetySignaturePicture`, `elsewhere`), nil when it
+    /// is here or there is none. The script is not asked for a record without an id.
+    var pictureToLoad: String? {
+        guard signatureImageId != nil else { return nil }
+        return CanonicalBusinessEngine.healthSafetySignaturePicturePath(
+            issueId: issueId, status: status.rawValue, signatureImageBase64: signatureImageBase64, signatureImageId: signatureImageId
+        )
     }
 }
 

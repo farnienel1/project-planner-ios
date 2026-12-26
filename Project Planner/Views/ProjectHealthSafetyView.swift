@@ -1583,7 +1583,13 @@ struct ProjectHealthSafetyView: View {
 
     private func generateSignedIssuePDF(issue: HSToolboxIssue) async {
         guard let talk = vm.libraryTalks.first(where: { $0.id == issue.talkId }) else { return }
-        let signatures = vm.signatures(for: issue.id)
+        let signatures: [HSToolboxSignature]
+        do {
+            signatures = try await firebaseBackend.signaturesWithPictures(vm.signatures(for: issue.id))
+        } catch {
+            vm.errorMessage = error.localizedDescription
+            return
+        }
         let generated = ToolboxTalkPDF.signed(
             talk: talk, issue: issue, signatures: signatures, users: userStore.organizationUsers, jobNumber: project.jobNumber
         )
@@ -3371,12 +3377,8 @@ private struct HSSignedTalkView: View {
                             .font(.system(size: 13))
                             .foregroundStyle(HS.slate)
                     }
-                    if let signatureBase64 = signature?.signatureImageBase64,
-                       let data = Data(base64Encoded: signatureBase64),
-                       let image = UIImage(data: data) {
-                        Image(uiImage: image)
-                            .resizable()
-                            .scaledToFit()
+                    if let signature, signature.picture != nil || signature.pictureToLoad != nil {
+                        HSSignaturePicture(signature: signature)
                             .frame(maxWidth: .infinity)
                             .frame(height: 170)
                             .background(HS.bgDeep)
@@ -3863,11 +3865,19 @@ private struct HSSignaturePad: View {
             imageData = nil
             return
         }
-        // One pixel per point: the image is stored twice in the job's one health & safety document (the `signatures`
-        // array and `signatureRecords`), and Firestore refuses a document over 1 MiB, so a 3× image could fill it
-        // after a handful of signatures, and every later signature then failed to save.
-        imageData = canvas.drawing.image(from: bounds, scale: 1).pngData()
+        // Every signature of a job is in one document of at most 1 MiB, so the picture is as small as the rulebook says.
+        guard let spec = CanonicalBusinessEngine.healthSafetySignatureImageSpec(),
+              let drawing = canvas.drawing.image(from: bounds, scale: 2).cgImage else {
+            imageData = canvas.drawing.image(from: bounds, scale: 1).pngData()
+            return
+        }
+        imageData = HealthSafetySignatureImage.png(of: drawing, points: bounds.size, ink: Self.ink, spec: spec) {
+            UIImage(cgImage: $0).pngData()
+        }
     }
+
+    /// The pen's own colour.
+    private static let ink: (red: UInt8, green: UInt8, blue: UInt8) = (22, 32, 46)
 }
 
 private struct HSCanvasRepresentable: UIViewRepresentable {

@@ -497,12 +497,13 @@ extension CanonicalBusinessEngine {
 
     /// `healthSafetySignatureRemovalWrites(stored, removals)` (1.9.0): removing a recipient (`userId`) or a whole issue
     /// (`userId` nil) removes the matching signatures — field paths `['signatureRecords', key]` to delete and the
-    /// `signatures` array without those rows (nil: do not write the array). `.some(nil)` when nothing matches; nil
-    /// when the script did not answer.
+    /// `signatures` array without those rows (nil: do not write the array). `deletePaths` (1.198.0): their pictures that
+    /// are documents of their own, under `organizations/{orgId}/`, deleted in the same write. `.some(nil)` when nothing
+    /// matches; nil when the script did not answer.
     nonisolated static func healthSafetySignatureRemovalWrites(
         stored: [String: Any]?,
         removals: [(issueId: String, userId: String?)]
-    ) -> (removeFieldPaths: [[String]], signatures: [[String: Any]]?)?? {
+    ) -> (removeFieldPaths: [[String]], signatures: [[String: Any]]?, deletePaths: [String])?? {
         let storedJSON: Any = stored.map { peopleDocumentJSON($0) as Any } ?? NSNull()
         let rows: [[String: Any]] = removals.map { removal in
             var row: [String: Any] = ["issueId": removal.issueId]
@@ -514,7 +515,34 @@ extension CanonicalBusinessEngine {
         guard let result = value as? [String: Any], let paths = result["removeFieldPaths"] as? [Any] else { return nil }
         let fieldPaths = paths.compactMap { ($0 as? [Any])?.compactMap { $0 as? String } }.filter { $0.count == 2 }
         let signatures = result["signatures"] as? [[String: Any]]
-        return .some(.some((removeFieldPaths: fieldPaths, signatures: signatures)))
+        let deletePaths = result["deletePaths"] as? [String] ?? []
+        return .some(.some((removeFieldPaths: fieldPaths, signatures: signatures, deletePaths: deletePaths)))
+    }
+
+    /// `healthSafetySignaturePicture(signature)` (1.198.0): the document under `organizations/{orgId}/` a picture has to be
+    /// loaded from, nil when it is in the record or there is none.
+    nonisolated static func healthSafetySignaturePicturePath(
+        issueId: String, status: String, signatureImageBase64: String?, signatureImageId: String?
+    ) -> String? {
+        let row: [String: Any] = [
+            "issueId": issueId,
+            "status": status,
+            "signatureImageBase64": RulebookJSON.orNull(signatureImageBase64),
+            "signatureImageId": RulebookJSON.orNull(signatureImageId),
+        ]
+        guard let answer = callJSON("healthSafetySignaturePicture", arguments: [row]) as? [String: Any],
+              answer["state"] as? String == "elsewhere" else { return nil }
+        return answer["path"] as? String
+    }
+
+    /// `healthSafetySignatureImageSpec()` (1.198.0): the limits of the picture of a toolbox talk or RAMS signature.
+    nonisolated static func healthSafetySignatureImageSpec() -> HealthSafetySignatureImage.Spec? {
+        guard let answer = callJSON("healthSafetySignatureImageSpec", arguments: []) as? [String: Any],
+              let maxWidth = (answer["maxWidth"] as? NSNumber)?.intValue,
+              let maxHeight = (answer["maxHeight"] as? NSNumber)?.intValue,
+              let levels = (answer["levels"] as? NSNumber)?.intValue,
+              let maxBase64Length = (answer["maxBase64Length"] as? NSNumber)?.intValue else { return nil }
+        return .init(maxWidth: maxWidth, maxHeight: maxHeight, levels: levels, maxBase64Length: maxBase64Length)
     }
 
     /// `healthSafetySignatureWriteFields(input)`. Instants are passed as epoch ms.

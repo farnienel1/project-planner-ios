@@ -13184,6 +13184,7 @@ extension FirebaseBackend {
                 status: HSToolboxSignatureStatus(rawValue: row.text("status")) ?? .pending,
                 readConfirmed: row.bool("readConfirmed"),
                 signatureImageBase64: row.optionalText("signatureImageBase64"),
+                signatureImageId: row.optionalText("signatureImageId"),
                 signedAt: row.date("signedAtMs"),
                 reminderSentAt: row.date("reminderSentAtMs")
             )
@@ -13364,11 +13365,36 @@ extension FirebaseBackend {
                 for (key, value) in stamped { update[key] = value }
                 for path in write.removeFieldPaths { update[FieldPath(path)] = FieldValue.delete() }
                 transaction.updateData(update, forDocument: refs[0])
+                if let organization = refs[0].parent.parent {
+                    for path in write.deletePaths { transaction.deleteDocument(db.document("\(organization.path)/\(path)")) }
+                }
             } else {
                 transaction.setData(stamped, forDocument: refs[0], merge: true)
             }
             return nil
         }
+    }
+
+    /// The signatures with every picture that is a document of its own in them (RULEBOOK 1.198.0 §1), for a page or a PDF.
+    /// A document that is not there: signed without a picture. A read that fails is thrown, so nothing is shown as if it
+    /// had none. Without a signal the phone's own copy is read.
+    func signaturesWithPictures(_ signatures: [HSToolboxSignature]) async throws -> [HSToolboxSignature] {
+        var loaded: [String: String] = [:]
+        var filled = signatures
+        for index in filled.indices {
+            guard let path = filled[index].pictureToLoad else { continue }
+            if loaded[path] == nil {
+                let orgId = normalizedOrganizationId(currentOrganization?.id ?? "")
+                guard !orgId.isEmpty else {
+                    throw NSError(domain: "FirebaseBackend", code: 400, userInfo: [NSLocalizedDescriptionKey: "Organization ID is missing."])
+                }
+                let document = try await db.document("organizations/\(orgId)/\(path)").getDocument()
+                loaded[path] = document.data()?["signatureImageBase64"] as? String ?? ""
+            }
+            filled[index].signatureImageBase64 = loaded[path]
+            filled[index].signatureImageId = nil
+        }
+        return filled
     }
 
     /// The organisation a Health & Safety save writes to, once the signed-in person's access to it is in order.

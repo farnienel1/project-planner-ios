@@ -135,6 +135,8 @@ nonisolated struct HealthSafetyListWrite {
     let deleteKeys: [String]
     /// `['signatureRecords', key]` entries to delete, each by its field path.
     let removeFieldPaths: [[String]]
+    /// The pictures of the removed signatures that are documents of their own, under `organizations/{orgId}/`.
+    let deletePaths: [String]
 
     var isEmpty: Bool { self.set.isEmpty && deleteKeys.isEmpty && removeFieldPaths.isEmpty }
 }
@@ -202,14 +204,16 @@ extension CanonicalBusinessEngine {
         guard let write = healthSafetyDocumentWriteFields(stored: stored, next: next, removedIds: removedIds) else { return nil }
         var set = write.set.mapValues { ScriptFirestoreValue.native($0) }
         var removeFieldPaths: [[String]] = []
+        var deletePaths: [String] = []
         if !removals.isEmpty, stored != nil {
             guard let removal = healthSafetySignatureRemovalWrites(stored: stored, removals: removals) else { return nil }
             if let removal {
                 removeFieldPaths = removal.removeFieldPaths
+                deletePaths = removal.deletePaths
                 if let kept = removal.signatures { set["signatures"] = ScriptFirestoreValue.native(kept) }
             }
         }
-        return HealthSafetyListWrite(set: set, deleteKeys: write.remove, removeFieldPaths: removeFieldPaths)
+        return HealthSafetyListWrite(set: set, deleteKeys: write.remove, removeFieldPaths: removeFieldPaths, deletePaths: deletePaths)
     }
 
     /// The row `upload` stores, its times as Firestore times. `stored`: the job's rows in that list, both copies read as

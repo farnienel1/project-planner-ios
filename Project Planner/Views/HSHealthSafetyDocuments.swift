@@ -1,3 +1,4 @@
+import AVFoundation
 import SwiftUI
 import UIKit
 
@@ -399,6 +400,7 @@ struct HSCustomSignedTalkView: View {
     let signatures: [HSToolboxSignature]
     let users: [AppUser]
 
+    @EnvironmentObject private var firebaseBackend: FirebaseBackend
     @Environment(\.dismiss) private var dismiss
     @State private var preview: HSDocumentPreviewItem?
     @State private var shareURL: IdentifiableURL?
@@ -457,7 +459,7 @@ struct HSCustomSignedTalkView: View {
                     VStack(spacing: 10) {
                         Button {
                             HSHaptic.tap()
-                            presentGenerated(preview: true)
+                            Task { await presentGenerated(preview: true) }
                         } label: {
                             Label("Preview signature PDF", systemImage: "eye.fill")
                                 .frame(maxWidth: .infinity)
@@ -467,7 +469,7 @@ struct HSCustomSignedTalkView: View {
 
                         Button {
                             HSHaptic.tap()
-                            presentGenerated(preview: false)
+                            Task { await presentGenerated(preview: false) }
                         } label: {
                             Label("Download / share PDF", systemImage: "square.and.arrow.up")
                                 .frame(maxWidth: .infinity)
@@ -497,14 +499,18 @@ struct HSCustomSignedTalkView: View {
                 HSDocumentActivityView(activityItems: [item.url])
             }
         }
-        .onAppear {
-            generatedURL = HSCustomSignedTalkPDFBuilder.makePDF(
-                talk: talk,
-                issue: issue,
-                signatures: signatures,
-                userLookup: users
-            )
-        }
+        .task { generatedURL = await makePDF() }
+    }
+
+    /// Nil also when a signature's picture could not be loaded: the list above then says so.
+    private func makePDF() async -> URL? {
+        guard let signatures = try? await firebaseBackend.signaturesWithPictures(self.signatures) else { return nil }
+        return HSCustomSignedTalkPDFBuilder.makePDF(
+            talk: talk,
+            issue: issue,
+            signatures: signatures,
+            userLookup: users
+        )
     }
 
     @ViewBuilder
@@ -520,13 +526,8 @@ struct HSCustomSignedTalkView: View {
                 Spacer()
                 HSBadge(text: pending ? "Awaiting" : "Signed", tone: pending ? .warn : .ok)
             }
-            if !pending,
-               let b64 = signature.signatureImageBase64,
-               let data = Data(base64Encoded: b64),
-               let image = UIImage(data: data) {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFit()
+            if !pending, signature.picture != nil || signature.pictureToLoad != nil {
+                HSSignaturePicture(signature: signature)
                     .frame(maxWidth: .infinity)
                     .frame(height: 90)
                     .background(HS.bgDeep)
@@ -541,20 +542,48 @@ struct HSCustomSignedTalkView: View {
         .padding(.vertical, 8)
     }
 
-    private func presentGenerated(preview: Bool) {
-        let url = generatedURL ?? HSCustomSignedTalkPDFBuilder.makePDF(
-            talk: talk,
-            issue: issue,
-            signatures: signatures,
-            userLookup: users
-        )
-        guard let url else { return }
-        generatedURL = url
+    private func presentGenerated(preview: Bool) async {
+        if generatedURL == nil { generatedURL = await makePDF() }
+        guard let url = generatedURL else { return }
         if preview {
             self.preview = HSDocumentPreviewItem(title: "\(talk.title) signatures", localURL: url, noun: "signature PDF")
         } else {
             shareURL = IdentifiableURL(url)
         }
+    }
+}
+
+/// A signature on a toolbox talk or RAMS as it was drawn. One in a document of its own (RULEBOOK 1.198.0 §1) shows as
+/// loading until it is there, never as a signature without a picture.
+struct HSSignaturePicture: View {
+    let signature: HSToolboxSignature
+    @EnvironmentObject private var firebaseBackend: FirebaseBackend
+    @State private var loaded: HSToolboxSignature?
+    @State private var couldNotLoad = false
+
+    var body: some View {
+        if let image = (loaded ?? signature).picture {
+            Image(uiImage: image)
+                .resizable()
+                .scaledToFit()
+        } else if couldNotLoad {
+            Text("Couldn't load")
+                .font(HSFont.meta)
+                .foregroundStyle(HS.slate2)
+        } else if loaded == nil {
+            ProgressView()
+                .task {
+                    loaded = try? await firebaseBackend.signaturesWithPictures([signature]).first
+                    couldNotLoad = loaded == nil
+                }
+        }
+    }
+}
+
+extension HSToolboxSignature {
+    /// The picture in the record, when it can be drawn.
+    var picture: UIImage? {
+        signatureImageBase64.flatMap { Data(base64Encoded: $0) }.flatMap { UIImage(data: $0) }
     }
 }
 
@@ -726,10 +755,9 @@ enum HSCustomSignedTalkPDFBuilder {
                     UIColor.white.setFill()
                     UIBezierPath(roundedRect: sigRect, cornerRadius: 8).fill()
                     if signature.status == .signed,
-                       let b64 = signature.signatureImageBase64,
-                       let data = Data(base64Encoded: b64),
-                       let img = UIImage(data: data) {
-                        img.draw(in: sigRect.insetBy(dx: 6, dy: 6))
+                       let img = signature.picture {
+                        // Its own shape, as on the page.
+                        img.draw(in: AVMakeRect(aspectRatio: img.size, insideRect: sigRect.insetBy(dx: 6, dy: 6)))
                     } else {
                         signatureInk.withAlphaComponent(0.15).setFill()
                         UIRectFill(CGRect(x: sigRect.minX + 12, y: sigRect.midY, width: sigRect.width - 24, height: 1))

@@ -80,6 +80,7 @@ enum PendingToolboxSignatureRules {
                 signatures[index].status = mine.status
                 signatures[index].readConfirmed = mine.readConfirmed
                 signatures[index].signatureImageBase64 = mine.signatureImageBase64
+                signatures[index].signatureImageId = mine.signatureImageId
                 signatures[index].signedAt = mine.signedAt
             } else {
                 signatures.insert(mine, at: 0)
