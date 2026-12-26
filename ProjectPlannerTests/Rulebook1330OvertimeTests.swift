@@ -233,6 +233,21 @@ final class Rulebook1330OvertimeTests: XCTestCase {
             CanonicalBusinessEngine.overtimeText("OVERTIME_GENERATE_NOT_READY_MESSAGE", fallback: "")
         )
 
+        // RULEBOOK 1.198.0: grey with the reason while nobody can say whether the range has its report already.
+        func reads(_ state: OvertimeReportsState?) -> OvertimeButtonReadiness {
+            CanonicalBusinessEngine.overtimeGenerateReady(lines: after, hasLineManager: true, choices: [:], reports: [], reportsState: state)
+        }
+        XCTAssertTrue(reads(.read).ready)
+        XCTAssertTrue(reads(nil).ready)
+        XCTAssertFalse(reads(.reading).ready)
+        XCTAssertNil(reads(.reading).retry)
+        XCTAssertFalse(reads(.failed).ready)
+        XCTAssertEqual(reads(.failed).retry, true)
+        XCTAssertEqual(reads(.failed).message, CanonicalBusinessEngine.overtimeText("OVERTIME_GENERATE_UNREAD_MESSAGE", fallback: ""))
+        // The phone's own copy, which comes without an error when there is no signal, is not read.
+        XCTAssertEqual(OvertimeReportsState(fromCache: true), .failed)
+        XCTAssertEqual(OvertimeReportsState(fromCache: false), .read)
+
         // The report: the declined line at 0h "Declined by TEST Lee"; Generate grey while it is up to date.
         var snapshot = try XCTUnwrap(CanonicalBusinessEngine.overtimeReportSnapshot(
             userId: "TEST-sam", userName: "TEST Sam", companyName: "TEST-Co", rangeStart: range.start, rangeEnd: range.end,

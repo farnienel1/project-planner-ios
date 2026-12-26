@@ -607,8 +607,19 @@ nonisolated struct OvertimeButtonReadiness: Codable, Hashable, Sendable {
     /// `overtimeSubmitReady`: the lines Send for approval would send.
     var bookingIds: [String]?
     var message: String?
+    /// `overtimeGenerateReady` (RULEBOOK 1.198.0): the saved reports could not be read; "Try again" stands beside `message`.
+    var retry: Bool?
 
     static let notReady = OvertimeButtonReadiness(ready: false, undecidedCount: nil, bookingIds: nil, message: nil)
+}
+
+/// How far a person's saved reports have come (`overtimeGenerateReady` `reportsState`, RULEBOOK 1.198.0): `read` only
+/// when the server answered for this person in this company. The phone's own copy, which it gives without a signal and
+/// without an error, may lack a report made elsewhere, so it counts as `failed`.
+nonisolated enum OvertimeReportsState: String, Sendable {
+    case reading, read, failed
+
+    init(fromCache: Bool) { self = fromCache ? .failed : .read }
 }
 
 /// 1.33.0 `overtimeNotificationRange`: the payrun an overtime notice opens.
@@ -960,13 +971,14 @@ extension CanonicalBusinessEngine {
         return (row["lines"] as? [[String: Any]] ?? [], row["refused"] as? [String] ?? [])
     }
 
-    /// `overtimeGenerateReady({ lines, hasLineManager, choices, reports })`: Generate overtime report is green.
-    /// `reports` are the saved reports of exactly this range.
+    /// `overtimeGenerateReady({ lines, hasLineManager, choices, reports, reportsState })`: Generate overtime report is
+    /// green. `reports` are the saved reports of exactly this range; nil `reportsState` answers as before 1.198.0.
     nonisolated static func overtimeGenerateReady(
         lines: [OvertimeLine],
         hasLineManager: Bool,
         choices: [String: OvertimeChoice],
-        reports: [OvertimeReportRecord]
+        reports: [OvertimeReportRecord],
+        reportsState: OvertimeReportsState? = nil
     ) -> OvertimeButtonReadiness {
         guard let payload = RulebookJSON.object(lines) else { return .notReady }
         let input: [String: Any] = [
@@ -974,6 +986,7 @@ extension CanonicalBusinessEngine {
             "hasLineManager": hasLineManager,
             "choices": choicesJSON(choices),
             "reports": reports.map(\.raw),
+            "reportsState": RulebookJSON.orNull(reportsState?.rawValue),
         ]
         return RulebookJSON.decode(OvertimeButtonReadiness.self, from: callJSON("overtimeGenerateReady", arguments: [input])) ?? .notReady
     }

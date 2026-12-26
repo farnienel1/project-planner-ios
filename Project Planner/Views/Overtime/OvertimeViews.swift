@@ -564,7 +564,7 @@ struct OvertimePastPayrunsView: View {
         }
         .task {
             do {
-                reports = try await firebaseBackend.loadOvertimeReports(userId: subjectId)
+                reports = try await firebaseBackend.loadOvertimeReports(userId: subjectId).rows
             } catch {
                 reportsError = true
             }
@@ -643,6 +643,9 @@ struct OvertimeLinesView: View {
     @State private var reviews: [OvertimeReviewRecord] = []
     @State private var requests: [OvertimeRequestRecord] = []
     @State private var reports: [OvertimeReportRecord] = []
+    /// The person and company `reports` are of, and how far they have come (`overtimeGenerateReady`).
+    @State private var reportsOf: String?
+    @State private var reportsState = OvertimeReportsState.reading
     @State private var loadError: String?
     /// RULEBOOK 1.33.0 (Q-A7): the person's ✓ ✕ ⚙ before sending, and the decider's before returning, stay on this
     /// screen only (`overtimeChoiceAfter`).
@@ -759,9 +762,7 @@ struct OvertimeLinesView: View {
                     }
                 }
                 generateButton(lines: lines, ready: generate.ready)
-                if !generate.ready, let note = generate.message, !lines.isEmpty {
-                    Text(note).font(.footnote).foregroundStyle(.secondary)
-                }
+                generateNote(generate, lines: lines)
                 ForEach(pending) { request in
                     Button("Withdraw request (\(OvertimeScreenSupport.rangeTitle(OvertimeDayRange(start: request.rangeStart, end: request.rangeEnd))))") {
                         Task {
@@ -781,7 +782,7 @@ struct OvertimeLinesView: View {
         }
         .onAppear(perform: startListening)
         .onDisappear { listeners.stop() }
-        .task(id: subjectId) { await loadReports() }
+        .task(id: reportsKey) { await loadReports() }
         .sheet(item: $cog) { target in
             OvertimeCogSheet(booking: target.booking, requestLine: target.requestLine, organization: org) { start, end, multiplier in
                 cog = nil
@@ -845,7 +846,8 @@ struct OvertimeLinesView: View {
             lines: lines,
             hasLineManager: hasLineManager,
             choices: choices,
-            reports: rangeReports
+            reports: rangeReports,
+            reportsState: reportsOf == reportsKey ? reportsState : .reading
         )
     }
 
@@ -861,11 +863,26 @@ struct OvertimeLinesView: View {
         }
         .disabled(busy || !ready || !isOnline)
         .accessibilityIdentifier("overtime.generateReport")
+        .onChange(of: isOnline) { _, online in
+            if online, reportsState == .failed { Task { await loadReports() } }
+        }
         .alert(earlyWarning?.title ?? "", isPresented: $asksEarly, presenting: earlyWarning) { warning in
             Button(warning.cancel, role: .cancel) {}
             Button(warning.confirm) { generateAnyway() }
         } message: { warning in
             Text(warning.message)
+        }
+    }
+
+    /// Why Generate is grey, and "Try again" while the saved reports could not be read.
+    @ViewBuilder
+    private func generateNote(_ generate: OvertimeButtonReadiness, lines: [OvertimeLine]) -> some View {
+        if !generate.ready, let note = generate.message, !lines.isEmpty {
+            Text(note).font(.footnote).foregroundStyle(.secondary)
+        }
+        if generate.retry == true {
+            Button("Try again") { Task { await loadReports() } }
+                .accessibilityIdentifier("overtime.savedReports.retry")
         }
     }
 
@@ -1229,8 +1246,22 @@ struct OvertimeLinesView: View {
         }
     }
 
+    /// The person in the company that is open: an answer for another one never counts here.
+    private var reportsKey: String { "\(firebaseBackend.currentOrganization?.firestoreDocumentId ?? "")/\(subjectId)" }
+
     private func loadReports() async {
-        reports = (try? await firebaseBackend.loadOvertimeReports(userId: subjectId)) ?? []
+        let key = reportsKey
+        if reportsOf != key {
+            reports = []
+            reportsOf = key
+            reportsState = .reading
+        } else if reportsState == .failed {
+            reportsState = .reading
+        }
+        let loaded = try? await firebaseBackend.loadOvertimeReports(userId: subjectId)
+        guard key == reportsKey else { return }
+        if let loaded { reports = loaded.rows }
+        reportsState = loaded?.state ?? .failed
     }
 
     /// Returns false when the work threw (its message is shown), for the feedback sound only.

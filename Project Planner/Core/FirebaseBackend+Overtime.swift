@@ -125,11 +125,12 @@ extension FirebaseBackend {
         }
     }
 
-    /// Saved reports of one person (`parseOvertimeReportDocument`), newest first. `listen: false`: read on open.
-    func loadOvertimeReports(userId: String) async throws -> [OvertimeReportRecord] {
+    /// Saved reports of one person (`parseOvertimeReportDocument`), newest first, and whether the server gave them.
+    /// `listen: false`: read on open.
+    func loadOvertimeReports(userId: String) async throws -> (rows: [OvertimeReportRecord], state: OvertimeReportsState) {
         let org = try overtimeOrganizationRef()
         let snapshot = try await org.collection("overtimeReports").whereField("userId", isEqualTo: userId).getDocuments()
-        return snapshot.documents
+        let rows = snapshot.documents
             .compactMap { doc in
                 CanonicalBusinessEngine.parseOvertimeReportDocument(
                     docId: doc.documentID,
@@ -137,6 +138,7 @@ extension FirebaseBackend {
                 )
             }
             .sorted { ($0.generatedAtMs ?? 0) > ($1.generatedAtMs ?? 0) }
+        return (rows, OvertimeReportsState(fromCache: snapshot.metadata.isFromCache))
     }
 
     /// Live bookings of one person for the Overtime screens (web `listenPersonOvertimeBookings`): labour bookings under
