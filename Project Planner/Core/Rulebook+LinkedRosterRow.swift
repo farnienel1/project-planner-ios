@@ -79,6 +79,9 @@ struct LinkedRowCopyIO {
     /// The stored row (JSON values), or nil when it is gone.
     var storedRow: (_ organizationId: String, _ rowId: String) async throws -> [String: Any]?
     var write: (_ organizationId: String, _ rowId: String, _ write: RulebookLinkedRosterRowWrite) async throws -> Void
+    /// The emails this company's own claims give a person; none when they could not be read. Asked only for a save by staff
+    /// of somebody whose own company is another one.
+    var emailsGivenHere: (_ organizationId: String, _ userId: String) async -> [String] = { _, _ in [] }
 }
 
 /// What the profile → row copy did.
@@ -304,6 +307,15 @@ enum LinkedRosterRowContext {
             row.merge(operative.rulebookQualificationOperativeRow) { current, _ in current }
             row["updatedAt"] = CanonicalBusinessEngine.epochMilliseconds(operative.updatedAt)
             return BookingPersonIdContext.operativeDocument(row)
+        }
+    }
+
+    /// The emails on the rows (`rowDocuments`) that are linked to this account.
+    static func emailsOnLinkedRows(_ rows: [[String: Any]], userId: String) -> [String] {
+        rows.compactMap { row in
+            guard let data = row["data"] as? [String: Any], let linked = data["linkedUserId"] as? String,
+                  linked.caseInsensitiveCompare(userId) == .orderedSame else { return nil }
+            return data["email"] as? String
         }
     }
 

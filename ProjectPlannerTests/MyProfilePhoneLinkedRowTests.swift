@@ -279,6 +279,8 @@ final class MyProfilePhoneLinkedRowTests: XCTestCase {
         var stored: [String: [String: Any]] = [:]
         var writes: [(String, RulebookLinkedRosterRowWrite)] = []
         var writeError: Error? = nil
+        var givenHere: [String] = []
+        var askedWhatIsGiven = 0
 
         var io: LinkedRowCopyIO {
             LinkedRowCopyIO(
@@ -287,7 +289,8 @@ final class MyProfilePhoneLinkedRowTests: XCTestCase {
                 write: { _, rowId, write in
                     if let error = self.writeError { throw error }
                     self.writes.append((rowId, write))
-                }
+                },
+                emailsGivenHere: { _, _ in self.askedWhatIsGiven += 1; return self.givenHere }
             )
         }
     }
@@ -467,6 +470,39 @@ final class MyProfilePhoneLinkedRowTests: XCTestCase {
         XCTAssertTrue(store.contains("previousMobile: plan.previous.mobileNumber,"), "My Profile")
         XCTAssertTrue(store.contains("previousMobile: before.mobileNumber,"), "Edit user")
         XCTAssertTrue(store.contains("homeOrganizationId: actor == .selfSave ? firebaseBackend.sharedUserOrganizationId : nil,"))
+    }
+
+    /// 1.195.0 §11: a save by staff finds the row of somebody of another company by its link to them, and by an email this
+    /// company gave them. For everybody else nothing more is read than before.
+    func testStaffFindTheRowThisCompanyGaveSomebodyOfAnotherCompany() async {
+        let visitor = person(storedOrg: "home-org")
+        let linked = FakeFirestore()
+        linked.claims = [:]
+        linked.stored["R-linked"] = storedRow(email: "given@example.test")
+        let byLink = await copy(visitor, rows: [rowDoc("R-linked", email: "given@example.test", linkedUserId: "uid-jo")], actor: .staff, fake: linked)
+        XCTAssertEqual(byLink, .written("R-linked"))
+        XCTAssertEqual(linked.claimEmailsAsked, [["jo@example.test", "old@example.test", "given@example.test"]])
+        XCTAssertNil(linked.writes.first?.1.set["email"], "the email this company gave them stays")
+
+        let given = FakeFirestore()
+        given.givenHere = ["given@example.test"]
+        given.claims = ["given@example.test": "uid-jo"]
+        given.stored["R-given"] = storedRow(email: "given@example.test")
+        let byClaim = await copy(visitor, rows: [rowDoc("R-given", email: "given@example.test")], actor: .staff, fake: given)
+        XCTAssertEqual(byClaim, .written("R-given"))
+
+        let somebodyElses = FakeFirestore()
+        somebodyElses.claims = ["given@example.test": "uid-someone-else"]
+        somebodyElses.stored["R-linked"] = storedRow(email: "given@example.test")
+        let refused = await copy(visitor, rows: [rowDoc("R-linked", email: "given@example.test", linkedUserId: "uid-jo")], actor: .staff, fake: somebodyElses)
+        XCTAssertEqual(refused, .noRow)
+
+        let colleague = FakeFirestore()
+        _ = await copy(person(), rows: [rowDoc("R-jo", email: "jo@example.test", linkedUserId: "uid-jo")], actor: .staff, fake: colleague)
+        let own = FakeFirestore()
+        _ = await copy(visitor, rows: [rowDoc("R-jo", email: "jo@example.test", linkedUserId: "uid-jo")], actor: .selfSave, fake: own)
+        XCTAssertEqual([colleague.askedWhatIsGiven, own.askedWhatIsGiven], [0, 0])
+        XCTAssertEqual(colleague.claimEmailsAsked, [["jo@example.test", "old@example.test"]])
     }
 
     func testAGoneRowIsNeverCreatedAndAFailedWriteIsShown() async {

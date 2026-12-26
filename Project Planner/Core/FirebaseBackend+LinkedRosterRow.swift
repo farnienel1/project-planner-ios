@@ -36,6 +36,16 @@ extension FirebaseBackend {
         return readAny ? claims : nil
     }
 
+    /// Web `emailsGivenHere`: the emails that are `userId`'s by this company's own claims (`userEmails`). A company can have
+    /// given somebody of another company one that is not their account's.
+    func emailsGivenHere(organizationId: String, userId: String) async -> [String] {
+        let orgId = normalizedOrganizationId(organizationId)
+        guard !orgId.isEmpty, !userId.isEmpty,
+              let claims = try? await db.collection("organizations").document(orgId).collection("userEmails")
+                  .whereField("userId", isEqualTo: userId).getDocuments() else { return [] }
+        return claims.documents.map(\.documentID)
+    }
+
     /// `organizations/{orgId}/operatives/{rowId}` as stored (Firestore values made JSON for the rulebook), or nil when
     /// the row is gone (a profile save never creates it again, RULEBOOK §1).
     func storedOperativeRow(organizationId: String, rowId: String) async throws -> [String: Any]? {

@@ -3627,7 +3627,8 @@ class UserStore: ObservableObject {
                 storedRow: { org, rowId in try await firebaseBackend.storedOperativeRow(organizationId: org, rowId: rowId) },
                 write: { org, rowId, write in
                     try await firebaseBackend.applyLinkedOperativeRowWrite(organizationId: org, rowId: rowId, write: write)
-                }
+                },
+                emailsGivenHere: { org, userId in await firebaseBackend.emailsGivenHere(organizationId: org, userId: userId) }
             )
         )
         if let message = result.message(actor: actor, name: saved.fullName) {
@@ -3648,6 +3649,8 @@ class UserStore: ObservableObject {
     /// `linkedRosterRowProfileFields` → one write. Nothing here decides which row or which fields.
     /// Somebody of another company who takes their own number off is asked about as the signed-in person here, as on the
     /// website, so `previousMobile` does not stay on their row; no detail of their account goes onto it.
+    /// 1.195.0: a save by staff asks about somebody of another company as one of this company, so that a row linked to them,
+    /// or on an email this company gave them, is theirs too. What goes onto the row is what this company keeps of them.
     /// `homeOrganizationId` is the company their account names, where `saved` may not say it (nil: as `saved` says).
     static func linkedRowCopy(
         organizationId: String,
@@ -3669,11 +3672,17 @@ class UserStore: ObservableObject {
             : nil
         // Web passes the previous email on a staff save only (Edit User); My Profile passes none.
         let previous: String? = actor == .staff ? previousEmail : nil
+        let home = [homeOrganizationId, saved.storedOrganizationId].compactMap { $0 }.first { !$0.isEmpty }
+        let staffSavesVisitor = actor == .staff && OtherCompanyPay.isVisitor(home: home, organizationId: organizationId)
+        var onEntries: [String?] = []
+        if staffSavesVisitor {
+            onEntries = await io.emailsGivenHere(organizationId, saved.id)
+            onEntries += LinkedRosterRowContext.emailsOnLinkedRows(rows, userId: saved.id)
+        }
         let claims = await io.emailClaims(
             organizationId,
-            LinkedRosterRowContext.claimEmails([signedIn, saved.email, previous])
+            LinkedRosterRowContext.claimEmails([signedIn, saved.email, previous] + onEntries)
         )
-        let home = [homeOrganizationId, saved.storedOrganizationId].compactMap { $0 }.first { !$0.isEmpty }
         var profile = LinkedRosterRowContext.profileDocument(saved)
         if actor == .selfSave, OtherCompanyPay.isVisitor(home: home, organizationId: organizationId),
            LinkedRosterRowContext.tookOffTheirNumber(saved, previousMobile: previousMobile) {
@@ -3682,10 +3691,15 @@ class UserStore: ObservableObject {
         var users = roster
             .filter { $0.id.caseInsensitiveCompare(saved.id) != .orderedSame }
             .map(LinkedRosterRowContext.profileDocument)
-        users.append(profile)
+        var asked = profile
+        if staffSavesVisitor, var data = asked["data"] as? [String: Any] {
+            data["organizationId"] = organizationId
+            asked["data"] = data
+        }
+        users.append(asked)
         let answer = CanonicalBusinessEngine.linkedRosterRowFor(
             organizationId: organizationId,
-            user: profile,
+            user: asked,
             rows: rows,
             users: users,
             emailClaims: claims,
