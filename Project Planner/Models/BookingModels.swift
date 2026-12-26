@@ -44,6 +44,13 @@ struct Booking: Identifiable, Codable, Hashable {
     /// created, never on an edit; nil on a booking stored before it. `bookingCancelledNotices` finds the booker by it.
     var bookedByUserId: String? = nil
 
+    /// The note written with the booking (Quick Add, web Edit booking), as the booked person reads it on My Schedule
+    /// (web My Schedule shows the same). Nil when there is none. Never in a calendar event or a notice (P430).
+    var noteForPerson: String? {
+        let text = notes?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return text.isEmpty ? nil : text
+    }
+
     /// The document id under `organizations/{orgId}/bookings`.
     var documentKey: String { documentId ?? id.uuidString }
 

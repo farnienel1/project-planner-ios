@@ -277,6 +277,8 @@ fileprivate struct MyScheduleBookingStripeRow: View {
     var pendingSyncEntityId: String? = nil
     /// RULEBOOK 1.39.0 §10: the clash marker for this booking (`myScheduleClashMarkers`), nil when it overlaps nothing.
     var clashMarker: RulebookMyScheduleClashMarker? = nil
+    /// The note written for the booked person with the booking (`Booking.noteForPerson`); read only.
+    var note: String? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -294,6 +296,13 @@ fileprivate struct MyScheduleBookingStripeRow: View {
                             .font(.footnote)
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
+                        if let note {
+                            Text(note)
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .accessibilityIdentifier("myScheduleBookingStripe.note")
+                        }
                         if let pendingSyncEntityId {
                             PendingSyncIndicator(entityId: pendingSyncEntityId)
                         }
@@ -2077,7 +2086,8 @@ struct ManagerScheduleContentView: View {
                                         }
                                     } : nil,
                                     pendingSyncEntityId: b.id.uuidString,
-                                    clashMarker: clashMarkers[b.id.uuidString]
+                                    clashMarker: clashMarkers[b.id.uuidString],
+                                    note: b.noteForPerson
                                 )
                             }
                         }
@@ -3377,7 +3387,8 @@ struct OperativeScheduleContentView: View {
                             otChip: operativeBookingOtChipText(b, policy: policy),
                             showActions: false,
                             pendingSyncEntityId: b.id.uuidString,
-                            clashMarker: clashMarkers[b.id.uuidString]
+                            clashMarker: clashMarkers[b.id.uuidString],
+                            note: b.noteForPerson
                         )
                     }
                 }
