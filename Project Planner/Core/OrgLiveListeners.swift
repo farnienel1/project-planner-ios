@@ -574,7 +574,7 @@ nonisolated enum IOSLiveListenerCoverage {
         "acceptedBookingClashes": "WarningResolutionStore acceptedClashListener",
         "dismissedWarnings": "FirebaseBackend.startDismissedWarningsListener",
         "materials": "FirebaseBackend materials listener (per job)",
-        "materialSendRecords": "FirebaseBackend.listenMaterialSendRecords (order history open), startSentOrdersListener (today's, for Warnings)",
+        "materialSendRecords": "FirebaseBackend.listenMaterialSendRecords (order history open), startSentOrdersListener (today's, for Warnings); WholesalersView (listensWhileOpen)",
         "materialCatalogue": "MaterialsCatalogueFlow (listensWhileOpen)",
         "wholesalers": "WholesalersView (listensWhileOpen)",
         "siteAudits": "SiteAuditView job audits (listensWhileOpen)",

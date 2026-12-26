@@ -62,4 +62,17 @@ final class OrgLiveListenersTests: XCTestCase {
         let grown = [Row(id: 1, value: "a"), Row(id: 2, value: "b"), Row(id: 3, value: "c")]
         XCTAssertEqual(LiveSnapshotMerge.apply(existing: existing, incoming: grown, fromCache: true), grown)
     }
+
+    /// An order sent on another phone moves "last order" on the open Wholesalers page: the listener sits on the page's
+    /// navigation (a pushed wholesaler keeps it) under a key of its own, never the one a job's order history stops.
+    func testWholesalersPageListensForOrders() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        func source(_ path: String) throws -> String {
+            try String(contentsOf: root.appendingPathComponent("Project Planner/Views/\(path)"), encoding: .utf8)
+        }
+        let page = try source("WholesalersView.swift")
+        XCTAssertTrue(page.contains(".listensWhileOpen(\"materialSendRecords\", key: \"wholesalerOrders\""))
+        XCTAssertTrue(page.contains("Name(\"materialSendHistoryDidChange\")"))
+        XCTAssertTrue(try source("WholesalersRevampViews.swift").contains("Name(\"materialSendHistoryDidChange\")"))
+    }
 }

@@ -25,6 +25,12 @@ struct WholesalersView: View {
         }
         .listensWhileOpen("wholesalers", key: "wholesalers", firebaseBackend: firebaseBackend,
                           query: { $0.collection("wholesalers") }) { await loadWholesalers() }
+        // The order counts and last orders of the list and of an open wholesaler, read again when anybody sends one. A key of
+        // its own: a job's order history listens under "materialSendRecords".
+        .listensWhileOpen("materialSendRecords", key: "wholesalerOrders", firebaseBackend: firebaseBackend,
+                          query: { $0.collection("materialSendRecords") }) {
+            NotificationCenter.default.post(name: NSNotification.Name("materialSendHistoryDidChange"), object: nil)
+        }
     }
 
     private func loadWholesalers() async {
