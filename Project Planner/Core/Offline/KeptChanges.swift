@@ -9,6 +9,7 @@
 //
 
 import Foundation
+import FirebaseAuth
 import FirebaseFirestore
 
 /// What `waitingChangesPlan` answers for the changes on this phone, by entry id.

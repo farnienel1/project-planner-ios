@@ -2181,28 +2181,37 @@ struct VariationEditorSheet: View {
             Feedback.saved(false)
             return
         }
-        if let tradeError = await saveTypedTrades(orgId: orgId, lineTrades: savedLabour.map(\.trade)) {
-            errorMessage = tradeError
-            isSaving = false
-            Feedback.saved(false)
-            return
-        }
+        let tradesAdded = await saveTypedTrades(orgId: orgId, lineTrades: savedLabour.map(\.trade))
         dismiss()
         Feedback.saved(true)
+        guard !tradesAdded else { return }
+        // As web: the editor closes and the person is told, in the app's own notice for a change that was
+        // not saved, titled "Trade not added"
+        // (`OfflineStatusBanner`), once the editor has gone: only one thing can be over the screen at a time.
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        OfflineOutboxStore.shared.lastRefusalMessage = VariationTrades.notAddedMessage
     }
 
     /// Adds the trades typed on this variation to the company's list (`variationTradesWriteFields`), once the variation is
-    /// saved. The variation keeps them either way; when one is not added the editor says so and Save tries it again.
-    private func saveTypedTrades(orgId: String, lineTrades: [String]) async -> String? {
+    /// saved. The variation keeps them either way. False when one was not added.
+    private func saveTypedTrades(orgId: String, lineTrades: [String]) async -> Bool {
+        var signalGone = false
         for trade in VariationTrades.toSave(typed: extraTrades, lineTrades: lineTrades, custom: store.customTrades) {
             do {
-                try await firebaseBackend.addCustomVariationTrade(trade, organizationId: orgId)
-                store.customTrades.append(trade)
+                // Bounded: when the signal goes the editor still closes, and Firestore sends the trade later. The whole wait
+                // once only: the trades after one that had no answer are handed to Firestore without waiting for each.
+                try await FirestoreWriteAck.run(timeoutSeconds: signalGone ? 1 : FirestoreWriteAck.defaultTimeoutSeconds, onSettledAfterTimeout: { failure in
+                    if failure != nil { OfflineOutboxStore.shared.lastRefusalMessage = VariationTrades.notAddedMessage }
+                }) {
+                    try await firebaseBackend.addCustomVariationTrade(trade, organizationId: orgId)
+                }
             } catch {
-                return "The variation was saved. “\(trade)” was not added to your trade list. \(error.localizedDescription)"
+                guard FirestoreWriteAck.isPendingInSDK(error) else { return false }
+                signalGone = true
             }
+            store.customTrades.append(trade)
         }
-        return nil
+        return true
     }
 
     /// Uploads files queued on this variation, then links them (RULEBOOK 1.52.0 §24

@@ -50,9 +50,14 @@ struct PersonalSiteAuditsView: View {
                     .accessibilityIdentifier("personalSiteAudits.create")
                     // Made with no signal: listed until they are sent, so nobody makes the same audit twice.
                     ForEach(waiting) { audit in
+                        let state = uploadState(of: audit)
                         VStack(alignment: .leading, spacing: 3) {
                             Text(audit.title).font(.body.weight(.semibold))
-                            Text(status(of: audit)).font(.footnote).foregroundStyle(.secondary)
+                            Text(state.statusText).font(.footnote).foregroundStyle(.secondary)
+                            // Why it did not go, as a job's audit says it.
+                            if let error = state.errorText {
+                                Text(error).font(.footnote).foregroundStyle(SiteAuditColors.danger)
+                            }
                         }
                         .padding(14)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -118,12 +123,12 @@ struct PersonalSiteAuditsView: View {
         .onDisappear { listener.stop() }
     }
 
-    /// The person's audits made in the open company that wait for a signal.
+    /// The person's audits made in the open company that wait for a signal, each listed once.
     private var waiting: [PendingPersonalSiteAudit] {
-        queue.waitingPersonal.filter { organizationIdsMatch($0.organizationId, firebaseBackend.payeClaimsOrganizationId ?? "") }
+        queue.waitingPersonalToList(organizationId: firebaseBackend.payeClaimsOrganizationId ?? "", listedIds: audits.map(\.id))
     }
 
-    private func status(of audit: PendingPersonalSiteAudit) -> String {
+    private func uploadState(of audit: PendingPersonalSiteAudit) -> SiteAuditUploadState {
         SiteAuditUploadState.resolve(
             isQueued: true,
             isUploading: queue.claimedAuditIds.contains(audit.id),
@@ -132,7 +137,7 @@ struct PersonalSiteAuditsView: View {
             // Reopening the app or a new signal always tries again; there is no Retry button here.
             maxAutoAttempts: .max,
             lastError: audit.lastError
-        ).statusText
+        )
     }
 }
 
@@ -520,12 +525,15 @@ struct PersonalSiteAuditCreateView: View {
             dismiss()
             Feedback.saved(true)
         } catch {
-            // The signal went while it was being sent: it waits too, and the photos that went are not sent again.
-            if OfflineWriteSupport.shouldQueue(error: error, isOnline: smartCache.isOnline) {
+            // The signal went while it was being sent: it waits too, and the photos that went are not sent again. When the
+            // server did not answer the save itself, it waits under the same id, so there is never a second audit.
+            let unanswered = FirestoreWriteAck.isPendingInSDK(error)
+            if unanswered || OfflineWriteSupport.shouldQueue(error: error, isOnline: smartCache.isOnline) {
+                if unanswered { audit.saveUnanswered = true }
                 await keepUntilOnline(audit, photos: photos)
                 return
             }
-            await firebaseBackend.discardPersonalSiteAuditPhotos(audit.items.compactMap(\.imagePath))
+            await firebaseBackend.discardPersonalSiteAuditPhotos(audit.items.compactMap(\.imagePath), organizationId: audit.organizationId)
             saving = nil
             self.error = error.localizedDescription
             Feedback.saved(false)
@@ -549,6 +557,12 @@ struct PersonalSiteAuditCreateView: View {
             Feedback.saved(true, pendingSync: true)
         } catch {
             saving = nil
+            if audit.saveUnanswered == true {
+                // Its photos went and Firestore sends the save itself: trying again here would make a second audit.
+                dismiss()
+                Feedback.saved(true, pendingSync: true)
+                return
+            }
             self.error = "Could not keep this audit on the phone: \(error.localizedDescription). Nothing was sent; your work is still here."
             Feedback.saved(false)
         }

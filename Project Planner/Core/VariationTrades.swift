@@ -48,6 +48,9 @@ enum VariationTrades {
         return standard + extras
     }
 
+    /// The website's words when the variation is saved and a new trade is not.
+    static let notAddedMessage = "Variation saved. The new trade was not added to the company list."
+
     /// Point 58: the trades typed on a variation (`typed`) that go onto the company's list when it is saved: those on one of
     /// its saved labour lines and not offered already.
     static func toSave(typed: [String], lineTrades: [String], custom: [String]) -> [String] {

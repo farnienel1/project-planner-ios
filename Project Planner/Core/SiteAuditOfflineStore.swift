@@ -81,6 +81,9 @@ struct PendingPersonalSiteAudit: Codable, Identifiable {
     let createdAtMs: Int64
     var attemptCount = 0
     var lastError: String? = nil
+    /// True when Firestore already holds a save of it the server has not answered (`FirestoreWriteAck.TimedOut`): it can
+    /// still arrive, so its photos are never taken away.
+    var saveUnanswered: Bool? = nil
 
     /// `personalSiteAuditTitle(audit)`: "Site audit (General) · J-1042 Riverside Flats · 4 Nov".
     var title: String {
@@ -364,9 +367,9 @@ final class SiteAuditOfflineStore: ObservableObject {
         await firebaseBackend.deleteUploadedSiteAuditPhotos(urls)
         for audit in waitingPersonal {
             let paths = audit.items.compactMap(\.imagePath)
-            // Kept too when it is saved already, or when that could not be checked.
-            guard !paths.isEmpty, (try? await firebaseBackend.personalSiteAuditSavedOnServer(audit)) == false else { continue }
-            await firebaseBackend.discardPersonalSiteAuditPhotos(paths)
+            // Kept too when it is saved already, when its save is still on its way, or when that could not be checked.
+            guard !paths.isEmpty, audit.saveUnanswered != true, (try? await firebaseBackend.personalSiteAuditSavedOnServer(audit, countingHeldSave: true)) == false else { continue }
+            await firebaseBackend.discardPersonalSiteAuditPhotos(paths, organizationId: audit.organizationId)
         }
     }
 
@@ -528,11 +531,32 @@ final class SiteAuditOfflineStore: ObservableObject {
                 try await firebaseBackend.saveKeptPersonalSiteAudit(audit)
                 removePersonal(id: auditId)
             } catch {
-                guard let row = pendingPersonal.firstIndex(where: { $0.id == auditId }) else { continue }
-                if countsAsAttempt { pendingPersonal[row].attemptCount += 1 }
-                pendingPersonal[row].lastError = error.localizedDescription
-                persistPersonalIndex()
+                recordPersonalFailure(id: auditId, error: error, countsAsAttempt: countsAsAttempt)
             }
+        }
+    }
+
+    /// Why a waiting personal audit did not go. No answer from the server is not a refusal: the next try finds it saved, or
+    /// saves it again under the same id.
+    func recordPersonalFailure(id: UUID, error: Error, countsAsAttempt: Bool) {
+        guard let row = pendingPersonal.firstIndex(where: { $0.id == id }) else { return }
+        if FirestoreWriteAck.isPendingInSDK(error) {
+            pendingPersonal[row].saveUnanswered = true
+            pendingPersonal[row].lastError = nil
+        } else {
+            if countsAsAttempt { pendingPersonal[row].attemptCount += 1 }
+            pendingPersonal[row].lastError = error.localizedDescription
+            // Refused (permission denied): the server has answered everything Firestore held for it.
+            if BookingWritePatch.firestoreErrorCode(error) == 7 { pendingPersonal[row].saveUnanswered = nil }
+        }
+        persistPersonalIndex()
+    }
+
+    /// The signed-in person's waiting audits of the open company, less those already in the list of saved ones
+    /// (`listedIds`): one whose save Firestore holds is there too.
+    func waitingPersonalToList(organizationId: String, listedIds: [String]) -> [PendingPersonalSiteAudit] {
+        waitingPersonal.filter {
+            organizationIdsMatch($0.organizationId, organizationId) && !listedIds.contains($0.id.uuidString)
         }
     }
 

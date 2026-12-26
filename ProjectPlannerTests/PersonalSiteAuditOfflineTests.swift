@@ -76,4 +76,53 @@ final class PersonalSiteAuditOfflineTests: XCTestCase {
         XCTAssertTrue(queue.pendingPersonal.isEmpty)
         XCTAssertFalse(FileManager.default.fileExists(atPath: folder(mine.id).path))
     }
+
+    func testASaveTheServerDidNotAnswerWaitsUnderTheSameIdAndIsListedOnce() async throws {
+        let queue = SiteAuditOfflineStore.shared
+        queue.clearAll()
+        SiteAuditOfflineStore.signedInUserId = { "TEST-sam" }
+        let mine = audit(imagePath: "TEST-path")
+        try await queue.enqueuePersonal(mine, photos: [Data([1])])
+
+        queue.recordPersonalFailure(id: mine.id, error: FirestoreWriteAck.TimedOut(), countsAsAttempt: true)
+        let kept = try XCTUnwrap(queue.pendingPersonal.first)
+        XCTAssertEqual(kept.id, mine.id)
+        XCTAssertEqual(kept.saveUnanswered, true, "its photos stay: the save can still arrive")
+        XCTAssertEqual(kept.attemptCount, 0)
+        XCTAssertNil(kept.lastError, "no answer is not a refusal")
+
+        XCTAssertEqual(queue.waitingPersonalToList(organizationId: "TEST-org", listedIds: []).map(\.id), [mine.id])
+        XCTAssertTrue(queue.waitingPersonalToList(organizationId: "TEST-org", listedIds: [mine.id.uuidString]).isEmpty)
+        XCTAssertTrue(queue.waitingPersonalToList(organizationId: "TEST-other", listedIds: []).isEmpty)
+    }
+
+    func testARefusedAuditKeepsItsReason() async throws {
+        let queue = SiteAuditOfflineStore.shared
+        queue.clearAll()
+        SiteAuditOfflineStore.signedInUserId = { "TEST-sam" }
+        var mine = audit()
+        mine.saveUnanswered = true
+        try await queue.enqueuePersonal(mine, photos: [Data([1])])
+        queue.recordPersonalFailure(
+            id: mine.id,
+            error: NSError(domain: "FIRFirestoreErrorDomain", code: 7, userInfo: [NSLocalizedDescriptionKey: "TEST refused"]),
+            countsAsAttempt: true
+        )
+        let kept = try XCTUnwrap(queue.pendingPersonal.first)
+        XCTAssertNil(kept.saveUnanswered)
+        let state = SiteAuditUploadState.resolve(
+            isQueued: true, isUploading: false, isOnline: true,
+            attemptCount: kept.attemptCount, maxAutoAttempts: .max, lastError: kept.lastError
+        )
+        XCTAssertEqual(state.errorText, "Last error: TEST refused")
+    }
+
+    /// An audit kept by an earlier build has no `saveUnanswered`.
+    func testAnAuditKeptBeforeThisFieldIsStillRead() throws {
+        var row = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(audit())) as? [String: Any])
+        row["saveUnanswered"] = nil
+        let read = try JSONDecoder().decode(PendingPersonalSiteAudit.self, from: JSONSerialization.data(withJSONObject: row))
+        XCTAssertNil(read.saveUnanswered)
+        XCTAssertEqual(read.items.count, 1)
+    }
 }
