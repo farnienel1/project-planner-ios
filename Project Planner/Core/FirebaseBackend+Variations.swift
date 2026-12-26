@@ -1328,7 +1328,8 @@ extension FirebaseBackend {
     }
 
     /// Adds one trade with `variationTradesWriteFields` against the stored list (only what the user added, so a
-    /// stale list never drops another device's trade). A standard trade is not stored (app picker list). Throws when
+    /// stale list never drops another device's trade), then adds it to the list as the server has it (`arrayUnion`): two
+    /// people adding one in the same second keep both, also when a phone sends it later. A standard trade is not stored (app picker list). Throws when
     /// the trade could not be saved (owner 25 Nov: no silent failed saves), so the editor can say so.
     func addCustomVariationTrade(_ trade: String, organizationId: String) async throws {
         let trimmed = trade.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1341,12 +1342,8 @@ extension FirebaseBackend {
             throw CanonicalWriteUnavailableError(function: "variationTradesWriteFields")
         }
         // `.some(nil)`: the trade is already stored; nothing to write.
-        guard let trades = answer else { return }
-        if snap.exists {
-            try await ref.updateData(["customTrades": trades])
-        } else {
-            try await ref.setData(["customTrades": trades], merge: true)
-        }
+        guard answer != nil else { return }
+        try await ref.setData(["customTrades": FieldValue.arrayUnion([trimmed])], merge: true)
     }
 
     func countOpenVariations(organizationId: String, parentId: String) async -> Int {

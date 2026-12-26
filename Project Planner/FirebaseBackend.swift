@@ -11742,7 +11742,8 @@ extension FirebaseBackend {
     }
 
     /// RULEBOOK 1.8.0 §1: `tradeTypeInventoryWriteFields` (the stored list plus new trades, never removing one; no
-    /// write when nothing is new), written as a merge of `trades`.
+    /// write when nothing is new). The new ones are added to the list as the server has it (`arrayUnion`), so two people
+    /// adding one in the same second keep both, also when a phone sends it later.
     func mergeOrganizationTradeTypes(_ trades: [String], organizationId: String) async throws {
         let orgId = try await ensureReadableOrganization(organizationId)
         guard !trades.isEmpty else { return }
@@ -11753,8 +11754,10 @@ extension FirebaseBackend {
         guard let answer = CanonicalBusinessEngine.tradeTypeInventoryWriteFields(stored: stored, incoming: trades) else {
             throw CanonicalWriteUnavailableError(function: "tradeTypeInventoryWriteFields")
         }
-        guard let merged = answer else { return }
-        try await ref.setData(WriteMetadata.stamped(["trades": merged], userId: currentUser?.uid), merge: true)
+        guard let merged = answer, let before = CanonicalBusinessEngine.parseTradeTypeInventory(stored) else { return }
+        // The rulebook's list is the stored one with the new trades after it.
+        let added = Array(merged.dropFirst(before.count))
+        try await ref.setData(WriteMetadata.stamped(["trades": FieldValue.arrayUnion(added)], userId: currentUser?.uid), merge: true)
     }
 
     /// `organizations/{orgId}/subcontractors`, read through `parseSubcontractorDocument` (`subcontractors(fromDocuments:)`).
