@@ -304,14 +304,19 @@ nonisolated enum RulebookPayProfileReadPlan: Equatable, Sendable {
 
 
 extension FirebaseBackend {
+    /// The signed-in person as whose pay is read for (`OtherCompanyPay.reader`). Nil before the roster names them.
+    var payReader: AppUser? {
+        guard let uid = currentUser?.uid,
+              let listed = RulebookRosterSnapshot.users.first(where: { $0.id == uid }) else { return nil }
+        return OtherCompanyPay.reader(
+            listed: listed, session: deviceSessionProfile, organizationId: currentOrganization?.firestoreDocumentId ?? ""
+        )
+    }
+
     /// The signed-in person as `canViewPersonPay` / `rateHistoryQueryPlan` read a viewer (their roster row, the
     /// platform owner flag). Nil before the roster names them.
     var payViewerRow: [String: Any]? {
-        guard let uid = currentUser?.uid,
-              let listed = RulebookRosterSnapshot.users.first(where: { $0.id == uid }) else { return nil }
-        let me = OtherCompanyPay.reader(
-            listed: listed, session: deviceSessionProfile, organizationId: currentOrganization?.firestoreDocumentId ?? ""
-        )
+        guard let me = payReader else { return nil }
         var row = me.payAccessSubject
         row["isPlatformOwner"] = CanonicalBusinessEngine.isPlatformOwnerEmail(me.email)
         return row

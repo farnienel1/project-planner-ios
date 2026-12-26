@@ -788,6 +788,9 @@ class FirebaseBackend: ObservableObject {
                     self.currentOrganization = nil
                     self.sessionOrganizationId = ""
                     self.userRole = .basic
+                    // As at a sign-out the app makes (`clearDeviceQueuesOnSignOut`): never read for the next person.
+                    self.sharedUserOrganizationId = nil
+                    self.deviceSessionProfile = nil
                     self.hasBootstrappedOrgDataLoad = false
                     self.isBootstrappingOrgDataLoad = false
                     self.launchQuietUntil = nil

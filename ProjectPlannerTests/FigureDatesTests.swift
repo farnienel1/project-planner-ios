@@ -15,9 +15,13 @@ final class FigureDatesTests: XCTestCase {
         super.setUp()
         SecuritySwitchContext.update(config: ["privatePay": false])
         PrivatePayOverlayReadiness.reset()
+        OrganizationRulebookContext.update(from: Organization(firestoreDocumentId: organizationId, name: "TEST-Company"))
+        signIn(staff("adm", .admin, UserPermissions(adminAccess: true)))
     }
 
     override func tearDown() {
+        signIn(nil)
+        OrganizationRulebookContext.update(from: nil)
         for collection in ["bookings", "managerSiteBookings", "holidayBookings", "subcontractorBookings", "operativeDayRateHistory"] {
             StoredDateReads.note(collection, organizationId: organizationId, records: [])
         }
@@ -33,6 +37,25 @@ final class FigureDatesTests: XCTestCase {
             passwordSet: true, permissions: UserPermissions(operativeMode: true), dayRate: 200, employmentType: .selfEmployed,
             employmentTypeTransitionFrom: changedFrom, employmentTypeEffectiveAt: at
         )
+    }
+
+    private func staff(_ id: String, _ role: UserRole, _ permissions: UserPermissions) -> AppUser {
+        AppUser(
+            id: id, email: "\(id)@site.test", organizationId: organizationId, role: role, firstName: "Sam", surname: "Hill",
+            passwordSet: true, permissions: permissions
+        )
+    }
+
+    /// As `UserStore.refreshJobAccessContext` does it.
+    private func signIn(_ user: AppUser?) {
+        SiteAuditVisibility.signedInPerson = user
+        JobAccessContext.updateOwnAccount(user)
+        JobAccessContext.updateViewer(user.map {
+            JobAccessViewer(
+                role: UserStore.staffAccountRole(for: $0), projectsToggle: false, smallWorksToggle: false,
+                uid: $0.id, ids: [$0.id], email: $0.email
+            )
+        })
     }
 
     func testTheRecordsAFigureNeedsADayOf() {
@@ -54,6 +77,10 @@ final class FigureDatesTests: XCTestCase {
         XCTAssertEqual(try FirebaseBackend.payRateHistory(fromDocuments: [good]).allEntries.count, 1)
         XCTAssertThrowsError(try FirebaseBackend.payRateHistory(fromDocuments: [good, bad])) { error in
             XCTAssertEqual(error.localizedDescription, "A stored date could not be read (pay rate).", "nobody listed has that id")
+        }
+        signIn(nil)
+        XCTAssertThrowsError(try FirebaseBackend.payRateHistory(fromDocuments: [good, bad])) { error in
+            XCTAssertEqual(error.localizedDescription, CanonicalBusinessEngine.storedDateUnreadMessage)
         }
         let change = try XCTUnwrap(CanonicalBusinessEngine.payRateChangeWrites(
             userId: "al", operativeId: nil, previous: (200, "day"), next: (250, "day"), historyRowIds: nil,
@@ -99,6 +126,59 @@ final class FigureDatesTests: XCTestCase {
         XCTAssertEqual(FigureDates.unreadText(found), "A stored date could not be read (booking of Jo Bell and 1 more).")
         XCTAssertEqual(FigureDates.message("Not loaded.", FigureDates.unreadError(found)), "Not loaded. \(FigureDates.unreadText(found))")
         XCTAssertEqual(FigureDates.message("Not loaded.", NSError(domain: "TEST-network", code: 14)), "Not loaded.")
+    }
+
+    /// Whose rate changed and when is told to them and to whoever may see their rate; everybody else has the words of before.
+    func testARateIsNamedOnlyToWhoMaySeeIt() {
+        var al = person("al", "Al")
+        al.assignedManagerUserIds = ["mgr"]
+        al.assignedManagerUserId = "mgr"
+        let mgr = staff("mgr", .manager, UserPermissions(manager: true))
+        let office = staff("ops", .manager, UserPermissions(manager: true, operatives: true))
+        RulebookRosterSnapshot.update([al, person("jo", "Jo"), mgr, office])
+        let rate: [String: Any] = ["userId": "AL", "effectiveAt": nanoseconds, "effectiveDayKey": "2026-01-05"]
+        func told(_ viewer: AppUser?, _ collection: String = "operativeDayRateHistory") -> String {
+            signIn(viewer)
+            return FigureDates.message("Not loaded.", FigureDates.unreadError([UnreadDateRecord(collection, data: rate)]))
+        }
+        let named = "Not loaded. A stored date could not be read (pay rate of Al Lee, 5 Jan 2026)."
+        XCTAssertEqual(told(al), named, "their own")
+        XCTAssertEqual(told(office), named, "whoever looks after the Operatives list")
+        XCTAssertEqual(told(staff("adm", .admin, UserPermissions(adminAccess: true))), named)
+        for viewer in [person("jo", "Jo"), mgr, nil] { XCTAssertEqual(told(viewer), "Not loaded.", viewer?.id ?? "nobody") }
+
+        // The line manager reviews that person's timesheets and expenses.
+        XCTAssertTrue(told(mgr, "expenseItems").contains("expense of Al Lee"))
+        XCTAssertEqual(told(person("jo", "Jo"), "expenseItems"), "Not loaded.")
+    }
+
+    /// On another company's phone the profile of the own company is there first, perhaps an admin's.
+    func testNobodyIsNamedBeforeTheProfileHereIsIn() {
+        RulebookRosterSnapshot.update([person("al", "Al")])
+        var visitor = staff("vis", .admin, UserPermissions(adminAccess: true))
+        visitor.organizationId = "TEST-ORG-HOME"
+        signIn(visitor)
+        let record = UnreadDateRecord("operativeDayRateHistory", data: ["userId": "al", "effectiveAt": nanoseconds])
+        XCTAssertEqual(FigureDates.unreadText([record]), CanonicalBusinessEngine.storedDateUnreadMessage)
+        visitor.organizationId = organizationId
+        signIn(visitor)
+        XCTAssertEqual(FigureDates.unreadText([record]), "A stored date could not be read (pay rate of Al Lee).")
+    }
+
+    func testABookingIsNamedToWhoReadsThatBooking() {
+        let al = person("al", "Al"), jo = person("jo", "Jo")
+        RulebookRosterSnapshot.update([al, jo])
+        StoredDateReads.note("bookings", organizationId: organizationId, records: ["jo", "al", "jo"].map { ["operativeId": $0, "date": nanoseconds] })
+        func told(_ viewer: AppUser) -> String {
+            signIn(viewer)
+            return StoredDateReads.adding(to: "Not loaded.", ["bookings"], organizationId: organizationId)
+        }
+        XCTAssertEqual(told(al), "Not loaded. A stored date could not be read (booking of Al Lee).", "not that there are others")
+        XCTAssertEqual(told(person("mo", "Mo")), "Not loaded.")
+        XCTAssertEqual(
+            told(staff("mgr", .manager, UserPermissions(manager: true))),
+            "Not loaded. A stored date could not be read (booking of Jo Lee and 2 more)."
+        )
     }
 
     /// What stops is as before; the message says whose booking it is, and only while it is so.

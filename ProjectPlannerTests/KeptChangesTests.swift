@@ -129,6 +129,16 @@ final class KeptChangesTests: XCTestCase {
         }
     }
 
+    /// The same when Firebase ends the session itself.
+    func testNorWhenFirebaseEndsTheSession() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let text = try String(contentsOf: root.appendingPathComponent("Project Planner/FirebaseBackend.swift"), encoding: .utf8)
+        let ended = try XCTUnwrap(text.range(of: "print(\"Firebase user signed out.\")"))
+        let part = String(text[ended.upperBound...].prefix(1500))
+        XCTAssertTrue(part.contains("self.sharedUserOrganizationId = nil"))
+        XCTAssertTrue(part.contains("self.deviceSessionProfile = nil"))
+    }
+
     /// Firebase ends the session while the account is being deleted, so their changes were put aside and the sign-out that
     /// follows knows nobody.
     func testADeletedAccountLeavesNothingWaiting() async throws {

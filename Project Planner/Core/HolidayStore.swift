@@ -739,6 +739,7 @@ class HolidayStore: ObservableObject {
         _ booking: HolidayBooking,
         action: OfflineAction = .annualLeaveRemoveForOther
     ) async -> BookingSaveResult {
+        defer { endDecision(booking) }
         guard OfflinePolicy.isEnabled(action, isOnline: !isOffline) else {
             let message = OnlineOnlyActionError(actionId: action.rawValue).localizedDescription
             errorMessage = message
@@ -775,6 +776,19 @@ class HolidayStore: ObservableObject {
     // type never deletes a person's approved or pending leave. The toggle only decides whether *future* leave saves
     // approved or is requested (`canSelfBookAnnualLeave`). The two helpers that deleted it are gone.
 
+    /// The requests whose decision made on this phone waits for its answer: their buttons are off, so a second tap is never
+    /// told that somebody else already decided. Taken off when the store has the answer.
+    @Published private(set) var decidingIds: Set<UUID> = []
+
+    func isDeciding(_ booking: HolidayBooking) -> Bool { decidingIds.contains(booking.id) }
+
+    /// Called at the tap, before the decision is sent. False: one is already waiting, so nothing is sent.
+    func beginDecision(_ booking: HolidayBooking) -> Bool { decidingIds.insert(booking.id).inserted }
+
+    private func endDecision(_ booking: HolidayBooking) {
+        if decidingIds.contains(booking.id) { decidingIds.remove(booking.id) }
+    }
+
     /// Approve in one partial update (`holidayDecisionWriteFields`). Returns the outcome for the feedback sound.
     @discardableResult
     func approveBooking(_ booking: HolidayBooking, approvedByUserId: String) async -> BookingSaveResult {
@@ -792,6 +806,7 @@ class HolidayStore: ObservableObject {
     /// Refused: nothing was written, so nobody may be told of a decision.
     @discardableResult
     private func decide(_ booking: HolidayBooking, status: HolidayStatus, approverUid: String, note: String?) async -> BookingSaveResult {
+        defer { endDecision(booking) }
         guard let fb = firebaseBackend else { return .refused(Self.notSavedMessage) }
         if let refusal = decisionOfflineRefusal() { return .refused(refusal) }
         do {
@@ -859,6 +874,7 @@ class HolidayStore: ObservableObject {
     /// failed (`errorMessage` is set).
     @discardableResult
     func refuseCancellation(_ booking: HolidayBooking) async -> Bool {
+        defer { endDecision(booking) }
         guard booking.cancellationRequestedAt != nil else { return false }
         guard let fb = firebaseBackend, decisionOfflineRefusal() == nil else { return false }
         var updated = booking

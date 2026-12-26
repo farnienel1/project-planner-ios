@@ -171,6 +171,11 @@ final class SiteAuditOfflineStore: ObservableObject {
     /// Why a change that left the queue was not saved (`removeRefusedChange`), for the page that follows it.
     @Published private(set) var refusedText: [UUID: String] = [:]
 
+    /// The audit whose page after Submit is open (`follow`): that page says the reason.
+    private var followedAuditId: UUID?
+    /// The "Change not saved" message of the last refused change, and whose it is.
+    private var saidRefusal: (id: UUID, message: String)?
+
     /// Audits being queued again right now (their photos are being written). A sync pass that finishes meanwhile
     /// leaves the old copy (and its folder) in place; the new copy replaces it a moment later.
     private var enqueuingAuditIds: Set<UUID> = []
@@ -258,8 +263,18 @@ final class SiteAuditOfflineStore: ObservableObject {
         persistIndex()
     }
 
+    /// The page after Submit of `id` opened (nil: closed). Its change may have been refused before the page was there: the
+    /// reason is then on the page, and no longer in the message.
+    func follow(_ id: UUID?) {
+        followedAuditId = id
+        guard let id, let said = saidRefusal, said.id == id,
+              OfflineOutboxStore.shared.lastRefusalMessage == said.message else { return }
+        OfflineOutboxStore.shared.lastRefusalMessage = nil
+    }
+
     /// A change to a saved audit that can never be saved is final, as every refused change (RULEBOOK §2): it leaves the queue
-    /// and is said once, in the same "Change not saved" message. False: another failure, or a newer copy waits.
+    /// and is said once, in the same "Change not saved" message, or on its page after Submit while that is open (`follow`).
+    /// False: another failure, or a newer copy waits.
     func removeRefusedChange(_ record: PendingSiteAuditRecord, error: Error) -> Bool {
         guard record.opened != nil, let reason = SiteAuditEditSave.finalRefusal(error),
               !enqueuingAuditIds.contains(record.id),
@@ -270,7 +285,10 @@ final class SiteAuditOfflineStore: ObservableObject {
         let name = title.isEmpty ? "Site audit, \(record.audit.projectName)" : title
         refusedText[record.id] = reason
         remove(id: record.id)
-        OfflineOutboxStore.shared.lastRefusalMessage = "\(name): \(reason)"
+        guard followedAuditId != record.id else { return true }
+        let message = "\(name): \(reason)"
+        saidRefusal = (record.id, message)
+        OfflineOutboxStore.shared.lastRefusalMessage = message
         return true
     }
 

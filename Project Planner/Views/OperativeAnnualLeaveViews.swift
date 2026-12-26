@@ -434,6 +434,7 @@ private struct OperativeAnnualLeaveRequestsListView: View {
                         requesterName: personFor(booking: request)?.displayName ?? "Unknown",
                         conflictingApprovedOperatives: [],
                         canApprove: true,
+                        isDeciding: holidayStore.isDeciding(request),
                         onApprove: { approve(request) },
                         onDecline: { decline(request) }
                     )
@@ -448,7 +449,7 @@ private struct OperativeAnnualLeaveRequestsListView: View {
     }
 
     private func approve(_ request: HolidayBooking) {
-        guard let uid = firebaseBackend.currentUser?.uid, canDecide(request) else { return }
+        guard let uid = firebaseBackend.currentUser?.uid, canDecide(request), holidayStore.beginDecision(request) else { return }
         Task {
             if request.cancellationRequestedAt != nil {
                 let removed = await holidayStore.deleteBooking(request)
@@ -502,7 +503,7 @@ private struct OperativeAnnualLeaveRequestsListView: View {
     }
 
     private func decline(_ request: HolidayBooking) {
-        guard let uid = firebaseBackend.currentUser?.uid, canDecide(request) else { return }
+        guard let uid = firebaseBackend.currentUser?.uid, canDecide(request), holidayStore.beginDecision(request) else { return }
         if request.cancellationRequestedAt != nil {
             // Refuse the cancellation (§9): the leave stays approved; the requester is told
             // (`holidayDecisionRecipients`) and the other line managers (`lineManagerPeerRecipients`).
@@ -1015,6 +1016,7 @@ struct OperativeAnnualLeaveCalendarView: View {
                 .accessibilityIdentifier("operativeAnnualLeaveCalendar.decline")
                 .buttonStyle(.plain)
             }
+            .disabled(pendingBooking(on: day).map { holidayStore.isDeciding($0) } ?? false)
             // RULEBOOK §2: annual leave approval is online only.
             .onlineOnly(isOnline: smartCache.isOnline)
             }
@@ -1696,7 +1698,7 @@ struct OperativeAnnualLeaveCalendarView: View {
     private func approvePending(on day: Date) async {
         guard let booking = pendingBooking(on: day),
               let uid = firebaseBackend.currentUser?.uid,
-              canDecide(booking) else { return }
+              canDecide(booking), holidayStore.beginDecision(booking) else { return }
         isSaving = true
         defer { isSaving = false }
         let result = await holidayStore.approveBooking(booking, approvedByUserId: uid)
@@ -1726,7 +1728,7 @@ struct OperativeAnnualLeaveCalendarView: View {
     private func declinePending(on day: Date) async {
         guard let booking = pendingBooking(on: day),
               let uid = firebaseBackend.currentUser?.uid,
-              canDecide(booking) else { return }
+              canDecide(booking), holidayStore.beginDecision(booking) else { return }
         isSaving = true
         defer { isSaving = false }
         let result = await holidayStore.rejectBooking(booking, rejectedByUserId: uid)

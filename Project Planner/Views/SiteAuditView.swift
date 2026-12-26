@@ -1643,15 +1643,7 @@ private struct SiteAuditSubmitSuccessView: View {
         )
     }
 
-    private var headline: String {
-        guard uploadState.isSaved else { return "PDF ready" }
-        return isUpdate ? "Audit updated" : "Audit submitted"
-    }
-    private var subtitle: String {
-        guard uploadState.isSaved else { return uploadState.statusText }
-        return isUpdate ? "Changes saved · PDF ready" : "Saved · PDF ready"
-    }
-    private var navigationTitle: String { isUpdate ? "Audit updated" : "Audit submitted" }
+    private var pageText: (barTitle: String, headline: String, line: String?) { uploadState.pageText(isUpdate: isUpdate) }
 
     private var shareActivityItems: [Any] {
         if let pdfURL { return [pdfURL] }
@@ -1679,19 +1671,21 @@ private struct SiteAuditSubmitSuccessView: View {
                         PPIconTile(symbol: uploadState.isSaved ? "checkmark" : "icloud.and.arrow.up", family: .sites, size: 78, lifted: true)
                             .padding(.bottom, 6)
 
-                        Text(headline)
+                        Text(pageText.headline)
                             .font(.system(.title2, design: .rounded))
                             .fontWeight(.bold)
                             .multilineTextAlignment(.center)
-                        HStack(spacing: 6) {
-                            if uploadState == .uploading { ProgressView().controlSize(.small) }
-                            Text(subtitle)
-                                .font(.subheadline)
-                                .foregroundStyle(SiteAuditColors.textSecondary)
-                                .multilineTextAlignment(.center)
+                        if let line = pageText.line {
+                            HStack(spacing: 6) {
+                                if uploadState == .uploading { ProgressView().controlSize(.small) }
+                                Text(line)
+                                    .font(.subheadline)
+                                    .foregroundStyle(SiteAuditColors.textSecondary)
+                                    .multilineTextAlignment(.center)
+                            }
+                            .accessibilityElement(children: .combine)
+                            .accessibilityIdentifier("siteAuditSubmitSuccess.uploadStatus")
                         }
-                        .accessibilityElement(children: .combine)
-                        .accessibilityIdentifier("siteAuditSubmitSuccess.uploadStatus")
                         if let error = uploadState.errorText {
                             Text(error)
                                 .font(.footnote)
@@ -1773,9 +1767,12 @@ private struct SiteAuditSubmitSuccessView: View {
                 .padding(.bottom, 24)
             }
             .siteAuditScreenBackground()
-            .navigationTitle(navigationTitle)
+            .navigationTitle(pageText.barTitle)
             .navigationBarTitleDisplayMode(.inline)
             .ppNavyNavigationBar()
+            // This page says itself why a change was not saved, so the message for it is not shown as well.
+            .onAppear { queue.follow(auditId) }
+            .onDisappear { queue.follow(nil) }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     SiteAuditIconCircleButton(systemName: "xmark", onNavy: true, action: onDone)

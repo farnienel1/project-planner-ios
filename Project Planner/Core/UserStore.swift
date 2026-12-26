@@ -24,7 +24,7 @@ class UserStore: ObservableObject {
             refreshJobAccessContext()
             // RULEBOOK §8: the signed-in person's own pay profile (`currentUserWithPay`, `OwnPayOverlay.swift`).
             scheduleOwnPayOverlay()
-            readRosterPayAgainAtNewLevel(oldValue)
+            readRosterPayAgainAtNewLevel()
         }
     }
     /// When set, tab visibility and `can*` helpers use a simulated role. Identity and Firestore still use `currentUser`.
@@ -54,6 +54,8 @@ class UserStore: ObservableObject {
     }
     /// Bumped by every roster change, so an overlay that finishes after a newer roster arrived is dropped.
     private var privatePayOverlayGeneration = 0
+    /// The signed-in person as the people's pay was last asked for (`FirebaseBackend.payReader`).
+    private var rosterPayReadAs: AppUser?
     /// True while the overlay's own result is being published (it must not schedule another read).
     private var publishingPrivatePayOverlay = false
     /// Whether the roster's pay can be priced (`privatePay` on): ready, or loading (no answer yet for this set of
@@ -222,6 +224,7 @@ class UserStore: ObservableObject {
     func schedulePrivatePayOverlay(attempt: Int = 0) {
         guard !publishingPrivatePayOverlay else { return }
         privatePayOverlayGeneration &+= 1
+        rosterPayReadAs = firebaseBackend?.payReader
         guard SecuritySwitchContext.privatePay, let firebaseBackend, !organizationUsers.isEmpty,
               let orgId = firebaseBackend.currentOrganization?.firestoreDocumentId, !orgId.isEmpty else {
             rosterPayReadInFlight = false
@@ -289,9 +292,12 @@ class UserStore: ObservableObject {
     /// Whose pay is read follows the signed-in person's level and toggles (`payProfileReadPlan`). In a company that is not
     /// their own those can answer after the people list (`OtherCompanyPay.reader`): the people's pay is then read again, and
     /// is loading until it answers. In their own company their row on the people list brings the change (`organizationUsers`).
-    private func readRosterPayAgainAtNewLevel(_ before: AppUser?) {
-        guard let before, let now = currentUser, before.id == now.id, firebaseBackend?.deviceSessionProfile?.id == now.id,
-              OtherCompanyPay.levelChanged(from: before, to: now) else { return }
+    private func readRosterPayAgainAtNewLevel() {
+        guard let now = currentUser, let firebaseBackend, firebaseBackend.deviceSessionProfile?.id == now.id,
+              OtherCompanyPay.readsAgain(
+                  last: rosterPayReadAs, next: firebaseBackend.payReader, profile: now,
+                  organizationId: firebaseBackend.currentOrganization?.firestoreDocumentId
+              ) else { return }
         rosterPayProfileCache = nil
         schedulePrivatePayOverlay()
     }

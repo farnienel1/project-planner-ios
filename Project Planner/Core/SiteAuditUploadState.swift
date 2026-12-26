@@ -82,6 +82,17 @@ nonisolated enum SiteAuditUploadState: Equatable, Sendable {
         }
     }
 
+    /// The page after Submit: its bar title, its headline and the line under it. A change that is not saved has one title and,
+    /// under it, its reason (`errorText`).
+    func pageText(isUpdate: Bool) -> (barTitle: String, headline: String, line: String?) {
+        let done = isUpdate ? "Audit updated" : "Audit submitted"
+        switch self {
+        case .saved: return (done, done, isUpdate ? "Changes saved · PDF ready" : "Saved · PDF ready")
+        case .refused: return ("", statusText, nil)
+        default: return (done, "PDF ready", statusText)
+        }
+    }
+
     var showsRetryButton: Bool {
         switch self {
         case .failedWillRetry, .needsRetry: return true

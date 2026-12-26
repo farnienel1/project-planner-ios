@@ -873,6 +873,7 @@ struct HolidayView: View {
                     .foregroundStyle(.white)
                     .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
             }
+            .disabled(holidayStore.isDeciding(request))
             // RULEBOOK §2: annual leave approval is online only.
             .onlineOnly(isOnline: smartCache.isOnline)
         }
@@ -2051,7 +2052,7 @@ struct HolidayView: View {
     }
 
     private func approveRequest(_ request: HolidayBooking) {
-        guard let uid = firebaseBackend.currentUser?.uid, canDecide(request) else { return }
+        guard let uid = firebaseBackend.currentUser?.uid, canDecide(request), holidayStore.beginDecision(request) else { return }
         Task {
             if request.cancellationRequestedAt != nil {
                 let removed = await holidayStore.deleteBooking(request)
@@ -2133,7 +2134,7 @@ struct HolidayView: View {
     }
 
     private func declineRequest(_ request: HolidayBooking, reason: String = "") {
-        guard let uid = firebaseBackend.currentUser?.uid, canDecide(request) else { return }
+        guard let uid = firebaseBackend.currentUser?.uid, canDecide(request), holidayStore.beginDecision(request) else { return }
         if request.cancellationRequestedAt != nil {
             refuseCancellation(request, actorUserId: uid)
             return
@@ -2508,6 +2509,8 @@ struct HolidayRequestRowView: View {
     let requesterName: String
     let conflictingApprovedOperatives: [String]
     let canApprove: Bool
+    /// A decision waits for its answer (`HolidayStore.isDeciding`): both buttons are off.
+    var isDeciding = false
     let onApprove: () -> Void
     let onDecline: () -> Void
     @EnvironmentObject private var smartCache: SmartCacheService
@@ -2562,6 +2565,7 @@ struct HolidayRequestRowView: View {
                     }
                         .accessibilityIdentifier("holidayRequestRow.decline")
                 }
+                .disabled(isDeciding)
                 // RULEBOOK §2: annual leave approval is online only.
                 .onlineOnly(isOnline: smartCache.isOnline)
             } else {

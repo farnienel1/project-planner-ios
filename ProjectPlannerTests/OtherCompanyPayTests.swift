@@ -153,6 +153,27 @@ final class OtherCompanyPayTests: XCTestCase {
         XCTAssertFalse(OtherCompanyPay.levelChanged(from: listed, to: seen), "nothing is read again for another change")
     }
 
+    /// Every reload puts the profile of their own company first: pay already shown stays, and is read again only when the
+    /// level here is another one than it was read for.
+    func testPayIsReadAgainOnlyForAnotherLevelHere() {
+        let listed = person("U-ME", home: "TEST-B")
+        var here = listed
+        here.role = .admin
+        here.permissions = UserPermissions(adminAccess: true)
+        var home = here
+        home.organizationId = "TEST-B"
+        func again(_ last: AppUser?, _ next: AppUser?, _ profile: AppUser) -> Bool {
+            OtherCompanyPay.readsAgain(last: last, next: next, profile: profile, organizationId: open)
+        }
+        XCTAssertTrue(again(listed, here, here), "read before the level here was known")
+        XCTAssertFalse(again(listed, here, home), "the profile of their own company says nothing")
+        XCTAssertFalse(again(here, here, home))
+        XCTAssertFalse(again(here, here, here), "a reload")
+        XCTAssertTrue(again(here, listed, listed), "no longer an admin here")
+        XCTAssertFalse(again(nil, here, here), "nothing was read yet")
+        XCTAssertFalse(again(person("U-OLD", home: nil), here, here), "somebody else")
+    }
+
     // MARK: Edit user
 
     func testARateNeedsATypeHere() {

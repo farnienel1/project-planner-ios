@@ -456,6 +456,7 @@ struct TasksDetailView: View {
                     request: request,
                     requesterName: requesterName(for: request),
                     isCancellationRequest: request.cancellationRequestedAt != nil,
+                    isDeciding: holidayStore.isDeciding(request),
                     onApprove: { approveHolidayRequest(request) },
                     onDecline: { declineHolidayRequest(request) }
                 )
@@ -532,7 +533,7 @@ struct TasksDetailView: View {
     }
 
     private func approveHolidayRequest(_ request: HolidayBooking) {
-        guard let uid = userStore.currentUser?.id, canDecideHoliday(request) else { return }
+        guard let uid = userStore.currentUser?.id, canDecideHoliday(request), holidayStore.beginDecision(request) else { return }
         Task {
             let name = userStore.currentUser?.fullName ?? userStore.currentUser?.email ?? "Manager"
             if request.cancellationRequestedAt != nil {
@@ -567,7 +568,7 @@ struct TasksDetailView: View {
     }
 
     private func declineHolidayRequest(_ request: HolidayBooking) {
-        guard let uid = userStore.currentUser?.id, canDecideHoliday(request) else { return }
+        guard let uid = userStore.currentUser?.id, canDecideHoliday(request), holidayStore.beginDecision(request) else { return }
         Task {
             if request.cancellationRequestedAt != nil {
                 // Refuse the cancellation: the leave stays approved (`holidayDecisionRecipients` is told).
@@ -1032,6 +1033,8 @@ private struct HolidayApprovalTaskCard: View {
     let request: HolidayBooking
     let requesterName: String
     let isCancellationRequest: Bool
+    /// A decision waits for its answer (`HolidayStore.isDeciding`): both buttons are off.
+    let isDeciding: Bool
     let onApprove: () -> Void
     let onDecline: () -> Void
     @EnvironmentObject private var smartCache: SmartCacheService
@@ -1071,6 +1074,7 @@ private struct HolidayApprovalTaskCard: View {
                     .buttonStyle(.borderedProminent)
                     .tint(.green)
             }
+            .disabled(isDeciding)
             // RULEBOOK §2: annual leave approval is online only.
             .onlineOnly(isOnline: smartCache.isOnline)
         }

@@ -98,6 +98,53 @@ final class SiteAuditEditSaveTests: XCTestCase {
         XCTAssertFalse(state.showsRetryButton)
     }
 
+    /// The page after Submit: a change that is not saved has that one title, and its reason once.
+    func testThePageAfterSubmitHasOneTitleForARefusal() {
+        func page(_ state: SiteAuditUploadState, isUpdate: Bool) -> [String?] {
+            let text = state.pageText(isUpdate: isUpdate)
+            return [text.barTitle, text.headline, text.line]
+        }
+        XCTAssertEqual(page(.refused(reason: "Keep one photo."), isUpdate: true), ["", "Change not saved", nil])
+        // As before.
+        XCTAssertEqual(page(.saved, isUpdate: true), ["Audit updated", "Audit updated", "Changes saved · PDF ready"])
+        XCTAssertEqual(page(.saved, isUpdate: false), ["Audit submitted", "Audit submitted", "Saved · PDF ready"])
+        XCTAssertEqual(page(.uploading, isUpdate: true), ["Audit updated", "PDF ready", SiteAuditUploadState.uploading.statusText])
+        XCTAssertEqual(page(.uploading, isUpdate: false), ["Audit submitted", "PDF ready", SiteAuditUploadState.uploading.statusText])
+    }
+
+    /// While that page is open it says the reason, and the message does not say it again.
+    func testTheReasonIsOnThePageOrInTheMessage() async throws {
+        let queue = SiteAuditOfflineStore.shared, outbox = OfflineOutboxStore.shared
+        let change = audit(items: [item(first, "One", "u1")])
+        let id = change.id
+        defer {
+            queue.follow(nil)
+            queue.remove(id: id)
+            outbox.lastRefusalMessage = nil
+        }
+        outbox.lastRefusalMessage = nil
+        func refuse() async throws {
+            try await queue.enqueue(audit: change, organizationId: "TEST-org", draftItems: [], opened: change)
+            let record = try XCTUnwrap(queue.pending.first { $0.id == id })
+            XCTAssertTrue(queue.removeRefusedChange(record, error: RecordDeletedElsewhereError(collection: "siteAudits", documentId: "TEST-A")))
+            XCTAssertEqual(queue.refusedText[id], RecordDeletedElsewhereError.message)
+        }
+        queue.follow(id)
+        try await refuse()
+        XCTAssertNil(outbox.lastRefusalMessage)
+
+        queue.follow(nil)
+        try await refuse()
+        XCTAssertNotNil(outbox.lastRefusalMessage, "the page is closed")
+        queue.follow(UUID())
+        XCTAssertNotNil(outbox.lastRefusalMessage, "another audit's page")
+        queue.follow(id)
+        XCTAssertNil(outbox.lastRefusalMessage, "refused just before its page was there")
+        outbox.lastRefusalMessage = "Another change."
+        queue.follow(id)
+        XCTAssertEqual(outbox.lastRefusalMessage, "Another change.")
+    }
+
     func testAFinalRefusalIsSaidOnceAndLeavesTheQueue() async throws {
         let queue = SiteAuditOfflineStore.shared
         let id = UUID(uuidString: "DDDDDDDD-0000-4000-8000-000000000004")!

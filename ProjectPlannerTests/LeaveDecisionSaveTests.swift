@@ -98,6 +98,45 @@ final class LeaveDecisionSaveTests: XCTestCase {
         XCTAssertEqual(refused.looks, 0)
     }
 
+    /// A second tap while the answer is awaited sends nothing: it would be told that somebody else already decided.
+    func testASecondTapWaitsForTheAnswer() async throws {
+        let store = HolidayStore()
+        func request(_ asksToCancel: Bool) -> HolidayBooking {
+            var booking = HolidayBooking(
+                organizationId: "TEST-org", userId: "U", operativeId: nil, startDate: Date(timeIntervalSince1970: 1_800_000_000),
+                endDate: Date(timeIntervalSince1970: 1_800_000_000), status: asksToCancel ? .approved : .pending, timeSlot: .fullDay,
+                approvedByUserId: nil
+            )
+            if asksToCancel { booking.cancellationRequestedAt = Date(timeIntervalSince1970: 1_790_000_000) }
+            return booking
+        }
+        let leave = request(false), other = request(false), cancellation = request(true)
+        // Every way a decision ends, here without a connection to send it on: the buttons are back.
+        let decisions: [(HolidayBooking, () async -> Void)] = [
+            (leave, { await store.approveBooking(leave, approvedByUserId: "M") }),
+            (leave, { await store.rejectBooking(leave, rejectedByUserId: "M") }),
+            (cancellation, { await store.deleteBooking(cancellation) }),
+            (cancellation, { await store.refuseCancellation(cancellation) }),
+        ]
+        for (booking, decide) in decisions {
+            XCTAssertFalse(store.isDeciding(booking))
+            XCTAssertTrue(store.beginDecision(booking))
+            XCTAssertTrue(store.isDeciding(booking))
+            XCTAssertFalse(store.beginDecision(booking), "the second tap")
+            XCTAssertFalse(store.isDeciding(other), "another request can be decided")
+            await decide()
+            XCTAssertFalse(store.isDeciding(booking))
+        }
+
+        // Each place that sends a decision asks first.
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        for (name, places) in [("HolidayView", 2), ("TasksDetailView", 2), ("OperativeAnnualLeaveViews", 4)] {
+            let text = try String(contentsOf: root.appendingPathComponent("Project Planner/Views/\(name).swift"), encoding: .utf8)
+            XCTAssertEqual(text.components(separatedBy: "holidayStore.beginDecision(").count - 1, places, name)
+            XCTAssertTrue(text.contains("holidayStore.isDeciding("), name)
+        }
+    }
+
     /// Online only: offline nothing is written or kept for later, and the request stays as it was.
     func testOfflineADecisionIsRefused() async throws {
         XCTAssertFalse(OfflinePolicy.isEnabled(.annualLeaveApproval, isOnline: false))

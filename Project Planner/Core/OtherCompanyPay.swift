@@ -122,6 +122,15 @@ enum OtherCompanyPay {
         before.role != now.role || before.permissions != now.permissions || before.isSuperAdmin != now.isSuperAdmin
     }
 
+    /// Whether the people's pay is read again: the signed-in person's profile in the open company is in (`profile`), and the
+    /// pay was last read for them (`last`) at another level than it would be now (`next`). The profile of their own company,
+    /// which every reload puts first, decides nothing.
+    static func readsAgain(last: AppUser?, next: AppUser?, profile: AppUser, organizationId: String?) -> Bool {
+        guard let last, let next, last.id == profile.id, next.id == profile.id,
+              organizationIdsMatch(profile.organizationId, organizationId) else { return false }
+        return levelChanged(from: last, to: next)
+    }
+
     /// Why a save may not touch their pay in the open company, else nil. Always nil for people of the open company.
     static func saveRefusal(_ record: AppUser) -> String? {
         switch record.otherCompanyPay?.read {
