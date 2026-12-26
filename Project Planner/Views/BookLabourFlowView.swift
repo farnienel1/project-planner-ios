@@ -2162,6 +2162,8 @@ struct BookLabourFlowView: View {
                             otMultiplierOverride: storedRate
                         )
                         saveResults.append(result)
+                        // RULEBOOK §37: a refused booking tells nobody (as Scheduling); one kept for later does.
+                        guard result.keepsBooking else { continue }
                     }
                     await notificationService.notifyBookedUsers(
                         projectName: project.siteName,
@@ -2338,13 +2340,16 @@ struct BookLabourFlowView: View {
                     otMultiplierOverride: otMultiplierOverride
                 )
             }
-            await notificationService.notifyBookedUsers(
-                projectName: project.siteName,
-                bookedBy: userStore.currentUser?.fullName ?? userStore.currentUser?.email ?? "Unknown User",
-                recipients: [.init(operativeId: operative.id, dates: [day])],
-                projectId: project.id,
-                catalogue: project.isSmallWorksDocument ? "smallWorks" : "projects"
-            )
+            // RULEBOOK §37: a refused booking tells nobody (as Scheduling); one kept for later does.
+            if saveResult.keepsBooking {
+                await notificationService.notifyBookedUsers(
+                    projectName: project.siteName,
+                    bookedBy: userStore.currentUser?.fullName ?? userStore.currentUser?.email ?? "Unknown User",
+                    recipients: [.init(operativeId: operative.id, dates: [day])],
+                    projectId: project.id,
+                    catalogue: project.isSmallWorksDocument ? "smallWorks" : "projects"
+                )
+            }
             ScheduleChangeNotifier.postBookingStoreDidChange()
             let finalResult = saveResult
             await MainActor.run {

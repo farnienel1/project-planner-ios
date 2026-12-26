@@ -1870,14 +1870,17 @@ struct ProjectDetailView: View {
             let projectId = project.id
             let catalogue = project.isSmallWorksDocument ? "smallWorks" : "projects"
             let recipients: [NotificationService.BookedUserRecipient] = [.init(operativeId: operative.id, dates: [request.day])]
-            Task {
-                await service.notifyBookedUsers(
-                    projectName: projectName,
-                    bookedBy: bookedByName,
-                    recipients: recipients,
-                    projectId: projectId,
-                    catalogue: catalogue
-                )
+            // RULEBOOK §37: a refused booking tells nobody (as Scheduling); one kept for later does.
+            if saveResult.keepsBooking {
+                Task {
+                    await service.notifyBookedUsers(
+                        projectName: projectName,
+                        bookedBy: bookedByName,
+                        recipients: recipients,
+                        projectId: projectId,
+                        catalogue: catalogue
+                    )
+                }
             }
         case .managerSiteBookings(let userId, let locationType):
             let booking = ManagerSiteBooking(
