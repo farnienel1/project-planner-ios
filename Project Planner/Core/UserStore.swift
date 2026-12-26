@@ -2427,24 +2427,38 @@ class UserStore: ObservableObject {
     
     /// RULEBOOK 1.10.0 §11: `userDeleteRefusal(actor, target, { roster, creatorUserId })` — only an admin or super
     /// admin outside operative mode deletes; never themselves, the super admin or the company owner; an admin who is
-    /// not super admin deletes only people who are not admins. Nil when the delete may go ahead.
-    func userDeleteRefusalMessage(targetUser: AppUser, actingUser: AppUser) -> String? {
-        let roster = RulebookPeople.roster(organizationUsers)
-        let options: [String: Any] = [
-            "roster": roster,
-            "creatorUserId": firebaseBackend?.currentOrganization?.creatorUserId ?? NSNull(),
-            // RULEBOOK 1.31.0 (owner decision 7): a manager with the Operatives permission deletes operatives only.
-            "actorManagesOperatives": actorManagesOperativesOnly,
-        ]
+    /// not super admin deletes only people who are not admins. 1.179.0: never somebody whose own company is another one
+    /// (`other_company`), because a delete takes their whole account. `homeOrganizationId` is the company their account
+    /// names when it was just read, else the one on the list. Nil when the delete may go ahead.
+    func userDeleteRefusalMessage(targetUser: AppUser, actingUser: AppUser, homeOrganizationId: String? = nil) -> String? {
+        let organization = firebaseBackend?.currentOrganization
+        return Self.userDeleteRefusalMessage(
+            targetUser: targetUser, actingUser: actingUser,
+            homeOrganizationId: homeOrganizationId ?? targetUser.storedOrganizationId,
+            options: [
+                "roster": RulebookPeople.roster(organizationUsers),
+                "creatorUserId": organization?.creatorUserId ?? NSNull(),
+                "organizationId": organization?.firestoreDocumentId ?? NSNull(),
+                // RULEBOOK 1.31.0 (owner decision 7): a manager with the Operatives permission deletes operatives only.
+                "actorManagesOperatives": actorManagesOperativesOnly,
+            ]
+        )
+    }
+
+    /// `userDeleteRefusal`, in the words of `userDeleteRefusalText`.
+    static func userDeleteRefusalMessage(
+        targetUser: AppUser, actingUser: AppUser, homeOrganizationId: String?, options: [String: Any]
+    ) -> String? {
+        var target = userDeletePerson(targetUser)
+        if let homeOrganizationId { target["homeOrganizationId"] = homeOrganizationId }
         guard let raw = CanonicalBusinessEngine.callJSON(
-            "userDeleteRefusal",
-            arguments: [Self.userDeletePerson(actingUser), Self.userDeletePerson(targetUser), options]
+            "userDeleteRefusal", arguments: [userDeletePerson(actingUser), target, options]
         ) else {
             return "Couldn't check who may delete this person: the rules did not load. Try again."
         }
         guard let code = raw as? String else { return nil }
-        let messages = CanonicalBusinessEngine.constant("USER_DELETE_REFUSAL_MESSAGES", as: [String: String].self) ?? [:]
-        return messages[code] ?? "You do not have permission to delete this user."
+        return CanonicalBusinessEngine.callJSON("userDeleteRefusalText", arguments: [code, targetUser.firstName]) as? String
+            ?? "You do not have permission to delete this user."
     }
 
     /// The `userDeleteWrites` input, as web `lib/stores/userStore.ts` `deleteUser` builds it. RULEBOOK 1.31.0:
@@ -2970,6 +2984,15 @@ class UserStore: ObservableObject {
                     // person's former-person record (only what it carries — review of #370 M1). A failed read stops the
                     // delete (web `getDoc` throws); a record is never built from nothing.
                     let storedUser = try await db.collection("users").document(userId).getDocument(source: .server).data() ?? [:]
+                    // Asked again with the company the account names now (web `deleteUser`): a list kept on this phone may not
+                    // know it, and this company's details of them would go before the server refuses the account.
+                    if let refusal = userDeleteRefusalMessage(
+                        targetUser: user, actingUser: currentUser,
+                        homeOrganizationId: organizationIdFromFirestore(storedUser["organizationId"])
+                    ) {
+                        errorMessage = refusal
+                        return nil
+                    }
                     // Web `deleteUser`: the person's ids for the row and booking reads are their own id and the stored
                     // `formerUserIds` (not same-email sibling documents). `userDeleteWrites` still gets the full person.
                     let ids = Self.deleteReadPersonIds(userId: userId, stored: storedUser)
