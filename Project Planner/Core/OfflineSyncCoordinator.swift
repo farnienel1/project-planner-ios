@@ -434,16 +434,17 @@ enum OfflineSyncCoordinator {
             if MaterialRequestEmailPayload.requestIdValue(request.requestId) == nil {
                 request.requestId = entry.entityId
             }
+            var refused: [String] = []
             #if DEBUG
             if let seam = replayTestSeam {
                 try await seam.sendMaterialRequest(request, entry.organizationId)
             } else {
-                try await firebaseBackend.sendMaterialRequest(request, organizationId: entry.organizationId)
+                refused = try await firebaseBackend.sendMaterialRequest(request, organizationId: entry.organizationId)
             }
             #else
-            try await firebaseBackend.sendMaterialRequest(request, organizationId: entry.organizationId)
+            refused = try await firebaseBackend.sendMaterialRequest(request, organizationId: entry.organizationId)
             #endif
-            if let record = payload.sendRecord {
+            if let record = payload.sendRecord?.leavingOut(refused: refused) {
                 do {
                     try await firebaseBackend.saveMaterialSendRecord(record, organizationId: entry.organizationId)
                 } catch {

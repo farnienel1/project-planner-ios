@@ -12104,7 +12104,8 @@ extension FirebaseBackend {
     /// Launch checklist 3.1: one `sendEmail` call (template `material_request`) for every recipient. The function sends
     /// one message per recipient with the signed-in user in CC (`ccCaller`), as "<user> via Project Planner"
     /// (`fromCaller`), Reply-To the user, and renders the subject and body with web's builder. No separate "Copy:" email.
-    func sendMaterialRequest(_ request: MaterialOrderRequest, organizationId: String) async throws {
+    /// Returns the addresses it refused while others went: they belong in no send record.
+    func sendMaterialRequest(_ request: MaterialOrderRequest, organizationId: String) async throws -> [String] {
         let orgId = try await resolveOrganizationIdForMaterials(preferredOrganizationId: organizationId)
         let senderEmail = (currentUser?.email ?? request.senderEmail).trimmingCharacters(in: .whitespacesAndNewlines)
         let result: MaterialRequestEmailResult
@@ -12137,6 +12138,7 @@ extension FirebaseBackend {
         } catch {
             print("🔥🔥🔥 DEBUG: [materials/send] email sent; material status write failed: \(error.localizedDescription)")
         }
+        return result.failed
     }
 
     // MARK: - Material send history

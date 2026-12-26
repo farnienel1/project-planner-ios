@@ -66,23 +66,26 @@ enum MaterialOfflineService {
     /// queued, so it can never go out hours later. A dropped connection or a timeout is retried straight away with the
     /// same `requestId` (`MaterialRequestSendRetry`); when that still fails the person is told and presses Send again
     /// (the same email reuses its request id, `MaterialRequestRetryIds`, so it is never sent twice).
+    /// `refused` are the addresses the email service refused while others went: left out of the send record, for the
+    /// sheet to name (owner, 26 Dec, point 2).
     static func sendMaterialRequest(
         _ request: MaterialOrderRequest,
         sendRecord: MaterialSendRecord?,
         organizationId: String,
         firebaseBackend: FirebaseBackend,
         isOnline: Bool
-    ) async throws -> MaterialOfflineSaveResult {
+    ) async throws -> (result: MaterialOfflineSaveResult, refused: [String]) {
         try OfflinePolicy.requireAvailable(.sendMaterialRequest, isOnline: isOnline)
 
         // Only a request with an id is retried: without one the function cannot tell a retry from a new send.
         let canRetry = MaterialRequestEmailPayload.requestIdValue(request.requestId) != nil
         var lastError: Error?
+        var refused: [String] = []
         let outcome: MaterialRequestSendRetry.Outcome
         do {
             outcome = try await MaterialRequestSendRetry.perform(isOnline: isOnline, canRetry: canRetry) {
                 do {
-                    try await firebaseBackend.sendMaterialRequest(request, organizationId: organizationId)
+                    refused = try await firebaseBackend.sendMaterialRequest(request, organizationId: organizationId)
                 } catch {
                     lastError = error
                     throw error
@@ -94,14 +97,14 @@ enum MaterialOfflineService {
         }
         switch outcome {
         case .sent:
-            if let sendRecord {
+            if let sendRecord = sendRecord?.leavingOut(refused: refused) {
                 do {
                     try await firebaseBackend.saveMaterialSendRecord(sendRecord, organizationId: organizationId)
                 } catch {
                     print("🔥🔥🔥 DEBUG: [materials/send] email sent; send-record write failed: \(error.localizedDescription)")
                 }
             }
-            return .syncedImmediately
+            return (.syncedImmediately, refused)
         case .queue:
             // Not queued any more (online only). "Still sending" keeps its own message; anything else is a
             // connection problem the person retries when back online.

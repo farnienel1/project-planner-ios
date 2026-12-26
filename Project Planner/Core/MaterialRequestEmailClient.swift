@@ -277,6 +277,21 @@ enum MaterialRequestEmailPayload {
     }
 }
 
+extension MaterialSendRecord {
+    /// The record without the addresses the email service refused (`failed`), taken out before it is written: a send record
+    /// is written once, so nobody could put it right later. Addresses are compared as web does (`materialRecipientEmailKey`).
+    func leavingOut(refused: [String]) -> MaterialSendRecord {
+        guard !refused.isEmpty else { return self }
+        func key(_ email: String) -> String {
+            CanonicalBusinessEngine.callJSON("materialRecipientEmailKey", arguments: [email]) as? String ?? email
+        }
+        let keys = Set(refused.map(key))
+        var record = self
+        record.recipients.removeAll { keys.contains(key($0.email)) }
+        return record
+    }
+}
+
 /// Request ids of material emails that have not been confirmed sent yet (an online timeout, a refusal), by content
 /// signature, for this app session. The next Send press of the same email reuses the id, so the function answers
 /// from the first send instead of emailing the wholesaler again; a changed email gets a new id. Cleared on success.

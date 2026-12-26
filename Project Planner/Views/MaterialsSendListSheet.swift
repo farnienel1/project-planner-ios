@@ -68,6 +68,8 @@ struct MaterialsSendListSheet: View {
         var queuedWhileOnline = false
         /// The request carries a `requestId`, so the function never emails it twice.
         var hasRequestId = true
+        /// Addresses the email service refused while the others went: not counted in `recipientCount`, named on their own.
+        var refused: [String] = []
     }
 
     var body: some View {
@@ -742,7 +744,7 @@ struct MaterialsSendListSheet: View {
             }
             let wasOnline = smartCache.isOnline
             do {
-                let result = try await MaterialOfflineService.sendMaterialRequest(
+                let (result, refused) = try await MaterialOfflineService.sendMaterialRequest(
                     request,
                     sendRecord: sendRecord,
                     organizationId: organizationId,
@@ -772,7 +774,8 @@ struct MaterialsSendListSheet: View {
                     sendConfirmation = SendConfirmationState(
                         requestType: type,
                         itemCount: items.count,
-                        recipientCount: contacts.count
+                        recipientCount: sendRecord.leavingOut(refused: refused).recipients.count,
+                        refused: refused
                     )
                     NotificationCenter.default.post(
                         name: NSNotification.Name("materialSendHistoryDidChange"),
@@ -1074,6 +1077,11 @@ struct MaterialsSendConfirmationView: View {
         return "Sent to \(recipients) · \(items)"
     }
 
+    /// The addresses that did not get it (the email service gives no reason), so nobody waits for an answer from them.
+    static func refusedLine(_ confirmation: MaterialsSendListSheet.SendConfirmationState) -> String? {
+        confirmation.refused.isEmpty ? nil : "Not sent to \(confirmation.refused.joined(separator: ", "))"
+    }
+
     /// The warning box under a queued send, so "not sent yet" cannot be missed.
     static func queuedWarning(_ confirmation: MaterialsSendListSheet.SendConfirmationState) -> String? {
         guard confirmation.queuedForSync else { return nil }
@@ -1104,6 +1112,12 @@ struct MaterialsSendConfirmationView: View {
             Text(Self.detail(confirmation))
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
+            if let refused = Self.refusedLine(confirmation) {
+                Text(refused)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.orange)
+                    .accessibilityIdentifier("materialsSendConfirmation.refused")
+            }
             if let warning = Self.queuedWarning(confirmation) {
                 HStack(alignment: .top, spacing: 10) {
                     Image(systemName: "icloud.and.arrow.up")
