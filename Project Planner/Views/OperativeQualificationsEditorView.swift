@@ -713,7 +713,15 @@ struct OperativeQualificationsEditorView: View {
         )
         let savedExpiry = mapChanges.applied(expiry: stored.qualificationExpiryDates)
         let savedCertificates = mapChanges.applied(certificates: stored.qualificationCertificateURLs)
-        let qualificationRows = assignment.qualifications
+        // The list is sent as what was added and removed, never whole: a save waiting for a signal must not undo what
+        // somebody else changed meanwhile.
+        let listChanges = OperativeQualificationPatch.listChanges(
+            baselineIds: Set(baselineQualifications.map(\.id)),
+            editor: Array(selectedQualifications),
+            stored: Array(stored.qualifications)
+        )
+        let addedKeys = Set(listChanges.added.map { OperativeQualificationPatch.idKey($0.id) })
+        let addedRows = assignment.qualifications.filter { addedKeys.contains(OperativeQualificationPatch.idKey($0.id)) }
 
         var updatedOperative = stored
         updatedOperative.qualifications = Set(savedQualifications)
@@ -735,7 +743,8 @@ struct OperativeQualificationsEditorView: View {
                 try await backend.patchOperativeQualificationMaps(
                     operativeDocumentId: documentId,
                     organizationId: organizationId,
-                    qualifications: qualificationRows,
+                    added: addedRows,
+                    removedKeys: listChanges.removedKeys,
                     changes: mapChanges
                 )
             }
@@ -811,7 +820,8 @@ struct OperativeQualificationsEditorView: View {
                     try await backend.patchOperativeQualificationMaps(
                         operativeDocumentId: documentId,
                         organizationId: organizationId,
-                        qualifications: qualificationRows,
+                        added: [],
+                        removedKeys: [],
                         changes: certificateChanges
                     )
                 }

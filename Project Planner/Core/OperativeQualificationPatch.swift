@@ -3,7 +3,7 @@
 //  Project Planner
 //
 //  Builds the operative qualification write from the shared script.
-//  Assignments this editor loaded may be changed. Assignments it never loaded stay.
+//  Only what the person changed in this editor is written; every other assignment stays as it is stored.
 //
 
 import Foundation
@@ -15,13 +15,53 @@ enum OperativeQualificationPatch {
         var certificateURLs: [String: String]
     }
 
-    /// `baselineIds` are the qualification ids this editor loaded. A later assignment on the
-    /// operative that is not in that set is kept. An id the editor removed is not written back.
+    /// Which qualifications this save adds and removes: what the person did against the copy this editor OPENED
+    /// (`baselineIds`), judged with the stored row as this phone knows it now. An id this editor holds unchanged is
+    /// neither, so one another device removed meanwhile does not return and one it added is not taken away. Ids
+    /// compare without letter case and outer spaces, as on web (`operativeQualificationPatch`).
+    struct ListChanges: Equatable, Sendable {
+        /// New assignments the stored row does not have yet.
+        var added: [Qualification] = []
+        /// Ids the person took off, as `idKey`.
+        var removedKeys: Set<String> = []
+    }
+
+    nonisolated static func idKey(_ id: String) -> String {
+        id.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    static func listChanges(
+        baselineIds: Set<String>,
+        editor: [Qualification],
+        stored: [Qualification]
+    ) -> ListChanges {
+        let opened = Set(baselineIds.map(idKey)).subtracting([""])
+        let selected = Set(editor.map { idKey($0.id) })
+        let known = opened.union(stored.map { idKey($0.id) })
+        return ListChanges(
+            added: editor.filter { !idKey($0.id).isEmpty && !known.contains(idKey($0.id)) },
+            removedKeys: opened.subtracting(selected)
+        )
+    }
+
+    /// The rows of a stored `qualifications` array, exactly as they are stored, that name one of `keys` (`idKey`).
+    /// `arrayRemove` takes a row away only when it is given exactly that row.
+    nonisolated static func storedRows(_ stored: Any?, keys: Set<String>) -> [[String: Any]] {
+        guard !keys.isEmpty, let rows = stored as? [Any] else { return [] }
+        return rows.compactMap { $0 as? [String: Any] }.filter { row in
+            guard let id = row["id"] as? String else { return false }
+            return keys.contains(idKey(id))
+        }
+    }
+
+    /// The assignments after this save: the stored row, less what the person removed, plus what they added
+    /// (`listChanges`). `baselineIds` are the qualification ids this editor loaded.
     static func mergedWrite(
         stored: Maps,
         baselineIds: Set<String>,
         editor: Maps
     ) -> CanonicalBusinessEngine.CanonicalOperativeQualificationMaps? {
+        let list = listChanges(baselineIds: baselineIds, editor: editor.qualifications, stored: stored.qualifications)
         let baseline = Set(baselineIds.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })
         let selectedIds = editor.qualifications.map(\.id).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
         let selected = Set(selectedIds)
@@ -33,17 +73,14 @@ enum OperativeQualificationPatch {
         ) ?? []
         let removedIds = Array(Set(scriptRemoved).union(clearedAssignments))
         let previous = CanonicalBusinessEngine.CanonicalOperativeQualificationMaps(
-            qualifications: stored.qualifications.filter { qualification in
-                let id = qualification.id.trimmingCharacters(in: .whitespacesAndNewlines)
-                return !id.isEmpty && !baseline.contains(id)
-            }.map(row),
+            qualifications: stored.qualifications.filter { !list.removedKeys.contains(idKey($0.id)) }.map(row),
             qualificationExpiryDates: isoDates(stored.expiryDates.filter { entry in
                 !baseline.contains(entry.key.trimmingCharacters(in: .whitespacesAndNewlines))
             }),
             qualificationCertificateURLs: stored.certificateURLs
         )
         let next = CanonicalBusinessEngine.CanonicalOperativeQualificationNext(
-            qualifications: editor.qualifications.map(row),
+            qualifications: list.added.map(row),
             qualificationExpiryDates: isoDates(editor.expiryDates),
             qualificationCertificateURLs: editor.certificateURLs,
             removedCertificateIds: removedIds

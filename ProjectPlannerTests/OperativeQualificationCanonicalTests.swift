@@ -1,3 +1,4 @@
+import FirebaseFirestore
 import XCTest
 @testable import Project_Planner
 
@@ -173,6 +174,68 @@ final class OperativeQualificationCanonicalTests: XCTestCase {
         XCTAssertNil(merged?.qualificationCertificateURLs["Q-OLD"])
         XCTAssertNotNil(merged?.qualificationExpiryDates["Q-HIDDEN"])
         XCTAssertNil(merged?.qualificationExpiryDates["Q-OLD"])
+    }
+
+    private func qualification(_ id: String, _ name: String = "Card") -> Qualification {
+        let created = Date(timeIntervalSince1970: 1_767_312_000)
+        return Qualification(id: id, name: name, hasEndDate: false, createdAt: created, updatedAt: created)
+    }
+
+    /// A save that only changes a date or a certificate sends no list at all, so a save that waited for a signal does
+    /// not undo what the office added or removed meanwhile.
+    func testASaveThatDoesNotChangeTheListSendsNoList() {
+        let list = OperativeQualificationPatch.listChanges(
+            baselineIds: ["Q-CSCS"],
+            editor: [qualification("Q-CSCS")],
+            stored: [qualification("Q-CSCS"), qualification("Q-FIRST-AID")]
+        )
+        XCTAssertEqual(list, OperativeQualificationPatch.ListChanges())
+
+        var changes = OperativeQualificationPatch.MapChanges()
+        changes.setExpiry = ["Q-CSCS": Date(timeIntervalSince1970: 1_800_000_000)]
+        let updates = FirebaseBackend.qualificationMapUpdateFields(removedRows: [], addedRows: [], changes: changes)
+        XCTAssertEqual(updates.count, 1)
+        XCTAssertNil(updates[0]["qualifications"])
+        XCTAssertNotNil(updates[0]["updatedAt"])
+        XCTAssertEqual(updates[0].count, 2)
+    }
+
+    /// The list goes as what the person added and removed; a save that does both is two writes, the maps in the last.
+    func testAChangedListIsSentAsWhatWasAddedAndRemoved() {
+        let list = OperativeQualificationPatch.listChanges(
+            baselineIds: ["Q-CSCS", "Q-IPAF"],
+            editor: [qualification("Q-IPAF"), qualification("Q-NEW")],
+            stored: [qualification("Q-CSCS"), qualification("Q-IPAF"), qualification("Q-OFFICE")]
+        )
+        XCTAssertEqual(list.added.map(\.id), ["Q-NEW"])
+        XCTAssertEqual(list.removedKeys, ["q-cscs"])
+
+        var changes = OperativeQualificationPatch.MapChanges()
+        changes.removeExpiry = ["Q-CSCS"]
+        let both = FirebaseBackend.qualificationMapUpdateFields(
+            removedRows: [["id": "Q-CSCS"]], addedRows: [["id": "Q-NEW"]], changes: changes
+        )
+        XCTAssertEqual(both.map(\.count), [2, 3])
+        XCTAssertTrue(both.allSatisfy { $0["qualifications"] is FieldValue })
+        let removed = FirebaseBackend.qualificationMapUpdateFields(
+            removedRows: [["id": "Q-CSCS"]], addedRows: [], changes: changes
+        )
+        XCTAssertEqual(removed.map(\.count), [3])
+        XCTAssertTrue(removed[0]["qualifications"] is FieldValue)
+    }
+
+    /// `arrayRemove` needs the row as it is stored, every field of it; ids compare without letter case.
+    func testARemovedQualificationIsNamedByItsStoredRow() {
+        let stored: [Any] = [
+            ["id": "q-cscs", "name": "CSCS", "hasEndDate": true, "extra": 1] as [String: Any],
+            ["id": "Q-IPAF", "name": "IPAF"] as [String: Any],
+            "not a row",
+        ]
+        let rows = OperativeQualificationPatch.storedRows(stored, keys: ["q-cscs"])
+        XCTAssertEqual(rows.count, 1)
+        XCTAssertEqual(rows.first?.count, 4)
+        XCTAssertTrue(OperativeQualificationPatch.storedRows(stored, keys: []).isEmpty)
+        XCTAssertTrue(OperativeQualificationPatch.storedRows(nil, keys: ["q-cscs"]).isEmpty)
     }
 
     /// Scan pass 2 (23 Nov): a qualifications save on an operative deleted elsewhere is refused with the rulebook's

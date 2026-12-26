@@ -3872,19 +3872,20 @@ class FirebaseBackend: ObservableObject {
     /// Writes one qualifications save onto the operative document. Other fields stay.
     /// `operativeDocumentId` is the stored document id (`Operative.documentId`), never the in-memory UUID.
     ///
-    /// Review of #269: `qualifications` (the merged assignment list) is written whole, as before; the two maps are
-    /// written field by field with only this editor's changes (`OperativeQualificationPatch.changes`): a set key is
-    /// set, a removed key is deleted, and every other key — another device's, another spelling's — is left alone.
-    /// When the document does not exist on the server yet, the update fails with not-found and the save falls back to
-    /// a merge write of the set keys only (nothing to delete on a new document).
+    /// `qualifications` is written as what this save adds and removes (`arrayUnion` / `arrayRemove`), never whole, and
+    /// not at all when the list did not change: a save made without a signal is sent later, and a whole list would then
+    /// undo what somebody else added or removed meanwhile. The two maps are written field by field with only this
+    /// editor's changes (`OperativeQualificationPatch.changes`): a set key is set, a removed key is deleted, and every
+    /// other key — another device's, another spelling's — is left alone.
     func patchOperativeQualificationMaps(
         operativeDocumentId: String,
         organizationId: String,
-        qualifications rows: [CanonicalBusinessEngine.CanonicalAssignedQualificationRow],
+        added rows: [CanonicalBusinessEngine.CanonicalAssignedQualificationRow],
+        removedKeys: Set<String>,
         changes: OperativeQualificationPatch.MapChanges
     ) async throws {
         let orgId = try await ensureReadableOrganization(organizationId)
-        let qualifications: [[String: Any]] = rows.map { row in
+        let added: [[String: Any]] = rows.map { row in
             var fields: [String: Any] = [
                 "id": row.id,
                 "name": row.name,
@@ -3898,9 +3899,24 @@ class FirebaseBackend: ObservableObject {
             return fields
         }
         let ref = db.collection("organizations").document(orgId).collection("operatives").document(operativeDocumentId)
-        let fields = Self.qualificationMapUpdateFields(qualifications: qualifications, changes: changes)
+        // The rows to take away exactly as this phone holds them; its copy answers without a signal too.
+        var removedRows: [[String: Any]] = []
+        if !removedKeys.isEmpty {
+            let known: DocumentSnapshot
+            if let cached = try? await ref.getDocument(source: .cache) {
+                known = cached
+            } else {
+                known = try await ref.getDocument()
+            }
+            removedRows = OperativeQualificationPatch.storedRows(known.data()?["qualifications"], keys: removedKeys)
+        }
+        var updates = Self.qualificationMapUpdateFields(removedRows: removedRows, addedRows: added, changes: changes)
+        let last = updates.removeLast()
         do {
-            try await ref.updateData(fields)
+            // One write cannot remove from and add to the same list. Firestore sends writes in the order they are made,
+            // so the last one's answer is the save's answer.
+            for update in updates { ref.updateData(update, completion: nil) }
+            try await ref.updateData(last)
         } catch let error as NSError where error.domain == "FIRFirestoreErrorDomain" && error.code == 5 {
             // 5 = not-found: the operative was deleted elsewhere while this editor was open. RULEBOOK §1
             // (`editOfMissingDocumentIsRefused`): an edit of a missing document is refused, never re-created (a
@@ -3914,17 +3930,34 @@ class FirebaseBackend: ObservableObject {
             }
             throw error
         }
+        guard !removedKeys.isEmpty else { return }
+        // A list another device saved meanwhile holds the same qualification in another shape (times to another
+        // fraction of a second), which `arrayRemove` does not match. The server has answered, so look once more.
+        Task {
+            guard let now = try? await ref.getDocument(source: .server) else { return }
+            let left = OperativeQualificationPatch.storedRows(now.data()?["qualifications"], keys: removedKeys)
+            guard !left.isEmpty else { return }
+            try? await ref.updateData([
+                "qualifications": FieldValue.arrayRemove(left),
+                "updatedAt": Timestamp(date: Date()),
+            ])
+        }
     }
 
-    /// The field-path update of one qualifications save (`patchOperativeQualificationMaps`).
+    /// The updates of one qualifications save (`patchOperativeQualificationMaps`), in the order they are sent: one, or
+    /// two when the save both removes and adds a qualification. The maps' field paths are in the last.
     static func qualificationMapUpdateFields(
-        qualifications: [[String: Any]],
+        removedRows: [[String: Any]],
+        addedRows: [[String: Any]],
         changes: OperativeQualificationPatch.MapChanges
-    ) -> [AnyHashable: Any] {
-        var fields: [AnyHashable: Any] = [
-            "qualifications": qualifications,
-            "updatedAt": Timestamp(date: Date()),
-        ]
+    ) -> [[AnyHashable: Any]] {
+        var earlier: [[AnyHashable: Any]] = []
+        var fields: [AnyHashable: Any] = ["updatedAt": Timestamp(date: Date())]
+        if !removedRows.isEmpty { fields["qualifications"] = FieldValue.arrayRemove(removedRows) }
+        if !addedRows.isEmpty {
+            if !removedRows.isEmpty { earlier.append(fields) }
+            fields["qualifications"] = FieldValue.arrayUnion(addedRows)
+        }
         for (key, value) in changes.setExpiry {
             fields[FieldPath(["qualificationExpiryDates", key])] = Timestamp(date: value)
         }
@@ -3937,7 +3970,7 @@ class FirebaseBackend: ObservableObject {
         for key in changes.removeCertificates where changes.setCertificates[key] == nil {
             fields[FieldPath(["qualificationCertificateURLs", key])] = FieldValue.delete()
         }
-        return fields
+        return earlier + [fields]
     }
 
     /// `documentId` is the stored operative document id (`Operative.documentId`, stored case), never the in-memory UUID.
