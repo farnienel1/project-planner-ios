@@ -9,6 +9,7 @@
 import XCTest
 @testable import Project_Planner
 
+@MainActor
 final class MaterialCatalogueEditTests: XCTestCase {
 
     private func item() -> MaterialCatalogItem {
