@@ -197,6 +197,9 @@ struct WeeklyReportTimesheetFeed {
             row["timesheetSelfSigned"] = RulebookJSON.orNull(
                 CanonicalBusinessEngine.timesheetSelfSigned(user: RulebookPeople.person(user), roster: roster)
             )
+            // RULEBOOK 1.191.0 §7, §8: somebody whose own company is another one (`ownCompanyIsAnother`), as on their
+            // timesheet: what they signed is not priced again at the rate this company has today.
+            if user.otherCompanyPay != nil { row["otherCompanyPerson"] = true }
             return row
         }
     }
