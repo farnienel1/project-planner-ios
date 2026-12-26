@@ -1,8 +1,8 @@
 {
-  "rulebookVersion": "1.196.1",
-  "rulebookSha256": "bb1d6b30e5270197bbe66523864921f98a0588c44ff74c502013131e21a4fbc5",
-  "bundleSha256": "da85cd27695935d53e2b66b578db5c40919e0a6110acb783e5fd18440cdfb393",
-  "crossPlatformContractSha256": "810d071eb936cfa0a7dfc1c1349ba68ec7005731235fcdd038c2cba640cf7043",
+  "rulebookVersion": "1.197.0",
+  "rulebookSha256": "46e9fb91939265c04a778bf98713585051fa91c4f0e448dfee1f27a18112ff7a",
+  "bundleSha256": "cb114464a3426992eebeb7f78504784299c23cbd6d9574ea830afd700ec6feb1",
+  "crossPlatformContractSha256": "f68377a75576ffeeb3dce90da04c943788ead79273b0ed4dbbbfd7afde7f57a6",
   "dataParityFixtureSha256": "c2db4a64c22f36ddda48453c0d26da28fc802df9c8c93c0d876e8097a9eb176f",
   "exports": [
     "ACCOUNT_DELETE_WITH_COMPANY_MESSAGE",
@@ -2028,6 +2028,7 @@
     "jobScheduleLeaveMarks",
     "jobTaskLimitError",
     "jobTileBadges",
+    "jobTypeDeleteRefusal",
     "jobTypeDisplay",
     "jobTypeDisplayName",
     "jobTypeNameRefusal",

@@ -2044,6 +2044,7 @@ var ProjectPlannerCanonical = (() => {
     jobScheduleLeaveMarks: () => jobScheduleLeaveMarks,
     jobTaskLimitError: () => jobTaskLimitError,
     jobTileBadges: () => jobTileBadges,
+    jobTypeDeleteRefusal: () => jobTypeDeleteRefusal,
     jobTypeDisplay: () => jobTypeDisplay,
     jobTypeDisplayName: () => jobTypeDisplayName,
     jobTypeNameRefusal: () => jobTypeNameRefusal,
@@ -5129,8 +5130,9 @@ var ProjectPlannerCanonical = (() => {
         const id2 = typeof row4?.id === "string" ? row4.id.trim() : "";
         if (!id2 || id2 === uid) continue;
         if (String(row4.email ?? "").trim().toLowerCase() !== email) continue;
-        if (!sameOrg(row4.organizationId, org)) continue;
-        writes.push({ path: `users/${id2}`, kind: "userProfile", fields: { ...levelOnly } });
+        const namesNone = row4.accountNamesNoCompany === true;
+        if (!namesNone && !sameOrg(row4.organizationId, org)) continue;
+        if (!namesNone) writes.push({ path: `users/${id2}`, kind: "userProfile", fields: { ...levelOnly } });
         const listedKey = members ? Object.keys(members).find((key11) => key11.trim().toLowerCase() === id2.toLowerCase()) : void 0;
         if (listedKey && !listedKey.includes(".")) memberFields[`members.${listedKey}`] = kind;
       }
@@ -8572,6 +8574,7 @@ var ProjectPlannerCanonical = (() => {
     }
     return exportedAt;
   }
+  var timesheetSignaturesFrozen = (sheet) => sheet != null && (resolveTimesheetExportedAtMs(sheet) != null || resolveTimesheetExportedAtMs({ exportedAt: sheet.exportedAtMs, invoiceGeneratedAt: sheet.invoiceGeneratedAt }) != null);
   function timesheetLineReviewActionsAllowed(sheet) {
     if (!sheet) return true;
     return resolveTimesheetExportedAtMs(sheet) == null;
@@ -13358,10 +13361,10 @@ Replace the booking anyway?`,
   }
   function timesheetOwnerCanAddExtras(sheet, options = {}) {
     if (timesheetSheetIsRevision(sheet)) return { allowed: false, message: TIMESHEET_REVISION_EXTRAS_MESSAGE };
-    if (options.selfSigned === true) return { allowed: true, message: null };
-    if (present(sheet?.managerSignedAt) || present(sheet?.approvedAt)) {
+    if (options.selfSigned !== true && (present(sheet?.managerSignedAt) || present(sheet?.approvedAt))) {
       return { allowed: false, message: TIMESHEET_SIGNED_OFF_EXTRAS_MESSAGE };
     }
+    if (timesheetSignaturesFrozen(sheet)) return { allowed: false, message: TIMESHEET_EXPORTED_EXTRAS_MESSAGE };
     return { allowed: true, message: null };
   }
   function timesheetOwnerCanAddLateExtras(sheet, options = {}) {
@@ -15771,6 +15774,19 @@ Replace the booking anyway?`,
     const name = String(typed ?? "").trim();
     if (!name) return "Job type name cannot be empty";
     return (shown || []).includes(name) ? "This job type already exists" : null;
+  }
+  function jobTypeDeleteRefusal(name, onJobs) {
+    const key11 = canonicalJobTypeName(name).toLowerCase();
+    if (!key11) return null;
+    const comesBack = (jobs) => mergeJobTypeCatalogues([], jobs).some((kept) => kept.toLowerCase() === key11);
+    const title = `"${String(name).trim()}" was not deleted`;
+    if (comesBack([])) return { reason: "standard", title, message: "This is a standard job type. It always stays in the list." };
+    if (!comesBack(onJobs || [])) return null;
+    return {
+      reason: "onAJob",
+      title,
+      message: "A project or small works job still has this job type. Give that job another job type first, then delete this one."
+    };
   }
   var TRADE_TYPE_INVENTORY_DOCUMENT_ID = "tradeTypeInventory";
   function parseTradeTypeInventory(data) {
@@ -20113,7 +20129,7 @@ Replace the booking anyway?`,
     if (!org || !to || idKey(to) === idKey(from) || org.includes("/") || to.includes("/")) return null;
     const rows5 = (input.roster || []).filter((row4) => row4 && text23(row4.id));
     const toRow = rows5.find((row4) => idKey(row4.id) === idKey(to));
-    if (isGhostUser(toRow)) return null;
+    if (isGhostUser(toRow) || toRow?.accountNamesNoCompany === true) return null;
     const toKeys = new Set(personIdSet(toRow ?? { id: to }, rows5).map(idKey));
     const writes = [
       { path: `organizations/${org}`, kind: "organization", fields: { creatorUserId: to, [`members.${to}`]: "admin" } }
@@ -20129,13 +20145,14 @@ Replace the booking anyway?`,
       "permissions.timesheetSelfSign": true
     };
     const inOrg = (row4) => sameOrg2(row4.organizationId, org);
-    const elsewhere2 = (id2) => {
+    const accountLeftAlone = (id2) => {
       const row4 = rows5.find((candidate) => idKey(candidate.id) === idKey(id2));
+      if (row4?.accountNamesNoCompany === true && idKey(id2) !== idKey(from)) return true;
       return ownCompanyIsAnother({ organizationId: org, homeOrganizationId: row4?.homeOrganizationId || row4?.organizationId });
     };
-    if (!elsewhere2(to)) writes.push({ path: `users/${to}`, kind: "userProfile", fields: { ...promote } });
+    if (!accountLeftAlone(to)) writes.push({ path: `users/${to}`, kind: "userProfile", fields: { ...promote } });
     for (const row4 of rows5) {
-      if (idKey(row4.id) !== idKey(to) && toKeys.has(idKey(row4.id)) && inOrg(row4) && !elsewhere2(row4.id) && idKey(row4.email) === idKey(toRow?.email)) {
+      if (idKey(row4.id) !== idKey(to) && toKeys.has(idKey(row4.id)) && inOrg(row4) && !accountLeftAlone(row4.id) && idKey(row4.email) === idKey(toRow?.email)) {
         writes.push({ path: `users/${text23(row4.id)}`, kind: "userProfile", fields: { ...promote, isSuperAdmin: false } });
       }
     }
@@ -20148,7 +20165,7 @@ Replace the booking anyway?`,
     if (from) demote.set(idKey(from), rows5.find((row4) => idKey(row4.id) === idKey(from)) ?? null);
     const creator = text23(input.previousCreatorUserId);
     if (creator) demote.set(idKey(creator), rows5.find((row4) => idKey(row4.id) === idKey(creator)) ?? null);
-    for (const row4 of rows5) if (storedPermissionFlag(row4, "isSuperAdmin") === true && inOrg(row4) && !elsewhere2(row4.id)) demote.set(idKey(row4.id), row4);
+    for (const row4 of rows5) if (storedPermissionFlag(row4, "isSuperAdmin") === true && inOrg(row4) && !accountLeftAlone(row4.id)) demote.set(idKey(row4.id), row4);
     for (const key11 of toKeys) demote.delete(key11);
     for (const [key11, row4] of demote) {
       const id2 = text23(row4?.id) || (idKey(from) === key11 ? from : creator);
@@ -20163,7 +20180,7 @@ Replace the booking anyway?`,
           "permissions.timesheetSelfSign": true
         });
       }
-      if (!elsewhere2(id2)) writes.push({ path: `users/${id2}`, kind: "userProfile", fields });
+      if (!accountLeftAlone(id2)) writes.push({ path: `users/${id2}`, kind: "userProfile", fields });
       const membership = { role: "admin", isSuperAdmin: false, "permissions.adminAccess": true };
       if (needsSelfApproval) Object.assign(membership, { "permissions.annualLeaveSelfBook": true, "permissions.timesheetSelfSign": true });
       writes.push({ path: `users/${id2}/orgMemberships/${org}`, kind: "membership", fields: membership });
@@ -26841,8 +26858,8 @@ Replace the booking anyway?`,
   // lib/canonical/rulebookStamp.ts
   function rulebookStamp() {
     return {
-      version: true ? "1.196.1" : "",
-      sha256: true ? "bb1d6b30e5270197bbe66523864921f98a0588c44ff74c502013131e21a4fbc5" : ""
+      version: true ? "1.197.0" : "",
+      sha256: true ? "46e9fb91939265c04a778bf98713585051fa91c4f0e448dfee1f27a18112ff7a" : ""
     };
   }
   function rulebookVersionLabel(version) {
@@ -37877,7 +37894,6 @@ Replace the booking anyway?`,
   var at = (sheet, key11) => timesheetTimestampMs(sheet?.[key11]) ?? timesheetTimestampMs(sheet?.[`${key11}Ms`]);
   var timesheetPersonSigned = (sheet) => at(sheet, "operativeSignedAt") != null;
   var timesheetLineManagerSigned = (sheet) => at(sheet, "managerSignedAt") != null || at(sheet, "approvedAt") != null;
-  var timesheetSignaturesFrozen = (sheet) => sheet != null && (resolveTimesheetExportedAtMs(sheet) != null || resolveTimesheetExportedAtMs({ exportedAt: sheet.exportedAtMs, invoiceGeneratedAt: sheet.invoiceGeneratedAt }) != null);
   function timesheetSelfApproved(sheet, input) {
     if (!input.selfSigned || !timesheetPersonSigned(sheet)) return sheet;
     const older = ["approvedAt", "approvedByName"].filter((key11) => sheet[key11] || sheet[`${key11}Ms`]);
@@ -68257,21 +68273,23 @@ Add: ${secondBookingTimeLabel(request)}?`
     const spaced = (value) => value.replace(/\s+/g, " ").trim();
     return spaced(`${person?.firstName ?? ""} ${person?.surname ?? ""}`) || spaced(person?.email ?? "");
   };
+  var notOfThisCompany = (row4, organizationId) => ownCompanyIsAnother({ organizationId, homeOrganizationId: row4.homeOrganizationId || row4.organizationId }) || row4.accountNamesNoCompany === true && typeof organizationId === "string" && organizationId.trim() !== "";
   var personKeyOf2 = (row4) => (row4.email ?? "").trim().toLowerCase() || `id:${row4.id}`;
   var byShownName = (a, b) => compareNameThenId({ name: shownName2(a), id: a.id }, { name: shownName2(b), id: b.id });
   function superAdminSuccessors(roster, currentUserId, options) {
-    const seen = /* @__PURE__ */ new Set();
+    const own = (roster ?? []).find((row4) => row4?.id === currentUserId);
+    const seen = new Set(own ? [personKeyOf2(own)] : []);
     const rows5 = [];
     for (const row4 of roster ?? []) {
       if (!row4?.id || row4.id === currentUserId) continue;
       const key11 = personKeyOf2(row4);
       if (seen.has(key11) || seen.has(row4.id)) continue;
+      if (notOfThisCompany(row4, options?.organizationId)) continue;
+      seen.add(key11);
+      seen.add(row4.id);
       if (isGhostUser(row4) || row4.permissions?.operativeMode) continue;
       if (!row4.permissions?.adminAccess && row4.role !== "admin") continue;
       if (row4.passwordSet === false || row4.isActive === false) continue;
-      if (ownCompanyIsAnother({ organizationId: options?.organizationId, homeOrganizationId: row4.homeOrganizationId || row4.organizationId })) continue;
-      seen.add(key11);
-      seen.add(row4.id);
       rows5.push(row4);
     }
     return rows5.sort(byShownName);
@@ -68284,10 +68302,10 @@ Add: ${secondBookingTimeLabel(request)}?`
     for (const row4 of people) {
       const key11 = personKeyOf2(row4);
       if (row4.id === currentUserId || seen.has(key11) || seen.has(row4.id)) continue;
-      if (isGhostUser(row4) || rosterSegment(row4) !== "active") continue;
-      if (ownCompanyIsAnother({ organizationId: options?.organizationId, homeOrganizationId: row4.homeOrganizationId || row4.organizationId })) continue;
+      if (notOfThisCompany(row4, options?.organizationId)) continue;
       seen.add(key11);
       seen.add(row4.id);
+      if (isGhostUser(row4) || rosterSegment(row4) !== "active") continue;
       rows5.push(row4);
     }
     return rows5.sort(byShownName);

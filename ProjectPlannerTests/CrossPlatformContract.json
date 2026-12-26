@@ -66943,6 +66943,890 @@
       "expected": false
     },
     {
+      "function": "timesheetOwnerCanAddExtras",
+      "name": "self-signed, not signed yet",
+      "input": null,
+      "args": [
+        {
+          "id": "timesheet_U-1_1796083200",
+          "userId": "U-1",
+          "weekStartKey": "2026-12-01",
+          "weekEndKey": "2026-12-15",
+          "priceWorkEntries": [
+            {
+              "id": "PW-1",
+              "title": "First fix",
+              "details": "",
+              "jobNumber": "J-1",
+              "agreedManagerName": "Pat",
+              "startDate": 1796169600000,
+              "endDate": null,
+              "amount": 100,
+              "evidence": [],
+              "managerDecision": "approved",
+              "managerRevisedAmount": null
+            }
+          ],
+          "expenseEntries": [],
+          "managerNote": "Two sites",
+          "extraEntryReviews": {},
+          "payrollLineReviews": {},
+          "weeklyReportOverride": null,
+          "exportedAt": null
+        },
+        {
+          "selfSigned": true
+        }
+      ],
+      "expected": {
+        "allowed": true,
+        "message": null
+      }
+    },
+    {
+      "function": "canEditTimesheetEntry",
+      "name": "self-signed, not signed yet",
+      "input": null,
+      "args": [
+        {
+          "id": "timesheet_U-1_1796083200",
+          "userId": "U-1",
+          "weekStartKey": "2026-12-01",
+          "weekEndKey": "2026-12-15",
+          "priceWorkEntries": [
+            {
+              "id": "PW-1",
+              "title": "First fix",
+              "details": "",
+              "jobNumber": "J-1",
+              "agreedManagerName": "Pat",
+              "startDate": 1796169600000,
+              "endDate": null,
+              "amount": 100,
+              "evidence": [],
+              "managerDecision": "approved",
+              "managerRevisedAmount": null
+            }
+          ],
+          "expenseEntries": [],
+          "managerNote": "Two sites",
+          "extraEntryReviews": {},
+          "payrollLineReviews": {},
+          "weeklyReportOverride": null,
+          "exportedAt": null
+        },
+        {
+          "viewerIsOwner": true,
+          "selfSigned": true
+        }
+      ],
+      "expected": {
+        "allowed": true,
+        "message": null
+      }
+    },
+    {
+      "function": "timesheetOwnerCanAddExtras",
+      "name": "self-signed and signed",
+      "input": null,
+      "args": [
+        {
+          "id": "timesheet_U-1_1796083200",
+          "userId": "U-1",
+          "weekStartKey": "2026-12-01",
+          "weekEndKey": "2026-12-15",
+          "priceWorkEntries": [
+            {
+              "id": "PW-1",
+              "title": "First fix",
+              "details": "",
+              "jobNumber": "J-1",
+              "agreedManagerName": "Pat",
+              "startDate": 1796169600000,
+              "endDate": null,
+              "amount": 100,
+              "evidence": [],
+              "managerDecision": "approved",
+              "managerRevisedAmount": null
+            }
+          ],
+          "expenseEntries": [],
+          "managerNote": "Two sites",
+          "extraEntryReviews": {},
+          "payrollLineReviews": {},
+          "weeklyReportOverride": null,
+          "exportedAt": null,
+          "operativeSignedAt": 1797379200000,
+          "operativeSignedByName": "Sam Lee",
+          "operativeSignatureImageBase64": "c2ln",
+          "operativeSignedBookings": [],
+          "operativeSignedBookingsAt": 1797379200000,
+          "operativeSignedBookingsSignedAt": 1797379200000
+        },
+        {
+          "selfSigned": true
+        }
+      ],
+      "expected": {
+        "allowed": true,
+        "message": null
+      }
+    },
+    {
+      "function": "canEditTimesheetEntry",
+      "name": "self-signed and signed",
+      "input": null,
+      "args": [
+        {
+          "id": "timesheet_U-1_1796083200",
+          "userId": "U-1",
+          "weekStartKey": "2026-12-01",
+          "weekEndKey": "2026-12-15",
+          "priceWorkEntries": [
+            {
+              "id": "PW-1",
+              "title": "First fix",
+              "details": "",
+              "jobNumber": "J-1",
+              "agreedManagerName": "Pat",
+              "startDate": 1796169600000,
+              "endDate": null,
+              "amount": 100,
+              "evidence": [],
+              "managerDecision": "approved",
+              "managerRevisedAmount": null
+            }
+          ],
+          "expenseEntries": [],
+          "managerNote": "Two sites",
+          "extraEntryReviews": {},
+          "payrollLineReviews": {},
+          "weeklyReportOverride": null,
+          "exportedAt": null,
+          "operativeSignedAt": 1797379200000,
+          "operativeSignedByName": "Sam Lee",
+          "operativeSignatureImageBase64": "c2ln",
+          "operativeSignedBookings": [],
+          "operativeSignedBookingsAt": 1797379200000,
+          "operativeSignedBookingsSignedAt": 1797379200000
+        },
+        {
+          "viewerIsOwner": true,
+          "selfSigned": true
+        }
+      ],
+      "expected": {
+        "allowed": true,
+        "message": null
+      }
+    },
+    {
+      "function": "timesheetOwnerCanAddExtras",
+      "name": "self-signed and exported",
+      "input": null,
+      "args": [
+        {
+          "id": "timesheet_U-1_1796083200",
+          "userId": "U-1",
+          "weekStartKey": "2026-12-01",
+          "weekEndKey": "2026-12-15",
+          "priceWorkEntries": [
+            {
+              "id": "PW-1",
+              "title": "First fix",
+              "details": "",
+              "jobNumber": "J-1",
+              "agreedManagerName": "Pat",
+              "startDate": 1796169600000,
+              "endDate": null,
+              "amount": 100,
+              "evidence": [],
+              "managerDecision": "approved",
+              "managerRevisedAmount": null
+            }
+          ],
+          "expenseEntries": [],
+          "managerNote": "Two sites",
+          "extraEntryReviews": {},
+          "payrollLineReviews": {},
+          "weeklyReportOverride": null,
+          "exportedAt": 1796200000000,
+          "operativeSignedAt": 1797379200000,
+          "operativeSignedByName": "Sam Lee",
+          "operativeSignatureImageBase64": "c2ln",
+          "operativeSignedBookings": [],
+          "operativeSignedBookingsAt": 1797379200000,
+          "operativeSignedBookingsSignedAt": 1797379200000
+        },
+        {
+          "selfSigned": true
+        }
+      ],
+      "expected": {
+        "allowed": false,
+        "message": "This timesheet has been exported — add it to your next timesheet."
+      }
+    },
+    {
+      "function": "canEditTimesheetEntry",
+      "name": "self-signed and exported",
+      "input": null,
+      "args": [
+        {
+          "id": "timesheet_U-1_1796083200",
+          "userId": "U-1",
+          "weekStartKey": "2026-12-01",
+          "weekEndKey": "2026-12-15",
+          "priceWorkEntries": [
+            {
+              "id": "PW-1",
+              "title": "First fix",
+              "details": "",
+              "jobNumber": "J-1",
+              "agreedManagerName": "Pat",
+              "startDate": 1796169600000,
+              "endDate": null,
+              "amount": 100,
+              "evidence": [],
+              "managerDecision": "approved",
+              "managerRevisedAmount": null
+            }
+          ],
+          "expenseEntries": [],
+          "managerNote": "Two sites",
+          "extraEntryReviews": {},
+          "payrollLineReviews": {},
+          "weeklyReportOverride": null,
+          "exportedAt": 1796200000000,
+          "operativeSignedAt": 1797379200000,
+          "operativeSignedByName": "Sam Lee",
+          "operativeSignatureImageBase64": "c2ln",
+          "operativeSignedBookings": [],
+          "operativeSignedBookingsAt": 1797379200000,
+          "operativeSignedBookingsSignedAt": 1797379200000
+        },
+        {
+          "viewerIsOwner": true,
+          "selfSigned": true
+        }
+      ],
+      "expected": {
+        "allowed": false,
+        "message": "This timesheet has been exported — add it to your next timesheet."
+      }
+    },
+    {
+      "function": "timesheetOwnerCanAddExtras",
+      "name": "signed by the person and exported, a line manager since",
+      "input": null,
+      "args": [
+        {
+          "id": "timesheet_U-1_1796083200",
+          "userId": "U-1",
+          "weekStartKey": "2026-12-01",
+          "weekEndKey": "2026-12-15",
+          "priceWorkEntries": [
+            {
+              "id": "PW-1",
+              "title": "First fix",
+              "details": "",
+              "jobNumber": "J-1",
+              "agreedManagerName": "Pat",
+              "startDate": 1796169600000,
+              "endDate": null,
+              "amount": 100,
+              "evidence": [],
+              "managerDecision": "approved",
+              "managerRevisedAmount": null
+            }
+          ],
+          "expenseEntries": [],
+          "managerNote": "Two sites",
+          "extraEntryReviews": {},
+          "payrollLineReviews": {},
+          "weeklyReportOverride": null,
+          "exportedAt": 1796200000000,
+          "operativeSignedAt": 1797379200000,
+          "operativeSignedByName": "Sam Lee",
+          "operativeSignatureImageBase64": "c2ln",
+          "operativeSignedBookings": [],
+          "operativeSignedBookingsAt": 1797379200000,
+          "operativeSignedBookingsSignedAt": 1797379200000
+        },
+        {
+          "selfSigned": false
+        }
+      ],
+      "expected": {
+        "allowed": false,
+        "message": "This timesheet has been exported — add it to your next timesheet."
+      }
+    },
+    {
+      "function": "canEditTimesheetEntry",
+      "name": "signed by the person and exported, a line manager since",
+      "input": null,
+      "args": [
+        {
+          "id": "timesheet_U-1_1796083200",
+          "userId": "U-1",
+          "weekStartKey": "2026-12-01",
+          "weekEndKey": "2026-12-15",
+          "priceWorkEntries": [
+            {
+              "id": "PW-1",
+              "title": "First fix",
+              "details": "",
+              "jobNumber": "J-1",
+              "agreedManagerName": "Pat",
+              "startDate": 1796169600000,
+              "endDate": null,
+              "amount": 100,
+              "evidence": [],
+              "managerDecision": "approved",
+              "managerRevisedAmount": null
+            }
+          ],
+          "expenseEntries": [],
+          "managerNote": "Two sites",
+          "extraEntryReviews": {},
+          "payrollLineReviews": {},
+          "weeklyReportOverride": null,
+          "exportedAt": 1796200000000,
+          "operativeSignedAt": 1797379200000,
+          "operativeSignedByName": "Sam Lee",
+          "operativeSignatureImageBase64": "c2ln",
+          "operativeSignedBookings": [],
+          "operativeSignedBookingsAt": 1797379200000,
+          "operativeSignedBookingsSignedAt": 1797379200000
+        },
+        {
+          "viewerIsOwner": true,
+          "selfSigned": false
+        }
+      ],
+      "expected": {
+        "allowed": false,
+        "message": "This timesheet has been exported — add it to your next timesheet."
+      }
+    },
+    {
+      "function": "timesheetOwnerCanAddExtras",
+      "name": "self-signed, a time left by an invoice",
+      "input": null,
+      "args": [
+        {
+          "id": "timesheet_U-1_1796083200",
+          "userId": "U-1",
+          "weekStartKey": "2026-12-01",
+          "weekEndKey": "2026-12-15",
+          "priceWorkEntries": [
+            {
+              "id": "PW-1",
+              "title": "First fix",
+              "details": "",
+              "jobNumber": "J-1",
+              "agreedManagerName": "Pat",
+              "startDate": 1796169600000,
+              "endDate": null,
+              "amount": 100,
+              "evidence": [],
+              "managerDecision": "approved",
+              "managerRevisedAmount": null
+            }
+          ],
+          "expenseEntries": [],
+          "managerNote": "Two sites",
+          "extraEntryReviews": {},
+          "payrollLineReviews": {},
+          "weeklyReportOverride": null,
+          "exportedAt": null,
+          "operativeSignedAt": 1797379200000,
+          "operativeSignedByName": "Sam Lee",
+          "operativeSignatureImageBase64": "c2ln",
+          "operativeSignedBookings": [],
+          "operativeSignedBookingsAt": 1797379200000,
+          "operativeSignedBookingsSignedAt": 1797379200000,
+          "exportedAtStored": true
+        },
+        {
+          "selfSigned": true
+        }
+      ],
+      "expected": {
+        "allowed": true,
+        "message": null
+      }
+    },
+    {
+      "function": "canEditTimesheetEntry",
+      "name": "self-signed, a time left by an invoice",
+      "input": null,
+      "args": [
+        {
+          "id": "timesheet_U-1_1796083200",
+          "userId": "U-1",
+          "weekStartKey": "2026-12-01",
+          "weekEndKey": "2026-12-15",
+          "priceWorkEntries": [
+            {
+              "id": "PW-1",
+              "title": "First fix",
+              "details": "",
+              "jobNumber": "J-1",
+              "agreedManagerName": "Pat",
+              "startDate": 1796169600000,
+              "endDate": null,
+              "amount": 100,
+              "evidence": [],
+              "managerDecision": "approved",
+              "managerRevisedAmount": null
+            }
+          ],
+          "expenseEntries": [],
+          "managerNote": "Two sites",
+          "extraEntryReviews": {},
+          "payrollLineReviews": {},
+          "weeklyReportOverride": null,
+          "exportedAt": null,
+          "operativeSignedAt": 1797379200000,
+          "operativeSignedByName": "Sam Lee",
+          "operativeSignatureImageBase64": "c2ln",
+          "operativeSignedBookings": [],
+          "operativeSignedBookingsAt": 1797379200000,
+          "operativeSignedBookingsSignedAt": 1797379200000,
+          "exportedAtStored": true
+        },
+        {
+          "viewerIsOwner": true,
+          "selfSigned": true
+        }
+      ],
+      "expected": {
+        "allowed": true,
+        "message": null
+      }
+    },
+    {
+      "function": "timesheetOwnerCanAddExtras",
+      "name": "self-signed, a revision",
+      "input": null,
+      "args": [
+        {
+          "id": "timesheet_U-1_1796083200",
+          "userId": "U-1",
+          "weekStartKey": "2026-12-01",
+          "weekEndKey": "2026-12-15",
+          "priceWorkEntries": [
+            {
+              "id": "PW-1",
+              "title": "First fix",
+              "details": "",
+              "jobNumber": "J-1",
+              "agreedManagerName": "Pat",
+              "startDate": 1796169600000,
+              "endDate": null,
+              "amount": 100,
+              "evidence": [],
+              "managerDecision": "approved",
+              "managerRevisedAmount": null
+            }
+          ],
+          "expenseEntries": [],
+          "managerNote": "Two sites",
+          "extraEntryReviews": {},
+          "payrollLineReviews": {},
+          "weeklyReportOverride": null,
+          "exportedAt": 1796200000000,
+          "operativeSignedAt": 1797379200000,
+          "operativeSignedByName": "Sam Lee",
+          "operativeSignatureImageBase64": "c2ln",
+          "operativeSignedBookings": [],
+          "operativeSignedBookingsAt": 1797379200000,
+          "operativeSignedBookingsSignedAt": 1797379200000,
+          "revision": 1
+        },
+        {
+          "selfSigned": true
+        }
+      ],
+      "expected": {
+        "allowed": false,
+        "message": "This is a revision of an exported timesheet — add price work or expenses to your next timesheet."
+      }
+    },
+    {
+      "function": "canEditTimesheetEntry",
+      "name": "self-signed, a revision",
+      "input": null,
+      "args": [
+        {
+          "id": "timesheet_U-1_1796083200",
+          "userId": "U-1",
+          "weekStartKey": "2026-12-01",
+          "weekEndKey": "2026-12-15",
+          "priceWorkEntries": [
+            {
+              "id": "PW-1",
+              "title": "First fix",
+              "details": "",
+              "jobNumber": "J-1",
+              "agreedManagerName": "Pat",
+              "startDate": 1796169600000,
+              "endDate": null,
+              "amount": 100,
+              "evidence": [],
+              "managerDecision": "approved",
+              "managerRevisedAmount": null
+            }
+          ],
+          "expenseEntries": [],
+          "managerNote": "Two sites",
+          "extraEntryReviews": {},
+          "payrollLineReviews": {},
+          "weeklyReportOverride": null,
+          "exportedAt": 1796200000000,
+          "operativeSignedAt": 1797379200000,
+          "operativeSignedByName": "Sam Lee",
+          "operativeSignatureImageBase64": "c2ln",
+          "operativeSignedBookings": [],
+          "operativeSignedBookingsAt": 1797379200000,
+          "operativeSignedBookingsSignedAt": 1797379200000,
+          "revision": 1
+        },
+        {
+          "viewerIsOwner": true,
+          "selfSigned": true
+        }
+      ],
+      "expected": {
+        "allowed": false,
+        "message": "This is a revision of an exported timesheet — add price work or expenses to your next timesheet."
+      }
+    },
+    {
+      "function": "timesheetOwnerCanAddExtras",
+      "name": "a line manager signed",
+      "input": null,
+      "args": [
+        {
+          "id": "timesheet_U-1_1796083200",
+          "userId": "U-1",
+          "weekStartKey": "2026-12-01",
+          "weekEndKey": "2026-12-15",
+          "priceWorkEntries": [
+            {
+              "id": "PW-1",
+              "title": "First fix",
+              "details": "",
+              "jobNumber": "J-1",
+              "agreedManagerName": "Pat",
+              "startDate": 1796169600000,
+              "endDate": null,
+              "amount": 100,
+              "evidence": [],
+              "managerDecision": "edited",
+              "managerRevisedAmount": 80
+            }
+          ],
+          "expenseEntries": [],
+          "managerNote": "Two sites",
+          "extraEntryReviews": {
+            "PW-1": {
+              "decision": "edited",
+              "revisedAmount": 80,
+              "reviewedAmount": 100
+            }
+          },
+          "payrollLineReviews": {
+            "B-1": {
+              "decision": "approved"
+            }
+          },
+          "weeklyReportOverride": {
+            "approvedAt": 1797465600000,
+            "approvedByName": "Pat Lee",
+            "lines": [
+              {
+                "id": "B-1",
+                "amount": 250
+              }
+            ],
+            "priceWork": [
+              {
+                "id": "PW-1",
+                "amount": 80,
+                "decision": "edited"
+              }
+            ],
+            "expenses": []
+          },
+          "exportedAt": null,
+          "operativeSignedAt": 1797379200000,
+          "operativeSignedByName": "Sam Lee",
+          "operativeSignatureImageBase64": "c2ln",
+          "operativeSignedBookings": [],
+          "operativeSignedBookingsAt": 1797379200000,
+          "operativeSignedBookingsSignedAt": 1797379200000,
+          "managerSignedAt": 1797465600000,
+          "managerSignedByName": "Pat Lee",
+          "managerSignedByUserId": "M-1",
+          "managerSignatureImageBase64": "c2ln",
+          "approvedAt": 1797465600000,
+          "approvedByName": "Pat Lee"
+        },
+        {
+          "selfSigned": false
+        }
+      ],
+      "expected": {
+        "allowed": false,
+        "message": "This timesheet is signed off — add it to your next timesheet."
+      }
+    },
+    {
+      "function": "canEditTimesheetEntry",
+      "name": "a line manager signed",
+      "input": null,
+      "args": [
+        {
+          "id": "timesheet_U-1_1796083200",
+          "userId": "U-1",
+          "weekStartKey": "2026-12-01",
+          "weekEndKey": "2026-12-15",
+          "priceWorkEntries": [
+            {
+              "id": "PW-1",
+              "title": "First fix",
+              "details": "",
+              "jobNumber": "J-1",
+              "agreedManagerName": "Pat",
+              "startDate": 1796169600000,
+              "endDate": null,
+              "amount": 100,
+              "evidence": [],
+              "managerDecision": "edited",
+              "managerRevisedAmount": 80
+            }
+          ],
+          "expenseEntries": [],
+          "managerNote": "Two sites",
+          "extraEntryReviews": {
+            "PW-1": {
+              "decision": "edited",
+              "revisedAmount": 80,
+              "reviewedAmount": 100
+            }
+          },
+          "payrollLineReviews": {
+            "B-1": {
+              "decision": "approved"
+            }
+          },
+          "weeklyReportOverride": {
+            "approvedAt": 1797465600000,
+            "approvedByName": "Pat Lee",
+            "lines": [
+              {
+                "id": "B-1",
+                "amount": 250
+              }
+            ],
+            "priceWork": [
+              {
+                "id": "PW-1",
+                "amount": 80,
+                "decision": "edited"
+              }
+            ],
+            "expenses": []
+          },
+          "exportedAt": null,
+          "operativeSignedAt": 1797379200000,
+          "operativeSignedByName": "Sam Lee",
+          "operativeSignatureImageBase64": "c2ln",
+          "operativeSignedBookings": [],
+          "operativeSignedBookingsAt": 1797379200000,
+          "operativeSignedBookingsSignedAt": 1797379200000,
+          "managerSignedAt": 1797465600000,
+          "managerSignedByName": "Pat Lee",
+          "managerSignedByUserId": "M-1",
+          "managerSignatureImageBase64": "c2ln",
+          "approvedAt": 1797465600000,
+          "approvedByName": "Pat Lee"
+        },
+        {
+          "viewerIsOwner": true,
+          "selfSigned": false
+        }
+      ],
+      "expected": {
+        "allowed": false,
+        "message": "This timesheet is signed off — add it to your next timesheet."
+      }
+    },
+    {
+      "function": "timesheetOwnerCanAddExtras",
+      "name": "a line manager signed, exported",
+      "input": null,
+      "args": [
+        {
+          "id": "timesheet_U-1_1796083200",
+          "userId": "U-1",
+          "weekStartKey": "2026-12-01",
+          "weekEndKey": "2026-12-15",
+          "priceWorkEntries": [
+            {
+              "id": "PW-1",
+              "title": "First fix",
+              "details": "",
+              "jobNumber": "J-1",
+              "agreedManagerName": "Pat",
+              "startDate": 1796169600000,
+              "endDate": null,
+              "amount": 100,
+              "evidence": [],
+              "managerDecision": "edited",
+              "managerRevisedAmount": 80
+            }
+          ],
+          "expenseEntries": [],
+          "managerNote": "Two sites",
+          "extraEntryReviews": {
+            "PW-1": {
+              "decision": "edited",
+              "revisedAmount": 80,
+              "reviewedAmount": 100
+            }
+          },
+          "payrollLineReviews": {
+            "B-1": {
+              "decision": "approved"
+            }
+          },
+          "weeklyReportOverride": {
+            "approvedAt": 1797465600000,
+            "approvedByName": "Pat Lee",
+            "lines": [
+              {
+                "id": "B-1",
+                "amount": 250
+              }
+            ],
+            "priceWork": [
+              {
+                "id": "PW-1",
+                "amount": 80,
+                "decision": "edited"
+              }
+            ],
+            "expenses": []
+          },
+          "exportedAt": 1796200000000,
+          "operativeSignedAt": 1797379200000,
+          "operativeSignedByName": "Sam Lee",
+          "operativeSignatureImageBase64": "c2ln",
+          "operativeSignedBookings": [],
+          "operativeSignedBookingsAt": 1797379200000,
+          "operativeSignedBookingsSignedAt": 1797379200000,
+          "managerSignedAt": 1797465600000,
+          "managerSignedByName": "Pat Lee",
+          "managerSignedByUserId": "M-1",
+          "managerSignatureImageBase64": "c2ln",
+          "approvedAt": 1797465600000,
+          "approvedByName": "Pat Lee"
+        },
+        {
+          "selfSigned": false
+        }
+      ],
+      "expected": {
+        "allowed": false,
+        "message": "This timesheet is signed off — add it to your next timesheet."
+      }
+    },
+    {
+      "function": "canEditTimesheetEntry",
+      "name": "a line manager signed, exported",
+      "input": null,
+      "args": [
+        {
+          "id": "timesheet_U-1_1796083200",
+          "userId": "U-1",
+          "weekStartKey": "2026-12-01",
+          "weekEndKey": "2026-12-15",
+          "priceWorkEntries": [
+            {
+              "id": "PW-1",
+              "title": "First fix",
+              "details": "",
+              "jobNumber": "J-1",
+              "agreedManagerName": "Pat",
+              "startDate": 1796169600000,
+              "endDate": null,
+              "amount": 100,
+              "evidence": [],
+              "managerDecision": "edited",
+              "managerRevisedAmount": 80
+            }
+          ],
+          "expenseEntries": [],
+          "managerNote": "Two sites",
+          "extraEntryReviews": {
+            "PW-1": {
+              "decision": "edited",
+              "revisedAmount": 80,
+              "reviewedAmount": 100
+            }
+          },
+          "payrollLineReviews": {
+            "B-1": {
+              "decision": "approved"
+            }
+          },
+          "weeklyReportOverride": {
+            "approvedAt": 1797465600000,
+            "approvedByName": "Pat Lee",
+            "lines": [
+              {
+                "id": "B-1",
+                "amount": 250
+              }
+            ],
+            "priceWork": [
+              {
+                "id": "PW-1",
+                "amount": 80,
+                "decision": "edited"
+              }
+            ],
+            "expenses": []
+          },
+          "exportedAt": 1796200000000,
+          "operativeSignedAt": 1797379200000,
+          "operativeSignedByName": "Sam Lee",
+          "operativeSignatureImageBase64": "c2ln",
+          "operativeSignedBookings": [],
+          "operativeSignedBookingsAt": 1797379200000,
+          "operativeSignedBookingsSignedAt": 1797379200000,
+          "managerSignedAt": 1797465600000,
+          "managerSignedByName": "Pat Lee",
+          "managerSignedByUserId": "M-1",
+          "managerSignatureImageBase64": "c2ln",
+          "approvedAt": 1797465600000,
+          "approvedByName": "Pat Lee"
+        },
+        {
+          "viewerIsOwner": true,
+          "selfSigned": false
+        }
+      ],
+      "expected": {
+        "allowed": false,
+        "message": "This timesheet is signed off — add it to your next timesheet."
+      }
+    },
+    {
       "function": "timesheetSnapshotStep",
       "name": "a plain save of a signed-off sheet",
       "input": {
@@ -160045,6 +160929,1757 @@
       "expected": null
     },
     {
+      "function": "superAdminSuccessors",
+      "name": "1.197.0: nobody whose account names no company, anybody of whom that is not known",
+      "input": null,
+      "args": [
+        [
+          {
+            "id": "me",
+            "firstName": "Ada",
+            "surname": "Test",
+            "email": "me@x.test",
+            "role": "admin",
+            "isActive": true,
+            "passwordSet": true,
+            "organizationId": "ORG",
+            "permissions": {
+              "adminAccess": true,
+              "operativeMode": false
+            }
+          },
+          {
+            "id": "ann",
+            "firstName": "Ann",
+            "surname": "Test",
+            "email": "ann@x.test",
+            "role": "admin",
+            "isActive": true,
+            "passwordSet": true,
+            "organizationId": "ORG",
+            "permissions": {
+              "adminAccess": true,
+              "operativeMode": false
+            }
+          },
+          {
+            "id": "nia",
+            "firstName": "Nia",
+            "surname": "Test",
+            "email": "nia@x.test",
+            "role": "admin",
+            "isActive": true,
+            "passwordSet": true,
+            "organizationId": "ORG",
+            "permissions": {
+              "adminAccess": true,
+              "operativeMode": false
+            },
+            "accountNamesNoCompany": true
+          },
+          {
+            "id": "nat",
+            "firstName": "Nat",
+            "surname": "Test",
+            "email": "nat@x.test",
+            "role": "operative",
+            "isActive": true,
+            "passwordSet": true,
+            "organizationId": null,
+            "permissions": {
+              "adminAccess": false,
+              "operativeMode": true
+            },
+            "accountNamesNoCompany": true
+          },
+          {
+            "id": "una",
+            "firstName": "Una",
+            "surname": "Test",
+            "email": "una@x.test",
+            "role": "admin",
+            "isActive": true,
+            "passwordSet": true,
+            "organizationId": null,
+            "permissions": {
+              "adminAccess": true,
+              "operativeMode": false
+            }
+          },
+          {
+            "id": "uma",
+            "firstName": "Uma",
+            "surname": "Test",
+            "email": "uma@x.test",
+            "role": "operative",
+            "isActive": true,
+            "passwordSet": true,
+            "organizationId": "",
+            "permissions": {
+              "adminAccess": false,
+              "operativeMode": true
+            },
+            "homeOrganizationId": null,
+            "accountNamesNoCompany": null
+          },
+          {
+            "id": "uri",
+            "firstName": "Uri",
+            "surname": "Test",
+            "email": "uri@x.test",
+            "role": "operative",
+            "isActive": true,
+            "passwordSet": true,
+            "organizationId": "ORG",
+            "permissions": {
+              "adminAccess": false,
+              "operativeMode": true
+            },
+            "accountNamesNoCompany": false
+          }
+        ],
+        "me",
+        {
+          "organizationId": "ORG"
+        }
+      ],
+      "expected": [
+        {
+          "id": "ann",
+          "firstName": "Ann",
+          "surname": "Test",
+          "email": "ann@x.test",
+          "role": "admin",
+          "isActive": true,
+          "passwordSet": true,
+          "organizationId": "ORG",
+          "permissions": {
+            "adminAccess": true,
+            "operativeMode": false
+          }
+        },
+        {
+          "id": "una",
+          "firstName": "Una",
+          "surname": "Test",
+          "email": "una@x.test",
+          "role": "admin",
+          "isActive": true,
+          "passwordSet": true,
+          "organizationId": null,
+          "permissions": {
+            "adminAccess": true,
+            "operativeMode": false
+          }
+        }
+      ]
+    },
+    {
+      "function": "superAdminSuccessors",
+      "name": "1.197.0: the same, no company given",
+      "input": null,
+      "args": [
+        [
+          {
+            "id": "me",
+            "firstName": "Ada",
+            "surname": "Test",
+            "email": "me@x.test",
+            "role": "admin",
+            "isActive": true,
+            "passwordSet": true,
+            "organizationId": "ORG",
+            "permissions": {
+              "adminAccess": true,
+              "operativeMode": false
+            }
+          },
+          {
+            "id": "ann",
+            "firstName": "Ann",
+            "surname": "Test",
+            "email": "ann@x.test",
+            "role": "admin",
+            "isActive": true,
+            "passwordSet": true,
+            "organizationId": "ORG",
+            "permissions": {
+              "adminAccess": true,
+              "operativeMode": false
+            }
+          },
+          {
+            "id": "nia",
+            "firstName": "Nia",
+            "surname": "Test",
+            "email": "nia@x.test",
+            "role": "admin",
+            "isActive": true,
+            "passwordSet": true,
+            "organizationId": "ORG",
+            "permissions": {
+              "adminAccess": true,
+              "operativeMode": false
+            },
+            "accountNamesNoCompany": true
+          },
+          {
+            "id": "nat",
+            "firstName": "Nat",
+            "surname": "Test",
+            "email": "nat@x.test",
+            "role": "operative",
+            "isActive": true,
+            "passwordSet": true,
+            "organizationId": null,
+            "permissions": {
+              "adminAccess": false,
+              "operativeMode": true
+            },
+            "accountNamesNoCompany": true
+          },
+          {
+            "id": "una",
+            "firstName": "Una",
+            "surname": "Test",
+            "email": "una@x.test",
+            "role": "admin",
+            "isActive": true,
+            "passwordSet": true,
+            "organizationId": null,
+            "permissions": {
+              "adminAccess": true,
+              "operativeMode": false
+            }
+          },
+          {
+            "id": "uma",
+            "firstName": "Uma",
+            "surname": "Test",
+            "email": "uma@x.test",
+            "role": "operative",
+            "isActive": true,
+            "passwordSet": true,
+            "organizationId": "",
+            "permissions": {
+              "adminAccess": false,
+              "operativeMode": true
+            },
+            "homeOrganizationId": null,
+            "accountNamesNoCompany": null
+          },
+          {
+            "id": "uri",
+            "firstName": "Uri",
+            "surname": "Test",
+            "email": "uri@x.test",
+            "role": "operative",
+            "isActive": true,
+            "passwordSet": true,
+            "organizationId": "ORG",
+            "permissions": {
+              "adminAccess": false,
+              "operativeMode": true
+            },
+            "accountNamesNoCompany": false
+          }
+        ],
+        "me"
+      ],
+      "expected": [
+        {
+          "id": "ann",
+          "firstName": "Ann",
+          "surname": "Test",
+          "email": "ann@x.test",
+          "role": "admin",
+          "isActive": true,
+          "passwordSet": true,
+          "organizationId": "ORG",
+          "permissions": {
+            "adminAccess": true,
+            "operativeMode": false
+          }
+        },
+        {
+          "id": "nia",
+          "firstName": "Nia",
+          "surname": "Test",
+          "email": "nia@x.test",
+          "role": "admin",
+          "isActive": true,
+          "passwordSet": true,
+          "organizationId": "ORG",
+          "permissions": {
+            "adminAccess": true,
+            "operativeMode": false
+          },
+          "accountNamesNoCompany": true
+        },
+        {
+          "id": "una",
+          "firstName": "Una",
+          "surname": "Test",
+          "email": "una@x.test",
+          "role": "admin",
+          "isActive": true,
+          "passwordSet": true,
+          "organizationId": null,
+          "permissions": {
+            "adminAccess": true,
+            "operativeMode": false
+          }
+        }
+      ]
+    },
+    {
+      "function": "superAdminPromotable",
+      "name": "1.197.0: nobody whose account names no company, anybody of whom that is not known",
+      "input": null,
+      "args": [
+        [
+          {
+            "id": "me",
+            "firstName": "Ada",
+            "surname": "Test",
+            "email": "me@x.test",
+            "role": "admin",
+            "isActive": true,
+            "passwordSet": true,
+            "organizationId": "ORG",
+            "permissions": {
+              "adminAccess": true,
+              "operativeMode": false
+            }
+          },
+          {
+            "id": "ann",
+            "firstName": "Ann",
+            "surname": "Test",
+            "email": "ann@x.test",
+            "role": "admin",
+            "isActive": true,
+            "passwordSet": true,
+            "organizationId": "ORG",
+            "permissions": {
+              "adminAccess": true,
+              "operativeMode": false
+            }
+          },
+          {
+            "id": "nia",
+            "firstName": "Nia",
+            "surname": "Test",
+            "email": "nia@x.test",
+            "role": "admin",
+            "isActive": true,
+            "passwordSet": true,
+            "organizationId": "ORG",
+            "permissions": {
+              "adminAccess": true,
+              "operativeMode": false
+            },
+            "accountNamesNoCompany": true
+          },
+          {
+            "id": "nat",
+            "firstName": "Nat",
+            "surname": "Test",
+            "email": "nat@x.test",
+            "role": "operative",
+            "isActive": true,
+            "passwordSet": true,
+            "organizationId": null,
+            "permissions": {
+              "adminAccess": false,
+              "operativeMode": true
+            },
+            "accountNamesNoCompany": true
+          },
+          {
+            "id": "una",
+            "firstName": "Una",
+            "surname": "Test",
+            "email": "una@x.test",
+            "role": "admin",
+            "isActive": true,
+            "passwordSet": true,
+            "organizationId": null,
+            "permissions": {
+              "adminAccess": true,
+              "operativeMode": false
+            }
+          },
+          {
+            "id": "uma",
+            "firstName": "Uma",
+            "surname": "Test",
+            "email": "uma@x.test",
+            "role": "operative",
+            "isActive": true,
+            "passwordSet": true,
+            "organizationId": "",
+            "permissions": {
+              "adminAccess": false,
+              "operativeMode": true
+            },
+            "homeOrganizationId": null,
+            "accountNamesNoCompany": null
+          },
+          {
+            "id": "uri",
+            "firstName": "Uri",
+            "surname": "Test",
+            "email": "uri@x.test",
+            "role": "operative",
+            "isActive": true,
+            "passwordSet": true,
+            "organizationId": "ORG",
+            "permissions": {
+              "adminAccess": false,
+              "operativeMode": true
+            },
+            "accountNamesNoCompany": false
+          }
+        ],
+        "me",
+        {
+          "organizationId": "ORG"
+        }
+      ],
+      "expected": [
+        {
+          "id": "uma",
+          "firstName": "Uma",
+          "surname": "Test",
+          "email": "uma@x.test",
+          "role": "operative",
+          "isActive": true,
+          "passwordSet": true,
+          "organizationId": "",
+          "permissions": {
+            "adminAccess": false,
+            "operativeMode": true
+          },
+          "homeOrganizationId": null,
+          "accountNamesNoCompany": null
+        },
+        {
+          "id": "uri",
+          "firstName": "Uri",
+          "surname": "Test",
+          "email": "uri@x.test",
+          "role": "operative",
+          "isActive": true,
+          "passwordSet": true,
+          "organizationId": "ORG",
+          "permissions": {
+            "adminAccess": false,
+            "operativeMode": true
+          },
+          "accountNamesNoCompany": false
+        }
+      ]
+    },
+    {
+      "function": "superAdminPromotable",
+      "name": "1.197.0: the same, no company given",
+      "input": null,
+      "args": [
+        [
+          {
+            "id": "me",
+            "firstName": "Ada",
+            "surname": "Test",
+            "email": "me@x.test",
+            "role": "admin",
+            "isActive": true,
+            "passwordSet": true,
+            "organizationId": "ORG",
+            "permissions": {
+              "adminAccess": true,
+              "operativeMode": false
+            }
+          },
+          {
+            "id": "ann",
+            "firstName": "Ann",
+            "surname": "Test",
+            "email": "ann@x.test",
+            "role": "admin",
+            "isActive": true,
+            "passwordSet": true,
+            "organizationId": "ORG",
+            "permissions": {
+              "adminAccess": true,
+              "operativeMode": false
+            }
+          },
+          {
+            "id": "nia",
+            "firstName": "Nia",
+            "surname": "Test",
+            "email": "nia@x.test",
+            "role": "admin",
+            "isActive": true,
+            "passwordSet": true,
+            "organizationId": "ORG",
+            "permissions": {
+              "adminAccess": true,
+              "operativeMode": false
+            },
+            "accountNamesNoCompany": true
+          },
+          {
+            "id": "nat",
+            "firstName": "Nat",
+            "surname": "Test",
+            "email": "nat@x.test",
+            "role": "operative",
+            "isActive": true,
+            "passwordSet": true,
+            "organizationId": null,
+            "permissions": {
+              "adminAccess": false,
+              "operativeMode": true
+            },
+            "accountNamesNoCompany": true
+          },
+          {
+            "id": "una",
+            "firstName": "Una",
+            "surname": "Test",
+            "email": "una@x.test",
+            "role": "admin",
+            "isActive": true,
+            "passwordSet": true,
+            "organizationId": null,
+            "permissions": {
+              "adminAccess": true,
+              "operativeMode": false
+            }
+          },
+          {
+            "id": "uma",
+            "firstName": "Uma",
+            "surname": "Test",
+            "email": "uma@x.test",
+            "role": "operative",
+            "isActive": true,
+            "passwordSet": true,
+            "organizationId": "",
+            "permissions": {
+              "adminAccess": false,
+              "operativeMode": true
+            },
+            "homeOrganizationId": null,
+            "accountNamesNoCompany": null
+          },
+          {
+            "id": "uri",
+            "firstName": "Uri",
+            "surname": "Test",
+            "email": "uri@x.test",
+            "role": "operative",
+            "isActive": true,
+            "passwordSet": true,
+            "organizationId": "ORG",
+            "permissions": {
+              "adminAccess": false,
+              "operativeMode": true
+            },
+            "accountNamesNoCompany": false
+          }
+        ],
+        "me"
+      ],
+      "expected": [
+        {
+          "id": "nat",
+          "firstName": "Nat",
+          "surname": "Test",
+          "email": "nat@x.test",
+          "role": "operative",
+          "isActive": true,
+          "passwordSet": true,
+          "organizationId": null,
+          "permissions": {
+            "adminAccess": false,
+            "operativeMode": true
+          },
+          "accountNamesNoCompany": true
+        },
+        {
+          "id": "uma",
+          "firstName": "Uma",
+          "surname": "Test",
+          "email": "uma@x.test",
+          "role": "operative",
+          "isActive": true,
+          "passwordSet": true,
+          "organizationId": "",
+          "permissions": {
+            "adminAccess": false,
+            "operativeMode": true
+          },
+          "homeOrganizationId": null,
+          "accountNamesNoCompany": null
+        },
+        {
+          "id": "uri",
+          "firstName": "Uri",
+          "surname": "Test",
+          "email": "uri@x.test",
+          "role": "operative",
+          "isActive": true,
+          "passwordSet": true,
+          "organizationId": "ORG",
+          "permissions": {
+            "adminAccess": false,
+            "operativeMode": true
+          },
+          "accountNamesNoCompany": false
+        }
+      ]
+    },
+    {
+      "function": "superAdminSuccessors",
+      "name": "1.197.0: of several accounts on one email the first of this company decides",
+      "input": null,
+      "args": [
+        [
+          {
+            "id": "ann",
+            "firstName": "Ann",
+            "surname": "Test",
+            "email": "ann@x.test",
+            "role": "admin",
+            "isActive": false,
+            "passwordSet": true,
+            "organizationId": "ORG",
+            "permissions": {
+              "adminAccess": true,
+              "operativeMode": false
+            }
+          },
+          {
+            "id": "ben",
+            "firstName": "Ben",
+            "surname": "Test",
+            "email": "ben@x.test",
+            "role": "admin",
+            "isActive": true,
+            "passwordSet": true,
+            "organizationId": "ORG",
+            "permissions": {
+              "adminAccess": true,
+              "operativeMode": false
+            },
+            "accountNamesNoCompany": true
+          },
+          {
+            "id": "me",
+            "firstName": "Ada",
+            "surname": "Test",
+            "email": "me@x.test",
+            "role": "admin",
+            "isActive": true,
+            "passwordSet": true,
+            "organizationId": "ORG",
+            "permissions": {
+              "adminAccess": true,
+              "operativeMode": false
+            }
+          },
+          {
+            "id": "zoe",
+            "firstName": "Zoe",
+            "surname": "Test",
+            "email": "zoe@x.test",
+            "role": "operative",
+            "isActive": false,
+            "passwordSet": true,
+            "organizationId": "ORG",
+            "permissions": {
+              "adminAccess": false,
+              "operativeMode": true
+            }
+          },
+          {
+            "id": "ann-copy",
+            "firstName": "Ann",
+            "surname": "Test",
+            "email": "Ann@x.test",
+            "role": "admin",
+            "isActive": true,
+            "passwordSet": true,
+            "organizationId": "ORG",
+            "permissions": {
+              "adminAccess": true,
+              "operativeMode": false
+            }
+          },
+          {
+            "id": "ben-2",
+            "firstName": "Ben",
+            "surname": "Test",
+            "email": "ben@x.test",
+            "role": "admin",
+            "isActive": true,
+            "passwordSet": true,
+            "organizationId": "ORG",
+            "permissions": {
+              "adminAccess": true,
+              "operativeMode": false
+            }
+          },
+          {
+            "id": "me-2",
+            "firstName": "Ada",
+            "surname": "Test",
+            "email": "me@x.test",
+            "role": "admin",
+            "isActive": true,
+            "passwordSet": true,
+            "organizationId": "ORG",
+            "permissions": {
+              "adminAccess": true,
+              "operativeMode": false
+            }
+          },
+          {
+            "id": "zoe-copy",
+            "firstName": "Zoe",
+            "surname": "Test",
+            "email": "zoe@x.test",
+            "role": "operative",
+            "isActive": true,
+            "passwordSet": true,
+            "organizationId": "ORG",
+            "permissions": {
+              "adminAccess": false,
+              "operativeMode": true
+            }
+          },
+          {
+            "id": "uma",
+            "firstName": "Uma",
+            "surname": "Test",
+            "email": "uma@x.test",
+            "role": "operative",
+            "isActive": true,
+            "passwordSet": true,
+            "organizationId": "ORG",
+            "permissions": {
+              "adminAccess": false,
+              "operativeMode": true
+            }
+          }
+        ],
+        "me",
+        {
+          "organizationId": "ORG"
+        }
+      ],
+      "expected": [
+        {
+          "id": "ben-2",
+          "firstName": "Ben",
+          "surname": "Test",
+          "email": "ben@x.test",
+          "role": "admin",
+          "isActive": true,
+          "passwordSet": true,
+          "organizationId": "ORG",
+          "permissions": {
+            "adminAccess": true,
+            "operativeMode": false
+          }
+        }
+      ]
+    },
+    {
+      "function": "superAdminPromotable",
+      "name": "1.197.0: of several accounts on one email the first of this company decides",
+      "input": null,
+      "args": [
+        [
+          {
+            "id": "ann",
+            "firstName": "Ann",
+            "surname": "Test",
+            "email": "ann@x.test",
+            "role": "admin",
+            "isActive": false,
+            "passwordSet": true,
+            "organizationId": "ORG",
+            "permissions": {
+              "adminAccess": true,
+              "operativeMode": false
+            }
+          },
+          {
+            "id": "ben",
+            "firstName": "Ben",
+            "surname": "Test",
+            "email": "ben@x.test",
+            "role": "admin",
+            "isActive": true,
+            "passwordSet": true,
+            "organizationId": "ORG",
+            "permissions": {
+              "adminAccess": true,
+              "operativeMode": false
+            },
+            "accountNamesNoCompany": true
+          },
+          {
+            "id": "me",
+            "firstName": "Ada",
+            "surname": "Test",
+            "email": "me@x.test",
+            "role": "admin",
+            "isActive": true,
+            "passwordSet": true,
+            "organizationId": "ORG",
+            "permissions": {
+              "adminAccess": true,
+              "operativeMode": false
+            }
+          },
+          {
+            "id": "zoe",
+            "firstName": "Zoe",
+            "surname": "Test",
+            "email": "zoe@x.test",
+            "role": "operative",
+            "isActive": false,
+            "passwordSet": true,
+            "organizationId": "ORG",
+            "permissions": {
+              "adminAccess": false,
+              "operativeMode": true
+            }
+          },
+          {
+            "id": "ann-copy",
+            "firstName": "Ann",
+            "surname": "Test",
+            "email": "Ann@x.test",
+            "role": "admin",
+            "isActive": true,
+            "passwordSet": true,
+            "organizationId": "ORG",
+            "permissions": {
+              "adminAccess": true,
+              "operativeMode": false
+            }
+          },
+          {
+            "id": "ben-2",
+            "firstName": "Ben",
+            "surname": "Test",
+            "email": "ben@x.test",
+            "role": "admin",
+            "isActive": true,
+            "passwordSet": true,
+            "organizationId": "ORG",
+            "permissions": {
+              "adminAccess": true,
+              "operativeMode": false
+            }
+          },
+          {
+            "id": "me-2",
+            "firstName": "Ada",
+            "surname": "Test",
+            "email": "me@x.test",
+            "role": "admin",
+            "isActive": true,
+            "passwordSet": true,
+            "organizationId": "ORG",
+            "permissions": {
+              "adminAccess": true,
+              "operativeMode": false
+            }
+          },
+          {
+            "id": "zoe-copy",
+            "firstName": "Zoe",
+            "surname": "Test",
+            "email": "zoe@x.test",
+            "role": "operative",
+            "isActive": true,
+            "passwordSet": true,
+            "organizationId": "ORG",
+            "permissions": {
+              "adminAccess": false,
+              "operativeMode": true
+            }
+          },
+          {
+            "id": "uma",
+            "firstName": "Uma",
+            "surname": "Test",
+            "email": "uma@x.test",
+            "role": "operative",
+            "isActive": true,
+            "passwordSet": true,
+            "organizationId": "ORG",
+            "permissions": {
+              "adminAccess": false,
+              "operativeMode": true
+            }
+          }
+        ],
+        "me",
+        {
+          "organizationId": "ORG"
+        }
+      ],
+      "expected": [
+        {
+          "id": "uma",
+          "firstName": "Uma",
+          "surname": "Test",
+          "email": "uma@x.test",
+          "role": "operative",
+          "isActive": true,
+          "passwordSet": true,
+          "organizationId": "ORG",
+          "permissions": {
+            "adminAccess": false,
+            "operativeMode": true
+          }
+        }
+      ]
+    },
+    {
+      "function": "superAdminTransferWrites",
+      "name": "1.197.0: refused for an account that names no company",
+      "input": null,
+      "args": [
+        {
+          "organizationId": "ORG",
+          "fromUserId": "me",
+          "previousCreatorUserId": "me",
+          "roster": [
+            {
+              "id": "me",
+              "firstName": "Ada",
+              "surname": "Test",
+              "email": "me@x.test",
+              "role": "admin",
+              "isActive": true,
+              "passwordSet": true,
+              "organizationId": "ORG",
+              "permissions": {
+                "adminAccess": true,
+                "operativeMode": false
+              }
+            },
+            {
+              "id": "ann",
+              "firstName": "Ann",
+              "surname": "Test",
+              "email": "ann@x.test",
+              "role": "admin",
+              "isActive": true,
+              "passwordSet": true,
+              "organizationId": "ORG",
+              "permissions": {
+                "adminAccess": true,
+                "operativeMode": false
+              }
+            },
+            {
+              "id": "nia",
+              "firstName": "Nia",
+              "surname": "Test",
+              "email": "nia@x.test",
+              "role": "admin",
+              "isActive": true,
+              "passwordSet": true,
+              "organizationId": "ORG",
+              "permissions": {
+                "adminAccess": true,
+                "operativeMode": false
+              },
+              "accountNamesNoCompany": true
+            },
+            {
+              "id": "nat",
+              "firstName": "Nat",
+              "surname": "Test",
+              "email": "nat@x.test",
+              "role": "operative",
+              "isActive": true,
+              "passwordSet": true,
+              "organizationId": null,
+              "permissions": {
+                "adminAccess": false,
+                "operativeMode": true
+              },
+              "accountNamesNoCompany": true
+            },
+            {
+              "id": "una",
+              "firstName": "Una",
+              "surname": "Test",
+              "email": "una@x.test",
+              "role": "admin",
+              "isActive": true,
+              "passwordSet": true,
+              "organizationId": null,
+              "permissions": {
+                "adminAccess": true,
+                "operativeMode": false
+              }
+            },
+            {
+              "id": "uma",
+              "firstName": "Uma",
+              "surname": "Test",
+              "email": "uma@x.test",
+              "role": "operative",
+              "isActive": true,
+              "passwordSet": true,
+              "organizationId": "",
+              "permissions": {
+                "adminAccess": false,
+                "operativeMode": true
+              },
+              "homeOrganizationId": null,
+              "accountNamesNoCompany": null
+            },
+            {
+              "id": "uri",
+              "firstName": "Uri",
+              "surname": "Test",
+              "email": "uri@x.test",
+              "role": "operative",
+              "isActive": true,
+              "passwordSet": true,
+              "organizationId": "ORG",
+              "permissions": {
+                "adminAccess": false,
+                "operativeMode": true
+              },
+              "accountNamesNoCompany": false
+            }
+          ],
+          "toUserId": "NIA"
+        }
+      ],
+      "expected": null
+    },
+    {
+      "function": "superAdminTransferWrites",
+      "name": "1.197.0: as before while that is not known",
+      "input": null,
+      "args": [
+        {
+          "organizationId": "ORG",
+          "fromUserId": "me",
+          "previousCreatorUserId": "me",
+          "roster": [
+            {
+              "id": "me",
+              "firstName": "Ada",
+              "surname": "Test",
+              "email": "me@x.test",
+              "role": "admin",
+              "isActive": true,
+              "passwordSet": true,
+              "organizationId": "ORG",
+              "permissions": {
+                "adminAccess": true,
+                "operativeMode": false
+              }
+            },
+            {
+              "id": "ann",
+              "firstName": "Ann",
+              "surname": "Test",
+              "email": "ann@x.test",
+              "role": "admin",
+              "isActive": true,
+              "passwordSet": true,
+              "organizationId": "ORG",
+              "permissions": {
+                "adminAccess": true,
+                "operativeMode": false
+              }
+            },
+            {
+              "id": "nia",
+              "firstName": "Nia",
+              "surname": "Test",
+              "email": "nia@x.test",
+              "role": "admin",
+              "isActive": true,
+              "passwordSet": true,
+              "organizationId": "ORG",
+              "permissions": {
+                "adminAccess": true,
+                "operativeMode": false
+              },
+              "accountNamesNoCompany": true
+            },
+            {
+              "id": "nat",
+              "firstName": "Nat",
+              "surname": "Test",
+              "email": "nat@x.test",
+              "role": "operative",
+              "isActive": true,
+              "passwordSet": true,
+              "organizationId": null,
+              "permissions": {
+                "adminAccess": false,
+                "operativeMode": true
+              },
+              "accountNamesNoCompany": true
+            },
+            {
+              "id": "una",
+              "firstName": "Una",
+              "surname": "Test",
+              "email": "una@x.test",
+              "role": "admin",
+              "isActive": true,
+              "passwordSet": true,
+              "organizationId": null,
+              "permissions": {
+                "adminAccess": true,
+                "operativeMode": false
+              }
+            },
+            {
+              "id": "uma",
+              "firstName": "Uma",
+              "surname": "Test",
+              "email": "uma@x.test",
+              "role": "operative",
+              "isActive": true,
+              "passwordSet": true,
+              "organizationId": "",
+              "permissions": {
+                "adminAccess": false,
+                "operativeMode": true
+              },
+              "homeOrganizationId": null,
+              "accountNamesNoCompany": null
+            },
+            {
+              "id": "uri",
+              "firstName": "Uri",
+              "surname": "Test",
+              "email": "uri@x.test",
+              "role": "operative",
+              "isActive": true,
+              "passwordSet": true,
+              "organizationId": "ORG",
+              "permissions": {
+                "adminAccess": false,
+                "operativeMode": true
+              },
+              "accountNamesNoCompany": false
+            }
+          ],
+          "toUserId": "una"
+        }
+      ],
+      "expected": [
+        {
+          "path": "organizations/ORG",
+          "kind": "organization",
+          "fields": {
+            "creatorUserId": "una",
+            "members.una": "admin"
+          }
+        },
+        {
+          "path": "users/una",
+          "kind": "userProfile",
+          "fields": {
+            "isSuperAdmin": true,
+            "adminAccess": true,
+            "role": "admin",
+            "permissions.adminAccess": true,
+            "annualLeaveSelfBook": true,
+            "permissions.annualLeaveSelfBook": true,
+            "timesheetSelfSign": true,
+            "permissions.timesheetSelfSign": true
+          }
+        },
+        {
+          "path": "users/una/orgMemberships/ORG",
+          "kind": "membership",
+          "fields": {
+            "role": "admin",
+            "isSuperAdmin": true,
+            "permissions.adminAccess": true,
+            "permissions.annualLeaveSelfBook": true,
+            "permissions.timesheetSelfSign": true
+          }
+        },
+        {
+          "path": "users/me",
+          "kind": "userProfile",
+          "fields": {
+            "isSuperAdmin": false,
+            "adminAccess": true,
+            "role": "admin",
+            "permissions.adminAccess": true,
+            "annualLeaveSelfBook": true,
+            "permissions.annualLeaveSelfBook": true,
+            "timesheetSelfSign": true,
+            "permissions.timesheetSelfSign": true
+          }
+        },
+        {
+          "path": "users/me/orgMemberships/ORG",
+          "kind": "membership",
+          "fields": {
+            "role": "admin",
+            "isSuperAdmin": false,
+            "permissions.adminAccess": true,
+            "permissions.annualLeaveSelfBook": true,
+            "permissions.timesheetSelfSign": true
+          }
+        }
+      ]
+    },
+    {
+      "function": "superAdminTransferWrites",
+      "name": "1.197.0: accounts that name no company are left alone",
+      "input": null,
+      "args": [
+        {
+          "organizationId": "ORG",
+          "fromUserId": "me",
+          "previousCreatorUserId": "old",
+          "roster": [
+            {
+              "id": "me",
+              "firstName": "Ada",
+              "surname": "Test",
+              "email": "me@x.test",
+              "role": "admin",
+              "isActive": true,
+              "passwordSet": true,
+              "organizationId": "ORG",
+              "permissions": {
+                "adminAccess": true,
+                "operativeMode": false
+              },
+              "isSuperAdmin": true
+            },
+            {
+              "id": "ann",
+              "firstName": "Ann",
+              "surname": "Test",
+              "email": "ann@x.test",
+              "role": "admin",
+              "isActive": true,
+              "passwordSet": true,
+              "organizationId": "ORG",
+              "permissions": {
+                "adminAccess": true,
+                "operativeMode": false
+              }
+            },
+            {
+              "id": "ann-2",
+              "firstName": "Ann",
+              "surname": "Test",
+              "email": "ANN@x.test",
+              "role": "admin",
+              "isActive": true,
+              "passwordSet": true,
+              "organizationId": "ORG",
+              "permissions": {
+                "adminAccess": true,
+                "operativeMode": false
+              },
+              "accountNamesNoCompany": true
+            },
+            {
+              "id": "old",
+              "firstName": "Olga",
+              "surname": "Test",
+              "email": "old@x.test",
+              "role": "admin",
+              "isActive": true,
+              "passwordSet": true,
+              "organizationId": "ORG",
+              "permissions": {
+                "adminAccess": true,
+                "operativeMode": false
+              },
+              "isSuperAdmin": true,
+              "accountNamesNoCompany": true
+            },
+            {
+              "id": "mark",
+              "firstName": "Mark",
+              "surname": "Test",
+              "email": "mark@x.test",
+              "role": "operative",
+              "isActive": true,
+              "passwordSet": true,
+              "organizationId": "ORG",
+              "permissions": {
+                "adminAccess": false,
+                "operativeMode": true
+              },
+              "isSuperAdmin": true,
+              "accountNamesNoCompany": true
+            }
+          ],
+          "toUserId": "ann"
+        }
+      ],
+      "expected": [
+        {
+          "path": "organizations/ORG",
+          "kind": "organization",
+          "fields": {
+            "creatorUserId": "ann",
+            "members.ann": "admin"
+          }
+        },
+        {
+          "path": "users/ann",
+          "kind": "userProfile",
+          "fields": {
+            "isSuperAdmin": true,
+            "adminAccess": true,
+            "role": "admin",
+            "permissions.adminAccess": true,
+            "annualLeaveSelfBook": true,
+            "permissions.annualLeaveSelfBook": true,
+            "timesheetSelfSign": true,
+            "permissions.timesheetSelfSign": true
+          }
+        },
+        {
+          "path": "users/ann/orgMemberships/ORG",
+          "kind": "membership",
+          "fields": {
+            "role": "admin",
+            "isSuperAdmin": true,
+            "permissions.adminAccess": true,
+            "permissions.annualLeaveSelfBook": true,
+            "permissions.timesheetSelfSign": true
+          }
+        },
+        {
+          "path": "users/me",
+          "kind": "userProfile",
+          "fields": {
+            "isSuperAdmin": false,
+            "adminAccess": true,
+            "role": "admin",
+            "permissions.adminAccess": true,
+            "annualLeaveSelfBook": true,
+            "permissions.annualLeaveSelfBook": true,
+            "timesheetSelfSign": true,
+            "permissions.timesheetSelfSign": true
+          }
+        },
+        {
+          "path": "users/me/orgMemberships/ORG",
+          "kind": "membership",
+          "fields": {
+            "role": "admin",
+            "isSuperAdmin": false,
+            "permissions.adminAccess": true,
+            "permissions.annualLeaveSelfBook": true,
+            "permissions.timesheetSelfSign": true
+          }
+        },
+        {
+          "path": "users/old/orgMemberships/ORG",
+          "kind": "membership",
+          "fields": {
+            "role": "admin",
+            "isSuperAdmin": false,
+            "permissions.adminAccess": true,
+            "permissions.annualLeaveSelfBook": true,
+            "permissions.timesheetSelfSign": true
+          }
+        }
+      ]
+    },
+    {
+      "function": "superAdminTransferWrites",
+      "name": "1.197.0: but the one who passes it on writes their own",
+      "input": null,
+      "args": [
+        {
+          "organizationId": "ORG",
+          "fromUserId": "me",
+          "previousCreatorUserId": "old",
+          "roster": [
+            {
+              "id": "me",
+              "firstName": "Ada",
+              "surname": "Test",
+              "email": "me@x.test",
+              "role": "admin",
+              "isActive": true,
+              "passwordSet": true,
+              "organizationId": "ORG",
+              "permissions": {
+                "adminAccess": true,
+                "operativeMode": false
+              },
+              "isSuperAdmin": true,
+              "accountNamesNoCompany": true
+            },
+            {
+              "id": "ann",
+              "firstName": "Ann",
+              "surname": "Test",
+              "email": "ann@x.test",
+              "role": "admin",
+              "isActive": true,
+              "passwordSet": true,
+              "organizationId": "ORG",
+              "permissions": {
+                "adminAccess": true,
+                "operativeMode": false
+              }
+            },
+            {
+              "id": "ann-2",
+              "firstName": "Ann",
+              "surname": "Test",
+              "email": "ANN@x.test",
+              "role": "admin",
+              "isActive": true,
+              "passwordSet": true,
+              "organizationId": "ORG",
+              "permissions": {
+                "adminAccess": true,
+                "operativeMode": false
+              },
+              "accountNamesNoCompany": true
+            },
+            {
+              "id": "old",
+              "firstName": "Olga",
+              "surname": "Test",
+              "email": "old@x.test",
+              "role": "admin",
+              "isActive": true,
+              "passwordSet": true,
+              "organizationId": "ORG",
+              "permissions": {
+                "adminAccess": true,
+                "operativeMode": false
+              },
+              "isSuperAdmin": true,
+              "accountNamesNoCompany": true
+            },
+            {
+              "id": "mark",
+              "firstName": "Mark",
+              "surname": "Test",
+              "email": "mark@x.test",
+              "role": "operative",
+              "isActive": true,
+              "passwordSet": true,
+              "organizationId": "ORG",
+              "permissions": {
+                "adminAccess": false,
+                "operativeMode": true
+              },
+              "isSuperAdmin": true,
+              "accountNamesNoCompany": true
+            }
+          ],
+          "toUserId": "ann"
+        }
+      ],
+      "expected": [
+        {
+          "path": "organizations/ORG",
+          "kind": "organization",
+          "fields": {
+            "creatorUserId": "ann",
+            "members.ann": "admin"
+          }
+        },
+        {
+          "path": "users/ann",
+          "kind": "userProfile",
+          "fields": {
+            "isSuperAdmin": true,
+            "adminAccess": true,
+            "role": "admin",
+            "permissions.adminAccess": true,
+            "annualLeaveSelfBook": true,
+            "permissions.annualLeaveSelfBook": true,
+            "timesheetSelfSign": true,
+            "permissions.timesheetSelfSign": true
+          }
+        },
+        {
+          "path": "users/ann/orgMemberships/ORG",
+          "kind": "membership",
+          "fields": {
+            "role": "admin",
+            "isSuperAdmin": true,
+            "permissions.adminAccess": true,
+            "permissions.annualLeaveSelfBook": true,
+            "permissions.timesheetSelfSign": true
+          }
+        },
+        {
+          "path": "users/me",
+          "kind": "userProfile",
+          "fields": {
+            "isSuperAdmin": false,
+            "adminAccess": true,
+            "role": "admin",
+            "permissions.adminAccess": true,
+            "annualLeaveSelfBook": true,
+            "permissions.annualLeaveSelfBook": true,
+            "timesheetSelfSign": true,
+            "permissions.timesheetSelfSign": true
+          }
+        },
+        {
+          "path": "users/me/orgMemberships/ORG",
+          "kind": "membership",
+          "fields": {
+            "role": "admin",
+            "isSuperAdmin": false,
+            "permissions.adminAccess": true,
+            "permissions.annualLeaveSelfBook": true,
+            "permissions.timesheetSelfSign": true
+          }
+        },
+        {
+          "path": "users/old/orgMemberships/ORG",
+          "kind": "membership",
+          "fields": {
+            "role": "admin",
+            "isSuperAdmin": false,
+            "permissions.adminAccess": true,
+            "permissions.annualLeaveSelfBook": true,
+            "permissions.timesheetSelfSign": true
+          }
+        }
+      ]
+    },
+    {
+      "function": "accountTypeChangeWrites",
+      "name": "1.197.0: a second account that names no company, to admin",
+      "input": null,
+      "args": [
+        {
+          "person": {
+            "id": "ann",
+            "firstName": "Ann",
+            "surname": "Test",
+            "email": "ann@x.test",
+            "role": "admin",
+            "isActive": true,
+            "passwordSet": true,
+            "organizationId": "ORG",
+            "permissions": {
+              "adminAccess": true,
+              "operativeMode": false
+            }
+          },
+          "kind": "admin",
+          "organizationId": "ORG",
+          "roster": [
+            {
+              "id": "me",
+              "firstName": "Ada",
+              "surname": "Test",
+              "email": "me@x.test",
+              "role": "admin",
+              "isActive": true,
+              "passwordSet": true,
+              "organizationId": "ORG",
+              "permissions": {
+                "adminAccess": true,
+                "operativeMode": false
+              },
+              "isSuperAdmin": true
+            },
+            {
+              "id": "ann",
+              "firstName": "Ann",
+              "surname": "Test",
+              "email": "ann@x.test",
+              "role": "admin",
+              "isActive": true,
+              "passwordSet": true,
+              "organizationId": "ORG",
+              "permissions": {
+                "adminAccess": true,
+                "operativeMode": false
+              }
+            },
+            {
+              "id": "ann-2",
+              "firstName": "Ann",
+              "surname": "Test",
+              "email": "ANN@x.test",
+              "role": "admin",
+              "isActive": true,
+              "passwordSet": true,
+              "organizationId": "ORG",
+              "permissions": {
+                "adminAccess": true,
+                "operativeMode": false
+              },
+              "accountNamesNoCompany": true
+            },
+            {
+              "id": "old",
+              "firstName": "Olga",
+              "surname": "Test",
+              "email": "old@x.test",
+              "role": "admin",
+              "isActive": true,
+              "passwordSet": true,
+              "organizationId": "ORG",
+              "permissions": {
+                "adminAccess": true,
+                "operativeMode": false
+              },
+              "isSuperAdmin": true,
+              "accountNamesNoCompany": true
+            },
+            {
+              "id": "mark",
+              "firstName": "Mark",
+              "surname": "Test",
+              "email": "mark@x.test",
+              "role": "operative",
+              "isActive": true,
+              "passwordSet": true,
+              "organizationId": "ORG",
+              "permissions": {
+                "adminAccess": false,
+                "operativeMode": true
+              },
+              "isSuperAdmin": true,
+              "accountNamesNoCompany": true
+            }
+          ],
+          "members": {
+            "ann": "admin",
+            "ann-2": "admin"
+          }
+        }
+      ],
+      "expected": {
+        "ok": true,
+        "role": "admin",
+        "permissions": {
+          "adminAccess": true,
+          "manager": true,
+          "operatives": false,
+          "skills": false,
+          "qualifications": false,
+          "materials": true,
+          "projects": false,
+          "smallWorks": false,
+          "operativeMode": false,
+          "siteAudit": true,
+          "subContractors": false,
+          "wholesalersOrderHistory": true,
+          "annualLeaveSelfBook": false,
+          "timesheetSelfSign": false,
+          "weeklyReports": false,
+          "dailyOverview": true
+        },
+        "writes": [
+          {
+            "path": "users/ann",
+            "kind": "userProfile",
+            "fields": {
+              "role": "admin",
+              "adminAccess": true,
+              "permissions.adminAccess": true,
+              "manager": true,
+              "permissions.manager": true,
+              "operatives": false,
+              "permissions.operatives": false,
+              "skills": false,
+              "permissions.skills": false,
+              "qualifications": false,
+              "permissions.qualifications": false,
+              "materials": true,
+              "permissions.materials": true,
+              "projects": false,
+              "permissions.projects": false,
+              "smallWorks": false,
+              "permissions.smallWorks": false,
+              "operativeMode": false,
+              "permissions.operativeMode": false,
+              "siteAudit": true,
+              "permissions.siteAudit": true,
+              "subContractors": false,
+              "permissions.subContractors": false,
+              "wholesalersOrderHistory": true,
+              "permissions.wholesalersOrderHistory": true,
+              "annualLeaveSelfBook": false,
+              "permissions.annualLeaveSelfBook": false,
+              "timesheetSelfSign": false,
+              "permissions.timesheetSelfSign": false,
+              "weeklyReports": false,
+              "permissions.weeklyReports": false,
+              "dailyOverview": true,
+              "permissions.dailyOverview": true,
+              "isSuperAdmin": false
+            }
+          },
+          {
+            "path": "organizations/ORG",
+            "kind": "organizationMember",
+            "fields": {
+              "members.ann": "admin",
+              "members.ann-2": "admin"
+            }
+          },
+          {
+            "path": "users/ann/orgMemberships/ORG",
+            "kind": "membership",
+            "role": "admin",
+            "permissions": {
+              "adminAccess": true,
+              "manager": true,
+              "operatives": false,
+              "skills": false,
+              "qualifications": false,
+              "materials": true,
+              "projects": false,
+              "smallWorks": false,
+              "operativeMode": false,
+              "siteAudit": true,
+              "subContractors": false,
+              "wholesalersOrderHistory": true,
+              "annualLeaveSelfBook": false,
+              "timesheetSelfSign": false,
+              "weeklyReports": false,
+              "dailyOverview": true
+            }
+          }
+        ],
+        "note": null
+      }
+    },
+    {
       "function": "accountTypeChangeWrites",
       "name": "1.196.0: a ghost, to admin",
       "input": null,
@@ -160073,6 +162708,209 @@
         "ok": false,
         "reason": "invalid",
         "message": "A ghost has no app login, so they cannot be a manager or an administrator."
+      }
+    },
+    {
+      "function": "accountTypeChangeWrites",
+      "name": "1.197.0: a second account that names no company, to operative",
+      "input": null,
+      "args": [
+        {
+          "person": {
+            "id": "ann",
+            "firstName": "Ann",
+            "surname": "Test",
+            "email": "ann@x.test",
+            "role": "admin",
+            "isActive": true,
+            "passwordSet": true,
+            "organizationId": "ORG",
+            "permissions": {
+              "adminAccess": true,
+              "operativeMode": false
+            }
+          },
+          "kind": "operative",
+          "organizationId": "ORG",
+          "roster": [
+            {
+              "id": "me",
+              "firstName": "Ada",
+              "surname": "Test",
+              "email": "me@x.test",
+              "role": "admin",
+              "isActive": true,
+              "passwordSet": true,
+              "organizationId": "ORG",
+              "permissions": {
+                "adminAccess": true,
+                "operativeMode": false
+              },
+              "isSuperAdmin": true
+            },
+            {
+              "id": "ann",
+              "firstName": "Ann",
+              "surname": "Test",
+              "email": "ann@x.test",
+              "role": "admin",
+              "isActive": true,
+              "passwordSet": true,
+              "organizationId": "ORG",
+              "permissions": {
+                "adminAccess": true,
+                "operativeMode": false
+              }
+            },
+            {
+              "id": "ann-2",
+              "firstName": "Ann",
+              "surname": "Test",
+              "email": "ANN@x.test",
+              "role": "admin",
+              "isActive": true,
+              "passwordSet": true,
+              "organizationId": "ORG",
+              "permissions": {
+                "adminAccess": true,
+                "operativeMode": false
+              },
+              "accountNamesNoCompany": true
+            },
+            {
+              "id": "old",
+              "firstName": "Olga",
+              "surname": "Test",
+              "email": "old@x.test",
+              "role": "admin",
+              "isActive": true,
+              "passwordSet": true,
+              "organizationId": "ORG",
+              "permissions": {
+                "adminAccess": true,
+                "operativeMode": false
+              },
+              "isSuperAdmin": true,
+              "accountNamesNoCompany": true
+            },
+            {
+              "id": "mark",
+              "firstName": "Mark",
+              "surname": "Test",
+              "email": "mark@x.test",
+              "role": "operative",
+              "isActive": true,
+              "passwordSet": true,
+              "organizationId": "ORG",
+              "permissions": {
+                "adminAccess": false,
+                "operativeMode": true
+              },
+              "isSuperAdmin": true,
+              "accountNamesNoCompany": true
+            }
+          ],
+          "members": {
+            "ann": "admin",
+            "ann-2": "admin"
+          }
+        }
+      ],
+      "expected": {
+        "ok": true,
+        "role": "operative",
+        "permissions": {
+          "adminAccess": false,
+          "manager": false,
+          "operatives": false,
+          "skills": false,
+          "qualifications": false,
+          "materials": true,
+          "projects": false,
+          "smallWorks": false,
+          "operativeMode": true,
+          "siteAudit": true,
+          "subContractors": false,
+          "wholesalersOrderHistory": true,
+          "annualLeaveSelfBook": false,
+          "timesheetSelfSign": false,
+          "weeklyReports": false,
+          "dailyOverview": true
+        },
+        "writes": [
+          {
+            "path": "users/ann",
+            "kind": "userProfile",
+            "fields": {
+              "role": "operative",
+              "adminAccess": false,
+              "permissions.adminAccess": false,
+              "manager": false,
+              "permissions.manager": false,
+              "operatives": false,
+              "permissions.operatives": false,
+              "skills": false,
+              "permissions.skills": false,
+              "qualifications": false,
+              "permissions.qualifications": false,
+              "materials": true,
+              "permissions.materials": true,
+              "projects": false,
+              "permissions.projects": false,
+              "smallWorks": false,
+              "permissions.smallWorks": false,
+              "operativeMode": true,
+              "permissions.operativeMode": true,
+              "siteAudit": true,
+              "permissions.siteAudit": true,
+              "subContractors": false,
+              "permissions.subContractors": false,
+              "wholesalersOrderHistory": true,
+              "permissions.wholesalersOrderHistory": true,
+              "annualLeaveSelfBook": false,
+              "permissions.annualLeaveSelfBook": false,
+              "timesheetSelfSign": false,
+              "permissions.timesheetSelfSign": false,
+              "weeklyReports": false,
+              "permissions.weeklyReports": false,
+              "dailyOverview": true,
+              "permissions.dailyOverview": true,
+              "isSuperAdmin": false
+            }
+          },
+          {
+            "path": "organizations/ORG",
+            "kind": "organizationMember",
+            "fields": {
+              "members.ann": "operative",
+              "members.ann-2": "operative"
+            }
+          },
+          {
+            "path": "users/ann/orgMemberships/ORG",
+            "kind": "membership",
+            "role": "operative",
+            "permissions": {
+              "adminAccess": false,
+              "manager": false,
+              "operatives": false,
+              "skills": false,
+              "qualifications": false,
+              "materials": true,
+              "projects": false,
+              "smallWorks": false,
+              "operativeMode": true,
+              "siteAudit": true,
+              "subContractors": false,
+              "wholesalersOrderHistory": true,
+              "annualLeaveSelfBook": false,
+              "timesheetSelfSign": false,
+              "weeklyReports": false,
+              "dailyOverview": true
+            }
+          }
+        ],
+        "note": null
       }
     },
     {
@@ -160498,6 +163336,140 @@
         ]
       ],
       "expected": "Job type name cannot be empty"
+    },
+    {
+      "function": "jobTypeDeleteRefusal",
+      "name": "delete \"CAT A\"",
+      "input": null,
+      "args": [
+        "CAT A",
+        [
+          "CAT A",
+          "Heritage"
+        ]
+      ],
+      "expected": {
+        "reason": "standard",
+        "title": "\"CAT A\" was not deleted",
+        "message": "This is a standard job type. It always stays in the list."
+      }
+    },
+    {
+      "function": "jobTypeDeleteRefusal",
+      "name": "delete \"small_works\"",
+      "input": null,
+      "args": [
+        "small_works",
+        [
+          "CAT A",
+          "Heritage"
+        ]
+      ],
+      "expected": {
+        "reason": "standard",
+        "title": "\"small_works\" was not deleted",
+        "message": "This is a standard job type. It always stays in the list."
+      }
+    },
+    {
+      "function": "jobTypeDeleteRefusal",
+      "name": "delete \"Decarbonisation\"",
+      "input": null,
+      "args": [
+        "Decarbonisation",
+        [
+          "CAT A",
+          "Heritage"
+        ]
+      ],
+      "expected": {
+        "reason": "standard",
+        "title": "\"Decarbonisation\" was not deleted",
+        "message": "This is a standard job type. It always stays in the list."
+      }
+    },
+    {
+      "function": "jobTypeDeleteRefusal",
+      "name": "delete \"Heritage\"",
+      "input": null,
+      "args": [
+        "Heritage",
+        [
+          "CAT A",
+          "Heritage"
+        ]
+      ],
+      "expected": {
+        "reason": "onAJob",
+        "title": "\"Heritage\" was not deleted",
+        "message": "A project or small works job still has this job type. Give that job another job type first, then delete this one."
+      }
+    },
+    {
+      "function": "jobTypeDeleteRefusal",
+      "name": "delete \"HERITAGE\"",
+      "input": null,
+      "args": [
+        "HERITAGE",
+        [
+          "CAT A",
+          "Heritage"
+        ]
+      ],
+      "expected": {
+        "reason": "onAJob",
+        "title": "\"HERITAGE\" was not deleted",
+        "message": "A project or small works job still has this job type. Give that job another job type first, then delete this one."
+      }
+    },
+    {
+      "function": "jobTypeDeleteRefusal",
+      "name": "delete \"Fit out\"",
+      "input": null,
+      "args": [
+        "Fit out",
+        [
+          "CAT A",
+          "Heritage"
+        ]
+      ],
+      "expected": null
+    },
+    {
+      "function": "jobTypeDeleteRefusal",
+      "name": "delete \"\"",
+      "input": null,
+      "args": [
+        "",
+        [
+          "CAT A",
+          "Heritage"
+        ]
+      ],
+      "expected": null
+    },
+    {
+      "function": "jobTypeDeleteRefusal",
+      "name": "delete null",
+      "input": null,
+      "args": [
+        null,
+        [
+          "CAT A",
+          "Heritage"
+        ]
+      ],
+      "expected": null
+    },
+    {
+      "function": "jobTypeDeleteRefusal",
+      "name": "no job has it",
+      "input": null,
+      "args": [
+        "Heritage",
+        []
+      ],
+      "expected": null
     },
     {
       "function": "overtimePendingRequests",
