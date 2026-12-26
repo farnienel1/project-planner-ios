@@ -263,6 +263,32 @@ final class ScheduleGridPeopleTests: XCTestCase {
         }
     }
 
+    /// RULEBOOK §21 `bookableJobs`: no new booking of a person on an inactive job, whatever its dates; what is booked
+    /// already stays editable, and a sub contractor can still be booked, as on the website.
+    func testAnInactiveJobTakesNoNewBookingOfAPerson() {
+        var inactive = job(managedBy: ["TEST-manager"])
+        for live in [true, false] {
+            inactive.isLive = live
+            for viewer in [admin, manager] {
+                func action(_ tapped: ScheduleGridTapGate.Tapped) -> ScheduleGridTapGate.Action {
+                    ScheduleGridTapGate.action(tapped, viewer: viewer, job: inactive, managers: [])
+                }
+                XCTAssertEqual(action(.scheduleDay(subcontractor: false)), live ? .openScheduler : .none)
+                XCTAssertEqual(action(.emptyDay(saveTarget: .operativeBookings(operativeId: UUID()))), live ? .quickAdd : .none)
+                XCTAssertEqual(
+                    action(.emptyDay(saveTarget: .managerSiteBookings(userId: "TEST-manager", locationType: .project))),
+                    live ? .quickAdd : .none
+                )
+                XCTAssertEqual(action(.labourBooking), .edit)
+                XCTAssertEqual(
+                    action(.managerBooking(userId: "TEST-manager", locationType: ManagerLocationType.project.rawValue)), .edit
+                )
+                XCTAssertEqual(action(.subcontractorBooking), .edit)
+                XCTAssertEqual(action(.scheduleDay(subcontractor: true)), .openScheduler)
+            }
+        }
+    }
+
     func testAnEmptyDayWithNobodyToBookDoesNothing() {
         let managed = job(managedBy: ["TEST-manager"])
         XCTAssertEqual(ScheduleGridTapGate.action(.emptyDay(saveTarget: nil), viewer: admin, job: managed, managers: []), .none)

@@ -619,15 +619,45 @@ enum ScheduleGridTapGate {
         // The same helpers every booking screen calls (`UserStore.canWriteBooking(collection:on:)`,
         // `canWriteManagerSiteBooking`), in their answer-or-nil form.
         return action(tapped, viewer: viewer) { write in
+            let answer: Bool?
             switch write {
             case .booking(let collection):
-                return UserStore.bookingWriteAnswer(viewer: viewer, collection: collection, on: job, managers: managers)
+                answer = UserStore.bookingWriteAnswer(viewer: viewer, collection: collection, on: job, managers: managers)
             case .managerSiteBooking(let userId, let locationType):
-                return UserStore.managerSiteBookingWriteAnswer(
+                answer = UserStore.managerSiteBookingWriteAnswer(
                     viewer: viewer, userId: userId, locationType: locationType, job: job, managers: managers
                 )
             }
+            guard answer == true, let collection = newPersonBookingCollection(tapped) else { return answer }
+            return isBookable(job, viewer: viewer, managers: managers, collection: collection)
         }
+    }
+
+    /// The collection a tap would add a person's booking to; nil for an existing booking (it stays editable) and for a
+    /// sub contractor (web books one on an inactive job too).
+    private static func newPersonBookingCollection(_ tapped: Tapped) -> String? {
+        switch tapped {
+        case .emptyDay(let target):
+            switch target {
+            case .operativeBookings: return "bookings"
+            case .managerSiteBookings: return "managerSiteBookings"
+            case nil: return nil
+            }
+        case .scheduleDay(let subcontractor):
+            return subcontractor ? nil : "bookings"
+        case .labourBooking, .managerBooking, .subcontractorBooking:
+            return nil
+        }
+    }
+
+    /// RULEBOOK §21 `bookableJobs`: Schedule booking and Quick Add take no new booking on an inactive job (web
+    /// `jobBookable`). The job's dates are never checked.
+    private static func isBookable(
+        _ job: Project, viewer: JobAccessViewer, managers: [[String: Any]], collection: String
+    ) -> Bool {
+        let rows = managers.map { row in row.compactMapValues { $0 as? String } }
+        let context = RulebookWorksListContext(managers: rows, bookingCollection: collection)
+        return !CanonicalBusinessEngine.bookableJobs([job], viewer: viewer, context: context).isEmpty
     }
 
     /// `answer` is `canWriteBooking` for one write, nil when the script did not answer.

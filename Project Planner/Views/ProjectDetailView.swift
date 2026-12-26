@@ -2353,7 +2353,7 @@ struct ProjectDetailView: View {
             if isGroup, let groupId = rows.first?.bookingGroupId {
                 VStack(alignment: .leading, spacing: 4) {
                     Button {
-                        guard schedulingTapAction(.scheduleDay(subcontractor: false)) == .openScheduler else { return }
+                        guard schedulingTapAction(.labourBooking) == .edit else { return }
                         scheduleOperativeGroupId = groupId
                         showingScheduleOperative = true
                     } label: {
