@@ -10469,7 +10469,8 @@ private enum InvoicePDFGenerationSupport {
             utrNumber: taxIds.flatMap { $0.utrNumber.isEmpty ? nil : $0.utrNumber },
             generatedAt: Date(),
             periodTitle: period.title,
-            periodDateRange: period.dateRangeText,
+            // Point 149 (26 Dec): "16 – 30 September 2026", as on the website.
+            periodDateRange: CanonicalBusinessEngine.paymentRunPeriodText(start: period.startDate, end: period.endDate) ?? period.dateRangeText,
             lineItems: rows,
             totalAmount: total,
             rateChangeNotes: notes
@@ -10523,7 +10524,10 @@ private enum InvoicePDFGenerationSupport {
             for: currentUser, summary: signed, draft: draft, extrasMode: extrasMode, period: period.startDate...period.endDate
         )
         // RULEBOOK 1.74.0 §8: the rows come in the rulebook's display order (`timesheetLineDisplayOrder`).
-        let sorted = InvoiceLineItem.invoiceLines(rows)
+        let sorted = TimesheetInvoiceRows.withDocumentDetails(
+            InvoiceLineItem.invoiceLines(rows),
+            for: currentUser, summary: summary, draft: draft, extrasMode: extrasMode, period: period.startDate...period.endDate
+        )
         // RULEBOOK 1.45.0 §8: the evidence pages of this invoice's price work and expense rows.
         let evidence = TimesheetInvoiceRows.evidencePages(
             for: currentUser, summary: signed, draft: draft, extrasMode: extrasMode, period: period.startDate...period.endDate
@@ -10537,43 +10541,37 @@ private enum InvoicePDFGenerationSupport {
         operatives: [Operative],
         dayRateHistoryCollection: OperativeDayRateHistoryCollection
     ) -> [String] {
+        // Which changes are noted is unchanged; `timesheetRateChangeNotes` (point 149) writes them as on the website.
         let cal = OrganizationRulebookContext.calendar  // pay periods are organisation-zone days
-        var notes: [String] = []
-
-        let userHistory = (dayRateHistoryCollection.byUserId[currentUser.id] ?? [])
-            .filter {
-                let day = cal.startOfDay(for: $0.effectiveAt)
-                return day >= period.startDate && day <= period.endDate
-            }
-            .sorted(by: { $0.effectiveAt < $1.effectiveAt })
-
-        for entry in userHistory {
-            notes.append(entry.dayRate.map { "Rate updated to \(formatCurrency($0)) from \(entry.effectiveAt.formatted(date: .abbreviated, time: .omitted))." }
-                ?? "Rate not set from \(entry.effectiveAt.formatted(date: .abbreviated, time: .omitted)).")
+        func inPeriod(_ entry: OperativeDayRateHistoryEntry) -> Bool {
+            let day = cal.startOfDay(for: entry.effectiveAt)
+            return day >= period.startDate && day <= period.endDate
         }
-
+        func row(_ entry: OperativeDayRateHistoryEntry, _ field: String, _ id: String) -> [String: Any] {
+            [
+                "id": entry.documentId ?? entry.id.uuidString, field: id, "dayRate": RulebookJSON.orNull(entry.dayRate),
+                "payBasis": RulebookJSON.orNull(entry.payBasis), "effectiveAtMs": (entry.effectiveAt.timeIntervalSince1970 * 1000).rounded(),
+            ]
+        }
+        let email = currentUser.email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let matchedOperatives = operatives.filter {
-            $0.email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                == currentUser.email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            $0.email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == email
         }
+        var history = (dayRateHistoryCollection.byUserId[currentUser.id] ?? []).filter(inPeriod).map { row($0, "userId", currentUser.id) }
         for operative in matchedOperatives {
-            let entries = (dayRateHistoryCollection.byOperativeId[operative.id.uuidString] ?? [])
-                .filter {
-                    let day = cal.startOfDay(for: $0.effectiveAt)
-                    return day >= period.startDate && day <= period.endDate
-                }
-                .sorted(by: { $0.effectiveAt < $1.effectiveAt })
-            for entry in entries {
-                notes.append(entry.dayRate.map { "Operative rate updated to \(formatCurrency($0)) from \(entry.effectiveAt.formatted(date: .abbreviated, time: .omitted))." }
-                ?? "Operative rate not set from \(entry.effectiveAt.formatted(date: .abbreviated, time: .omitted)).")
-            }
+            let entries = (dayRateHistoryCollection.byOperativeId[operative.id.uuidString] ?? []).filter(inPeriod)
+            history += entries.map { row($0, "operativeId", operative.id.uuidString) }
         }
-
-        return Array(Set(notes)).sorted()
-    }
-
-    private static func formatCurrency(_ value: Double) -> String {
-        OrgMoney.format(value)
+        guard !history.isEmpty else { return [] }
+        return CanonicalBusinessEngine.timesheetRateChangeNotes([
+            "history": history,
+            "person": ["id": currentUser.id, "email": email],
+            "operatives": matchedOperatives.map { ["id": $0.id.uuidString, "email": email] },
+            "startDayKey": OrganizationRulebookContext.dayKey(period.startDate),
+            "endDayKey": OrganizationRulebookContext.dayKey(period.endDate),
+            "timeZone": OrganizationRulebookContext.timeZoneIdentifier,
+            "currency": OrganizationRulebookContext.currencyCode,
+        ]) ?? []
     }
 }
 
@@ -10676,11 +10674,22 @@ enum TimesheetInvoiceRows {
         extrasMode: ExtrasMode,
         period: ClosedRange<Date>
     ) -> [[String: Any]]? {
+        var input = scriptInput(for: user, draft: draft, extrasMode: extrasMode, period: period)
+        input["payrollLines"] = summary.lineItems.map(\.rulebookTotalsJSON)
+        return CanonicalBusinessEngine.callJSON("timesheetInvoiceRows", arguments: [input]) as? [[String: Any]]
+    }
+
+    /// What `timesheetInvoiceRows` and `timesheetDocumentLines` both read, without the live lines.
+    private static func scriptInput(
+        for user: AppUser,
+        draft: TimesheetDraft,
+        extrasMode: ExtrasMode,
+        period: ClosedRange<Date>
+    ) -> [String: Any] {
         // RULEBOOK 1.54.0 §8: approved late extras are invoice rows (`timesheetInvoiceRows` reads them from the sheet).
         let sheet = TimesheetLateExtrasSupport.rulebookSheet(draft)
-        let lines: [[String: Any]] = summary.lineItems.map(\.rulebookTotalsJSON)
         var input: [String: Any] = [
-            "sheet": sheet, "payrollLines": lines, "extrasMode": extrasMode.rawValue,
+            "sheet": sheet, "extrasMode": extrasMode.rawValue,
             "timeZone": OrganizationRulebookContext.timeZoneIdentifier,
             // RULEBOOK 1.74.0 §8 (owner answer 23 Nov, choice 6): a live invoice leaves off the £0 empty standard row of a
             // booking with an overtime line, declined or not — decided by the rulebook, never dropped in Swift.
@@ -10692,7 +10701,55 @@ enum TimesheetInvoiceRows {
         // RULEBOOK 1.11.0 / 1.22.0 §8: `timesheetDays` (`CanonicalBusinessEngine.timesheetDaysForPerson`) leaves out
         // labour, price work and expenses dated on a PAYE day, as web does (`timesheetDayKeysForPeriod`).
         if let days = TimesheetTotalsSource.timesheetDays(for: user, period: period) { input["timesheetDays"] = days }
-        return CanonicalBusinessEngine.callJSON("timesheetInvoiceRows", arguments: [input]) as? [[String: Any]]
+        return input
+    }
+
+    /// Owner 26 Dec, point 149 (RULEBOOK 1.142.0 §8 `timesheetDocumentLines`): `rows` with the website's words for the PDF,
+    /// the whole sum on each labour line ("07:30–16:00 · 1.00 day × £225.00/day = £225.00"). Words only: the rows, their
+    /// order and amounts are the ones given. A line keeps the iPhone's words when it has no rate ("rate not set"), when its
+    /// amount is not what the sum in the words comes to (an amount the line manager edited), or when it was signed without
+    /// its pay basis and the booking has changed since.
+    static func withDocumentDetails(
+        _ rows: [InvoiceLineItem],
+        for user: AppUser,
+        summary: TimesheetPayrollSummary,
+        draft: TimesheetDraft,
+        extrasMode: ExtrasMode,
+        period: ClosedRange<Date>
+    ) -> [InvoiceLineItem] {
+        func key(_ value: String) -> String { value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+        let signed = draft.weeklyReportOverride.map { copy in
+            Dictionary(copy.lines.map { (key($0.id), $0) }, uniquingKeysWith: { first, _ in first })
+        }
+        let live = summary.lineItems.filter { line in
+            guard line.standardDayHours != nil, line.dayRate > 0 || (line.hourlyRate ?? 0) > 0 else { return false }
+            guard let signed else { return true }
+            // A signed line reads as it was signed: from its live line only while that is still the same line.
+            guard let stored = signed[key(line.id)] else { return false }
+            return abs(stored.paidHours - line.paidHours) < 0.0001 && abs(stored.amount - line.amount) < 0.005
+                && stored.details == line.details
+                && (stored.payBasis == nil || (stored.payBasis == "hourly") == (line.payrollBasis == .hourly))
+        }
+        let liveAmounts = Dictionary(live.map { (key($0.id), $0.amount) }, uniquingKeysWith: { first, _ in first })
+        var input = scriptInput(for: user, draft: draft, extrasMode: extrasMode, period: period)
+        input["lines"] = live.map(\.rulebookDocumentJSON)
+        input["currency"] = OrganizationRulebookContext.currencyCode
+        input["policyState"] = RulebookJSON.orNull(CanonicalBusinessEngine.openOrganizationPayrollPolicyState)
+        let words = CanonicalBusinessEngine.timesheetLabourWords(input)
+        return rows.map { row -> InvoiceLineItem in
+            let id = key(row.lineId)
+            guard row.moneyDescription == nil, let word = words[id], abs(word.amount - row.amount) < 0.005 else { return row }
+            if let liveAmount = liveAmounts[id] {
+                // The live line's hours and rate make the live line's amount: any other amount would read as a false sum
+                // ("1.00 day × £225.00/day = £200.00").
+                guard abs(liveAmount - row.amount) < 0.005 else { return row }
+            } else if signed?[id]?.payBasis == nil {
+                return row
+            }
+            var worded = row
+            worded.documentDetails = word.details
+            return worded
+        }
     }
 
     /// RULEBOOK 1.45.0 §8 `timesheetEvidencePages({ rows, entries, currency })`: one page per piece of evidence on the
@@ -10929,6 +10986,9 @@ struct InvoiceLineItem {
 
     /// A price work or expense row (no hours, no rate): its description ('' when none). Nil on labour rows.
     var moneyDescription: String? = nil
+
+    /// The PDF's words of a labour row (`TimesheetInvoiceRows.withDocumentDetails`). Nil: the PDF builds them as before.
+    var documentDetails: String? = nil
 
     /// RULEBOOK 1.70.0 §8 `timesheetLineDisplay` (web #414b `invoiceLinesForTimesheet`): a live booking line stored as
     /// a named slot ("FULL DAY", "AM", "PM") with no clock times, read as its window on that day under the working hours
@@ -11178,28 +11238,18 @@ enum InvoicePDFBuilder {
     }
 
     static func makePDF(context: Context) -> URL? {
+        guard let document = makeDocument(for: context) else { return nil }
         let defaultName = "\(context.documentTitle)-\(context.userName.replacingOccurrences(of: " ", with: "_"))-\(Int(Date().timeIntervalSince1970)).pdf"
         let fileName = sanitizeFileName(context.preferredFileName ?? defaultName)
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(fileName)
-        let pageRect = CGRect(x: 0, y: 0, width: 595, height: 842)
-        let renderer = UIGraphicsPDFRenderer(bounds: pageRect)
-        let margin: CGFloat = 28
-        let contentWidth = pageRect.width - (margin * 2)
+        let renderer = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 595, height: 842))
         do {
             try renderer.writePDF(to: url) { pdf in
                 pdf.beginPage()
-                var y: CGFloat = margin
-
-                y = drawTitleBlock(context: context, at: CGPoint(x: margin, y: y), width: contentWidth)
-                y += 14
-                y = drawLineItems(context: context, pdf: pdf, startY: y, margin: margin, contentWidth: contentWidth, pageRect: pageRect)
-                y += 12
-                y = drawTotal(context: context, at: CGPoint(x: margin, y: y), width: contentWidth)
-
-                if !context.rateChangeNotes.isEmpty {
-                    y += 14
-                    _ = drawRateNotes(context: context, pdf: pdf, startY: y, margin: margin, contentWidth: contentWidth, pageRect: pageRect)
-                }
+                var y = drawTitleBlock(document)
+                y = drawRows(document, pdf: pdf, startY: y)
+                y = drawTotal(document, pdf: pdf, startY: y)
+                drawNotes(document, pdf: pdf, startY: y)
             }
             return url
         } catch {
@@ -11214,283 +11264,214 @@ enum InvoicePDFBuilder {
         return cleaned.isEmpty ? "Timesheet.pdf" : cleaned
     }
 
-    private static func drawTitleBlock(context: Context, at origin: CGPoint, width: CGFloat) -> CGFloat {
-        let navy = UIColor(red: 0.055, green: 0.122, blue: 0.2, alpha: 1)
-        let cyan = UIColor(red: 0.169, green: 0.733, blue: 0.937, alpha: 1)
-
-        (context.documentTitle as NSString).draw(at: origin, withAttributes: [
-            .font: UIFont.systemFont(ofSize: 31, weight: .bold),
-            .foregroundColor: navy
-        ])
-
-        ("Project Planner" as NSString).draw(
-            at: CGPoint(x: origin.x, y: origin.y + 36),
-            withAttributes: [
-                .font: UIFont.systemFont(ofSize: 10, weight: .bold),
-                .foregroundColor: cyan
+    /// Owner 26 Dec, point 149 (RULEBOOK 1.142.0 §8 `timesheetDocument`): the blocks of the page, their order and words, as
+    /// the website prints them. The rows, amounts, total and period are the context's own. Nil when the script did not answer.
+    static func makeDocument(for context: Context) -> TimesheetDocument? {
+        let lines: [[String: Any]] = context.lineItems.map { item in
+            [
+                "date": CanonicalBusinessEngine.timesheetDocumentDayText(item.date) ?? item.date.formatted(date: .abbreviated, time: .omitted),
+                "jobNumber": item.jobNumber,
+                "projectName": item.projectName,
+                "details": details(of: item),
+                "description": "",
+                "amount": item.amount,
             ]
-        )
-
-        let lineY = origin.y + 56
-        UIBezierPath(rect: CGRect(x: origin.x, y: lineY, width: width, height: 1.6)).fill(with: .normal, alpha: 1)
-
-        let metaTop = lineY + 12
-        let colWidth = (width - 14) / 2
-        let leftX = origin.x
-        let rightX = origin.x + colWidth + 14
-
-        func drawMeta(label: String, value: String, x: CGFloat, y: CGFloat) {
-            (label as NSString).draw(at: CGPoint(x: x, y: y), withAttributes: [
-                .font: UIFont.systemFont(ofSize: 9, weight: .bold),
-                .foregroundColor: UIColor.gray
-            ])
-            (value as NSString).draw(
-                in: CGRect(x: x, y: y + 12, width: colWidth, height: 30),
-                withAttributes: [
-                    // Two lines, then smaller (web P597): the end of a long value is never lost.
-                    .font: PDFFittedText.font(value, startingAt: .systemFont(ofSize: 12.5, weight: .semibold), width: colWidth, height: 30),
-                    .foregroundColor: navy
-                ]
-            )
         }
-
-        drawMeta(label: "COMPANY", value: context.organizationName, x: leftX, y: metaTop)
-        drawMeta(label: "NAME", value: context.userName, x: rightX, y: metaTop)
-        drawMeta(label: "GENERATED", value: context.generatedAt.formatted(date: .abbreviated, time: .shortened), x: leftX, y: metaTop + 40)
-        drawMeta(label: context.periodMetaLabel, value: context.periodDateRange, x: rightX, y: metaTop + 40)
-
-        var nextRowY = metaTop + 80
-        // RULEBOOK 1.55.0 §8: the invoice number on every invoice and timesheet, and on a revision what changed.
-        if !context.invoiceNumber.isEmpty || !context.revisionNote.isEmpty {
-            if !context.invoiceNumber.isEmpty {
-                drawMeta(label: "TIMESHEET NO.", value: context.invoiceNumber, x: leftX, y: nextRowY)
-            }
-            if !context.revisionNote.isEmpty {
-                drawMeta(label: "REVISION", value: context.revisionNote, x: rightX, y: nextRowY)
-            }
-            nextRowY += 40
-        }
-        if let vat = context.vatNumber {
-            drawMeta(label: "VAT NUMBER", value: vat, x: leftX, y: nextRowY)
-        }
-        if let utr = context.utrNumber {
-            drawMeta(label: "UTR NUMBER", value: utr, x: rightX, y: nextRowY)
-        }
-        if context.vatNumber != nil || context.utrNumber != nil {
-            nextRowY += 40
-        }
-
-        return nextRowY + 2
+        var input: [String: Any] = [
+            "organizationName": context.organizationName,
+            "personName": context.userName,
+            // The period is already in words (`periodDateRange`), put in below.
+            "startDayKey": "",
+            "endDayKey": "",
+            "timeZone": OrganizationRulebookContext.timeZoneIdentifier,
+            "generatedAtMs": (context.generatedAt.timeIntervalSince1970 * 1000).rounded(),
+            "lines": lines,
+            "amount": context.totalAmount,
+            "currency": OrganizationRulebookContext.currencyCode,
+            "notes": context.rateChangeNotes,
+            "title": context.documentTitle,
+            "periodLabel": context.periodMetaLabel,
+            "totalLabel": context.totalLabel,
+            "emptyMessage": context.emptyStateMessage,
+        ]
+        if let vat = context.vatNumber { input["vatNumber"] = vat }
+        if let utr = context.utrNumber { input["utrNumber"] = utr }
+        if !context.invoiceNumber.isEmpty { input["invoiceNumber"] = context.invoiceNumber }
+        if !context.revisionNote.isEmpty { input["revisionNote"] = context.revisionNote }
+        return CanonicalBusinessEngine.timesheetDocument(input)?.withPeriod(context.periodDateRange, label: context.periodMetaLabel)
     }
 
-    private static func drawLineItems(
-        context: Context,
-        pdf: UIGraphicsPDFRendererContext,
-        startY: CGFloat,
-        margin: CGFloat,
-        contentWidth: CGFloat,
-        pageRect: CGRect
-    ) -> CGFloat {
-        var y = startY
-        let navy = UIColor(red: 0.055, green: 0.122, blue: 0.2, alpha: 1)
-        let slate = UIColor(red: 0.36, green: 0.42, blue: 0.5, alpha: 1)
+    /// A row's details: `documentDetails` (the website's words), else the iPhone's.
+    private static func details(of item: InvoiceLineItem) -> String {
+        if let words = item.documentDetails { return words }
+        if let description = item.moneyDescription {
+            // Web 1.57.0 (owner, 17 Nov): a price work or expense row reads its title (and description), never
+            // "0h · rate not set".
+            return InvoiceLineItem.moneyRowDetails(title: item.details, description: description)
+        }
+        // RULEBOOK 1.43.0 §8: the clock part of the details (`timesheetLineClockText`), then the hours
+        // (`payLineHoursText`: an overtime line with a break reads "6.5h × 2 − 0.5h break = 12.5h") — never both.
+        // RULEBOOK 1.61.0 §8: a day-rate overtime line reads in hours (`dayRateOvertimeCalcText`).
+        // RULEBOOK 1.70.0 §8 (web #414b): a live Full day / AM / PM line names its window on that day.
+        let clockPart = item.liveSlotTimes ?? TimesheetPayrollCollector.lineClockLabel(item.details) ?? ""
+        let hoursPart = CanonicalBusinessEngine.payLineHoursText(details: item.details, paidHours: item.paidHours, isOvertimeLine: item.isOvertimeLine)
+        let ratePart = item.dayRateOvertimeText.map { [$0] } ?? [hoursPart, item.timesheetRateAnnotation]
+        return ([clockPart] + ratePart).filter { !$0.isEmpty }.joined(separator: " · ")
+    }
 
-        let headerRect = CGRect(x: margin, y: y, width: contentWidth, height: 24)
-        UIBezierPath(roundedRect: headerRect, cornerRadius: 0).fill(with: .normal, alpha: 1)
-        navy.setFill()
-        UIRectFill(headerRect)
-        ("Date / Project" as NSString).draw(
-            at: CGPoint(x: margin + 10, y: y + 7),
-            withAttributes: [.font: UIFont.systemFont(ofSize: 9.5, weight: .bold), .foregroundColor: UIColor.white]
+    // MARK: Drawing (web `buildTimesheetInvoicePdf`: the same places, sizes, colours and page breaks)
+
+    private static let margin: CGFloat = 28
+    private static let tableWidth: CGFloat = 595 - 28 * 2
+    /// The website starts a new page rather than draw below this.
+    private static let bottom: CGFloat = 842 - 40
+    private static let navy = UIColor(red: 0.055, green: 0.122, blue: 0.2, alpha: 1)
+    private static let slate = UIColor(red: 0.36, green: 0.42, blue: 0.5, alpha: 1)
+    private static let noteGrey = UIColor(white: 0.3, alpha: 1)
+
+    private static func newPageIfNeeded(_ need: CGFloat, _ y: CGFloat, _ pdf: UIGraphicsPDFRendererContext) -> CGFloat {
+        guard y + need > bottom else { return y }
+        pdf.beginPage()
+        return margin
+    }
+
+    private static func fill(_ color: UIColor, _ rect: CGRect) {
+        color.setFill()
+        UIRectFill(rect)
+    }
+
+    private static func drawTitleBlock(_ document: TimesheetDocument) -> CGFloat {
+        PDFFittedText.draw(document.title, x: margin, baseline: 59, font: PDFFittedText.helvetica(31, bold: true), color: navy)
+        PDFFittedText.draw(
+            document.brand, x: margin, baseline: 73, font: PDFFittedText.helvetica(10, bold: true),
+            color: UIColor(red: 0.169, green: 0.733, blue: 0.937, alpha: 1)
         )
-        ("Details" as NSString).draw(
-            at: CGPoint(x: margin + 156, y: y + 7),
-            withAttributes: [.font: UIFont.systemFont(ofSize: 9.5, weight: .bold), .foregroundColor: UIColor.white]
-        )
-        ("Amount" as NSString).draw(
-            at: CGPoint(x: margin + contentWidth - 54, y: y + 7),
-            withAttributes: [.font: UIFont.systemFont(ofSize: 9.5, weight: .bold), .foregroundColor: UIColor.white]
-        )
+        fill(navy, CGRect(x: margin, y: 83.4, width: tableWidth, height: 1.6))
+        var y: CGFloat = 101
+        let columnWidth = (tableWidth - 14) / 2
+        for pair in document.metaRows {
+            for (index, side) in pair.enumerated() {
+                guard let side else { continue }
+                let x = margin + CGFloat(index) * (columnWidth + 14)
+                PDFFittedText.draw(
+                    side.label.uppercased(), x: x, baseline: y, font: PDFFittedText.helvetica(9, bold: true),
+                    color: UIColor(red: 0.54, green: 0.54, blue: 0.56, alpha: 1)
+                )
+                // Two lines, then smaller (web P597): the end of a long value is never lost.
+                var font = PDFFittedText.helvetica(12.5, bold: true)
+                var lines = PDFFittedText.lines(side.value, font: font, width: columnWidth)
+                while lines.count > 2, font.pointSize > 1 {
+                    font = font.withSize(font.pointSize - 0.5)
+                    lines = PDFFittedText.lines(side.value, font: font, width: columnWidth)
+                }
+                for (line, text) in lines.enumerated() {
+                    PDFFittedText.draw(text, x: x, baseline: y + 14 + CGFloat(line) * 13, font: font, color: navy)
+                }
+            }
+            y += 40
+        }
+        return y + 8
+    }
+
+    private static func drawRows(_ document: TimesheetDocument, pdf: UIGraphicsPDFRendererContext, startY: CGFloat) -> CGFloat {
+        var y = startY
+        fill(navy, CGRect(x: margin, y: y, width: tableWidth, height: 24))
+        for (title, x) in zip(document.columns, [margin + 10, margin + 156, margin + tableWidth - 54]) {
+            PDFFittedText.draw(title, x: x, baseline: y + 16, font: PDFFittedText.helvetica(9.5, bold: true), color: .white)
+        }
         y += 24
-
-        if context.lineItems.isEmpty {
-            (context.emptyStateMessage as NSString).draw(
-                in: CGRect(x: margin, y: y, width: contentWidth, height: 30),
-                withAttributes: [
-                    .font: UIFont.systemFont(ofSize: 11),
-                    .foregroundColor: UIColor.darkGray
-                ]
-            )
-            y += 24
-            return y
+        guard !document.rows.isEmpty else {
+            y += 12
+            PDFFittedText.draw(document.emptyMessage, x: margin, baseline: y + 12, font: PDFFittedText.helvetica(11), color: noteGrey)
+            return y + 24
         }
 
-        let nameAttributes: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 11.5, weight: .semibold), .foregroundColor: navy]
-        let detailAttributes: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 9.5), .foregroundColor: slate]
-        let jobAttributes: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 9.5, weight: .medium), .foregroundColor: slate]
-        for item in context.lineItems {
-            let detail: String
-            if let description = item.moneyDescription {
-                // Web 1.57.0 (owner, 17 Nov): a price work or expense row reads its title (and description), never
-                // "0h · rate not set".
-                detail = InvoiceLineItem.moneyRowDetails(title: item.details, description: description)
-            } else {
-                // RULEBOOK 1.43.0 §8: the clock part of the details (`timesheetLineClockText`), then the hours
-                // (`payLineHoursText`: an overtime line with a break reads "6.5h × 2 − 0.5h break = 12.5h") — never both.
-                // RULEBOOK 1.61.0 §8: a day-rate overtime line reads in hours (`dayRateOvertimeCalcText`).
-                // RULEBOOK 1.70.0 §8 (web #414b): a live Full day / AM / PM line names its window on that day.
-                let clockPart = item.liveSlotTimes ?? TimesheetPayrollCollector.lineClockLabel(item.details) ?? ""
-                let hoursPart = CanonicalBusinessEngine.payLineHoursText(details: item.details, paidHours: item.paidHours, isOvertimeLine: item.isOvertimeLine)
-                let ratePart = item.dayRateOvertimeText.map { [$0] } ?? [hoursPart, item.timesheetRateAnnotation]
-                detail = ([clockPart] + ratePart).filter { !$0.isEmpty }.joined(separator: " · ")
+        let nameFont = PDFFittedText.helvetica(11.5, bold: true)
+        let smallFont = PDFFittedText.helvetica(9.5)
+        let dateFont = PDFFittedText.helvetica(10.5, bold: true)
+        let nameX = margin + 84
+        for row in document.rows {
+            // The name and the details wrap onto as many lines as they need, never cut off, and the row grows to fit
+            // (owner, 17 Nov). A long job number wraps under the date (P597).
+            let names = PDFFittedText.lines(row.name, font: nameFont, width: 370)
+            let details = PDFFittedText.lines(row.details, font: smallFont, width: 370)
+            let jobLines = PDFFittedText.lines(row.jobNumber, font: smallFont, width: 70)
+            let jobBottom = 32 + 10.5 * CGFloat(jobLines.count - 1)
+            let detailsOffset = 34 + 14 * CGFloat(names.count - 1)
+            let rowHeight = max(50, detailsOffset + 12 * CGFloat(details.count - 1) + 16, jobBottom + 8)
+            y = newPageIfNeeded(min(rowHeight, bottom - 60), y, pdf)
+            let rowTop = y
+            func drawDateAndJob() {
+                PDFFittedText.draw(row.date, x: margin + 10, baseline: y + 18, font: dateFont, color: navy)
+                for (index, line) in jobLines.enumerated() {
+                    PDFFittedText.draw(line, x: margin + 10, baseline: y + 32 + 10.5 * CGFloat(index), font: smallFont, color: slate)
+                }
             }
-            // Web 1.57.0 (owner, 17 Nov): the project name and the details wrap onto as many lines as they need — never
-            // cut off — and the row grows to fit ("0.29 days × £225.00/day = £66.18" always shows whole).
-            let nameHeight = wrappedHeight(item.projectName, width: 190, attributes: nameAttributes)
-            let detailHeight = wrappedHeight(detail, width: 190, attributes: detailAttributes)
-            let detailOffset = 7 + max(15, nameHeight)
-            // Web 1.159.0 (P597): a long job number wraps in its own column, never over the project name.
-            let jobHeight = wrappedHeight(item.jobNumber, width: 70, attributes: jobAttributes)
-            let rowHeight = max(50, detailOffset + detailHeight + 6, 22 + jobHeight + 6)
-            if y > pageRect.height - 110 || (y + rowHeight > pageRect.height - 60 && y > margin) {
-                pdf.beginPage()
-                y = margin
+            fill(UIColor(white: 0.93, alpha: 1), CGRect(x: margin, y: y, width: tableWidth, height: 0.8))
+            drawDateAndJob()
+
+            // Web 1.159.0 (P597): always the whole amount on one line, clear of the name and the details.
+            let widest = max(
+                names.map { PDFFittedText.width($0, font: nameFont) }.max() ?? 0,
+                details.map { PDFFittedText.width($0, font: smallFont) }.max() ?? 0
+            )
+            let amount = PDFFittedText.amount(row.amountText, x: margin + tableWidth - 64, width: 56, leftLimit: nameX + widest + 10, font: nameFont)
+            PDFFittedText.draw(row.amountText, x: amount.x, baseline: y + 26, font: amount.font, color: navy)
+
+            var cursor = y + 18
+            var continued = false
+            func place(_ text: String, font: UIFont, color: UIColor, step: CGFloat) {
+                if cursor + 4 > bottom {
+                    // A row taller than the page carries on: its date and job number again, marked "(cont.)".
+                    pdf.beginPage()
+                    y = margin
+                    continued = true
+                    cursor = y + 18
+                    drawDateAndJob()
+                    PDFFittedText.draw("(cont.)", x: margin + 10, baseline: y + jobBottom + 13, font: smallFont, color: slate)
+                }
+                PDFFittedText.draw(text, x: nameX, baseline: cursor, font: font, color: color)
+                cursor += step
             }
-            UIColor(white: 0.93, alpha: 1).setFill()
-            UIRectFill(CGRect(x: margin, y: y, width: contentWidth, height: 0.8))
-
-            let leftX = margin + 10
-            let middleX = margin + 84
-            let amountX = margin + contentWidth - 64
-
-            (item.date.formatted(date: .abbreviated, time: .omitted) as NSString).draw(
-                at: CGPoint(x: leftX, y: y + 8),
-                withAttributes: [.font: UIFont.systemFont(ofSize: 10.5, weight: .bold), .foregroundColor: navy]
-            )
-            (item.jobNumber as NSString).draw(
-                in: CGRect(x: leftX, y: y + 22, width: 70, height: jobHeight + 2),
-                withAttributes: jobAttributes
-            )
-            (item.projectName as NSString).draw(
-                in: CGRect(x: middleX, y: y + 7, width: 190, height: nameHeight + 2),
-                withAttributes: nameAttributes
-            )
-            (detail as NSString).draw(
-                in: CGRect(x: middleX, y: y + detailOffset, width: 190, height: detailHeight + 2),
-                withAttributes: detailAttributes
-            )
-
-            // Web 1.159.0 (P597): always the whole amount on one line — it was cut at 56 points ("kr 12,345.67" read "kr").
-            let amountText = currency(item.amount)
-            let amount = PDFFittedText.amount(
-                amountText, x: amountX, width: 56, leftLimit: middleX + 200, font: .systemFont(ofSize: 11.5, weight: .bold)
-            )
-            (amountText as NSString).draw(
-                at: CGPoint(x: amount.x, y: y + 16),
-                withAttributes: [.font: amount.font, .foregroundColor: navy]
-            )
-            y += rowHeight
+            for (index, name) in names.enumerated() { place(name, font: nameFont, color: navy, step: index == names.count - 1 ? 16 : 14) }
+            for detail in details { place(detail, font: smallFont, color: slate, step: 12) }
+            y = continued ? max(cursor + 4, y + jobBottom + 18) : rowTop + rowHeight
         }
         return y
     }
 
-    private static func drawTotal(context: Context, at origin: CGPoint, width: CGFloat) -> CGFloat {
-        let boxRect = CGRect(x: origin.x, y: origin.y, width: width, height: 46)
-        let grad = CGGradient(
-            colorsSpace: CGColorSpaceCreateDeviceRGB(),
-            colors: [
-                UIColor(red: 0.071, green: 0.149, blue: 0.243, alpha: 1).cgColor,
-                UIColor(red: 0.039, green: 0.083, blue: 0.153, alpha: 1).cgColor
-            ] as CFArray,
-            locations: [0, 1]
-        )
-        if let ctx = UIGraphicsGetCurrentContext(), let grad {
-            ctx.saveGState()
-            let path = UIBezierPath(roundedRect: boxRect, cornerRadius: 12)
-            path.addClip()
-            ctx.drawLinearGradient(grad, start: CGPoint(x: boxRect.minX, y: boxRect.midY), end: CGPoint(x: boxRect.maxX, y: boxRect.midY), options: [])
-            ctx.restoreGState()
-        }
-        let labelFont = UIFont.systemFont(ofSize: 11, weight: .medium)
-        (context.totalLabel as NSString).draw(
-            at: CGPoint(x: boxRect.minX + 14, y: boxRect.minY + 16),
-            withAttributes: [.font: labelFont, .foregroundColor: UIColor(red: 0.62, green: 0.72, blue: 0.82, alpha: 1)]
-        )
+    private static func drawTotal(_ document: TimesheetDocument, pdf: UIGraphicsPDFRendererContext, startY: CGFloat) -> CGFloat {
+        let y = newPageIfNeeded(46, startY + 12, pdf)
+        fill(UIColor(red: 0.071, green: 0.149, blue: 0.243, alpha: 1), CGRect(x: margin, y: y, width: tableWidth, height: 46))
+        let labelFont = PDFFittedText.helvetica(12, bold: true)
+        PDFFittedText.draw(document.totalLabel, x: margin + 16, baseline: y + 28, font: labelFont, color: .white)
         // Web 1.159.0 (P597): a total too wide for its place ends inside the box, never past it.
-        let totalText = currency(context.totalAmount)
         let total = PDFFittedText.amount(
-            totalText,
-            x: boxRect.maxX - 108,
-            width: 94,
-            leftLimit: boxRect.minX + 14 + PDFFittedText.width(context.totalLabel, font: labelFont) + 12,
-            font: .systemFont(ofSize: 20, weight: .bold)
+            document.totalText, x: margin + tableWidth - 90, width: 74,
+            leftLimit: margin + 16 + PDFFittedText.width(document.totalLabel, font: labelFont) + 16,
+            font: PDFFittedText.helvetica(14, bold: true)
         )
-        (totalText as NSString).draw(
-            at: CGPoint(x: total.x, y: boxRect.minY + 11),
-            withAttributes: [.font: total.font, .foregroundColor: UIColor.white]
-        )
-        return boxRect.maxY
+        PDFFittedText.draw(document.totalText, x: total.x, baseline: y + 28, font: total.font, color: .white)
+        return y + 58
     }
 
-    private static func drawRateNotes(
-        context: Context,
-        pdf: UIGraphicsPDFRendererContext,
-        startY: CGFloat,
-        margin: CGFloat,
-        contentWidth: CGFloat,
-        pageRect: CGRect
-    ) -> CGFloat {
-        var y = startY
-        // The heading and the first note stay together: under a total at the foot of a page the heading was lost.
-        if y > pageRect.height - 90 {
-            pdf.beginPage()
-            y = margin
-        }
-        let noteAttributes: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 10), .foregroundColor: UIColor.darkGray]
-        ("Rate change notes" as NSString).draw(in: CGRect(x: margin, y: y, width: contentWidth, height: 20), withAttributes: [
-            .font: UIFont.systemFont(ofSize: 12, weight: .semibold),
-            .foregroundColor: UIColor.black
-        ])
+    private static func drawNotes(_ document: TimesheetDocument, pdf: UIGraphicsPDFRendererContext, startY: CGFloat) {
+        guard !document.notes.isEmpty else { return }
+        // The heading and the first line of the first note stay together.
+        var y = newPageIfNeeded(40, startY, pdf)
+        PDFFittedText.draw(document.notesTitle, x: margin, baseline: y + 14, font: PDFFittedText.helvetica(12, bold: true), color: .black)
         y += 20
-        for note in context.rateChangeNotes {
+        let font = PDFFittedText.helvetica(10)
+        for note in document.notes {
             // Web 1.159.0 (P597): a long note takes the lines it needs, and the next one starts under it.
-            let line = "• \(note)"
-            let noteHeight = wrappedHeight(line, width: contentWidth, attributes: noteAttributes)
-            if y > pageRect.height - 70 || (y + noteHeight > pageRect.height - margin && y > margin) {
-                pdf.beginPage()
-                y = margin
+            let lines = PDFFittedText.lines("• \(note)", font: font, width: tableWidth)
+            for (index, line) in lines.enumerated() {
+                let step: CGFloat = index == lines.count - 1 ? 20 : 12
+                y = newPageIfNeeded(step, y, pdf)
+                PDFFittedText.draw(line, x: margin, baseline: y + 12, font: font, color: noteGrey)
+                y += step
             }
-            (line as NSString).draw(
-                in: CGRect(x: margin, y: y, width: contentWidth, height: noteHeight + 2),
-                withAttributes: noteAttributes
-            )
-            y += max(20, noteHeight + 8)
         }
-        return y
-    }
-
-    private static func currency(_ value: Double) -> String {
-        OrgMoney.format(value)
-    }
-
-    /// The height `text` takes when wrapped to `width` (web 1.57.0: PDF line details wrap, never cut off).
-    private static func wrappedHeight(_ text: String, width: CGFloat, attributes: [NSAttributedString.Key: Any]) -> CGFloat {
-        guard !text.isEmpty else { return 0 }
-        let rect = (text as NSString).boundingRect(
-            with: CGSize(width: width, height: .greatestFiniteMagnitude),
-            options: [.usesLineFragmentOrigin, .usesFontLeading],
-            attributes: attributes,
-            context: nil
-        )
-        return ceil(rect.height)
-    }
-
-    private static func hoursString(_ value: Double) -> String {
-        let rounded = (value * 2).rounded() / 2
-        if abs(rounded - rounded.rounded()) < 0.001 {
-            return String(format: "%.0f", rounded)
-        }
-        return String(format: "%.1f", rounded)
     }
 }
 
@@ -11570,7 +11551,8 @@ private enum TimesheetExportHelper {
             throw PDFBuildError(message: TimesheetPayrollSummary.calculationFailedMessage, isPlain: true)
         }
         var notes = signatureNotes(for: draft)
-        if let rebuiltNote { notes.insert(rebuiltNote, at: 0) }
+        // Point 149: the note on a rebuilt PDF comes last, as on the website.
+        if let rebuiltNote { notes.append(rebuiltNote) }
         // RULEBOOK 1.55.0 §8: the invoice number ("-REV1" on a revision) and the difference from the previous version.
         let copy = TimesheetDraftStore.revisionCopy(
             for: draft,
@@ -11764,14 +11746,11 @@ private enum TimesheetExportHelper {
     }
 
     private static func signatureNotes(for draft: TimesheetDraft) -> [String] {
-        var notes: [String] = []
-        if let name = draft.operativeSignedByName, let at = draft.operativeSignedAt {
-            notes.append("Operative signed by \(name) on \(at.formatted(date: .abbreviated, time: .shortened)).")
-        }
-        if let name = draft.managerSignedByName, let at = draft.managerSignedAt {
-            notes.append("Line manager counter-signed by \(name) on \(at.formatted(date: .abbreviated, time: .shortened)).")
-        }
-        return notes
+        // Point 149: `timesheetSignatureNotes`, the time in the company's time zone as on the website.
+        CanonicalBusinessEngine.timesheetSignatureNotes(
+            operative: (name: draft.operativeSignedByName, at: draft.operativeSignedAt),
+            manager: (name: draft.managerSignedByName, at: draft.managerSignedAt)
+        ) ?? []
     }
 
     private static func buildLineItems(
@@ -11806,7 +11785,10 @@ private enum TimesheetExportHelper {
         .asSigned(draft: draft, waitingFor: nil, bookings: bookingStore.bookings, managerBookings: managerScheduleStore.managerSiteBookings)
         // RULEBOOK 1.10.0 §8: an export reads decisions (`extrasMode` `decided`).
         // RULEBOOK 1.74.0 §8: the rows come in the rulebook's display order (`timesheetLineDisplayOrder`).
-        return TimesheetInvoiceRows.rows(for: user, summary: summary, draft: draft, extrasMode: .decided, period: week.start...week.end)
+        let rows = TimesheetInvoiceRows.rows(for: user, summary: summary, draft: draft, extrasMode: .decided, period: week.start...week.end)
+        return TimesheetInvoiceRows.withDocumentDetails(
+            rows, for: user, summary: summary, draft: draft, extrasMode: .decided, period: week.start...week.end
+        )
     }
 
 }
