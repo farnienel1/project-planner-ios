@@ -2004,6 +2004,8 @@ struct ScheduleOperativeView: View {
                 alreadyBooked: Set(replaceBookingOnConfirmByOverrideKey.keys.compactMap { personId(ofOverrideKey: $0) }),
                 jobTakesNewBookings: jobTakesNewBookings
             )
+            // An extra day for somebody already in the group is a new booking too (labour or manager).
+            let newDayRefusal = ScheduleBookingSavePeople.newDayRefusal(jobTakesNewBookings: jobTakesNewBookings)
             var newBookings: [Booking] = []
             var managerBookings: [ScheduleManagerBookingEntry] = []
             var createdDatesByOperative: [UUID: Set<Date>] = [:]
@@ -2105,6 +2107,10 @@ struct ScheduleOperativeView: View {
                             userId: userId, locationType: locationType, jobId: project.id, date: date, choice: choice
                         )
                         if !ScheduleManagerBookingEntry.isAlreadySaved(booking, in: managerScheduleStore.managerSiteBookings) {
+                            if let newDayRefusal {
+                                saveResults.append(newDayRefusal)
+                                continue
+                            }
                             managerBookings.append(ScheduleManagerBookingEntry(
                                 booking: booking, refs: refsByOperativeDay[ovKey] ?? []
                             ))
@@ -2128,9 +2134,8 @@ struct ScheduleOperativeView: View {
                     }
 
                     if !duplicateExists {
-                        // An extra day for somebody already in the group is a new booking too.
-                        if let refusal = ScheduleBookingSavePeople.newDayRefusal(jobTakesNewBookings: jobTakesNewBookings) {
-                            saveResults.append(refusal)
+                        if let newDayRefusal {
+                            saveResults.append(newDayRefusal)
                             continue
                         }
                         let normalizedDate = OrganizationRulebookContext.calendar.startOfDay(for: date)

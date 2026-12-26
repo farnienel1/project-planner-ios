@@ -232,10 +232,16 @@ final class ScheduleBookingManagerSaveTests: XCTestCase {
             encoding: .utf8
         )
         let edit = try XCTUnwrap(view.range(of: "let result = await bookingStore.updateBookingReportingProblem("))
-        let stop = try XCTUnwrap(view.range(of: "ScheduleBookingSavePeople.newDayRefusal(jobTakesNewBookings: jobTakesNewBookings)"))
-        let create = try XCTUnwrap(view.range(of: "var booking = Booking(\n                            operativeId: operativeId,"))
-        XCTAssertLessThan(edit.lowerBound, stop.lowerBound)
-        XCTAssertLessThan(stop.lowerBound, create.lowerBound)
+        let newDays = view[edit.upperBound...]
+        let parts = newDays.components(separatedBy: "saveResults.append(newDayRefusal)")
+        XCTAssertEqual(parts.count, 3, "one stop for a manager's day and one for a labour day, both after the edits")
+        XCTAssertFalse(parts[0].contains("managerBookings.append("))
+        XCTAssertTrue(parts.count == 3 && parts[1].contains("managerBookings.append("))
+        XCTAssertFalse(parts.count == 3 && parts[1].contains("var booking = Booking("))
+        XCTAssertTrue(parts.count == 3 && parts[2].contains("var booking = Booking("))
+        XCTAssertTrue(view.contains(
+            "let newDayRefusal = ScheduleBookingSavePeople.newDayRefusal(jobTakesNewBookings: jobTakesNewBookings)"
+        ))
     }
 
     func testTheScreenSavesEveryoneTicked() throws {
