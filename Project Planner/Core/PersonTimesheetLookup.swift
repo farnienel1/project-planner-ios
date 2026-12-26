@@ -299,8 +299,9 @@ enum PersonTimesheetLookup {
 
     /// Review of #259 (owner data, Raccord MEP; web `exportedSheetOwnerResolver`): the stored person id of a sheet is
     /// matched to a listed person under every id they go by (exact id first); several users documents of ONE person
-    /// (`personIdSet`: a second record on the same email, a former invite id) are one person, listed under the active,
-    /// signed-up record; an id nobody in the organisation goes by is one "Unknown person" stand-in per id when
+    /// (`personIdSet`: a second record on the same email, a former invite id) are one person, listed under the record the
+    /// people list keeps on that email (`rosterPeople`, point 95), and between different emails the active, signed-up one;
+    /// an id nobody in the organisation goes by is one "Unknown person" stand-in per id when
     /// `includeUnresolved` (admins, once the roster has loaded); otherwise nil.
     static func exportedOwnerResolver(
         users: [AppUser],
@@ -314,11 +315,12 @@ enum PersonTimesheetLookup {
         let ownerOf = ownerResolver(candidates: users, idsOf: idsOf)
         let rosterOwnerOf = ownerResolver(candidates: fullRoster, idsOf: idsOf)
         func rank(_ member: AppUser) -> Int { (member.isActive ? 0 : 2) + (member.passwordSet ? 0 : 1) }
+        let kept = StaffEmailIdentity.KeptAccounts(users)
         var primaryById: [String: AppUser] = [:]
         for member in users where primaryById[key(member.id)] == nil {
             let ids = Set(idsOf(member).map(key) + [key(member.id)])
             let records = users.filter { ids.contains(key($0.id)) }
-            let primary = records.min { rank($0) < rank($1) } ?? member
+            let primary = kept.onePerEmail(records).min { rank($0) < rank($1) } ?? member
             for record in records { primaryById[key(record.id)] = primary }
             if primaryById[key(member.id)] == nil { primaryById[key(member.id)] = primary }
         }
