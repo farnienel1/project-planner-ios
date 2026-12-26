@@ -60,4 +60,19 @@ final class SiteAuditListLoadTests: XCTestCase {
         XCTAssertEqual(list.page(isLoading: false), .loaded)
         XCTAssertEqual(list.audits.count, 1)
     }
+
+    /// An open audit follows a colleague's change, but not while it is edited (the save compares with the copy the
+    /// editor opened) or its PDF is being shared.
+    func testAnOpenAuditFollowsAColleaguesChange() throws {
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Project Planner/Views/SiteAuditView.swift")
+        let source = try String(contentsOf: file, encoding: .utf8)
+        guard let start = source.range(of: "struct SiteAuditDetailView: View {") else { return XCTFail("SiteAuditDetailView not found") }
+        let detail = String(source[start.lowerBound...])
+        XCTAssertTrue(detail.contains(".listensWhileOpen(\"siteAudits\", key: \"siteAudits.openAudit\""))
+        XCTAssertTrue(detail.contains("showingEdit || showShare || isPreparingSharePDF || pdfPhotosNotice != nil"))
+        XCTAssertTrue(detail.contains("guard fresh != displayAudit else { return }"))
+        XCTAssertEqual(audit(), audit())
+        XCTAssertNotEqual(audit(), audit(title: "Roof"))
+    }
 }

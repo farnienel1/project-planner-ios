@@ -2201,6 +2201,8 @@ struct SiteAuditDetailView: View {
     @State private var pdfPhotosNeverLoad = 0
     @State private var pdfPhotosNotice: String?
     @State private var showingEdit = false
+    /// Somebody else changed the audit while it was being edited or shared here; read again when that is done.
+    @State private var changeWaiting = false
     @State private var reportTarget: FileReportTarget?
     @State private var viewerReportTarget: FileReportTarget?
 
@@ -2218,6 +2220,12 @@ struct SiteAuditDetailView: View {
 
     private var clientProject: Project? {
         resolvedProject ?? project
+    }
+
+    /// The audit stays as it is while it is edited (the save compares with the copy the editor opened) and while its
+    /// PDF is shared (a new PDF replaces the file being sent).
+    private var isInUse: Bool {
+        showingEdit || showShare || isPreparingSharePDF || pdfPhotosNotice != nil
     }
 
     var body: some View {
@@ -2297,6 +2305,15 @@ struct SiteAuditDetailView: View {
                     resolvedProject = projectStore.projects.first { $0.id == displayAudit.projectId }
                 }
                 await buildPDFPreviewOnce()
+            }
+            .listensWhileOpen("siteAudits", key: "siteAudits.openAudit", targetSuffix: audit.id.uuidString,
+                              firebaseBackend: firebaseBackend,
+                              query: { $0.collection("siteAudits").whereField("projectId", in: JobKeys.queryValues(for: audit.projectId)) }) {
+                await followChange()
+            }
+            .onChange(of: isInUse) { _, inUse in
+                guard !inUse, changeWaiting else { return }
+                Task { await followChange() }
             }
             .sheet(isPresented: $showShare) {
                 if let pdfURL {
@@ -2434,7 +2451,18 @@ struct SiteAuditDetailView: View {
         }
     }
 
-    private func reloadAudit() async {
+    /// Somebody else's change to this audit: shown at once with a new PDF, or when the edit or share here is done.
+    private func followChange() async {
+        guard !isInUse else {
+            changeWaiting = true
+            return
+        }
+        changeWaiting = false
+        await reloadAudit(following: true)
+    }
+
+    /// `following`: only when the audit changed, and never while it is in use here (`followChange`).
+    private func reloadAudit(following: Bool = false) async {
         guard let orgId = firebaseBackend.currentOrganization?.firestoreDocumentId else { return }
         do {
             let audits = try await firebaseBackend.loadSiteAudits(
@@ -2442,6 +2470,13 @@ struct SiteAuditDetailView: View {
                 projectId: displayAudit.projectId
             )
             guard let fresh = audits.first(where: { $0.id == displayAudit.id }) else { return }
+            if following {
+                guard fresh != displayAudit else { return }
+                guard !isInUse else {
+                    changeWaiting = true
+                    return
+                }
+            }
             await MainActor.run { displayAudit = fresh }
             if resolvedProject == nil {
                 await MainActor.run {
