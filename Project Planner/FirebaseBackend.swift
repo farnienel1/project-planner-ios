@@ -7957,6 +7957,13 @@ class FirebaseBackend: ObservableObject {
         return InviteUserRateFields(payBasis: "day", dayRate: dayRate, hourlyRate: nil)
     }
 
+    /// Owner list point 171: a typed Add User hourly rate, as the website stores it: `payBasis` and `hourlyRate`, no day rate.
+    static func inviteHourlyRateFields(_ hourlyRate: Double?) -> [String: Any]? {
+        guard let hourlyRate, let collections = inviteWriteCollectionNames(),
+              collections.contains("users"), !collections.contains("operativeProfiles") else { return nil }
+        return ["payBasis": "hourly", "hourlyRate": hourlyRate]
+    }
+
     /// Loads `users` rows for this email and `organizations/{orgId}/userEmails/{email}`. A read that did not answer throws
     /// `InviteEmailCheckFailure`, so nobody is invited unchecked (fault 76, owner 24 Dec). The account the email points to
     /// may be gone, and then the rules refuse its read: that is not a failure, as before.
@@ -8064,7 +8071,7 @@ class FirebaseBackend: ObservableObject {
         ]
     }
     
-    func createUserInvitation(email: String, organizationId: String, invitedBy: String, firstName: String, surname: String, mobileNumber: String?, permissions: UserPermissions, employmentType: EmploymentType = .selfEmployed, assignedManagerUserId: String? = nil, assignedManagerUserIds: [String]? = nil, hasNoLineManager: Bool = false, invitedOperativeDayRate: Double? = nil, invitedManagerDayRate: Double? = nil, invitedTradeTypePreset: String? = nil, invitedTradeTypeCustom: String? = nil, annualLeaveDaysPerYear: Double? = nil, annualLeaveYearStartMonth: Int? = nil, annualLeaveYearEndMonth: Int? = nil, annualLeaveCarriesOver: Bool? = nil, annualLeaveEnabled: Bool? = nil, annualLeaveYearAllowance: Double? = nil, annualLeaveYearAllowanceKey: String? = nil, timesheetsEnabled: Bool? = nil, vatNumber: String? = nil, utrNumber: String? = nil, inviterIsAdmin: Bool) async throws {
+    func createUserInvitation(email: String, organizationId: String, invitedBy: String, firstName: String, surname: String, mobileNumber: String?, permissions: UserPermissions, employmentType: EmploymentType = .selfEmployed, assignedManagerUserId: String? = nil, assignedManagerUserIds: [String]? = nil, hasNoLineManager: Bool = false, invitedOperativeDayRate: Double? = nil, invitedManagerDayRate: Double? = nil, invitedHourlyRate: Double? = nil, invitedTradeTypePreset: String? = nil, invitedTradeTypeCustom: String? = nil, annualLeaveDaysPerYear: Double? = nil, annualLeaveYearStartMonth: Int? = nil, annualLeaveYearEndMonth: Int? = nil, annualLeaveCarriesOver: Bool? = nil, annualLeaveEnabled: Bool? = nil, annualLeaveYearAllowance: Double? = nil, annualLeaveYearAllowanceKey: String? = nil, timesheetsEnabled: Bool? = nil, vatNumber: String? = nil, utrNumber: String? = nil, inviterIsAdmin: Bool) async throws {
         print("🔥🔥🔥 DEBUG: createUserInvitation called with email: \(email), organizationId: \(organizationId), invitedBy: \(invitedBy)")
         // RULEBOOK 1.23.1 §11 (`CanonicalBusinessEngine` `userMissingLevel`): Add User never writes a profile or an
         // invitation without a user level (admin, manager or operative).
@@ -8180,6 +8187,10 @@ class FirebaseBackend: ObservableObject {
         if permissions.manager, let fields = Self.inviteUserRateFields(dayRate: invitedManagerDayRate) {
             invitationData["payBasis"] = fields.payBasis
             invitationData["dayRate"] = fields.dayRate
+        }
+        let hourlyFields = Self.inviteHourlyRateFields(invitedHourlyRate)
+        if let hourlyFields {
+            invitationData.merge(hourlyFields) { _, hourly in hourly }
         }
         if permissions.operativeMode || permissions.manager {
             let tp = invitedTradeTypePreset?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -8447,8 +8458,10 @@ class FirebaseBackend: ObservableObject {
                 print("🔥🔥🔥 DEBUG: Set userEmails claim for \(emailLower) -> \(userId)")
                 
                 try await saveUser(newUser)
-                if let fields = Self.inviteUserRateFields(dayRate: newUser.dayRate) {
-                    let rate: [String: Any] = ["payBasis": fields.payBasis, "dayRate": fields.dayRate]
+                let dayFields: [String: Any]? = Self.inviteUserRateFields(dayRate: newUser.dayRate).map {
+                    ["payBasis": $0.payBasis, "dayRate": $0.dayRate]
+                }
+                if let rate = hourlyFields ?? dayFields {
                     if SecuritySwitchContext.privatePay {
                         // RULEBOOK 1.26.0 §8 (web `inviteUserCore`): the invited pay goes to `payProfiles/{placeholderId}`
                         // after the placeholder exists, never onto the shared users document.

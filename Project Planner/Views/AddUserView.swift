@@ -65,7 +65,9 @@ struct AddUserView: View {
     /// RULEBOOK 1.34.0 §11: the Ghost account toggle (a bookable operative with no login, no email and no phone).
     @State private var isGhost = false
     @State private var ghostExplanationExpanded = false
-    /// A ghost is paid from a day OR an hourly rate (`ghostRate`); invites keep the day-rate field.
+    /// Owner list point 171: an invite is paid from a day OR an hourly rate, as on the website (`payRateRequiredError`).
+    @State private var invitePayBasis = "day"
+    /// A ghost is paid from a day OR an hourly rate (`ghostRate`).
     @State private var ghostPayBasis = "day"
     @State private var ghostHourlyRateText = ""
 
@@ -941,16 +943,27 @@ struct AddUserView: View {
                 if mode == .managerAddingOperative || invitedAccountType == .operative || invitedAccountType == .manager
                     || invitedAccountType == .admin {
                     VStack(alignment: .leading, spacing: 6) {
-                        PPFormFieldLabel(text: inviteRateRequired ? "Day rate *" : "Day rate (optional)")
+                        PPFormFieldLabel(text: "\(inviteRateTitle)\(inviteRateRequired ? " *" : " (optional)")")
+                        PPSegmentedPills(
+                            items: [
+                                PPSegmentItem(id: "day", title: "Day rate", accessibilityIdentifier: "addUser.payBasis.day"),
+                                PPSegmentItem(id: "hourly", title: "Hourly rate", accessibilityIdentifier: "addUser.payBasis.hourly"),
+                            ],
+                            isSelected: { $0 == invitePayBasis },
+                            onSelect: {
+                                invitePayBasis = $0
+                                rateFieldError = nil
+                            }
+                        )
                         HStack(spacing: 6) {
                             Text("£")
                                 .foregroundStyle(.secondary)
                                 .accessibilityHidden(true)
-                            TextField("e.g. 250", text: dayRateBindingForSelectedType)
+                            TextField(invitePayBasis == "hourly" ? "e.g. 30" : "e.g. 250", text: dayRateBindingForSelectedType)
                                 .accessibilityIdentifier("addUser.eG250")
                                 .keyboardType(.money)
                                 .monospacedDigit()
-                            Text("per day")
+                            Text(invitePayBasis == "hourly" ? "per hour" : "per day")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .accessibilityHidden(true)
@@ -1262,7 +1275,7 @@ struct AddUserView: View {
                 let reviewDayRate = ghostMode && ghostPayBasis == "hourly" ? ghostHourlyRateText : selectedDayRateTextForReview
                 if !reviewDayRate.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     Divider()
-                    reviewRow(ghostMode && ghostPayBasis == "hourly" ? "Hourly rate" : "Day rate") {
+                    reviewRow(ghostMode ? (ghostPayBasis == "hourly" ? "Hourly rate" : "Day rate") : inviteRateTitle) {
                         Text(reviewDayRate)
                             .monospacedDigit()
                     }
@@ -1661,7 +1674,8 @@ struct AddUserView: View {
                 }
                 return
             }
-            let parsedDayRate = parseDayRate(from: selectedDayRateTextForReview)
+            let parsedRate = parseDayRate(from: selectedDayRateTextForReview)
+            let parsedDayRate = invitePayBasis == "hourly" ? nil : parsedRate
             // Owner 23 Dec: no trade for an admin (`inviteTradeFields`). The level is the one picked: an admin's draft also
             // carries the manager toggle, which used to save the trade the form never showed.
             let trade = CanonicalBusinessEngine.inviteTradeFields(
@@ -1682,6 +1696,7 @@ struct AddUserView: View {
                 hasNoLineManager: hasNoLineManager,
                 invitedOperativeDayRate: permissions.operativeMode ? parsedDayRate : nil,
                 invitedManagerDayRate: permissions.manager ? parsedDayRate : nil,
+                invitedHourlyRate: invitePayBasis == "hourly" ? parsedRate : nil,
                 invitedTradeTypePreset: trade.preset,
                 invitedTradeTypeCustom: trade.custom,
                 annualLeaveDaysPerYear: parseAnnualLeaveDaysForInvite(),
@@ -1769,14 +1784,16 @@ struct AddUserView: View {
             && PayRateRequiredRulebook.error(employmentType: employmentType, payBasis: "day", amount: nil) != nil
     }
 
-    /// `payRateRequiredError` for the invite as it will be saved: a day rate (Add User writes `payBasis` `day`). A rate that
+    private var inviteRateTitle: String { invitePayBasis == "hourly" ? "Hourly rate" : "Day rate" }
+
+    /// `payRateRequiredError` for the invite as it will be saved: the day or hourly rate chosen. A rate that
     /// cannot be read (`typedMoney`, RULEBOOK 1.181.0 §4.2) is refused first: nobody is added without the rate typed.
     private var inviteRateError: String? {
         if let unclear = CanonicalBusinessEngine.typedMoney(selectedDayRateTextForReview).error { return unclear }
         guard adderMaySetInvitePay else { return nil }
         return PayRateRequiredRulebook.error(
             employmentType: employmentType,
-            payBasis: "day",
+            payBasis: invitePayBasis,
             amount: parseDayRate(from: selectedDayRateTextForReview)
         )
     }
