@@ -202,10 +202,10 @@ extension OfflineSyncCoordinator {
         switch entry.operation {
         case .saveBooking:
             let payload = try? decoder.decode(OfflineSaveBookingPayload.self, from: entry.payload)
-            return ("edit", payload.map { OfflineSyncSummary.booking($0.booking) }, [])
+            return (payload.map { $0.changedFields == nil } == true ? "create" : "edit", payload.map { OfflineSyncSummary.booking($0.booking) }, [])
         case .saveManagerSiteBooking:
             let payload = try? decoder.decode(OfflineSaveManagerSiteBookingPayload.self, from: entry.payload)
-            return ("edit", payload.map { OfflineSyncSummary.booking($0.booking) }, [])
+            return (payload.map { $0.changedFields == nil } == true ? "create" : "edit", payload.map { OfflineSyncSummary.booking($0.booking) }, [])
         case .deleteBooking, .deleteManagerSiteBooking:
             let payload = try? decoder.decode(OfflineDeleteBookingPayload.self, from: entry.payload)
             let booking = payload?.labourBooking.map { OfflineSyncSummary.booking($0) }

@@ -57,6 +57,79 @@ final class Rulebook1860NotSyncedTests: XCTestCase {
         XCTAssertEqual(store.rows(userId: "u2").map(\.id), ["e2"])
     }
 
+    // MARK: A new booking made without a signal that the server refuses (RULEBOOK 1.198.0, owner 26 Dec, point 7)
+
+    /// Failure before: nothing was listed. Fails until the packed rulebook here is 1.198.0, which brings these words.
+    func testARefusedNewBookingSaysTheRealReason() throws {
+        func row(_ reason: String, organizationId: String = "TEST-ORG", timeZone: String? = nil, open: String = "TEST-ORG") -> RulebookOfflineSyncResultRow? {
+            let record = OfflineSyncResultRecord(
+                id: "c1", organizationId: organizationId, userId: "u1", kind: "create", reason: reason,
+                attempted: old, atMs: 1_795_529_100_000, timeZone: timeZone
+            )
+            return CanonicalBusinessEngine.offlineSyncResultRows([record.ruleInput], timeZone: "Europe/London", openOrganizationId: open).first
+        }
+        XCTAssertEqual(row("permission")?.title, "You tried to book Tue 24 Nov · J-1042 · Station Road · 07:00–16:00")
+        XCTAssertEqual(row("permission")?.detail, "You no longer have permission")
+        XCTAssertEqual(row("leftCompany")?.detail, "You are no longer in that company")
+        XCTAssertEqual(row("missing")?.detail, "Deleted on another device")
+        XCTAssertEqual(row("permission", open: "test-org")?.dayKey, "2026-11-24", "its own company is open")
+        XCTAssertNil(try XCTUnwrap(row("permission", open: "OTHER-ORG")).dayKey, "never the day of another company")
+        XCTAssertNotEqual(row("permission", timeZone: "Africa/Johannesburg")?.whenText, row("permission")?.whenText)
+        XCTAssertEqual(CanonicalBusinessEngine.offlineBookingRefusedReason(member: false, tombstoned: true), "leftCompany")
+        XCTAssertEqual(CanonicalBusinessEngine.offlineBookingRefusedReason(member: true, tombstoned: true), "missing")
+        XCTAssertEqual(CanonicalBusinessEngine.offlineBookingRefusedReason(member: nil, tombstoned: nil), "permission")
+    }
+
+    /// The day in the booking's own company, whatever the open company's clock says, and that company's job name.
+    func testARefusedNewBookingIsShownAsItsOwnCompanyCallsIt() throws {
+        let midnight = try XCTUnwrap(OrganizationWeekSupport.midnight(dayKey: "2026-12-28", timeZone: "Africa/Johannesburg"))
+        let labour = Booking(operativeId: UUID(), projectId: UUID(), date: midnight, timeSlot: .fullDay, bookedBy: "TEST-u1")
+        let shown = OfflineSyncSummary.ownCompany(labour: labour, manager: nil, timeZone: "Africa/Johannesburg", job: "J-7 · Harbour Road")
+        XCTAssertEqual(shown?.dayKey, "2026-12-28")
+        XCTAssertEqual(shown?.place, "J-7 · Harbour Road")
+        let unread = OfflineSyncSummary.ownCompany(labour: labour, manager: nil, timeZone: nil, job: nil)
+        XCTAssertNil(unread?.dayKey, "no day rather than a wrong one")
+        XCTAssertNil(unread?.place, "never \"Deleted job\" for a job that could not be read")
+        let office = ManagerSiteBooking(userId: "TEST-m1", date: midnight, timeSlot: .fullDay, locationType: .office)
+        XCTAssertNil(OfflineSyncSummary.ownJobId(labour: nil, manager: office))
+        XCTAssertEqual(
+            OfflineSyncSummary.ownCompany(labour: nil, manager: office, timeZone: "Africa/Johannesburg", job: nil)?.place, "Office"
+        )
+    }
+
+    /// Kept through a sign-out: a new booking is said to have been booked, an edit to have been changed.
+    func testAKeptNewBookingIsACreate() throws {
+        let labour = Booking(operativeId: UUID(), projectId: UUID(), date: Date(), timeSlot: .fullDay, bookedBy: "TEST-u1")
+        let outbox = OfflineOutboxStore.shared
+        outbox.clearAll()
+        defer { outbox.clearAll() }
+        outbox.enqueueSaveBooking(labour, organizationId: "TEST-ORG")
+        let entry = try XCTUnwrap(outbox.entries.first)
+        XCTAssertEqual(OfflineSyncCoordinator.notSyncedSummary(entry).kind, "create")
+    }
+
+    /// Handed to Firestore with a weak signal and refused after that: listed as well, once; never when it was saved.
+    func testARefusalAfterTheWaitIsHeardOnce() {
+        let pending = SDKPendingWrites.shared
+        pending.removeAll()
+        defer { pending.removeAll(); OfflineOutboxStore.shared.lastRefusalMessage = nil }
+        let refused = NSError(domain: "FIRFirestoreErrorDomain", code: 7)
+        var heard = 0
+        let path = "organizations/TEST-ORG/bookings/TEST-b1"
+        let first = pending.mark(path)
+        pending.whenRefused(ticket: first) { heard += 1 }
+        pending.settle(path, error: refused, ticket: first)
+        XCTAssertEqual(heard, 1)
+        let second = pending.mark(path)
+        pending.whenRefused(ticket: second) { heard += 1 }
+        pending.settle(path, error: nil, ticket: second)
+        XCTAssertEqual(heard, 1, "saved: nothing to list")
+        let third = pending.mark(path)
+        pending.settle(path, error: refused, ticket: third)
+        pending.whenRefused(ticket: third) { heard += 1 }
+        XCTAssertEqual(heard, 2, "the refusal came first")
+    }
+
     func testPlaceLabels() {
         XCTAssertEqual(OfflineSyncSummary.placeLabel(locationType: "office", locationId: nil, customName: nil), "Office")
         XCTAssertEqual(OfflineSyncSummary.placeLabel(locationType: "custom", locationId: nil, customName: " Yard "), "Yard")

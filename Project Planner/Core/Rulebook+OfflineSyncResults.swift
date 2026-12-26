@@ -54,10 +54,15 @@ extension CanonicalBusinessEngine {
         constant("OFFLINE_SYNC_RESULT_EMPTY", as: String.self) ?? "Everything on this phone has synced."
     }
 
-    /// RULEBOOK 1.86.0 `offlineSyncResultRows(results, timeZone)`. Empty when the script did not answer.
-    nonisolated static func offlineSyncResultRows(_ results: [[String: Any]], timeZone: String) -> [RulebookOfflineSyncResultRow] {
+    /// RULEBOOK 1.86.0 `offlineSyncResultRows(results, timeZone, openOrganizationId)`. Empty when the script did not answer.
+    /// 1.198.0: with `openOrganizationId` a row of another company has no day to open.
+    nonisolated static func offlineSyncResultRows(
+        _ results: [[String: Any]], timeZone: String, openOrganizationId: String? = nil
+    ) -> [RulebookOfflineSyncResultRow] {
+        var arguments: [Any] = [results, timeZone]
+        if let openOrganizationId { arguments.append(openOrganizationId) }
         guard JSONSerialization.isValidJSONObject(results),
-              let rows = callJSON("offlineSyncResultRows", arguments: [results, timeZone]) as? [[String: Any]] else { return [] }
+              let rows = callJSON("offlineSyncResultRows", arguments: arguments) as? [[String: Any]] else { return [] }
         return rows.compactMap { row in
             guard let id = row["id"] as? String, let title = row["title"] as? String else { return nil }
             return RulebookOfflineSyncResultRow(
@@ -70,6 +75,15 @@ extension CanonicalBusinessEngine {
                 dismissLabel: row["dismissLabel"] as? String ?? "Got it"
             )
         }
+    }
+
+    /// RULEBOOK 1.198.0 `offlineBookingRefusedReason({ member, tombstoned })`: why the server refused a new booking made
+    /// without a signal. `permission` when the script did not answer: that is what the server said.
+    nonisolated static func offlineBookingRefusedReason(member: Bool?, tombstoned: Bool?) -> String {
+        var input: [String: Any] = [:]
+        if let member { input["member"] = member }
+        if let tombstoned { input["tombstoned"] = tombstoned }
+        return callJSON("offlineBookingRefusedReason", arguments: [input]) as? String ?? "permission"
     }
 
     /// RULEBOOK 1.86.0 `offlineSyncResultNotificationText(count)`.

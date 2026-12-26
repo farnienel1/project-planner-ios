@@ -226,6 +226,66 @@ extension FirebaseBackend {
         return (true, snapshot.exists ? snapshot.data() : nil)
     }
 
+    /// RULEBOOK 1.198.0 §2: the company a refused queued booking belongs to, as the server has it now. `member`: false when
+    /// this person may not open it any more or it is gone (`offlineReplaceOrganizationReadDecision`), nil when it could not
+    /// be read. `timeZone` is that company's own (this phone's copy when the server no longer gives it), nil when unknown.
+    func offlineSyncCompany(organizationId: String) async -> (member: Bool?, timeZone: String?) {
+        let orgId = normalizedOrganizationId(organizationId)
+        guard !orgId.isEmpty else { return (nil, nil) }
+        let ref = db.collection("organizations").document(orgId)
+        var member: Bool?
+        var data: [String: Any]?
+        do {
+            let snapshot = try await Self.boundedServerRead(ref)
+            member = snapshot.exists
+            data = snapshot.data()
+        } catch {
+            if CanonicalBusinessEngine.offlineReplaceOrganizationReadDecision(
+                code: BookingWritePatch.firestoreErrorCode(error), exists: nil
+            ) == "refusePermission" { member = false }
+        }
+        if data == nil { data = (try? await ref.getDocument(source: .cache))?.data() }
+        let zone = Self.offlineDeleteTimeZone(
+            sameOrganization: normalizedOrganizationId(currentOrganization?.firestoreDocumentId ?? "") == orgId,
+            openTimeZone: OrganizationRulebookContext.timeZoneIdentifier,
+            entryCountryCode: data.map { $0["countryCode"] as? String }
+        )
+        return (member, zone)
+    }
+
+    /// RULEBOOK 1.198.0 §2: whether the booking was made and then removed elsewhere (`deletedBookings/{id}`), nil when
+    /// that could not be read.
+    func offlineSyncBookingTombstoned(bookingId: String, organizationId: String) async -> Bool? {
+        guard let path = CanonicalBusinessEngine.bookingTombstonePath(
+            organizationId: normalizedOrganizationId(organizationId), bookingId: bookingId
+        ) else { return nil }
+        return (try? await Self.boundedServerRead(db.document(path)))?.exists
+    }
+
+    /// RULEBOOK 1.198.0 §2: the label of a job in the booking's own company ("J-1042 · Station Road"): from the jobs on
+    /// screen when that company is open, else from the job itself. "Deleted job" only when the server says it is not
+    /// there; nil when it could not be read.
+    func offlineSyncJobLabel(jobId: String?, organizationId: String) async -> String? {
+        let id = (jobId ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let orgId = normalizedOrganizationId(organizationId)
+        guard !id.isEmpty, !orgId.isEmpty else { return nil }
+        if normalizedOrganizationId(currentOrganization?.firestoreDocumentId ?? "") == orgId,
+           let known = OfflineSyncSummary.jobLabelsById[id.lowercased()] { return known }
+        var everyAnswerCame = true
+        for collection in ["projects", "smallWorks"] {
+            let ref = db.collection("organizations").document(orgId).collection(collection).document(id)
+            var snapshot = try? await Self.boundedServerRead(ref)
+            if snapshot == nil {
+                everyAnswerCame = false
+                snapshot = try? await ref.getDocument(source: .cache)
+            }
+            if let data = snapshot?.data() {
+                return OfflineSyncSummary.jobLabel(number: data["jobNumber"] as? String, name: data["siteName"] as? String)
+            }
+        }
+        return everyAnswerCame ? "Deleted job" : nil
+    }
+
     nonisolated static func replaceKey(_ collection: String, _ bookingId: String) -> String {
         "\(collection)/\(bookingId.lowercased())"
     }

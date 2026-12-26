@@ -253,8 +253,22 @@ final class SDKPendingWrites: ObservableObject {
         held[ticket, default: []].append(action)
     }
 
+    private var heldForRefusal: [UInt64: @MainActor () -> Void] = [:]
+
+    /// Runs `action` if the server refuses the write `ticket` stands for (at once if it already has), never when it
+    /// confirms it. One per ticket: a new booking made without a signal is listed on "Not synced" (RULEBOOK 1.198.0 §2).
+    func whenRefused(ticket: UInt64?, _ action: @escaping @MainActor () -> Void) {
+        guard let ticket else { return }
+        if let confirmed = settledOutcomes[ticket] {
+            if !confirmed { action() }
+            return
+        }
+        heldForRefusal[ticket] = action
+    }
+
     /// Runs (confirmed) or drops (refused) what was held for `ticket`, else remembers its outcome for a late hold.
     private func release(ticket: UInt64, confirmed: Bool) {
+        if let action = heldForRefusal.removeValue(forKey: ticket), !confirmed { action() }
         if let actions = held.removeValue(forKey: ticket) {
             if confirmed { actions.forEach { $0() } }
             return
@@ -317,6 +331,7 @@ final class SDKPendingWrites: ObservableObject {
     func removeAll() {
         counts.removeAll()
         held.removeAll()
+        heldForRefusal.removeAll()
         settledOutcomes.removeAll()
     }
 }
