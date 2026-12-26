@@ -9,6 +9,7 @@ import SwiftUI
 
 struct CreateClientView: View {
     @EnvironmentObject var projectStore: ProjectStore
+    @EnvironmentObject private var smartCache: SmartCacheService
     @Environment(\.presentationMode) var presentationMode
     var onCreated: ((Client) -> Void)? = nil
     
@@ -56,12 +57,16 @@ struct CreateClientView: View {
                         }
                         .frame(maxWidth: .infinity)
                         .padding()
-                        .background(isFormValid ? PPColor.brand : Color.gray,
+                        .background(isFormValid && canSave ? PPColor.brand : Color.gray,
                                     in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                         .foregroundStyle(.white)
                     }
                     .accessibilityIdentifier("createClient.createClient")
-                    .disabled(!isFormValid || isLoading)
+                    .disabled(!isFormValid || isLoading || !canSave)
+
+                    if !canSave {
+                        OnlineOnlyNotice(action: .saveClient, isOnline: smartCache.isOnline)
+                    }
                 }
                 .listRowBackground(Color.clear)
             }
@@ -89,6 +94,9 @@ struct CreateClientView: View {
         }
     }
     
+    /// RULEBOOK §2 `clients.save`: online only, so its buttons are grey with no signal.
+    private var canSave: Bool { OfflinePolicy.isEnabled(.saveClient, isOnline: smartCache.isOnline) }
+
     private var isFormValid: Bool {
         return !clientName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
@@ -126,4 +134,5 @@ struct CreateClientView: View {
 #Preview {
     CreateClientView()
         .environmentObject(ProjectStore())
+        .environmentObject(SmartCacheService())
 }

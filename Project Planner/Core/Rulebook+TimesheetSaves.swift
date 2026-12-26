@@ -82,13 +82,16 @@ extension CanonicalBusinessEngine {
         callJSON("timesheetEmptyFields", arguments: [peopleDocumentJSON(fields)]) as? [String]
     }
 
-    /// `timesheetDecisionsApply(sheet)`: whether the line manager's decisions count on the person's own timesheet. Asked for
-    /// every line of a redraw, so its answers are kept. Nil when the script did not answer.
-    nonisolated static func timesheetDecisionsApply(_ sheet: [String: Any]) -> RulebookTimesheetDecisionsApply? {
+    /// `timesheetDecisionsApply(sheet, { viewerIsReviewer })`: whether the line manager's decisions count on the person's own
+    /// timesheet, and (1.190.0, `viewerIsReviewer`) in the total a reviewer sees. Asked for every line of a redraw, so its
+    /// answers are kept, a reviewer's apart from anybody else's. Nil when the script did not answer.
+    nonisolated static func timesheetDecisionsApply(_ sheet: [String: Any], viewerIsReviewer: Bool = false) -> RulebookTimesheetDecisionsApply? {
         guard let data = try? JSONSerialization.data(withJSONObject: sheet, options: [.sortedKeys]),
-              let key = String(data: data, encoding: .utf8) else { return nil }
+              let text = String(data: data, encoding: .utf8) else { return nil }
+        let key = viewerIsReviewer ? "reviewer|\(text)" : text
         return decisionsApplyMemo.value(for: key) {
-            guard let answer = callJSON("timesheetDecisionsApply", arguments: [sheet]) as? [String: Any],
+            let arguments: [Any] = viewerIsReviewer ? [sheet, ["viewerIsReviewer": true]] : [sheet]
+            guard let answer = callJSON("timesheetDecisionsApply", arguments: arguments) as? [String: Any],
                   let onLines = answer["onLines"] as? Bool, let inTotals = answer["inTotals"] as? Bool else { return nil }
             return RulebookTimesheetDecisionsApply(onLines: onLines, inTotals: inTotals)
         }

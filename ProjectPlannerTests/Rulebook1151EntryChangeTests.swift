@@ -211,6 +211,18 @@ final class Rulebook1151EntryChangeTests: XCTestCase {
         XCTAssertFalse(warns(exported, selfSigned: true))
     }
 
+    /// Point 53: on an exported sheet Add, Edit and Delete are off before a form opens, with the sentence the save refuses with.
+    func testAnExportedSheetTakesNoEntriesAndSaysWhy() {
+        var exported = signedDraft()
+        XCTAssertNil(TimesheetOwnerChange.exportedLock(exported), "signed, not exported: still open")
+        exported.exportedAt = managerAt
+        let lock = TimesheetOwnerChange.exportedLock(exported)
+        XCTAssertEqual(lock?.allowed, false)
+        XCTAssertEqual(lock?.message, "This timesheet has been exported — add it to your next timesheet.")
+        exported.invoiceGeneratedAt = managerAt.addingTimeInterval(-30)
+        XCTAssertNil(TimesheetOwnerChange.exportedLock(exported), "a time left by an older build's own PDF is not an export")
+    }
+
     /// The stored sheet, an earlier line manager's decision inside its only expense.
     private func storedWithDecision(_ decision: String, revised: Double? = nil, withId: Bool = true) -> [String: Any] {
         var row: [String: Any] = [

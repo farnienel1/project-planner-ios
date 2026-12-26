@@ -199,6 +199,9 @@ struct TimesheetDraft: Codable {
     var previousVersionExportedTotal: Double? = nil
     /// RULEBOOK 1.55.0 §8: the previous version was read with this one (its total may still be unknown).
     var previousVersionKnown: Bool? = nil
+    /// RULEBOOK 1.190.0 §1 `recordDatesOffCalendar`: a stored day of the sheet is on no calendar, so it stands in a list
+    /// without figures and is not opened, signed or exported. Read only, never written.
+    var datesUnread: Bool? = nil
     /// RULEBOOK 1.55.0 §8: the ORIGINAL's stored `userId` (the invoice number's person). Read only, never written.
     var originalStoredUserId: String? = nil
     /// Local only (never stored, on this phone neither): the stored sheet this draft was read from (RULEBOOK 1.171.0 §8), which

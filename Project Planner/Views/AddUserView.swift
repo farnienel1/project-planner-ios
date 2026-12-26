@@ -65,7 +65,9 @@ struct AddUserView: View {
     /// RULEBOOK 1.34.0 §11: the Ghost account toggle (a bookable operative with no login, no email and no phone).
     @State private var isGhost = false
     @State private var ghostExplanationExpanded = false
-    /// A ghost is paid from a day OR an hourly rate (`ghostRate`); invites keep the day-rate field.
+    /// Owner list point 171: an invite is paid from a day OR an hourly rate, as on the website (`payRateRequiredError`).
+    @State private var invitePayBasis = "day"
+    /// A ghost is paid from a day OR an hourly rate (`ghostRate`).
     @State private var ghostPayBasis = "day"
     @State private var ghostHourlyRateText = ""
 
@@ -81,6 +83,15 @@ struct AddUserView: View {
     @State private var duplicateNameMatches: [RulebookSameNamePerson] = []
     @State private var showingDuplicateNameWarning = false
     @State private var duplicateNameConfirmed = false
+    /// Point 172: the company's former people (admins only), the ones on this email, and what was answered: true links their
+    /// old records, false keeps them separate, nil not asked. An answer counts for one save.
+    @State private var formerPeople: [[String: Any]] = []
+    @State private var formerOffer: [[String: Any]] = []
+    @State private var showingFormerOffer = false
+    @State private var formerLinkAnswer: Bool?
+    /// The name the duplicate-name check had let through when the old records were looked up: another one is asked about again.
+    @State private var formerCheckedName: [String] = []
+    @State private var formerLinkNote: String?
     @State private var showSuccess = false
     @State private var errorMessage: String?
     /// RULEBOOK 1.14.0 `payRateRequiredError`, shown under the rate field after a refused create.
@@ -263,12 +274,12 @@ struct AddUserView: View {
                 if ghostPayBasis == "hourly" {
                     TextField("e.g. 30", text: $ghostHourlyRateText)
                         .accessibilityIdentifier("addUser.ghostHourlyRate")
-                        .keyboardType(.decimalPad)
+                        .keyboardType(.money)
                         .monospacedDigit()
                 } else {
                     TextField("e.g. 250", text: $operativeDayRateText)
                         .accessibilityIdentifier("addUser.eG250")
-                        .keyboardType(.decimalPad)
+                        .keyboardType(.money)
                         .monospacedDigit()
                 }
                 Text(ghostPayBasis == "hourly" ? "per hour" : "per day")
@@ -330,6 +341,26 @@ struct AddUserView: View {
                 .accessibilityIdentifier("addUser.duplicateName.confirm")
             } message: { matches in
                 Text(duplicateNameAlertMessage(matches))
+            }
+            // Point 172: the website's question, with its two answers. Cancel adds nobody.
+            .alert(
+                FormerPersonLink.title,
+                isPresented: $showingFormerOffer,
+                presenting: formerOffer
+            ) { _ in
+                Button("Cancel", role: .cancel) {}
+                    .accessibilityIdentifier("addUser.formerPerson.cancel")
+                Button(FormerPersonLink.skipLabel) { createUserAfterFormerAnswer(link: false) }
+                    .accessibilityIdentifier("addUser.formerPerson.skip")
+                Button(FormerPersonLink.linkLabel) { createUserAfterFormerAnswer(link: true) }
+                    .accessibilityIdentifier("addUser.formerPerson.link")
+            } message: { people in
+                Text(FormerPersonLink.message(people))
+            }
+            .task {
+                guard userStore.canManageUsers(),
+                      let organizationId = firebaseBackend.currentOrganization?.firestoreDocumentId else { return }
+                formerPeople = await firebaseBackend.loadFormerPeople(organizationId: organizationId)
             }
             .onChange(of: firstName) { _, _ in duplicateNameConfirmed = false }
             .onChange(of: surname) { _, _ in duplicateNameConfirmed = false }
@@ -941,16 +972,27 @@ struct AddUserView: View {
                 if mode == .managerAddingOperative || invitedAccountType == .operative || invitedAccountType == .manager
                     || invitedAccountType == .admin {
                     VStack(alignment: .leading, spacing: 6) {
-                        PPFormFieldLabel(text: inviteRateRequired ? "Day rate *" : "Day rate (optional)")
+                        PPFormFieldLabel(text: "\(inviteRateTitle)\(inviteRateRequired ? " *" : " (optional)")")
+                        PPSegmentedPills(
+                            items: [
+                                PPSegmentItem(id: "day", title: "Day rate", accessibilityIdentifier: "addUser.payBasis.day"),
+                                PPSegmentItem(id: "hourly", title: "Hourly rate", accessibilityIdentifier: "addUser.payBasis.hourly"),
+                            ],
+                            isSelected: { $0 == invitePayBasis },
+                            onSelect: {
+                                invitePayBasis = $0
+                                rateFieldError = nil
+                            }
+                        )
                         HStack(spacing: 6) {
                             Text("£")
                                 .foregroundStyle(.secondary)
                                 .accessibilityHidden(true)
-                            TextField("e.g. 250", text: dayRateBindingForSelectedType)
+                            TextField(invitePayBasis == "hourly" ? "e.g. 30" : "e.g. 250", text: dayRateBindingForSelectedType)
                                 .accessibilityIdentifier("addUser.eG250")
-                                .keyboardType(.decimalPad)
+                                .keyboardType(.money)
                                 .monospacedDigit()
-                            Text("per day")
+                            Text(invitePayBasis == "hourly" ? "per hour" : "per day")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .accessibilityHidden(true)
@@ -1037,6 +1079,11 @@ struct AddUserView: View {
         let t = annualLeaveDaysText.replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespacesAndNewlines)
         guard let d = Double(t), d > 0 else { return userStore.organizationAnnualLeaveDefaults().daysPerYear }
         return AnnualLeavePolicy.clampDaysPerYear(d)
+    }
+
+    /// RULEBOOK 1.188.0 §9 (136): more than 365 days is refused, never cut without a word. Not asked with leave off.
+    private var inviteLeaveDaysRefusal: String? {
+        annualLeaveEnabledInvite ? CanonicalBusinessEngine.personLeaveDaysRefusal(typed: annualLeaveDaysText) : nil
     }
 
     private var inviteRemainingOverride: CanonicalBusinessEngine.CanonicalRemainingOverride? {
@@ -1257,7 +1304,7 @@ struct AddUserView: View {
                 let reviewDayRate = ghostMode && ghostPayBasis == "hourly" ? ghostHourlyRateText : selectedDayRateTextForReview
                 if !reviewDayRate.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     Divider()
-                    reviewRow(ghostMode && ghostPayBasis == "hourly" ? "Hourly rate" : "Day rate") {
+                    reviewRow(ghostMode ? (ghostPayBasis == "hourly" ? "Hourly rate" : "Day rate") : inviteRateTitle) {
                         Text(reviewDayRate)
                             .monospacedDigit()
                     }
@@ -1321,6 +1368,14 @@ struct AddUserView: View {
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
+                }
+
+                if let formerLinkNote {
+                    Text(formerLinkNote)
+                        .font(.subheadline)
+                        .foregroundStyle(.red)
+                        .multilineTextAlignment(.center)
+                        .accessibilityIdentifier("addUser.success.formerNotLinked")
                 }
             }
             
@@ -1486,6 +1541,11 @@ struct AddUserView: View {
     
     /// RULEBOOK 1.34.0 §11: Ghost account on — `ghostCreateWrites` (no invitation, no email), then `operative_created`.
     private func createGhostAccount() {
+        if let refusal = inviteLeaveDaysRefusal {
+            errorMessage = refusal
+            Feedback.play(.actionRefused)
+            return
+        }
         if let leaveYearError = CanonicalBusinessEngine.leaveYearMonthsError(
             startMonth: annualLeaveStartMonth,
             endMonth: annualLeaveEndMonth
@@ -1560,6 +1620,43 @@ struct AddUserView: View {
         return ([CanonicalBusinessEngine.duplicateNameWarningMessage] + lines).joined(separator: "\n")
     }
 
+    /// Point 172, after the duplicate-name warning as on the website: true when the save stops to look up, and to ask about,
+    /// a former person on this email. The Operatives entries are read only when there is one.
+    private func stopForFormerPeople() -> Bool {
+        if formerLinkAnswer != nil { return false }
+        formerOffer = []
+        guard let organizationId = firebaseBackend.currentOrganization?.firestoreDocumentId else { return false }
+        let found = FormerPersonLink.offered(
+            email: email, formerPeople: formerPeople, roster: userStore.unfoldedRosterRows, operatives: nil
+        )
+        guard !found.isEmpty, !isCreating else { return false }
+        isCreating = true
+        errorMessage = nil
+        formerCheckedName = [firstName, surname]
+        Task {
+            let entries = await firebaseBackend.loadFormerLinkEntries(organizationId: organizationId)
+            isCreating = false
+            guard firebaseBackend.currentOrganization?.firestoreDocumentId == organizationId else { return }
+            formerOffer = FormerPersonLink.offered(
+                email: email, formerPeople: formerPeople, roster: userStore.unfoldedRosterRows, operatives: entries
+            )
+            if formerOffer.isEmpty {
+                createUserAfterFormerAnswer(link: false)
+            } else {
+                showingFormerOffer = true
+            }
+        }
+        return true
+    }
+
+    private func createUserAfterFormerAnswer(link: Bool) {
+        formerLinkAnswer = link
+        duplicateNameConfirmed = formerCheckedName == [firstName, surname]
+        createUser()
+        duplicateNameConfirmed = false
+        formerLinkAnswer = nil
+    }
+
     private func createUser() {
         if ghostMode {
             createGhostAccount()
@@ -1589,6 +1686,12 @@ struct AddUserView: View {
             return
         }
 
+        if let refusal = inviteLeaveDaysRefusal {
+            errorMessage = refusal
+            Feedback.play(.actionRefused)
+            return
+        }
+
         // RULEBOOK 1.12.0 §4.4 `validateLeaveYearMonths`: the invite's leave year must be 12 months.
         if let leaveYearError = CanonicalBusinessEngine.leaveYearMonthsError(
             startMonth: annualLeaveStartMonth,
@@ -1602,10 +1705,15 @@ struct AddUserView: View {
         // RULEBOOK 1.36.0 §11 (owner decision 10 Nov): the duplicate-name warning, after the form's own checks.
         if stopForDuplicateName() { return }
 
+        // Point 172: a former person on this email, asked about before anybody is added.
+        if stopForFormerPeople() { return }
+
         guard !isCreating else { return }
         
+        let formerToLink = formerLinkAnswer == true ? formerOffer : []
         isCreating = true
         errorMessage = nil
+        formerLinkNote = nil
         
         Task {
             guard let organizationId = firebaseBackend.currentOrganization?.firestoreDocumentId else {
@@ -1645,7 +1753,8 @@ struct AddUserView: View {
                 }
                 return
             }
-            let parsedDayRate = parseDayRate(from: selectedDayRateTextForReview)
+            let parsedRate = parseDayRate(from: selectedDayRateTextForReview)
+            let parsedDayRate = invitePayBasis == "hourly" ? nil : parsedRate
             // Owner 23 Dec: no trade for an admin (`inviteTradeFields`). The level is the one picked: an admin's draft also
             // carries the manager toggle, which used to save the trade the form never showed.
             let trade = CanonicalBusinessEngine.inviteTradeFields(
@@ -1654,6 +1763,9 @@ struct AddUserView: View {
                 custom: tradeCustomText
             )
             let managerIds = hasNoLineManager ? [] : Array(selectedLineManagerUserIds)
+            // Point 172: read again just before, so an old id somebody goes by since is not linked.
+            let formerLinkPeople = formerToLink.isEmpty
+                ? nil : await firebaseBackend.loadFormerLinkPeople(organizationId: organizationId, email: email)
             let success = await userStore.inviteUser(
                 firstName: firstName,
                 surname: surname,
@@ -1666,6 +1778,7 @@ struct AddUserView: View {
                 hasNoLineManager: hasNoLineManager,
                 invitedOperativeDayRate: permissions.operativeMode ? parsedDayRate : nil,
                 invitedManagerDayRate: permissions.manager ? parsedDayRate : nil,
+                invitedHourlyRate: invitePayBasis == "hourly" ? parsedRate : nil,
                 invitedTradeTypePreset: trade.preset,
                 invitedTradeTypeCustom: trade.custom,
                 annualLeaveDaysPerYear: parseAnnualLeaveDaysForInvite(),
@@ -1677,7 +1790,17 @@ struct AddUserView: View {
                 annualLeaveYearAllowanceKey: inviteRemainingOverride?.annualLeaveYearAllowanceKey,
                 timesheetsEnabled: AppUser.defaultTimesheetsEnabled(for: permissions, employmentType: employmentType),
                 vatNumber: canEnterTaxIds ? vatNumber : nil,
-                utrNumber: canEnterTaxIds ? utrNumber : nil
+                utrNumber: canEnterTaxIds ? utrNumber : nil,
+                afterPersonSaved: { newUserId in
+                    guard !formerToLink.isEmpty else { return }
+                    let saves = FormerPersonLink.saves(
+                        personId: newUserId, formerPeople: formerToLink, people: formerLinkPeople,
+                        actorUserId: LocalLayoutPreferences.signedInUserId ?? ""
+                    )
+                    // No saves: nothing is left to link, every old id is somebody's now.
+                    if formerLinkPeople != nil, let saves, await firebaseBackend.linkFormerPeople(saves, to: newUserId) { return }
+                    formerLinkNote = FormerPersonLink.failedNote
+                }
             )
             
             // RULEBOOK 1.31.0 §13 (owner decision 7): the admins hear that an operative was added (`operative_created`,
@@ -1753,14 +1876,16 @@ struct AddUserView: View {
             && PayRateRequiredRulebook.error(employmentType: employmentType, payBasis: "day", amount: nil) != nil
     }
 
-    /// `payRateRequiredError` for the invite as it will be saved: a day rate (Add User writes `payBasis` `day`). A rate that
+    private var inviteRateTitle: String { invitePayBasis == "hourly" ? "Hourly rate" : "Day rate" }
+
+    /// `payRateRequiredError` for the invite as it will be saved: the day or hourly rate chosen. A rate that
     /// cannot be read (`typedMoney`, RULEBOOK 1.181.0 §4.2) is refused first: nobody is added without the rate typed.
     private var inviteRateError: String? {
         if let unclear = CanonicalBusinessEngine.typedMoney(selectedDayRateTextForReview).error { return unclear }
         guard adderMaySetInvitePay else { return nil }
         return PayRateRequiredRulebook.error(
             employmentType: employmentType,
-            payBasis: "day",
+            payBasis: invitePayBasis,
             amount: parseDayRate(from: selectedDayRateTextForReview)
         )
     }

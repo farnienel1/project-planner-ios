@@ -10,6 +10,32 @@ nonisolated struct RulebookToolboxNotice {
     let title: String
     let message: String
     let relatedId: String?
+    /// The row's own id, the same when the press is tried again. Nil on a reminder.
+    var id: UUID? = nil
+
+    /// The row through a Firestore transaction's answer, which holds plain values only.
+    var json: [String: Any] {
+        ["userId": userId, "title": title, "message": message, "relatedId": relatedId ?? "", "id": id?.uuidString ?? ""]
+    }
+
+    init(userId: String, title: String, message: String, relatedId: String?, id: UUID? = nil) {
+        self.userId = userId
+        self.title = title
+        self.message = message
+        self.relatedId = relatedId
+        self.id = id
+    }
+
+    /// A row of the script's `notices`. Nil without a person, a title or a message.
+    init?(_ row: [String: Any]) {
+        guard let userId = row["userId"] as? String, !userId.isEmpty,
+              let title = row["title"] as? String, let message = row["message"] as? String else { return nil }
+        let related = row["relatedId"] as? String ?? ""
+        self.init(
+            userId: userId, title: title, message: message, relatedId: related.isEmpty ? nil : related,
+            id: (row["id"] as? String).flatMap { UUID(uuidString: $0) }
+        )
+    }
 }
 
 /// `toolboxTalkReminder`'s answer.
@@ -67,24 +93,21 @@ nonisolated struct RulebookToolboxChange: Sendable {
         input["addedUserIds"] = addedUserIds
         input["sender"] = sender
         input["nowMs"] = (now.timeIntervalSince1970 * 1000).rounded()
-        if let earlierTry {
-            input["earlierTry"] = [
-                "nowMs": (earlierTry.at.timeIntervalSince1970 * 1000).rounded(),
-                "addedUserIds": earlierTry.userIds,
-            ] as [String: Any]
-        }
+        if let earlierTry { input["earlierTry"] = earlierTry.json }
         return RulebookToolboxChange(function: "toolboxTalkAddRecipientsWrite", input: RulebookJSONBox(object: input))
     }
 
     /// `ramsSignatureWrite` (1.184.0, P710), only for a press of "Send for signatures": a RAMS has one request. The first
-    /// press makes it with `issueId`, a later one adds the people it does not hold yet. Nobody gets a notice.
+    /// press makes it with `issueId`, a later one adds the people it does not hold yet. 1.188.0 (point 69): one notice for
+    /// each person newly asked. `earlierTry`: as for `addRecipients`.
     static func ramsSignatures(
         issueId: String,
         ramsDocumentId: String,
         recipientUserIds: [String],
         sender: [String: Any],
         job: [String: Any],
-        now: Date
+        now: Date,
+        earlierTry: ToolboxAddTry? = nil
     ) -> RulebookToolboxChange {
         var input = job
         input["issueId"] = issueId
@@ -92,6 +115,7 @@ nonisolated struct RulebookToolboxChange: Sendable {
         input["recipientUserIds"] = recipientUserIds
         input["sender"] = sender
         input["nowMs"] = CanonicalBusinessEngine.epochMilliseconds(now)
+        if let earlierTry { input["earlierTry"] = earlierTry.json }
         return RulebookToolboxChange(function: "ramsSignatureWrite", input: RulebookJSONBox(object: input))
     }
 
@@ -107,6 +131,11 @@ nonisolated struct ToolboxAddTry: Equatable, Sendable {
     let at: Date
     /// Everyone its tries added.
     let userIds: [String]
+
+    /// `earlierTry` of the script.
+    var json: [String: Any] {
+        ["nowMs": (at.timeIntervalSince1970 * 1000).rounded(), "addedUserIds": userIds]
+    }
 
     /// What is kept after a try that ended with `error`: this one with the earlier ones when the connection was lost, so
     /// that nobody knows whether it was stored. A refusal is an answer: then only the earlier tries are kept.
@@ -205,15 +234,8 @@ extension CanonicalBusinessEngine {
         now: Date,
         timeZone: String
     ) -> (count: Int, signatureIds: [String: String])? {
-        let issueRows = issues.map { issue -> [String: Any] in
-            [
-                "id": issue.id,
-                "publishAtMs": issue.publishAt.map { ($0.timeIntervalSince1970 * 1000).rounded() as Any } ?? NSNull(),
-                "issuedAtMs": (issue.issuedAt.timeIntervalSince1970 * 1000).rounded(),
-            ]
-        }
         let input: [String: Any] = [
-            "issues": issueRows,
+            "issues": toolboxIssueRows(issues),
             "signatures": toolboxSignatureRows(signatures),
             "personIds": personIds,
             "nowMs": (now.timeIntervalSince1970 * 1000).rounded(),
@@ -229,13 +251,29 @@ extension CanonicalBusinessEngine {
         return (count: count, signatureIds: signatureIds)
     }
 
-    /// `toolboxRowsStillToSign`: how many signatures are still waited for. Somebody who signed a talk under another of
-    /// their ids is not one. Nil when the script did not answer.
-    nonisolated static func toolboxStillToSignCount(
+    /// `toolboxTalkAwaitingCount`: the signatures still waited for on the job's issued talks and RAMS, never on one that is
+    /// not published yet (RULEBOOK 1.188.0 §39, point 135). Nil when the script did not answer.
+    nonisolated static func toolboxTalkAwaitingCount(
+        issues: [(id: String, publishAt: Date?, issuedAt: Date)],
         signatures: [(id: String, issueId: String, userId: String, status: String)],
-        roster: [[String: Any]]
+        roster: [[String: Any]],
+        now: Date
     ) -> Int? {
-        (callJSON("toolboxRowsStillToSign", arguments: [toolboxSignatureRows(signatures), roster]) as? [Any])?.count
+        let input: [String: Any] = [
+            "issues": toolboxIssueRows(issues), "signatures": toolboxSignatureRows(signatures), "roster": roster,
+            "nowMs": (now.timeIntervalSince1970 * 1000).rounded(),
+        ]
+        return (callJSON("toolboxTalkAwaitingCount", arguments: [input]) as? NSNumber)?.intValue
+    }
+
+    nonisolated private static func toolboxIssueRows(_ issues: [(id: String, publishAt: Date?, issuedAt: Date)]) -> [[String: Any]] {
+        issues.map { issue -> [String: Any] in
+            [
+                "id": issue.id,
+                "publishAtMs": issue.publishAt.map { ($0.timeIntervalSince1970 * 1000).rounded() as Any } ?? NSNull(),
+                "issuedAtMs": (issue.issuedAt.timeIntervalSince1970 * 1000).rounded(),
+            ]
+        }
     }
 
     nonisolated private static func toolboxSignatureRows(
@@ -262,7 +300,7 @@ extension CanonicalBusinessEngine {
             deleteKeys: answer["deleteKeys"] as? [String] ?? [],
             refusal: answer["refusal"] as? String,
             message: answer["message"] as? String,
-            notices: (answer["notices"] as? [[String: Any]] ?? []).compactMap { toolboxNotice($0) }
+            notices: (answer["notices"] as? [[String: Any]] ?? []).compactMap { RulebookToolboxNotice($0) }
         )
     }
 
@@ -349,7 +387,7 @@ extension CanonicalBusinessEngine {
                 for (key, value) in row { out[key] = native(value, field: key) }
                 return out
             },
-            notices: notices.compactMap { toolboxNotice($0) }
+            notices: notices.compactMap { RulebookToolboxNotice($0) }
         )
     }
 
@@ -382,11 +420,6 @@ extension CanonicalBusinessEngine {
         return (callJSON("ramsSignatureRequest", arguments: [rows, ramsDocumentId]) as? [String: Any])?["id"] as? String
     }
 
-    nonisolated private static func toolboxNotice(_ row: [String: Any]) -> RulebookToolboxNotice? {
-        guard let userId = row["userId"] as? String, !userId.isEmpty,
-              let title = row["title"] as? String, let message = row["message"] as? String else { return nil }
-        return RulebookToolboxNotice(userId: userId, title: title, message: message, relatedId: row["relatedId"] as? String)
-    }
 }
 
 /// The rulebook's answers about the people a toolbox talk goes to, kept so a redraw does not ask again. Not a rule.
@@ -394,16 +427,21 @@ enum ToolboxRecipients {
     private static let memo = RulebookAnswerMemo<String, Bool>(limit: 2048)
     private static let stillToSignMemo = RulebookAnswerMemo<[String], Int>(limit: 16)
 
-    /// `toolboxRowsStillToSign`: how many of `signatures` are still waited for.
-    static func stillToSign(_ signatures: [HSToolboxSignature], users: [AppUser]) -> Int {
+    /// `toolboxTalkAwaitingCount`: how many signatures are still waited for on what has been issued.
+    static func stillToSign(_ signatures: [HSToolboxSignature], issues: [HSToolboxIssue], users: [AppUser], now: Date = Date()) -> Int {
         let unsigned = signatures.filter { $0.status == .pending }.count
-        guard unsigned > 0, unsigned < signatures.count else { return unsigned }
-        let key: [String] = signatures.map { "\($0.issueId)|\($0.userId)|\($0.status.rawValue)" }
+        guard unsigned > 0 else { return 0 }
+        // Asked again at least every minute: a scheduled talk may have been published since.
+        let key: [String] = ["\(Int(now.timeIntervalSince1970 / 60))"]
+            + issues.map { "\($0.id)|\($0.publishAt?.timeIntervalSince1970 ?? 0)" }
+            + signatures.map { "\($0.issueId)|\($0.userId)|\($0.status.rawValue)" }
             + users.map { ([$0.id, $0.email] + $0.formerUserIds + $0.sameEmailUserIds).joined(separator: "|") }
         return stillToSignMemo.value(for: key) {
-            CanonicalBusinessEngine.toolboxStillToSignCount(
+            CanonicalBusinessEngine.toolboxTalkAwaitingCount(
+                issues: issues.map { (id: $0.id, publishAt: $0.publishAt, issuedAt: $0.issuedAt) },
                 signatures: signatures.map { (id: $0.id, issueId: $0.issueId, userId: $0.userId, status: $0.status.rawValue) },
-                roster: RulebookPeople.roster(users)
+                roster: RulebookPeople.roster(users),
+                now: now
             )
         } ?? unsigned
     }

@@ -1169,6 +1169,12 @@ struct ManagerScheduleContentView: View {
         .sheet(item: $managerBookingEditTarget) { booking in
             let personName = managerBookingPersonName(booking)
             let policy = payrollPolicy(for: booking.date)
+            let opened = ScheduleBookingEditSave.openedTimes(
+                storedTimeSlot: ScheduleBookingEditSave.labourTimeSlot(booking.timeSlot).rawValue,
+                policy: policy,
+                referenceDay: booking.date,
+                initialChoice: booking.hoursEditChoice(policy: policy)
+            )
             OperativeCustomHoursSheet(
                 policy: policy,
                 referenceDay: booking.date,
@@ -1180,41 +1186,7 @@ struct ManagerScheduleContentView: View {
                 initialChoice: booking.hoursEditChoice(policy: policy),
                 onSave: { start, end, breakRemoved, _ in
                     managerBookingEditTarget = nil
-                    // RULEBOOK 1.160.0 §4.3 `editSlotSave`: a booking saved unchanged stays as stored.
-                    let updated = ScheduleBookingEditSave.managerSite(
-                        booking,
-                        start: start,
-                        end: end,
-                        isBreakRemoved: breakRemoved,
-                        openedTimes: ScheduleBookingEditSave.openedTimesWithoutChips(
-                            stored: ScheduleBookingEditSave.labourTimeSlot(booking.timeSlot),
-                            breakChanged: breakRemoved != booking.isBreakRemoved,
-                            policy: policy,
-                            referenceDay: booking.date,
-                            initialChoice: booking.hoursEditChoice(policy: policy)
-                        )
-                    )
-                    let timesChanged = updated.timeSlot != booking.timeSlot
-                        || updated.workStartTime != booking.workStartTime
-                        || updated.workEndTime != booking.workEndTime
-                        || ScheduleBookingEditSave.asksAboutLeave(booking, saved: updated, start: start, end: end, slotsOnWheels: true)
-                    let rows = timesChanged ? BookingLeaveConflictItems.items(
-                        for: updated,
-                        personName: personName,
-                        holidays: holidayStore.bookings,
-                        operatives: operativeStore.allOperatives,
-                        users: userStore.organizationUsers,
-                        policy: policy
-                    ) : []
-                    leaveGate.runSingle(rows: rows, afterDismiss: true) {
-                        Task {
-                            let result = await managerScheduleStore.saveBooking(updated)
-                            Feedback.play(result, success: .bookingEdited)
-                            if case .refused(let message) = result {
-                                bookingEditRefusalMessage = BookingNotSavedOnceUncovered.text(message, person: personName, day: booking.date)
-                            }
-                        }
-                    }
+                    saveManagerBookingEdit(booking, start: start, end: end, breakRemoved: breakRemoved, openedTimes: opened)
                 },
                 onCancel: { managerBookingEditTarget = nil },
                 // RULEBOOK 1.33.0 §2 `bookingRemoveAction`: Delete only for the people who may delete it.
@@ -1226,6 +1198,17 @@ struct ManagerScheduleContentView: View {
                     }
                 } : nil
             )
+            // Point 56: the slot buttons of Daily Overview and Scheduling (`slotOffered` on the booking day).
+            .withSlotChoice(stored: ScheduleBookingEditSave.labourTimeSlot(booking.timeSlot)) { slot, breakRemoved, _ in
+                managerBookingEditTarget = nil
+                saveManagerBookingEdit(
+                    booking,
+                    start: booking.workStartTime ?? "",
+                    end: booking.workEndTime ?? "",
+                    breakRemoved: breakRemoved,
+                    namedSlot: slot
+                )
+            }
         }
         .sheet(item: $operativeBookingEditTarget) { booking in
             let p = projectStore.projects.first(where: { $0.id == booking.projectId }) ??
@@ -1234,6 +1217,12 @@ struct ManagerScheduleContentView: View {
             let personName = operativeStore.allOperatives.first { $0.id == booking.operativeId }?.name
                 ?? AccountLabourBooking.account(forOperativeId: booking.operativeId, users: userStore.organizationUsers)?.fullName
                 ?? "Booking"
+            let opened = ScheduleBookingEditSave.openedTimes(
+                storedTimeSlot: booking.timeSlot.rawValue,
+                policy: firebaseBackend.payrollPolicy(for: booking.date),
+                referenceDay: booking.date,
+                initialChoice: OperativeDayBookingChoice(from: booking)
+            )
             OperativeCustomHoursSheet(
                 policy: firebaseBackend.payrollPolicy(for: booking.date),
                 referenceDay: booking.date,
@@ -1245,49 +1234,33 @@ struct ManagerScheduleContentView: View {
                 initialChoice: OperativeDayBookingChoice(from: booking),
                 onSave: { start, end, isBreakRemoved, otMult in
                     operativeBookingEditTarget = nil
-                    // RULEBOOK 1.160.0 §4.3 `editSlotSave`: a booking saved unchanged stays as stored.
-                    let updated = ScheduleBookingEditSave.labour(
+                    saveLabourBookingEdit(
                         booking,
+                        personName: personName,
                         start: start,
                         end: end,
-                        isBreakRemoved: isBreakRemoved,
+                        breakRemoved: isBreakRemoved,
                         otMultiplierOverride: otMult,
-                        openedTimes: ScheduleBookingEditSave.openedTimesWithoutChips(
-                            stored: booking.timeSlot,
-                            breakChanged: isBreakRemoved != booking.isBreakRemoved,
-                            policy: firebaseBackend.payrollPolicy(for: booking.date),
-                            referenceDay: booking.date,
-                            initialChoice: OperativeDayBookingChoice(from: booking)
-                        )
+                        openedTimes: opened
                     )
-                    let timesChanged = updated.timeSlot != booking.timeSlot
-                        || updated.workStartTime != booking.workStartTime
-                        || updated.workEndTime != booking.workEndTime
-                        || ScheduleBookingEditSave.asksAboutLeave(booking, saved: updated, start: start, end: end, slotsOnWheels: true)
-                    let rows = timesChanged ? BookingLeaveConflictItems.items(
-                        for: updated,
-                        personName: personName,
-                        holidays: holidayStore.bookings,
-                        operatives: operativeStore.allOperatives,
-                        users: userStore.organizationUsers,
-                        policy: firebaseBackend.payrollPolicy(for: updated.date)
-                    ) : []
-                    leaveGate.runSingle(rows: rows, afterDismiss: true) {
-                        Task {
-                            let result = await bookingStore.updateBooking(updated)
-                            ScheduleChangeNotifier.postBookingStoreDidChange()
-                            Feedback.play(result, success: .bookingEdited)
-                            if case .refused(let message) = result {
-                                bookingEditRefusalMessage = BookingNotSavedOnceUncovered.text(message, person: personName, day: booking.date)
-                            }
-                        }
-                    }
                 },
                 onCancel: { operativeBookingEditTarget = nil },
                 onDelete: labourBookingDeleteAction(booking),
                 deleteDisabledReason: OfflinePolicy.isEnabled(.deleteBooking, isOnline: smartCache.isOnline)
                     ? nil : OfflinePolicy.onlineOnlyMessage
             )
+            .withSlotChoice(stored: booking.timeSlot) { slot, isBreakRemoved, otMult in
+                operativeBookingEditTarget = nil
+                saveLabourBookingEdit(
+                    booking,
+                    personName: personName,
+                    start: booking.workStartTime ?? "",
+                    end: booking.workEndTime ?? "",
+                    breakRemoved: isBreakRemoved,
+                    otMultiplierOverride: otMult,
+                    namedSlot: slot
+                )
+            }
         }
         .alert(
             "Booking not deleted",
@@ -1372,6 +1345,109 @@ struct ManagerScheduleContentView: View {
                 }
             }
             .presentationDetents([.medium, .large])
+        }
+    }
+
+    /// Edit booking's Save for a manager schedule booking: a slot button (`namedSlot`) or the start and finish on the
+    /// wheels. RULEBOOK 1.160.0 §4.3 `editSlotSave`: a booking saved unchanged stays as stored.
+    private func saveManagerBookingEdit(
+        _ booking: ManagerSiteBooking,
+        start: String,
+        end: String,
+        breakRemoved: Bool,
+        namedSlot: TimeSlot? = nil,
+        openedTimes: (start: String, end: String)? = nil
+    ) {
+        let personName = managerBookingPersonName(booking)
+        let updated: ManagerSiteBooking
+        if let namedSlot {
+            updated = ScheduleBookingEditSave.managerSiteNamedSlot(booking, slot: namedSlot, isBreakRemoved: breakRemoved)
+        } else {
+            updated = ScheduleBookingEditSave.managerSite(
+                booking,
+                start: start,
+                end: end,
+                isBreakRemoved: breakRemoved,
+                openedTimes: openedTimes
+            )
+        }
+        let asksOnWheels = namedSlot == nil
+            && ScheduleBookingEditSave.asksAboutLeave(booking, saved: updated, start: start, end: end)
+        let timesChanged = updated.timeSlot != booking.timeSlot
+            || updated.workStartTime != booking.workStartTime
+            || updated.workEndTime != booking.workEndTime
+            || asksOnWheels
+        let rows = timesChanged ? BookingLeaveConflictItems.items(
+            for: updated,
+            personName: personName,
+            holidays: holidayStore.bookings,
+            operatives: operativeStore.allOperatives,
+            users: userStore.organizationUsers,
+            policy: payrollPolicy(for: booking.date)
+        ) : []
+        leaveGate.runSingle(rows: rows, afterDismiss: true) {
+            Task {
+                let result = await managerScheduleStore.saveBooking(updated)
+                Feedback.play(result, success: .bookingEdited)
+                if case .refused(let message) = result {
+                    bookingEditRefusalMessage = BookingNotSavedOnceUncovered.text(message, person: personName, day: booking.date)
+                }
+            }
+        }
+    }
+
+    /// `saveManagerBookingEdit` for a labour booking.
+    private func saveLabourBookingEdit(
+        _ booking: Booking,
+        personName: String,
+        start: String,
+        end: String,
+        breakRemoved: Bool,
+        otMultiplierOverride: Double?,
+        namedSlot: TimeSlot? = nil,
+        openedTimes: (start: String, end: String)? = nil
+    ) {
+        let updated: Booking
+        if let namedSlot {
+            updated = ScheduleBookingEditSave.labourNamedSlot(
+                booking,
+                slot: namedSlot,
+                isBreakRemoved: breakRemoved,
+                otMultiplierOverride: otMultiplierOverride
+            )
+        } else {
+            updated = ScheduleBookingEditSave.labour(
+                booking,
+                start: start,
+                end: end,
+                isBreakRemoved: breakRemoved,
+                otMultiplierOverride: otMultiplierOverride,
+                openedTimes: openedTimes
+            )
+        }
+        let asksOnWheels = namedSlot == nil
+            && ScheduleBookingEditSave.asksAboutLeave(booking, saved: updated, start: start, end: end)
+        let timesChanged = updated.timeSlot != booking.timeSlot
+            || updated.workStartTime != booking.workStartTime
+            || updated.workEndTime != booking.workEndTime
+            || asksOnWheels
+        let rows = timesChanged ? BookingLeaveConflictItems.items(
+            for: updated,
+            personName: personName,
+            holidays: holidayStore.bookings,
+            operatives: operativeStore.allOperatives,
+            users: userStore.organizationUsers,
+            policy: firebaseBackend.payrollPolicy(for: updated.date)
+        ) : []
+        leaveGate.runSingle(rows: rows, afterDismiss: true) {
+            Task {
+                let result = await bookingStore.updateBooking(updated)
+                ScheduleChangeNotifier.postBookingStoreDidChange()
+                Feedback.play(result, success: .bookingEdited)
+                if case .refused(let message) = result {
+                    bookingEditRefusalMessage = BookingNotSavedOnceUncovered.text(message, person: personName, day: booking.date)
+                }
+            }
         }
     }
 
@@ -2257,6 +2333,19 @@ struct ManagerScheduleContentView: View {
 
 // MARK: - Manager self-booking location picker (from + Add booking)
 
+/// The search on "Book yourself in": RULEBOOK §10 names `worksListSearch` for the website's boxes there — a job's number,
+/// site name, address and client. A number and site name typed as one piece ("C123 Station") is still found.
+enum SelfBookingJobSearch {
+    static let noMatchesText = "No matches"
+
+    static func jobs(_ jobs: [Project], query: String) -> [Project] {
+        let typed = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !typed.isEmpty else { return jobs }
+        let found = Set(CanonicalBusinessEngine.worksListSearch(jobs, query: query).map(\.id))
+        return jobs.filter { found.contains($0.id) || "\($0.jobNumber) \($0.siteName)".lowercased().contains(typed) }
+    }
+}
+
 fileprivate struct ManagerSelfBookingLocationPickerSheet: View {
     let day: Date
     let policy: OrgPayrollTimePolicy
@@ -2325,25 +2414,16 @@ fileprivate struct ManagerSelfBookingLocationPickerSheet: View {
     }
 
     private var filteredProjects: [BookingTarget] {
-        let all = projectTargets(projects, prefix: "project")
-        guard !normalizedSearch.isEmpty else { return all }
-        return all.filter { $0.title.lowercased().contains(normalizedSearch) }
+        projectTargets(SelfBookingJobSearch.jobs(projects, query: searchText), prefix: "project")
     }
 
     private var filteredSmallWorks: [BookingTarget] {
-        let all = projectTargets(smallWorks, prefix: "small")
-        guard !normalizedSearch.isEmpty else { return all }
-        return all.filter { $0.title.lowercased().contains(normalizedSearch) }
-    }
-
-    private var managedTargets: [BookingTarget] {
-        projectTargets(myManagedProjects, prefix: "managed-project")
-            + projectTargets(myManagedSmallWorks, prefix: "managed-small")
+        projectTargets(SelfBookingJobSearch.jobs(smallWorks, query: searchText), prefix: "small")
     }
 
     private var filteredManagedTargets: [BookingTarget] {
-        guard !normalizedSearch.isEmpty else { return managedTargets }
-        return managedTargets.filter { $0.title.lowercased().contains(normalizedSearch) }
+        projectTargets(SelfBookingJobSearch.jobs(myManagedProjects, query: searchText), prefix: "managed-project")
+            + projectTargets(SelfBookingJobSearch.jobs(myManagedSmallWorks, query: searchText), prefix: "managed-small")
     }
 
     var body: some View {
@@ -2377,11 +2457,20 @@ fileprivate struct ManagerSelfBookingLocationPickerSheet: View {
                     )
 
                     sectionTitle("Company locations")
-                    cardList(filteredCompanyTargets)
+                    if filteredCompanyTargets.isEmpty, !companyTargets.isEmpty {
+                        staticInfoRow(SelfBookingJobSearch.noMatchesText)
+                    } else {
+                        cardList(filteredCompanyTargets)
+                    }
 
                     sectionTitle("My projects and small works")
                     if filteredManagedTargets.isEmpty {
-                        staticInfoRow("No projects or small works assigned to you.")
+                        // Own jobs the search does not find are not "none assigned".
+                        staticInfoRow(
+                            myManagedProjects.isEmpty && myManagedSmallWorks.isEmpty
+                                ? "No projects or small works assigned to you."
+                                : SelfBookingJobSearch.noMatchesText
+                        )
                     } else {
                         cardList(filteredManagedTargets)
                     }
@@ -2394,6 +2483,7 @@ fileprivate struct ManagerSelfBookingLocationPickerSheet: View {
                                 day: day,
                                 policy: policy,
                                 targets: filteredProjects,
+                                noMatches: filteredProjects.isEmpty && !projects.isEmpty,
                                 onBook: onBook
                             )
                         } label: {
@@ -2407,6 +2497,7 @@ fileprivate struct ManagerSelfBookingLocationPickerSheet: View {
                                 day: day,
                                 policy: policy,
                                 targets: filteredSmallWorks,
+                                noMatches: filteredSmallWorks.isEmpty && !smallWorks.isEmpty,
                                 onBook: onBook
                             )
                         } label: {
@@ -2788,11 +2879,19 @@ fileprivate struct ManagerSelfBookingJobListView: View {
     let day: Date
     let policy: OrgPayrollTimePolicy
     let targets: [ManagerSelfBookingLocationPickerSheet.BookingTarget]
+    /// There are jobs, and the search on the page before finds none of them.
+    let noMatches: Bool
     let onBook: (ManagerLocationType, UUID?, String?, ManagerTimeSlot, String?, String?, Double?) -> Void
 
     var body: some View {
         ScrollView {
             VStack(spacing: 8) {
+                if noMatches {
+                    Text(SelfBookingJobSearch.noMatchesText)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(ProjectWorksRevampColors.muted)
+                        .padding(.vertical, 11)
+                }
                 ForEach(targets) { target in
                     NavigationLink {
                         ManagerSelfBookingEntryView(

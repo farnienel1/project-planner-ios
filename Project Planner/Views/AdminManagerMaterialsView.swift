@@ -85,6 +85,7 @@ struct AdminManagerMaterialsView: View {
                 project: project,
                 materials: materialsForSend,
                 materialsDay: selectedDate,
+                tickedIds: $selectedMaterials,
                 isPresented: $showingSendToWholesaler
             )
             .environmentObject(userStore)
@@ -184,15 +185,30 @@ struct AdminManagerMaterialsView: View {
                     }
                 }
                 if draftCount > 0 {
-                    MaterialsDraftSendBanner(draftCount: draftCount, cutOffLabel: draftCutOffLabel) {
-                        selectedMaterials = Set(materials.filter { $0.status == .draft }.map(\.id))
-                        showingSendToWholesaler = true
-                    }
+                    MaterialsDraftSendBanner(draftCount: draftCount, cutOffLabel: draftCutOffLabel) { openDraftSend() }
                     .padding(.top, 8)
                 }
             }
             .padding(.bottom, 24)
         }
+    }
+
+    /// RULEBOOK 1.187.0 §16 `materialDraftSend`: the send list opens on the nearest day with a draft, with that day's drafts
+    /// ticked. It opened on the day on screen, which may have none.
+    private func openDraftSend() {
+        let send = CanonicalBusinessEngine.materialDraftSend(
+            lines: materials.map {
+                (id: $0.id.uuidString, dayKey: OrganizationRulebookContext.dayKey($0.date), status: $0.status.rawValue)
+            },
+            selectedDayKey: OrganizationRulebookContext.dayKey(selectedDate)
+        )
+        if let send, let day = OrganizationRulebookContext.date(fromDayKey: send.dayKey), !MaterialsDay.same(day, selectedDate) {
+            selectedDate = day
+            currentWeek = day
+        }
+        selectedMaterials = send.map { Set($0.lineIds.compactMap(UUID.init(uuidString:))) }
+            ?? Set(materials.filter { $0.status == .draft }.map(\.id))
+        showingSendToWholesaler = true
     }
 
     private var emptyDay: some View {

@@ -156,11 +156,12 @@ enum OfflineSyncCoordinator {
                 break
             }
             if !entry.mayReplay(signedInUserId: signedInUserId) {
-                // Queued by another account on this device: never written as this one (§2, §16).
-                outbox.removeEntry(id: entry.id)
-                postDropped(entry: entry)
+                // Queued by another account on this device: never written as this one (§2, §16). RULEBOOK 1.190.0 §2:
+                // nor removed by them — it is put aside for its owner and leaves this person's screens.
+                outbox.setAsideForItsOwner(id: entry.id)
+                postHidden(entry: entry)
                 failed += 1
-                print("🔥🔥🔥 DEBUG: [OfflineSync] Dropped \(entry.operation.rawValue) queued by another account")
+                print("🔥🔥🔥 DEBUG: [OfflineSync] Put aside \(entry.operation.rawValue) queued by another account")
                 continue
             }
             if reachedAttemptLimit(entry) {
@@ -184,11 +185,27 @@ enum OfflineSyncCoordinator {
                 // any catch below runs.
                 outbox.markInFlight(entityId: entry.entityId)
                 defer { outbox.clearInFlight(entityId: entry.entityId) }
+                if entry.keptThroughSignOut == true {
+                    // RULEBOOK 1.190.0 §2: never over something newer without a word (`keptChangeDecision`).
+                    try await checkKeptChange(entry: entry, firebaseBackend: firebaseBackend)
+                }
                 try await execute(entry: entry, firebaseBackend: firebaseBackend)
                 outbox.removeEntry(id: entry.id)
                 synced += 1
                 // The server confirmed this change: follow-ups that wait for it (leave approver notices) run now.
                 NotificationCenter.default.post(name: .offlineOutboxEntrySynced, object: nil, userInfo: entryInfo(entry))
+            } catch let outcome as KeptChangeOutcome {
+                outbox.removeEntry(id: entry.id)
+                switch outcome {
+                case .alreadySaved:
+                    synced += 1
+                    NotificationCenter.default.post(name: .offlineOutboxEntrySynced, object: nil, userInfo: entryInfo(entry))
+                case .refused(let reason, let live, let liveRead):
+                    // Nothing is written; it goes on "Not synced" and this device drops its copy.
+                    recordNotSynced(entry: entry, reason: reason, live: live, liveRead: liveRead)
+                    postDropped(entry: entry)
+                    failed += 1
+                }
             } catch let outcome as OfflineReplaceOutcome {
                 switch outcome {
                 case .resolved:
@@ -384,11 +401,19 @@ enum OfflineSyncCoordinator {
                     SDKPendingWrites.shared.whenConfirmed(ticket: FirestoreWriteAck.pendingTicket(error)) {
                         OvertimeReopenNotice.managerSite(before: previous, after: after, organizationId: organizationId, changeId: changeId)
                     }
+                } else if FirestoreWriteAck.isPendingInSDK(error), payload.changedFields == nil {
+                    let created = payload.booking
+                    let organizationId = entry.organizationId
+                    SDKPendingWrites.shared.whenConfirmed(ticket: FirestoreWriteAck.pendingTicket(error)) {
+                        ManagerBookedNotice.saved(created, organizationId: organizationId)
+                    }
                 }
                 throw error
             }
             if payload.changedFields != nil, let previous = payload.previousBooking {
                 OvertimeReopenNotice.managerSite(before: previous, after: payload.booking, organizationId: entry.organizationId, changeId: entry.id.uuidString)
+            } else if payload.changedFields == nil {
+                ManagerBookedNotice.saved(payload.booking, organizationId: entry.organizationId)
             }
 
         case .saveMaterialItem:
@@ -555,6 +580,7 @@ enum OfflineSyncCoordinator {
                     BookingCancelledNotice.managerSite(booking, organizationId: entry.organizationId)
                 }
             }
+            if let created = payload.managerBooking { ManagerBookedNotice.saved(created, organizationId: entry.organizationId) }
             return
         case "alreadyApplied":
             throw OfflineReplaceOutcome.resolved
@@ -697,6 +723,34 @@ enum OfflineSyncCoordinator {
         }
         outbox.removeRefused(id: entry.id, message: message)
         postDropped(entry: entry)
+    }
+
+    /// An entry put aside for its owner: the bookings it made or changed leave this person's screens. Nothing is queued
+    /// again and no notice is dropped, so it is whole when its owner is back.
+    private static func postHidden(entry: OfflineOutboxEntry) {
+        let collection: String
+        let bookingId: String
+        switch entry.operation {
+        case .saveBooking:
+            collection = "bookings"
+            bookingId = entry.entityId
+        case .saveManagerSiteBooking:
+            collection = "managerSiteBookings"
+            bookingId = entry.entityId
+        case .replaceBooking:
+            guard let payload = try? JSONDecoder().decode(OfflineReplaceBookingPayload.self, from: entry.payload),
+                  let id = payload.newBookingId else { return }
+            collection = payload.collection
+            bookingId = id.uuidString
+        default:
+            return
+        }
+        let operation: OfflineOutboxEntry.Operation = collection == "bookings" ? .saveBooking : .saveManagerSiteBooking
+        NotificationCenter.default.post(
+            name: .offlineBookingReplayRefused,
+            object: nil,
+            userInfo: ["bookingId": bookingId, "collection": collection, "operation": operation.rawValue]
+        )
     }
 
     /// Tells the stores an entry left the queue unsynced, so they drop its local pending copy.

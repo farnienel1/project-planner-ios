@@ -64,6 +64,11 @@ struct SiteAudit: Identifiable, Codable, Hashable {
     /// The audit shows as General and a save writes the stored text back unchanged.
     var storedType: String? = nil
 
+    /// The author a save writes: whoever made a saved audit stays its author (point 71); a new audit takes the name typed.
+    static func authorNameToSave(typed: String, stored: SiteAudit?) -> String {
+        stored?.authorName ?? typed
+    }
+
     /// The `type` text a save writes.
     var storedTypeText: String {
         if let storedType, SiteAuditType(rawValue: storedType) == nil, type == .general { return storedType }
@@ -211,12 +216,19 @@ private struct SiteAuditProjectAccess {
     }
 }
 
+/// Every id the signed-in person's own audits may be under: the profile's, former ids and the same-email accounts
+/// (`personIdSet`), as web's viewer ids.
+fileprivate func siteAuditViewerIds(_ userStore: UserStore) -> [String] {
+    var seen = Set<String>()
+    return ((userStore.displayJobAccessViewer?.ids ?? []) + [userStore.currentUser?.id].compactMap { $0 })
+        .filter { !$0.isEmpty && seen.insert($0).inserted }
+}
+
+/// Rulebook §29 `siteAuditsVisibleToViewer`: an operative sees the audits marked visible to operatives and every audit
+/// they wrote, under an older login too (point 72); everyone else sees every audit.
 fileprivate func siteAuditsForCurrentUser(_ audits: [SiteAudit], userStore: UserStore) -> [SiteAudit] {
     guard userStore.isOperativeMode() else { return audits }
-    guard let uid = userStore.currentUser?.id else {
-        return audits.filter(\.visibleToOperatives)
-    }
-    return audits.filter { $0.visibleToOperatives || $0.createdByUserId == uid }
+    return SiteAudit.visibleToViewer(audits, operativeMode: true, viewerIds: siteAuditViewerIds(userStore))
 }
 
 /// RULEBOOK 1.183.0 §29 (P702) `canEditSiteAudit`: admins, managers and its author.
@@ -693,7 +705,7 @@ struct SiteAuditProjectsBrowserView: View {
            let uid = userStore.currentUser?.id {
             extras.formUnion(await firebaseBackend.loadDeadlineAssignedProjectIds(userId: uid, organizationId: orgId, jobIds: projectStore.projects.map(\.documentId)))
             do {
-                let audits = try await firebaseBackend.loadSiteAudits(organizationId: orgId, createdByUserId: uid)
+                let audits = try await firebaseBackend.loadSiteAudits(organizationId: orgId, createdByUserIds: siteAuditViewerIds(userStore))
                 await MainActor.run {
                     authoredAuditProjectIds = Set(audits.map(\.projectId))
                     extraVisibleProjectIds = extras
@@ -954,7 +966,8 @@ struct SiteAuditCreateFlowView: View {
     }
 
     private var canGoNext: Bool {
-        selectedProject != nil && !authorName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        // A saved audit's author cannot be changed here, so one stored with no author must not hold the person up.
+        selectedProject != nil && (isEditing || !authorName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
 
     private var visibleProjectsForPicker: [Project] {
@@ -1106,7 +1119,7 @@ struct SiteAuditCreateFlowView: View {
                         didBootstrapDraft = true
                     }
                     startDraftAutosaverIfNeeded()
-                    if authorName.isEmpty {
+                    if authorName.isEmpty, !isEditing {
                         authorName = userStore.currentUser?.fullName ?? userStore.currentUser?.email ?? "Unknown User"
                     }
                     if let p = initialProject, resumeDraft == nil || selectedProject == nil {
@@ -1160,6 +1173,7 @@ struct SiteAuditCreateFlowView: View {
             selectedProject: $selectedProject,
             customTitle: $customTitle,
             authorName: $authorName,
+            authorLocked: isEditing,
             selectedDate: $selectedDate,
             operativeAccessVisibleToOperatives: $operativeAccessVisibleToOperatives,
             lockProjectSelection: lockProjectSelection,
@@ -1511,7 +1525,8 @@ struct SiteAuditCreateFlowView: View {
             projectName: project.siteName,
             type: selectedType,
             customTitle: customTitle.trimmingCharacters(in: .whitespacesAndNewlines),
-            authorName: authorName,
+            // Whoever made the audit stays its author: an edit never changes the name (point 71).
+            authorName: SiteAudit.authorNameToSave(typed: authorName, stored: existingAudit),
             // The audit's day in the organisation zone, as web saves it; an audit whose day did not change keeps its stored date.
             date: OrganizationRulebookContext.pickedDay(selectedDate, stored: existingAudit?.date),
             items: drafts.map { draft in
@@ -1568,7 +1583,7 @@ struct SiteAuditCreateFlowView: View {
                 )
             }
             do {
-                try await SiteAuditOfflineStore.shared.enqueue(audit: audit, organizationId: orgId, draftItems: drafts)
+                try await SiteAuditOfflineStore.shared.enqueue(audit: audit, organizationId: orgId, draftItems: drafts, opened: existingAudit)
             } catch {
                 pdfTask.cancel()
                 isSubmitting = false
@@ -1623,19 +1638,12 @@ private struct SiteAuditSubmitSuccessView: View {
             isOnline: smartCache.isOnline,
             attemptCount: queue.attemptCount(id: auditId),
             maxAutoAttempts: SiteAuditOfflineStore.maxAutoAttempts,
-            lastError: queue.lastError(id: auditId)
+            lastError: queue.lastError(id: auditId),
+            refusedReason: queue.refusedText[auditId]
         )
     }
 
-    private var headline: String {
-        guard uploadState.isSaved else { return "PDF ready" }
-        return isUpdate ? "Audit updated" : "Audit submitted"
-    }
-    private var subtitle: String {
-        guard uploadState.isSaved else { return uploadState.statusText }
-        return isUpdate ? "Changes saved · PDF ready" : "Saved · PDF ready"
-    }
-    private var navigationTitle: String { isUpdate ? "Audit updated" : "Audit submitted" }
+    private var pageText: (barTitle: String, headline: String, line: String?) { uploadState.pageText(isUpdate: isUpdate) }
 
     private var shareActivityItems: [Any] {
         if let pdfURL { return [pdfURL] }
@@ -1663,25 +1671,33 @@ private struct SiteAuditSubmitSuccessView: View {
                         PPIconTile(symbol: uploadState.isSaved ? "checkmark" : "icloud.and.arrow.up", family: .sites, size: 78, lifted: true)
                             .padding(.bottom, 6)
 
-                        Text(headline)
+                        Text(pageText.headline)
                             .font(.system(.title2, design: .rounded))
                             .fontWeight(.bold)
                             .multilineTextAlignment(.center)
-                        HStack(spacing: 6) {
-                            if uploadState == .uploading { ProgressView().controlSize(.small) }
-                            Text(subtitle)
-                                .font(.subheadline)
-                                .foregroundStyle(SiteAuditColors.textSecondary)
-                                .multilineTextAlignment(.center)
+                        if let line = pageText.line {
+                            HStack(spacing: 6) {
+                                if uploadState == .uploading { ProgressView().controlSize(.small) }
+                                Text(line)
+                                    .font(.subheadline)
+                                    .foregroundStyle(SiteAuditColors.textSecondary)
+                                    .multilineTextAlignment(.center)
+                            }
+                            .accessibilityElement(children: .combine)
+                            .accessibilityIdentifier("siteAuditSubmitSuccess.uploadStatus")
                         }
-                        .accessibilityElement(children: .combine)
-                        .accessibilityIdentifier("siteAuditSubmitSuccess.uploadStatus")
                         if let error = uploadState.errorText {
                             Text(error)
                                 .font(.footnote)
                                 .foregroundStyle(SiteAuditColors.danger)
                                 .multilineTextAlignment(.center)
                                 .accessibilityIdentifier("siteAuditSubmitSuccess.lastError")
+                        }
+                        if uploadState.isSaved, let auditId, let dropped = queue.droppedItemsText[auditId] {
+                            Text(dropped)
+                                .font(.footnote)
+                                .foregroundStyle(SiteAuditColors.textSecondary)
+                                .multilineTextAlignment(.center)
                         }
                         if let detail = uploadState.detailText {
                             Text(detail)
@@ -1751,9 +1767,12 @@ private struct SiteAuditSubmitSuccessView: View {
                 .padding(.bottom, 24)
             }
             .siteAuditScreenBackground()
-            .navigationTitle(navigationTitle)
+            .navigationTitle(pageText.barTitle)
             .navigationBarTitleDisplayMode(.inline)
             .ppNavyNavigationBar()
+            // This page says itself why a change was not saved, so the message for it is not shown as well.
+            .onAppear { queue.follow(auditId) }
+            .onDisappear { queue.follow(nil) }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     SiteAuditIconCircleButton(systemName: "xmark", onNavy: true, action: onDone)
@@ -2170,6 +2189,8 @@ struct SiteAuditDetailView: View {
     @State private var pdfGeneration = SiteAuditPDFBuildGeneration()
     /// Photos of this audit that the last PDF could not draw (grey boxes); a share builds it again first.
     @State private var pdfPhotosNotDrawn = 0
+    /// Those of `pdfPhotosNotDrawn` that no other try can load (the file is gone); the notice then says so.
+    @State private var pdfPhotosNeverLoad = 0
     @State private var pdfPhotosNotice: String?
     @State private var showingEdit = false
     @State private var reportTarget: FileReportTarget?
@@ -2441,7 +2462,7 @@ struct SiteAuditDetailView: View {
         isPreparingSharePDF = false
         guard pdfURL != nil else { return }
         let photos = displayAudit.items.filter { !($0.imageURL ?? "").isEmpty }.count
-        if let notice = SiteAuditPDFBuilder.photosNotDrawnNotice(photos: photos, notDrawn: pdfPhotosNotDrawn) {
+        if let notice = SiteAuditPDFBuilder.photosNotDrawnNotice(photos: photos, notDrawn: pdfPhotosNotDrawn, neverLoad: pdfPhotosNeverLoad) {
             // Never silent (owner report 26 Nov): say so, then share if the person still wants to.
             pdfPhotosNotice = notice
             return
@@ -2468,23 +2489,25 @@ struct SiteAuditDetailView: View {
         // The logo and every photo load at the same time (each photo at most 20 s, the logo 15 s), and each photo is
         // prepared for the PDF as soon as it arrives, off the main thread (owner report 7 Dec: Share slow).
         async let logoLoad = loadLogo()
-        let loaded = await withTaskGroup(of: (UUID, UIImage?).self) { group -> [UUID: UIImage] in
+        let loaded = await withTaskGroup(of: (UUID, SiteAuditPDFBuilder.StoredPhoto).self) { group -> [UUID: SiteAuditPDFBuilder.StoredPhoto] in
             for item in audit.items where !(item.imageURL ?? "").isEmpty {
                 let id = item.id
                 let urlString = item.imageURL
                 group.addTask { (id, await SiteAuditPDFBuilder.loadPreparedPhoto(urlString: urlString)) }
             }
-            var result: [UUID: UIImage] = [:]
-            for await (id, image) in group { if let image { result[id] = image } }
+            var result: [UUID: SiteAuditPDFBuilder.StoredPhoto] = [:]
+            for await (id, photo) in group { result[id] = photo }
             return result
         }
         let logo = await logoLoad
         var drafts: [SiteAuditDraftItem] = []
         var notDrawn = 0
+        var neverLoad = 0
         for item in audit.items {
-            let image = loaded[item.id]
+            let image = loaded[item.id]?.image
             if image == nil, !(item.imageURL ?? "").isEmpty {
                 notDrawn += 1
+                if loaded[item.id]?.neverLoads == true { neverLoad += 1 }
             }
             drafts.append(SiteAuditDraftItem(
                 id: item.id,
@@ -2518,6 +2541,7 @@ struct SiteAuditDetailView: View {
             let superseded = pdfURL
             pdfURL = generated
             pdfPhotosNotDrawn = notDrawn
+            pdfPhotosNeverLoad = neverLoad
             if superseded != generated { SiteAuditPDFBuilder.discardBuild(at: superseded) }
         }
     }

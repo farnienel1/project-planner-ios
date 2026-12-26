@@ -70,6 +70,13 @@ nonisolated struct TaskAssigneeCandidateIds: Sendable {
     var goneIds: Set<String>
 }
 
+/// One row of "Project or small works" in New task (`newTaskJobs`).
+struct NewTaskJobChoice: Identifiable {
+    let id: String
+    let label: String
+    let job: Project
+}
+
 @MainActor
 enum TaskViewingRulebook {
     // MARK: Rows
@@ -121,6 +128,25 @@ enum TaskViewingRulebook {
         }
         return out
     }
+
+    /// `newTaskJobs` (point 169): the jobs "New task" offers on the Tasks page: every live one, the projects first.
+    static func newTaskJobs(_ jobs: [Project]) -> [NewTaskJobChoice] {
+        func rows(_ kind: String) -> [[String: Any]] {
+            jobs.filter { newTaskJobKind($0) == kind }.map {
+                ["id": $0.documentId, "jobNumber": $0.jobNumber, "siteName": $0.siteName, "isLive": $0.isLive]
+            }
+        }
+        let input: [String: Any] = ["projects": rows("project"), "smallWorks": rows("smallWorks")]
+        let answer = CanonicalBusinessEngine.callJSON("newTaskJobs", arguments: [input]) as? [[String: Any]] ?? []
+        let byKey = Dictionary(jobs.map { ("\(newTaskJobKind($0))|\($0.documentId)", $0) }, uniquingKeysWith: { first, _ in first })
+        return answer.compactMap { row in
+            guard let id = row["id"] as? String, let kind = row["kind"] as? String, let label = row["label"] as? String,
+                  let job = byKey["\(kind)|\(id)"] else { return nil }
+            return NewTaskJobChoice(id: "\(kind)|\(id)", label: label, job: job)
+        }
+    }
+
+    private static func newTaskJobKind(_ job: Project) -> String { job.jobKind == .smallWorks ? "smallWorks" : "project" }
 
     /// A job with its stored manager fields (`TaskVisibilityJob`).
     static func jobRow(_ job: Project) -> [String: Any] {
@@ -261,6 +287,29 @@ enum TaskViewingRulebook {
         return tasks.filter { ids.contains($0.id.uuidString.lowercased()) }
     }
 
+    /// `taskSearch(rows, query)`: the tasks the search box keeps, in the given order, by the title, the details, the job's
+    /// number and site name, and the names shown on the task (point 118, as web). `job` gives a task's job.
+    static func search(_ tasks: [ProjectTask], query: String, index: TaskPersonIndex, job: (ProjectTask) -> Project?) -> [ProjectTask] {
+        guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !tasks.isEmpty else { return tasks }
+        let rows = tasks.map { task -> [String: Any] in
+            let found = job(task)
+            let names = TaskPeopleRulebook.assigneeNames(
+                managerIds: task.allAssignedManagerIds, operativeIds: task.allAssignedOperativeIds, index: index
+            )
+            return [
+                "id": task.id.uuidString,
+                "title": task.title,
+                "details": task.details ?? "",
+                "jobNumber": found?.jobNumber ?? "",
+                "siteName": found?.siteName ?? "",
+                "assigneeNames": names.map(\.name),
+            ]
+        }
+        guard let kept = CanonicalBusinessEngine.callJSON("taskSearch", arguments: [rows, query]) as? [[String: Any]] else { return tasks }
+        let ids = Set(kept.compactMap { $0["id"] as? String })
+        return tasks.filter { ids.contains($0.id.uuidString) }
+    }
+
     /// `sortTasks(tasks, sort, tab, nowMs, timeZone)`. Overdue first is the 1.89.0 tab order (`TaskRulebook.sorted`).
     static func sort(_ tasks: [ProjectTask], sort: TaskSortChoice, tab: TaskTab, now: Date = Date()) -> [ProjectTask] {
         guard tasks.count > 1 else { return tasks }
@@ -307,24 +356,36 @@ enum TaskViewingRulebook {
         UserDefaults.standard.set(sort.rawValue, forKey: defaultsKey(scope, organizationId: organizationId, "sort"))
     }
 
-    /// A remembered filter set with the values no longer offered dropped (job deleted, person key changed). Call only
-    /// once tasks, jobs, rows and the roster have all loaded (web review of #459: never prune on a partial load).
+    /// `pruneTaskFilters` (RULEBOOK 1.187.0 §34, point 125): a remembered filter set without the jobs and people no longer
+    /// offered. Call at every change, once tasks, jobs, rows and the roster have all loaded. `tasks`: every task the person
+    /// can see, not only the list shown, so a filter chosen on "Everyone" stays on "Mine". Unchanged when the script did not
+    /// answer.
     static func pruned(
         _ filters: TaskFilterSet,
-        options: (projects: [TaskFilterChoice], smallWorks: [TaskFilterChoice], creators: [TaskFilterChoice]),
+        tasks: [ProjectTask],
         jobs: [Project],
-        personKeys: [String: String]
+        personKeys: [String: String],
+        users: [AppUser]
     ) -> TaskFilterSet {
-        var next = filters
-        let projectIds = Set(jobs.filter { $0.jobKind == .projects }.map { $0.documentId.lowercased() })
-        let smallWorksIds = Set(jobs.filter { $0.jobKind == .smallWorks }.map { $0.documentId.lowercased() })
-        if !next.projectId.isEmpty, !projectIds.contains(next.projectId.lowercased()) { next.projectId = "" }
-        if !next.smallWorksId.isEmpty, !smallWorksIds.contains(next.smallWorksId.lowercased()) { next.smallWorksId = "" }
-        // Who assigned: a creator the visible tasks no longer have is dropped (the options cover every tab).
-        if !next.creatorKey.isEmpty, !options.creators.contains(where: { $0.value == next.creatorKey }) { next.creatorKey = "" }
-        let keys = Set(personKeys.values)
-        if !next.assigneeKey.isEmpty, !keys.contains(next.assigneeKey), !next.assigneeKey.hasPrefix("id:") { next.assigneeKey = "" }
-        return next
+        guard activeFilterCount(filters) > 0 else { return filters }
+        let creators = filterOptions(tasks: tasks, jobs: jobs, personKeys: personKeys, users: users).creators
+        let offered: [String: Any] = [
+            "loaded": true,
+            "locations": locations(jobs),
+            "creators": creators.map { ["value": $0.value] },
+            "personKeys": personKeys,
+        ]
+        guard let answer = CanonicalBusinessEngine.callJSON("pruneTaskFilters", arguments: [filters.json, offered]) as? [String: Any] else {
+            return filters
+        }
+        return TaskFilterSet(json: answer)
+    }
+
+    /// What `pruned` is judged on: the answer can change only when one of these does.
+    static func pruneInputs(
+        ready: Bool, taskStore: ProjectTaskStore, projectStore: ProjectStore, operativeStore: OperativeStore, userStore: UserStore
+    ) -> [Int] {
+        [ready ? 1 : 0, taskStore.revision, projectStore.revision, operativeStore.revision, userStore.revision]
     }
 
     // MARK: Assignee candidates (owner report 25 Nov)

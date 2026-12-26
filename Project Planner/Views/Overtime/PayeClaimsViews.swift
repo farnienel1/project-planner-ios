@@ -92,7 +92,9 @@ struct PayeClaimsSectionView: View {
         OvertimeScreenScaffold(title: kind.sectionTitle) {
             if let subject, PayeClaimPeople.canView(subject: subject, userStore: userStore) {
                 if selfEmployed {
-                    Text("\(OvertimeScreenSupport.name(subject)) is self-employed: these are the entries on their timesheets, read-only.")
+                    Text(subject.selfEmployedSentence(
+                        name: OvertimeScreenSupport.name(subject), "these are the entries on their timesheets, read-only."
+                    ))
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
@@ -593,7 +595,7 @@ struct PayeClaimsRangeView: View {
                     let sheets = try await firebaseBackend.loadTimesheetClaimSheets(userId: subjectId)
                     timesheetRows = CanonicalBusinessEngine.timesheetClaimRows(sheets: sheets, kind: kind, start: range.start, end: range.end)
                 } catch {
-                    loadError = "Their timesheets could not be read."
+                    loadError = FigureDates.message("Their timesheets could not be read.", error)
                 }
             }
             return
@@ -1088,7 +1090,7 @@ struct AddPayeClaimSheet: View {
                         .foregroundStyle(.secondary)
                         .accessibilityHidden(true)
                     TextField("0.00", text: $amount)
-                        .keyboardType(.decimalPad)
+                        .keyboardType(.money)
                         .font(.title3.weight(.semibold))
                         .monospacedDigit()
                         .accessibilityIdentifier("payeClaims.add.amount")
@@ -1393,8 +1395,9 @@ final class PayeClaimPDFWriter {
 /// limit; a copy still over `StorageUploadPolicy.standardMaxBytes` is never uploaded (`attachRefusal`).
 @MainActor
 enum PersonalSiteAuditPDF {
-    static let maxPhotoPixels: CGFloat = 1600
-    static let photoQuality: CGFloat = 0.7
+    /// RULEBOOK 1.187.0 (165) `SITE_AUDIT_PDF_PHOTO_SPEC`, as a job's audit.
+    static let maxPhotoPixels: CGFloat = CGFloat(SiteAuditMediaProcessor.inPDF.maxLongEdge)
+    static let photoQuality: CGFloat = CGFloat(SiteAuditMediaProcessor.inPDF.quality)
     static let tooLargeMessage = "This audit is too large to attach — remove some photos or attach it as separate photos."
 
     /// Nil when a frozen copy of `byteCount` bytes may be uploaded to the claim folder, else the message to show.

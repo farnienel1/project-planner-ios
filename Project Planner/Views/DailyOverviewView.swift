@@ -63,6 +63,8 @@ struct DailyOverviewView: View {
     @State private var showingPastBookings = false
     @State private var showingBookLabour = false
     @State private var bookingEditTarget: DailyOverviewEditTarget?
+    /// Point 168: the job picked under "Move to another job" on the open Edit booking; written with its Save.
+    @State private var bookingMoveJob: Project?
     /// Why a labour booking delete did not happen (refused or offline), shown once the edit sheet has closed.
     @State private var labourDeleteRefusalMessage: String?
     /// Why an Edit booking save did not happen, shown once the sheet has closed.
@@ -165,6 +167,52 @@ struct DailyOverviewView: View {
     /// The rulebook's answer for the day; nil while the viewer is pending or when the script did not answer.
     private var overviewDay: CanonicalDailyOverviewDay? {
         overviewInput.flatMap { dayMemo.day(for: $0) }
+    }
+
+    /// RULEBOOK §6 `dailyOverviewMayPublish`: unbooked is "in neither booking list", so nobody is named or counted while a
+    /// list is still loading and still empty; the website shows "…" meanwhile. A list whose first read has not started
+    /// counts as loading (`startUnreadBookingLists`); a refused read and a phone without a signal end it too.
+    private var mayNameUnbooked: Bool {
+        #if DEBUG
+        if UITestingMode.shouldSkipNetworkBootstrap { return true }
+        #endif
+        let bookingsLoading = Self.stillLoading(bookingStore.isLoading, finishedFor: bookingStore.finishedLoadOrganizationId)
+        let managerLoading = Self.stillLoading(
+            managerScheduleStore.isLoading, finishedFor: managerScheduleStore.finishedLoadOrganizationId
+        )
+        guard bookingsLoading || managerLoading else { return true }
+        return CanonicalBusinessEngine.dailyOverviewMayPublish(
+            bookingsLoading: bookingsLoading,
+            bookingCount: bookingStore.bookings.count,
+            managerLoading: managerLoading,
+            managerBookingCount: managerScheduleStore.managerSiteBookings.count
+        ) ?? true
+    }
+
+    /// Until a read of the list has finished, stored or refused, it is not known to be empty.
+    static func stillLoading(_ isLoading: Bool, finishedFor organizationId: String?) -> Bool {
+        isLoading || organizationId == nil
+    }
+
+    /// The open company while a booking list has not been read and nothing is reading it (nil otherwise).
+    private var unreadBookingListsOrganizationId: String? {
+        #if DEBUG
+        if UITestingMode.shouldSkipNetworkBootstrap { return nil }
+        #endif
+        let bookingsUnread = !bookingStore.isLoading && bookingStore.finishedLoadOrganizationId == nil
+        let managerUnread = !managerScheduleStore.isLoading && managerScheduleStore.finishedLoadOrganizationId == nil
+        guard bookingsUnread || managerUnread else { return nil }
+        return firebaseBackend.currentOrganization?.firestoreDocumentId
+    }
+
+    /// Reads a list nobody has started reading, so "…" always ends (a read that ran before the company was known
+    /// finished for none).
+    private func startUnreadBookingLists() {
+        guard unreadBookingListsOrganizationId != nil else { return }
+        if !bookingStore.isLoading, bookingStore.finishedLoadOrganizationId == nil { bookingStore.loadData() }
+        if !managerScheduleStore.isLoading, managerScheduleStore.finishedLoadOrganizationId == nil {
+            managerScheduleStore.loadData(force: true)
+        }
     }
 
     /// The stored documents behind the rows (edit sheets and "Pending sync"), by the ids the rows carry.
@@ -271,13 +319,14 @@ struct DailyOverviewView: View {
 
     @ViewBuilder
     private func dayContent(_ day: CanonicalDailyOverviewDay, documents: RowDocuments) -> some View {
-        if !day.unbookedNames.isEmpty {
+        let mayName = mayNameUnbooked
+        if mayName, !day.unbookedNames.isEmpty {
             unbookedLabourRevampCard(day)
                 .padding(.top, 20)
         }
 
         // RULEBOOK 1.60.0 (owner report 17 Nov): the day's "Half-day unbooked" rows, as Warnings.
-        if !day.leaveCoverRows.isEmpty {
+        if mayName, !day.leaveCoverRows.isEmpty {
             leaveCoverRevampCard(day.leaveCoverRows)
                 .padding(.top, 20)
         }
@@ -397,7 +446,7 @@ struct DailyOverviewView: View {
         let office = CGFloat(day.officeCount)
         let wfh = CGFloat(day.wfhCount)
         let onSite = CGFloat(day.onSiteCount)
-        let unbooked = CGFloat(day.unbookedCount)
+        let unbooked = CGFloat(mayNameUnbooked ? day.unbookedCount : 0)
         let total = office + wfh + onSite + unbooked
         guard total > 0 else { return (0, 0, 0, 0) }
         return (office / total, wfh / total, onSite / total, unbooked / total)
@@ -411,7 +460,8 @@ struct DailyOverviewView: View {
 
     /// Day at a glance on the navy header (Home overview style) — display only, not tappable.
     private func todayAtAGlanceHeroCard(_ day: CanonicalDailyOverviewDay) -> some View {
-        let unbooked = day.unbookedCount
+        let mayName = mayNameUnbooked
+        let unbooked = mayName ? day.unbookedCount : 0
         let jobsCount = day.jobsCount
         let people = day.peopleCount
         let bar = teamLocationBarFractions(day)
@@ -463,7 +513,7 @@ struct DailyOverviewView: View {
                         .tracking(1.1)
                         .foregroundStyle(PPColor.onNavySecondary)
                     Spacer()
-                    Text("\(day.bookedPeopleCount) booked · \(unbooked) unbooked")
+                    Text("\(day.bookedPeopleCount) booked · \(mayName ? "\(unbooked)" : "…") unbooked")
                         .font(.caption)
                         .monospacedDigit()
                         .foregroundStyle(PPColor.onNavyCaption)
@@ -883,6 +933,7 @@ struct DailyOverviewView: View {
         locationTitle: String,
         documents: RowDocuments
     ) {
+        bookingMoveJob = nil
         switch row.kind {
         case "operative":
             guard let booking = row.bookingId.flatMap({ documents.labour[$0] }) else { return }
@@ -964,6 +1015,7 @@ struct DailyOverviewView: View {
 
         if canEditRow, let booking {
             Button {
+                bookingMoveJob = nil
                 bookingEditTarget = .manager(booking: booking, locationTitle: locationTitle, personName: row.name)
             } label: {
                 content
@@ -997,6 +1049,7 @@ struct DailyOverviewView: View {
             }
         }
         .onAppear { coverOverviewDay() }
+        .onChange(of: unreadBookingListsOrganizationId, initial: true) { _, _ in startUnreadBookingLists() }
         .onChange(of: selectedCalendarDay) { _, _ in coverOverviewDay() }
         .onChange(of: displayDate) { _, _ in coverOverviewDay() }
         .sheet(isPresented: $showingPastBookings) {
@@ -1158,6 +1211,9 @@ private extension DailyOverviewView {
                     namedSlot: slot
                 )
             }
+            .withJobMove(jobMoveCard(
+                currentTitle: "\(project.jobNumber) \(project.siteName)", currentJobId: booking.projectId, collection: "bookings"
+            ))
         case .manager(let booking, let locationTitle, let personName):
             let managerChoice = booking.hoursEditChoice(policy: firebaseBackend.payrollPolicy(for: booking.date))
             let managerOpened = ScheduleBookingEditSave.openedTimes(
@@ -1209,6 +1265,9 @@ private extension DailyOverviewView {
                     namedSlot: slot
                 )
             }
+            .withJobMove(jobMoveCard(
+                currentTitle: locationTitle, currentJobId: booking.locationId, collection: "managerSiteBookings"
+            ))
         case .subcontractor(let booking, _, _):
             SubcontractorBookingEditSheet(
                 booking: booking,
@@ -1221,6 +1280,29 @@ private extension DailyOverviewView {
             .environmentObject(firebaseBackend)
             .environmentObject(subcontractorStore)
         }
+    }
+
+    /// Point 168: "Move to another job" with the jobs this person may book onto (`bookableJobs`), as the website.
+    private func jobMoveCard(currentTitle: String, currentJobId: UUID?, collection: String) -> BookingJobMoveCard {
+        BookingJobMoveCard(
+            currentTitle: currentTitle,
+            currentJobId: currentJobId,
+            jobs: {
+                WorkAccess.bookableWorks(
+                    from: projectStore.projects + projectStore.smallWorks,
+                    catalogue: .all,
+                    userStore: userStore,
+                    operativeStore: operativeStore,
+                    bookingStore: bookingStore,
+                    managerBookings: managerScheduleStore.managerSiteBookings,
+                    taskStore: taskStore,
+                    bookingCollection: collection
+                )
+            },
+            disabledReason: OfflinePolicy.isEnabled(.moveBookingToJob, isOnline: smartCache.isOnline)
+                ? nil : OfflinePolicy.onlineOnlyMessage,
+            chosen: $bookingMoveJob
+        )
     }
 
     /// Bookings already live on the observable stores, so the list updates without a new view identity.
@@ -1258,6 +1340,14 @@ private extension DailyOverviewView {
         namedSlot: TimeSlot? = nil,
         openedTimes: (start: String, end: String)? = nil
     ) {
+        let personName = rosterNameForLabourBooking(
+            operativeId: booking.operativeId,
+            operatives: operativeStore.allOperatives,
+            users: userStore.bookingNameUsers
+        )
+        let moveJob = bookingMoveJob
+        bookingMoveJob = nil
+        if moveJob != nil, refusedMoveWithoutSignal(person: personName, day: booking.date) { return }
         // RULEBOOK 1.32.0 §25 (review fix r274) `overtimeMultiplierMoveFields`: the rate on screen is kept on every
         // save (a rate equal to the organisation's is removed, never stored); a rate not on screen keeps the stored one.
         let savedRate = CanonicalBusinessEngine.savedOtMultiplierOverride(
@@ -1267,7 +1357,7 @@ private extension DailyOverviewView {
             on: booking.date
         )
         // RULEBOOK 1.160.0 §4.3 `editSlotSave`, as Scheduling: unchanged hours keep the stored slot, times and break.
-        let updated: Booking
+        var updated: Booking
         if let namedSlot {
             updated = ScheduleBookingEditSave.labourNamedSlot(
                 booking,
@@ -1285,18 +1375,15 @@ private extension DailyOverviewView {
                 openedTimes: openedTimes
             )
         }
-        // RULEBOOK 1.16.0 §5, §9: when the slot or times change, leave on that day is ticked or dropped first.
+        if let moveJob { updated = BookingJobMove.moved(updated, to: moveJob) }
+        // RULEBOOK 1.16.0 §5, §9: when the slot, times or job change, leave on that day is ticked or dropped first.
         let asksOnWheels = namedSlot == nil
             && ScheduleBookingEditSave.asksAboutLeave(booking, saved: updated, start: start, end: end)
         let timesChanged = updated.timeSlot != booking.timeSlot
             || updated.workStartTime != booking.workStartTime
             || updated.workEndTime != booking.workEndTime
             || asksOnWheels
-        let personName = rosterNameForLabourBooking(
-            operativeId: booking.operativeId,
-            operatives: operativeStore.allOperatives,
-            users: userStore.bookingNameUsers
-        )
+            || moveJob != nil
         let rows = timesChanged ? BookingLeaveConflictItems.items(
             for: updated,
             personName: personName,
@@ -1316,6 +1403,13 @@ private extension DailyOverviewView {
         }
     }
 
+    /// True, with "Booking not saved" and why, when the signal went after a job was picked: nothing is written or queued.
+    private func refusedMoveWithoutSignal(person: String, day: Date) -> Bool {
+        guard !OfflinePolicy.isEnabled(.moveBookingToJob, isOnline: smartCache.isOnline) else { return false }
+        bookingEditRefusalMessage = BookingNotSavedOnceUncovered.text(OfflinePolicy.onlineOnlyMessage, person: person, day: day)
+        return true
+    }
+
     func saveManagerBookingEdit(
         booking: ManagerSiteBooking,
         start: String,
@@ -1325,6 +1419,10 @@ private extension DailyOverviewView {
         namedSlot: TimeSlot? = nil,
         openedTimes: (start: String, end: String)? = nil
     ) {
+        let personName = userStore.organizationUsers.first { $0.id == booking.userId }?.fullName ?? "This person"
+        let moveJob = bookingMoveJob
+        bookingMoveJob = nil
+        if moveJob != nil, refusedMoveWithoutSignal(person: personName, day: booking.date) { return }
         // RULEBOOK 1.160.0 §4.3 `editSlotSave`, as `saveOperativeBookingEdit`.
         var updated: ManagerSiteBooking
         if let namedSlot {
@@ -1346,13 +1444,14 @@ private extension DailyOverviewView {
             rateShown: true,
             on: booking.date
         )
+        if let moveJob { updated = BookingJobMove.moved(updated, to: moveJob) }
         let asksOnWheels = namedSlot == nil
             && ScheduleBookingEditSave.asksAboutLeave(booking, saved: updated, start: start, end: end)
         let timesChanged = updated.timeSlot != booking.timeSlot
             || updated.workStartTime != booking.workStartTime
             || updated.workEndTime != booking.workEndTime
             || asksOnWheels
-        let personName = userStore.organizationUsers.first { $0.id == booking.userId }?.fullName ?? "This person"
+            || moveJob != nil
         let rows = timesChanged ? BookingLeaveConflictItems.items(
             for: updated,
             personName: personName,

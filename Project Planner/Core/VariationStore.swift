@@ -112,9 +112,10 @@ final class VariationStore: ObservableObject {
     /// `nextVoNumber()`, editable whether or not the tracker is on), trimmed — never recomputed at save. Refused when
     /// blank or held (or ever held) by another variation of the job (RULEBOOK 1.146.0 §22 `newVariationNumberChoice`,
     /// deleted included). When the script does not answer, the checks below refuse a duplicate.
-    func newVariationNumberChoice(_ typed: String, excludingId: String?) -> (voNumber: String, error: String?) {
+    /// `alsoStored`: the job's variations read from the server at save, which may hold one this screen has not got yet.
+    func newVariationNumberChoice(_ typed: String, excludingId: String?, alsoStored: [Variation] = []) -> (voNumber: String, error: String?) {
         let own = excludingId?.lowercased()
-        let others = variations.filter { $0.id.lowercased() != own }
+        let others = (variations + alsoStored).filter { $0.id.lowercased() != own }
             .map { (id: $0.id, voNumber: $0.voNumber, formerNumbers: $0.numberHistory.map(\.from)) }
         if let choice = CanonicalBusinessEngine.newVariationNumberChoice(typed, existing: others) { return choice }
         let voNumber = typed.trimmingCharacters(in: .whitespacesAndNewlines)

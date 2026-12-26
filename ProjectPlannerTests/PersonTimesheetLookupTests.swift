@@ -1,3 +1,4 @@
+import FirebaseFirestore
 import XCTest
 @testable import Project_Planner
 
@@ -89,6 +90,26 @@ final class PersonTimesheetLookupTests: XCTestCase {
         // Before: only `userId == U1`. Everything that read showed is still there.
         let before = documents.filter { $0.documentId.hasPrefix("timesheet_") && ($0.data["userId"] as? String) == "U1" }
         for entry in before { XCTAssertTrue(kept.contains(entry.documentId), "\(entry.documentId) dropped") }
+    }
+
+    /// RULEBOOK 1.190.0 §8 (`ownTimesheetPerPeriod`, owner 26 Dec).
+    func testAnEmptySheetNeverHidesTheSignedOneUnderAnotherId() {
+        let signed: [String: Any] = [
+            "operativeSignedAt": Timestamp(seconds: 1_790_000_000, nanoseconds: 0), "operativeSignedByName": "TEST-Pat",
+        ]
+        func opened(_ sheets: (id: String, stored: [String: Any])...) -> [String: String] {
+            PersonTimesheetLookup.otherIdSheets(sheets.map {
+                PersonTimesheetLookup.OwnSheet(
+                    period: "2026-09-16|2026-09-30", sheetUserId: $0.id, weekStart: Date(timeIntervalSince1970: 1_789_500_000), stored: $0.stored
+                )
+            }, ownId: "TEST-NEW")
+        }
+        let empty: [String: Any] = ["managerNote": "", "expenseEntries": [Any](), "__documentId": "x"]
+        XCTAssertEqual(opened(("TEST-NEW", empty), ("TEST-OLD", signed)), ["2026-09-16|2026-09-30": "TEST-OLD"])
+        XCTAssertEqual(opened(("TEST-NEW", ["managerNote": "A note"]), ("TEST-OLD", signed)), [:], "their own one has something on it")
+        XCTAssertEqual(opened(("TEST-NEW", empty), ("TEST-OLD", ["managerNote": "A note"])), [:], "the other one is not signed")
+        XCTAssertEqual(opened(("TEST-OLD", empty)), ["2026-09-16|2026-09-30": "TEST-OLD"])
+        XCTAssertEqual(opened(("TEST-NEW", empty)), [:])
     }
 
     func testAliasIdsAreAskedInChunksOfTen() {
@@ -330,6 +351,42 @@ final class PersonTimesheetLookupTests: XCTestCase {
         )
         XCTAssertNil(noUnknown(deletedId))
         XCTAssertEqual(noUnknown("ADMIN1")?.user.id, "ADMIN1")
+    }
+
+    /// Point 95 (web `exportedSheetOwnerResolver`): two accounts on one email: an exported sheet is listed under the one the
+    /// people list keeps, and none is dropped.
+    func testAnExportedSheetIsListedUnderTheAccountThePeopleListKeeps() throws {
+        func owner(_ users: [AppUser]) -> (String) -> PersonTimesheetLookup.ExportedOwner? {
+            PersonTimesheetLookup.exportedOwnerResolver(
+                users: users, roster: users, idsOf: { RulebookPeople.ownerIds(for: $0, users: users) },
+                includeUnresolved: true, organizationId: org
+            )
+        }
+        let viewer = user("ADMIN1", role: .admin, admin: true)
+        // Both signed in; the one changed last was deactivated: the people list keeps that one, and so does this list.
+        var older = user("SAM-1", role: .operative, operative: true, email: "sam@example.test")
+        older.documentUpdatedAt = Date(timeIntervalSince1970: 1_760_000_000)
+        var newer = user("SAM-2", role: .operative, operative: true, email: "Sam@example.test")
+        newer.documentUpdatedAt = Date(timeIntervalSince1970: 1_790_000_000)
+        newer.isActive = false
+        for users in [[viewer, older, newer], [newer, older, viewer]] {
+            let people = try XCTUnwrap(FirebaseBackend.rosterPeopleFold(users)).users
+            XCTAssertEqual(people.first { $0.id.hasPrefix("SAM") }?.id, "SAM-2")
+            let sam = owner(users)
+            for stored in ["SAM-1", "SAM-2"] {
+                let found = try XCTUnwrap(sam(stored), "\(stored) dropped")
+                XCTAssertEqual(found.user.id, "SAM-2")
+                XCTAssertFalse(found.unresolved)
+            }
+            XCTAssertEqual(sam("ADMIN1")?.user.id, "ADMIN1")
+        }
+        // An older id of the same person on another email: the active, signed-up account, as before.
+        var former = user("JO-OLD", role: .operative, operative: true, email: "jo.old@example.test")
+        former.passwordSet = false
+        let now = user("JO-NOW", role: .operative, operative: true, email: "jo@example.test", formerIds: ["JO-OLD"])
+        let jo = owner([viewer, former, now])
+        XCTAssertEqual(jo("JO-OLD")?.user.id, "JO-NOW")
+        XCTAssertEqual(jo("JO-NOW")?.user.id, "JO-NOW")
     }
 }
 

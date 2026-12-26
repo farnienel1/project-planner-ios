@@ -69,14 +69,13 @@ nonisolated enum SiteMapPlacementRules {
         return CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
     }
 
-    /// "51.51278, -0.13805" (latitude first; both with a decimal point, as web `coordinatesFromAddressText`) → a point.
+    /// `coordinatesFromAddressText` (RULEBOOK 1.188.0 §21, point 137): "51.51278, -0.13805" or "51.51278 -0.13805", latitude
+    /// first, brackets or none → a point. Nil for anything else.
     static func coordinatesFromText(_ text: String?) -> CLLocationCoordinate2D? {
-        var value = (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        if value.hasPrefix("("), value.hasSuffix(")") { value = String(value.dropFirst().dropLast()) }
-        let parts = value.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
-        guard parts.count == 2, parts[0].contains("."), parts[1].contains("."),
-              let latitude = Double(parts[0]), let longitude = Double(parts[1]) else { return nil }
-        return validCoordinate(latitude, longitude)
+        // Asked for every address on the map: one without a point in it cannot be a pair of coordinates.
+        guard let text, text.contains(".") else { return nil }
+        let point = CanonicalBusinessEngine.callJSON("coordinatesFromAddressText", arguments: [text]) as? [String: Any]
+        return validCoordinate((point?["latitude"] as? NSNumber)?.doubleValue, (point?["longitude"] as? NSNumber)?.doubleValue)
     }
 
     /// The job's UK postcode in its stored form ("SW1X 9HR"): the postcode field first (any case or spacing, an x

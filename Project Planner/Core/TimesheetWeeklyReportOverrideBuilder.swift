@@ -248,6 +248,8 @@ enum TimesheetWeeklyReportOverrideBuilder {
             scheduleOptions: scheduleOptions,
             relatedUsers: relatedUsers
         )
+        // RULEBOOK 1.189.0 §8: what was signed stands on somebody whose own company is another one.
+        .asSigned(draft: draft, waitingFor: nil, bookings: bookings, managerBookings: managerBookings)
         let managerHasSigned = draft.managerSignedAt != nil
         let applyLiveReview = true
         let selfSigned = !TimesheetApprovalPolicy.requiresLineManagerCounterSign(for: user)

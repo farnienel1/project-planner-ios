@@ -25,9 +25,11 @@ struct BookLabourCandidate: Identifiable {
         user.fullName.isEmpty ? user.email : user.fullName
     }
 
+    /// The level labels on the person's row (`personRoleChips`): one for an operative, also with the manager switch on.
     var roleChips: [String] {
+        if let chips = CanonicalBusinessEngine.personRoleChips(user.permissionSubject) { return chips }
+        if user.permissions.operativeMode { return ["Operative"] }
         var chips: [String] = []
-        if user.permissions.operativeMode { chips.append("Operative") }
         if user.permissions.manager { chips.append("Manager") }
         if user.permissions.adminAccess { chips.append("Admin") }
         if chips.isEmpty { chips.append("User") }
@@ -1503,25 +1505,17 @@ struct BookLabourFlowView: View {
         operativeDraftByProjectId[projectId] = adjusted
     }
 
+    /// `bookLabourOperativeDraft`: the page opens after the person's last booking, with the unpaid break left on until
+    /// somebody switches it off (point 3). It opened with the break off on a day paid all at overtime.
     private func defaultOperativeDraft(operativeId: UUID) -> OperativeRectifyDraft {
-        let policy = dayPayrollPolicy
-        let timeline = PayrollTimePolicyCatalog.timelinePolicy(for: day, policy: policy)
-        // RULEBOOK 1.13.1 `weekendCustomHoursDefault`: a set-window weekend day opens on that day's window.
-        let weekend = CanonicalBusinessEngine.weekendCustomHoursDefault(
-            policy: policy,
-            dayKey: CanonicalBusinessEngine.bookingDayKey(day)
+        let opening = CanonicalBusinessEngine.bookLabourOpening(
+            dayKey: CanonicalBusinessEngine.bookingDayKey(day),
+            bookings: existingBookingsForOpening(operativeId),
+            policy: dayPayrollPolicy
         )
-        let defaultStart = weekend.flatMap { ManagerScheduleInterval.parseMinutes($0.start) }
-            ?? timeline.standardWindowStartMinutes ?? 450
-        let defaultEnd = weekend.flatMap { ManagerScheduleInterval.parseMinutes($0.end) }
-            ?? timeline.standardWindowEndMinutes ?? 960
-        let intervals = existingIntervalsForOperative(operativeId)
-        let latestEnd = intervals.map(\.1).max() ?? defaultStart
-        let start = max(defaultStart, latestEnd)
-        let end = start < defaultEnd ? defaultEnd : min(24 * 60, start + 60)
         // Kept inside the day: with somebody booked up to midnight or past it, the page opened on times no wheel has.
-        let opened = BookLabourClockWheels.kept(start: start, end: end)
-        return .init(startMinutes: opened.start, endMinutes: opened.end, breakRemoved: timeline.allHoursAtMultiplier)
+        let opened = BookLabourClockWheels.kept(start: opening.start, end: opening.end)
+        return .init(startMinutes: opened.start, endMinutes: opened.end, breakRemoved: opening.isBreakRemoved)
     }
 
     /// The picked person's ids (`resolveBookingPerson`, `bookingIdsForAccount`), so a booking under their old catalogue
@@ -1530,16 +1524,14 @@ struct BookLabourFlowView: View {
         labourBookingIds(sameAs: operativeId, operatives: operativeStore.allOperatives, users: userStore.organizationUsers)
     }
 
-    private func existingIntervalsForOperative(_ operativeId: UUID) -> [(Int, Int)] {
+    /// The person's bookings of `day` and the day before it (a night shift runs into the morning).
+    private func existingBookingsForOpening(_ operativeId: UUID) -> [Booking] {
         let personIds = samePersonIds(operativeId)
-        return bookingStore.bookings
-            .filter {
-                personIds.contains($0.operativeId) &&
-                calendar.isDate($0.date, inSameDayAs: day) &&
-                $0.occupiesDay
-            }
-            .compactMap { OperativeBookingInterval.clashInterval(for: $0, policy: dayPayrollPolicy) }
-            .sorted { $0.0 < $1.0 }
+        let dayBefore = calendar.date(byAdding: .day, value: -1, to: day) ?? day
+        return bookingStore.bookings.filter {
+            personIds.contains($0.operativeId) && $0.occupiesDay &&
+            (calendar.isDate($0.date, inSameDayAs: day) || calendar.isDate($0.date, inSameDayAs: dayBefore))
+        }
     }
 
     private func timeText(from minutes: Int) -> String {
@@ -1638,16 +1630,15 @@ struct BookLabourFlowView: View {
         guard let ds = timeline.standardWindowStartMinutes,
               let de = timeline.standardWindowEndMinutes,
               de > ds else { return }
-        let breakRemoved = timeline.allHoursAtMultiplier ? true : currentBreakRemoved
         let next: OperativeRectifyDraft
         switch slot {
         case .morning, .afternoon:
             // AM and PM are the canonical halves of the weekday standard day, on every day.
             guard let windows = CanonicalBusinessEngine.halfDayWindows(CanonicalStandardDayInput(policy: policy)) else { return }
             let half = slot == .morning ? windows.am : windows.pm
-            next = .init(startMinutes: half.start, endMinutes: half.end, breakRemoved: breakRemoved)
+            next = .init(startMinutes: half.start, endMinutes: half.end, breakRemoved: currentBreakRemoved)
         default:
-            next = .init(startMinutes: ds, endMinutes: de, breakRemoved: breakRemoved)
+            next = .init(startMinutes: ds, endMinutes: de, breakRemoved: currentBreakRemoved)
         }
         setOperativeDraft(for: projectId, draft: next)
     }
@@ -2350,7 +2341,9 @@ struct BookLabourFlowView: View {
             await notificationService.notifyBookedUsers(
                 projectName: project.siteName,
                 bookedBy: userStore.currentUser?.fullName ?? userStore.currentUser?.email ?? "Unknown User",
-                recipients: [.init(operativeId: operative.id, dates: [day])]
+                recipients: [.init(operativeId: operative.id, dates: [day])],
+                projectId: project.id,
+                catalogue: project.isSmallWorksDocument ? "smallWorks" : "projects"
             )
             ScheduleChangeNotifier.postBookingStoreDidChange()
             let finalResult = saveResult
@@ -2729,25 +2722,28 @@ private struct BookLabourRoleChipRow: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            if person.user.permissions.operativeMode {
-                chip("Operative", bg: ProjectWorksRevampColors.blueTint, fg: ProjectWorksRevampColors.blue)
-                if let trade = person.tradeDisplayString {
-                    chip(trade, bg: ProjectWorksRevampColors.pinRoseBg, fg: ProjectWorksRevampColors.pinRoseFg)
-                }
-            } else {
-                if person.user.permissions.manager {
-                    chip("Manager", bg: ProjectWorksRevampColors.jobTypePillBg, fg: ProjectWorksRevampColors.jobTypePillInk)
-                }
-                if person.user.permissions.adminAccess {
-                    chip("Admin", bg: ProjectWorksRevampColors.jobTypePillBg, fg: ProjectWorksRevampColors.jobTypePillInk)
-                }
-                if let trade = person.tradeDisplayString {
-                    chip(trade, bg: ProjectWorksRevampColors.pinRoseBg, fg: ProjectWorksRevampColors.pinRoseFg)
-                }
-                if !person.user.permissions.manager && !person.user.permissions.adminAccess {
-                    chip("User", bg: ProjectWorksRevampColors.grayTint, fg: ProjectWorksRevampColors.muted)
-                }
+            ForEach(person.roleChips, id: \.self) { label in
+                chip(label, bg: chipBackground(label), fg: chipInk(label))
             }
+            if let trade = person.tradeDisplayString {
+                chip(trade, bg: ProjectWorksRevampColors.pinRoseBg, fg: ProjectWorksRevampColors.pinRoseFg)
+            }
+        }
+    }
+
+    private func chipBackground(_ label: String) -> Color {
+        switch label {
+        case "Operative": return ProjectWorksRevampColors.blueTint
+        case "User": return ProjectWorksRevampColors.grayTint
+        default: return ProjectWorksRevampColors.jobTypePillBg
+        }
+    }
+
+    private func chipInk(_ label: String) -> Color {
+        switch label {
+        case "Operative": return ProjectWorksRevampColors.blue
+        case "User": return ProjectWorksRevampColors.muted
+        default: return ProjectWorksRevampColors.jobTypePillInk
         }
     }
 

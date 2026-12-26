@@ -31,6 +31,9 @@ struct PayrunSnapshotView: View {
     @State private var inputs: PayrunSnapshotInputs?
     /// RULEBOOK 1.47.0 §8: each loaded sheet's stored draft, in the order of `inputs.sheets`, for its booking change.
     @State private var sheetDrafts: [TimesheetDraft?] = []
+    /// RULEBOOK 1.188.0 §7 (148): whose sheet could not be read, and the sentence under those people's names (by person id).
+    @State private var unreadPersonIds: [String] = []
+    @State private var unreadNotes: [String: String] = [:]
     @State private var loadError: String?
     @State private var rows: [PayrunSnapshotRow] = []
     /// RULEBOOK §8 (pay strip, web #342): the rows label each person's employment type from their pay, so they show only
@@ -171,7 +174,7 @@ struct PayrunSnapshotView: View {
                     }
                     LazyVStack(spacing: 10) {
                         ForEach(rows) { row in
-                            PayrunSnapshotRowCard(row: row, columns: CanonicalBusinessEngine.payrunSnapshotColumns) { link in
+                            PayrunSnapshotRowCard(row: row, columns: CanonicalBusinessEngine.payrunSnapshotColumns, unreadNote: unreadNotes[row.personId]) { link in
                                 opened = link
                             }
                         }
@@ -259,19 +262,39 @@ struct PayrunSnapshotView: View {
         }
         let records = try? await (overtime, claims)
         // 1.166.0: the bookings say which overtime reports are out of date.
-        let bookingsFailed = await ReportReads.bookingsFailed(
+        var bookingsFailed = await ReportReads.bookingsFailed(
             bookingStore: bookingStore, managerScheduleStore: managerScheduleStore
         )
+        // 1.186.0 §7: nor is it made while the bookings, jobs, company settings or operatives have not come from the server.
+        for list in [
+            ReportReads.periodBookings(
+                firebaseBackend: backend, bookingStore: bookingStore, managerScheduleStore: managerScheduleStore, from: Date()
+            ),
+            ReportReads.jobs(firebaseBackend: backend, projectStore: projectStore),
+        ] where !bookingsFailed {
+            bookingsFailed = await ReportReads.failed(list)
+        }
+        let settingsRead = await backend.refreshWarningDetectionFromServer()
+        let operativesFailed = await ReportReads.failed(ReportReads.operatives(operativeStore: operativeStore))
         guard backend.currentOrganization?.firestoreDocumentId == organizationId else { return }
         let check = ReportReads.check(
-            bookingsFailed: bookingsFailed, timesheetsFailedNames: timesheets.failedNames, payrunRecordsFailed: records == nil
+            bookingsFailed: bookingsFailed, settingsFailed: !settingsRead, operativesFailed: operativesFailed,
+            payFailedNames: ReportReads.employmentTypeUnreadNames(userStore.organizationUsers),
+            timesheetsFailedNames: timesheets.failedNames, payrunRecordsFailed: records == nil
         )
         guard let (overtimeRecords, claimRecords) = records, check?.ready == true else {
-            loadError = check?.message ?? "The snapshot could not be loaded."
+            loadError = StoredDateReads.adding(
+                to: check?.message ?? "The snapshot could not be loaded.",
+                PayInputsLoad.bookingLists + PayeClaimKind.allCases.map(\.collection),
+                organizationId: organizationId, also: timesheets.unreadDates
+            )
             return
         }
         let sheetRows = backend.payrunSnapshotSheets(timesheets.documents)
         sheetDrafts = sheetRows.map(\.draft)
+        unreadPersonIds = CanonicalBusinessEngine.payrunSnapshotUnreadPersonIds(
+            sheets: sheetRows.map(\.sheet), organization: organization, todayKey: todayKey
+        )
         inputs = PayrunSnapshotInputs(
             sheets: sheetRows.map(\.sheet),
             overtimeRequests: overtimeRecords.requests,
@@ -347,9 +370,23 @@ struct PayrunSnapshotView: View {
                 UserTimesheetAccessRulebook.subjectUserIds(viewer: $0, members: userStore.organizationUsers)
             } ?? []
         )
+        unreadNotes = unreadSheetNotes(rows)
         // Web #342 `reportGatePeople`: only the people who get a row are waited for.
         let rowPeople = rows.compactMap { personById[$0.personId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()] }
         payGate = PrivatePayOverlayReadiness.reportGate(people: rowPeople)
+    }
+
+    /// The sentence for each row whose person has a sheet that could not be read (nearly always none).
+    private func unreadSheetNotes(_ rows: [PayrunSnapshotRow]) -> [String: String] {
+        guard !unreadPersonIds.isEmpty else { return [:] }
+        let roster = PayrunSnapshotPeople.roster(userStore.organizationUsers)
+        var notes: [String: String] = [:]
+        for row in rows {
+            notes[row.personId] = CanonicalBusinessEngine.payrunSnapshotUnreadNote(
+                personId: row.personId, roster: roster, unreadPersonIds: unreadPersonIds
+            )
+        }
+        return notes
     }
 
     // MARK: Where a cell opens
@@ -402,6 +439,8 @@ struct PayrunSnapshotRowCard: View {
     let row: PayrunSnapshotRow
     /// `PAYRUN_SNAPSHOT_COLUMNS` (Name, User level, Employment type, Timesheet, Overtime, Expenses, Price work).
     let columns: [String]
+    /// `PAYRUN_SNAPSHOT_SHEET_UNREAD_NOTE` when one of their sheets could not be read.
+    var unreadNote: String? = nil
     let onOpen: (PayrunSnapshotLink) -> Void
 
     private func title(_ index: Int, fallback: String) -> String {
@@ -430,6 +469,12 @@ struct PayrunSnapshotRowCard: View {
                         Text(row.employmentNote)
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                    }
+                    if let unreadNote {
+                        Text(unreadNote)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 Spacer(minLength: 0)

@@ -330,6 +330,7 @@ class ProjectTaskStore: ObservableObject {
     /// The words a refused write shows (`TASK_COPY.errors`, the same words as web).
     static func writeErrorText(_ error: Error, deleting: Bool) -> String {
         let code = (error as NSError).code
+        if let refused = error as? RecordEditRefusedError { return refused.message }
         // Deleted on another device, before the save or (FirestoreErrorCode.notFound == 5) while it was being written.
         if !deleting, error is RecordDeletedElsewhereError || ((error as NSError).domain == "FIRFirestoreErrorDomain" && code == 5) {
             return RecordDeletedElsewhereError.message

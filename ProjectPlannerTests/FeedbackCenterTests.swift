@@ -574,7 +574,8 @@ final class FeedbackCenterTests: XCTestCase {
         XCTAssertTrue(manager.contains("func saveBooking(_ booking: ManagerSiteBooking, replacing: ManagerSiteBooking? = nil) async -> BookingSaveResult {\n        await saveBookingReportingProblem(booking, replacing: replacing)\n    }"))
         XCTAssertTrue(manager.contains("    func deleteBooking(_ booking: ManagerSiteBooking, cancelledNotice: BookingCancelledNoticeHold? = nil) async {"))
         let holiday = try source("Core/HolidayStore.swift")
-        XCTAssertTrue(holiday.contains("return result.pendingSync ? .queued(BookingStore.pendingSyncMessage) : .saved"))
+        // 1.190.0: a decision is answered by the server and never kept for later (`LeaveDecisionSave`).
+        XCTAssertFalse(holiday.contains("return result.pendingSync ? .queued(BookingStore.pendingSyncMessage) : .saved"))
         XCTAssertTrue(holiday.contains("return lastSaveWasPendingSync ? .queued(BookingStore.pendingSyncMessage) : .saved"))
     }
 

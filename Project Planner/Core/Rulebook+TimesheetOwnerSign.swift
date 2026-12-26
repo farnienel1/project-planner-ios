@@ -230,6 +230,12 @@ extension CanonicalBusinessEngine {
         callJSON("timesheetEntryChangeWarning", arguments: [sheet, ["selfSigned": selfSigned]]) as? String
     }
 
+    /// `TIMESHEET_ENTRY_CHANGE_CLEARS_SIGNATURE_MESSAGE`: that sentence by itself.
+    nonisolated static var timesheetEntryChangeClearsSignatureMessage: String {
+        constant("TIMESHEET_ENTRY_CHANGE_CLEARS_SIGNATURE_MESSAGE", as: String.self)
+            ?? "Adding, changing or deleting price work or an expense removes the signature from this timesheet. You will need to sign it again."
+    }
+
     /// `timesheetOwnerEntriesNext({ before, sheet, selfSigned })`: the sheet after the person changed its price work or
     /// expenses, with the signature that change takes off. Nil when the script did not answer.
     nonisolated static func timesheetOwnerEntriesNext(before: [String: Any], sheet: [String: Any], selfSigned: Bool) -> [String: Any]? {
@@ -354,6 +360,17 @@ enum TimesheetOwnerChange {
         // No signature on it, so none to take off: the script is not called each time the screen redraws.
         guard draft.operativeSignedAt != nil || draft.managerSignedAt != nil || draft.approvedAt != nil else { return nil }
         return CanonicalBusinessEngine.timesheetEntryChangeWarning(sheet: sheet(draft), selfSigned: selfSigned)
+    }
+
+    /// Point 53: an exported sheet takes no price work or expense any more. The save refuses it with this sentence
+    /// (`timesheetSavePlan`, `TIMESHEET_EXPORTED_EXTRAS_MESSAGE`), so the page says it before a form opens. The same test as
+    /// the save's, `timesheetSignaturesFrozen`; nil when not exported.
+    static func exportedLock(_ draft: TimesheetDraft) -> RulebookTimesheetExtrasPermission? {
+        guard let exportedAt = draft.exportedAt else { return nil }
+        var sheet: [String: Any] = ["exportedAt": exportedAt.timeIntervalSince1970 * 1000]
+        if let generatedAt = draft.invoiceGeneratedAt { sheet["invoiceGeneratedAt"] = generatedAt.timeIntervalSince1970 * 1000 }
+        guard CanonicalBusinessEngine.callJSON("timesheetSignaturesFrozen", arguments: [sheet]) as? Bool ?? true else { return nil }
+        return RulebookTimesheetExtrasPermission(allowed: false, message: CanonicalBusinessEngine.timesheetExportedExtrasMessage)
     }
 
     /// The draft with the signature fields named in `keys` (as stored) blank. Nothing else on it changes.

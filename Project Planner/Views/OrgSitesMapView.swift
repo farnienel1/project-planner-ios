@@ -555,8 +555,12 @@ struct OrgSitesMapView: View {
         updated.longitude = coordinate.longitude
         updated.usesMapPinForLocation = true
         updated.updatedAt = Date()
-        await projectStore.updateProject(updated, editedFrom: base)
-        // Local result: `updateProject` does not report a failed write.
+        guard await projectStore.updateProject(updated, editedFrom: base) else {
+            // The job stays in this list, so the pin can be set again.
+            pinSaveError = "The pin was not saved. Try again."
+            Feedback.saved(false)
+            return
+        }
         Feedback.saved(true)
         await loadMapData()
     }
@@ -861,16 +865,7 @@ private final class SitePinAnnotation: NSObject, MKAnnotation {
 /// address. Display only — nothing is written.
 enum SiteMapCoordinate {
     static func valid(_ latitude: Double?, _ longitude: Double?) -> CLLocationCoordinate2D? {
-        guard let latitude, let longitude, latitude.isFinite, longitude.isFinite,
-              abs(latitude) <= 90, abs(longitude) <= 180, !(latitude == 0 && longitude == 0) else { return nil }
-        return CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
-    }
-
-    /// "51.50740, -0.12780" (two numbers, nothing else) → a coordinate.
-    static func fromText(_ text: String) -> CLLocationCoordinate2D? {
-        let parts = text.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
-        guard parts.count == 2, let la = Double(parts[0]), let lo = Double(parts[1]) else { return nil }
-        return valid(la, lo)
+        SiteMapPlacementRules.validCoordinate(latitude, longitude)
     }
 
     static func resolve(
@@ -880,7 +875,7 @@ enum SiteMapCoordinate {
         geocode: (String) async -> CLLocationCoordinate2D?
     ) async -> CLLocationCoordinate2D? {
         if let pin = valid(latitude, longitude) { return pin }
-        if let typed = fromText(address) { return typed }
+        if let typed = SiteMapPlacementRules.coordinatesFromText(address) { return typed }
         let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         return await geocode(trimmed)

@@ -38,7 +38,8 @@ struct DLDeadlinesScreen: View {
                                   "Drylining", "Painting", "Roofing", "Demolition",
                                   "Steel Fixing", "Plant"]
     /// The deadline to save, the copy the Edit form was opened on (nil for a new one) and a picked file.
-    var onCommit: ((DLDeadline, DLDeadline?, URL?) -> Void)? = nil
+    /// Saves what the form sends; the answer is why it was not saved, nil once it is.
+    var onCommit: ((DLDeadline, DLDeadline?, URL?) async -> String?)? = nil
     var onBack: (() -> Void)? = nil
     var project: Project? = nil
     var jobSiteAudits: [SiteAudit] = []
@@ -116,14 +117,13 @@ struct DLDeadlinesScreen: View {
                 tradeOptions: tradeOptions,
                 authorName: authorName,
                 onSave: { deadline, fileURL in
-                    if let onCommit {
-                        onCommit(deadline, nil, fileURL)
-                    } else {
-                        store.upsert(deadline)
-                    }
+                    if let onCommit { return await onCommit(deadline, nil, fileURL) }
+                    store.upsert(deadline)
+                    return nil
                 }
             )
         }
+        .bookingNotSavedAlert($store.notSaved, screenCovered: openItem != nil || showingAdd || showingFilter, title: "Deadlines")
     }
 
     // MARK: Nav
@@ -324,7 +324,8 @@ struct DLDeadlineDetailSheet: View {
     var tradeOptions: [String] = ["General"]
     var contextKind: String = "Project"
     /// The deadline to save, the copy the Edit form was opened on (nil for a new one) and a picked file.
-    var onCommit: ((DLDeadline, DLDeadline?, URL?) -> Void)? = nil
+    /// Saves what the form sends; the answer is why it was not saved, nil once it is.
+    var onCommit: ((DLDeadline, DLDeadline?, URL?) async -> String?)? = nil
 
     @Environment(\.dismiss) private var dismiss
     @State private var showReschedule = false
@@ -422,7 +423,7 @@ struct DLDeadlineDetailSheet: View {
         .sheet(isPresented: $showReschedule) {
             DLRescheduleSheet(item: live, store: store, authorName: authorName)
         }
-        .sheet(item: $editing) { opened in
+        .sheet(item: $editing, onDismiss: { store.unanswered = [:] }) { opened in
             DLEditDeadlineScreen(
                 contextKind: contextKind,
                 contextTitle: contextTitle,
@@ -432,11 +433,9 @@ struct DLDeadlineDetailSheet: View {
                 tradeOptions: tradeOptions,
                 authorName: authorName,
                 onSave: { deadline, fileURL in
-                    if let onCommit {
-                        onCommit(deadline, opened, fileURL)
-                    } else {
-                        store.upsert(deadline, opened: opened)
-                    }
+                    if let onCommit { return await onCommit(deadline, opened, fileURL) }
+                    store.upsert(deadline, opened: opened)
+                    return nil
                 }
             )
         }
@@ -447,6 +446,11 @@ struct DLDeadlineDetailSheet: View {
             SiteAuditDetailView(audit: audit, project: project)
         }
         .fileReportSheet($reportTarget)
+        .bookingNotSavedAlert($store.notSaved, screenCovered: isCovered, title: "Deadlines")
+    }
+
+    private var isCovered: Bool {
+        editing != nil || showReschedule || preview != nil || openAudit != nil || reportTarget != nil
     }
 
     // MARK: Progress
@@ -761,6 +765,8 @@ struct DLRescheduleSheet: View {
                     }
 
                     DatePicker("", selection: $newDate, displayedComponents: .date)
+                        .environment(\.calendar, OrganizationRulebookContext.calendar)
+                        .environment(\.timeZone, OrganizationRulebookContext.timeZone)
                         .accessibilityIdentifier("dlReschedule.datePicker")
                         .datePickerStyle(.graphical)
                         .tint(PPColor.brand)
@@ -913,7 +919,8 @@ struct DLEditDeadlineScreen: View {
     var projectId: UUID? = nil
     var pendingFileURL: URL? = nil
     var pendingFileName: String? = nil
-    var onSave: ((DLDeadline, URL?) -> Void)? = nil
+    /// Why it was not saved; nil once it is, and then the form closes.
+    var onSave: ((DLDeadline, URL?) async -> String?)? = nil
 
     @Environment(\.dismiss) private var dismiss
 
@@ -925,7 +932,7 @@ struct DLEditDeadlineScreen: View {
     @State private var presetFloors: [String] = []
     @State private var trade = "General"
     @State private var due = Date()
-    /// The person moved the Due calendar while this form was open (`dueToSave`).
+    /// The person put a due date on a deadline that has none, while this form was open (`dueToSave`).
     @State private var duePicked = false
     @State private var start = Date()
     @State private var hasStart = true
@@ -939,6 +946,11 @@ struct DLEditDeadlineScreen: View {
     @State private var showingFilePicker = false
     @State private var pickedFileURL: URL?
     @State private var pickedFileName: String?
+    @State private var saving = false
+    @State private var saveTask: Task<Void, Never>?
+    @State private var notSaved: String?
+    /// What the last press sent, so a second press is the same deadline and never a second one (`draftToSend`).
+    @State private var sent: DLDeadline?
 
     private let locationPresets = [
         "Ground Floor",
@@ -949,19 +961,41 @@ struct DLEditDeadlineScreen: View {
         "Multiple floors"
     ]
 
-    private var canSave: Bool { !title.trimmingCharacters(in: .whitespaces).isEmpty }
+    private var canSave: Bool { !title.trimmingCharacters(in: .whitespaces).isEmpty && datesError == nil }
 
-    /// The due date to save. Editing a deadline that has none keeps it with none until the person picks a day: the
-    /// calendar opens on today, which nobody chose (owner 24 Dec: "No due date" on every app).
-    private var dueToSave: Date? {
-        if let existing, existing.due == nil, !duePicked { return nil }
-        return due
+    /// Why these dates are refused, as on the website: "The due date is before the start date."
+    private var datesError: String? {
+        guard !title.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
+        return CanonicalBusinessEngine.deadlineFormError(
+            existing: existing?.saveDocument,
+            title: title,
+            startDayKey: hasStart ? OrganizationRulebookContext.dayKey(start) : nil,
+            dueDayKey: dueToSave.map { OrganizationRulebookContext.dayKey($0) }
+        )
     }
 
+    /// The due date to save: the one in the Due box. Editing a deadline that has none, the box is empty until the person
+    /// taps it (`deadlineFormSave` keeps such a deadline with none).
+    private var dueToSave: Date? { Self.dueToSave(existing: existing, shown: due, picked: duePicked) }
+
+    static func dueToSave(existing: DLDeadline?, shown: Date, picked: Bool) -> Date? {
+        if let existing, existing.due == nil, !picked { return nil }
+        return shown
+    }
+
+    /// `deadlineFormTrades`: with this deadline's own trade when it is spelled like none of them.
+    private var offeredTrades: [String] {
+        let offered = CanonicalBusinessEngine.deadlineFormTrades(existing?.trade)
+        return offered.isEmpty ? tradeOptions : offered
+    }
+
+    /// RULEBOOK 1.190.0 §23: the people offered, after those on this deadline who no longer are (`deadlineFormKept`), so an
+    /// edit never drops somebody unseen.
+    private var formPeople: [DLPerson] { (existing?.keptOnForm(people: people, audits: siteAudits).people ?? []) + people }
     private var livePeople: [DLPerson] { people.filter(\.isLive) }
     private var extraPeople: [DLPerson] {
         let q = extraSearch.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return people.filter { person in
+        return formPeople.filter { person in
             guard !person.isLive else { return false }
             if q.isEmpty { return true }
             return person.name.lowercased().contains(q) || person.subtitle.lowercased().contains(q)
@@ -972,7 +1006,12 @@ struct DLEditDeadlineScreen: View {
         VStack(spacing: 0) {
             HSNavBar(title: existing == nil ? "New deadline" : "Edit deadline",
                      subtitle: contextTitle.isEmpty ? contextKind : contextTitle,
-                     onBack: { dismiss() },
+                     // While it is being saved this only closes the form: the save goes on, and the page behind says so when
+                     // it is refused (`onSave` answers to a cancelled task).
+                     onBack: {
+                         saveTask?.cancel()
+                         dismiss()
+                     },
                      backSymbol: "xmark") { EmptyView() }
                 .modifier(DLNavyBand())
 
@@ -991,21 +1030,25 @@ struct DLEditDeadlineScreen: View {
 
             HSBottomBar {
                 VStack(spacing: 8) {
-                    if !canSave {
+                    if let datesError {
+                        Text(datesError)
+                            .font(.system(size: 12))
+                            .foregroundStyle(HS.red)
+                            .accessibilityIdentifier("dlEditDeadlineScreen.datesError")
+                    } else if !canSave {
                         Text("Give the deadline a title to continue")
                             .font(.system(size: 12))
                             .foregroundStyle(HS.slate2)
                     }
                     Button {
-                        onSave?(builtDeadline(), pickedFileURL)
-                        dismiss()
+                        save()
                     } label: {
-                        Text(existing == nil ? "Add deadline" : "Save changes")
+                        Text(saving ? "Saving…" : existing == nil ? "Add deadline" : "Save changes")
                     }
                     .accessibilityIdentifier("dlEditDeadlineScreen.addDeadline")
                     .buttonStyle(HSFilledButton(tone: .blue))
-                    .disabled(!canSave)
-                    .opacity(canSave ? 1 : 0.45)
+                    .disabled(!canSave || saving)
+                    .opacity(canSave && !saving ? 1 : 0.45)
                 }
             }
         }
@@ -1027,6 +1070,48 @@ struct DLEditDeadlineScreen: View {
             }
         }
         .onAppear { hydrateFromExisting() }
+        .interactiveDismissDisabled(saving)
+        .alert("Deadlines", isPresented: Binding(
+            get: { notSaved != nil },
+            set: { if !$0 { notSaved = nil } }
+        )) {
+            Button("OK", role: .cancel) { notSaved = nil }
+                .accessibilityIdentifier("dlEditDeadlineScreen.notSavedOk")
+        } message: {
+            Text(notSaved ?? "")
+        }
+    }
+
+    /// Point 33: the form closes once the deadline is saved. Refused, it stays as typed and says why.
+    private func save() {
+        guard !saving else { return }
+        saving = true
+        let draft = Self.draftToSend(builtDeadline(), after: sent)
+        sent = draft
+        saveTask = Task {
+            let refusal = await onSave?(draft, pickedFileURL)
+            // Closed meanwhile: `dismiss` could close a form opened since.
+            guard !Task.isCancelled else { return }
+            saving = false
+            if let refusal {
+                notSaved = refusal
+            } else {
+                dismiss()
+            }
+        }
+    }
+
+    /// A press after one that was refused sends the same deadline (its id, and the same line in its history for the same
+    /// change), so one that was stored after all while its answer was lost is not added twice (`deadlineListSavePlan`).
+    static func draftToSend(_ draft: DLDeadline, after sent: DLDeadline?) -> DLDeadline {
+        guard let sent else { return draft }
+        var next = draft
+        next.id = sent.id
+        next.history = draft.history.map { line in
+            guard !sent.history.contains(line) else { return line }
+            return sent.history.first { $0.kind == line.kind && $0.author == line.author && !draft.history.contains($0) } ?? line
+        }
+        return next
     }
 
     private var whatSection: some View {
@@ -1120,17 +1205,56 @@ struct DLEditDeadlineScreen: View {
                     DLFieldRow(icon: "calendar", tint: HS.blue, label: "Starts") {
                         DatePicker("", selection: $start, displayedComponents: .date)
                             .closesCalendarOnDayPick(start)
+                            .environment(\.calendar, OrganizationRulebookContext.calendar)
+                            .environment(\.timeZone, OrganizationRulebookContext.timeZone)
                             .accessibilityIdentifier("dlEditDeadlineScreen.datePicker")
                             .labelsHidden().tint(PPColor.brand)
                     }
                 }
                 HSDivider(inset: 62)
                 DLFieldRow(icon: "flag.checkered", tint: PPColor.brand, label: "Due") {
-                    DatePicker("", selection: $due, displayedComponents: .date)
-                        .closesCalendarOnDayPick(due)
-                        .onChange(of: due) { _, _ in duePicked = true }
-                        .accessibilityIdentifier("dlEditDeadlineScreen.datePicker2")
-                        .labelsHidden().tint(PPColor.brand)
+                    if dueToSave == nil {
+                        // Empty, as on the website: a tap puts the date in (today, to change from there).
+                        Button {
+                            HSHaptic.select()
+                            duePicked = true
+                        } label: {
+                            Text("No due date")
+                                .font(.system(size: 14.5, weight: .semibold))
+                                .foregroundStyle(HS.slate2)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 7)
+                                .background(HS.fill)
+                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(HSPressStyle())
+                        .accessibilityIdentifier("dlEditDeadlineScreen.noDueDate")
+                        .accessibilityHint("Adds a due date")
+                    } else {
+                        HStack(spacing: 10) {
+                            DatePicker("", selection: $due, displayedComponents: .date)
+                                .closesCalendarOnDayPick(due)
+                                .environment(\.calendar, OrganizationRulebookContext.calendar)
+                                .environment(\.timeZone, OrganizationRulebookContext.timeZone)
+                                .accessibilityIdentifier("dlEditDeadlineScreen.datePicker2")
+                                .labelsHidden().tint(PPColor.brand)
+                            if let existing, existing.due == nil {
+                                Button {
+                                    HSHaptic.select()
+                                    duePicked = false
+                                } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .font(.system(size: 18))
+                                        .foregroundStyle(HS.slate2)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(HSPressStyle())
+                                .accessibilityLabel("Clear due date")
+                                .accessibilityIdentifier("dlEditDeadlineScreen.clearDueDate")
+                            }
+                        }
+                    }
                 }
             }
             .hsGutter()
@@ -1176,7 +1300,7 @@ struct DLEditDeadlineScreen: View {
                         .hsGutter()
                     peopleList(livePeople)
                 }
-                if !people.filter({ !$0.isLive }).isEmpty {
+                if !formPeople.filter({ !$0.isLive }).isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Add extra people")
                             .font(.system(size: 11.5, weight: .bold))
@@ -1192,7 +1316,7 @@ struct DLEditDeadlineScreen: View {
             HSRowGroup {
                 DLFieldRow(icon: "wrench.and.screwdriver.fill", tint: HS.blue, label: "Trade") {
                     Menu {
-                        ForEach(tradeOptions, id: \.self) { t in
+                        ForEach(offeredTrades, id: \.self) { t in
                             Button(t) { HSHaptic.select(); trade = t }
                                 .accessibilityIdentifier("dlEditDeadlineScreen.row.\(t).\(AccessibilityID.token(t))")
                         }
@@ -1277,7 +1401,7 @@ struct DLEditDeadlineScreen: View {
                     showingAuditPicker = true
                 } label: {
                     DLFieldRow(icon: "clipboard.fill", tint: PPColor.brand, label: "Site audit") {
-                        Text(selectedAudit?.title ?? "None — tap to attach one")
+                        Text(selectedAuditTitle ?? "None — tap to attach one")
                             .font(.system(size: 14.5, weight: .semibold))
                             .foregroundStyle(HS.ink)
                             .hsNoClip(2)
@@ -1321,6 +1445,14 @@ struct DLEditDeadlineScreen: View {
         siteAudits.first(where: { $0.id == selectedAuditId })
     }
 
+    /// The title of the site audit chosen, also of one on this deadline that is not in the list any more (`deadlineFormKept`).
+    private var selectedAuditTitle: String? {
+        guard let selectedAuditId else { return nil }
+        if let selectedAudit { return selectedAudit.title }
+        guard let existing, existing.siteAuditId == selectedAuditId else { return nil }
+        return existing.keptOnForm(people: people, audits: siteAudits).auditTitle
+    }
+
     private func hydrateFromExisting() {
         guard let e = existing else { return }
         title = e.title
@@ -1332,7 +1464,10 @@ struct DLEditDeadlineScreen: View {
         if let stored = e.due { due = stored }
         hasStart = e.start != nil
         start = e.start ?? Date()
-        selectedPersonIds = Set(e.assigneeUserIds)
+        // An id stored in other letters is the person offered (§1: ids compare without case).
+        selectedPersonIds = Set(e.assigneeUserIds.map { id in
+            people.first { $0.id.caseInsensitiveCompare(id) == .orderedSame }?.id ?? id
+        })
         isCritical = e.isCritical
         reminder = e.reminderDaysBefore != nil
         detail = e.detail ?? ""
@@ -1363,11 +1498,11 @@ struct DLEditDeadlineScreen: View {
         d.contextKind = contextKind
         d.projectId = projectId ?? d.projectId
         if d.createdByUserId.isEmpty { d.createdByUserId = createdByUserId }
-        let chosen = people.filter { selectedPersonIds.contains($0.id) }
+        let chosen = formPeople.filter { selectedPersonIds.contains($0.id) }
         d.assigneeUserIds = chosen.map(\.id)
         d.assignees = chosen.map(\.name)
         d.siteAuditId = selectedAuditId
-        d.siteAuditTitle = selectedAudit?.title
+        d.siteAuditTitle = selectedAudit?.title ?? (selectedAuditId == nil ? nil : existing?.siteAuditTitle)
         if let pickedFileName {
             d.fileName = pickedFileName
         }
@@ -1379,7 +1514,8 @@ struct DLEditDeadlineScreen: View {
                 history.insert(DLChange(at: Date(), author: authorName, kind: .assigned(to: chosen.map(\.name).joined(separator: ", "))), at: 0)
             }
             d.history = history
-        } else if let existing, Set(existing.assigneeUserIds) != selectedPersonIds, !chosen.isEmpty {
+        } else if let existing, Set(existing.assigneeUserIds.map { $0.lowercased() }) != Set(selectedPersonIds.map { $0.lowercased() }),
+                  !chosen.isEmpty {
             d.history.insert(DLChange(at: Date(), author: authorName, kind: .assigned(to: chosen.map(\.name).joined(separator: ", "))), at: 0)
         }
         if let audit = selectedAudit, existing?.siteAuditId != selectedAuditId {

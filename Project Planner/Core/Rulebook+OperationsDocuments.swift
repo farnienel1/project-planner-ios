@@ -317,12 +317,13 @@ extension CanonicalBusinessEngine {
     /// RULEBOOK 1.174.0 §34 `taskEditFields({ stored, opened, next })`: the native fields of an edit of a task two people may
     /// have open. `opened` and `next` are `taskFields` of the task as this person's screen opened it and as they save it;
     /// only what they changed is in `fields`, laid over what is stored now (`NSNull`: they emptied it). `message` tells
-    /// them their PDF replaced a colleague's. Nil when the script did not answer.
+    /// them their PDF replaced a colleague's. `refusal` (1.190.0): they complete a task whose checklist, as stored now, still has
+    /// something to tick; nothing may be written then. Nil when the script did not answer.
     nonisolated static func taskEditFields(
         stored: [String: Any],
         opened: [String: Any],
         next: [String: Any]
-    ) -> (fields: [String: Any], message: String?)? {
+    ) -> (fields: [String: Any], message: String?, refusal: String?)? {
         let input: [String: Any] = [
             "stored": peopleDocumentJSON(stored),
             "opened": peopleDocumentJSON(opened),
@@ -331,7 +332,7 @@ extension CanonicalBusinessEngine {
         guard let answer = callJSON("taskEditFields", arguments: [input]) as? [String: Any],
               let fields = answer["fields"] as? [String: Any],
               let native = ScriptFirestoreValue.native(fields) as? [String: Any] else { return nil }
-        return (native, answer["message"] as? String)
+        return (native, answer["message"] as? String, answer["refusal"] as? String)
     }
 
     // MARK: settings/jobTypes, settings/tradeTypeInventory, operativeProfiles
@@ -345,6 +346,17 @@ extension CanonicalBusinessEngine {
     /// `mergeJobTypeCatalogues(stored, recovered)`: the stored list with recovered names and the restored defaults.
     nonisolated static func mergeJobTypeCatalogues(stored: [String], recovered: [String]) -> [String]? {
         (callJSON("mergeJobTypeCatalogues", arguments: [stored, recovered]) as? [Any])?.compactMap { $0 as? String }
+    }
+
+    /// Point 132: why a job type deleted now would be back the next time the list loads (`mergeJobTypeCatalogues` puts back
+    /// the standard names and the names on jobs, `onJobs`); nil when it would stay deleted.
+    nonisolated static func jobTypeStays(_ name: String, onJobs: [String]) -> JobTypeStays? {
+        func putBack(_ recovered: [String]) -> Bool {
+            (mergeJobTypeCatalogues(stored: [], recovered: recovered) ?? [])
+                .contains { $0.caseInsensitiveCompare(name) == .orderedSame }
+        }
+        if putBack([]) { return .standard }
+        return putBack(onJobs) ? .onAJob : nil
     }
 
     /// RULEBOOK 1.175.0 `jobTypeNameRefusal(typed, shown)`: why the typed name cannot be added to the list shown, or nil.
@@ -727,5 +739,20 @@ extension CanonicalBusinessEngine {
         ]
         guard let rows = callJSON("warningResolutionMigrationWrites", arguments: [input]) as? [Any] else { return nil }
         return rows.compactMap { CanonicalWarningResolutionWrite($0) }
+    }
+}
+
+/// Why a job type cannot be deleted for good (`CanonicalBusinessEngine.jobTypeStays`).
+nonisolated enum JobTypeStays: Equatable, Sendable {
+    case standard
+    case onAJob
+
+    var message: String {
+        switch self {
+        case .standard:
+            return "This is a standard job type. It always stays in the list."
+        case .onAJob:
+            return "A project or small works job still has this job type. Give that job another job type first, then delete this one."
+        }
     }
 }

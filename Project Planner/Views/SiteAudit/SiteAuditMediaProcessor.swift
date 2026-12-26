@@ -10,23 +10,25 @@ import ImageIO
 import UIKit
 
 enum SiteAuditMediaProcessor {
-    /// Thumbnails and on-screen lists.
-    nonisolated static let displayMaxPixelDimension: CGFloat = 1200
-    /// Firebase Storage uploads.
-    nonisolated static let uploadMaxPixelDimension: CGFloat = 1280
-    /// Embedded PDF photos (200pt wide box).
-    nonisolated static let pdfMaxPixelDimension: CGFloat = 720
+    /// RULEBOOK 1.187.0 §22 (point 165): one size for a job's and a personal audit's photo, `SITE_AUDIT_PHOTO_SPEC`, and one
+    /// for a photo inside either PDF, `SITE_AUDIT_PDF_PHOTO_SPEC`.
+    nonisolated static let stored = CanonicalBusinessEngine.photoSpec("SITE_AUDIT_PHOTO_SPEC", maxLongEdge: 1280, quality: 0.72)
+    nonisolated static let inPDF = CanonicalBusinessEngine.photoSpec("SITE_AUDIT_PDF_PHOTO_SPEC", maxLongEdge: 1280, quality: 0.85)
+
+    /// On screen and in Storage: the camera's picture is drawn once, at the size it is stored in.
+    nonisolated static let displayMaxPixelDimension: CGFloat = CGFloat(stored.maxLongEdge)
 
     nonisolated static func normalizedForDisplay(_ image: UIImage, maxPixelDimension: CGFloat = displayMaxPixelDimension) -> UIImage {
         resized(image, maxPixelDimension: maxPixelDimension)
     }
 
     nonisolated static func preparedForUpload(_ image: UIImage) -> UIImage {
-        resized(image, maxPixelDimension: uploadMaxPixelDimension)
+        resized(image, maxPixelDimension: CGFloat(stored.maxLongEdge))
     }
 
     nonisolated static func preparedForPDF(_ image: UIImage) -> UIImage {
-        jpegBackedImage(resized(image, maxPixelDimension: pdfMaxPixelDimension), quality: 0.62) ?? resized(image, maxPixelDimension: pdfMaxPixelDimension)
+        let photo = resized(image, maxPixelDimension: CGFloat(inPDF.maxLongEdge))
+        return jpegBackedImage(photo, quality: CGFloat(inPDF.quality)) ?? photo
     }
 
     nonisolated static func draftImage(from data: Data, capturedAt: Date = Date()) -> UIImage? {
@@ -70,7 +72,10 @@ enum SiteAuditMediaProcessor {
 
     nonisolated static func addTimestampWatermark(to image: UIImage, at date: Date) -> UIImage {
         let base = resized(image, maxPixelDimension: displayMaxPixelDimension)
-        let renderer = UIGraphicsImageRenderer(size: base.size)
+        // One pixel a point: drawn at the phone's own scale the picture was three times as large as it is stored.
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let renderer = UIGraphicsImageRenderer(size: base.size, format: format)
         let text = timestampText(for: date)
         let fontSize = max(16, min(28, base.size.width / 36))
         let attributes: [NSAttributedString.Key: Any] = [
@@ -95,8 +100,8 @@ enum SiteAuditMediaProcessor {
     // MARK: - Private
 
     nonisolated private static func resized(_ image: UIImage, maxPixelDimension: CGFloat) -> UIImage {
-        let width = image.size.width
-        let height = image.size.height
+        let width = image.size.width * image.scale
+        let height = image.size.height * image.scale
         let longest = max(width, height)
         guard longest > maxPixelDimension, longest > 0 else { return image }
         let scale = maxPixelDimension / longest

@@ -89,44 +89,12 @@ final class EditBookingUnchangedSaveTests: XCTestCase {
         XCTAssertEqual(BookingWritePatch.changedManagerFields(from: custom, to: saved), [])
     }
 
-    /// My Schedule: no slot chips, so every booking comes back through the wheels, an AM on the whole day's times.
-    func testMyScheduleKeepsAnUntouchedBookingAndSavesAChange() throws {
-        let monday = try day("2026-11-02")
-        let policy = OrgPayrollTimePolicy.default
-        func save(_ stored: Booking, breakRemoved: Bool, end: String? = nil) -> Booking {
-            let choice = OperativeDayBookingChoice(from: stored)
-            let wheels = OperativeCustomHoursSheet.openingTimes(policy: policy, referenceDay: monday, initialChoice: choice)
-            return ScheduleBookingEditSave.labour(
-                stored, start: wheels.start, end: end ?? wheels.end, isBreakRemoved: breakRemoved,
-                otMultiplierOverride: stored.otMultiplierOverride,
-                openedTimes: ScheduleBookingEditSave.openedTimesWithoutChips(
-                    stored: stored.timeSlot, breakChanged: breakRemoved != stored.isBreakRemoved,
-                    policy: policy, referenceDay: monday, initialChoice: choice
-                )
-            )
-        }
-        for slot in TimeSlot.allCases {
-            for breakRemoved in [false, true] {
-                let stored = LogicFixtures.booking(on: monday, slot: slot, breakRemoved: breakRemoved)
-                XCTAssertEqual(
-                    BookingWritePatch.changedLabourFields(from: stored, to: save(stored, breakRemoved: breakRemoved)), [], slot.rawValue
-                )
-            }
-        }
-        let morning = LogicFixtures.booking(on: monday, slot: .morning)
-        // A break or a time changed on an AM is saved as the times on screen, as before.
-        XCTAssertEqual(save(morning, breakRemoved: true).timeSlot, .customHours)
-        XCTAssertTrue(save(morning, breakRemoved: true).isBreakRemoved)
-        XCTAssertEqual(save(morning, breakRemoved: false, end: "18:00").timeSlot, .customHours)
-        XCTAssertEqual(save(morning, breakRemoved: false, end: "18:00").workEndTime, "18:00")
-    }
-
-    /// Leave on the day is asked about whenever a person changed something, as when the times on the wheels were always
-    /// written; only a save with nothing changed skips it.
+    /// Custom hours off the quarter hour ask about leave when a person changed something, as when the times on the wheels
+    /// were always written; a save with nothing changed skips it.
     func testAnyChangeStillAsksAboutLeave() throws {
         let monday = try day("2026-11-02")
         let policy = OrgPayrollTimePolicy.default
-        func asks(_ stored: Booking, breakRemoved: Bool? = nil, rate: Double? = nil, slotsOnWheels: Bool) -> Bool {
+        func asks(_ stored: Booking, breakRemoved: Bool? = nil, rate: Double? = nil) -> Bool {
             let wheels = OperativeCustomHoursSheet.openingTimes(
                 policy: policy, referenceDay: monday, initialChoice: OperativeDayBookingChoice(from: stored)
             )
@@ -135,41 +103,30 @@ final class EditBookingUnchangedSaveTests: XCTestCase {
             saved.otMultiplierOverride = rate ?? stored.otMultiplierOverride
             saved.updatedAt = Date()
             return ScheduleBookingEditSave.asksAboutLeave(
-                stored, saved: saved, start: wheels.start, end: wheels.end, slotsOnWheels: slotsOnWheels
+                stored, saved: saved, start: wheels.start, end: wheels.end
             )
         }
-        // My Schedule: a Full day, AM, PM, Evening or Overtime with only its break or rate changed.
+        // Every Edit booking asks nothing when a named slot stays (RULEBOOK 1.16.0 §5, §9).
         for slot in TimeSlot.allCases where slot != .customHours {
-            let stored = LogicFixtures.booking(on: monday, slot: slot)
-            XCTAssertTrue(asks(stored, breakRemoved: true, slotsOnWheels: true), slot.rawValue)
-            XCTAssertTrue(asks(stored, rate: 2, slotsOnWheels: true), slot.rawValue)
-            XCTAssertFalse(asks(stored, slotsOnWheels: true), "nothing changed: \(slot.rawValue)")
-            // Daily Overview and Scheduling ask nothing when the slot stays (RULEBOOK 1.16.0 §5, §9), as before.
-            XCTAssertFalse(asks(stored, breakRemoved: true, slotsOnWheels: false), slot.rawValue)
+            XCTAssertFalse(asks(LogicFixtures.booking(on: monday, slot: slot), breakRemoved: true), slot.rawValue)
         }
         // Custom hours off the quarter hour opened, and were saved, on other times: every screen asked.
-        for slotsOnWheels in [true, false] {
-            let offQuarter = LogicFixtures.booking(on: monday, slot: .customHours, start: "07:40", end: "16:10")
-            XCTAssertTrue(asks(offQuarter, breakRemoved: true, slotsOnWheels: slotsOnWheels))
-            XCTAssertFalse(asks(offQuarter, slotsOnWheels: slotsOnWheels), "nothing changed")
-            let onQuarter = LogicFixtures.booking(on: monday, slot: .customHours, start: "08:00", end: "12:00")
-            XCTAssertFalse(asks(onQuarter, breakRemoved: true, slotsOnWheels: slotsOnWheels), "the same times, as before")
-        }
+        let offQuarter = LogicFixtures.booking(on: monday, slot: .customHours, start: "07:40", end: "16:10")
+        XCTAssertTrue(asks(offQuarter, breakRemoved: true))
+        XCTAssertTrue(asks(offQuarter, rate: 2))
+        XCTAssertFalse(asks(offQuarter), "nothing changed")
+        let onQuarter = LogicFixtures.booking(on: monday, slot: .customHours, start: "08:00", end: "12:00")
+        XCTAssertFalse(asks(onQuarter, breakRemoved: true), "the same times, as before")
         let manager = ManagerSiteBooking(userId: "TEST-manager", date: monday, timeSlot: .fullDay, locationType: .project, locationId: UUID())
         var saved = manager
         saved.updatedAt = Date()
-        XCTAssertFalse(ScheduleBookingEditSave.asksAboutLeave(manager, saved: saved, start: "07:30", end: "16:00", slotsOnWheels: true))
+        XCTAssertFalse(ScheduleBookingEditSave.asksAboutLeave(manager, saved: saved, start: "07:30", end: "16:00"))
         saved.isBreakRemoved.toggle()
-        XCTAssertTrue(ScheduleBookingEditSave.asksAboutLeave(manager, saved: saved, start: "07:30", end: "16:00", slotsOnWheels: true))
         XCTAssertFalse(ScheduleBookingEditSave.asksAboutLeave(manager, saved: saved, start: "07:30", end: "16:00"))
     }
 
     func testEveryEditBookingSaveAsksThroughTheSharedCheck() throws {
-        let mySchedule = try source("Views/MyScheduleView.swift")
-        XCTAssertEqual(mySchedule.components(
-            separatedBy: "|| ScheduleBookingEditSave.asksAboutLeave(booking, saved: updated, start: start, end: end, slotsOnWheels: true)"
-        ).count - 1, 2)
-        for file in ["Views/DailyOverviewView.swift", "Views/ProjectDetailView.swift"] {
+        for file in ["Views/DailyOverviewView.swift", "Views/ProjectDetailView.swift", "Views/MyScheduleView.swift"] {
             let text = try source(file)
             XCTAssertEqual(text.components(separatedBy: "ScheduleBookingEditSave.asksAboutLeave(booking, saved: updated,").count - 1, 2, file)
             XCTAssertEqual(text.components(separatedBy: "|| asksOnWheels\n").count - 1, 2, file)

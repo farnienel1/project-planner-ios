@@ -82,6 +82,8 @@ nonisolated struct RulebookTimesheetTotalsShown: Hashable, Sendable {
     let extrasLabel: String
     /// The submitted amount, struck through, when the line manager's decisions changed it.
     let extrasWas: Double?
+    /// Whether the row shows (1.188.0): when anything was submitted, also after all of it was declined.
+    let extrasShown: Bool
     /// "Includes line manager adjustments" when they moved the total (owner 23 Dec), else nil.
     let note: String?
 
@@ -92,6 +94,7 @@ nonisolated struct RulebookTimesheetTotalsShown: Hashable, Sendable {
         self.totals = totals
         self.extrasLabel = extrasLabel
         extrasWas = (row["extrasWas"] as? NSNumber)?.doubleValue
+        extrasShown = row["extrasShown"] as? Bool ?? false
         note = row["note"] as? String
     }
 }
@@ -227,7 +230,9 @@ enum TimesheetTotalsSource {
         subject: AppUser? = nil,
         period: ClosedRange<Date>? = nil
     ) -> RulebookTimesheetTotals? {
-        CanonicalBusinessEngine.timesheetTotals(
+        // RULEBOOK 1.190.0 §1: no figure from a sheet with a day no calendar has.
+        guard draft.datesUnread != true else { return nil }
+        return CanonicalBusinessEngine.timesheetTotals(
             totalsInput(lines: lines, draft: draft, decided: decided, reviewing: reviewing, subject: subject, period: period)
         )
     }

@@ -122,6 +122,23 @@ final class Rulebook1174Tests: XCTestCase {
         XCTAssertEqual(saved.task.completedBy, "TEST-Bob")
     }
 
+    /// RULEBOOK 1.190.0 §34: Ann adds a checklist line while Bob has Complete open. His completing is refused and says why.
+    func testALineAddedMeanwhileIsNeverPassedOver() throws {
+        let opened = try task(document)
+        var stored = document
+        stored["items"] = [
+            ["id": itemId, "title": "TEST-Board"], ["id": "0B1C2D3E-0000-4000-8000-0000000000AA", "title": "TEST-Labels"],
+        ] as [[String: Any]]
+        var mine = try XCTUnwrap(TaskRulebook.applyingStatus(.completed, to: opened, by: "TEST-Bob"))
+        mine.completedItemIds = mine.items.map(\.id)
+        let before = try XCTUnwrap(FirebaseBackend.projectTaskFields(opened, organizationId: "TEST-ORG"))
+        let next = try XCTUnwrap(FirebaseBackend.projectTaskFields(mine, organizationId: "TEST-ORG"))
+        let refusal = try XCTUnwrap(CanonicalBusinessEngine.taskEditFields(stored: stored, opened: before, next: next)?.refusal)
+        XCTAssertEqual(refusal, "The checklist changed while you had this task open. Tick what is left, then complete it.")
+        XCTAssertEqual(ProjectTaskStore.writeErrorText(RecordEditRefusedError(message: refusal), deleting: false), refusal)
+        XCTAssertNil(try XCTUnwrap(CanonicalBusinessEngine.taskEditFields(stored: document, opened: before, next: next)).refusal)
+    }
+
     /// Ann completed it while Bob's Edit was open: his new title is saved and it stays completed by Ann.
     func testATaskCompletedMeanwhileStaysCompleted() throws {
         let opened = try task(document)

@@ -397,13 +397,13 @@ struct AuthenticationView: View {
         }
 
         let trimmedEmail = email.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedPassword = password.trimmingCharacters(in: .whitespacesAndNewlines)
         userStore.errorMessage = nil
         Task { @MainActor in
             do {
                 try await firebaseBackend.signIn(
                     email: trimmedEmail,
-                    password: trimmedPassword
+                    // As typed, as on the website: a space at the start or the end is part of the password.
+                    password: password
                 )
                 // Signed in with a password just now: don't lock straight away; offer the app lock instead.
                 AppLockService.shared.noteInteractiveSignIn()

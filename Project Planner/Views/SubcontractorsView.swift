@@ -9,14 +9,9 @@ struct SubcontractorsView: View {
     @State private var selectedTradeFilter: String?
 
     private var availableTradeFilters: [String] {
-        Array(
-            Set(
-                subcontractorStore.subcontractors
-                    .map { $0.subcontractorType.trimmingCharacters(in: .whitespacesAndNewlines) }
-                    .filter { !$0.isEmpty }
-            )
+        CanonicalBusinessEngine.subcontractorTrades(
+            subcontractorStore.subcontractors.map { $0.subcontractorType.trimmingCharacters(in: .whitespacesAndNewlines) }
         )
-        .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
     }
 
     var body: some View {

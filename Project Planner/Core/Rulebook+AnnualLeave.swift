@@ -612,3 +612,25 @@ extension CanonicalBusinessEngine {
         return kept.compactMap { ($0["index"] as? NSNumber)?.intValue }
     }
 }
+
+// MARK: - The days a year somebody typed (RULEBOOK 1.188.0 §9, point 136)
+
+extension CanonicalBusinessEngine {
+    /// `addUserLeaveDaysCheck`: why a person's own days a year cannot be saved (more than 365, or less than 0). Nil when they
+    /// can, when nothing or words were typed, or when the script did not answer.
+    nonisolated static func personLeaveDaysRefusal(typed: String) -> String? {
+        let answer = callJSON("addUserLeaveDaysCheck", arguments: [typed, NSNull()]) as? [String: Any]
+        return answer?["message"] as? String
+    }
+
+    /// `annualLeaveDaysPerYearCheck`: the company's own days a year as typed (more than 0, up to 365), or why not.
+    nonisolated static func companyLeaveDays(typed: String) -> (days: Double?, message: String?) {
+        let answer = callJSON("annualLeaveDaysPerYearCheck", arguments: [typed]) as? [String: Any]
+        let days = (answer?["days"] as? NSNumber)?.doubleValue
+        return (days, days == nil ? answer?["message"] as? String ?? companyLeaveDaysMessage : nil)
+    }
+
+    private nonisolated static let companyLeaveDaysMessage: String =
+        constant("LEAVE_DAYS_PER_YEAR_MESSAGE", as: String.self)
+        ?? "Enter a valid annual leave allowance (a positive number of days, up to 365)."
+}

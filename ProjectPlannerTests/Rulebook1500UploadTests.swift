@@ -263,6 +263,19 @@ final class Rulebook1500UploadTests: XCTestCase {
         XCTAssertEqual(StoredFileTarget.target(for: https), .url(URL(string: https)!))
     }
 
+    /// Point 166: an old plain `http://` link to one of the app's own files opens through Storage (a fresh https
+    /// address), as on the website; it is never opened over http.
+    func testAnOldHttpLinkToAStoredFileOpensThroughStorage() {
+        let old = "http://firebasestorage.googleapis.com/v0/b/b.appspot.com/o/organizations%2Fo%2Fx.pdf?alt=media&token=1"
+        XCTAssertEqual(StoredFileTarget.target(for: old), .storage("organizations/o/x.pdf"))
+        XCTAssertEqual(
+            StoredFileTarget.target(for: "http://storage.googleapis.com/b.appspot.com/organizations/o/x.pdf"),
+            .storage("organizations/o/x.pdf")
+        )
+        XCTAssertTrue(StoredFileTarget.canOpen(old))
+        XCTAssertFalse(StoredFileTarget.canOpen("http://example.com/rams.pdf"))
+    }
+
     // MARK: - Helpers
 
     private func encodedHEIC(_ image: UIImage) -> Data? {

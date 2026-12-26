@@ -37,6 +37,8 @@ struct ScheduleOperativeView: View {
     @State private var dateSlotChoices: [String: OperativeDayBookingChoice] = [:]
     /// Default hours applied to every selected date (bulk). Kept in sync when dates are added.
     @State private var sharedBulkChoice: OperativeDayBookingChoice = .legacy(.fullDay)
+    /// The custom hours on screen when AM, PM or Full day was picked: Custom opens on them again.
+    @State private var keptCustomBulkChoice: OperativeDayBookingChoice?
     /// Per-operative, per-day overrides on top of `dateSlotChoices` (key: `operativeUUID|yyyy-m-d`).
     @State private var operativeSlotOverrides: [String: OperativeDayBookingChoice] = [:]
     /// Hours template per operative when no dates selected yet (applied when dates are first chosen).
@@ -138,6 +140,7 @@ struct ScheduleOperativeView: View {
         default:
             return
         }
+        if sharedBulkChoice.timeSlot == .customHours { keptCustomBulkChoice = sharedBulkChoice }
         sharedBulkChoice = next
         syncSharedBulkToAllSelectedDates()
         operativeSlotOverrides.removeAll()
@@ -451,7 +454,8 @@ struct ScheduleOperativeView: View {
             operatives: operativeStore.allOperatives,
             users: userStore.organizationUsers,
             projectId: project.id,
-            bookings: bookingStore.bookings
+            bookings: bookingStore.bookings,
+            managerBookings: managerScheduleStore.managerSiteBookings
         )
     }
 
@@ -1016,11 +1020,12 @@ struct ScheduleOperativeView: View {
     }
 
     /// Custom, a time tile, or the summary's hours open the existing Hours sheet for every selected person and date.
-    private func openBulkHoursSheet() {
+    /// `custom`: opened from the Custom chip, so on the custom hours typed before another chip was picked.
+    private func openBulkHoursSheet(custom: Bool = false) {
         operativeCustomHoursPick = OperativeCustomHoursPick(
             operativeId: nil,
             operativeName: nil,
-            initialChoice: sharedBulkChoice
+            initialChoice: custom ? OperativeDayBookingChoice.openedByCustom(sharedBulkChoice, kept: keptCustomBulkChoice) : sharedBulkChoice
         )
     }
 
@@ -1073,7 +1078,7 @@ struct ScheduleOperativeView: View {
                         isSelected: { isBulkSelectedSlot($0) },
                         onSelect: { slot in
                             if slot == .customHours {
-                                openBulkHoursSheet()
+                                openBulkHoursSheet(custom: true)
                             } else {
                                 applyBulkTimeSlot(slot)
                             }
@@ -2174,7 +2179,7 @@ struct ScheduleOperativeView: View {
                     session: writeSession
                 )
                 saveResults.append(contentsOf: results)
-                // Never in `createdDatesByOperative`: no "You've Been Booked" for a manager booking, as on the website.
+                // Never in `createdDatesByOperative`: the store tells a manager booked by somebody else (`ManagerBookedNotice`).
                 if results.contains(where: \.keepsBooking) { ScheduleChangeNotifier.postBookingStoreDidChange() }
             }
 

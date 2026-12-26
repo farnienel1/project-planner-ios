@@ -502,8 +502,8 @@ class BookingStore: ObservableObject {
     /// (RULEBOOK 1.86.0, `booking.replace` allowed offline) it is queued as one outbox item and replayed through
     /// `offlineReplaceReplayDecision` (`OfflineOutboxStore.enqueueReplaceBooking`). `managerBookings`:
     /// the manager schedule bookings on this phone, so a replaced one is resolved from what the person was shown.
-    /// Before it is written the delete's signed-timesheet warning is shown
-    /// (`CanonicalBusinessEngine.bookingDeleteSignedTimesheetWarning`); after it, each replaced booking's overtime line
+    /// Before it is written a replaced booking on a signed timesheet asks first
+    /// (`CanonicalBusinessEngine.bookingReplaceSignedTimesheetQuestion`); after it, each replaced booking's overtime line
     /// reopens (review 1.41 #1, #2). Returns nil when saved, else why nothing was saved.
     func addBookingReplacing(
         _ booking: Booking,
@@ -532,19 +532,17 @@ class BookingStore: ObservableObject {
         guard let firebaseBackend, let organizationId = firebaseBackend.resolvedOrganizationIdForOfflineWrites() else {
             return "This booking could not be saved."
         }
-        if OfflinePolicy.queuesWhileOffline(.replaceBooking, isOnline: smartCache?.isOnline != false) {
+        let offline = OfflinePolicy.queuesWhileOffline(.replaceBooking, isOnline: smartCache?.isOnline != false)
+        if let stopped = await BookingReplaceNotices.stoppedOnSignedTimesheet(
+            targets, organizationId: organizationId, firebaseBackend: firebaseBackend, offline: offline
+        ) { return stopped }
+        if offline {
             // RULEBOOK 1.86.0 §2 / §5: one queued item; the new booking shows "Pending sync", the replaced ones leave.
             if let problem = OfflineOutboxStore.shared.enqueueReplaceBooking(
                 labour: booking, replacing: targets, organizationId: organizationId
             ) {
                 errorMessage = problem
                 return problem
-            }
-            // The delete's signed-timesheet warning, as for an offline delete: read in the background (cache offline),
-            // never holding the save.
-            let warnBackend = firebaseBackend
-            Task { @MainActor in
-                await BookingReplaceNotices.warnIfOnSignedTimesheet(targets, organizationId: organizationId, firebaseBackend: warnBackend)
             }
             BookingReplaceNotices.hideReplacedLocally(targets, organizationId: organizationId)
             let gone = Set(targets.filter { $0.ref.collection == "bookings" }.map { $0.ref.bookingId.lowercased() })
@@ -555,7 +553,6 @@ class BookingStore: ObservableObject {
             ScheduleChangeNotifier.postBookingStoreDidChange()
             return nil
         }
-        await BookingReplaceNotices.warnIfOnSignedTimesheet(targets, organizationId: organizationId, firebaseBackend: firebaseBackend)
         do {
             try await firebaseBackend.createBookingReplacing(labour: booking, replacing: targets, organizationId: organizationId,
                 onLateApply: { BookingReplaceNotices.reopenOvertime(targets, organizationId: organizationId) }

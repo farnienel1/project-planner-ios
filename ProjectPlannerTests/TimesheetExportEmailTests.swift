@@ -63,4 +63,75 @@ final class TimesheetExportEmailTests: XCTestCase {
             "3 exported. Couldn't send: the email (email delivery failed). Open Exported to download any timesheet again."
         )
     }
+
+    // MARK: Point 13 (26 Dec): an email that was not sent is asked for once more
+
+    /// Answers with `replies` one after another and counts the sends.
+    private final class Replies: MaterialRequestEmailTransport {
+        struct Reply {
+            var status: Int
+            var retryAfter: String?
+            var body = "{\"error\":\"TEST-refused\"}"
+        }
+        private var replies: [Reply]
+        private(set) var sends = 0
+
+        init(_ replies: [Reply]) { self.replies = replies }
+
+        func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+            sends += 1
+            let reply = replies.count > 1 ? replies.removeFirst() : replies[0]
+            let response = HTTPURLResponse(
+                url: request.url!, statusCode: reply.status, httpVersion: nil,
+                headerFields: reply.retryAfter.map { ["Retry-After": $0] } ?? [:]
+            )!
+            return (Data(reply.body.utf8), response)
+        }
+    }
+
+    private func export(_ replies: Replies) async throws -> (error: Error?, waits: [Int]) {
+        let request = URLRequest(url: try XCTUnwrap(URL(string: "https://example.test/sendEmail")))
+        let transport = TimesheetExportEmailTransport(base: replies)
+        var waits: [Int] = []
+        let error = await TimesheetExportEmailSend.run(
+            transport: transport,
+            wait: { ms in waits.append(ms) },
+            send: { _ = try await MaterialRequestEmailClient.perform(request, transport: transport) }
+        )
+        return (error, waits)
+    }
+
+    private let sent = Replies.Reply(status: 200, retryAfter: nil, body: "{\"sentCount\":1,\"results\":[{\"id\":\"TEST-1\"}]}")
+
+    func testABusyEmailServiceIsAskedOnceMoreAfterItsWait() async throws {
+        let busyThenSent = Replies([Replies.Reply(status: 429, retryAfter: "3"), sent])
+        let first = try await export(busyThenSent)
+        XCTAssertNil(first.error)
+        XCTAssertEqual(first.waits, [3000])
+        XCTAssertEqual(busyThenSent.sends, 2)
+
+        let busy = Replies([Replies.Reply(status: 429, retryAfter: "3")])
+        let second = try await export(busy)
+        XCTAssertEqual(TimesheetExportEmailSend.status(of: try XCTUnwrap(second.error)), 429)
+        XCTAssertEqual(busy.sends, 2, "never a third time")
+
+        // Longer than a person would wait: they are told now.
+        let long = Replies([Replies.Reply(status: 429, retryAfter: "600")])
+        let third = try await export(long)
+        XCTAssertNotNil(third.error)
+        XCTAssertEqual(long.sends, 1)
+    }
+
+    func testAFaultIsAskedAgainAtOnceAndARefusalIsNot() async throws {
+        let fault = Replies([Replies.Reply(status: 502, retryAfter: nil), sent])
+        let first = try await export(fault)
+        XCTAssertNil(first.error)
+        XCTAssertEqual(first.waits, [])
+        XCTAssertEqual(fault.sends, 2)
+
+        let refused = Replies([Replies.Reply(status: 403, retryAfter: nil)])
+        let second = try await export(refused)
+        XCTAssertEqual(TimesheetExportEmailSend.status(of: try XCTUnwrap(second.error)), 403)
+        XCTAssertEqual(refused.sends, 1)
+    }
 }

@@ -187,7 +187,7 @@ struct OrganisationWarningsSettingsView: View {
             syncDraftFromOrganization(force: false)
         }
         .onChange(of: firebaseBackend.currentOrganization?.settings.warningDetection) { _, newValue in
-            guard !isDirty, let newValue else { return }
+            guard let newValue, OpenedSettings.takesNewer(draft: draft, opened: baseline, saving: false) else { return }
             draft = newValue
             baseline = newValue
         }
@@ -804,7 +804,10 @@ struct OrganisationWarningsSettingsView: View {
         saveSucceeded = false
         defer { isSaving = false }
         do {
-            try await firebaseBackend.updateOrganizationWarningDetectionSettings(draft)
+            try await firebaseBackend.updateOrganizationWarningDetectionSettings(draft, opened: baseline)
+            // What now stands, with what a colleague changed meanwhile (`settingsWithMyChanges`).
+            draft = firebaseBackend.currentOrganization?.settings.warningDetection ?? draft
+            baseline = draft
             let didRefresh = await WarningsRefreshHelper.refreshSharedWarnings(
                 operativeStore: operativeStore,
                 bookingStore: bookingStore,
@@ -820,7 +823,6 @@ struct OrganisationWarningsSettingsView: View {
             if !didRefresh {
                 errorMessage = "Settings saved, but warnings could not refresh yet. Go back and tap Refresh."
             }
-            baseline = draft
             if let onSaved {
                 await MainActor.run { onSaved() }
             } else {

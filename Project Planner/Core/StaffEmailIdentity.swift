@@ -55,7 +55,54 @@ enum StaffEmailIdentity {
         return Set(operatives.filter { emailKey($0.email) == key }.map(\.id))
     }
 
-    /// Finished, active accounts win. A readable trade wins among those.
+    /// The account each email of one list keeps when two accounts share it: the rulebook's `rosterPeople` (admin, then
+    /// signed in, then the newest change, …), as the roster load and web keep it (owner 26 Dec, point 95). Build one per
+    /// list: the script is asked once, and not at all when no two accounts share an email (a folded roster).
+    struct KeptAccounts {
+        typealias Fold = ([AppUser]) -> [AppUser]?
+
+        private let accountsByEmail: [String: [AppUser]]
+        /// Shared emails only. Empty when nothing is shared or the script did not answer.
+        private let keptByEmail: [String: AppUser]
+
+        /// `fold` is the rulebook call (replaced only in tests).
+        init(_ users: [AppUser], fold: Fold? = nil) {
+            let fold: Fold = fold ?? { FirebaseBackend.rosterPeopleFold($0)?.users }
+            var groups: [String: [AppUser]] = [:]
+            for user in users {
+                let key = StaffEmailIdentity.emailKey(user.email)
+                if !key.isEmpty { groups[key, default: []].append(user) }
+            }
+            let shared = users.filter { (groups[StaffEmailIdentity.emailKey($0.email)]?.count ?? 0) > 1 }
+            var kept: [String: AppUser] = [:]
+            if !shared.isEmpty {
+                for user in fold(shared) ?? [] { kept[StaffEmailIdentity.emailKey(user.email)] = user }
+            }
+            accountsByEmail = groups
+            keptByEmail = kept
+        }
+
+        /// The account kept for `email`. Nil when the email is blank or on no account of the list.
+        func account(sharing email: String?) -> AppUser? {
+            let key = StaffEmailIdentity.emailKey(email)
+            if let kept = keptByEmail[key] { return kept }
+            return accountsByEmail[key].flatMap { StaffEmailIdentity.preferredUser($0) }
+        }
+
+        /// `users` with the accounts of a shared email as the one kept for it. Everybody else stays, a blank email
+        /// included; when the script did not answer the list comes back as it was.
+        func onePerEmail(_ users: [AppUser]) -> [AppUser] {
+            var seen = Set<String>()
+            return users.compactMap { user in
+                let key = StaffEmailIdentity.emailKey(user.email)
+                guard let kept = keptByEmail[key] else { return user }
+                return seen.insert(key).inserted ? kept : nil
+            }
+        }
+    }
+
+    /// Only where `rosterPeople` decides nothing: accounts on different emails or none, and a script that did not
+    /// answer. Which of two accounts on one email is kept is `KeptAccounts`.
     static func preferredUser(_ users: [AppUser]) -> AppUser? {
         guard !users.isEmpty else { return nil }
         return users.min { lhs, rhs in
@@ -64,27 +111,6 @@ enum StaffEmailIdentity {
             if left != right { return left < right }
             return lhs.id < rhs.id
         }
-    }
-
-    static func preferredUser(sharing email: String?, in users: [AppUser]) -> AppUser? {
-        let key = emailKey(email)
-        guard !key.isEmpty else { return nil }
-        return preferredUser(users.filter { emailKey($0.email) == key })
-    }
-
-    static func oneAccountPerEmail(_ users: [AppUser]) -> [AppUser] {
-        var groups: [String: [AppUser]] = [:]
-        var withoutEmail: [AppUser] = []
-        for user in users {
-            let key = emailKey(user.email)
-            if key.isEmpty {
-                withoutEmail.append(user)
-            } else {
-                groups[key, default: []].append(user)
-            }
-        }
-        let picked = groups.values.compactMap { preferredUser($0) }
-        return picked + withoutEmail
     }
 
     static func qualificationWeight(_ operative: Operative) -> Int {
@@ -301,12 +327,13 @@ enum StaffEmailIdentity {
     static func bucketDisplayName(
         _ bucket: SchedulePersonBucket,
         operatives: [Operative],
-        users: [AppUser]
+        users: [AppUser],
+        kept: KeptAccounts
     ) -> String {
         let emails = bucket.userIds.compactMap { id in users.first { $0.id == id }?.email }
             + bucket.operativeIds.compactMap { id in operatives.first { $0.id == id }?.email }
         let named = users.filter { bucket.userIds.contains($0.id) || bucket.resolvedAccountIds.contains($0.id) }
-        if let preferred = emails.compactMap({ preferredUser(sharing: $0, in: users) }).first ?? preferredUser(named) {
+        if let preferred = emails.compactMap({ kept.account(sharing: $0) }).first ?? preferredUser(kept.onePerEmail(named)) {
             let name = preferred.fullName.trimmingCharacters(in: .whitespacesAndNewlines)
             if !name.isEmpty { return name }
             let email = preferred.email.trimmingCharacters(in: .whitespacesAndNewlines)

@@ -124,9 +124,9 @@ struct HSRamsDocumentDetailView: View {
                         detailRow("Trade / area", document.trade)
                         detailRow("Version", "v\(document.version)")
                         detailRow("Status", document.shownStatus.text)
-                        detailRow("Uploaded", document.uploadedAt.formatted(date: .abbreviated, time: .shortened))
+                        detailRow("Uploaded", document.uploadedAt.organisationText(time: .shortened))
                         if let reviewDate = document.reviewDate {
-                            detailRow("Review date", reviewDate.formatted(date: .abbreviated, time: .omitted))
+                            detailRow("Review date", reviewDate.organisationText())
                         }
                         if let fileName = document.fileName, !fileName.isEmpty {
                             detailRow("File", fileName)
@@ -281,8 +281,8 @@ struct HSOtherDocumentDetailView: View {
                     VStack(alignment: .leading, spacing: 10) {
                         HSSectionHeader(title: "Form details")
                         detailRow("Trade", document.trade ?? "General")
-                        detailRow("Category", document.category.replacingOccurrences(of: "_", with: " ").capitalized)
-                        detailRow("Uploaded", document.uploadedAt.formatted(date: .abbreviated, time: .shortened))
+                        detailRow("Category", CanonicalBusinessEngine.healthSafetyCategoryText(document.category))
+                        detailRow("Uploaded", document.uploadedAt.organisationText(time: .shortened))
                         detailRow("Issuable to client", document.issuableToClient ? "Yes" : "No")
                         if let fileName = document.fileName, !fileName.isEmpty {
                             detailRow("File", fileName)
@@ -423,7 +423,7 @@ struct HSCustomSignedTalkView: View {
                                 .foregroundStyle(HS.slate)
                                 .hsNoClip(6)
                         }
-                        Text("W/C \(issue.weekCommencing.formatted(date: .abbreviated, time: .omitted))")
+                        Text("W/C \(issue.weekCommencing.organisationText())")
                             .font(HSFont.meta)
                             .foregroundStyle(HS.slate2)
                     }
@@ -656,7 +656,7 @@ enum HSCustomSignedTalkPDFBuilder {
                 }
 
                 sectionTitle("What this talk is")
-                let meta = "Trade: \(talk.tradeLabel)    W/C \(issue.weekCommencing.formatted(date: .abbreviated, time: .omitted))"
+                let meta = "Trade: \(talk.tradeLabel)    W/C \(issue.weekCommencing.organisationText())"
                 (meta as NSString).draw(at: CGPoint(x: margin, y: y), withAttributes: [
                     .font: UIFont.systemFont(ofSize: 12, weight: .semibold),
                     .foregroundColor: slate

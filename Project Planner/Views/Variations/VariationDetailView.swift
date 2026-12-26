@@ -379,7 +379,9 @@ struct VariationDetailView: View {
         .buttonStyle(.plain)
         .contextMenu {
             // Not on the viewer's own uploads, nor on files still uploading.
-            if !item.isPending, item.uploadedByUid != firebaseBackend.currentUser?.uid {
+            if CanonicalBusinessEngine.evidenceReportAllowed(
+                viewerUserId: firebaseBackend.currentUser?.uid, uploadedByUserId: item.uploadedByUid, uploading: item.isPending
+            ) {
                 FileReportMenuButton(
                     target: FileReportTarget(
                         surface: "variation_evidence",
@@ -467,7 +469,7 @@ struct VariationDetailView: View {
     }
 
     private func formatHours(_ value: Double) -> String {
-        String(format: abs(value - value.rounded()) < 0.05 ? "%.0f" : "%.1f", value)
+        CanonicalBusinessEngine.variationHoursText(value)
     }
 }
 

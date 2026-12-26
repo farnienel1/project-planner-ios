@@ -187,7 +187,7 @@ final class ScheduleBookingManagerSaveTests: XCTestCase {
     }
 
     /// The screen itself: the save goes through these functions, with the shared outcome. A
-    /// manager booking sends no "You've Been Booked" (as the website, Quick add and Book labour); labour bookings keep it.
+    /// manager booking sends no "You've Been Booked" from here: the store tells them (1.188.0); labour bookings keep it.
     func testTheScreenSavesEveryoneTicked() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         let view = try String(

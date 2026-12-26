@@ -98,50 +98,6 @@ final class Rulebook1311Tests: XCTestCase {
         XCTAssertTrue(InvitationDocument.lookups(organizationId: "TEST-ORG", email: "a@example.test", callerIsAdmin: false, senders: []).isEmpty)
     }
 
-    // MARK: resend order
-
-    private struct CreateRefused: Error {}
-
-    func testResendCreatesFirstThenClosesEarlierLinksWithTheNewId() async throws {
-        var steps: [String] = []
-        let result = try await InvitationDocument.resend(create: {
-            steps.append("create")
-            return "TEST-NEW"
-        }, closeEarlier: { newId in
-            steps.append("close:\(newId)")
-            return InvitationCloseResult(closed: 2)
-        })
-        XCTAssertEqual(steps, ["create", "close:TEST-NEW"])
-        XCTAssertEqual(result.invitationId, "TEST-NEW")
-        XCTAssertEqual(result.closed.closed, 2)
-    }
-
-    func testRefusedCreateClosesNothing() async {
-        var closeCalled = false
-        do {
-            _ = try await InvitationDocument.resend(create: {
-                throw CreateRefused()
-            }, closeEarlier: { _ in
-                closeCalled = true
-                return InvitationCloseResult()
-            })
-            XCTFail("a refused create must throw")
-        } catch {
-            XCTAssertTrue(error is CreateRefused)
-        }
-        XCTAssertFalse(closeCalled, "the earlier links must keep working when the new invitation was not created")
-    }
-
-    func testClosableIdsSkipTheNewInvitationAndUsedOnes() {
-        let rows: [(id: String, isUsed: Bool)] = [
-            (id: "TEST-OLD-1", isUsed: false),
-            (id: "test-new", isUsed: false),
-            (id: "TEST-OLD-2", isUsed: true),
-            (id: "TEST-OLD-3", isUsed: false),
-        ]
-        XCTAssertEqual(InvitationDocument.closableInvitationIds(rows, excluding: "TEST-NEW"), ["TEST-OLD-1", "TEST-OLD-3"])
-    }
-
     // MARK: refusals
 
     /// 1.32.0 `invitationReadErrorIsSkippable`: a clean-up skips only a permission-denied invitation read.
@@ -149,34 +105,6 @@ final class Rulebook1311Tests: XCTestCase {
         XCTAssertTrue(InvitationDocument.readErrorIsSkippable(NSError(domain: "FIRFirestoreErrorDomain", code: 7)))
         XCTAssertFalse(InvitationDocument.readErrorIsSkippable(NSError(domain: "FIRFirestoreErrorDomain", code: 14)), "unavailable is rethrown")
         XCTAssertFalse(InvitationDocument.readErrorIsSkippable(NSError(domain: NSURLErrorDomain, code: NSURLErrorNotConnectedToInternet)))
-        // A refused mark (a write) is still counted as refused.
-        XCTAssertTrue(InvitationDocument.isPermissionDenied(NSError(domain: "FIRFirestoreErrorDomain", code: 7)))
-    }
-
-    // MARK: what the person is told
-
-    func testSummaryCountsClosedLinksForAnAdmin() {
-        XCTAssertEqual(InvitationDocument.closeSummary(InvitationCloseResult(closed: 2)), "Closed 2 earlier links.")
-        XCTAssertEqual(InvitationDocument.closeSummary(InvitationCloseResult(closed: 1)), "Closed 1 earlier link.")
-        XCTAssertEqual(InvitationDocument.closeSummary(InvitationCloseResult()), "No earlier links to close.")
-    }
-
-    func testSummaryCountsRefusedAndFailedMarks() {
-        XCTAssertEqual(
-            InvitationDocument.closeSummary(InvitationCloseResult(closed: 1, refused: 1, failed: 2)),
-            "Closed 1 earlier link. 1 earlier link could not be closed (not yours to close). 2 earlier links could not be closed; try again."
-        )
-        XCTAssertEqual(
-            InvitationDocument.closeSummary(InvitationCloseResult(lookupFailed: true)),
-            "Couldn't check for earlier links; they may still work."
-        )
-    }
-
-    func testOperativesManagerIsToldOthersLinksMayStillWork() {
-        XCTAssertEqual(
-            InvitationDocument.closeSummary(InvitationCloseResult(closed: 1, ownLinksOnly: true)),
-            "Closed 1 earlier link. Links sent by others (for example an admin) may still work."
-        )
     }
 
     // MARK: call sites
@@ -205,9 +133,8 @@ final class Rulebook1311Tests: XCTestCase {
         )
         XCTAssertFalse(source.contains(#"?? "System""#), "invitedBy must name the sender (rules: invitationSentByCaller)")
         XCTAssertFalse(source.contains("currentUser?.email ?? "), "invitedBy is the sign-in email or uid, never the profile email")
-        // All three resend paths create first and close after (`InvitationDocument.resend`).
-        XCTAssertEqual(source.components(separatedBy: "InvitationDocument.resend(create:").count - 1, 3)
-        XCTAssertEqual(source.components(separatedBy: "InvitationDocument.signedInSenderField()").count - 1, 3)
-        XCTAssertEqual(source.components(separatedBy: "InvitationDocument.closeSummary(").count - 1, 3)
+        // All three resend paths ask the same one (RULEBOOK 1.190.0 `resendInvitationPlan`), which names the sender itself.
+        XCTAssertEqual(source.components(separatedBy: "ResendInvitation.invitationId(for: user, organizationId: openOrgId").count - 1, 3)
+        XCTAssertFalse(source.contains("collection(\"invitations\")"))
     }
 }
