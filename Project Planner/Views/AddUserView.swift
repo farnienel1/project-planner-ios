@@ -1790,15 +1790,12 @@ struct AddUserView: View {
                 utrNumber: canEnterTaxIds ? utrNumber : nil,
                 afterPersonSaved: { newUserId in
                     guard !formerToLink.isEmpty else { return }
-                    let write = FormerPersonLink.writeFields(
+                    let saves = FormerPersonLink.saves(
                         personId: newUserId, formerPeople: formerToLink, people: formerLinkPeople,
                         actorUserId: LocalLayoutPreferences.signedInUserId ?? ""
                     )
-                    if let write {
-                        if await firebaseBackend.linkFormerPeople(write, to: newUserId) { return }
-                    } else if formerLinkPeople != nil {
-                        return // Nothing is left to link: every old id is somebody's now.
-                    }
+                    // No saves: nothing is left to link, every old id is somebody's now.
+                    if formerLinkPeople != nil, let saves, await firebaseBackend.linkFormerPeople(saves, to: newUserId) { return }
                     formerLinkNote = FormerPersonLink.failedNote
                 }
             )

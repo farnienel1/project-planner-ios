@@ -2,9 +2,9 @@
 //  FormerPersonLink.swift
 //  Project Planner
 //
-//  Owner list point 172 (RULEBOOK 1.59.0, 1.187.0 and 1.192.0 §11): somebody added again with the email of a deleted person
+//  Owner list point 172 (RULEBOOK 1.59.0, 1.187.0, 1.192.0 and 1.196.1 §11): somebody added again with the email of a deleted person
 //  can get that person's old bookings, leave and history, as in the website's Add user (`AddUserScreen`). Who is offered
-//  (`formerPeopleForEmail`) and which ids are linked (`formerPersonLinkWriteFields`) are the packed script's.
+//  (`formerPeopleForEmail`) and which ids are linked, in which saves (`formerPersonLinkSaves`), are the packed script's.
 //
 
 import Foundation
@@ -17,6 +17,9 @@ struct FormerLinkPeople {
 }
 
 enum FormerPersonLink {
+    /// One save: the ids to add to the new person's `formerUserIds`, and who wrote it.
+    typealias Save = (ids: [String], set: [String: Any])
+
     static var title: String { word("FORMER_PERSON_LINK_TITLE", "This email belonged to a former person") }
     static var linkLabel: String { word("FORMER_PERSON_LINK_ACTION", "Link their old records") }
     static var skipLabel: String { word("FORMER_PERSON_LINK_SKIP", "Keep separate") }
@@ -28,16 +31,17 @@ enum FormerPersonLink {
         CanonicalBusinessEngine.constant(name, as: String.self) ?? fallback
     }
 
-    /// Whether the packed script leaves out an old id that is a colleague's Operatives entry (1.192.0). An older one would
-    /// link it, and the new person would see that colleague's bookings: then nothing is offered. Asked with made-up ids.
+    /// Whether the packed script gives the saves the security rules accept (`formerPersonLinkSaves`, 1.196.1) and leaves out
+    /// an old id that is a colleague's Operatives entry (1.192.0). With an older one the link would be refused, or the new
+    /// person would see that colleague's bookings: then nothing is offered. Asked with made-up ids.
     static let leavesOutColleaguesEntries: Bool = {
-        let write = writeFields(
+        let answer = saves(
             personId: "new",
             formerPeople: [["id": "old", "displayName": "TEST", "email": "a@site.test", "personIds": ["old", "entry"]]],
             people: FormerLinkPeople(roster: [], operatives: [["id": "entry", "email": "b@site.test"]]),
             actorUserId: "admin"
         )
-        return write?.ids == ["old"]
+        return answer?.map { $0.ids } == [["old"]]
     }()
 
     /// `formerPeopleForEmail`: the former people on this email who still have an id nobody goes by. `operatives` nil: the
@@ -57,19 +61,30 @@ enum FormerPersonLink {
             ?? "A former person used this email before they were deleted. Link their old bookings, leave and history to this person?"
     }
 
-    /// `formerPersonLinkWriteFields`: the ids to add to the new person's `formerUserIds`, and who wrote it. `people` nil:
-    /// they could not be read (`rosterUnread`), and then nothing is linked.
-    static func writeFields(
+    /// `formerPersonLinkSaves`: the saves in the order to make them, none when nothing is to be linked. `people` nil: they
+    /// could not be read (`rosterUnread`), and then nothing is linked. Nil when the script gives no answer.
+    static func saves(
         personId: String, formerPeople: [[String: Any]], people: FormerLinkPeople?, actorUserId: String
-    ) -> (ids: [String], set: [String: Any])? {
+    ) -> [Save]? {
         let input: [String: Any] = [
             "person": ["id": personId], "formerPeople": formerPeople, "roster": people?.roster ?? [],
             "operatives": people?.operatives ?? [], "rosterUnread": people == nil, "actorUserId": actorUserId, "platform": "ios",
         ]
-        guard let answer = CanonicalBusinessEngine.callJSON("formerPersonLinkWriteFields", arguments: [input]) as? [String: Any],
-              let ids = (answer["arrayUnion"] as? [String: Any])?["formerUserIds"] as? [String], !ids.isEmpty,
-              let set = answer["set"] as? [String: Any] else { return nil }
-        return (ids, set)
+        guard let answer = CanonicalBusinessEngine.callJSON("formerPersonLinkSaves", arguments: [input]) as? [[String: Any]] else {
+            return nil
+        }
+        var out: [Save] = []
+        for save in answer {
+            guard let ids = (save["arrayUnion"] as? [String: Any])?["formerUserIds"] as? [String], !ids.isEmpty,
+                  let set = save["set"] as? [String: Any] else { return nil }
+            out.append((ids, set))
+        }
+        return out
+    }
+
+    /// One save after the other, the next only when the one before it was accepted: the first refusal stops the rest.
+    static func make(_ saves: [Save], write: (Save) async throws -> Void) async throws {
+        for save in saves { try await write(save) }
     }
 
     /// `FormerPersonLinkEntry` of an `operatives` document: `id` is the document's id, the rest as stored.
@@ -159,15 +174,18 @@ extension FirebaseBackend {
         )
     }
 
-    /// The website's link write: `arrayUnion` onto the new person's `formerUserIds` (accepting the invitation copies them
-    /// onto the account). False when it was not made: the person stays added, and Data health can still link them.
-    func linkFormerPeople(_ write: (ids: [String], set: [String: Any]), to userId: String) async -> Bool {
-        var fields = write.set
-        fields["formerUserIds"] = FieldValue.arrayUnion(write.ids)
-        fields["updatedAt"] = FieldValue.serverTimestamp()
+    /// The website's link saves: `arrayUnion` onto the new person's `formerUserIds` (accepting the invitation copies them
+    /// onto the account). False when one was not made: the person stays added, what is linked by then stays, and Data
+    /// health can still link the rest.
+    func linkFormerPeople(_ saves: [FormerPersonLink.Save], to userId: String) async -> Bool {
         do {
-            try await FirestoreWriteAck.run(timeoutSeconds: Self.formerLinkReadSeconds) {
-                try await self.db.collection("users").document(userId).updateData(fields)
+            try await FormerPersonLink.make(saves) { save in
+                var fields = save.set
+                fields["formerUserIds"] = FieldValue.arrayUnion(save.ids)
+                fields["updatedAt"] = FieldValue.serverTimestamp()
+                try await FirestoreWriteAck.run(timeoutSeconds: Self.formerLinkReadSeconds) {
+                    try await self.db.collection("users").document(userId).updateData(fields)
+                }
             }
             return true
         } catch {
