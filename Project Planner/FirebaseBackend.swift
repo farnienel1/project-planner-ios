@@ -13529,7 +13529,7 @@ extension FirebaseBackend {
         for index in filled.indices {
             guard let path = filled[index].pictureToLoad else { continue }
             if loaded[path] == nil {
-                let orgId = normalizedOrganizationId(currentOrganization?.id ?? "")
+                let orgId = normalizedOrganizationId(currentOrganization?.firestoreDocumentId ?? "")
                 guard !orgId.isEmpty else {
                     throw NSError(domain: "FirebaseBackend", code: 400, userInfo: [NSLocalizedDescriptionKey: "Organization ID is missing."])
                 }
