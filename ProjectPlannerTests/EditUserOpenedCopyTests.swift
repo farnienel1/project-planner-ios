@@ -40,6 +40,25 @@ final class EditUserOpenedCopyTests: XCTestCase {
         XCTAssertEqual(UserIdentityDraft(saved), cleared, "after the save the boxes are what is stored")
     }
 
+    /// A box changed and changed back is no change: what differs when Save is pressed is sent, not what was touched.
+    func testChangedAndChangedBackIsNotSent() {
+        let opened = UserIdentityDraft(person(mobile: "111"))
+        let stored = UserIdentityDraft(person(mobile: "222"))
+        var typed = opened
+        typed.mobile = "333"
+        typed.mobile = "111"
+        XCTAssertEqual(typed, opened, "Save is off again")
+        typed.firstName = "Samuel"
+        XCTAssertEqual(typed.applied(since: opened, onto: stored).mobile, "222", "the colleague's number stays")
+        var none = UserPermissions(manager: true)
+        let baseline = none
+        none.projects.toggle()
+        none.projects.toggle()
+        var theirs = baseline
+        theirs.projects.toggle()
+        XCTAssertEqual(UserPermissionsDraftMerge.applyingEdits(from: baseline, to: none, onto: theirs), theirs)
+    }
+
     func testTheRateKeepsItsBasis() {
         var hourly = person(mobile: nil)
         hourly.payBasis = "hourly"
