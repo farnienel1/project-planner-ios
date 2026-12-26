@@ -90,4 +90,11 @@ final class Audit3LeaveWarningsTests: XCTestCase {
     func testTheDayInAClashMessageDoesNotFollowThePhonesLanguage() throws {
         XCTAssertEqual(WarningsComputation.formatDay(try moment("2026-12-29", 9, 0)), "29 Dec 2026")
     }
+
+    func testARefusedDismissalOrApprovalSaysSo() throws {
+        let view = try source("Views/WarningsDetailView.swift")
+        XCTAssertTrue(view.contains("if !succeeded { refreshMessage = Self.notSavedMessage }"))
+        XCTAssertTrue(view.contains("approveWarning(warning, onRefused: { refreshMessage = Self.notSavedMessage })"))
+        XCTAssertTrue(try source("Core/WarningResolutionStore.swift").contains("Task { @MainActor in onRefused?() }"))
+    }
 }

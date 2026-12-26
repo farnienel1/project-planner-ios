@@ -622,7 +622,7 @@ final class FeedbackCenterTests: XCTestCase {
         ("Views/OperativeAnnualLeaveViews.swift", "let result = await holidayStore.rejectBooking(booking, rejectedByUserId: uid)", "Feedback.play(result, success: .leaveDeclined)", 80),
         ("Views/OperativeAnnualLeaveViews.swift", "successMessage = \"Annual leave booked.\"", "pendingSync: holidayStore.isPendingSync(booking), success: .leaveBooked", 300),
         // warnings
-        ("Views/WarningsDetailView.swift", "if !warningsService.approveWarning(warning) {", "FeedbackDecision.warningResolved(remainingActiveCount: warningsService.activeWarnings.count)", 400),
+        ("Views/WarningsDetailView.swift", "if !warningsService.approveWarning(warning, onRefused: {", "FeedbackDecision.warningResolved(remainingActiveCount: warningsService.activeWarnings.count)", 400),
         ("Views/WarningsDetailView.swift", "dismissedAny = true", "FeedbackDecision.warningResolved(remainingActiveCount: warningsService.activeWarnings.count)", 600),
         // timesheets
         ("Views/InvoicingView.swift", "let refusal = await answer.value", "Feedback.play(FeedbackDecision.event(refusal: refusal, success: .timesheetSigned))", 800),

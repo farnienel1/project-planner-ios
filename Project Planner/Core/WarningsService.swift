@@ -853,9 +853,9 @@ class WarningsService: ObservableObject {
     /// Approve a booking clash so it is noted on the weekly report (`clashApprovalWrites`). Staff only:
     /// the store refuses anyone `canViewStaffWarnings` says no to.
     @discardableResult
-    func approveWarning(_ warning: Warning) -> Bool {
+    func approveWarning(_ warning: Warning, onRefused: (@MainActor @Sendable () -> Void)? = nil) -> Bool {
         guard warning.requiresWeeklyReportApproval else { return false }
-        guard resolutionStore.approve(warning) else { return false }
+        guard resolutionStore.approve(warning, onRefused: onRefused) else { return false }
         refreshActiveFromGenerated()
         WarningsRefreshHelper.postWarningsCountDidChange()
         return true

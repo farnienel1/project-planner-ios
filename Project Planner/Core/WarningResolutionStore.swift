@@ -389,13 +389,14 @@ final class WarningResolutionStore: ObservableObject {
         return true
     }
 
-    /// A clash approval: `clashApprovalWrites`, both documents in one batch. Online only (the screen checks).
+    /// A clash approval: `clashApprovalWrites`, both documents in one batch. Online only (the screen checks). `onRefused`
+    /// runs when the server refuses it.
     @discardableResult
-    func approve(_ warning: Warning) -> Bool {
+    func approve(_ warning: Warning, onRefused: (@MainActor @Sendable () -> Void)? = nil) -> Bool {
         guard canWrite else { return false }
         guard Self.clashBookingIds(warning) != nil else { return approve(warning.resolutionKey) }
         guard let organizationId, let uid = Auth.auth().currentUser?.uid else { return false }
-        return commitClashApproval(warning, organizationId: organizationId, uid: uid)
+        return commitClashApproval(warning, organizationId: organizationId, uid: uid, onRefused: onRefused)
     }
 
     /// Dismiss one non-cluster row: `warningResolutions/{resolutionKey}` with status dismissed. `completion` gets
@@ -568,7 +569,8 @@ final class WarningResolutionStore: ObservableObject {
     private func commitClashApproval(
         _ warning: Warning,
         organizationId: String,
-        uid: String
+        uid: String,
+        onRefused: (@MainActor @Sendable () -> Void)? = nil
     ) -> Bool {
         let pairs = Self.clashApprovalPairs(warning)
         let ownKey: String? = warning.operativeClash == nil ? warning.resolutionKey : nil
@@ -605,6 +607,7 @@ final class WarningResolutionStore: ObservableObject {
         batch.commit { error in
             if let error {
                 print("🔥🔥🔥 DEBUG: clash approval write failed: \(error.localizedDescription)")
+                Task { @MainActor in onRefused?() }
             }
         }
         return true
