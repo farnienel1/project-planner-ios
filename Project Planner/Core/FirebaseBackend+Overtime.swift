@@ -26,13 +26,30 @@ nonisolated struct OvertimeReturnRefused: LocalizedError {
 
 /// The person's own ✓ ✕ ⚙ on a booking somebody else changed or deleted while it was on the screen: nothing was written.
 nonisolated struct OvertimeBookingChangedMeanwhile: LocalizedError {
-    var errorDescription: String? { "Somebody else changed this booking in the meantime. Nothing was saved. Look at it and try again." }
+    var errorDescription: String? {
+        CanonicalBusinessEngine.overtimeText(
+            "OVERTIME_BOOKING_CHANGED_MEANWHILE_MESSAGE",
+            fallback: "Somebody else changed this booking in the meantime. Nothing was saved. Look at it and try again."
+        )
+    }
 
     /// Nil while `stored` still is the booking `shown` (`overtimeLineIsStale`).
     static func refusal(shown: OvertimeBookingInput, stored: OvertimeBookingInput?) -> OvertimeBookingChangedMeanwhile? {
         let fingerprint = CanonicalBusinessEngine.overtimeBookingFingerprint(shown)
         return CanonicalBusinessEngine.overtimeLineIsStale(storedFingerprint: fingerprint, booking: stored) ? OvertimeBookingChangedMeanwhile() : nil
     }
+
+    /// `stored` is what `plan` itself wrote: the booking as it left it, or gone when it deletes it.
+    static func isWritten(by plan: OvertimeDirectPlan, stored: OvertimeBookingInput?) -> Bool {
+        if plan.bookingDelete != nil { return stored == nil }
+        guard let fingerprint = plan.reviewWrite.fields["fingerprint"] as? String else { return false }
+        return !CanonicalBusinessEngine.overtimeLineIsStale(storedFingerprint: fingerprint, booking: stored)
+    }
+}
+
+/// Whether a run of a transaction before this one got as far as its writes.
+nonisolated private final class OvertimeWriteAttempt: @unchecked Sendable {
+    var written = false
 }
 
 /// What a Return returned, sent back to the person and left out (1.33.0), and the script's `message`.
@@ -453,7 +470,8 @@ extension FirebaseBackend {
     }
 
     /// As in a Return: the booking is read in the transaction that writes, and one that is no longer the booking shown
-    /// (`overtimeLineIsStale`) is left as it is (web `applyDirectOvertime`).
+    /// (`overtimeLineIsStale`) is left as it is (web `applyDirectOvertime`). When the answer to a save is lost, Firestore
+    /// runs these steps again and reads this press's own write: a booking that is now as this press left it is saved.
     nonisolated private static func runDirectOvertime(
         db: Firestore,
         org: DocumentReference,
@@ -462,18 +480,24 @@ extension FirebaseBackend {
         uid: String?
     ) async throws {
         let bookingRef = org.collection(booking.collection).document(booking.id)
+        let attempt = OvertimeWriteAttempt()
         _ = try await db.runTransaction { transaction, errorPointer -> Any? in
-            let snap: DocumentSnapshot
+            var stored: OvertimeBookingInput?
             do {
-                snap = try transaction.getDocument(bookingRef)
+                stored = Self.storedOvertimeBooking(collection: booking.collection, try transaction.getDocument(bookingRef))
             } catch {
-                errorPointer?.pointee = error as NSError
-                return nil
+                // The rules refuse somebody who may not see every booking a booking that is gone, or is theirs no more.
+                guard Self.isPermissionDenied(error) else {
+                    errorPointer?.pointee = error as NSError
+                    return nil
+                }
             }
-            if let refused = OvertimeBookingChangedMeanwhile.refusal(shown: booking, stored: Self.storedOvertimeBooking(collection: booking.collection, snap)) {
+            if let refused = OvertimeBookingChangedMeanwhile.refusal(shown: booking, stored: stored) {
+                if attempt.written, OvertimeBookingChangedMeanwhile.isWritten(by: plan, stored: stored) { return nil }
                 errorPointer?.pointee = refused as NSError
                 return nil
             }
+            attempt.written = true
             if let delete = plan.bookingDelete {
                 var tombstone = delete.tombstone
                 tombstone["deletedAt"] = FieldValue.serverTimestamp()

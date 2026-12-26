@@ -338,6 +338,29 @@ final class Rulebook1330OvertimeTests: XCTestCase {
         XCTAssertNotNil(OvertimeBookingChangedMeanwhile.refusal(shown: shown, stored: nil))
     }
 
+    /// The answer to a save is lost and its steps run again: the booking as this press left it is saved, one that somebody
+    /// else changed is not (web `applyDirectOvertime`).
+    func testAnOwnChangeWhoseAnswerWasLostIsNotSomebodyElsesChange() throws {
+        let late = booking("TEST-B1", "2026-11-04", "07:30", "18:00")
+        let trimmed = try XCTUnwrap(CanonicalBusinessEngine.overtimeDirectWrites(
+            late, action: .strike, userId: "TEST-sam", reviewerId: "TEST-sam", organization: org
+        ))
+        let end = try XCTUnwrap(trimmed.bookingWrite?.set["workEndTime"] as? String)
+        var left = late
+        left.workEndTime = end
+        XCTAssertNotNil(OvertimeBookingChangedMeanwhile.refusal(shown: late, stored: left))
+        XCTAssertTrue(OvertimeBookingChangedMeanwhile.isWritten(by: trimmed, stored: left))
+        XCTAssertFalse(OvertimeBookingChangedMeanwhile.isWritten(by: trimmed, stored: booking("TEST-B1", "2026-11-04", "07:30", "20:00")))
+        XCTAssertFalse(OvertimeBookingChangedMeanwhile.isWritten(by: trimmed, stored: nil))
+
+        let sunday = booking("TEST-B4", "2026-11-08", "08:00", "12:00")
+        let removed = try XCTUnwrap(CanonicalBusinessEngine.overtimeDirectWrites(
+            sunday, action: .strike, userId: "TEST-sam", reviewerId: "TEST-sam", organization: org
+        ))
+        XCTAssertTrue(OvertimeBookingChangedMeanwhile.isWritten(by: removed, stored: nil))
+        XCTAssertFalse(OvertimeBookingChangedMeanwhile.isWritten(by: removed, stored: sunday))
+    }
+
     /// RULEBOOK 1.159.0 (P573): the same queued change replayed twice gives the same row, so nobody is told twice.
     func testAReplayedChangeGivesTheSameReopenRow() throws {
         let b1 = booking("TEST-B1", "2026-11-04", "06:30", "14:00")
