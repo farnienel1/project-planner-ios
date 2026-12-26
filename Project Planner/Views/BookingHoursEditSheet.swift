@@ -592,6 +592,8 @@ struct OperativeCustomHoursSheet: View {
     var editingStoredSlot: TimeSlot? = nil
     /// Save with a named slot chosen (Full day, or the stored AM / PM): the slot, `isBreakRemoved` and the rate.
     var onSaveNamedSlot: ((_ slot: TimeSlot, _ isBreakRemoved: Bool, _ otMultiplier: Double?) -> Void)? = nil
+    /// Point 168: "Move to another job" on Daily Overview's Edit booking (`withJobMove`). Nil elsewhere.
+    var jobMove: BookingJobMoveCard? = nil
     /// The slot chip picked on screen; nil until one is tapped (the stored slot then shows).
     @State private var pickedSlot: TimeSlot? = nil
     /// The times under Custom when another chip was picked, put back when Custom is picked again (RULEBOOK §4.3: picking a
@@ -1237,6 +1239,10 @@ struct OperativeCustomHoursSheet: View {
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
+            if let jobMove {
+                PPSheetSectionTitle("Job")
+                jobMove
+            }
             PPSheetSectionTitle("Hours")
             slotChoiceCard
             hoursCard
@@ -1301,6 +1307,12 @@ struct OperativeCustomHoursSheet: View {
         var copy = self
         copy.editingStoredSlot = stored
         copy.onSaveNamedSlot = onSaveNamedSlot
+        return copy
+    }
+
+    func withJobMove(_ card: BookingJobMoveCard) -> Self {
+        var copy = self
+        copy.jobMove = card
         return copy
     }
 

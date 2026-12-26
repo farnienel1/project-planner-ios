@@ -473,7 +473,9 @@ class ManagerScheduleStore: ObservableObject {
         // 1.33.1: every save is bounded by a session (Quick Add, My Schedule and Daily Overview passed none, so the
         // write waited 15 s for the server and the organisation check had no limit at all).
         let session = session ?? BookingWriteSession(organizationId: orgId)
-        if let refusal = writeRefusal(booking) {
+        // Both the job it was on and the job it moves to must be the viewer's, as `BookingStore.updateBooking`.
+        let movedFrom = managerSiteBookings.first { $0.id == booking.id && $0.storedLocationId != booking.storedLocationId }
+        if let refusal = writeRefusal(booking) ?? movedFrom.flatMap({ writeRefusal($0) }) {
             errorMessage = refusal
             return .refused(refusal)
         }

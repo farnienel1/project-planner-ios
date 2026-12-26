@@ -63,6 +63,8 @@ struct DailyOverviewView: View {
     @State private var showingPastBookings = false
     @State private var showingBookLabour = false
     @State private var bookingEditTarget: DailyOverviewEditTarget?
+    /// Point 168: the job picked under "Move to another job" on the open Edit booking; written with its Save.
+    @State private var bookingMoveJob: Project?
     /// Why a labour booking delete did not happen (refused or offline), shown once the edit sheet has closed.
     @State private var labourDeleteRefusalMessage: String?
     /// Why an Edit booking save did not happen, shown once the sheet has closed.
@@ -931,6 +933,7 @@ struct DailyOverviewView: View {
         locationTitle: String,
         documents: RowDocuments
     ) {
+        bookingMoveJob = nil
         switch row.kind {
         case "operative":
             guard let booking = row.bookingId.flatMap({ documents.labour[$0] }) else { return }
@@ -1012,6 +1015,7 @@ struct DailyOverviewView: View {
 
         if canEditRow, let booking {
             Button {
+                bookingMoveJob = nil
                 bookingEditTarget = .manager(booking: booking, locationTitle: locationTitle, personName: row.name)
             } label: {
                 content
@@ -1207,6 +1211,9 @@ private extension DailyOverviewView {
                     namedSlot: slot
                 )
             }
+            .withJobMove(jobMoveCard(
+                currentTitle: "\(project.jobNumber) \(project.siteName)", currentJobId: booking.projectId, collection: "bookings"
+            ))
         case .manager(let booking, let locationTitle, let personName):
             let managerChoice = booking.hoursEditChoice(policy: firebaseBackend.payrollPolicy(for: booking.date))
             let managerOpened = ScheduleBookingEditSave.openedTimes(
@@ -1258,6 +1265,9 @@ private extension DailyOverviewView {
                     namedSlot: slot
                 )
             }
+            .withJobMove(jobMoveCard(
+                currentTitle: locationTitle, currentJobId: booking.locationId, collection: "managerSiteBookings"
+            ))
         case .subcontractor(let booking, _, _):
             SubcontractorBookingEditSheet(
                 booking: booking,
@@ -1270,6 +1280,29 @@ private extension DailyOverviewView {
             .environmentObject(firebaseBackend)
             .environmentObject(subcontractorStore)
         }
+    }
+
+    /// Point 168: "Move to another job" with the jobs this person may book onto (`bookableJobs`), as the website.
+    private func jobMoveCard(currentTitle: String, currentJobId: UUID?, collection: String) -> BookingJobMoveCard {
+        BookingJobMoveCard(
+            currentTitle: currentTitle,
+            currentJobId: currentJobId,
+            jobs: {
+                WorkAccess.bookableWorks(
+                    from: projectStore.projects + projectStore.smallWorks,
+                    catalogue: .all,
+                    userStore: userStore,
+                    operativeStore: operativeStore,
+                    bookingStore: bookingStore,
+                    managerBookings: managerScheduleStore.managerSiteBookings,
+                    taskStore: taskStore,
+                    bookingCollection: collection
+                )
+            },
+            disabledReason: OfflinePolicy.isEnabled(.moveBookingToJob, isOnline: smartCache.isOnline)
+                ? nil : OfflinePolicy.onlineOnlyMessage,
+            chosen: $bookingMoveJob
+        )
     }
 
     /// Bookings already live on the observable stores, so the list updates without a new view identity.
@@ -1307,6 +1340,14 @@ private extension DailyOverviewView {
         namedSlot: TimeSlot? = nil,
         openedTimes: (start: String, end: String)? = nil
     ) {
+        let personName = rosterNameForLabourBooking(
+            operativeId: booking.operativeId,
+            operatives: operativeStore.allOperatives,
+            users: userStore.bookingNameUsers
+        )
+        let moveJob = bookingMoveJob
+        bookingMoveJob = nil
+        if moveJob != nil, refusedMoveWithoutSignal(person: personName, day: booking.date) { return }
         // RULEBOOK 1.32.0 §25 (review fix r274) `overtimeMultiplierMoveFields`: the rate on screen is kept on every
         // save (a rate equal to the organisation's is removed, never stored); a rate not on screen keeps the stored one.
         let savedRate = CanonicalBusinessEngine.savedOtMultiplierOverride(
@@ -1316,7 +1357,7 @@ private extension DailyOverviewView {
             on: booking.date
         )
         // RULEBOOK 1.160.0 §4.3 `editSlotSave`, as Scheduling: unchanged hours keep the stored slot, times and break.
-        let updated: Booking
+        var updated: Booking
         if let namedSlot {
             updated = ScheduleBookingEditSave.labourNamedSlot(
                 booking,
@@ -1334,18 +1375,15 @@ private extension DailyOverviewView {
                 openedTimes: openedTimes
             )
         }
-        // RULEBOOK 1.16.0 §5, §9: when the slot or times change, leave on that day is ticked or dropped first.
+        if let moveJob { updated = BookingJobMove.moved(updated, to: moveJob) }
+        // RULEBOOK 1.16.0 §5, §9: when the slot, times or job change, leave on that day is ticked or dropped first.
         let asksOnWheels = namedSlot == nil
             && ScheduleBookingEditSave.asksAboutLeave(booking, saved: updated, start: start, end: end)
         let timesChanged = updated.timeSlot != booking.timeSlot
             || updated.workStartTime != booking.workStartTime
             || updated.workEndTime != booking.workEndTime
             || asksOnWheels
-        let personName = rosterNameForLabourBooking(
-            operativeId: booking.operativeId,
-            operatives: operativeStore.allOperatives,
-            users: userStore.bookingNameUsers
-        )
+            || moveJob != nil
         let rows = timesChanged ? BookingLeaveConflictItems.items(
             for: updated,
             personName: personName,
@@ -1365,6 +1403,13 @@ private extension DailyOverviewView {
         }
     }
 
+    /// True, with "Booking not saved" and why, when the signal went after a job was picked: nothing is written or queued.
+    private func refusedMoveWithoutSignal(person: String, day: Date) -> Bool {
+        guard !OfflinePolicy.isEnabled(.moveBookingToJob, isOnline: smartCache.isOnline) else { return false }
+        bookingEditRefusalMessage = BookingNotSavedOnceUncovered.text(OfflinePolicy.onlineOnlyMessage, person: person, day: day)
+        return true
+    }
+
     func saveManagerBookingEdit(
         booking: ManagerSiteBooking,
         start: String,
@@ -1374,6 +1419,10 @@ private extension DailyOverviewView {
         namedSlot: TimeSlot? = nil,
         openedTimes: (start: String, end: String)? = nil
     ) {
+        let personName = userStore.organizationUsers.first { $0.id == booking.userId }?.fullName ?? "This person"
+        let moveJob = bookingMoveJob
+        bookingMoveJob = nil
+        if moveJob != nil, refusedMoveWithoutSignal(person: personName, day: booking.date) { return }
         // RULEBOOK 1.160.0 §4.3 `editSlotSave`, as `saveOperativeBookingEdit`.
         var updated: ManagerSiteBooking
         if let namedSlot {
@@ -1395,13 +1444,14 @@ private extension DailyOverviewView {
             rateShown: true,
             on: booking.date
         )
+        if let moveJob { updated = BookingJobMove.moved(updated, to: moveJob) }
         let asksOnWheels = namedSlot == nil
             && ScheduleBookingEditSave.asksAboutLeave(booking, saved: updated, start: start, end: end)
         let timesChanged = updated.timeSlot != booking.timeSlot
             || updated.workStartTime != booking.workStartTime
             || updated.workEndTime != booking.workEndTime
             || asksOnWheels
-        let personName = userStore.organizationUsers.first { $0.id == booking.userId }?.fullName ?? "This person"
+            || moveJob != nil
         let rows = timesChanged ? BookingLeaveConflictItems.items(
             for: updated,
             personName: personName,
