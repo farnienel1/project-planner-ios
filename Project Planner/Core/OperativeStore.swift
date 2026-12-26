@@ -17,6 +17,9 @@ class OperativeStore: ObservableObject {
         didSet {
             JobAccessContext.updateOperatives(operatives)
             RulebookCatalogueOperativeSnapshot.update(operatives)
+            StoredDateReads.operativeNames = Dictionary(
+                operatives.map { ($0.documentId.lowercased(), $0.fullName) }, uniquingKeysWith: { first, _ in first }
+            )
             revision &+= 1
             scheduleCataloguePayOverlay()
         }

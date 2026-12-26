@@ -513,8 +513,6 @@ struct OrganisationInvoicingSettingsView: View {
         .opacity(enabled ? 1 : 0.45)
     }
 
-    /// Point 108 (26 Dec): a second run saved with no days is shown as not set, so the strip under it says how many days are
-    /// not covered, as on the website. It used to be filled in as the 16th to the 31st.
     /// The settings as the page shows them, as its draft and as its opened value together.
     private func show(_ settings: OrganizationInvoicingSettings) {
         draft = settings
@@ -525,6 +523,8 @@ struct OrganisationInvoicingSettingsView: View {
         baseline = draft
     }
 
+    /// Point 108 (26 Dec): a second run saved with no days is shown as not set, so the strip under it says how many days are
+    /// not covered, as on the website. It used to be filled in as the 16th to the 31st.
     private func ensureTwoDateRanges() {
         guard draft.paymentRunMode == .dateRanges else { return }
         if draft.paymentRunDateRanges.count >= 2 {

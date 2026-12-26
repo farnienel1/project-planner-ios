@@ -123,6 +123,36 @@ final class OtherCompanyPayTests: XCTestCase {
         XCTAssertEqual(gate([own], VisitorPayReadiness(failedIds: ["u-vis"])).status, .ready)
     }
 
+    // MARK: The signed-in person's level here
+
+    /// An admin here whose row on the people list still has the level of their own company: whose pay is read follows the
+    /// profile they use here, so a report never waits for pay nobody asked for.
+    func testPayIsReadForTheLevelHere() {
+        var listed = person("U-ME", home: "TEST-B")
+        listed.formerUserIds = ["U-OLD"]
+        var session = person("U-ME", home: nil)
+        session.role = .admin
+        session.permissions = UserPermissions(adminAccess: true)
+        let vic = person(home: "TEST-B")
+        func plan(_ reader: AppUser) -> RulebookPayProfileReadPlan {
+            let roster = [listed, vic].map(\.payAccessSubject)
+            return CanonicalBusinessEngine.payProfileReadPlan(viewer: reader.payAccessSubject, subjects: [vic.payAccessSubject], roster: roster)
+        }
+        XCTAssertEqual(plan(listed), .documents(["U-ME"]))
+        let reader = OtherCompanyPay.reader(listed: listed, session: session, organizationId: open)
+        XCTAssertEqual(plan(reader), .all)
+        XCTAssertEqual(reader.formerUserIds, ["U-OLD"], "who they are stays as listed")
+        XCTAssertTrue(OtherCompanyPay.levelChanged(from: listed, to: session))
+
+        // In their own company there is no such profile, and one of somebody else or of another company is never used.
+        XCTAssertEqual(OtherCompanyPay.reader(listed: listed, session: nil, organizationId: open), listed)
+        XCTAssertEqual(OtherCompanyPay.reader(listed: vic, session: session, organizationId: open), vic)
+        XCTAssertEqual(OtherCompanyPay.reader(listed: listed, session: session, organizationId: "TEST-C"), listed)
+        var seen = listed
+        seen.lastSeenAt = date("2026-11-02")
+        XCTAssertFalse(OtherCompanyPay.levelChanged(from: listed, to: seen), "nothing is read again for another change")
+    }
+
     // MARK: Edit user
 
     func testARateNeedsATypeHere() {

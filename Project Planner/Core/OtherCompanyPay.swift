@@ -104,6 +104,24 @@ enum OtherCompanyPay {
         }
     }
 
+    /// The signed-in person as whose pay is read for: `listed`, their row on the people list, with the level and toggles of
+    /// their own profile here (`session`, the phone's profile while their own company is another one). The list can have
+    /// those of their own company, and a report opened as an admin would then wait for pay nobody asks for.
+    static func reader(listed: AppUser, session: AppUser?, organizationId: String) -> AppUser {
+        guard let session, session.id == listed.id, !organizationId.isEmpty,
+              organizationIdsMatch(session.organizationId, organizationId) else { return listed }
+        var out = listed
+        out.role = session.role
+        out.permissions = session.permissions
+        out.isSuperAdmin = session.isSuperAdmin
+        return out
+    }
+
+    /// Whether the signed-in person's level or toggles changed, so that `payProfileReadPlan` may name others.
+    static func levelChanged(from before: AppUser, to now: AppUser) -> Bool {
+        before.role != now.role || before.permissions != now.permissions || before.isSuperAdmin != now.isSuperAdmin
+    }
+
     /// Why a save may not touch their pay in the open company, else nil. Always nil for people of the open company.
     static func saveRefusal(_ record: AppUser) -> String? {
         switch record.otherCompanyPay?.read {

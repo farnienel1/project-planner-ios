@@ -1638,7 +1638,8 @@ private struct SiteAuditSubmitSuccessView: View {
             isOnline: smartCache.isOnline,
             attemptCount: queue.attemptCount(id: auditId),
             maxAutoAttempts: SiteAuditOfflineStore.maxAutoAttempts,
-            lastError: queue.lastError(id: auditId)
+            lastError: queue.lastError(id: auditId),
+            refusedReason: queue.refusedText[auditId]
         )
     }
 

@@ -1168,6 +1168,9 @@ class FirebaseBackend: ObservableObject {
         SiteAuditDraftStore.shared.signedOut(userId: draftsOfUserId, keepDrafts: keepDrafts)
         TimesheetDraftStore.clearAll()
         sessionHasNoOrganization = false
+        // The next person on this phone may have an account that names no company: theirs is never read from this one.
+        sharedUserOrganizationId = nil
+        deviceSessionProfile = nil
         NotificationCenter.default.post(name: .appDidSignOut, object: nil)
     }
 
@@ -9642,7 +9645,8 @@ class FirebaseBackend: ObservableObject {
     }
 
     /// One decision on a leave record, in one transaction the server must answer (`LeaveDecisionSave.write`). `fields` nil
-    /// removes the record (an accepted cancellation).
+    /// removes the record (an accepted cancellation). It returns with the server's real answer, never after a wait of its
+    /// own: a decision that was saved must be told to the person (as web).
     func saveLeaveDecision(
         _ booking: HolidayBooking,
         action: LeaveDecisionSave.Action,
@@ -9656,11 +9660,20 @@ class FirebaseBackend: ObservableObject {
         let database = db
         let seen = LeaveDecisionSave.seen(booking)
         let write = fields.map { RulebookJSONBox(object: WriteMetadata.stamped($0, userId: auth.currentUser?.uid)) }
-        try await FirestoreWriteAck.run(timeoutError: FirestoreWriteAck.ReadTimedOut()) {
-            try await LeaveDecisionSave.write(
-                db: database, ref: ref, action: action, approverUid: approverUid, seen: seen, fields: write
-            )
-        }
+        try await LeaveDecisionSave.answered(
+            write: { sent in
+                try await LeaveDecisionSave.write(
+                    db: database, ref: ref, action: action, approverUid: approverUid, seen: seen, fields: write, sent: sent
+                )
+            },
+            look: { await ServerCopy.of { try await ref.getDocument(source: .server) } },
+            isMade: { copy in
+                LeaveDecisionSave.state(
+                    action, approverUid: approverUid, documentId: ref.documentID,
+                    stored: copy.state == .found ? copy.fields : nil, seen: seen, sentBefore: true
+                ) == .made
+            }
+        )
     }
 
     /// Document ids in `organizations/{orgId}/dismissedWarnings`. Empty when the read fails,
@@ -9968,7 +9981,9 @@ class FirebaseBackend: ObservableObject {
         switch rateHistoryPlan {
         case .all:
             let snapshot = try await collection.getDocuments(source: source)
-            return try Self.payRateHistory(fromDocuments: snapshot.documents.map { (id: $0.documentID, data: $0.data()) })
+            return try Self.payRateHistory(
+                fromDocuments: snapshot.documents.map { (id: $0.documentID, data: $0.data()) }, organizationId: organizationId
+            )
         case .people(let ids, let operativeIds):
             // With nobody signed in on the roster yet the plan asks nothing: an empty history is not the whole of it.
             if complete, payViewerRow == nil {
@@ -9998,14 +10013,21 @@ class FirebaseBackend: ObservableObject {
                 }
             }
             if !queries.isEmpty, failures == queries.count, let firstError { throw firstError }
-            return try Self.payRateHistory(fromDocuments: rows)
+            return try Self.payRateHistory(fromDocuments: rows, organizationId: organizationId)
         }
     }
 
     /// The history a figure or a rate save is given: RULEBOOK 1.190.0 §1, §8 (web `dayRateHistoryStorage`): a rate change
-    /// whose day is on no calendar could be in the period or not, so the read has failed.
-    static func payRateHistory(fromDocuments documents: [(id: String, data: [String: Any])]) throws -> OperativeDayRateHistoryCollection {
-        guard !FigureDates.anyUnread("operativeDayRateHistory", documents.map(\.data)) else { throw FigureDates.unreadError }
+    /// whose day is on no calendar could be in the period or not, so the read has failed. `organizationId`: noted for the
+    /// message (`StoredDateReads`).
+    static func payRateHistory(
+        fromDocuments documents: [(id: String, data: [String: Any])],
+        organizationId: String? = nil
+    ) throws -> OperativeDayRateHistoryCollection {
+        let records = documents.map(\.data)
+        if let organizationId { StoredDateReads.note("operativeDayRateHistory", organizationId: organizationId, records: records) }
+        let unread = FigureDates.unread("operativeDayRateHistory", records)
+        guard unread.isEmpty else { throw FigureDates.unreadError(unread) }
         return operativeDayRateHistory(fromDocuments: documents)
     }
 

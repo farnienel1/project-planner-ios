@@ -79,6 +79,57 @@ final class SiteAuditEditSaveTests: XCTestCase {
         XCTAssertEqual(result.fields.count, 2)
     }
 
+    // MARK: A change that can never be saved
+
+    func testWhichRefusalsAreFinal() {
+        let deleted = RecordDeletedElsewhereError(collection: "siteAudits", documentId: "TEST-A")
+        XCTAssertEqual(SiteAuditEditSave.finalRefusal(deleted), RecordDeletedElsewhereError.message)
+        XCTAssertEqual(SiteAuditEditSave.finalRefusal(deleted as NSError), RecordDeletedElsewhereError.message, "as a transaction gives it back")
+        XCTAssertEqual(SiteAuditEditSave.finalRefusal(RecordEditRefusedError(message: "Keep one photo.") as NSError), "Keep one photo.")
+        XCTAssertNil(SiteAuditEditSave.finalRefusal(NSError(domain: "TEST-network", code: 14)))
+
+        let state = SiteAuditUploadState.resolve(
+            isQueued: false, isUploading: false, isOnline: true, attemptCount: 0, maxAutoAttempts: 5, refusedReason: "Keep one photo."
+        )
+        XCTAssertEqual(state, .refused(reason: "Keep one photo."))
+        XCTAssertEqual(state.statusText, "Change not saved")
+        XCTAssertEqual(state.errorText, "Keep one photo.")
+        XCTAssertNil(state.detailText)
+        XCTAssertFalse(state.showsRetryButton)
+    }
+
+    func testAFinalRefusalIsSaidOnceAndLeavesTheQueue() async throws {
+        let queue = SiteAuditOfflineStore.shared
+        let id = UUID(uuidString: "DDDDDDDD-0000-4000-8000-000000000004")!
+        defer {
+            queue.remove(id: id)
+            OfflineOutboxStore.shared.lastRefusalMessage = nil
+        }
+        OfflineOutboxStore.shared.lastRefusalMessage = nil
+        let change = audit(items: [item(first, "One", "u1")])
+        let deleted = RecordDeletedElsewhereError(collection: "siteAudits", documentId: "TEST-A")
+
+        // A new audit was never saved before: it stays, as before.
+        try await queue.enqueue(audit: change, organizationId: "TEST-org", draftItems: [])
+        var record = try XCTUnwrap(queue.pending.first { $0.id == id })
+        XCTAssertFalse(queue.removeRefusedChange(record, error: deleted))
+
+        try await queue.enqueue(audit: change, organizationId: "TEST-org", draftItems: [], opened: change)
+        XCTAssertFalse(queue.removeRefusedChange(record, error: deleted), "a newer copy waits")
+        record = try XCTUnwrap(queue.pending.first { $0.id == id })
+        XCTAssertFalse(queue.removeRefusedChange(record, error: NSError(domain: "TEST-network", code: 14)), "tried again")
+        XCTAssertTrue(queue.isQueued(id: id))
+        XCTAssertNil(OfflineOutboxStore.shared.lastRefusalMessage)
+
+        XCTAssertTrue(queue.removeRefusedChange(record, error: deleted))
+        XCTAssertFalse(queue.isQueued(id: id))
+        XCTAssertEqual(OfflineOutboxStore.shared.lastRefusalMessage, "Level 1: \(RecordDeletedElsewhereError.message)")
+        XCTAssertEqual(queue.refusedText[id], RecordDeletedElsewhereError.message)
+        OfflineOutboxStore.shared.lastRefusalMessage = nil
+        XCTAssertFalse(queue.removeRefusedChange(record, error: deleted))
+        XCTAssertNil(OfflineOutboxStore.shared.lastRefusalMessage, "said once")
+    }
+
     func testARecordQueuedByAnEarlierVersionStillOpens() throws {
         let record = PendingSiteAuditRecord(
             id: UUID(), organizationId: "org", audit: audit(items: []), localImageNames: [:], createdAt: taken, opened: audit(items: [])

@@ -60,6 +60,13 @@ nonisolated enum SiteAuditEditSave {
         CanonicalBusinessEngine.callJSON("siteAuditDroppedItemsText", arguments: [ids]) as? String
     }
 
+    /// Why a change can never be saved, else nil: the audit was deleted elsewhere, or would be left without a photo. Another
+    /// try gets the same answer.
+    static func finalRefusal(_ error: Error) -> String? {
+        if error is RecordDeletedElsewhereError { return RecordDeletedElsewhereError.message }
+        return (error as? RecordEditRefusedError)?.message
+    }
+
     /// Reads the audit and writes the change in one transaction. The ids of the items dropped (`Answer.droppedItemIds`).
     static func write(db: Firestore, ref: DocumentReference, input: RulebookJSONBox, date: Date, userId: String?) async throws -> [String] {
         let dropped = try await db.runTransaction { transaction, errorPointer -> Any? in

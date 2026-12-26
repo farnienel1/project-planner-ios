@@ -59,9 +59,30 @@ nonisolated enum LeaveDecisionSave {
     }
 
     /// The transaction may run its block again: then this press has already sent its write once.
-    nonisolated private final class SentBefore: @unchecked Sendable {
+    nonisolated final class SentBefore: @unchecked Sendable {
         var value = false
     }
+
+    /// `write` until the server's real answer, however long it takes. An error after the decision was sent may be only its
+    /// lost answer, so the request is looked up then (`look`): their own decision found on it was saved (`isMade`).
+    @MainActor
+    static func answered(
+        write: (SentBefore) async throws -> Void,
+        look: () async -> ServerCopy,
+        isMade: (ServerCopy) -> Bool
+    ) async throws {
+        let sent = SentBefore()
+        do {
+            try await write(sent)
+        } catch {
+            guard sent.value, (error as NSError).domain != refusalDomain else { throw error }
+            let copy = await look()
+            guard copy.state == .found || copy.state == .missing, isMade(copy) else { throw error }
+        }
+    }
+
+    /// The refusals of `write` itself: nothing was written.
+    static let refusalDomain = "LeaveDecisionSave"
 
     /// Reads the request and writes the decision in one transaction. `fields` nil: the record is removed (an accepted
     /// cancellation). Throws `closedMessage` when somebody else was first; nothing is written then.
@@ -71,13 +92,13 @@ nonisolated enum LeaveDecisionSave {
         action: Action,
         approverUid: String,
         seen: [String: String],
-        fields: RulebookJSONBox?
+        fields: RulebookJSONBox?,
+        sent: SentBefore
     ) async throws {
-        let sent = SentBefore()
         let timeZone = OrganizationRulebookContext.timeZoneIdentifier
         _ = try await db.runTransaction { transaction, errorPointer -> Any? in
             func refuse(_ code: Int, _ message: String) -> Any? {
-                errorPointer?.pointee = NSError(domain: "LeaveDecisionSave", code: code, userInfo: [NSLocalizedDescriptionKey: message])
+                errorPointer?.pointee = NSError(domain: LeaveDecisionSave.refusalDomain, code: code, userInfo: [NSLocalizedDescriptionKey: message])
                 return nil
             }
             let snapshot: DocumentSnapshot

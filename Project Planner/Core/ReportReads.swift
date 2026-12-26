@@ -45,8 +45,9 @@ enum ReportReads {
     static func timesheets(
         of people: [Person],
         read: (String) async throws -> [StoredReportDocument]
-    ) async -> (documents: [StoredReportDocument], failedNames: [String]) {
+    ) async -> (documents: [StoredReportDocument], failedNames: [String], unreadDates: [UnreadDateRecord]) {
         var documents: [StoredReportDocument] = []
+        var unreadDates: [UnreadDateRecord] = []
         var seenDocuments = Set<String>()
         var askedIds = Set<String>()
         var failedIds = Set<String>()
@@ -55,7 +56,9 @@ enum ReportReads {
                 do {
                     let rows = try await read(userId)
                     for row in rows where seenDocuments.insert(row.id).inserted { documents.append(row) }
-                    if FigureDates.anyUnread("settings", rows.map(\.data)) { failedIds.insert(userId) }
+                    let unread = FigureDates.unread("settings", rows.map(\.data))
+                    if !unread.isEmpty { failedIds.insert(userId) }
+                    unreadDates += unread
                 } catch {
                     failedIds.insert(userId)
                     NSLog("REPORT_TIMESHEETS_READ_FAILED user=%@ %@", userId, error.localizedDescription)
@@ -63,7 +66,7 @@ enum ReportReads {
             }
         }
         let failed = people.filter { person in person.userIds.contains { failedIds.contains($0) } }
-        return (documents, failed.map(\.name))
+        return (documents, failed.map(\.name), unreadDates)
     }
 
     /// `bookingsFailed` (1.166.0): whether the bookings a report reads could not be loaded, so that the phone still holds

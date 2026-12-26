@@ -86,8 +86,9 @@ extension FirebaseBackend {
             }
             // RULEBOOK 1.190.0 §1: the screen adds these up and reports them, so one whose day is on no calendar is said,
             // never left out.
-            guard !FigureDates.anyUnread(collection, (snapshot?.documents ?? []).map { $0.data() }) else {
-                Task { @MainActor in onError(FigureDates.unreadError) }
+            let unread = FigureDates.unread(collection, (snapshot?.documents ?? []).map { $0.data() })
+            guard unread.isEmpty else {
+                Task { @MainActor in onError(FigureDates.unreadError(unread)) }
                 return
             }
             let rows = (snapshot?.documents ?? []).compactMap { doc in
@@ -138,8 +139,9 @@ extension FirebaseBackend {
             let collection = kind.collection
             registrations.append(
                 org.collection(collection).whereField("personUserId", isEqualTo: personUserId).addSnapshotListener { snapshot, error in
-                    guard !FigureDates.anyUnread(collection, (snapshot?.documents ?? []).map { $0.data() }) else {
-                        Task { @MainActor in onError(FigureDates.unreadError) }
+                    let unread = FigureDates.unread(collection, (snapshot?.documents ?? []).map { $0.data() })
+                    guard unread.isEmpty else {
+                        Task { @MainActor in onError(FigureDates.unreadError(unread)) }
                         return
                     }
                     let rows: [PayeClaimItem] = error != nil ? [] : (snapshot?.documents ?? []).compactMap { doc in
@@ -466,7 +468,8 @@ extension FirebaseBackend {
     func loadTimesheetClaimSheets(userId: String) async throws -> [[String: Any]] {
         let org = try payeClaimsOrganizationRef()
         let snapshot = try await org.collection("settings").whereField("userId", isEqualTo: userId).getDocuments()
-        guard !FigureDates.anyUnread("settings", snapshot.documents.map { $0.data() }) else { throw FigureDates.unreadError }
+        let unread = FigureDates.unread("settings", snapshot.documents.map { $0.data() })
+        guard unread.isEmpty else { throw FigureDates.unreadError(unread) }
         // RULEBOOK 1.55.0 §8: a revision copies its pay run's entries — list each pay run once, from its latest version
         // (`timesheetLatestVersion`), never the original and its revisions side by side.
         let latest = FirebaseBackend.collapseTimesheetVersions(
@@ -504,8 +507,13 @@ extension FirebaseBackend {
         async let reportSnap = org.collection(reportsCollection).getDocuments(source: .server)
         let (priceDocs, expenseDocs, reportDocs) = try await (priceSnap, expenseSnap, reportSnap)
         // RULEBOOK 1.190.0 §1: an item whose day is on no calendar could be in the period or not: a read that failed.
-        for (kind, docs) in [(PayeClaimKind.priceWork, priceDocs), (PayeClaimKind.expense, expenseDocs)]
-        where FigureDates.anyUnread(kind.collection, docs.documents.map({ $0.data() })) { throw FigureDates.unreadError }
+        var unread: [UnreadDateRecord] = []
+        for (kind, docs) in [(PayeClaimKind.priceWork, priceDocs), (PayeClaimKind.expense, expenseDocs)] {
+            let stored = docs.documents.map { $0.data() }
+            StoredDateReads.note(kind.collection, organizationId: orgId, records: stored)
+            unread += FigureDates.unread(kind.collection, stored)
+        }
+        guard unread.isEmpty else { throw FigureDates.unreadError(unread) }
         return (
             priceDocs.documents.compactMap {
                 CanonicalBusinessEngine.parsePayeClaimDocument(kind: .priceWork, docId: $0.documentID, data: $0.data(), organizationId: orgId)
