@@ -21,6 +21,9 @@ struct EditProjectView: View {
     @Environment(\.dismiss) private var dismiss
 
     let project: Project
+    /// The job as the form opened with it: `project` follows the list while the form is open. Only what was changed from
+    /// this copy is saved, so a colleague's change that arrives meanwhile stays (`updateProject` `editedFrom`).
+    @State private var openedProject: Project
 
     @State private var projectJobNumber: String
     @State private var projectSiteName: String
@@ -76,6 +79,7 @@ struct EditProjectView: View {
 
     init(project: Project) {
         self.project = project
+        _openedProject = State(initialValue: project)
         _projectJobNumber = State(initialValue: project.jobNumber)
         _projectSiteName = State(initialValue: project.siteName)
         _projectAddressLine1 = State(initialValue: project.addressLine1)
@@ -689,16 +693,24 @@ struct EditProjectView: View {
             return mappedWorksType == .smallWorks ? .catA : mappedWorksType
         }()
         let form = currentSnapshot
+        let opened = openedProject
+        // Nothing changed in the form, and a colleague changed the job meanwhile: nothing to save, the list keeps theirs.
+        if form == editBaseline, project != opened {
+            isLoading = false
+            dismiss()
+            Feedback.saved(true)
+            return
+        }
 
         Task {
             // Managers already stored on the job keep their stored ids, resolved or not (never a new manager row).
             let resolvedManagers = await ProjectManagerPickerSupport.resolveManagersForSave(
                 selectedManagers,
-                keepingStored: Set(project.allAssignedManagerIds),
+                keepingStored: Set(opened.allAssignedManagerIds),
                 operativeStore: operativeStore
             )
             var updatedProject = Self.editedJob(
-                from: project,
+                from: opened,
                 form: form,
                 client: client,
                 jobType: finalJobType,
@@ -706,7 +718,7 @@ struct EditProjectView: View {
             )
             updatedProject.updatedAt = Date()
             projectStore.errorMessage = nil
-            await projectStore.updateProject(updatedProject, editedFrom: project)
+            await projectStore.updateProject(updatedProject, editedFrom: opened)
             await MainActor.run {
                 isLoading = false
                 // A failed cloud save is shown, never closed over silently (launch data audit #10).
@@ -768,7 +780,7 @@ struct EditProjectView: View {
 
     private func hydrateManagersIfNeeded() {
         let rows = ProjectManagerPickerSupport.assignedManagers(
-            for: project,
+            for: openedProject,
             operativeStore: operativeStore,
             userStore: userStore
         )

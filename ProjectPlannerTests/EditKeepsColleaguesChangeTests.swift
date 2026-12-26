@@ -174,6 +174,50 @@ final class EditKeepsColleaguesChangeTests: XCTestCase {
         XCTAssertEqual(places, [.office])
     }
 
+    // MARK: Edit project and Edit small work
+
+    /// The form follows the list while it is open; what it saves is compared with the job as it opened. Before, a note a
+    /// colleague had saved meanwhile was written back to the old one with any other change.
+    func testAnEditedJobKeepsWhatAColleagueChangedMeanwhile() throws {
+        let start = Date(timeIntervalSince1970: 1_790_000_000)
+        var opened = Project(
+            jobNumber: "TEST-J-7", siteName: "TEST-Site", addressLine1: "1 Road", townCity: "Leeds", postcode: "LS1 1AA",
+            client: Client(name: "TEST-Client"), startDate: start, endDate: start, jobType: .catA, manager: .custom,
+            managerIds: []
+        )
+        opened.description = "TEST-opened"
+        var live = opened
+        live.description = "TEST-colleague"
+        let form = EditProjectSnapshot(
+            jobNumber: opened.jobNumber, siteName: "TEST-Renamed", addressLine1: opened.addressLine1, addressLine2: "",
+            townCity: opened.townCity, postcode: opened.postcode, startDate: start, endDate: start,
+            worksType: opened.customJobType ?? "", description: "TEST-opened", clientId: opened.client.id, managerIds: [],
+            locationMode: EditLocationMode.addressFields.rawValue, pinLatitude: nil, pinLongitude: nil
+        )
+        let edited = EditProjectView.editedJob(
+            from: opened, form: form, client: opened.client, jobType: opened.jobType, managers: []
+        )
+        func written(comparedWith base: Project) throws -> [String] {
+            let fields = FirebaseBackend.jobSaveFields(edited, previous: base, organizationId: "TEST-ORG", viewer: nil)
+            return try XCTUnwrap(CanonicalBusinessEngine.peopleDocumentWrite(
+                "jobWriteFields", before: try XCTUnwrap(fields.previous), next: fields.payload
+            )).setKeys
+        }
+        XCTAssertTrue(try written(comparedWith: opened).contains("siteName"))
+        XCTAssertFalse(try written(comparedWith: opened).contains("description"))
+        XCTAssertTrue(try written(comparedWith: live).contains("description"), "what the form did before")
+    }
+
+    func testTheEditFormSavesAgainstTheJobItOpenedWith() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let form = try String(contentsOf: root.appendingPathComponent("Project Planner/Views/EditProjectView.swift"), encoding: .utf8)
+        XCTAssertTrue(form.contains("_openedProject = State(initialValue: project)"))
+        XCTAssertTrue(form.contains("let opened = openedProject\n"))
+        XCTAssertTrue(form.contains("await projectStore.updateProject(updatedProject, editedFrom: opened)"))
+        XCTAssertTrue(form.contains("from: opened,\n                form: form,"))
+        XCTAssertFalse(form.contains("editedFrom: project)"))
+    }
+
     // MARK: Every Edit booking hands over the booking it opened with
 
     func testEveryEditBookingPassesTheOpenedBooking() throws {
