@@ -3943,14 +3943,34 @@ class UserStore: ObservableObject {
         var personRow = RulebookPeople.person(person)
         for (key, value) in person.accountTypeSubject { personRow[key] = value }
         personRow["role"] = person.role.rawValue
-        personRow["organizationId"] = person.organizationId
         // `members.{uid}` and the membership go on the id the organisation's members map knows for this person (the
         // fold may show a same-email document with another id); the shown document is written as a same-email one.
-        let membersMap = firebaseBackend.organizationMembersSnapshot.flatMap {
+        var membersMap = firebaseBackend.organizationMembersSnapshot.flatMap {
             organizationIdsMatch($0.organizationId, orgId) ? $0.members : nil
         }
         let planId = Self.membersKeyId(for: person, members: membersMap)
         personRow["id"] = planId
+        // RULEBOOK 1.191.0 (point 97): the account as it is stored, never with the open company in its place. An account
+        // that names no company is left alone: its level is the one on this company's list. A copy kept on this phone does
+        // not say which it is, so the account is read then.
+        var account = unfoldedOrganizationUsers.first { $0.id.caseInsensitiveCompare(planId) == .orderedSame } ?? person
+        if account.storedOrganizationId == nil, !account.accountNamesNoCompany,
+           case .present(let stored) = await firebaseBackend.probeOrganizationUser(userId: planId, organizationId: orgId) {
+            account = stored
+        }
+        personRow["organizationId"] = account.accountOrganizationId
+        // For those, and for somebody of another company, this company's own list and its creator decide: read when this
+        // phone does not hold them, and nothing is changed when they cannot be read.
+        var creatorUserId = firebaseBackend.currentOrganization?.creatorUserId ?? ""
+        if !organizationIdsMatch(account.accountOrganizationId, orgId), membersMap == nil || creatorUserId.isEmpty {
+            guard let list = await firebaseBackend.companyMemberListNow(organizationId: orgId) else {
+                errorMessage = CanonicalBusinessEngine.constant("COMPANY_DETAILS_UNREAD_MESSAGE", as: String.self)
+                    ?? "This company's details could not be read, so nothing was changed. Try again."
+                return (false, nil)
+            }
+            membersMap = list.members
+            creatorUserId = list.creatorUserId
+        }
         // The roster the plan scans for same-email documents of this organisation: RULEBOOK 1.31.0 the UNFOLDED users
         // documents (`unfoldedOrganizationUsers`), never the email fold; a document still missing is read here (its
         // own `organizationId` decides whether it is written).
@@ -3971,7 +3991,8 @@ class UserStore: ObservableObject {
             // The whole map carried in-effect values for toggles the sheet does not show, so admin → manager wrote
             // `wholesalersOrderHistory: true` (an admin has it in effect) over a stored false.
             permissions: sheetToggles,
-            members: membersMap
+            members: membersMap,
+            creatorUserId: creatorUserId
         ) else {
             errorMessage = "Could not work out the change. Nothing was changed."
             return (false, nil)

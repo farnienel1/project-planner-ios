@@ -315,7 +315,8 @@ extension CanonicalBusinessEngine {
         organizationId: String,
         roster: [[String: Any]],
         permissions: [String: Bool]?,
-        members: [String: String]? = nil
+        members: [String: String]? = nil,
+        creatorUserId: String? = nil
     ) -> RulebookAccountTypeChange? {
         var input: [String: Any] = [
             "person": person,
@@ -326,6 +327,9 @@ extension CanonicalBusinessEngine {
         if let permissions { input["permissions"] = permissions }
         // RULEBOOK 1.31.0: a same-email document listed in `members` gets the new role too.
         if let members { input["members"] = members }
+        // RULEBOOK 1.191.0: of somebody whose account names another company, or none, only this company's creator is its
+        // Super Admin.
+        if let creatorUserId { input["creatorUserId"] = creatorUserId }
         guard let result = callJSON("accountTypeChangeWrites", arguments: [input]) as? [String: Any] else { return nil }
         guard result["ok"] as? Bool == true else {
             return .refused(
@@ -579,8 +583,14 @@ extension AppUser {
     var accountTypeSubject: [String: Any] {
         var row = permissionSubject
         row["id"] = id
-        row["organizationId"] = organizationId
+        row["organizationId"] = accountOrganizationId
         return row
+    }
+
+    /// The company the account names, as the user type rules read it: blank when it was read and names none (the list of
+    /// people fills in the open company there), so its level is changed on this company's list only (1.191.0, point 97).
+    var accountOrganizationId: String {
+        accountNamesNoCompany ? "" : storedOrganizationId ?? organizationId
     }
 
     /// `accountTypeSyncState` against the open organisation's live `members` map. Nil when the map is not loaded,

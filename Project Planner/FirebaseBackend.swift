@@ -5024,6 +5024,15 @@ class FirebaseBackend: ObservableObject {
         }
     }
 
+    /// This company's own list of its people and who made it, read now (web `companyListNow`). Nil when it cannot be read.
+    func companyMemberListNow(organizationId: String) async -> (members: [String: String], creatorUserId: String)? {
+        guard let doc = try? await Self.readDocumentFromServer(
+            db.collection("organizations").document(organizationId), timeoutSeconds: 4
+        ), let data = doc.data() else { return nil }
+        let members = (data["members"] as? [String: Any] ?? [:]).compactMapValues { $0 as? String }
+        return (members, (data["creatorUserId"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
     /// Writes only `isSuperAdmin`. A full `saveUser` from a roster refresh rewrote role flags and could hide that person.
     func clearMistakenSuperAdminFlag(userId: String) async throws {
         let trimmed = userId.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -5454,8 +5463,9 @@ class FirebaseBackend: ObservableObject {
             }
             // RULEBOOK 1.11.0 §11 `organizationLevelFor`: a profile whose `organizationId` is another company is shown
             // at its level here (membership, else `members` role; the creator is super admin) — never at that
-            // company's flags. The document is not rewritten from this.
-            if !belongsByField && !fieldMissing && !queryAlreadyMatched,
+            // company's flags. The document is not rewritten from this. 1.191.0 (point 97): an account that names no company
+            // too: this company's list is where its level is changed.
+            if !belongsByField && !queryAlreadyMatched,
                memberIndex.memberRoles[userId] != nil || memberIndex.creatorUserId == userId,
                let level = CanonicalBusinessEngine.organizationLevelFor(
                    organizationId: orgId,
