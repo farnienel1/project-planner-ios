@@ -388,11 +388,9 @@ struct ProjectDeadlinesView: View {
 
     /// The alerts of this phone. The inbox rows are written when Deadlines is opened and after each save.
     private func syncDeadlineAlerts(_ items: [DLDeadline]) async {
-        await DeadlineLocalNotifications.sync(
-            items: items,
-            currentUserId: userStore.currentUser?.id,
-            projectName: projectNotificationName
-        )
+        // Without a signal this page shows the phone's own copy, which may be older than the inbox rows: the alerts stay.
+        guard smartCache.isOnline else { return }
+        await notificationService.syncDeadlineAlerts(items: items, projectName: projectNotificationName)
     }
 
     /// RULEBOOK 1.188.0 §13 (67): the reminder and due morning rows of a deadline once it is saved.

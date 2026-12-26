@@ -72,4 +72,67 @@ final class Audit3NoticeTests: XCTestCase {
         XCTAssertTrue(opened.contains("refreshDailyMaterialCutOffReminder()"))
         XCTAssertTrue(opened.contains("refreshQualificationExpiryReminders()"))
     }
+
+    // MARK: 4. No ring for a deadline finished or moved, nor with the switch off
+
+    private func deadlineRow(_ deadlineId: UUID, _ type: AppNotification.NotificationType, at: Date, id: UUID = UUID()) -> AppNotification {
+        AppNotification(id: id, organizationId: "TEST-org", type: type, title: "T", message: "M", userId: "sam", relatedId: deadlineId, createdAt: at)
+    }
+
+    func testThePhoneRingsForTheRowsStillToComeAndNoOther() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let (open, finished) = (UUID(), UUID())
+        let row = deadlineRow(open, .deadlineDue, at: now.addingTimeInterval(86_400))
+        let ringing = deadlineRow(open, .deadlineReminder, at: now.addingTimeInterval(-5))
+        let pending = [
+            DeadlineLocalNotifications.dueIdentifier(deadlineId: open),
+            DeadlineLocalNotifications.reminderIdentifier(deadlineId: open),
+            DeadlineLocalNotifications.dueIdentifier(deadlineId: finished),
+            "qual-exp-v2-x",
+        ]
+        func plan(_ rows: [AppNotification], outdated: Set<String> = [], allowed: Bool = true, answered: Bool = true) -> (remove: [String], ring: [AppNotification]) {
+            DeadlineLocalNotifications.plan(rows: rows, outdated: outdated, allowed: allowed, answered: answered, pending: pending, now: now)
+        }
+        // Finished elsewhere: its row is gone, so its alert goes. The one ringing this minute stays, no other kind is touched.
+        XCTAssertEqual(plan([row, ringing]).remove, [DeadlineLocalNotifications.dueIdentifier(deadlineId: finished)])
+        XCTAssertEqual(plan([row, ringing]).ring, [row])
+        // The switch is off: none, whatever the inbox holds.
+        XCTAssertEqual(plan([row, ringing], allowed: false).remove, Array(pending.prefix(3)))
+        XCTAssertTrue(plan([row, ringing], allowed: false).ring.isEmpty)
+        // Nothing read yet (no signal): every alert stays.
+        XCTAssertTrue(plan([], answered: false).remove.isEmpty)
+        // The phone saw it finished, but its row still stands (only an admin's save takes it back).
+        let known = plan([row], outdated: [DeadlineLocalNotifications.rowMark(row)], answered: false)
+        XCTAssertEqual(known.remove, [DeadlineLocalNotifications.dueIdentifier(deadlineId: open)])
+        XCTAssertTrue(known.ring.isEmpty)
+        // Written again for another day under the same id: it is another row and rings.
+        let again = deadlineRow(open, .deadlineDue, at: now.addingTimeInterval(172_800), id: row.id)
+        XCTAssertEqual(plan([again], outdated: [DeadlineLocalNotifications.rowMark(row)]).ring, [again])
+    }
+
+    func testARowFitsItsDeadlineOnlyWhileOpenMineAndForThatDay() throws {
+        let due = OrganizationRulebookContext.calendar.startOfDay(for: Date().addingTimeInterval(10 * 86_400))
+        var item = DLDeadline(title: "TEST", due: due)
+        item.assigneeUserIds = ["SAM"]
+        let fireAt = try XCTUnwrap(DeadlineLocalNotifications.dueFireDate(for: item))
+        let row = deadlineRow(item.id, .deadlineDue, at: fireAt)
+        XCTAssertTrue(DeadlineLocalNotifications.fits(row, item, personIds: ["sam"]))
+        XCTAssertFalse(DeadlineLocalNotifications.fits(row, item, personIds: ["pat"]))
+        var moved = item
+        moved.due = due.addingTimeInterval(3 * 86_400)
+        XCTAssertFalse(DeadlineLocalNotifications.fits(row, moved, personIds: ["sam"]))
+        var finished = item
+        finished.status = .complete
+        XCTAssertFalse(DeadlineLocalNotifications.fits(row, finished, personIds: ["sam"]))
+    }
+
+    /// Opening one job's Deadlines used to take away the alerts of every other job.
+    func testOneJobsDeadlinesLeaveTheAlertsOfOtherJobs() throws {
+        let sync = try part(from: "static func sync(items: [DLDeadline]", to: "\n    }\n", in: source("Core/WorkAccess.swift"))
+        XCTAssertTrue(sync.contains("await cancelAll(for: items)"))
+        XCTAssertFalse(sync.contains("pendingNotificationRequests"))
+        XCTAssertTrue(sync.contains("guard allowed,"))
+        let settings = try source("Views/SettingsHubSupportViews.swift")
+        XCTAssertTrue(settings.contains("await notificationService.refreshDeadlineAlerts()"))
+    }
 }

@@ -50,6 +50,13 @@ class NotificationService: ObservableObject {
     private var materialCutoffRefreshTask: Task<Void, Never>?
     /// Deadline reminder/due docs whose `createdAt` is still in the future (inbox hides them until fire time).
     private var pendingScheduledDeadlineNotifications: [AppNotification] = []
+    /// Rows still to come of a deadline this phone has seen finished, moved or given to somebody else. Only an admin's
+    /// save takes such a row back (`deadlineReminderRowsToDelete`), so until then the phone remembers not to ring for it.
+    private var outdatedDeadlineRows: Set<String> {
+        get { Set(UserDefaults.standard.stringArray(forKey: Self.outdatedDeadlineRowsKey) ?? []) }
+        set { UserDefaults.standard.set(newValue.sorted(), forKey: Self.outdatedDeadlineRowsKey) }
+    }
+    private static let outdatedDeadlineRowsKey = "NotificationService.outdatedDeadlineRowsV1"
     /// True once the inbox has loaded this session; the app-icon number follows the unread count only then (RULEBOOK 1.79.0).
     private(set) var hasLoadedNotificationsThisSession = false
 
@@ -2068,7 +2075,8 @@ class NotificationService: ObservableObject {
         )
         let allNotifications = fetched ?? notifications
         print("🔥🔥🔥 DEBUG: [NOTIFY LOAD] currentUser=\(currentUser.id) totalLoaded=\(allNotifications.count)")
-        capturePendingDeadlineNotifications(from: allNotifications, currentUser: currentUser)
+        // A read that failed says nothing about the rows still to come.
+        if let fetched { capturePendingDeadlineNotifications(from: fetched, currentUser: currentUser) }
 
         // RULEBOOK §13: the inbox is only the Firestore rows addressed to the person, with their stored read state
         // (`inboxNotificationVisibleToUser`, `unreadNotificationBadgeCount`). No derived rows, no device read state.
@@ -2092,7 +2100,7 @@ class NotificationService: ObservableObject {
             self.advanceLastProcessedNotificationDate(using: self.notifications)
         }
         startNotificationsListenerIfNeeded(organizationId: organizationId, userId: currentUser.id)
-        await scheduleOsAlertsForPendingDeadlines()
+        await scheduleOsAlertsForPendingDeadlines(answered: fetched != nil)
     }
 
     /// Moves due/reminder rows into the visible inbox once their fire time has passed. In-memory only.
@@ -2310,6 +2318,8 @@ class NotificationService: ObservableObject {
                     return
                 }
                 guard let snapshot else { return }
+                // An empty list from this phone's own copy is not an answer: nothing has been read yet.
+                let answered = !snapshot.metadata.isFromCache || !snapshot.documents.isEmpty
                 Task { @MainActor in
                     guard let self else { return }
                     guard let currentUser = self.userStore?.currentUser else { return }
@@ -2341,7 +2351,7 @@ class NotificationService: ObservableObject {
                         self.primeLocalAlertDedup(with: merged)
                         self.didPrimeNotificationStream = true
                         self.advanceLastProcessedNotificationDate(using: merged)
-                        await self.scheduleOsAlertsForPendingDeadlines()
+                        await self.scheduleOsAlertsForPendingDeadlines(answered: answered)
                         return
                     }
                     self.processBookingToasts(from: changedParsed)
@@ -2349,7 +2359,7 @@ class NotificationService: ObservableObject {
                     self.processHolidayDecisionAlerts(from: changedParsed)
                     self.processGeneralLocalAlerts(from: changedParsed)
                     self.advanceLastProcessedNotificationDate(using: merged)
-                    await self.scheduleOsAlertsForPendingDeadlines()
+                    await self.scheduleOsAlertsForPendingDeadlines(answered: answered)
                 }
             }
     }
@@ -2803,8 +2813,11 @@ class NotificationService: ObservableObject {
     }
 
     private func capturePendingDeadlineNotifications(from items: [AppNotification], currentUser: AppUser) {
+        // From a minute ago: an alert about to ring, or ringing now, keeps its row.
+        let from = Date().addingTimeInterval(-60)
         pendingScheduledDeadlineNotifications = items.filter { notification in
-            isFutureScheduledDeadline(notification) && shouldShowIgnoringSchedule(notification, for: currentUser)
+            isDeadlineLifecycle(notification.type) && notification.createdAt > from
+                && shouldShowIgnoringSchedule(notification, for: currentUser)
         }
     }
 
@@ -2815,17 +2828,26 @@ class NotificationService: ObservableObject {
         return true
     }
 
-    private func scheduleOsAlertsForPendingDeadlines() async {
+    /// This phone's deadline alerts are the rows still to come (`DeadlineLocalNotifications.plan`): the alert of a
+    /// deadline finished or moved elsewhere goes with its row, and none rings while the person has the switch off.
+    private func scheduleOsAlertsForPendingDeadlines(answered: Bool) async {
         guard let currentUser = userStore?.currentUser else { return }
-        let session = LocalNotificationService.shared.alertSession
-        for notification in pendingScheduledDeadlineNotifications {
-            guard shouldShowIgnoringSchedule(notification, for: currentUser) else { continue }
-            guard notification.createdAt > Date() else { continue }
-            guard let relatedId = notification.relatedId else { continue }
-            let identifier = notification.type == .deadlineDue
-                ? DeadlineLocalNotifications.dueIdentifier(deadlineId: relatedId)
-                : DeadlineLocalNotifications.reminderIdentifier(deadlineId: relatedId)
-            await LocalNotificationService.shared.scheduleQualificationExpiryOneShot(
+        let alerts = LocalNotificationService.shared
+        let session = alerts.alertSession
+        let center = UNUserNotificationCenter.current()
+        let pending = await center.pendingNotificationRequests().map(\.identifier)
+        guard session == alerts.alertSession else { return }
+        let rows = pendingScheduledDeadlineNotifications.filter { shouldShowIgnoringSchedule($0, for: currentUser) }
+        let outdated = outdatedDeadlineRows
+        let marks = rows.map(DeadlineLocalNotifications.rowMark)
+        if answered, !outdated.isSubset(of: marks) { outdatedDeadlineRows = outdated.intersection(marks) }
+        let plan = DeadlineLocalNotifications.plan(
+            rows: rows, outdated: outdated, allowed: deadlineAlertsAllowed, answered: answered, pending: pending, now: Date()
+        )
+        center.removePendingNotificationRequests(withIdentifiers: plan.remove)
+        for notification in plan.ring {
+            guard let identifier = DeadlineLocalNotifications.identifier(for: notification) else { continue }
+            await alerts.scheduleQualificationExpiryOneShot(
                 identifier: identifier,
                 title: notification.title,
                 body: notification.message,
@@ -2834,6 +2856,39 @@ class NotificationService: ObservableObject {
                 userInfo: NotificationDeepLink.userInfo(for: notification)
             )
         }
+    }
+
+    /// The person's own switch for deadline notices (`notificationPreferenceAllowsDelivery`).
+    private var deadlineAlertsAllowed: Bool {
+        deliveryAllowed(type: AppNotification.NotificationType.deadlineDue.rawValue)
+    }
+
+    /// After a switch was changed: the deadline alerts are set again, or taken away.
+    func refreshDeadlineAlerts() async {
+        await scheduleOsAlertsForPendingDeadlines(answered: hasLoadedNotificationsThisSession)
+    }
+
+    /// The alerts of one job's deadlines, as its page has them now. A row still to come that no longer fits its deadline
+    /// is remembered, so the inbox does not set its alert again.
+    func syncDeadlineAlerts(items: [DLDeadline], projectName: String) async {
+        let userId = userStore?.currentUser?.id
+        if let userId, !userId.isEmpty {
+            let personIds = [userId] + RulebookRosterSnapshot.personIds(forUserId: userId)
+            let byId = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            var outdated = outdatedDeadlineRows
+            for row in pendingScheduledDeadlineNotifications {
+                guard let item = row.relatedId.flatMap({ byId[$0] }) else { continue }
+                if DeadlineLocalNotifications.fits(row, item, personIds: personIds) {
+                    outdated.remove(DeadlineLocalNotifications.rowMark(row))
+                } else {
+                    outdated.insert(DeadlineLocalNotifications.rowMark(row))
+                }
+            }
+            outdatedDeadlineRows = outdated
+        }
+        await DeadlineLocalNotifications.sync(
+            items: items, currentUserId: userId, projectName: projectName, allowed: deadlineAlertsAllowed
+        )
     }
 
     /// Pre-1.9 builds kept device-local read state for derived inbox rows; drop those keys once per user.

@@ -743,6 +743,7 @@ struct SettingsNotificationsHubView: View {
         if previous.canonicalPreferenceIsOn("timesheetSubmissionReminder") != draft.canonicalPreferenceIsOn("timesheetSubmissionReminder") {
             await notificationService.refreshTimesheetSubmissionReminders()
         }
+        await notificationService.refreshDeadlineAlerts()
         baseline = draft
         Feedback.saved(true)
     }

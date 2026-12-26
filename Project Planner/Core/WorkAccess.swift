@@ -361,16 +361,60 @@ enum DeadlineLocalNotifications {
         }
     }
 
-    /// Schedules reminder + due-morning local alerts for open deadlines assigned to the signed-in person.
-    /// The words name the due day (not "now") and always include the project name.
-    static func sync(items: [DLDeadline], currentUserId: String?, projectName: String) async {
-        let session = LocalNotificationService.shared.alertSession
-        let center = UNUserNotificationCenter.current()
-        let pending = await center.pendingNotificationRequests()
-        let stale = pending.map(\.identifier).filter { $0.hasPrefix(idPrefix) }
-        center.removePendingNotificationRequests(withIdentifiers: stale)
+    /// The alert an inbox row of a deadline rings as.
+    static func identifier(for row: AppNotification) -> String? {
+        guard let deadlineId = row.relatedId else { return nil }
+        return row.type == .deadlineDue ? dueIdentifier(deadlineId: deadlineId) : reminderIdentifier(deadlineId: deadlineId)
+    }
 
-        guard let currentUserId, !currentUserId.isEmpty else { return }
+    /// One row as it stands: a row written again for another day under the same id is another one.
+    static func rowMark(_ row: AppNotification) -> String {
+        "\(row.id.uuidString)|\(Int(row.createdAt.timeIntervalSince1970))"
+    }
+
+    /// Whether a row still to come is one the deadline has today: open, the person's, and for the same company day.
+    static func fits(_ row: AppNotification, _ item: DLDeadline, personIds: [String]) -> Bool {
+        guard isAssigned(item, personIds: personIds) else { return false }
+        return notices(for: item, projectName: "").contains {
+            $0.isDue == (row.type == .deadlineDue)
+                && OrganizationRulebookContext.dayKey($0.fireAt) == OrganizationRulebookContext.dayKey(row.createdAt)
+        }
+    }
+
+    /// This phone's deadline alerts once the inbox answered: one for each row still to come and no other; none at all
+    /// while the person has these notices switched off (`allowed`). `outdated`: `rowMark` of rows this phone knows no longer
+    /// fit their deadline. `answered` false (nothing read yet): only what is known to be wrong goes.
+    static func plan(
+        rows: [AppNotification], outdated: Set<String>, allowed: Bool, answered: Bool, pending: [String], now: Date
+    ) -> (remove: [String], ring: [AppNotification]) {
+        let mine = pending.filter { $0.hasPrefix(idPrefix) }
+        guard allowed else { return (mine, []) }
+        var next: [String: AppNotification] = [:]
+        var standing = Set<String>()
+        var wrong = Set<String>()
+        for row in rows {
+            guard let alertId = identifier(for: row) else { continue }
+            guard !outdated.contains(rowMark(row)) else {
+                wrong.insert(alertId)
+                continue
+            }
+            standing.insert(alertId)
+            guard row.createdAt > now else { continue }
+            if let earlier = next[alertId], earlier.createdAt <= row.createdAt { continue }
+            next[alertId] = row
+        }
+        let remove = mine.filter { !standing.contains($0) && (answered || wrong.contains($0)) }
+        return (remove, Array(next.values))
+    }
+
+    /// Schedules reminder + due-morning local alerts for open deadlines assigned to the signed-in person, in place of
+    /// those these deadlines had; the alerts of other jobs stay. None while the person has these notices switched off.
+    /// The words name the due day (not "now") and always include the project name.
+    static func sync(items: [DLDeadline], currentUserId: String?, projectName: String, allowed: Bool) async {
+        let session = LocalNotificationService.shared.alertSession
+        await cancelAll(for: items)
+
+        guard allowed, let currentUserId, !currentUserId.isEmpty else { return }
         let personIds = [currentUserId] + RulebookRosterSnapshot.personIds(forUserId: currentUserId)
 
         for item in items {
