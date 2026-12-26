@@ -205,6 +205,20 @@ final class Rulebook1181Tests: XCTestCase {
         XCTAssertNil(line(true, true, signedOff: true), "no line when it can be pressed")
     }
 
+    /// Point 21: grey, with the reason, while a signed copy that was saved empty waits for its rebuild.
+    func testGenerateTimesheetIsGreyWhileTheSignedCopyIsRebuilt() {
+        func line(lineManager: Bool, signedOff: Bool = true, rebuilt: Bool = true) -> String? {
+            CanonicalBusinessEngine.timesheetGenerateButtonReason(
+                signed: true, lineManagerSigns: lineManager, signedOff: signedOff, loadingText: nil,
+                beingRebuilt: rebuilt, change: nil
+            )
+        }
+        XCTAssertEqual(line(lineManager: true), "Being rebuilt from your bookings — your line manager's next visit saves it.")
+        XCTAssertEqual(line(lineManager: false), "Being rebuilt from your bookings — these figures stand until it's re-signed.")
+        XCTAssertNil(line(lineManager: true, rebuilt: false), "the button can be pressed again once it is saved")
+        XCTAssertEqual(line(lineManager: false, signedOff: false), "Re-sign your timesheet to generate it.", "not signed off: the line it had")
+    }
+
     // MARK: 11. Somebody who also works for another company
 
     private func visitor(home: String?) -> AppUser {

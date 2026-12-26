@@ -346,14 +346,15 @@ extension SignedTimesheetChanges {
 }
 
 extension CanonicalBusinessEngine {
-    /// RULEBOOK 1.181.0 §8 (P765) `timesheetGenerateButton({ signed, lineManagerSigns, signedOff, loadingText, change }).reason`:
+    /// RULEBOOK 1.181.0 §8 (P765) `timesheetGenerateButton({ signed, lineManagerSigns, signedOff, loadingText, beingRebuilt, change }).reason`:
     /// the line under a grey "Generate Timesheet". `signedOff`: every signature is on the sheet and nothing changed since.
-    /// `beingRebuilt` is left out (when the button can be pressed is the screen's, unchanged). Nil when it can be pressed.
+    /// `beingRebuilt`: `timesheetSnapshotNeedsRebuild` of the sheet. Nil when it can be pressed.
     nonisolated static func timesheetGenerateButtonReason(
         signed: Bool,
         lineManagerSigns: Bool,
         signedOff: Bool,
         loadingText: String?,
+        beingRebuilt: Bool = false,
         change: RulebookSignedTimesheetChange?
     ) -> String? {
         let input: [String: Any] = [
@@ -361,6 +362,7 @@ extension CanonicalBusinessEngine {
             "lineManagerSigns": lineManagerSigns,
             "signedOff": signedOff,
             "loadingText": RulebookJSON.orNull(loadingText),
+            "beingRebuilt": beingRebuilt,
             "change": change.map { $0.scriptJSON as Any } ?? NSNull(),
         ]
         if let answer = callJSON("timesheetGenerateButton", arguments: [input]) as? [String: Any] {
