@@ -410,8 +410,8 @@ final class IOSScanFixesTests: XCTestCase {
         XCTAssertFalse(screen.contains("data.talks += "))
     }
 
-    /// The Issue screen opens with a talk already chosen: the newest upload. A built-in talk is dated when this phone reads the library, so by
-    /// date alone it would beat a manager's upload, and the wrong talk would be the one already chosen.
+    /// "My uploads" is newest first. A built-in talk is dated when this phone reads the library, so by date alone it would
+    /// beat a manager's upload.
     func testUploadsAreListedFirstAndAnIssuedTalkKeepsItsPlace() throws {
         let builtIn = ToolboxTalkLibrary.bundledTalks()
         func upload(_ id: String, daysAgo: Double) -> HSToolboxTalk {
@@ -425,9 +425,15 @@ final class IOSScanFixesTests: XCTestCase {
         issued.updatedAt = Date().addingTimeInterval(86_400)
         let listed = ToolboxTalkLibrary.listed(stored: [issued, upload("OLD", daysAgo: 9), upload("NEW", daysAgo: 1)])
         XCTAssertEqual(ToolboxTalkLibrary.uploadsFirst(listed).map(\.id), ["NEW", "OLD"] + builtIn.map(\.id))
+    }
 
+    /// Owner list point 134: "Issue a toolbox talk" opens with no talk chosen. Only the talk whose own Issue button was
+    /// pressed is chosen, and it is forgotten when the screen closes.
+    func testTheIssueScreenOpensWithNoTalkChosen() throws {
         let screen = try source("Project Planner/Views/ProjectHealthSafetyView.swift")
-        XCTAssertTrue(screen.contains("selectedTalkId = preselectedTalkId ?? ToolboxTalkLibrary.uploadsFirst(talks).first?.id"))
+        XCTAssertTrue(screen.contains("if selectedTalkId == nil { selectedTalkId = preselectedTalkId }"))
+        XCTAssertTrue(screen.contains(".sheet(isPresented: $showingIssueSheet, onDismiss: { selectedTalkForIssue = nil })"))
+        XCTAssertTrue(screen.contains(".disabled(selectedTalkId == nil || selectedRecipientIds.isEmpty)"))
     }
 
     // MARK: 6. "Assigned to me" is the rulebook's `tasksAssignedToViewer`
