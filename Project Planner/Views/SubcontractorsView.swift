@@ -112,7 +112,7 @@ struct SubcontractorsView: View {
                 guard !q.isEmpty else { return true }
                 return sub.name.localizedCaseInsensitiveContains(q) || sub.subcontractorType.localizedCaseInsensitiveContains(q)
             }
-            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+            .sorted(by: Subcontractor.byName)
     }
 
     private var tradeFilterRow: some View {

@@ -200,6 +200,13 @@ extension SubcontractorBooking {
     }
 }
 
+extension Subcontractor {
+    /// Firms by name without regard to capitals, as the website's `localeCompare`: "acme" stands with the A's, not after Z.
+    static func byName(_ a: Subcontractor, _ b: Subcontractor) -> Bool {
+        a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
+    }
+}
+
 extension SubcontractorBooking {
     /// Mirror as an operative-style `Booking` so scheduling helpers (hours, subtitles) stay consistent.
     func payrollMirrorBooking() -> Booking {

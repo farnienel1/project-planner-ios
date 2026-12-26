@@ -51,7 +51,7 @@ class SubcontractorStore: ObservableObject {
         ) { [weak self] rows, fromCache in
             guard let self else { return }
             let firms = FirebaseBackend.subcontractors(fromDocuments: rows, organizationId: organizationId)
-                .sorted { $0.name < $1.name }
+                .sorted(by: Subcontractor.byName)
                 .map { firm -> Subcontractor in
                     // Duplicate contact ids crash SwiftUI ForEach (same as loadData).
                     var copy = firm

@@ -11644,7 +11644,7 @@ extension FirebaseBackend {
         let snapshot = try await db.collection("organizations").document(organizationId)
             .collection("subcontractors").getDocuments()
         let firms = Self.subcontractors(fromDocuments: snapshot.documents.map { (id: $0.documentID, data: $0.data()) }, organizationId: organizationId)
-            .sorted { $0.name < $1.name }
+            .sorted(by: Subcontractor.byName)
         return (firms, !snapshot.metadata.isFromCache)
     }
 

@@ -120,7 +120,7 @@ struct ScheduleSubcontractorView: View {
                 subcontractor.name.localizedCaseInsensitiveContains(searchText) ||
                 subcontractor.subcontractorType.localizedCaseInsensitiveContains(searchText)
             }
-            .sorted(by: { $0.name < $1.name })
+            .sorted(by: Subcontractor.byName)
     }
     
     private var subbiesSection: some View {
