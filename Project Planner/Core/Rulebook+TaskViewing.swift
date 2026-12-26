@@ -70,6 +70,13 @@ nonisolated struct TaskAssigneeCandidateIds: Sendable {
     var goneIds: Set<String>
 }
 
+/// One row of "Project or small works" in New task (`newTaskJobs`).
+struct NewTaskJobChoice: Identifiable {
+    let id: String
+    let label: String
+    let job: Project
+}
+
 @MainActor
 enum TaskViewingRulebook {
     // MARK: Rows
@@ -121,6 +128,25 @@ enum TaskViewingRulebook {
         }
         return out
     }
+
+    /// `newTaskJobs` (point 169): the jobs "New task" offers on the Tasks page: every live one, the projects first.
+    static func newTaskJobs(_ jobs: [Project]) -> [NewTaskJobChoice] {
+        func rows(_ kind: String) -> [[String: Any]] {
+            jobs.filter { newTaskJobKind($0) == kind }.map {
+                ["id": $0.documentId, "jobNumber": $0.jobNumber, "siteName": $0.siteName, "isLive": $0.isLive]
+            }
+        }
+        let input: [String: Any] = ["projects": rows("project"), "smallWorks": rows("smallWorks")]
+        let answer = CanonicalBusinessEngine.callJSON("newTaskJobs", arguments: [input]) as? [[String: Any]] ?? []
+        let byKey = Dictionary(jobs.map { ("\(newTaskJobKind($0))|\($0.documentId)", $0) }, uniquingKeysWith: { first, _ in first })
+        return answer.compactMap { row in
+            guard let id = row["id"] as? String, let kind = row["kind"] as? String, let label = row["label"] as? String,
+                  let job = byKey["\(kind)|\(id)"] else { return nil }
+            return NewTaskJobChoice(id: "\(kind)|\(id)", label: label, job: job)
+        }
+    }
+
+    private static func newTaskJobKind(_ job: Project) -> String { job.jobKind == .smallWorks ? "smallWorks" : "project" }
 
     /// A job with its stored manager fields (`TaskVisibilityJob`).
     static func jobRow(_ job: Project) -> [String: Any] {

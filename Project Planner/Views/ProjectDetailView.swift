@@ -4160,7 +4160,8 @@ private struct TaskPeoplePickerSheet: View {
     }
 }
 
-private struct AddProjectTaskView: View {
+/// New task: on a job's own Tasks tab, and (owner list point 169) from the Tasks page, where the job is chosen here.
+struct AddProjectTaskView: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject var taskStore: ProjectTaskStore
     @EnvironmentObject var operativeStore: OperativeStore
@@ -4168,9 +4169,12 @@ private struct AddProjectTaskView: View {
     @EnvironmentObject var notificationService: NotificationService
     @EnvironmentObject var firebaseBackend: FirebaseBackend
     
-    let project: Project
+    /// The job this screen was opened on. Nil from the Tasks page: one of `jobs` is chosen.
+    let project: Project?
     @Binding var isPresented: Bool
+    var jobs: [NewTaskJobChoice] = []
     
+    @State private var chosenJobId = ""
     @State private var taskTitle = ""
     @State private var taskDescription = ""
     @State private var checklistRows: [TaskItemForm] = []
@@ -4215,6 +4219,12 @@ private struct AddProjectTaskView: View {
                             .font(.system(size: 10))
                             .foregroundStyle(NewTaskScreenPalette.muted)
                             .padding(.leading, 4)
+                        if project == nil {
+                            newTaskSectionHeader(
+                                TaskRulebook.copy("form", "locationLabel", fallback: "Project or small works"), required: true
+                            )
+                            jobCard
+                        }
                         newTaskSectionHeader("Checklist", subtitle: "Optional")
                         checklistCard
                         Text("Assignees must tick all items to complete the task.")
@@ -4424,6 +4434,34 @@ private struct AddProjectTaskView: View {
         .background(ProjectWorksRevampColors.surface)
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(NewTaskScreenPalette.border, lineWidth: 0.5))
+    }
+
+    private var chosenJob: NewTaskJobChoice? { jobs.first { $0.id == chosenJobId } }
+
+    private var jobCard: some View {
+        Menu {
+            Picker(TaskRulebook.copy("form", "locationLabel", fallback: "Project or small works"), selection: $chosenJobId) {
+                ForEach(jobs) { choice in
+                    Text(choice.label).tag(choice.id)
+                }
+            }
+        } label: {
+            HStack(spacing: 12) {
+                Text(chosenJob?.label ?? "Choose a project or small works")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(chosenJob == nil ? NewTaskScreenPalette.muted : NewTaskScreenPalette.ink)
+                    .multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(NewTaskScreenPalette.placeholder)
+            }
+            .padding(14)
+            .background(ProjectWorksRevampColors.surface)
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(NewTaskScreenPalette.border, lineWidth: 0.5))
+        }
+        .accessibilityIdentifier("addProjectTask.job")
     }
 
     private var checklistCard: some View {
@@ -4938,7 +4976,7 @@ private struct AddProjectTaskView: View {
                     .foregroundStyle(NewTaskScreenPalette.muted)
                     .frame(maxWidth: .infinity)
             } else if !canSaveTask {
-                Text("Add a title and assignee to continue")
+                Text(titleAndPeopleReady ? TaskRulebook.jobMissingMessage : "Add a title and assignee to continue")
                     .font(.system(size: 10))
                     .foregroundStyle(NewTaskScreenPalette.muted)
                     .multilineTextAlignment(.center)
@@ -5007,15 +5045,19 @@ private struct AddProjectTaskView: View {
         }
     }
     
-    private var canSaveTask: Bool {
+    private var titleAndPeopleReady: Bool {
         let titleOk = !taskTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let sets = mergedAssignmentSets()
         let assignmentOk = !sets.managers.isEmpty || !sets.operatives.isEmpty
-        return titleOk && assignmentOk && !isSaving
+        return titleOk && assignmentOk
     }
+
+    private var taskJob: Project? { project ?? chosenJob?.job }
+
+    private var canSaveTask: Bool { titleAndPeopleReady && taskJob != nil && !isSaving }
     
     private func saveTask() {
-        guard canSaveTask else { return }
+        guard canSaveTask, let job = taskJob else { return }
         isSaving = true
         let creatorName = userStore.currentUser?.fullName ?? userStore.currentUser?.email ?? "Unknown User"
         let sets = mergedAssignmentSets()
@@ -5039,7 +5081,7 @@ private struct AddProjectTaskView: View {
             Task {
                 var task = ProjectTask(
                     id: pendingTaskId,
-                    projectId: project.id,
+                    projectId: job.id,
                     title: trimmedTitle,
                     details: detailsValue,
                     createdBy: creatorName,

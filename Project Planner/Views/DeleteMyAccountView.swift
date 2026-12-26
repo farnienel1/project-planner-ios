@@ -24,6 +24,11 @@ struct DeleteMyAccountView: View {
     @State private var typedCompanyNames: [String: String] = [:]
     /// `handover_required`: make another admin the super admin first.
     @State private var handoverMessage: String?
+    /// Point 180: the open company needs a new Super Admin first. They are chosen here, as on the website.
+    @State private var needsHandoverHere = false
+    @State private var handoverPick: SuperAdminHandoverPick?
+    @State private var isHandingOver = false
+    @State private var handoverDone = false
 
     private let consequences = [
         "This permanently deletes your Project Planner login. You will not be able to sign in again.",
@@ -54,6 +59,21 @@ struct DeleteMyAccountView: View {
                         .padding(.horizontal, 4)
                         .padding(.bottom, 8)
                         .accessibilityIdentifier("deleteMyAccount.handoverRequired")
+                }
+
+                if handoverDone {
+                    Text("Super admin handed over. You can delete your account now.")
+                        .font(.subheadline)
+                        .foregroundStyle(Color.primary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 4)
+                        .padding(.bottom, 8)
+                        .accessibilityIdentifier("deleteMyAccount.handoverDone")
+                }
+
+                if needsHandoverHere {
+                    handoverLists
+                        .onlineOnly(isOnline: !userStore.isOffline)
                 }
 
                 if !companiesToConfirm.isEmpty {
@@ -133,10 +153,100 @@ struct DeleteMyAccountView: View {
             .padding(16)
         }
         .background(PPColor.page.ignoresSafeArea())
-        .task { loadDeletionPath() }
+        .task {
+            loadDeletionPath()
+            if needsHandoverHere { await userStore.loadOrganizationUsers() }
+        }
+        .alert(
+            "Change Super Admin?",
+            isPresented: Binding(get: { handoverPick != nil }, set: { if !$0 { handoverPick = nil } }),
+            presenting: handoverPick
+        ) { pick in
+            Button("Cancel", role: .cancel) {}
+                .accessibilityIdentifier("deleteMyAccount.handoverCancel")
+            Button("Change Super Admin") { handOver(pick) }
+                .accessibilityIdentifier("deleteMyAccount.handoverConfirm")
+        } message: { pick in
+            Text(SuperAdminHandover.question(pick))
+        }
         .navigationTitle("Delete your account?")
         .navigationBarTitleDisplayMode(.inline)
         .ppNavyNavigationBar()
+    }
+
+    @ViewBuilder
+    private var handoverLists: some View {
+        let organizationId = firebaseBackend.currentOrganization?.firestoreDocumentId
+        let ownId = userStore.currentUser?.id ?? ""
+        let ownIds: Set<String> = [ownId, userStore.rosterRow(for: ownId)?.id ?? ownId]
+        let admins = CanonicalBusinessEngine.superAdminSuccessors(
+            userStore.organizationUsers, currentUserId: ownId, organizationId: organizationId
+        ).filter { !ownIds.contains($0.id) }
+        let members = SuperAdminHandover.members(
+            userStore.organizationUsers, admins: admins, ownIds: ownIds, organizationId: organizationId
+        )
+        VStack(alignment: .leading, spacing: 0) {
+            SettingsHubChrome.sectionTitle("Make one of these admins the super admin", sentenceCase: true)
+            if admins.isEmpty {
+                SettingsHubChrome.footer(CanonicalBusinessEngine.superAdminSuccessorEmpty)
+            } else {
+                handoverCard(admins, makeAdmin: false)
+            }
+            if !members.isEmpty {
+                SettingsHubChrome.sectionTitle("Or make a member an admin and the super admin", sentenceCase: true)
+                handoverCard(members, makeAdmin: true)
+            }
+        }
+    }
+
+    private func handoverCard(_ people: [AppUser], makeAdmin: Bool) -> some View {
+        SettingsHubChrome.card {
+            ForEach(Array(people.enumerated()), id: \.element.id) { index, person in
+                if index > 0 { Divider().overlay(Color(.separator)) }
+                Button {
+                    handoverPick = SuperAdminHandoverPick(person: person, makeAdmin: makeAdmin)
+                } label: {
+                    Text(SuperAdminHandover.name(person))
+                        .font(.body)
+                        .foregroundStyle(Color.primary)
+                        .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(isHandingOver)
+                .accessibilityIdentifier("deleteMyAccount.handover.\(person.id)")
+            }
+        }
+    }
+
+    /// The website's order (`handOver`): a member is made an administrator first, then Super Admin is passed on. Nothing of
+    /// the account is deleted here: that stays its own step, with DELETE and the password.
+    private func handOver(_ pick: SuperAdminHandoverPick) {
+        guard !isHandingOver else { return }
+        isHandingOver = true
+        message = nil
+        Task {
+            var failure: String?
+            if pick.makeAdmin {
+                let change = await userStore.changeAccountType(
+                    userId: pick.person.id, kind: .admin, screenPermissions: pick.person.permissions
+                )
+                if !change.ok { failure = userStore.errorMessage ?? "Could not hand over super admin." }
+            }
+            if failure == nil {
+                let passedOn = await userStore.transferSuperAdmin(to: pick.person.id)
+                if !passedOn { failure = userStore.errorMessage ?? "Could not hand over super admin." }
+            }
+            isHandingOver = false
+            message = failure
+            if failure == nil {
+                handoverMessage = nil
+                needsHandoverHere = false
+                handoverDone = true
+                showsDeleteButton = true
+            }
+            Feedback.saved(refusal: failure)
+        }
     }
 
     private func labeledField<Content: View>(_ label: String, @ViewBuilder content: () -> Content) -> some View {
@@ -152,7 +262,21 @@ struct DeleteMyAccountView: View {
     /// RULEBOOK 1.15.0 §11 `accountDeletionPath` for the open organisation: hand over super admin first, or delete
     /// the company with the account (its name typed). The server decides again for every organisation.
     private func loadDeletionPath() {
-        guard let me = userStore.currentUser, let org = firebaseBackend.currentOrganization else { return }
+        guard let org = firebaseBackend.currentOrganization else { return }
+        switch deletionPathHere() {
+        case .handoverRequired:
+            handoverMessage = CanonicalBusinessEngine.accountHandoverRequiredMessage
+            needsHandoverHere = true
+            showsDeleteButton = false
+        case .deleteWithCompany:
+            companiesToConfirm = [AccountDeletionClient.CompanyToDelete(orgId: org.firestoreDocumentId, orgName: org.name)]
+        case .delete:
+            break
+        }
+    }
+
+    private func deletionPathHere() -> RulebookAccountDeletionPath {
+        guard let me = userStore.currentUser, let org = firebaseBackend.currentOrganization else { return .delete }
         var viewer = RulebookPeople.person(me)
         viewer["organizationId"] = me.organizationId
         let roster: [[String: Any]] = userStore.organizationUsers.map { user in
@@ -165,15 +289,7 @@ struct DeleteMyAccountView: View {
         var orgRow: [String: Any] = ["id": org.firestoreDocumentId]
         if let creator = org.creatorUserId { orgRow["creatorUserId"] = creator }
         if let deletion = OrganizationBillingMap.dictionary(json: org.deletionJSON) { orgRow["deletion"] = deletion }
-        switch CanonicalBusinessEngine.accountDeletionPath(viewer: viewer, roster: roster, org: orgRow) ?? .delete {
-        case .handoverRequired:
-            handoverMessage = CanonicalBusinessEngine.accountHandoverRequiredMessage
-            showsDeleteButton = false
-        case .deleteWithCompany:
-            companiesToConfirm = [AccountDeletionClient.CompanyToDelete(orgId: org.firestoreDocumentId, orgName: org.name)]
-        case .delete:
-            break
-        }
+        return CanonicalBusinessEngine.accountDeletionPath(viewer: viewer, roster: roster, org: orgRow) ?? .delete
     }
 
     private func deleteAccount() {
@@ -236,6 +352,9 @@ struct DeleteMyAccountView: View {
             if case .handoverRequired(let text) = result {
                 handoverMessage = text
                 message = nil
+                // The list is for the open company only: the server may mean another one.
+                handoverDone = false
+                needsHandoverHere = deletionPathHere() == .handoverRequired
             }
             if case .companyDeleteRequired(_, let orgs) = result, !orgs.isEmpty {
                 // The server named the organisations whose name is missing: ask for each one.

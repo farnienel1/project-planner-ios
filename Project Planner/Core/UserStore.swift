@@ -1904,7 +1904,7 @@ class UserStore: ObservableObject {
     }
 
     /// Organisation qualification templates (add / rename / delete).
-    /// Super admin always can. Admins and managers follow the Qualifications toggle.
+    /// Every admin can. Managers follow the Qualifications toggle.
     ///
     /// **Permission scope (important):** toggling `permissions.qualifications` only
     /// changes who may open the Organisation Qualifications editor. It must never
@@ -2555,6 +2555,16 @@ class UserStore: ObservableObject {
         return creatorUserId == userId
     }
 
+    /// `canChangeSuperAdmin`: Change Super Admin on `target`'s profile, for the signed-in person.
+    func canChangeSuperAdmin(on target: AppUser) -> Bool {
+        guard let viewer = currentUser else { return false }
+        return CanonicalBusinessEngine.canChangeSuperAdmin(
+            viewer: viewer, target: target,
+            creatorUserId: firebaseBackend?.currentOrganization?.creatorUserId,
+            organizationId: firebaseBackend?.currentOrganization?.firestoreDocumentId
+        )
+    }
+
     /// The organisation creator, or anyone still flagged super admin. Their toggles stay locked.
     func isProtectedSuperAdmin(_ user: AppUser) -> Bool {
         user.isSuperAdmin || isOrganizationCreator(userId: user.id)
@@ -2601,7 +2611,7 @@ class UserStore: ObservableObject {
              // MARK: - User Invitation
              
     /// For operative invitations, pass the line manager's Firebase Auth UID (`users` document id).
-    func inviteUser(firstName: String, surname: String, email: String, mobileNumber: String?, permissions: UserPermissions, employmentType: EmploymentType = .paye, assignedManagerUserId: String? = nil, assignedManagerUserIds: [String]? = nil, hasNoLineManager: Bool = false, invitedOperativeDayRate: Double? = nil, invitedManagerDayRate: Double? = nil, invitedTradeTypePreset: String? = nil, invitedTradeTypeCustom: String? = nil, annualLeaveDaysPerYear: Double? = nil, annualLeaveYearStartMonth: Int? = nil, annualLeaveYearEndMonth: Int? = nil, annualLeaveCarriesOver: Bool? = nil, annualLeaveEnabled: Bool? = nil, annualLeaveYearAllowance: Double? = nil, annualLeaveYearAllowanceKey: String? = nil, timesheetsEnabled: Bool? = nil, vatNumber: String? = nil, utrNumber: String? = nil) async -> Bool {
+    func inviteUser(firstName: String, surname: String, email: String, mobileNumber: String?, permissions: UserPermissions, employmentType: EmploymentType = .paye, assignedManagerUserId: String? = nil, assignedManagerUserIds: [String]? = nil, hasNoLineManager: Bool = false, invitedOperativeDayRate: Double? = nil, invitedManagerDayRate: Double? = nil, invitedHourlyRate: Double? = nil, invitedTradeTypePreset: String? = nil, invitedTradeTypeCustom: String? = nil, annualLeaveDaysPerYear: Double? = nil, annualLeaveYearStartMonth: Int? = nil, annualLeaveYearEndMonth: Int? = nil, annualLeaveCarriesOver: Bool? = nil, annualLeaveEnabled: Bool? = nil, annualLeaveYearAllowance: Double? = nil, annualLeaveYearAllowanceKey: String? = nil, timesheetsEnabled: Bool? = nil, vatNumber: String? = nil, utrNumber: String? = nil, afterPersonSaved: ((String) async -> Void)? = nil) async -> Bool {
         print("🔥🔥🔥 DEBUG: inviteUser called with firstName: \(firstName), surname: \(surname), email: \(email)")
         
         errorMessage = nil
@@ -2682,6 +2692,7 @@ class UserStore: ObservableObject {
                 hasNoLineManager: hasNoLineManager,
                 invitedOperativeDayRate: invitedOperativeDayRate,
                 invitedManagerDayRate: invitedManagerDayRate,
+                invitedHourlyRate: invitedHourlyRate,
                 invitedTradeTypePreset: invitedTradeTypePreset,
                 invitedTradeTypeCustom: invitedTradeTypeCustom,
                 annualLeaveDaysPerYear: annualLeaveDaysPerYear,
@@ -2695,7 +2706,8 @@ class UserStore: ObservableObject {
                 // Only an admin may set another person's tax fields (`canViewSensitiveProfile`).
                 vatNumber: canViewSensitiveProfile(of: "") ? vatNumber : nil,
                 utrNumber: canViewSensitiveProfile(of: "") ? utrNumber : nil,
-                inviterIsAdmin: inviterIsAdmin
+                inviterIsAdmin: inviterIsAdmin,
+                afterPersonSaved: afterPersonSaved
             )
             print("🔥🔥🔥 DEBUG: createUserInvitation succeeded")
             
@@ -2783,11 +2795,11 @@ class UserStore: ObservableObject {
     func transferSuperAdmin(to newOwnerUserId: String) async -> Bool {
         guard let firebaseBackend else { return false }
         guard let currentUser else { return false }
-        guard currentUser.isSuperAdmin else {
+        guard canChangeSuperAdmin(on: currentUser) else {
             errorMessage = "Only the Super Admin can transfer ownership."
             return false
         }
-        guard !currentUser.permissions.operativeMode else {
+        guard isOrganizationCreator(userId: currentUser.id) || !currentUser.permissions.operativeMode else {
             errorMessage = "Operatives cannot transfer ownership."
             return false
         }

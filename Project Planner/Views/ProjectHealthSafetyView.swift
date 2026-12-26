@@ -1190,11 +1190,11 @@ struct ProjectHealthSafetyView: View {
         } message: {
             Text(vm.errorMessage ?? reminderSuccessMessage ?? "")
         }
-        .sheet(isPresented: $showingIssueSheet) {
+        .sheet(isPresented: $showingIssueSheet, onDismiss: { selectedTalkForIssue = nil }) { [chosenTalkId = selectedTalkForIssue?.id] in
             HSIssueTalkSheet(
                 talks: vm.libraryTalks,
                 order: vm.libraryOrder,
-                preselectedTalkId: selectedTalkForIssue?.id,
+                preselectedTalkId: chosenTalkId,
                 liveRecipientUserIds: liveRecipientUserIds
             ) { selectedTalk, weekCommencing, recipients in
                 Task {
@@ -2487,11 +2487,8 @@ private struct HSIssueTalkSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .ppNavyNavigationBar()
             .onAppear {
-                if selectedTalkId == nil {
-                    // The talk chosen on opening is still the newest upload (else the first built-in talk), not the
-                    // first in the list.
-                    selectedTalkId = preselectedTalkId ?? ToolboxTalkLibrary.uploadsFirst(talks).first?.id
-                }
+                // None is chosen on opening, so the wrong one is never sent; only the talk whose own Issue button was pressed.
+                if selectedTalkId == nil { selectedTalkId = preselectedTalkId }
                 showLibraryPicker = false
                 if selectedTalkTrade == "All",
                    let selectedTalkId,

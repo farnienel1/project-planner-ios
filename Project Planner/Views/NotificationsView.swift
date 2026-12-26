@@ -67,6 +67,16 @@ struct NotificationsView: View {
             .navigationBarTitleDisplayMode(.inline)
             .ppNavyNavigationBar()
             .toolbar {
+                // Point 170, as on the website: only while something is unread.
+                if notificationService.notifications.contains(where: { !$0.isRead }) {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button("Mark all read") {
+                            Task { await notificationService.markAllAsRead() }
+                        }
+                            .accessibilityIdentifier("notifications.markAllRead")
+                            .foregroundStyle(.white)
+                    }
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                         .accessibilityIdentifier("notifications.done")

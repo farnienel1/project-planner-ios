@@ -2114,14 +2114,16 @@ class NotificationService: ObservableObject {
               let organizationId = firebaseBackend.currentOrganization?.firestoreDocumentId else {
             return
         }
+        // All at once, as the website: with no signal a write is answered only when the phone is online again, and one after
+        // the other every row after the first would never be sent.
         for notification in unread {
-            var updated = notification
-            updated.isRead = true
-            do {
-                // `notificationReadWriteFields`: `{ isRead: true }` only.
-                try await firebaseBackend.markNotificationRead(updated, wasRead: false, organizationId: organizationId)
-            } catch {
-                print("🔥🔥🔥 DEBUG: Error marking notification as read: \(error)")
+            Task {
+                do {
+                    // `notificationReadWriteFields`: `{ isRead: true }` only.
+                    try await firebaseBackend.markNotificationRead(notification, wasRead: false, organizationId: organizationId)
+                } catch {
+                    print("🔥🔥🔥 DEBUG: Error marking notification as read: \(error)")
+                }
             }
         }
     }
