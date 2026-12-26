@@ -11,10 +11,12 @@
 
 import Foundation
 
-/// The person's id in a booking and its organisation days (`bookingCreatedNotices` `booked`).
+/// The person's id in their bookings of one save, the organisation days and the bookings' own ids
+/// (`bookingCreatedNotices` `booked`). The ids make a second booking of the same day and job a notice of its own.
 nonisolated struct RulebookBookedDays: Equatable, Sendable {
     var personId: String
     var dayKeys: [String]
+    var bookingIds: [String] = []
 }
 
 /// One row `bookingCreatedNotices` answers: written once at its `id`.
@@ -40,7 +42,7 @@ extension CanonicalBusinessEngine {
         place: [String: Any]?
     ) -> [RulebookBookingCreatedNotice] {
         let input: [String: Any] = [
-            "booked": booked.map { ["personId": $0.personId, "dayKeys": $0.dayKeys] as [String: Any] },
+            "booked": booked.map { ["personId": $0.personId, "dayKeys": $0.dayKeys, "bookingIds": $0.bookingIds] as [String: Any] },
             "booker": booker,
             "roster": roster,
             "operatives": operatives,

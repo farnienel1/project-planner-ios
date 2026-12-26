@@ -172,4 +172,34 @@ final class Audit3NoticeTests: XCTestCase {
         let page = try source("Views/SettingsHubSupportViews.swift")
         XCTAssertTrue(page.contains("guard !didLoad else { return }\n        draft = appSettings.settings.notifications"))
     }
+
+    // MARK: A second booking of the same day and job is told too
+
+    /// RULEBOOK §13 `bookingCreatedNotices` `bookingIds`: the afternoon after the morning, or booked again after a cancel.
+    func testASecondBookingOfTheSameDayAndJobIsANoticeOfItsOwn() {
+        func row(_ ids: [String]) -> UUID? {
+            CanonicalBusinessEngine.bookingCreatedNotices(
+                booked: [RulebookBookedDays(personId: "U-SAM", dayKeys: ["2026-12-28"], bookingIds: ids)],
+                booker: ["id": "U-ANN"] as [String: Any],
+                roster: ["U-SAM", "U-ANN"].map { ["id": $0, "email": "\($0)@site.test", "isActive": true, "passwordSet": true] as [String: Any] },
+                operatives: [], bookedBy: "Ann Test", job: ["id": "TEST-job", "siteName": "TEST"], place: nil
+            ).first?.id
+        }
+        XCTAssertNotNil(row(["B-1"]))
+        XCTAssertNotEqual(row(["B-1"]), row(["B-2"]))
+        XCTAssertEqual(row(["B-1", "B-2"]), row(["B-2", "B-1"]), "the same save tried again, or sent later")
+    }
+
+    /// Each way of booking names the booking it saved, not another one.
+    func testEveryBookingScreenPassesTheIdItSavedUnder() throws {
+        let labour = try source("Views/BookLabourFlowView.swift")
+        XCTAssertEqual(labour.components(separatedBy: "id: bookingId,\n").count - 1, 4, "Replace and a new booking, one person and several")
+        XCTAssertEqual(labour.components(separatedBy: "bookingIds: [bookingId]").count - 1, 2)
+        let quickAdd = try part(from: "private func commitQuickAdd(", to: "case .managerSiteBookings(let userId, let locationType):\n            let booking", in: source("Views/ProjectDetailView.swift"))
+        XCTAssertEqual(quickAdd.components(separatedBy: "id: bookingId,\n").count - 1, 2)
+        XCTAssertTrue(quickAdd.contains("bookingIds: [bookingId]"))
+        let wizard = try source("Views/ScheduleOperativeView.swift")
+        XCTAssertEqual(wizard.components(separatedBy: "createdIdsByOperative[").count - 1, 4, "the three saves, and the notice")
+        XCTAssertTrue(try source("Core/NotificationService.swift").contains("bookingIds: [$0.id.uuidString]"), "a manager's booking")
+    }
 }

@@ -967,8 +967,10 @@ class BookingStore: ObservableObject {
     
     /// Returns the booking's own outcome (`addBooking`) for the feedback sound; what is written is unchanged.
     @discardableResult
+    /// `id`: the new booking's own id, when the caller has to name it afterwards (the "You've Been Booked" notice).
     func bookOperative(
         _ operative: Operative,
+        id: UUID = UUID(),
         on date: Date,
         timeSlot: TimeSlot,
         for project: Project,
@@ -982,6 +984,7 @@ class BookingStore: ObservableObject {
     ) async -> BookingSaveResult {
         // Update updatedAt when creating
         var updatedBooking = Booking(
+            id: id,
             operativeId: operative.id,
             projectId: project.id,
             date: date,

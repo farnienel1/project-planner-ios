@@ -1988,6 +1988,7 @@ struct ScheduleOperativeView: View {
             var newBookings: [Booking] = []
             var managerBookings: [ScheduleManagerBookingEntry] = []
             var createdDatesByOperative: [UUID: Set<Date>] = [:]
+            var createdIdsByOperative: [UUID: [UUID]] = [:]
             /// 1.33.1 review item 4: each booking's own outcome (saved, queued as Pending sync, refused). A booking is
             /// counted, and its notice sent, only once its outcome says it was kept.
             var saveResults: [BookingSaveResult] = []
@@ -2070,6 +2071,7 @@ struct ScheduleOperativeView: View {
                         saveResults.append(result)
                         if result.keepsBooking {
                             createdDatesByOperative[person.listId, default: []].insert(replaced.date)
+                            createdIdsByOperative[person.listId, default: []].append(replaced.id)
                         }
                         continue
                     }
@@ -2152,6 +2154,7 @@ struct ScheduleOperativeView: View {
                     for ref in refs { alreadyReplaced.insert("\(ref.collection)/\(ref.bookingId.lowercased())") }
                     saveResults.append(.saved)
                     createdDatesByOperative[entry.booking.operativeId, default: []].insert(entry.booking.date)
+                    createdIdsByOperative[entry.booking.operativeId, default: []].append(entry.booking.id)
                 }
             }
 
@@ -2167,6 +2170,7 @@ struct ScheduleOperativeView: View {
                     saveResults.append(result)
                     if result.keepsBooking {
                         createdDatesByOperative[booking.operativeId, default: []].insert(booking.date)
+                        createdIdsByOperative[booking.operativeId, default: []].append(booking.id)
                     }
                 }
             }
@@ -2219,7 +2223,8 @@ struct ScheduleOperativeView: View {
                 let bookedRecipients = createdDatesByOperative.map { (operativeId, dates) in
                     NotificationService.BookedUserRecipient(
                         operativeId: operativeId,
-                        dates: Array(dates)
+                        dates: Array(dates),
+                        bookingIds: createdIdsByOperative[operativeId] ?? []
                     )
                 }
                 let service = notificationService

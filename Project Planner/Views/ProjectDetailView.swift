@@ -1833,9 +1833,11 @@ struct ProjectDetailView: View {
                 Feedback.play(.actionRefused)
                 return "Not signed in."
             }
+            let bookingId = UUID()
             if replaces.isEmpty {
                 saveResult = await bookingStore.bookOperative(
                     operative,
+                    id: bookingId,
                     on: request.day,
                     timeSlot: draft.timeSlot,
                     for: project,
@@ -1847,6 +1849,7 @@ struct ProjectDetailView: View {
             } else {
                 // RULEBOOK 1.41.0 §5: the booking and the replaced deletes + tombstones in one batch (online only).
                 var booking = Booking(
+                    id: bookingId,
                     operativeId: operative.id,
                     projectId: project.id,
                     date: request.day,
@@ -1869,7 +1872,7 @@ struct ProjectDetailView: View {
             let projectName = project.siteName
             let projectId = project.id
             let catalogue = project.isSmallWorksDocument ? "smallWorks" : "projects"
-            let recipients: [NotificationService.BookedUserRecipient] = [.init(operativeId: operative.id, dates: [request.day])]
+            let recipients: [NotificationService.BookedUserRecipient] = [.init(operativeId: operative.id, dates: [request.day], bookingIds: [bookingId])]
             // RULEBOOK §37: a refused booking tells nobody (as Scheduling); one kept for later does.
             if saveResult.keepsBooking {
                 Task {

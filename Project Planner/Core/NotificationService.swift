@@ -582,7 +582,8 @@ class NotificationService: ObservableObject {
             recipients.map { recipient in
                 RulebookBookedDays(
                     personId: Booking.operativeMatchKey(for: recipient.operativeId),
-                    dayKeys: recipient.dates.map { CanonicalBusinessEngine.dayKey(for: $0) }
+                    dayKeys: recipient.dates.map { CanonicalBusinessEngine.dayKey(for: $0) },
+                    bookingIds: recipient.bookingIds.map(\.uuidString)
                 )
             },
             bookedBy: bookedBy, job: job, place: nil, catalogue: catalogue, organizationId: organizationId
@@ -599,7 +600,9 @@ class NotificationService: ObservableObject {
         let input = CancelledBookingInput(first)
         let known = cancelledBookingJob(input)
         await writeBookingCreated(
-            bookings.map { RulebookBookedDays(personId: $0.userId, dayKeys: [OrganizationRulebookContext.dayKey($0.date)]) },
+            bookings.map {
+                RulebookBookedDays(personId: $0.userId, dayKeys: [OrganizationRulebookContext.dayKey($0.date)], bookingIds: [$0.id.uuidString])
+            },
             bookedBy: userStore?.currentUser?.noticeName ?? "",
             job: known ?? input.jobId.map { ["id": $0] },
             place: ManagerBookedNotice.place(first).place,
@@ -640,6 +643,8 @@ class NotificationService: ObservableObject {
     struct BookedUserRecipient {
         let operativeId: UUID
         let dates: [Date]
+        /// The bookings of this save for this person, by their own ids.
+        let bookingIds: [UUID]
     }
     
     /// Rulebook 1.4.0 §13: a company activity notice (`COMPANY_ACTIVITY_NOTICE_TYPES`) is one row per id from

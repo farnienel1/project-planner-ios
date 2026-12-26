@@ -2130,8 +2130,10 @@ struct BookLabourFlowView: View {
                     ) {
                         continue
                     }
+                    let bookingId = UUID()
                     if let refs = replacedByUserId[person.user.id], !refs.isEmpty {
                         var booking = Booking(
+                            id: bookingId,
                             operativeId: op.id,
                             projectId: project.id,
                             date: day,
@@ -2152,6 +2154,7 @@ struct BookLabourFlowView: View {
                     } else {
                         let result = await bookingStore.bookOperative(
                             op,
+                            id: bookingId,
                             on: day,
                             timeSlot: operativeSlot,
                             for: project,
@@ -2168,7 +2171,7 @@ struct BookLabourFlowView: View {
                     await notificationService.notifyBookedUsers(
                         projectName: project.siteName,
                         bookedBy: bookedByName,
-                        recipients: [.init(operativeId: op.id, dates: [day])],
+                        recipients: [.init(operativeId: op.id, dates: [day], bookingIds: [bookingId])],
                         projectId: project.id,
                         catalogue: project.isSmallWorksDocument ? "smallWorks" : "projects"
                     )
@@ -2306,8 +2309,10 @@ struct BookLabourFlowView: View {
         Feedback.prepare()
         Task {
             var saveResult: BookingSaveResult = .saved
+            let bookingId = UUID()
             if !replaces.isEmpty {
                 var booking = Booking(
+                    id: bookingId,
                     operativeId: operative.id,
                     projectId: project.id,
                     date: day,
@@ -2330,6 +2335,7 @@ struct BookLabourFlowView: View {
             } else {
                 saveResult = await bookingStore.bookOperative(
                     operative,
+                    id: bookingId,
                     on: day,
                     timeSlot: slot,
                     for: project,
@@ -2345,7 +2351,7 @@ struct BookLabourFlowView: View {
                 await notificationService.notifyBookedUsers(
                     projectName: project.siteName,
                     bookedBy: userStore.currentUser?.fullName ?? userStore.currentUser?.email ?? "Unknown User",
-                    recipients: [.init(operativeId: operative.id, dates: [day])],
+                    recipients: [.init(operativeId: operative.id, dates: [day], bookingIds: [bookingId])],
                     projectId: project.id,
                     catalogue: project.isSmallWorksDocument ? "smallWorks" : "projects"
                 )
