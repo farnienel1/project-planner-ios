@@ -723,6 +723,7 @@ class NotificationService: ObservableObject {
             title: "Operative deleted",
             message: "\(name) was deleted.",
             relatedId: nil,
+            relatedKey: userId,
             // RULEBOOK 1.188.0 §13 (81): every deletion is a new notice, also of somebody who came back under the same login.
             dedupeKey: "operativeDeleted|\(userId)|\(UUID().uuidString)"
         )
@@ -737,18 +738,21 @@ class NotificationService: ObservableObject {
             title: text.title,
             message: text.message,
             relatedId: nil,
+            relatedKey: personId,
             dedupeKey: "jobManagerRemoved|\(personId)|\(Int(Date().timeIntervalSince1970))"
         )
     }
 
     /// RULEBOOK 1.31.0 §13 (owner decision 7): an operative-level person was invited (`operative_created`), by an admin
-    /// or a manager with the Operatives permission. Copy as web `lib/stores/inviteStore.ts`.
+    /// or a manager with the Operatives permission. Copy and row id as `operativeCreatedNotices`; `userId` is the new
+    /// person's own id, which a tap opens.
     func notifyOperativeInvited(userId: String, name: String) async {
         await saveCompanyActivityNotice(
             type: .operativeCreated,
             title: "Operative added",
             message: "\(name) was added as an operative.",
             relatedId: nil,
+            relatedKey: userId,
             dedupeKey: "operativeInvited|\(userId)"
         )
     }

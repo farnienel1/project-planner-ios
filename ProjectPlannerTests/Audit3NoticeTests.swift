@@ -282,4 +282,24 @@ final class Audit3NoticeTests: XCTestCase {
         }
         XCTAssertFalse(try source("Core/NotificationService.swift").contains("Annual Leave Kept"))
     }
+
+    // MARK: 12. A notice about a person opens that person
+
+    func testNoticesAboutAPersonNameThem() throws {
+        for type in ["operative_created", "operative_deleted", "job_manager_removed"] {
+            XCTAssertEqual(CanonicalBusinessEngine.notificationRelatedId(type: type, ids: ["userId": "TEST-U"]), "TEST-U", type)
+        }
+        let service = try source("Core/NotificationService.swift")
+        for (start, end, id) in [
+            ("func notifyOperativeDeleted(", "func notifyJobManagerRemoved(", "relatedKey: userId,"),
+            ("func notifyJobManagerRemoved(", "func notifyOperativeInvited(", "relatedKey: personId,"),
+            ("func notifyOperativeInvited(", "func notifyManagerCreated(", "relatedKey: userId,"),
+        ] {
+            XCTAssertTrue(try part(from: start, to: end, in: service).contains(id), start)
+        }
+        // Add user: the new person's own id, not their email, so somebody added again under the same email is told too.
+        let add = try source("Views/AddUserView.swift")
+        XCTAssertTrue(add.contains("savedPersonId = newUserId"))
+        XCTAssertTrue(add.contains("notifyOperativeInvited(\n                        userId: savedPersonId,"))
+    }
 }

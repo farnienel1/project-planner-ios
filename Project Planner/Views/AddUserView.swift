@@ -1766,6 +1766,7 @@ struct AddUserView: View {
             // Point 172: read again just before, so an old id somebody goes by since is not linked.
             let formerLinkPeople = formerToLink.isEmpty
                 ? nil : await firebaseBackend.loadFormerLinkPeople(organizationId: organizationId, email: email)
+            var savedPersonId: String?
             let success = await userStore.inviteUser(
                 firstName: firstName,
                 surname: surname,
@@ -1792,6 +1793,7 @@ struct AddUserView: View {
                 vatNumber: canEnterTaxIds ? vatNumber : nil,
                 utrNumber: canEnterTaxIds ? utrNumber : nil,
                 afterPersonSaved: { newUserId in
+                    savedPersonId = newUserId
                     guard !formerToLink.isEmpty else { return }
                     let saves = FormerPersonLink.saves(
                         personId: newUserId, formerPeople: formerToLink, people: formerLinkPeople,
@@ -1805,12 +1807,12 @@ struct AddUserView: View {
             
             // RULEBOOK 1.31.0 §13 (owner decision 7): the admins hear that an operative was added (`operative_created`,
             // company activity, never the actor) — invited by an admin or a manager with the Operatives permission.
-            if success {
+            if success, let savedPersonId {
                 let invited = invitePermissionsToWrite
                 if invited.operativeMode && !invited.manager && !invited.adminAccess {
                     let name = "\(firstName) \(surname)".trimmingCharacters(in: .whitespacesAndNewlines)
                     await userStore.notificationService?.notifyOperativeInvited(
-                        userId: email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+                        userId: savedPersonId,
                         name: name.isEmpty ? email : name
                     )
                 }
