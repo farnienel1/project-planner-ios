@@ -367,35 +367,15 @@ extension DLDeadline {
 
 // MARK: - Formatting
 
+/// Every date and time here is on the organisation's clock, never the phone's (RULEBOOK §1, §23 `deadlineHistoryLines`).
 enum DLFormat {
-    private static let dayFmt: DateFormatter = {
-        let f = DateFormatter(); f.dateFormat = "d MMM"; return f
-    }()
-    private static let fullFmt: DateFormatter = {
-        let f = DateFormatter(); f.dateFormat = "EEE d MMM yyyy"; return f
-    }()
-    private static let weekdayFmt: DateFormatter = {
-        let f = DateFormatter(); f.dateFormat = "EEEEE"; return f   // single letter
-    }()
-    private static let dayNumFmt: DateFormatter = {
-        let f = DateFormatter(); f.dateFormat = "d"; return f
-    }()
-    private static let timeFmt: DateFormatter = {
-        let f = DateFormatter(); f.dateFormat = "d MMM, HH:mm"; return f
-    }()
-
-    static func day(_ d: Date)     -> String { dayFmt.string(from: d) }
-    /// `day` for a date stored as an organisation day (a site audit's date): the same words, in the organisation zone.
-    static func organisationDay(_ d: Date) -> String {
-        let f = DateFormatter()
-        f.dateFormat = "d MMM"
-        f.timeZone = OrganizationRulebookContext.timeZone
-        return f.string(from: d)
-    }
-    static func full(_ d: Date)    -> String { fullFmt.string(from: d) }
-    static func weekday(_ d: Date) -> String { weekdayFmt.string(from: d) }
-    static func dayNum(_ d: Date)  -> String { dayNumFmt.string(from: d) }
-    static func stamp(_ d: Date)   -> String { timeFmt.string(from: d) }
+    static func day(_ d: Date)     -> String { OrganizationWeekSupport.text(d, format: "d MMM") }
+    /// `day` for a date stored as an organisation day (a site audit's date).
+    static func organisationDay(_ d: Date) -> String { day(d) }
+    static func full(_ d: Date)    -> String { OrganizationWeekSupport.text(d, format: "EEE d MMM yyyy") }
+    static func weekday(_ d: Date) -> String { OrganizationWeekSupport.text(d, format: "EEEEE") }   // single letter
+    static func dayNum(_ d: Date)  -> String { OrganizationWeekSupport.text(d, format: "d") }
+    static func stamp(_ d: Date)   -> String { OrganizationWeekSupport.text(d, format: "d MMM, HH:mm") }
 
     static func weekCommencing(_ d: Date) -> String {
         let cal = OrganizationRulebookContext.calendar

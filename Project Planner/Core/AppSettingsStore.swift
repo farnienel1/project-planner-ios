@@ -213,7 +213,9 @@ class AppSettingsStore: ObservableObject {
                 OfflineOutboxStore.shared.enqueueOwnNotificationToggles(
                     userId: userId,
                     fields: patch.mapValues { OfflineFieldValue.bool($0) },
-                    organizationId: backend.resolvedOrganizationIdForOfflineWrites() ?? ""
+                    organizationId: backend.resolvedOrganizationIdForOfflineWrites() ?? "",
+                    // A switch that was flipped had the other value.
+                    before: patch.mapValues { OfflineFieldValue.bool(!$0) }
                 )
             } else {
                 errorMessage = "Failed to sync notification preferences."

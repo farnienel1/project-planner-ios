@@ -1160,8 +1160,9 @@ class ProjectStore: ObservableObject {
     
     /// `editedFrom` is the copy the editor opened with: only the fields changed from it are written, so a change
     /// another device saved meanwhile to a field this editor did not touch is not overwritten (launch data audit #5).
-    /// Without it, the store copy at save time is the base (as before).
-    func updateProject(_ project: Project, editedFrom base: Project? = nil) async {
+    /// Without it, the store copy at save time is the base (as before). True when the company's data has it.
+    @discardableResult
+    func updateProject(_ project: Project, editedFrom base: Project? = nil) async -> Bool {
         // A `projects` and a `smallWorks` document may share an id: the row edited is the one of the same collection.
         let sameRecord: (Project) -> Bool = { $0.id == project.id && $0.sourceCollection == project.sourceCollection }
         if let index = projects.firstIndex(where: sameRecord) {
@@ -1169,13 +1170,22 @@ class ProjectStore: ObservableObject {
             projects[index] = project
             // Saves only this job, and only the fields changed from the copy it was edited from
             // (to the collection it was read from, `sourceCollection`).
-            _ = await saveDataWithRetry(.updateWork(project, previous: previous), description: "updating \(project.isSmallWorksDocument ? "small works" : "project") \(project.siteName)")
+            let result = await saveDataWithRetry(.updateWork(project, previous: previous), description: "updating \(project.isSmallWorksDocument ? "small works" : "project") \(project.siteName)")
+            return Self.reachedTheServer(result)
         } else if project.isSmallWorksDocument, let index = smallWorksDocuments.firstIndex(where: sameRecord) {
             // A small works document whose id a project also holds is listed from `smallWorksDocuments` only.
             let previous = base ?? smallWorksDocuments[index]
             smallWorksDocuments[index] = project
-            _ = await saveDataWithRetry(.updateWork(project, previous: previous), description: "updating small works \(project.siteName)")
+            let result = await saveDataWithRetry(.updateWork(project, previous: previous), description: "updating small works \(project.siteName)")
+            return Self.reachedTheServer(result)
         }
+        return false
+    }
+
+    /// A save answers nil when it was stored, else why it was not (`saveDataInternal`).
+    nonisolated static func reachedTheServer(_ result: Result<String?, Error>) -> Bool {
+        guard case .success(let refusal) = result else { return false }
+        return refusal == nil
     }
     
     func deleteProject(_ project: Project) async {
@@ -1409,7 +1419,7 @@ class ProjectStore: ObservableObject {
 
             guard let organizationId, let firebaseBackend else {
                 print("🔥🔥🔥 DEBUG: ⚠️ Saved locally only (Firebase not available or organisation not loaded)")
-                return changes.clients.contains(where: { $0.mode == .update })
+                return changes.clients.contains(where: { $0.mode == .update }) || changes.works.contains(where: { $0.mode == .update })
                     ? "Not saved: your company has not loaded yet. Please try again." : nil
             }
 

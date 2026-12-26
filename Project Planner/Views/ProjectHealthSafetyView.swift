@@ -965,7 +965,7 @@ struct ProjectHealthSafetyView: View {
     }
 
     private func hsUploadedOnLabel(_ date: Date) -> String {
-        "Uploaded \(date.formatted(date: .abbreviated, time: .omitted))"
+        "Uploaded \(date.organisationText())"
     }
 
     private var groupedLibraryTalks: [(title: String, talks: [HSToolboxTalk])] {
@@ -1757,8 +1757,8 @@ struct ProjectHealthSafetyView: View {
             reference: talk?.id ?? entry.issue.ramsDocumentId,
             trade: talk?.tradeLabel ?? vm.data.ramsDocuments.first(where: { $0.id == entry.issue.ramsDocumentId })?.trade,
             weekCommencing: entry.issue.ramsDocumentId == nil
-                ? "W/C \(entry.issue.weekCommencing.formatted(date: .abbreviated, time: .omitted))"
-                : "Sent \(entry.issue.issuedAt.formatted(date: .abbreviated, time: .omitted))",
+                ? "W/C \(entry.issue.weekCommencing.organisationText())"
+                : "Sent \(entry.issue.issuedAt.organisationText())",
             status: isPending ? (overdue ? .overdue : .awaiting) : .signed,
             signedProgress: (signedCount, signatures.count),
             primaryTitle: isPending ? "Sign now" : "View signed",
@@ -1893,8 +1893,8 @@ struct ProjectHealthSafetyView: View {
                             reference: talk?.id ?? issue.ramsDocumentId,
                             trade: talk?.tradeLabel ?? vm.data.ramsDocuments.first(where: { $0.id == issue.ramsDocumentId })?.trade,
                             weekCommencing: issue.ramsDocumentId == nil
-                                ? "W/C \(issue.weekCommencing.formatted(date: .abbreviated, time: .omitted))"
-                                : "Sent \(issue.issuedAt.formatted(date: .abbreviated, time: .omitted))",
+                                ? "W/C \(issue.weekCommencing.organisationText())"
+                                : "Sent \(issue.issuedAt.organisationText())",
                             status: issue.status == .completed ? .signed : (overdue ? .overdue : .awaiting),
                             signedProgress: (signedCount, signatures.count),
                             primaryTitle: "Open",
@@ -2087,7 +2087,7 @@ struct ProjectHealthSafetyView: View {
             if !availableOperativeWeeks.isEmpty {
                 HSChipRow(
                     chips: availableOperativeWeeks.map { week in
-                        HSChipRow<Date>.Chip(id: week, title: week.formatted(date: .abbreviated, time: .omitted))
+                        HSChipRow<Date>.Chip(id: week, title: week.organisationText())
                     },
                     selection: Binding(
                         get: { operativeWeekFilter ?? availableOperativeWeeks.first ?? Date() },
@@ -2125,8 +2125,8 @@ struct ProjectHealthSafetyView: View {
                             reference: talk?.id ?? issue.ramsDocumentId,
                             trade: talk?.tradeLabel ?? vm.data.ramsDocuments.first(where: { $0.id == issue.ramsDocumentId })?.trade,
                             weekCommencing: issue.ramsDocumentId == nil
-                                ? "W/C \(issue.weekCommencing.formatted(date: .abbreviated, time: .omitted))"
-                                : "Sent \(issue.issuedAt.formatted(date: .abbreviated, time: .omitted))",
+                                ? "W/C \(issue.weekCommencing.organisationText())"
+                                : "Sent \(issue.issuedAt.organisationText())",
                             status: isPending ? (overdue ? .overdue : .awaiting) : .signed,
                             primaryTitle: isPending ? "Open to sign" : "View signed",
                             primaryTone: isPending ? .green : .blue,
@@ -2333,7 +2333,7 @@ private struct HSIssueTalkSheet: View {
                             showDatePicker.toggle()
                         } label: {
                             HStack {
-                                Text(issueDate.formatted(date: .abbreviated, time: .omitted))
+                                Text(issueDate.organisationText())
                                     .font(.system(size: 14, weight: .semibold))
                                     .foregroundStyle(HS.ink)
                                 Spacer()
@@ -2349,6 +2349,8 @@ private struct HSIssueTalkSheet: View {
                         if showDatePicker {
                             DatePicker("Date", selection: $issueDate, displayedComponents: .date)
                                 .onDayPicked(issueDate) { showDatePicker = false }
+                                .environment(\.calendar, OrganizationRulebookContext.calendar)
+                                .environment(\.timeZone, OrganizationRulebookContext.timeZone)
                                 .accessibilityIdentifier("hsIssueTalk.date")
                                 .labelsHidden()
                                 .datePickerStyle(.graphical)
@@ -2671,7 +2673,7 @@ private struct HSScheduledTalksView: View {
                                 Text(talksById[issue.talkId]?.title ?? "Toolbox talk")
                                     .font(.system(size: 14, weight: .semibold))
                                 if let publishAt = issue.publishAt {
-                                    Text("Scheduled for \(publishAt.formatted(date: .abbreviated, time: .shortened))")
+                                    Text("Scheduled for \(publishAt.organisationText(time: .shortened))")
                                         .font(.system(size: 11))
                                         .foregroundStyle(.secondary)
                                 }
@@ -2739,7 +2741,7 @@ private struct HSScheduledTalkDetailView: View {
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                 if let publishAt = issue.publishAt {
-                    Text("Scheduled for \(publishAt.formatted(date: .abbreviated, time: .shortened))")
+                    Text("Scheduled for \(publishAt.organisationText(time: .shortened))")
                         .font(.system(size: 12, weight: .semibold))
                 }
             }
@@ -3174,8 +3176,8 @@ private struct HSSignTalkView: View {
                             .foregroundStyle(HS.ink)
                             .hsNoClip(3)
                         Text(rams == nil
-                             ? "W/C \(issue.weekCommencing.formatted(date: .abbreviated, time: .omitted))"
-                             : "Sent \(issue.issuedAt.formatted(date: .abbreviated, time: .omitted))")
+                             ? "W/C \(issue.weekCommencing.organisationText())"
+                             : "Sent \(issue.issuedAt.organisationText())")
                             .font(HSFont.meta)
                             .foregroundStyle(HS.slate)
                         if talk?.isCustomUpload == true {
@@ -3351,7 +3353,7 @@ private struct HSSignedTalkView: View {
                     Text(talk?.title ?? rams?.title ?? "Sign-off")
                         .font(.system(size: 20, weight: .bold))
                         .foregroundStyle(HS.ink)
-                    Text("W/C \(issue.weekCommencing.formatted(date: .abbreviated, time: .omitted))")
+                    Text("W/C \(issue.weekCommencing.organisationText())")
                         .font(.system(size: 12))
                         .foregroundStyle(HS.slate)
                     HSStatusBadge(text: isPendingSync ? ProjectHealthSafetyViewModel.pendingSyncLabel : "Signed",
@@ -3548,6 +3550,8 @@ private struct HSRamsUploadSheet: View {
                         }
                         DatePicker("Review date", selection: $reviewDate, displayedComponents: .date)
                             .closesCalendarOnDayPick(reviewDate)
+                            .environment(\.calendar, OrganizationRulebookContext.calendar)
+                            .environment(\.timeZone, OrganizationRulebookContext.timeZone)
                             .accessibilityIdentifier("hsRamsUpload.reviewDate")
                             .datePickerStyle(.compact)
                             .font(.system(size: 14, weight: .medium))
@@ -3882,7 +3886,7 @@ private enum HSTalkPDFBuilder {
                 let cardW = (pageRect.width - margin * 2 - 24) / 3
                 let info: [(String, String)] = [
                     ("Project", issue?.projectId.uuidString.prefix(8).uppercased() ?? "Library talk"),
-                    ("Week commencing", issue.map { "W/C " + $0.weekCommencing.formatted(date: .abbreviated, time: .omitted) } ?? "W/C —"),
+                    ("Week commencing", issue.map { "W/C " + $0.weekCommencing.organisationText() } ?? "W/C —"),
                     ("Presented by", "Project Planner")
                 ]
                 for idx in 0..<3 {

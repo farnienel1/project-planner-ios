@@ -1704,9 +1704,20 @@ struct ProjectDetailView: View {
             return
         }
         if day.kind == .empty, row.role != .subcontractor {
-            let target = ScheduleWeekGrid.saveTarget(for: row.person, jobType: project.isSmallWorksDocument ? .smallWorks : .catA)
+            let person = ScheduleWeekGrid.filed(
+                row.person,
+                by: CanonicalBusinessEngine.scheduleQuickAddTarget(
+                    personIds: row.person.operativeIds.map { Booking.operativeMatchKey(for: $0) } + row.person.userIds,
+                    smallWorks: project.isSmallWorksDocument,
+                    organizationId: firebaseBackend.currentOrganization?.firestoreDocumentId,
+                    users: userStore.organizationUsers,
+                    operatives: operativeStore.allOperatives
+                ),
+                operatives: operativeStore.allOperatives
+            )
+            let target = ScheduleWeekGrid.saveTarget(for: person, jobType: project.isSmallWorksDocument ? .smallWorks : .catA)
             guard schedulingTapAction(.emptyDay(saveTarget: target)) == .quickAdd else { return }
-            quickAddRequest = QuickAddRequest(person: row.person, day: day.date)
+            quickAddRequest = QuickAddRequest(person: person, day: day.date)
             return
         }
         guard schedulingTapAction(.scheduleDay(subcontractor: row.role == .subcontractor)) == .openScheduler else { return }

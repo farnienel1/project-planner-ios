@@ -555,8 +555,12 @@ struct OrgSitesMapView: View {
         updated.longitude = coordinate.longitude
         updated.usesMapPinForLocation = true
         updated.updatedAt = Date()
-        await projectStore.updateProject(updated, editedFrom: base)
-        // Local result: `updateProject` does not report a failed write.
+        guard await projectStore.updateProject(updated, editedFrom: base) else {
+            // The job stays in this list, so the pin can be set again.
+            pinSaveError = "The pin was not saved. Try again."
+            Feedback.saved(false)
+            return
+        }
         Feedback.saved(true)
         await loadMapData()
     }

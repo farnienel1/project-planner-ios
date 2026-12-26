@@ -20,6 +20,13 @@ private func parseOrganisationAmount(_ input: String, stored: Double?) -> (amoun
     return (typed.amount, typed.amount == nil ? nil : defaultCurrencySymbol(), typed.error)
 }
 
+/// "Day Rate" in the filter of Operatives: exactly the amount typed (RULEBOOK 1.188.0, point 116).
+enum OperativeRateFilter {
+    static func keeps(dayRate: Double?, hourlyRate: Double?, typed: String) -> Bool {
+        CanonicalBusinessEngine.rateIsExactly(dayRate: dayRate, hourlyRate: hourlyRate, typed: typed) ?? false
+    }
+}
+
 struct OperativesView: View {
     @EnvironmentObject var operativeStore: OperativeStore
     @EnvironmentObject var userStore: UserStore
@@ -57,6 +64,14 @@ struct OperativesView: View {
         static var pickerCases: [FilterType] {
             allCases.filter { $0 != .skills }
         }
+
+        /// What Pending offers (RULEBOOK 1.188.0, point 116: `PEOPLE_FILTER_SHEETS.operatives.pendingFields`): nobody
+        /// there has a start date, qualifications or a rate. The options as before when the script did not answer.
+        static let pendingCases: [FilterType] = {
+            let fields = CanonicalBusinessEngine.operativesPendingFilterLabels
+            guard !fields.isEmpty else { return pickerCases }
+            return pickerCases.filter { fields.contains($0.rawValue) }
+        }()
     }
     
     var body: some View {
@@ -97,7 +112,15 @@ struct OperativesView: View {
                         .accessibilityIdentifier("operatives.add")
                         .accessibilityLabel("Add operative")
                     }
-                    Button(action: { showingFilterOptions.toggle() }) {
+                    Button(action: {
+                        // Pending does not offer the three of the staff record: one still chosen does nothing there, so
+                        // the filter opens on the first one, empty.
+                        if rosterSegment == .pending, !FilterType.pendingCases.contains(selectedFilterType) {
+                            selectedFilterType = .firstName
+                            filterText = ""
+                        }
+                        showingFilterOptions.toggle()
+                    }) {
                         Image(systemName: "line.3.horizontal.decrease.circle")
                     }
                         .buttonStyle(PPOnNavyCircleButtonStyle(size: 36))
@@ -113,7 +136,11 @@ struct OperativesView: View {
                 await userStore.loadOrganizationUsers()
             }
         .sheet(isPresented: $showingFilterOptions) {
-            OperativeFilterOptionsView(selectedFilter: $selectedFilterType, filterText: $filterText)
+            OperativeFilterOptionsView(
+                cases: rosterSegment == .pending ? FilterType.pendingCases : FilterType.pickerCases,
+                selectedFilter: $selectedFilterType,
+                filterText: $filterText
+            )
         }
         .sheet(isPresented: $showingAddOperative, onDismiss: {
             Task { await userStore.loadOrganizationUsers() }
@@ -202,11 +229,7 @@ struct OperativesView: View {
         case .qualifications:
             return operative.qualifications.contains { $0.name.localizedCaseInsensitiveContains(filterText) }
         case .dayRate:
-            let rate = operative.dayRate ?? operative.hourlyRate
-            if let rate {
-                return String(format: "%.0f", rate).contains(filterText)
-            }
-            return false
+            return OperativeRateFilter.keeps(dayRate: operative.dayRate, hourlyRate: operative.hourlyRate, typed: filterText)
         }
     }
 
@@ -238,8 +261,9 @@ struct OperativesView: View {
             return false
         case .dayRate:
             if let op = operativeStore.operativeRow(for: user) {
-                let rate = op.dayRate ?? op.hourlyRate
-                if let rate { return String(format: "%.0f", rate).contains(filterText) }
+                // `peopleFilter` takes a rate only when this viewer may see it here (`canViewPersonPay`).
+                return OperativeRateFilter.keeps(dayRate: op.dayRate, hourlyRate: op.hourlyRate, typed: filterText)
+                    && userStore.canViewPay(of: user, context: .profile)
             }
             return false
         }
@@ -667,6 +691,7 @@ struct OperativeUserRowView: View {
 
 // MARK: - Operative filter options (name, surname, email – same pattern as Managers)
 struct OperativeFilterOptionsView: View {
+    var cases: [OperativesView.FilterType] = OperativesView.FilterType.pickerCases
     @Binding var selectedFilter: OperativesView.FilterType
     @Binding var filterText: String
     @Environment(\.dismiss) private var dismiss
@@ -674,7 +699,7 @@ struct OperativeFilterOptionsView: View {
     var body: some View {
         NavigationView {
             List {
-                ForEach(OperativesView.FilterType.pickerCases, id: \.self) { type in
+                ForEach(cases, id: \.self) { type in
                     Button(action: {
                         selectedFilter = type
                         dismiss()

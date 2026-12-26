@@ -701,7 +701,8 @@ struct AddMaterialView: View {
         
         isSaving = true
         let addedBy = userStore.currentUser?.fullName ?? userStore.currentUser?.email ?? "Unknown User"
-        let calendar = Calendar.current
+        // The organisation's day (RULEBOOK §1), as the calendar shows: a phone abroad saved the day before.
+        let calendar = OrganizationRulebookContext.calendar
         
         Task {
             guard let organizationId = MaterialOfflineService.resolvedOrganizationId(firebaseBackend: firebaseBackend) else {
@@ -835,6 +836,8 @@ private struct MaterialEntrySection: View {
                 }
             ), displayedComponents: .date)
             .closesCalendarOnDayPick(entry.selectedDate)
+            .environment(\.calendar, OrganizationRulebookContext.calendar)
+            .environment(\.timeZone, OrganizationRulebookContext.timeZone)
             .accessibilityIdentifier("materialEntrySection.date")
             .datePickerStyle(.compact)
             

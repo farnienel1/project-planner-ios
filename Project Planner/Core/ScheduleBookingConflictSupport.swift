@@ -203,7 +203,8 @@ enum ScheduleBookablePersonBuilder {
         operatives sourceOperatives: [Operative],
         users sourceUsers: [AppUser],
         projectId: UUID,
-        bookings: [Booking]
+        bookings: [Booking],
+        managerBookings: [ManagerSiteBooking] = []
     ) -> [ScheduleBookablePerson] {
         let operatives = operativesForScheduling(operatives: sourceOperatives, users: sourceUsers)
         // RULEBOOK 1.102.0 §11: a pending invite never speaks for a catalogue row or a manager (web: `accepted`).
@@ -220,6 +221,20 @@ enum ScheduleBookablePersonBuilder {
                 .map(\.operativeId)
         )
 
+        // "On this job" counts a manager's or admin's own bookings there too (`schedulablePeople` `hasBookingOnJob`,
+        // which takes `managerSiteBookings`); one not on a job (office, working from home) never counts.
+        let managersOnJob = Set(
+            managerBookings
+                .filter { ($0.locationType == .project || $0.locationType == .smallWork) && $0.locationId == projectId }
+                .map { emailKey($0.userId) }
+        )
+
+        func hasOwnBookingOnJob(_ user: AppUser?) -> Bool {
+            guard let user, !managersOnJob.isEmpty else { return false }
+            let ids = [user.id] + user.formerUserIds + user.sameEmailUserIds
+            return ids.contains { managersOnJob.contains(emailKey($0)) }
+        }
+
         func append(operative: Operative, user: AppUser?, role: String) {
             let key = GhostRulebook.dedupeKey(id: Booking.operativeMatchKey(for: operative.id), email: operative.email)
             guard !key.isEmpty, seenKeys.insert(key).inserted else { return }
@@ -232,7 +247,7 @@ enum ScheduleBookablePersonBuilder {
                     email: operative.email,
                     roleLabel: role,
                     tradeLabel: operative.displayTradeType,
-                    hasPastBookingOnProject: !pastOperativeIds.isDisjoint(with: bookingIds),
+                    hasPastBookingOnProject: !pastOperativeIds.isDisjoint(with: bookingIds) || hasOwnBookingOnJob(user),
                     bookingIds: bookingIds
                 )
             )

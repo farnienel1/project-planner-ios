@@ -333,6 +333,29 @@ extension CanonicalBusinessEngine {
         return CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
     }
 
+    /// `companyMapCentreStays(details, stored)`: this save leaves the stored centre alone, with nothing looked up and
+    /// nothing written. Nil only when the script did not answer.
+    nonisolated static func companyMapCentreStays(details: [String: Any], stored: Organization?) -> Bool? {
+        var row: Any = NSNull()
+        if let stored {
+            let line1 = stored.officeAddressLine1 ?? ""
+            let city = stored.officeCity ?? ""
+            row = [
+                "hasOfficeAddress": !line1.isEmpty && !city.isEmpty,
+                "officeAddressLine1": line1,
+                "officeAddressLine2": stored.officeAddressLine2 ?? "",
+                "officeCity": city,
+                "officeCounty": stored.officeCounty ?? "",
+                "officePostcode": stored.officePostcode ?? "",
+                "countryCode": stored.countryCode,
+                "defaultLatitude": stored.defaultLatitude.map { $0 as Any } ?? NSNull(),
+                "defaultLongitude": stored.defaultLongitude.map { $0 as Any } ?? NSNull(),
+            ] as [String: Any]
+        }
+        guard JSONSerialization.isValidJSONObject([details, row]) else { return nil }
+        return callJSON("companyMapCentreStays", arguments: [details, row]) as? Bool
+    }
+
     // MARK: - Company details (companyDetails.ts)
 
     /// `parseCompanyDetails(orgDoc)` (flat fields, legacy nested `officeAddress` fallback).

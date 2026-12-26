@@ -369,10 +369,12 @@ extension FirebaseBackend {
     func rejectTrialBlockedOrganizationIfNeeded(organizationId: String, orgData: [String: Any]) async -> Bool {
         // Fast path: locked org does not need a memberships query.
         if OrganizationTrialPolicy.isAccessBlocked(orgData) {
-            errorMessage = OrganizationTrialPolicy.blockedMessage(from: orgData)
+            let blocked = OrganizationTrialPolicy.blockedMessage(from: orgData)
+            errorMessage = blocked
             // RULEBOOK §13: a forced sign-out removes this device's push token too (while the company is still
             // known, so same-email copies are found) — the one sign-out path, as `AppSignOut` uses.
             await signOutRemovingPushToken(reason: .trialBlocked)
+            if keptChangesAtLastSignOut > 0 { errorMessage = forcedSignOutMessage(blocked) }
             currentOrganization = nil
             sessionOrganizationId = ""
             return true
@@ -394,6 +396,7 @@ extension FirebaseBackend {
 
         errorMessage = message
         await signOutRemovingPushToken(reason: .trialBlocked)
+        if keptChangesAtLastSignOut > 0 { errorMessage = forcedSignOutMessage(message) }
         currentOrganization = nil
         sessionOrganizationId = ""
         return true

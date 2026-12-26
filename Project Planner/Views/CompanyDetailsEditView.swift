@@ -572,7 +572,21 @@ struct CompanyDetailsEditView: View {
     
     /// RULEBOOK 1.184.0 §4.1 (P111): where the company's map opens. The whole office address is looked up
     /// (`companyMapCentreQuery`); without one, or when it is not found, the capital of the country (`companyMapCentre`).
+    /// RULEBOOK 1.184.0 §4.1 `companyMapCentreStays`: nil (nothing looked up, nothing written) while the address and the
+    /// country are the ones stored.
     private func resolveMapCenter() async -> CLLocationCoordinate2D? {
+        let details: [String: Any] = [
+            "hasOfficeAddress": hasOfficeAddress,
+            "officeAddressLine1": officeAddressLine1,
+            "officeAddressLine2": officeAddressLine2,
+            "officeCity": officeCity,
+            "officeCounty": officeCounty,
+            "officePostcode": officePostcode,
+            "countryCode": countryCode,
+        ]
+        if CanonicalBusinessEngine.companyMapCentreStays(details: details, stored: firebaseBackend.currentOrganization) == true {
+            return nil
+        }
         var found: CLLocationCoordinate2D?
         if let query = CanonicalBusinessEngine.companyMapCentreQuery(
             hasOfficeAddress: hasOfficeAddress,

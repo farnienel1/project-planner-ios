@@ -287,6 +287,8 @@ class FirebaseBackend: ObservableObject {
     private var organizationLoadInProgress = false
     /// Recover is kicked from org load, stores, and the root shell. Never allow those to stack a full scan.
     var isRecoveringOrganizationLink = false
+    /// How many of this person's waiting changes the last sign-out the app made kept on this phone.
+    private(set) var keptChangesAtLastSignOut = 0
     /// De-duplicates `organizationDidLoad` broadcasts for the same org within a short window.
     private var lastOrganizationDidLoadBroadcastOrgId: String?
     private var lastOrganizationDidLoadBroadcastAt: Date?
@@ -1082,6 +1084,12 @@ class FirebaseBackend: ObservableObject {
         }
     }
     
+    /// The reason the app signed somebody out, with `waitingChangesKeptText` under it when changes of theirs wait here.
+    func forcedSignOutMessage(_ reason: String) -> String {
+        guard let kept = CanonicalBusinessEngine.waitingChangesKeptText(count: keptChangesAtLastSignOut) else { return reason }
+        return "\(reason)\n\(kept)"
+    }
+
     /// RULEBOOK §13: the one sign-out path. Every sign-out — the Settings button (`AppSignOut`) and every forced one
     /// (expired session, blocked trial) — removes this device's push token from every `users` document it was written
     /// to, then signs out of Firebase Auth. The clean-up wait is bounded (`SignOutSequence`); a failed or slow clean-up
@@ -1090,8 +1098,9 @@ class FirebaseBackend: ObservableObject {
         if reason != .userRequested {
             let pending = OfflineOutboxStore.shared.pendingCount + SiteAuditOfflineStore.shared.pendingCount
             if pending > 0 {
-                // A forced sign-out cannot ask; the queued changes are discarded with the session (logged).
-                NSLog("FORCED_SIGN_OUT_DISCARDS_PENDING reason=%@ count=%d", reason.rawValue as NSString, pending)
+                // A forced sign-out cannot ask: the queued changes are kept for this person and company
+                // (RULEBOOK 1.190.0 §2, `waitingChangesPlan`), logged.
+                NSLog("FORCED_SIGN_OUT_KEEPS_PENDING reason=%@ count=%d", reason.rawValue as NSString, pending)
             }
         }
         // Captured before sign-out: the token, the account and the open company (same-email copies are found there).
@@ -1133,8 +1142,17 @@ class FirebaseBackend: ObservableObject {
         clearDeviceQueuesOnSignOut(draftsOfUserId: nil, keepDrafts: false)
     }
 
+    /// `keepDrafts`: the app signed them out, not the person (RULEBOOK 1.190.0 §2, point 46): their waiting changes stay
+    /// on this phone for them and that company. A sign-out they chose removes their own. Anybody else's stay either way.
     func clearDeviceQueuesOnSignOut(draftsOfUserId: String?, keepDrafts: Bool) {
-        OfflineOutboxStore.shared.clearAll()
+        if keepDrafts {
+            // Their own personal site audits wait here too (point 64), so they count in what the sign-in page says.
+            let ownAudits = SiteAuditOfflineStore.shared.pendingPersonal.filter { $0.ownerUserId == draftsOfUserId }.count
+            keptChangesAtLastSignOut = OfflineOutboxStore.shared.signedOutByApp(userId: draftsOfUserId ?? "") + ownAudits
+        } else {
+            keptChangesAtLastSignOut = 0
+            OfflineOutboxStore.shared.signedOutByPerson(userId: draftsOfUserId)
+        }
         SiteAuditOfflineStore.shared.clearAll(keepPersonalAudits: keepDrafts, ofUserId: draftsOfUserId)
         // Site audit drafts (and their photos) kept on the phone: the next account never sees them. Saves still
         // running are refused from here on, so none comes back.
@@ -1308,7 +1326,7 @@ class FirebaseBackend: ObservableObject {
         } catch {
             if isSessionExpiredOrInvalidCredential(error) {
                 await signOutRemovingPushToken(reason: .sessionExpired)
-                errorMessage = FirebaseBackend.sessionExpiredMessage
+                errorMessage = forcedSignOutMessage(FirebaseBackend.sessionExpiredMessage)
             } else {
                 errorMessage = error.localizedDescription
             }
@@ -2149,7 +2167,7 @@ class FirebaseBackend: ObservableObject {
         } catch {
             if isSessionExpiredOrInvalidCredential(error) {
                 await signOutRemovingPushToken(reason: .sessionExpired)
-                errorMessage = FirebaseBackend.sessionExpiredMessage
+                errorMessage = forcedSignOutMessage(FirebaseBackend.sessionExpiredMessage)
                 print("🔥🔥🔥 DEBUG: Session/credential expired – signed out so user can sign in again")
                 return
             }
@@ -7868,6 +7886,25 @@ class FirebaseBackend: ObservableObject {
     }
     
     // MARK: - User Invitation
+
+    /// The leave fields of a new invitation, as the website's Add User sends them to `invitationCreateFields`: the figures
+    /// only while the allowance is on.
+    static func inviteLeaveFields(
+        enabled: Bool,
+        daysPerYear: Double,
+        startMonth: Int,
+        endMonth: Int,
+        carriesOver: Bool
+    ) -> [String: Any] {
+        guard enabled else { return ["annualLeaveEnabled": false] }
+        return [
+            "annualLeaveEnabled": true,
+            "annualLeaveDaysPerYear": daysPerYear,
+            "annualLeaveYearStartMonth": startMonth,
+            "annualLeaveYearEndMonth": endMonth,
+            "annualLeaveCarriesOver": carriesOver,
+        ]
+    }
     
     func createUserInvitation(email: String, organizationId: String, invitedBy: String, firstName: String, surname: String, mobileNumber: String?, permissions: UserPermissions, employmentType: EmploymentType = .selfEmployed, assignedManagerUserId: String? = nil, assignedManagerUserIds: [String]? = nil, hasNoLineManager: Bool = false, invitedOperativeDayRate: Double? = nil, invitedManagerDayRate: Double? = nil, invitedTradeTypePreset: String? = nil, invitedTradeTypeCustom: String? = nil, annualLeaveDaysPerYear: Double? = nil, annualLeaveYearStartMonth: Int? = nil, annualLeaveYearEndMonth: Int? = nil, annualLeaveCarriesOver: Bool? = nil, annualLeaveEnabled: Bool? = nil, annualLeaveYearAllowance: Double? = nil, annualLeaveYearAllowanceKey: String? = nil, timesheetsEnabled: Bool? = nil, vatNumber: String? = nil, utrNumber: String? = nil, inviterIsAdmin: Bool) async throws {
         print("🔥🔥🔥 DEBUG: createUserInvitation called with email: \(email), organizationId: \(organizationId), invitedBy: \(invitedBy)")
@@ -8007,11 +8044,13 @@ class FirebaseBackend: ObservableObject {
         let resolvedAnnualLeaveEnd = annualLeaveYearEndMonth.map { AnnualLeavePolicy.clampMonth($0) } ?? orgDefaults.endMonth
         let resolvedAnnualLeaveCarry = annualLeaveCarriesOver ?? orgDefaults.carriesOver
         let resolvedAnnualLeaveEnabled = annualLeaveEnabled ?? true
-        invitationData["annualLeaveDaysPerYear"] = resolvedAnnualLeaveDays
-        invitationData["annualLeaveYearStartMonth"] = resolvedAnnualLeaveStart
-        invitationData["annualLeaveYearEndMonth"] = resolvedAnnualLeaveEnd
-        invitationData["annualLeaveCarriesOver"] = resolvedAnnualLeaveCarry
-        invitationData["annualLeaveEnabled"] = resolvedAnnualLeaveEnabled
+        invitationData.merge(Self.inviteLeaveFields(
+            enabled: resolvedAnnualLeaveEnabled,
+            daysPerYear: resolvedAnnualLeaveDays,
+            startMonth: resolvedAnnualLeaveStart,
+            endMonth: resolvedAnnualLeaveEnd,
+            carriesOver: resolvedAnnualLeaveCarry
+        )) { _, new in new }
         if let annualLeaveYearAllowance, let annualLeaveYearAllowanceKey, !annualLeaveYearAllowanceKey.isEmpty {
             invitationData["annualLeaveYearAllowance"] = annualLeaveYearAllowance
             invitationData["annualLeaveYearAllowanceKey"] = annualLeaveYearAllowanceKey
@@ -8079,7 +8118,7 @@ class FirebaseBackend: ObservableObject {
             
             let inviteTp = invitedTradeTypePreset?.trimmingCharacters(in: .whitespacesAndNewlines)
             let inviteTc = invitedTradeTypeCustom?.trimmingCharacters(in: .whitespacesAndNewlines)
-            let newUser = AppUser(
+            var newUser = AppUser(
                 id: userId,
                 email: emailLower, // store lowercase for Firestore rule (userEmails claim)
                 organizationId: organizationId,
@@ -8109,6 +8148,9 @@ class FirebaseBackend: ObservableObject {
                 annualLeaveYearAllowanceKey: annualLeaveYearAllowanceKey,
                 timesheetsEnabled: resolvedTimesheetsEnabled
             )
+            // Leave off: the company's figures are not theirs, so none is stored (`annualLeavePendingOmitFields`); switched
+            // on later, they start from the company's figures of that day (`parseUserDocument`).
+            newUser.annualLeaveDefaultsPending = !resolvedAnnualLeaveEnabled
             
             do {
                 // Check current user's permissions before saving
@@ -11111,13 +11153,17 @@ extension FirebaseBackend {
     /// RULEBOOK 1.8.0 §1: a wholesaler saved with `wholesalerWriteFields` (contacts with the primary contact written
     /// together; each contact laid over its stored row with `wholesalerFields`, so fields web writes are kept).
     /// `opened` is the wholesaler as the screen opened it (nil for a new one): only what this person changed since is
-    /// written, so what a colleague saved meanwhile stays.
+    /// written, so what a colleague saved meanwhile stays. RULEBOOK 1.128.0 §28: an edit of a wholesaler deleted on
+    /// another device is refused (`editOfMissingDocumentIsRefused`), never re-created.
     func saveWholesaler(_ wholesaler: Wholesaler, opened: Wholesaler?, organizationId: String) async throws {
         let ref = db.collection("organizations").document(organizationId)
             .collection("wholesalers")
             .document(WorkDocumentKeys.storedId(for: wholesaler.id))
         try await writeOperationsDocument(ref, writeFields: "wholesalerWriteFields") { stored in
-            try Self.wholesalerPayload(wholesaler, opened: opened, stored: stored)
+            if RecordWritePlan.action(mode: opened == nil ? .create : .update, documentExists: stored != nil) == .refuseDeletedElsewhere {
+                throw RecordDeletedElsewhereError(collection: ref.parent.collectionID, documentId: ref.documentID)
+            }
+            return try Self.wholesalerPayload(wholesaler, opened: opened, stored: stored)
         }
     }
 

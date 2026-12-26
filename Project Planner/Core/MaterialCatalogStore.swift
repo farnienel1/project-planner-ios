@@ -448,7 +448,7 @@ final class MaterialCatalogStore: ObservableObject {
         return byName.values.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
-    func countAddedToday(calendar: Calendar = .current) -> Int {
+    func countAddedToday(calendar: Calendar = OrganizationRulebookContext.calendar) -> Int {
         let today = calendar.startOfDay(for: Date())
         return items.filter { calendar.isDate($0.createdAt, inSameDayAs: today) }.count
     }

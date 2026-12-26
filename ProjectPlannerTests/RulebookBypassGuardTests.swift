@@ -59,7 +59,6 @@ final class RulebookBypassGuardTests: XCTestCase {
     private static let baseline: [String: [String: Int]] = [
         "deviceCalendar": [
             "Core/BookingDay.swift": 1,
-            "Core/MaterialCatalogStore.swift": 1,
             "Core/ProjectStore.swift": 8,
             "Core/StaffEmailIdentity.swift": 1,
             "Core/TimesheetPayrollPolicy.swift": 9,
@@ -73,13 +72,10 @@ final class RulebookBypassGuardTests: XCTestCase {
             "Views/CreateProjectView.swift": 2,
             "Views/CreateSmallWorksView.swift": 2,
             "Views/DLModels.swift": 1,
-            "Views/EditMaterialView.swift": 1,
             "Views/EditProjectView.swift": 1,
             "Views/HolidayView.swift": 2,
             "Views/InvoicingView.swift": 2,
             "Views/ManageUsersView.swift": 2,
-            "Views/MaterialsAddWithCatalogueSheet.swift": 1,
-            "Views/MaterialsView.swift": 1,
             "Views/OperativeAnnualLeaveViews.swift": 1,
             "Views/OrganisationWorkingHoursView.swift": 2,
             "Views/ProjectsView.swift": 1,
@@ -98,7 +94,7 @@ final class RulebookBypassGuardTests: XCTestCase {
             "Core/AnnualLeaveCalendarRules.swift": 2,
         ],
         "roleFlags": [
-            "Core/NotificationService.swift": 7,
+            "Core/NotificationService.swift": 2,
             "Core/QualificationsAccessPolicy.swift": 1,
             "Core/ScheduleBookingConflictSupport.swift": 8,
             "Core/ScheduleWeekGrid.swift": 1,
@@ -110,7 +106,6 @@ final class RulebookBypassGuardTests: XCTestCase {
             "Models/AppModels.swift": 2,
             "Models/UserRoleTransitionPolicy.swift": 1,
             "Views/AddUserView.swift": 5,
-            "Views/BookLabourFlowView.swift": 1,
             "Views/InvoicingView.swift": 4,
             "Views/ManageUsersView.swift": 58,
             "Views/ManagersView.swift": 1,

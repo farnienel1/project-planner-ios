@@ -167,6 +167,18 @@ struct DailyOverviewView: View {
         overviewInput.flatMap { dayMemo.day(for: $0) }
     }
 
+    /// RULEBOOK §6 `dailyOverviewMayPublish`: unbooked is "in neither booking list", so nobody is named or counted while a
+    /// list is still loading and still empty; the website shows "…" meanwhile.
+    private var mayNameUnbooked: Bool {
+        guard bookingStore.isLoading || managerScheduleStore.isLoading else { return true }
+        return CanonicalBusinessEngine.dailyOverviewMayPublish(
+            bookingsLoading: bookingStore.isLoading,
+            bookingCount: bookingStore.bookings.count,
+            managerLoading: managerScheduleStore.isLoading,
+            managerBookingCount: managerScheduleStore.managerSiteBookings.count
+        ) ?? true
+    }
+
     /// The stored documents behind the rows (edit sheets and "Pending sync"), by the ids the rows carry.
     private struct RowDocuments {
         var labour: [String: Booking] = [:]
@@ -271,13 +283,14 @@ struct DailyOverviewView: View {
 
     @ViewBuilder
     private func dayContent(_ day: CanonicalDailyOverviewDay, documents: RowDocuments) -> some View {
-        if !day.unbookedNames.isEmpty {
+        let mayName = mayNameUnbooked
+        if mayName, !day.unbookedNames.isEmpty {
             unbookedLabourRevampCard(day)
                 .padding(.top, 20)
         }
 
         // RULEBOOK 1.60.0 (owner report 17 Nov): the day's "Half-day unbooked" rows, as Warnings.
-        if !day.leaveCoverRows.isEmpty {
+        if mayName, !day.leaveCoverRows.isEmpty {
             leaveCoverRevampCard(day.leaveCoverRows)
                 .padding(.top, 20)
         }
@@ -397,7 +410,7 @@ struct DailyOverviewView: View {
         let office = CGFloat(day.officeCount)
         let wfh = CGFloat(day.wfhCount)
         let onSite = CGFloat(day.onSiteCount)
-        let unbooked = CGFloat(day.unbookedCount)
+        let unbooked = CGFloat(mayNameUnbooked ? day.unbookedCount : 0)
         let total = office + wfh + onSite + unbooked
         guard total > 0 else { return (0, 0, 0, 0) }
         return (office / total, wfh / total, onSite / total, unbooked / total)
@@ -411,7 +424,8 @@ struct DailyOverviewView: View {
 
     /// Day at a glance on the navy header (Home overview style) — display only, not tappable.
     private func todayAtAGlanceHeroCard(_ day: CanonicalDailyOverviewDay) -> some View {
-        let unbooked = day.unbookedCount
+        let mayName = mayNameUnbooked
+        let unbooked = mayName ? day.unbookedCount : 0
         let jobsCount = day.jobsCount
         let people = day.peopleCount
         let bar = teamLocationBarFractions(day)
@@ -463,7 +477,7 @@ struct DailyOverviewView: View {
                         .tracking(1.1)
                         .foregroundStyle(PPColor.onNavySecondary)
                     Spacer()
-                    Text("\(day.bookedPeopleCount) booked · \(unbooked) unbooked")
+                    Text("\(day.bookedPeopleCount) booked · \(mayName ? "\(unbooked)" : "…") unbooked")
                         .font(.caption)
                         .monospacedDigit()
                         .foregroundStyle(PPColor.onNavyCaption)

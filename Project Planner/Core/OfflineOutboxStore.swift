@@ -140,6 +140,10 @@ struct OfflineOutboxEntry: Identifiable, Codable, Equatable {
     /// The signed-in account that queued it. Replay drops the entry when another account is signed in.
     /// Nil only for entries queued before this field existed.
     var userId: String?
+    /// RULEBOOK 1.190.0 §2: when this phone put the change aside at a sign-out the app made (epoch ms). Nil in `entries`.
+    var keptSinceMs: Double? = nil
+    /// It came back from such a sign-out: `keptChangeDecision` is asked before it is sent.
+    var keptThroughSignOut: Bool? = nil
 
     var displayTitle: String {
         switch operation {
@@ -199,7 +203,7 @@ struct OfflineOutboxEntry: Identifiable, Codable, Equatable {
 
     /// The same entry (id, place in the queue, attempts, owner) with another payload.
     func replacingPayload(_ payload: Data) -> OfflineOutboxEntry {
-        OfflineOutboxEntry(
+        var copy = OfflineOutboxEntry(
             id: id,
             organizationId: organizationId,
             operation: operation,
@@ -210,6 +214,8 @@ struct OfflineOutboxEntry: Identifiable, Codable, Equatable {
             lastError: lastError,
             userId: userId
         )
+        copy.keptThroughSignOut = keptThroughSignOut
+        return copy
     }
 
     /// `userId`, else (older entries) the user stored in a partial-update payload.
@@ -286,6 +292,50 @@ final class OfflineOutboxStore: ObservableObject {
             }
         }
         return (saves, deleted)
+    }
+
+    /// The manager schedule changes this device has queued in `organizationId`, as `offlinePendingBookingOverlay` reads a
+    /// queue, and the waiting copy of each booking by lower-case id.
+    func queuedManagerChanges(organizationId: String) -> (items: [[String: Any]], bookings: [String: ManagerSiteBooking]) {
+        let collection = "managerSiteBookings"
+        var items: [[String: Any]] = []
+        var bookings: [String: ManagerSiteBooking] = [:]
+        func item(_ operation: String, _ id: UUID, _ entry: OfflineOutboxEntry, booking: Bool) -> [String: Any] {
+            var row: [String: Any] = [
+                "operation": operation,
+                "collection": collection,
+                "bookingId": id.uuidString,
+                "organizationId": entry.organizationId,
+                "userId": entry.queuedByUserId ?? NSNull(),
+            ]
+            if booking { row["booking"] = ["id": id.uuidString, "waiting": true] as [String: Any] }
+            return row
+        }
+        for entry in entries where entry.organizationId == organizationId {
+            switch entry.operation {
+            case .saveManagerSiteBooking:
+                guard let payload = try? decoder.decode(OfflineSaveManagerSiteBookingPayload.self, from: entry.payload) else { continue }
+                bookings[payload.booking.id.uuidString.lowercased()] = payload.booking
+                items.append(item("save", payload.booking.id, entry, booking: true))
+            case .deleteManagerSiteBooking:
+                guard let id = (try? decoder.decode(OfflineDeleteBookingPayload.self, from: entry.payload))?.bookingId
+                    ?? UUID(uuidString: entry.entityId) else { continue }
+                items.append(item("delete", id, entry, booking: false))
+            case .replaceBooking:
+                guard let payload = try? decoder.decode(OfflineReplaceBookingPayload.self, from: entry.payload),
+                      let newId = payload.newBookingId else { continue }
+                var row = item("replace", newId, entry, booking: payload.managerBooking != nil)
+                row["collection"] = payload.collection
+                row["replaced"] = payload.replaced.map {
+                    ["collection": $0.collection, "bookingId": $0.bookingId.uuidString]
+                }
+                if let booking = payload.managerBooking { bookings[newId.uuidString.lowercased()] = booking }
+                items.append(row)
+            default:
+                continue
+            }
+        }
+        return (items, bookings)
     }
 
     /// Booking ids this device has queued to delete in `organizationId` for `collection` (`bookings` or
@@ -475,6 +525,7 @@ final class OfflineOutboxStore: ObservableObject {
     init(isolatedStorageKey: String) {
         storageKey = isolatedStorageKey
         UserDefaults.standard.removeObject(forKey: isolatedStorageKey)
+        UserDefaults.standard.removeObject(forKey: isolatedStorageKey + Self.keptKeySuffix)
     }
     #endif
 
@@ -647,6 +698,9 @@ final class OfflineOutboxStore: ObservableObject {
                     lastError: nil,
                     userId: newer.userId ?? old.userId
                 )
+                if old.keptThroughSignOut == true || newer.keptThroughSignOut == true {
+                    entries[index].keptThroughSignOut = true
+                }
             } else {
                 entries.append(old)
             }
@@ -801,6 +855,7 @@ final class OfflineOutboxStore: ObservableObject {
             lastError: old.lastError,
             userId: old.userId
         )
+        entries[index].keptThroughSignOut = old.keptThroughSignOut
         persistToDisk()
     }
 
@@ -969,7 +1024,8 @@ final class OfflineOutboxStore: ObservableObject {
         isCreate: Bool,
         userId: String,
         organizationId: String,
-        entityId: String? = nil
+        entityId: String? = nil,
+        before: [String: OfflineFieldValue]? = nil
     ) {
         enqueuePartialUpdate(
             operation: .saveAnnualLeaveRequest,
@@ -978,7 +1034,8 @@ final class OfflineOutboxStore: ObservableObject {
             isCreate: isCreate,
             userId: userId,
             organizationId: organizationId,
-            entityId: entityId
+            entityId: entityId,
+            before: before
         )
     }
 
@@ -1014,7 +1071,8 @@ final class OfflineOutboxStore: ObservableObject {
         userId: String,
         fields: [String: OfflineFieldValue],
         organizationId: String,
-        documentPath: String? = nil
+        documentPath: String? = nil,
+        before: [String: OfflineFieldValue]? = nil
     ) {
         enqueuePartialUpdate(
             operation: .saveOwnNotificationToggles,
@@ -1023,7 +1081,8 @@ final class OfflineOutboxStore: ObservableObject {
             isCreate: false,
             userId: userId,
             organizationId: organizationId,
-            entityId: "notifications_\(userId)"
+            entityId: "notifications_\(userId)",
+            before: before
         )
     }
 
@@ -1036,24 +1095,29 @@ final class OfflineOutboxStore: ObservableObject {
         userId: String,
         organizationId: String,
         entityId: String?,
-        stampsWriteMetadata: Bool = true
+        stampsWriteMetadata: Bool = true,
+        before: [String: OfflineFieldValue]? = nil
     ) {
         guard !fields.isEmpty, !documentPath.isEmpty, !userId.isEmpty else { return }
         let key = entityId ?? documentPath.split(separator: "/").last.map(String.init) ?? documentPath
         var merged = fields
         var create = isCreate
+        // The first queued change keeps what the phone had before it; not known for one means not known for both.
+        var seen = before
         if let existing = entries.first(where: { $0.entityId == key && $0.operation == operation }),
            let old = try? decoder.decode(OfflinePartialUpdatePayload.self, from: existing.payload),
            old.documentPath == documentPath {
             merged = old.fields.merging(fields) { _, new in new }
             create = old.isCreate || isCreate
+            if let known = old.before, let before { seen = before.merging(known) { _, first in first } } else { seen = nil }
         }
         let payloadModel = OfflinePartialUpdatePayload(
             documentPath: documentPath,
             fields: merged,
             isCreate: create,
             userId: userId,
-            stampsWriteMetadata: stampsWriteMetadata ? nil : false
+            stampsWriteMetadata: stampsWriteMetadata ? nil : false,
+            before: seen
         )
         guard let payload = try? encoder.encode(payloadModel) else { return }
         enqueue(
@@ -1103,6 +1167,113 @@ final class OfflineOutboxStore: ObservableObject {
         persistToDisk()
     }
 
+    // MARK: - Kept through a sign-out the app made (RULEBOOK 1.190.0 §2, `waitingChangesPlan`)
+
+    private static let keptKeySuffix = "_kept"
+
+    /// Changes put aside when the app signed somebody out. They are not in `entries`, so nobody else who signs in on
+    /// this phone sees, counts, sends or removes them. They come back with `takeBackKept`.
+    private(set) var kept: [OfflineOutboxEntry] = []
+
+    private static func planItems(_ list: [OfflineOutboxEntry]) -> [[String: Any]] {
+        list.map { entry in
+            [
+                "id": entry.id.uuidString,
+                "organizationId": entry.organizationId,
+                "userId": entry.queuedByUserId ?? NSNull(),
+                "keptSinceMs": entry.keptSinceMs ?? NSNull(),
+            ] as [String: Any]
+        }
+    }
+
+    /// The app signed `userId` out: everything waiting on this phone is put aside, theirs with their account and the
+    /// time. Returns how many of their own are kept.
+    @discardableResult
+    func signedOutByApp(userId: String, nowMs: Double = Date().timeIntervalSince1970 * 1000) -> Int {
+        let all = kept + entries
+        // The script not answering removes nothing.
+        let removed = CanonicalBusinessEngine.waitingChangesPlan(
+            moment: "signedOutByApp", items: Self.planItems(all), userId: userId, organizationId: nil, nowMs: nowMs
+        )?.remove ?? []
+        var own = 0
+        kept = all.filter { !removed.contains($0.id.uuidString) }.map { entry in
+            guard entry.mayReplay(signedInUserId: userId) else { return entry }
+            own += 1
+            var entry = entry
+            if (entry.userId ?? "").isEmpty { entry.userId = userId }
+            if entry.keptSinceMs == nil { entry.keptSinceMs = nowMs }
+            return entry
+        }
+        entries.removeAll()
+        lastRefusalMessage = nil
+        persistToDisk()
+        return own
+    }
+
+    /// `userId` chose to sign out (they were asked): their own changes go, anybody else's stay put aside.
+    func signedOutByPerson(userId: String?, nowMs: Double = Date().timeIntervalSince1970 * 1000) {
+        let all = kept + entries
+        guard let userId, !userId.isEmpty, let plan = CanonicalBusinessEngine.waitingChangesPlan(
+            moment: "signedOutByPerson", items: Self.planItems(all), userId: userId, organizationId: nil, nowMs: nowMs
+        ) else {
+            clearAll()
+            return
+        }
+        kept = all.filter { !plan.remove.contains($0.id.uuidString) }
+        entries.removeAll()
+        lastRefusalMessage = nil
+        persistToDisk()
+    }
+
+    /// `userId` is signed in with `organizationId` open: their kept changes for that company go back in the queue. What
+    /// is not sent any more is returned with its reason, for "Not synced". The rest stays put aside.
+    func takeBackKept(
+        userId: String, organizationId: String, nowMs: Double = Date().timeIntervalSince1970 * 1000
+    ) -> [(entry: OfflineOutboxEntry, reason: String)] {
+        guard !kept.isEmpty, let plan = CanonicalBusinessEngine.waitingChangesPlan(
+            moment: "signedIn", items: Self.planItems(kept), userId: userId, organizationId: organizationId, nowMs: nowMs
+        ), !plan.send.isEmpty || !plan.notSent.isEmpty else { return [] }
+        var back: [OfflineOutboxEntry] = []
+        var notSent: [(entry: OfflineOutboxEntry, reason: String)] = []
+        var left: [OfflineOutboxEntry] = []
+        for entry in kept {
+            let id = entry.id.uuidString
+            if plan.send.contains(id) {
+                var entry = entry
+                entry.keptSinceMs = nil
+                entry.keptThroughSignOut = true
+                if (entry.userId ?? "").isEmpty { entry.userId = userId }
+                back.append(entry)
+            } else if let reason = plan.notSent[id] {
+                notSent.append((entry: entry, reason: reason))
+            } else {
+                left.append(entry)
+            }
+        }
+        kept = left
+        let bookingSaves = back.filter { $0.operation == .saveBooking || $0.operation == .saveManagerSiteBooking }
+        entries.append(contentsOf: back.filter { $0.operation != .saveBooking && $0.operation != .saveManagerSiteBooking })
+        entries.sort { $0.createdAt < $1.createdAt }
+        // With a change of the same booking made since, the two become one (`requeueBookingSaves`).
+        requeueBookingSaves(bookingSaves)
+        persistToDisk()
+        return notSent
+    }
+
+    /// An entry of another account found in the queue while somebody else is signed in: put aside for its owner.
+    func setAsideForItsOwner(id: UUID, nowMs: Double = Date().timeIntervalSince1970 * 1000) {
+        guard var entry = entries.first(where: { $0.id == id }) else { return }
+        if entry.keptSinceMs == nil { entry.keptSinceMs = nowMs }
+        entries.removeAll { $0.id == id }
+        kept.append(entry)
+        persistToDisk()
+    }
+
+    /// How many put-aside changes are `userId`'s own (for another company): the sign-out question counts them too.
+    func ownKeptCount(userId: String?) -> Int {
+        kept.filter { $0.mayReplay(signedInUserId: userId) }.count
+    }
+
     /// A refused replay is final (RULEBOOK §2): the item leaves the queue, it is not retried.
     func removeRefused(id: UUID, message: String) {
         entries.removeAll { $0.id == id }
@@ -1117,6 +1288,11 @@ final class OfflineOutboxStore: ObservableObject {
             entry.userId = Auth.auth().currentUser?.uid
         }
         if dedupeSameEntity {
+            if entries.contains(where: {
+                $0.entityId == entry.entityId && $0.operation == entry.operation && $0.keptThroughSignOut == true
+            }) {
+                entry.keptThroughSignOut = true
+            }
             entries.removeAll { $0.entityId == entry.entityId && $0.operation == entry.operation }
         }
         entries.append(entry)
@@ -1138,6 +1314,10 @@ final class OfflineOutboxStore: ObservableObject {
     // MARK: - Persistence
 
     private func loadFromDisk() {
+        if let data = UserDefaults.standard.data(forKey: storageKey + Self.keptKeySuffix),
+           let decoded = try? decoder.decode([OfflineOutboxEntry].self, from: data) {
+            kept = decoded
+        }
         guard let data = UserDefaults.standard.data(forKey: storageKey),
               let decoded = try? decoder.decode([OfflineOutboxEntry].self, from: data) else {
             entries = []
@@ -1150,6 +1330,11 @@ final class OfflineOutboxStore: ObservableObject {
     private func persistToDisk() {
         guard let data = try? encoder.encode(entries) else { return }
         UserDefaults.standard.set(data, forKey: storageKey)
+        if kept.isEmpty {
+            UserDefaults.standard.removeObject(forKey: storageKey + Self.keptKeySuffix)
+        } else if let keptData = try? encoder.encode(kept) {
+            UserDefaults.standard.set(keptData, forKey: storageKey + Self.keptKeySuffix)
+        }
         objectWillChange.send()
     }
 }

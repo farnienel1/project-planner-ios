@@ -303,11 +303,10 @@ struct AddQualificationView: View {
         )
 
         Task { @MainActor in
-            await operativeStore.addQualification(qualification)
+            let saved = await operativeStore.addQualification(qualification)
             isLoading = false
-            dismiss()
-            // Local result: the catalogue write reports no failure back to this screen.
-            Feedback.saved(true)
+            if saved { dismiss() } else { errorMessage = "The qualification was not saved. Try again." }
+            Feedback.saved(saved)
         }
     }
 }
@@ -439,10 +438,9 @@ struct EditOrganisationQualificationView: View {
         var updated = qualification
         updated.name = trimmedName
         updated.updatedAt = Date()
-        await operativeStore.updateQualification(updated)
-        dismiss()
-        // Local result: the catalogue write reports no failure back to this screen.
-        Feedback.saved(true)
+        let saved = await operativeStore.updateQualification(updated)
+        if saved { dismiss() } else { errorMessage = "The qualification was not saved. Try again." }
+        Feedback.saved(saved)
     }
 
     @MainActor
