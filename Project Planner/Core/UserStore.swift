@@ -3934,6 +3934,10 @@ class UserStore: ObservableObject {
                      if let split = try firebaseBackend.memberDetailsSplit(userId: user.id, homeOrganizationId: home, payload: asked) {
                          if let refusal = firebaseBackend.memberDetailsRefusal(split, userId: user.id, homeOrganizationId: home) { return refusal }
                          changedFields = split.account.keys.sorted()
+                         // The switches an admin changes go on their membership here (`saveSwitchesHere`).
+                         if currentUser?.isRosterAdmin == true, ownCompanyIsAnother(user) {
+                             changedFields.removeAll { UserPermissions.rulebookFields.contains($0) }
+                         }
                      }
                  } catch { return error.localizedDescription }
                  return CanonicalBusinessEngine.homeCompanyEditRefusal(
@@ -4003,18 +4007,28 @@ class UserStore: ObservableObject {
                             updatedUser.permissions.siteAudit = true
                         }
 
-                        try await firebaseBackend.patchChangedUserPermissions(
-                            userId: userId,
-                            previous: previousPermissions,
-                            updated: updatedUser.permissions,
-                            previousRole: previousRole,
-                            nextRole: isSelfSave ? nil : role
-                        )
+                        // 1.195.0 §11: somebody of another company keeps their account as it is.
+                        let savesHere = role == nil && ownCompanyIsAnother(updatedUser)
+                        if savesHere {
+                            try await firebaseBackend.saveSwitchesHere(
+                                of: organizationUsers[index],
+                                changed: UserPermissionsDraftMerge.changedFields(from: previousPermissions, to: updatedUser.permissions),
+                                shown: updatedUser.permissions
+                            )
+                        } else {
+                            try await firebaseBackend.patchChangedUserPermissions(
+                                userId: userId,
+                                previous: previousPermissions,
+                                updated: updatedUser.permissions,
+                                previousRole: previousRole,
+                                nextRole: isSelfSave ? nil : role
+                            )
+                        }
                          // A roster load that read the server before this write landed must not publish its
                          // older copy over the saved one (the person went back to their old role on screen).
                          invalidateInFlightRosterLoads()
 
-                         let changesAccountType = !isSelfSave && (
+                         let changesAccountType = !isSelfSave && !savesHere && (
                              (role != nil && role != previousRole)
                                  || updatedUser.permissions.adminAccess != previousPermissions.adminAccess
                                  || updatedUser.permissions.manager != previousPermissions.manager
@@ -4092,7 +4106,7 @@ class UserStore: ObservableObject {
                      return false
                  } catch {
                      print("🔥🔥🔥 DEBUG: Error updating user permissions: \(error)")
-                     errorMessage = UserTypeChangeReadBack.writeRefusedMessage(error)
+                     errorMessage = error is SwitchesHereUnreadError ? error.localizedDescription : UserTypeChangeReadBack.writeRefusedMessage(error)
                      return false
                  }
              }

@@ -109,6 +109,44 @@ final class OtherCompanyDetailsSaveTests: XCTestCase {
         return try String(contentsOf: root.appendingPathComponent(path), encoding: .utf8)
     }
 
+    // MARK: Switches
+
+    func testAChangedSwitchGoesOnTheMembershipHere() {
+        var shown = UserPermissions()
+        shown.manager = true
+        shown.materials = false
+        shown.projects = true
+        func next(_ stored: [String: Any]?, here: RulebookPermissionLevel? = nil) -> [String: Any] {
+            OrgMembershipSwitches.next(stored: stored, changed: ["materials"], shown: shown, level: .manager, levelHere: here, isActive: true)
+        }
+        let held = next(["role": "manager", "permissions": ["materials": true]])
+        XCTAssertEqual(held["permissions"] as? [String: Bool], ["materials": false], "only the change")
+        XCTAssertNil(held["role"])
+
+        let noneHeld = next(["role": "manager"])["permissions"] as? [String: Bool]
+        XCTAssertEqual(noneHeld?.count, UserPermissions.rulebookFields.count, "every one as shown, the first time")
+        XCTAssertEqual(noneHeld?["projects"], true)
+
+        XCTAssertEqual(next(["role": "member"], here: .manager)["role"] as? String, "manager")
+        let nobodySays = next(["role": "member"])
+        XCTAssertNil(nobodySays["role"])
+        XCTAssertEqual(nobodySays["permissions"] as? [String: Bool], ["materials": false])
+
+        let missing = next(nil)
+        XCTAssertEqual(missing["role"] as? String, "manager")
+        XCTAssertEqual(missing["accountActive"] as? Bool, true)
+        XCTAssertEqual((missing["permissions"] as? [String: Bool])?.count, UserPermissions.rulebookFields.count)
+    }
+
+    func testASaveOfSwitchesLeavesTheAccountAlone() throws {
+        let store = try source("Project Planner/Core/UserStore.swift")
+        let save = try XCTUnwrap(AddUserSavedDataGuardTests.declaration(startingAt: "func updateUserPermissions(", in: store))
+        let here = try XCTUnwrap(save.range(of: "saveSwitchesHere("))
+        let account = try XCTUnwrap(save.range(of: "patchChangedUserPermissions("))
+        XCTAssertTrue(save[here.upperBound..<account.lowerBound].contains("} else {"), "one or the other")
+        XCTAssertTrue(save.contains("let changesAccountType = !isSelfSave && !savesHere && ("))
+    }
+
     // MARK: Annual leave
 
     func testLeaveGoesByTheTypeOfThisCompany() throws {

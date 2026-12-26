@@ -237,7 +237,11 @@ extension FirebaseBackend {
         guard let row = write as? [String: Any],
               var fields = row["fields"] as? [String: Any] else { return nil }
         for (key, value) in fields where (value as? String) == nowMarker { fields[key] = FieldValue.serverTimestamp() }
-        if (row["mode"] as? String) == "create" { return (true, fields) }
+        if (row["mode"] as? String) == "create" {
+            // With the company in it, as web and the server functions write one: they look for them by it.
+            fields["organizationId"] = orgId
+            return (true, fields)
+        }
         for key in row["remove"] as? [String] ?? [] { fields[key] = FieldValue.delete() }
         return (false, fields)
     }
