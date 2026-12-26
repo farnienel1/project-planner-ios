@@ -1840,7 +1840,13 @@ enum AnnualLeavePersonBuilder {
         return (candidates, rows)
     }
 
-    private static func tradeLabel(for user: AppUser, operative: Operative?) -> String {
+    static func tradeLabel(for user: AppUser, operative: Operative?) -> String {
+        // RULEBOOK 1.144.0 §9 `annualLeaveTeamPersonRow`: with no Operatives row, the trade on the person's own account.
+        if let trade = CanonicalBusinessEngine.annualLeaveTeamTrade(
+            manager: user.permissions.manager,
+            userTrade: (preset: user.tradeTypePreset, custom: user.tradeTypeCustom),
+            operativeTrade: operative.map { (preset: $0.tradeTypePreset, custom: $0.tradeTypeCustom) }
+        ) { return trade }
         if let operative { return operativeTradeLabel(operative) }
         if user.permissions.manager { return "Management" }
         return "General"

@@ -1704,9 +1704,19 @@ struct ProjectDetailView: View {
             return
         }
         if day.kind == .empty, row.role != .subcontractor {
-            let target = ScheduleWeekGrid.saveTarget(for: row.person, jobType: project.isSmallWorksDocument ? .smallWorks : .catA)
+            let person = ScheduleWeekGrid.filed(
+                row.person,
+                by: CanonicalBusinessEngine.scheduleQuickAddTarget(
+                    personIds: row.person.operativeIds.map { Booking.operativeMatchKey(for: $0) } + row.person.userIds,
+                    smallWorks: project.isSmallWorksDocument,
+                    organizationId: firebaseBackend.currentOrganization?.firestoreDocumentId,
+                    users: userStore.organizationUsers,
+                    operatives: operativeStore.allOperatives
+                )
+            )
+            let target = ScheduleWeekGrid.saveTarget(for: person, jobType: project.isSmallWorksDocument ? .smallWorks : .catA)
             guard schedulingTapAction(.emptyDay(saveTarget: target)) == .quickAdd else { return }
-            quickAddRequest = QuickAddRequest(person: row.person, day: day.date)
+            quickAddRequest = QuickAddRequest(person: person, day: day.date)
             return
         }
         guard schedulingTapAction(.scheduleDay(subcontractor: row.role == .subcontractor)) == .openScheduler else { return }
@@ -1807,10 +1817,14 @@ struct ProjectDetailView: View {
         case .operativeBookings(let operativeId):
             // A catalogue row, else the operative-level account itself (booked under its users id, web #262), when
             // the rulebook counts that id as the account's (`bookingIdsForAccount`).
-            let accountRow = request.person.saveUserId
-                .flatMap { id in userStore.organizationUsers.first { $0.id == id } }
-                .flatMap { user in AccountLabourBooking.bookingOperative(for: user, operatives: operativeStore.allOperatives) }
-                .flatMap { row in row.id == operativeId ? row : nil }
+            let accounts: [AppUser?] = [
+                request.person.saveUserId.flatMap { id in userStore.organizationUsers.first { $0.id == id } },
+                AccountLabourBooking.account(forOperativeId: operativeId, users: userStore.organizationUsers),
+            ]
+            let accountRow: Operative? = accounts
+                .compactMap { $0 }
+                .compactMap { AccountLabourBooking.bookingOperative(for: $0, operatives: operativeStore.allOperatives) }
+                .first { $0.id == operativeId }
             guard let operative = operativeStore.allOperatives.first(where: { $0.id == operativeId }) ?? accountRow else {
                 Feedback.play(.actionRefused)
                 return "No operative profile is linked to this person."
@@ -2789,13 +2803,7 @@ struct ProjectDetailView: View {
             tasks = tasks.filter { TaskRulebook.tabs(for: $0).contains(.overdue) }
         }
         
-        if !projectTasksSearchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            let q = projectTasksSearchText.lowercased()
-            tasks = tasks.filter {
-                $0.title.lowercased().contains(q)
-                    || ($0.details ?? "").lowercased().contains(q)
-            }
-        }
+        tasks = TaskViewingRulebook.search(tasks, query: projectTasksSearchText, index: taskPersonIndex) { _ in project }
         
         // RULEBOOK 1.91.0 §34 `sortTasks`: overdue first (the 1.89.0 tab order) or by due date.
         let tab: TaskTab
@@ -3477,9 +3485,8 @@ private struct ProjectVisibilitySettingsView: View {
             project.hiddenOperativeUserIds.remove(user.id)
         }
         Task {
-            await projectStore.updateProject(project, editedFrom: opened)
-            // Local result: `updateProject` does not report a failed write.
-            Feedback.saved(true)
+            let saved = await projectStore.updateProject(project, editedFrom: opened)
+            Feedback.saved(saved)
         }
     }
 }
@@ -4638,14 +4645,27 @@ private struct AddProjectTaskView: View {
         return operativeStore.operativeRow(for: user)?.id
     }
 
+    /// "Myself": `newTaskAssignees`, else the row found as before (an inactive one, or one not on their email).
+    private var ownAssigneeRow: (kind: TaskPersonKind, id: UUID)? {
+        if let own = TaskPeopleRulebook.ownRow(
+            email: userStore.currentUser?.email, managers: operativeStore.allManagers, operatives: operativeStore.allOperatives
+        ) { return own }
+        if let id = managerIdForCurrentUserEmail() { return (kind: .manager, id: id) }
+        if let id = operativeIdForCurrentUserEmail() { return (kind: .operative, id: id) }
+        return nil
+    }
+
     private func mergedAssignmentSets() -> (managers: Set<UUID>, operatives: Set<UUID>) {
         var mgr = Set<UUID>()
         var op = Set<UUID>()
         if includeManagers { mgr.formUnion(selectedManagers) }
         if includeOperatives { op.formUnion(selectedOperatives) }
-        if includeSelf {
-            if let id = managerIdForCurrentUserEmail() { mgr.insert(id) }
-            if let id = operativeIdForCurrentUserEmail() { op.insert(id) }
+        // Point 98: somebody on both the Managers and the Operatives list is stored once.
+        if includeSelf, let own = ownAssigneeRow {
+            return TaskPeopleRulebook.adding(
+                own, managers: mgr, operatives: op,
+                index: TaskPersonIndex.current(operativeStore: operativeStore, userStore: userStore)
+            )
         }
         return (mgr, op)
     }

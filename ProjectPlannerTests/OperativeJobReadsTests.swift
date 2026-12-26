@@ -1,10 +1,9 @@
 import XCTest
 @testable import Project_Planner
 
-/// RULEBOOK §17, §21 (owner decision 20 Dec): with `enforcedReads` on, the job documents an operative reads are the jobs of
-/// their bookings, tasks and deadlines and of job-linked manager site bookings (`JobAccessContext.jobDocumentIds`). While it
-/// is off they are the jobs of their bookings and of their own days as a manager (1.183.0), as on the website. Checked in
-/// node against the packed `operativeJobIds` and `jobQueryPlan` with the same inputs.
+/// RULEBOOK §17, §21: the job documents an operative reads are the jobs of their bookings, tasks and deadlines and of
+/// job-linked manager site bookings (`JobAccessContext.jobDocumentIds`), with `enforcedReads` on or off, as on the website
+/// (point 68). Checked in node against the packed `operativeJobIds` and `jobQueryPlan` with the same inputs.
 @MainActor
 final class OperativeJobReadsTests: XCTestCase {
     private let uid = "AAAAAAAA-0000-4000-8000-000000000001"
@@ -59,14 +58,33 @@ final class OperativeJobReadsTests: XCTestCase {
         return try XCTUnwrap(queries.first?["ids"] as? [String])
     }
 
-    func testWithTheSwitchOffAnOperativeReadsTheJobsOfTheirBookingsAndOfTheirDaysAsAManager() throws {
+    /// Point 68: a job with only a task or a deadline of theirs is read with the switch off too.
+    func testWithTheSwitchOffAnOperativeReadsTheSameJobs() throws {
         JobAccessContext.updateViewer(viewer(operative: true))
         try loadEverything()
         XCTAssertEqual(
-            try plannedIds(viewer(operative: true), enforced: false), [bookedJob, siteJob], "never a task's or a deadline's job"
+            try plannedIds(viewer(operative: true), enforced: false),
+            [bookedJob, taskJob, deadlineJob, siteJob], "never the colleague's task"
         )
         JobAccessContext.updateOperativeJobIds(managerBookings: [])
+        JobAccessContext.updateOperativeJobIds(deadlineJobIds: [])
+        JobAccessContext.updateOperativeJobIds(tasks: [])
         XCTAssertEqual(try plannedIds(viewer(operative: true), enforced: false), [bookedJob])
+    }
+
+    /// The job is asked for as soon as the task arrives: nothing else about the operative has to change.
+    func testATaskAsksForItsJobAtOnce() throws {
+        JobAccessContext.updateViewer(viewer(operative: true))
+        let settled = expectation(description: "earlier requests")
+        DispatchQueue.main.async { settled.fulfill() }
+        wait(for: [settled], timeout: 5)
+        let asked = expectation(forNotification: .jobReadPlanDidChange, object: nil)
+        asked.assertForOverFulfill = false
+        JobAccessContext.updateOperativeJobIds(tasks: [
+            ProjectTask(projectId: try id(taskJob), title: "TEST-mine", createdBy: "TEST", assignedOperativeIds: [try id(uid)]),
+        ])
+        wait(for: [asked], timeout: 5)
+        XCTAssertEqual(JobAccessContext.jobDocumentIds(enforced: false), [taskJob])
     }
 
     /// The timesheet names the job of such a day, so the job is read as soon as the day has come, also when the operative

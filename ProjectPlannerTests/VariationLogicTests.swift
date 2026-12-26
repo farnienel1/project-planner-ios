@@ -166,4 +166,12 @@ final class VariationLogicTests: XCTestCase {
         XCTAssertNotNil(store.newVariationNumberChoice("vo-004", excludingId: "new").error)
         XCTAssertNotNil(store.newVariationNumberChoice("   ", excludingId: "new").error)
     }
+
+    /// Point 58: a typed trade goes onto the company's list with the variation, only when it is on one of its saved lines.
+    func testTypedTradesAreSavedWithTheVariation() {
+        let typed = ["Glazier", "Roofer", "Painter"]
+        XCTAssertEqual(VariationTrades.toSave(typed: typed, lineTrades: ["Welder", "glazier ", "Painter"], custom: ["painter"]), ["Glazier"])
+        XCTAssertEqual(VariationTrades.toSave(typed: typed, lineTrades: [], custom: []), [])
+        XCTAssertEqual(VariationTrades.toSave(typed: ["welder"], lineTrades: ["welder"], custom: []), [], "already offered")
+    }
 }

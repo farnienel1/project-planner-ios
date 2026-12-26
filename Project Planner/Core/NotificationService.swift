@@ -189,14 +189,24 @@ class NotificationService: ObservableObject {
         await task.value
     }
 
+    /// RULEBOOK §13 (`materialCutOffReminderPlan`): everybody whose level is not operative. The level is the
+    /// rulebook's (`rosterListKind`), so a person with no level flag reads as a manager and is reminded too.
+    static func receivesMaterialCutOffReminder(_ user: AppUser) -> Bool {
+        !user.appearsOnOperativesList
+    }
+
+    /// RULEBOOK §13 (`qualificationExpiryReminders`): an operative is reminded of their own qualifications, everybody
+    /// else of those of the people they line-manage. By the same level.
+    static func remindedOfOwnQualifications(_ user: AppUser) -> Bool {
+        user.appearsOnOperativesList
+    }
+
     private func performDailyMaterialCutOffReminderRefresh() async {
         guard let userStore, let currentUser = userStore.currentUser else {
             await LocalNotificationService.shared.removeAllMaterialCutOffReminders()
             return
         }
-        let roleCanReceive = !currentUser.permissions.operativeMode &&
-            (currentUser.isSuperAdmin || currentUser.permissions.adminAccess || currentUser.permissions.manager || currentUser.role == .manager || currentUser.role == .admin)
-        guard roleCanReceive else {
+        guard Self.receivesMaterialCutOffReminder(currentUser) else {
             await LocalNotificationService.shared.removeAllMaterialCutOffReminders()
             return
         }
@@ -340,7 +350,7 @@ class NotificationService: ObservableObject {
 
         let myIds = myIdKeys
 
-        if currentUser.permissions.operativeMode {
+        if Self.remindedOfOwnQualifications(currentUser) {
             if let own = qualificationReminderItems(for: currentUser, operatives: operativeStore.allOperatives, roster: orgUsers) {
                 await scheduleQualificationExpiryReminders(
                     personKey: own.personKey, personName: currentUser.fullName, items: own.items, audience: .operative

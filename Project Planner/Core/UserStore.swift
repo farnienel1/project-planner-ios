@@ -2015,8 +2015,11 @@ class UserStore: ObservableObject {
         }
     }
 
-    /// Saves UTR and VAT number to users/{uid}/private/taxIds. Blank clears.
-    func updateUserBillingProfile(userId: String, vatNumber: String?, utrNumber: String?) async -> Bool {
+    /// Saves UTR and VAT number to users/{uid}/private/taxIds. Blank clears. `read`: the two numbers as the screen read
+    /// them, so a change that waits on this phone can tell whether they changed meanwhile (`keptChangeDecision`).
+    func updateUserBillingProfile(
+        userId: String, vatNumber: String?, utrNumber: String?, read: (utrNumber: String, vatNumber: String)? = nil
+    ) async -> Bool {
         guard canViewSensitiveProfile(of: userId) else { return false }
         #if DEBUG
         if UITestingMode.shouldSkipNetworkBootstrap {
@@ -2034,7 +2037,9 @@ class UserStore: ObservableObject {
         #endif
         guard let firebaseBackend = firebaseBackend else { return false }
         if smartCache?.isOnline == false {
-            return queueOwnBillingProfile(userId: userId, vatNumber: vatNumber, utrNumber: utrNumber, firebaseBackend: firebaseBackend)
+            return queueOwnBillingProfile(
+                userId: userId, vatNumber: vatNumber, utrNumber: utrNumber, read: read, firebaseBackend: firebaseBackend
+            )
         }
         do {
             try await firebaseBackend.saveSensitiveProfile(userId: userId, utrNumber: utrNumber, vatNumber: vatNumber)
@@ -2063,6 +2068,7 @@ class UserStore: ObservableObject {
         userId: String,
         vatNumber: String?,
         utrNumber: String?,
+        read: (utrNumber: String, vatNumber: String)?,
         firebaseBackend: FirebaseBackend
     ) -> Bool {
         guard let signedIn = firebaseBackend.currentUser?.uid, signedIn == userId else {
@@ -2098,7 +2104,8 @@ class UserStore: ObservableObject {
             documentPath: path,
             replacesDocument: true,
             stampsWriteMetadata: false,
-            entityId: Self.billingOutboxEntityId(userId: signedIn)
+            entityId: Self.billingOutboxEntityId(userId: signedIn),
+            before: read.map { ["utrNumber": .string($0.utrNumber), "vatNumber": .string($0.vatNumber)] }
         )
         return true
     }
@@ -4535,8 +4542,7 @@ class UserStore: ObservableObject {
     func updateManagerDayRate(
         for user: AppUser,
         dayRate: Double?,
-        effectiveAt: Date? = nil,
-        operativeStore: OperativeStore? = nil
+        effectiveAt: Date? = nil
     ) async -> Bool {
         guard let firebaseBackend = firebaseBackend else { return false }
         guard organizationUsers.contains(where: { $0.id == user.id }) else { return false }
@@ -4590,9 +4596,8 @@ class UserStore: ObservableObject {
                 payBasis: previousPay.basis
             )
             organizationUsers[index] = updatedUser
-            if let operativeStore {
-                await syncOperativeDayRateFromStaffUser(updatedUser, operativeStore: operativeStore)
-            }
+            // Point 5 (26 Dec): not copied onto the person's Operatives entry any more, as on the website. The rate a manager
+            // is paid is read from their own record first, so no figure changes.
             await loadOrganizationUsers(forceRefresh: true)
             return true
         } catch {
@@ -4602,23 +4607,6 @@ class UserStore: ObservableObject {
             print("🔥🔥🔥 DEBUG: Error updating staff day rate: \(error)")
             return false
         }
-    }
-
-    private func syncOperativeDayRateFromStaffUser(_ user: AppUser, operativeStore: OperativeStore) async {
-        guard canChangePay(of: user) else { return }
-        let em = user.email.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !em.isEmpty,
-              let idx = operativeStore.operatives.firstIndex(where: {
-                  $0.email.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) == em
-              }) else { return }
-        var op = operativeStore.operatives[idx]
-        let targetDay = user.dayRate
-        let targetHourly = user.hourlyRate
-        guard op.dayRate != targetDay || op.hourlyRate != targetHourly else { return }
-        op.dayRate = targetDay
-        op.hourlyRate = targetHourly
-        op.updatedAt = Date()
-        await operativeStore.updateOperative(op, checkDuplicate: false)
     }
              
              // MARK: - User Active Status

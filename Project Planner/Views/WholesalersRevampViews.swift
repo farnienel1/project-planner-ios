@@ -1047,6 +1047,8 @@ struct WholesalerEditorSheet: View {
     @State private var accountNumber = ""
     @State private var contacts: [WholesalerContact] = []
     @State private var isSaving = false
+    /// Why the save was refused: the wholesaler was deleted on another device.
+    @State private var refusal: String?
     @State private var showingDeleteConfirmation = false
 
     private var isEdit: Bool {
@@ -1058,6 +1060,12 @@ struct WholesalerEditorSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
+                    if let refusal {
+                        Text(refusal)
+                            .font(.footnote)
+                            .foregroundStyle(PPColor.danger)
+                            .accessibilityIdentifier("wholesalerEditor.refusal")
+                    }
                     sectionHeader("WHOLESALER DETAILS")
                     VStack(spacing: 0) {
                         editorField(icon: "building.2.fill", tint: WholesalersTheme.chipIndigoBg, label: "Name", text: $name, required: true)
@@ -1293,6 +1301,7 @@ struct WholesalerEditorSheet: View {
     private func save() async {
         guard canSave else { return }
         isSaving = true
+        refusal = nil
         ensurePrimary()
         let trimmedContacts = contacts.filter {
             !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -1332,6 +1341,7 @@ struct WholesalerEditorSheet: View {
         } catch {
             await MainActor.run {
                 isSaving = false
+                if error is RecordDeletedElsewhereError { refusal = RecordDeletedElsewhereError.message }
                 Feedback.saved(false)
             }
         }

@@ -161,6 +161,38 @@ class ManagerScheduleStore: ObservableObject {
         return list.filter { !deleted.contains($0.id) }
     }
 
+    /// RULEBOOK 1.190.0 §2 (`offlinePendingBookingOverlay`): `list` as the server has it with this phone's own waiting
+    /// changes laid over it, so a day booked with no signal stays on My Schedule, as Pending sync, until it is sent.
+    static func overlayingQueue(
+        _ list: [ManagerSiteBooking],
+        queue: (items: [[String: Any]], bookings: [String: ManagerSiteBooking]),
+        organizationId: String,
+        userId: String?
+    ) -> [ManagerSiteBooking]? {
+        guard !queue.items.isEmpty else { return list }
+        guard let rows = CanonicalBusinessEngine.offlinePendingBookingRows(
+            storedIds: list.map(\.id.uuidString),
+            queue: queue.items,
+            collection: "managerSiteBookings",
+            organizationId: organizationId,
+            userId: userId
+        ) else { return nil }
+        let stored = Dictionary(list.map { ($0.id.uuidString.lowercased(), $0) }, uniquingKeysWith: { first, _ in first })
+        return rows.compactMap { row in
+            let id = row.id.lowercased()
+            return row.isWaitingCopy ? (queue.bookings[id] ?? stored[id]) : stored[id]
+        }
+    }
+
+    private func withQueuedChanges(_ list: [ManagerSiteBooking], organizationId: String) -> [ManagerSiteBooking] {
+        Self.overlayingQueue(
+            list,
+            queue: OfflineOutboxStore.shared.queuedManagerChanges(organizationId: organizationId),
+            organizationId: organizationId,
+            userId: currentUserId
+        ) ?? withoutQueuedDeletes(list, organizationId: organizationId)
+    }
+
     /// RULEBOOK §2 "Pending sync" for a manager schedule booking row.
     /// 1.33.1 review item 3: also a write Firestore holds after its confirmation wait timed out.
     func isPendingSync(_ booking: ManagerSiteBooking) -> Bool {
@@ -227,7 +259,7 @@ class ManagerScheduleStore: ObservableObject {
         }
 
         if smartCache?.isOnline == false {
-            managerSiteBookings = sortedOnce(withoutQueuedDeletes(OfflineManagerScheduleLocalStore.load(organizationId: orgId), organizationId: orgId))
+            managerSiteBookings = sortedOnce(withQueuedChanges(OfflineManagerScheduleLocalStore.load(organizationId: orgId), organizationId: orgId))
             finishedLoadOrganizationId = orgId
             // RULEBOOK 1.43.0 §8 (review r318): the offline copy never opens the timesheet bookings gate; it reopens on
             // the next server answer once online (`ensurePeriodBookings` on reconnect).
@@ -260,7 +292,7 @@ class ManagerScheduleStore: ObservableObject {
                 // RULEBOOK 1.183.0 §17: their own manager bookings had no answer just now (never an error): what is shown
                 // stays, and the period gate above waits for the server.
                 if read.authoritative || !list.isEmpty || self.managerSiteBookings.isEmpty {
-                    self.managerSiteBookings = self.sortedOnce(self.withoutQueuedDeletes(list, organizationId: orgId))
+                    self.managerSiteBookings = self.sortedOnce(self.withQueuedChanges(list, organizationId: orgId))
                     OfflineManagerScheduleLocalStore.save(self.managerSiteBookings, organizationId: orgId)
                 }
                 self.lastLoadAt = Date()
@@ -302,7 +334,7 @@ class ManagerScheduleStore: ObservableObject {
                 self.serverCoverage = nil
                 let cached = OfflineManagerScheduleLocalStore.load(organizationId: orgId)
                 if !cached.isEmpty {
-                    self.managerSiteBookings = self.sortedOnce(cached)
+                    self.managerSiteBookings = self.sortedOnce(self.withQueuedChanges(cached, organizationId: orgId))
                     self.errorMessage = "Showing cached schedule. Reconnect to refresh."
                 } else {
                     self.errorMessage = error.localizedDescription
@@ -700,7 +732,8 @@ class ManagerScheduleStore: ObservableObject {
             }
             return
         }
-        let next = sortedOnce(remote)
+        // RULEBOOK 1.190.0 §2: their own waiting changes stay on screen over the server's list.
+        let next = sortedOnce(withQueuedChanges(remote, organizationId: organizationId))
         let incoming = next.sorted { $0.id.uuidString < $1.id.uuidString }
         let current = managerSiteBookings.sorted { $0.id.uuidString < $1.id.uuidString }
         if incoming.count == current.count {

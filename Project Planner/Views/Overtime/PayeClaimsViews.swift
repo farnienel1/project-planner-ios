@@ -1088,7 +1088,7 @@ struct AddPayeClaimSheet: View {
                         .foregroundStyle(.secondary)
                         .accessibilityHidden(true)
                     TextField("0.00", text: $amount)
-                        .keyboardType(.decimalPad)
+                        .keyboardType(.money)
                         .font(.title3.weight(.semibold))
                         .monospacedDigit()
                         .accessibilityIdentifier("payeClaims.add.amount")

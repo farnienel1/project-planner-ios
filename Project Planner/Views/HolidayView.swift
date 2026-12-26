@@ -2360,10 +2360,11 @@ enum OwnLeaveLists {
 /// The leave beside a request in "Also off".
 enum LeaveAlsoOff {
     /// Approved leave on the request's dates. RULEBOOK §9 (register 23 Dec): leave with a cancellation still waiting is
-    /// approved leave until the cancellation is agreed, so it counts.
+    /// approved leave until the cancellation is agreed, so it counts. The dates are the leave days of both
+    /// (`leaveRecordDayKeys`, as `leaveAlsoOff` compares them): a weekend or bank holiday inside both is not one.
     static func counts(_ booking: HolidayBooking, beside request: HolidayBooking) -> Bool {
-        booking.id != request.id && booking.status == .approved &&
-            booking.startDate <= request.endDate && booking.endDate >= request.startDate
+        guard booking.id != request.id, booking.status == .approved else { return false }
+        return !Set(LeaveRecordDays.dayKeys(for: request)).isDisjoint(with: LeaveRecordDays.dayKeys(for: booking))
     }
 }
 
@@ -2473,14 +2474,9 @@ struct HolidayRowView: View {
     }
 
     private var statusText: String {
-        if booking.cancellationRequestedAt != nil {
-            return "Cancellation requested"
-        }
-        switch booking.status {
-        case .pending: return "Pending approval"
-        case .approved: return "Approved"
-        case .rejected: return "Rejected"
-        }
+        CanonicalBusinessEngine.leaveRowStatusText(
+            status: booking.status, cancellationRequested: booking.cancellationRequestedAt != nil
+        )
     }
 
     private var statusColor: Color {
@@ -2554,7 +2550,7 @@ struct HolidayRequestRowView: View {
                 // RULEBOOK §2: annual leave approval is online only.
                 .onlineOnly(isOnline: smartCache.isOnline)
             } else {
-                Text("Pending approval")
+                Text(CanonicalBusinessEngine.leaveRowStatusText(status: .pending, cancellationRequested: false))
                     .font(.caption)
                     .foregroundColor(.orange)
             }

@@ -761,6 +761,8 @@ struct DLRescheduleSheet: View {
                     }
 
                     DatePicker("", selection: $newDate, displayedComponents: .date)
+                        .environment(\.calendar, OrganizationRulebookContext.calendar)
+                        .environment(\.timeZone, OrganizationRulebookContext.timeZone)
                         .accessibilityIdentifier("dlReschedule.datePicker")
                         .datePickerStyle(.graphical)
                         .tint(PPColor.brand)
@@ -1120,6 +1122,8 @@ struct DLEditDeadlineScreen: View {
                     DLFieldRow(icon: "calendar", tint: HS.blue, label: "Starts") {
                         DatePicker("", selection: $start, displayedComponents: .date)
                             .closesCalendarOnDayPick(start)
+                            .environment(\.calendar, OrganizationRulebookContext.calendar)
+                            .environment(\.timeZone, OrganizationRulebookContext.timeZone)
                             .accessibilityIdentifier("dlEditDeadlineScreen.datePicker")
                             .labelsHidden().tint(PPColor.brand)
                     }
@@ -1128,6 +1132,8 @@ struct DLEditDeadlineScreen: View {
                 DLFieldRow(icon: "flag.checkered", tint: PPColor.brand, label: "Due") {
                     DatePicker("", selection: $due, displayedComponents: .date)
                         .closesCalendarOnDayPick(due)
+                        .environment(\.calendar, OrganizationRulebookContext.calendar)
+                        .environment(\.timeZone, OrganizationRulebookContext.timeZone)
                         .onChange(of: due) { _, _ in duePicked = true }
                         .accessibilityIdentifier("dlEditDeadlineScreen.datePicker2")
                         .labelsHidden().tint(PPColor.brand)

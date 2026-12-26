@@ -1109,10 +1109,15 @@ struct ManageUserRowView: View {
         let border: Color?
     }
 
+    static func adminBadgeLabel(_ user: AppUser) -> String {
+        user.isSuperAdmin ? "Super Admin" : "Administrator"
+    }
+
     private var badges: [RowBadge] {
         var items: [RowBadge] = []
         if user.isSuperAdmin || user.permissions.adminAccess {
-            items.append(.init(label: "Administrator", foreground: Color(red: 0xE1 / 255, green: 0x1D / 255, blue: 0x48 / 255), background: Color(red: 0xFD / 255, green: 0xEC / 255, blue: 0xF1 / 255), border: nil))
+            // As on the website: the Super Admin's badge names them so.
+            items.append(.init(label: Self.adminBadgeLabel(user), foreground: Color(red: 0xE1 / 255, green: 0x1D / 255, blue: 0x48 / 255), background: Color(red: 0xFD / 255, green: 0xEC / 255, blue: 0xF1 / 255), border: nil))
         } else if user.permissions.manager {
             items.append(.init(label: "Manager", foreground: ManageUserProfilePalette.listBlue, background: ManageUserProfilePalette.chipBlueBg, border: nil))
         } else if user.permissions.operativeMode {
@@ -1133,7 +1138,7 @@ struct ManageUserRowView: View {
         } else if user.passwordSet && !user.isGhost {
             items.append(.init(label: "Verified", foreground: Color(red: 0x15 / 255, green: 0xA3 / 255, blue: 0x4A / 255), background: Color(red: 0xE9 / 255, green: 0xF9 / 255, blue: 0xEF / 255), border: nil))
         }
-        if showAdminBadge && !items.contains(where: { $0.label == "Administrator" }) {
+        if showAdminBadge && !(user.isSuperAdmin || user.permissions.adminAccess) {
             items.insert(.init(label: "Admin", foreground: Color(red: 0xE1 / 255, green: 0x1D / 255, blue: 0x48 / 255), background: Color(red: 0xFD / 255, green: 0xEC / 255, blue: 0xF1 / 255), border: nil), at: 0)
         }
         return items
@@ -4772,8 +4777,7 @@ struct EditUserView: View {
             managerDayRateSuccess = await userStore.updateManagerDayRate(
                 for: subjectUser,
                 dayRate: parsed,
-                effectiveAt: effective,
-                operativeStore: operativeStore
+                effectiveAt: effective
             )
         }
 
@@ -4887,7 +4891,8 @@ struct EditUserView: View {
             billingSuccess = await userStore.updateUserBillingProfile(
                 userId: user.id,
                 vatNumber: vat,
-                utrNumber: utr
+                utrNumber: utr,
+                read: (utrNumber: utrDraft.saved, vatNumber: vatDraft.saved)
             )
             if billingSuccess {
                 vatDraft.reset(saved: vat)

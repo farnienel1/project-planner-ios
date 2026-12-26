@@ -273,7 +273,7 @@ struct ManageUserDayRateEditRow: View {
                         .foregroundStyle(ManageUserProfilePalette.textSecondary)
                     TextField("Leave blank if not set", text: $dayRateText)
                         .accessibilityIdentifier("manageUserDayRateEdit.leaveBlankIfNotSet")
-                        .keyboardType(.decimalPad)
+                        .keyboardType(.money)
                         .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(ManageUserProfilePalette.textPrimary)
                 }

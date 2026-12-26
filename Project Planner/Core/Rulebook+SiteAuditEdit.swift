@@ -49,28 +49,20 @@ enum SiteAuditVisibility {
     /// while it is not known.
     static var signedInPerson: AppUser?
 
-    /// The form's answer: `siteAuditVisibilityToSave`, except the one case of `keepsShowingAHiddenAudit`.
+    /// The form's answer: `siteAuditVisibilityToSave`. An operative changing their own audit that a manager has hidden
+    /// keeps it hidden (owner 26 Dec, point 70).
     static func toSave(user: AppUser?, chosen: Bool, stored: Bool?) -> Bool {
-        if keepsShowingAHiddenAudit(user: user, stored: stored) { return true }
-        return ruled(user: user, chosen: chosen, stored: stored)
+        ruled(user: user, chosen: chosen, stored: stored)
     }
 
     /// Asked again of `maker` when the audit is sent. `chosen` is the form's answer: an audit saved as hidden is never
-    /// shown by this, and the form's answer in the one case still stands.
+    /// shown by this.
     static func whenSent(maker: AppUser, chosen: Bool, stored: Bool?) -> Bool {
-        if chosen, keepsShowingAHiddenAudit(user: maker, stored: stored) { return true }
-        return ruled(user: maker, chosen: chosen, stored: stored)
+        ruled(user: maker, chosen: chosen, stored: stored)
     }
 
     private static func ruled(user: AppUser?, chosen: Bool, stored: Bool?) -> Bool {
         CanonicalBusinessEngine.siteAuditVisibilityToSave(user: user?.permissionSubject, chosen: chosen, stored: stored) ?? chosen
-    }
-
-    /// STILL WITH THE OWNER (P701): somebody at operative level changes their own audit that a manager has hidden. This app
-    /// makes it visible again, as it always did; the rulebook keeps it hidden. Take this function out when the owner has
-    /// chosen the rulebook's answer.
-    private static func keepsShowingAHiddenAudit(user: AppUser?, stored: Bool?) -> Bool {
-        stored == false && !CanonicalBusinessEngine.canSetSiteAuditVisibility(user?.permissionSubject)
     }
 
     /// Who is asked again when an audit that waited is sent: the person who made it, only while they are signed in with the
@@ -84,5 +76,23 @@ enum SiteAuditVisibility {
         guard let signedInUserId, !signedInUserId.isEmpty, createdByUserId == signedInUserId,
               organizationIdsMatch(openOrganizationId, organizationId) else { return nil }
         return signedInPerson
+    }
+}
+
+extension SiteAudit {
+    /// Rulebook §29 `siteAuditsVisibleToViewer(audits, { operativeMode, viewerIds })`: an operative sees the audits marked
+    /// visible to operatives and the ones written under any of `viewerIds`; everyone else sees every audit. When the script
+    /// did not answer an operative sees only those marked visible.
+    static func visibleToViewer(_ audits: [SiteAudit], operativeMode: Bool, viewerIds: [String]) -> [SiteAudit] {
+        let rows: [[String: Any]] = audits.enumerated().map { index, audit in
+            ["index": index, "visibleToOperatives": audit.visibleToOperatives, "createdByUserId": audit.createdByUserId]
+        }
+        let viewer: [String: Any] = ["operativeMode": operativeMode, "viewerIds": viewerIds]
+        guard let shown = CanonicalBusinessEngine.callJSON("siteAuditsVisibleToViewer", arguments: [rows, viewer]) as? [[String: Any]] else {
+            return operativeMode ? audits.filter(\.visibleToOperatives) : audits
+        }
+        return shown.compactMap { ($0["index"] as? NSNumber)?.intValue }
+            .filter { audits.indices.contains($0) }
+            .map { audits[$0] }
     }
 }

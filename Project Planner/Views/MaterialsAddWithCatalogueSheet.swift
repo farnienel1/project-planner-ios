@@ -589,6 +589,8 @@ struct MaterialsAddWithCatalogueSheet: View {
                 .foregroundStyle(.secondary)
             DatePicker("", selection: $neededDate, displayedComponents: .date)
                 .closesCalendarOnDayPick(neededDate)
+                .environment(\.calendar, OrganizationRulebookContext.calendar)
+                .environment(\.timeZone, OrganizationRulebookContext.timeZone)
                 .accessibilityIdentifier("materialsAddWithCatalogue.datePicker")
                 .labelsHidden()
                 .padding(10)
@@ -681,7 +683,8 @@ struct MaterialsAddWithCatalogueSheet: View {
 
         let addedBy = userStore.currentUser?.fullName ?? userStore.currentUser?.email ?? "Unknown"
         let ownerUid = firebaseBackend.currentUser?.uid ?? Auth.auth().currentUser?.uid
-        let cal = Calendar.current
+        // The day needed is the organisation's (RULEBOOK §1), as the calendar above it shows.
+        let cal = OrganizationRulebookContext.calendar
         var item = existingMaterial ?? MaterialItem(
             quantity: quantityDraft.quantity ?? 1,
             unit: .number,

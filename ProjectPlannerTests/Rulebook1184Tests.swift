@@ -184,7 +184,8 @@ final class Rulebook1184Tests: XCTestCase {
         )
     }
 
-    /// The first press makes the request, a later one adds to it, and nobody gets a notice.
+    /// The first press makes the request and a later one adds to it. The rulebook names who is told (RULEBOOK 1.188.0,
+    /// point 69): everybody asked, except the person who pressed.
     func testSendingForSignatures() throws {
         let first = try XCTUnwrap(send("R2", to: ["U-ANN", "U-BOB"]))
         XCTAssertTrue(first.writes)
@@ -196,7 +197,8 @@ final class Rulebook1184Tests: XCTestCase {
         XCTAssertEqual(issues[0]["issuedAt"] as? Timestamp, Timestamp(seconds: 1_798_383_900, nanoseconds: 123_000_000))
         XCTAssertEqual(issues[1]["issuedAt"] as? Timestamp, Timestamp(seconds: 1_798_000_000, nanoseconds: 5_000), "exactly as stored")
         XCTAssertEqual((first.set["signatures"] as? [[String: Any]])?.map { $0["status"] as? String }, ["pending", "pending", "signed"])
-        XCTAssertTrue(first.notices.isEmpty)
+        XCTAssertEqual(first.notices.map(\.userId), ["U-BOB"])
+        XCTAssertEqual(first.notices.first?.title, "RAMS to sign")
 
         let more = try XCTUnwrap(send("R1", to: ["U-ANN", "U-BOB"]))
         let request = try XCTUnwrap((more.set["issues"] as? [[String: Any]])?.first)

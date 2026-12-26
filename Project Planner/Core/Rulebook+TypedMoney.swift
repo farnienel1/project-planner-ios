@@ -7,6 +7,7 @@
 //
 
 import Foundation
+import UIKit
 
 /// What a money field passes on (`moneyFieldValue`): the stored amount while the field still shows it, else what was typed.
 nonisolated enum RulebookMoneyValue: Equatable, Sendable {
@@ -73,5 +74,17 @@ extension CanonicalBusinessEngine {
         // "1e-05": written out, as the rule's own text of a number is.
         if text.contains("e") { return Decimal(string: text).map { "\($0)" } ?? text }
         return text.hasSuffix(".0") ? String(text.dropLast(2)) : text
+    }
+}
+
+// MARK: - The keyboard of a money field
+
+extension UIKeyboardType {
+    /// Point 28 (26 Dec): the number pad, or the full keyboard on a phone whose region writes "18,50": its number pad has a
+    /// comma and no full stop, and `typedMoney` reads pence after a full stop only.
+    static var money: UIKeyboardType { forMoney(decimalSeparator: Locale.autoupdatingCurrent.decimalSeparator) }
+
+    static func forMoney(decimalSeparator: String?) -> UIKeyboardType {
+        (decimalSeparator ?? ".") == "." ? .decimalPad : .numbersAndPunctuation
     }
 }

@@ -575,7 +575,8 @@ struct SettingsProfileDetailView: View {
         let ok = await userStore.updateUserBillingProfile(
             userId: userId,
             vatNumber: vat,
-            utrNumber: utr
+            utrNumber: utr,
+            read: (utrNumber: utrDraft.saved, vatNumber: vatDraft.saved)
         )
         await MainActor.run {
             isSavingBillingDetails = false

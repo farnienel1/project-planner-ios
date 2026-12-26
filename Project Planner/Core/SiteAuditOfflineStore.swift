@@ -2,12 +2,14 @@
 //  SiteAuditOfflineStore.swift
 //  Project Planner
 //
-//  Queues new site audits created offline until network is available.
+//  Queues new site audits created offline until network is available: a job's, and a person's own (personal) ones.
 //
 
 import Foundation
 import UIKit
 import Combine
+import FirebaseCore
+import FirebaseAuth
 
 /// A chosen sign-out stops site audit uploads still running (final review of #389 / #262, as web): it moves the
 /// generation on; a sync pass and an upload watch started under an older generation stop at their next check.
@@ -51,14 +53,80 @@ struct PendingSiteAuditRecord: Codable, Identifiable {
     var lastError: String? = nil
 }
 
+/// Point 64: a personal site audit (RULEBOOK §26, seen by its owner only) made with no signal. It waits here with its photos
+/// (`site_audit.submit`) and is sent as the person who made it, to the company it was made in.
+struct PendingPersonalSiteAudit: Codable, Identifiable {
+    struct Item: Codable {
+        let id: String
+        let title: String
+        let location: String
+        let comments: String
+        let takenAtMs: Double
+        /// Where the photo is stored, once it has been uploaded.
+        var imagePath: String? = nil
+    }
+
+    let id: UUID
+    let organizationId: String
+    let ownerUserId: String
+    let jobNumber: String
+    let jobName: String
+    let type: String
+    let customTitle: String
+    /// The audit's day (`yyyy-MM-dd`).
+    let date: String
+    let authorName: String
+    var items: [Item]
+    /// When it was made: the audit's created time, and part of its photos' names (the same on every try).
+    let createdAtMs: Int64
+    var attemptCount = 0
+    var lastError: String? = nil
+    /// True when Firestore already holds a save of it the server has not answered (`FirestoreWriteAck.TimedOut`): it can
+    /// still arrive, so its photos are never taken away.
+    var saveUnanswered: Bool? = nil
+
+    /// `personalSiteAuditTitle(audit)`: "Site audit (General) · J-1042 Riverside Flats · 4 Nov".
+    var title: String {
+        CanonicalBusinessEngine.callJSON("personalSiteAuditTitle", arguments: [draft]) as? String ?? jobName
+    }
+
+    /// The draft the rulebook checks and turns into the saved fields (`personalSiteAuditValidationError`,
+    /// `personalSiteAuditWriteFields`).
+    var draft: [String: Any] {
+        [
+            "jobNumber": jobNumber,
+            "jobName": jobName,
+            "type": type,
+            "customTitle": customTitle,
+            "date": date,
+            "authorName": authorName,
+            "items": items.map { item -> [String: Any] in
+                var row: [String: Any] = [
+                    "id": item.id,
+                    "title": item.title,
+                    "location": item.location,
+                    "comments": item.comments,
+                    "takenAtMs": item.takenAtMs,
+                ]
+                if let imagePath = item.imagePath { row["imagePath"] = imagePath }
+                return row
+            },
+        ]
+    }
+}
+
 @MainActor
 final class SiteAuditOfflineStore: ObservableObject {
     static let shared = SiteAuditOfflineStore()
 
     @Published private(set) var pending: [PendingSiteAuditRecord] = []
+    /// Personal site audits waiting for a signal. A forced sign-out keeps them for the person who made them.
+    @Published private(set) var pendingPersonal: [PendingPersonalSiteAudit] = []
 
     private let indexKey = "site_audit_offline_v1"
     private let folderName = "SiteAuditPending"
+    private let personalIndexKey = "personal_site_audit_offline_v1"
+    private let personalFolderName = "PersonalSiteAuditPending"
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
 
@@ -66,14 +134,25 @@ final class SiteAuditOfflineStore: ObservableObject {
         loadIndex()
     }
 
-    var pendingCount: Int { pending.count }
+    var pendingCount: Int { pending.count + waitingPersonal.count }
+
+    /// Who is signed in on this phone. Nil when nobody is, or before Firebase is ready.
+    static var signedInUserId: () -> String? = { FirebaseApp.app() == nil ? nil : Auth.auth().currentUser?.uid }
+
+    /// The signed-in person's own personal audits that wait; never those another account left on this phone.
+    var waitingPersonal: [PendingPersonalSiteAudit] {
+        guard !pendingPersonal.isEmpty, let userId = Self.signedInUserId() else { return [] }
+        return pendingPersonal.filter { $0.ownerUserId == userId }
+    }
 
     /// After this many failed uploads a queued audit no longer keeps the background retry timer alive.
     static let maxAutoAttempts = 5
 
-    /// Queued audits the retry timer still retries on its own.
+    /// Queued audits the retry timer still retries on its own. With nobody signed in it keeps going for the personal ones, so
+    /// they are sent once the person who made them signs back in.
     var retryableCount: Int {
         pending.filter { ($0.attemptCount ?? 0) < Self.maxAutoAttempts }.count
+            + (Self.signedInUserId() == nil ? pendingPersonal : waitingPersonal).filter { $0.attemptCount < Self.maxAutoAttempts }.count
     }
 
     /// Audits a sync pass is uploading now. A second pass at the same time (sign-out "Sync now" beside a background
@@ -91,6 +170,8 @@ final class SiteAuditOfflineStore: ObservableObject {
     /// if it moved meanwhile, so an audit queued just as one account was signed out is never uploaded later as the
     /// next account.
     private(set) var signOutEpoch = 0
+    /// The same for personal audits, which a forced sign-out keeps.
+    private var personalSignOutEpoch = 0
 
     /// Queuing was interrupted by a sign-out.
     struct SignedOutWhileQueuing: Error, LocalizedError {
@@ -151,6 +232,10 @@ final class SiteAuditOfflineStore: ObservableObject {
 
     /// Retry now / Sync now: every queued audit starts its tries again.
     func resetAttempts() {
+        if pendingPersonal.contains(where: { $0.attemptCount > 0 }) {
+            for index in pendingPersonal.indices { pendingPersonal[index].attemptCount = 0 }
+            persistPersonalIndex()
+        }
         guard pending.contains(where: { ($0.attemptCount ?? 0) > 0 }) else { return }
         for index in pending.indices { pending[index].attemptCount = 0 }
         persistIndex()
@@ -265,7 +350,7 @@ final class SiteAuditOfflineStore: ObservableObject {
     /// allow it only inside the uploader's §24 undo window, and never for an audit already saved. Runs while still
     /// signed in; `clearAll` then removes the queue. A forced sign-out never comes here.
     func stopUploadsAndDiscardPhotosForChosenSignOut(firebaseBackend: FirebaseBackend, waitSeconds: TimeInterval = 10) async {
-        guard !pending.isEmpty else { return }
+        guard !pending.isEmpty || !waitingPersonal.isEmpty else { return }
         SiteAuditUploadStop.shared.stop()
         let deadline = Date().addingTimeInterval(waitSeconds)
         while !claimedAuditIds.isEmpty, Date() < deadline {
@@ -280,12 +365,23 @@ final class SiteAuditOfflineStore: ObservableObject {
         }
         let urls = Self.photoURLsToDeleteOnChosenSignOut(records, savedOrUnknownAuditIds: keep)
         await firebaseBackend.deleteUploadedSiteAuditPhotos(urls)
+        for audit in waitingPersonal {
+            let paths = audit.items.compactMap(\.imagePath)
+            // Kept too when it is saved already, when its save is still on its way, or when that could not be checked.
+            guard !paths.isEmpty, audit.saveUnanswered != true, (try? await firebaseBackend.personalSiteAuditSavedOnServer(audit, countingHeldSave: true)) == false else { continue }
+            await firebaseBackend.discardPersonalSiteAuditPhotos(paths, organizationId: audit.organizationId)
+        }
     }
 
     /// Sign-out: every queued audit and its photos are removed, so the next account on this phone never uploads
-    /// (or sees) them (security audit M6).
-    func clearAll() {
+    /// (or sees) them (security audit M6). Personal audits are only ever sent and listed for the person who made them:
+    /// a forced sign-out keeps them until that person signs back in, a chosen one removes `userId`'s (RULEBOOK §29).
+    func clearAll(keepPersonalAudits: Bool = false, ofUserId userId: String? = nil) {
         signOutEpoch += 1
+        if !keepPersonalAudits {
+            personalSignOutEpoch += 1
+            for audit in pendingPersonal where userId == nil || audit.ownerUserId == userId { removePersonal(id: audit.id) }
+        }
         for record in pending {
             try? FileManager.default.removeItem(at: pendingFolderURL(for: record.id))
         }
@@ -307,6 +403,11 @@ final class SiteAuditOfflineStore: ObservableObject {
 
     /// `countsAsAttempt` false for a background timer pass: a failure is not counted as a try.
     func syncPending(firebaseBackend: FirebaseBackend, countsAsAttempt: Bool = true) async {
+        await syncPendingJobAudits(firebaseBackend: firebaseBackend, countsAsAttempt: countsAsAttempt)
+        await syncPendingPersonal(firebaseBackend: firebaseBackend, countsAsAttempt: countsAsAttempt)
+    }
+
+    private func syncPendingJobAudits(firebaseBackend: FirebaseBackend, countsAsAttempt: Bool) async {
         guard !pending.isEmpty else { return }
         let queue = pending.map(\.id)
         let stopGeneration = SiteAuditUploadStop.shared.current
@@ -377,6 +478,105 @@ final class SiteAuditOfflineStore: ObservableObject {
         }
     }
 
+    // MARK: - Personal site audits (point 64)
+
+    /// Keeps a personal audit on this phone with its photos (`photos[n]` is the photo of `audit.items[n]`), written off the
+    /// main thread. When this returns, the audit survives the app closing.
+    func enqueuePersonal(_ audit: PendingPersonalSiteAudit, photos: [Data]) async throws {
+        let startEpoch = personalSignOutEpoch
+        let folder = personalFolderURL(for: audit.id)
+        do {
+            try await Task.detached(priority: .userInitiated) {
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                for (index, photo) in photos.enumerated() {
+                    try photo.write(to: folder.appendingPathComponent("\(index).jpg"), options: .atomic)
+                }
+            }.value
+        } catch {
+            try? FileManager.default.removeItem(at: folder)
+            throw error
+        }
+        guard Self.enqueueStillValid(startEpoch: startEpoch, currentEpoch: personalSignOutEpoch) else {
+            try? FileManager.default.removeItem(at: folder)
+            throw SignedOutWhileQueuing()
+        }
+        pendingPersonal.removeAll { $0.id == audit.id }
+        pendingPersonal.append(audit)
+        persistPersonalIndex()
+    }
+
+    /// Sends the signed-in person's waiting personal audits, each to the company it was made in. A photo that has gone is
+    /// not sent again; an audit that did not go stays with the reason.
+    private func syncPendingPersonal(firebaseBackend: FirebaseBackend, countsAsAttempt: Bool) async {
+        guard !pendingPersonal.isEmpty, let userId = firebaseBackend.payeClaimsUid else { return }
+        let stopGeneration = SiteAuditUploadStop.shared.current
+        for auditId in pendingPersonal.filter({ $0.ownerUserId == userId }).map(\.id) {
+            if SiteAuditUploadStop.shared.stopped(since: stopGeneration) { return }
+            guard var audit = pendingPersonal.first(where: { $0.id == auditId }), claimAuditForSync(id: auditId) else { continue }
+            defer { releaseAuditClaim(id: auditId) }
+            do {
+                for index in audit.items.indices where audit.items[index].imagePath == nil {
+                    if SiteAuditUploadStop.shared.stopped(since: stopGeneration) { throw SiteAuditUploadsStopped() }
+                    let photo = try Data(contentsOf: personalFolderURL(for: auditId).appendingPathComponent("\(index).jpg"))
+                    let path = try await firebaseBackend.uploadPersonalSiteAuditPhoto(
+                        auditId: auditId.uuidString, jpegData: photo, createdAtMs: audit.createdAtMs, index: index, kept: audit
+                    )
+                    audit.items[index].imagePath = path
+                    if let row = pendingPersonal.firstIndex(where: { $0.id == auditId }) {
+                        pendingPersonal[row].items[index].imagePath = path
+                        persistPersonalIndex()
+                    }
+                }
+                if SiteAuditUploadStop.shared.stopped(since: stopGeneration) { throw SiteAuditUploadsStopped() }
+                try await firebaseBackend.saveKeptPersonalSiteAudit(audit)
+                removePersonal(id: auditId)
+            } catch {
+                recordPersonalFailure(id: auditId, error: error, countsAsAttempt: countsAsAttempt)
+            }
+        }
+    }
+
+    /// Why a waiting personal audit did not go. No answer from the server is not a refusal: the next try finds it saved, or
+    /// saves it again under the same id.
+    func recordPersonalFailure(id: UUID, error: Error, countsAsAttempt: Bool) {
+        guard let row = pendingPersonal.firstIndex(where: { $0.id == id }) else { return }
+        if FirestoreWriteAck.isPendingInSDK(error) {
+            pendingPersonal[row].saveUnanswered = true
+            pendingPersonal[row].lastError = nil
+        } else {
+            if countsAsAttempt { pendingPersonal[row].attemptCount += 1 }
+            pendingPersonal[row].lastError = error.localizedDescription
+            // Refused (permission denied): the server has answered everything Firestore held for it.
+            if BookingWritePatch.firestoreErrorCode(error) == 7 { pendingPersonal[row].saveUnanswered = nil }
+        }
+        persistPersonalIndex()
+    }
+
+    /// The signed-in person's waiting audits of the open company, less those already in the list of saved ones
+    /// (`listedIds`): one whose save Firestore holds is there too.
+    func waitingPersonalToList(organizationId: String, listedIds: [String]) -> [PendingPersonalSiteAudit] {
+        waitingPersonal.filter {
+            organizationIdsMatch($0.organizationId, organizationId) && !listedIds.contains($0.id.uuidString)
+        }
+    }
+
+    private func removePersonal(id: UUID) {
+        pendingPersonal.removeAll { $0.id == id }
+        try? FileManager.default.removeItem(at: personalFolderURL(for: id))
+        persistPersonalIndex()
+    }
+
+    private func personalFolderURL(for auditId: UUID) -> URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent(personalFolderName, isDirectory: true)
+            .appendingPathComponent(auditId.uuidString, isDirectory: true)
+    }
+
+    private func persistPersonalIndex() {
+        guard let data = try? encoder.encode(pendingPersonal) else { return }
+        UserDefaults.standard.set(data, forKey: personalIndexKey)
+    }
+
     private func pendingFolderURL(for auditId: UUID) -> URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent(folderName, isDirectory: true)
@@ -390,6 +590,10 @@ final class SiteAuditOfflineStore: ObservableObject {
     }
 
     private func loadIndex() {
+        if let data = UserDefaults.standard.data(forKey: personalIndexKey),
+           let decoded = try? decoder.decode([PendingPersonalSiteAudit].self, from: data) {
+            pendingPersonal = decoded
+        }
         guard let data = UserDefaults.standard.data(forKey: indexKey),
               let decoded = try? decoder.decode([PendingSiteAuditRecord].self, from: data) else {
             pending = []
