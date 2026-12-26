@@ -1728,6 +1728,7 @@ struct ManagerScheduleContentView: View {
                 }
                 // Each day saves on its own task, started here exactly as before; the sound waits for them all.
                 var saves: [Task<BookingSaveResult, Never>] = []
+                var savedDays: [Date] = []
                 var saveResults: [BookingSaveResult] = []
                 for day in keptDays {
                     if let save = self.saveBooking(
@@ -1743,6 +1744,7 @@ struct ManagerScheduleContentView: View {
                         replacing: edited
                     ) {
                         saves.append(save)
+                        savedDays.append(day)
                     }
                 }
                 for save in saves {
@@ -1752,6 +1754,14 @@ struct ManagerScheduleContentView: View {
                 }
                 if let edited { cancelledNotice.releaseUnlessReplaced(bookingId: edited.id, saves: saveResults) }
                 Feedback.play(results: results, success: .bookingSaved)
+                // A refused day is said (what it was picked from has closed); one kept on this phone is booked.
+                let refused = zip(savedDays, saveResults).compactMap { day, result -> BookLabourRefusals.Row? in
+                    guard case .refused(let reason) = result else { return nil }
+                    return BookLabourRefusals.Row(name: ScheduleConflictRow.dayTitle(day), reason: reason)
+                }
+                if !refused.isEmpty {
+                    self.bookingEditRefusalMessage = BookLabourRefusals.message(refused, severalPicked: true)
+                }
             }
             }
         }

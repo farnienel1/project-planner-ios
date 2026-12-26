@@ -102,6 +102,15 @@ final class BookingPageDayAndRefusalTests: XCTestCase {
         XCTAssertTrue(labour.contains("$refusedMessage,\n                screenCovered: leaveGate.pending != nil"))
     }
 
+    /// My Schedule: the list a booking was picked from has closed by then, so the days that were refused are said on the page.
+    func testMyScheduleSaysWhichDaysWereRefused() throws {
+        let flow = try part(from: "private func runBookingFlow(", to: "private func shiftSelectedDay(", in: source("Views/MyScheduleView.swift"))
+        XCTAssertTrue(flow.contains("zip(savedDays, saveResults)"))
+        XCTAssertTrue(flow.contains("guard case .refused(let reason) = result else { return nil }"), "Pending sync is not a refusal")
+        XCTAssertTrue(flow.contains("self.bookingEditRefusalMessage = BookLabourRefusals.message(refused, severalPicked: true)"))
+        XCTAssertTrue(flow.contains("saves.append(save)\n                        savedDays.append(day)"), "each answer with its day")
+    }
+
     /// Quick Add shows what `commitQuickAdd` returns, and stays open while it returns something.
     func testQuickAddStaysOpenWhenRefused() throws {
         let quickAdd = try part(from: "private func commitQuickAdd(", to: "private var schedulingListWeekOverview", in: source("Views/ProjectDetailView.swift"))
