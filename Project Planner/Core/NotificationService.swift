@@ -347,7 +347,8 @@ class NotificationService: ObservableObject {
                 deliverLocalPush: false,
                 preserveExistingReadState: true,
                 onlyIfMissing: true,
-                stampsActor: false
+                stampsActor: false,
+                dueNow: true
             )
         }
         await LocalNotificationService.shared.removeTimesheetSubmissionReminders()
@@ -2240,6 +2241,7 @@ class NotificationService: ObservableObject {
         preserveExistingReadState: Bool = false,
         onlyIfMissing: Bool = false,
         stampsActor: Bool = true,
+        dueNow: Bool = false,
         organizationId explicitOrganizationId: String? = nil
     ) async {
         // `explicitOrganizationId`: write to that organisation (a notice that belongs to it) instead of the open one.
@@ -2254,7 +2256,8 @@ class NotificationService: ObservableObject {
                 organizationId: organizationId,
                 preserveExistingReadState: preserveExistingReadState,
                 onlyIfMissing: onlyIfMissing,
-                actorUserId: stampsActor ? Auth.auth().currentUser?.uid : nil
+                actorUserId: stampsActor ? Auth.auth().currentUser?.uid : nil,
+                dueNow: dueNow
             )
             print("🔥🔥🔥 DEBUG: [NOTIFY SAVE OK] id=\(notification.id.uuidString) type=\(notification.type.rawValue) target=\(notification.userId ?? "broadcast") related=\(notification.relatedId?.uuidString ?? "none")")
             if deliverLocalPush, !isFutureScheduledDeadline(notification), !isDevicePush(notification.typeText) {

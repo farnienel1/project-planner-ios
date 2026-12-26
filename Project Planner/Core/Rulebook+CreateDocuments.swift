@@ -156,7 +156,7 @@ extension CanonicalBusinessEngine {
         deepLinkWeekStart: Any?,
         dayKey: String?,
         catalogue: String?,
-        createdAt: Any,
+        createdAt: Any?,
         serverTimestamp: Any? = nil,
         storedExists: Bool
     ) -> [String: Any]? {
@@ -174,13 +174,14 @@ extension CanonicalBusinessEngine {
             "deepLinkUserId": optional(deepLinkUserId),
             "dayKey": optional(dayKey),
             "catalogue": optional(catalogue),
-            "createdAt": placeholders.token("createdAt", createdAt),
         ]
+        if let createdAt { input["createdAt"] = placeholders.token("createdAt", createdAt) }
         // RULEBOOK 1.40.0 §13: inbox-only text, written when not blank (never pushed).
         if let detail { input["detail"] = detail }
         if let deepLinkWeekStart { input["deepLinkWeekStart"] = placeholders.token("deepLinkWeekStart", deepLinkWeekStart) }
         // RULEBOOK 1.16.0 §13: a due-now row carries the server time (`FieldValue.serverTimestamp()`); only a scheduled
-        // type (`SCHEDULED_NOTIFICATION_TYPES`) keeps its own `createdAt` (`notificationCreatedAtIsServerTime`).
+        // type (`SCHEDULED_NOTIFICATION_TYPES`) keeps its own `createdAt` (`notificationCreatedAtIsServerTime`); one that
+        // passes none is due now, and carries the server time too.
         if let serverTimestamp { input["serverTimestamp"] = placeholders.token("serverTimestamp", serverTimestamp) }
         let stored: Any = storedExists ? (["exists": true] as [String: Any]) as Any : NSNull() as Any
         guard let result = callJSON("notificationCreateFields", arguments: [input, stored]) as? [String: Any],

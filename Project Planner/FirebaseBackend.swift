@@ -7762,7 +7762,9 @@ class FirebaseBackend: ObservableObject {
         organizationId: String,
         preserveExistingReadState: Bool = false,
         onlyIfMissing: Bool = false,
-        actorUserId: String? = nil
+        actorUserId: String? = nil,
+        // A row of a scheduled type that is due now: the server's time, never this phone's clock.
+        dueNow: Bool = false
     ) async throws -> Bool {
         let idKey = notification.id.uuidString
         guard LaunchStartupPolicy.shouldStartInboxWrite(
@@ -7799,7 +7801,7 @@ class FirebaseBackend: ObservableObject {
             deepLinkWeekStart: notification.deepLinkWeekStart.map(Timestamp.init(date:)),
             dayKey: notification.dayKey,
             catalogue: notification.catalogue,
-            createdAt: Timestamp(date: notification.createdAt),
+            createdAt: dueNow ? nil : Timestamp(date: notification.createdAt),
             serverTimestamp: FieldValue.serverTimestamp(),
             storedExists: storedExists
         ) else {

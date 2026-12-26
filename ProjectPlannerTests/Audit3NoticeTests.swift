@@ -202,4 +202,26 @@ final class Audit3NoticeTests: XCTestCase {
         XCTAssertEqual(wizard.components(separatedBy: "createdIdsByOperative[").count - 1, 4, "the three saves, and the notice")
         XCTAssertTrue(try source("Core/NotificationService.swift").contains("bookingIds: [$0.id.uuidString]"), "a manager's booking")
     }
+
+    // MARK: 9. The timesheet reminder carries the server's time
+
+    /// A phone with a wrong clock hid the reminder until that time came round, or put it below older rows. A deadline's
+    /// row keeps its own time (RULEBOOK §13 `notificationCreatedAtIsServerTime`).
+    func testAReminderDueNowIsWrittenWithTheServerTime() throws {
+        func created(at due: Date?) throws -> Any? {
+            try XCTUnwrap(CanonicalBusinessEngine.notificationCreateFields(
+                organizationId: "TEST-org", type: "timesheet_submission_reminder", title: "t", message: "m", userId: "U",
+                actorUserId: nil, relatedId: "2026-12-31", requiresPermission: nil, deepLinkUserId: nil,
+                deepLinkWeekStart: nil, dayKey: "2026-12-31", catalogue: nil, createdAt: due,
+                serverTimestamp: "SERVER-TIME", storedExists: false
+            ))["createdAt"]
+        }
+        XCTAssertEqual(try created(at: nil) as? String, "SERVER-TIME")
+        let due = Date(timeIntervalSince1970: 1_790_000_000)
+        XCTAssertEqual(try created(at: due) as? Date, due)
+        let service = try source("Core/NotificationService.swift")
+        let refresh = try part(from: "private func performTimesheetSubmissionReminderRefresh()", to: "func refreshQualificationExpiryReminders()", in: service)
+        XCTAssertTrue(refresh.contains("dueNow: true"))
+        XCTAssertEqual(service.components(separatedBy: "dueNow: true").count - 1, 1, "every other scheduled row keeps its own time")
+    }
 }
