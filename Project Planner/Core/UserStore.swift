@@ -166,6 +166,8 @@ class UserStore: ObservableObject {
     /// Counts `users/{uid}` snapshots; only the newest one's device-session result is applied (RULEBOOK §12:
     /// an older copy finishing its async step late must not roll back the photo or any other field).
     private var currentUserSnapshotGeneration = 0
+    /// `users/{uid}` as last read, before this phone's company is laid over it.
+    private var accountProfile: AppUser?
     /// Live roster: `users where organizationId == org` (RULEBOOK §1, §11). Keyed to one organisation;
     /// results that arrive after an organisation switch are ignored.
     private var organizationUsersListener: ListenerRegistration?
@@ -425,6 +427,7 @@ class UserStore: ObservableObject {
     func setFirebaseBackend(_ firebaseBackend: FirebaseBackend) {
         guard LaunchStartupPolicy.shouldRewireStore(isSameInstance: self.firebaseBackend === firebaseBackend) else { return }
         self.firebaseBackend = firebaseBackend
+        firebaseBackend.ownMembershipChanged = { [weak self] in await self?.openCompanyAgain() }
         memberNamesCancellable = firebaseBackend.$currentOrganization
             .map { $0?.firestoreDocumentId ?? "" }
             .removeDuplicates()
@@ -1047,10 +1050,13 @@ class UserStore: ObservableObject {
                 }
 
                 if let loaded = userData {
+                    if generationAtStart == currentUserSnapshotGeneration { accountProfile = loaded }
                     // Paint with the profile already read. The phone-session overlay must not hold Home blank.
+                    // RULEBOOK 1.130.0 §14: in another company than their own never with their own company's rights.
+                    let first = await firebaseBackend.profileToDrawFirst(loaded)
                     if let next = Self.oneOffReadProfile(
                         current: self.currentUser,
-                        loaded: loaded,
+                        loaded: first,
                         generationAtStart: generationAtStart,
                         generationNow: currentUserSnapshotGeneration
                     ) {
@@ -1819,6 +1825,7 @@ class UserStore: ObservableObject {
         currentUserListener = nil
         currentUserListenerTarget = nil
         currentUserSnapshotGeneration += 1
+        accountProfile = nil
         organizationUsers = []
         organizationUserDocuments = []
         organizationUserDocumentsOrganizationId = nil
@@ -1862,6 +1869,7 @@ class UserStore: ObservableObject {
     /// a live snapshot or one-off read already in flight does not replace it; the next live snapshot does.
     func applyLocalCurrentUser(_ user: AppUser) {
         currentUserSnapshotGeneration += 1
+        accountProfile = accountProfile?.carryingLegalAcceptance(from: user)
         currentUser = user
     }
 
@@ -1882,14 +1890,21 @@ class UserStore: ObservableObject {
                 return
             }
             self.currentUserSnapshotGeneration += 1
-            let generation = self.currentUserSnapshotGeneration
-            Task { @MainActor in
-                let resolved = await self.firebaseBackend?.applyDeviceSessionIfNeeded(to: user) ?? user
-                // A newer snapshot arrived while this one was resolved: it decides the profile.
-                guard generation == self.currentUserSnapshotGeneration else { return }
-                self.currentUser = resolved
-            }
+            self.accountProfile = user
+            Task { @MainActor in await self.openCompanyAgain() }
         }
+    }
+
+    /// The signed-in person worked out again for the open company from their account as last read: the account, or their
+    /// membership of a company that is not their own, changed, or that company is asked again.
+    func openCompanyAgain() async {
+        guard let account = accountProfile else { return }
+        currentUserSnapshotGeneration += 1
+        let generation = currentUserSnapshotGeneration
+        let resolved = await firebaseBackend?.applyDeviceSessionIfNeeded(to: account) ?? account
+        // A newer copy arrived while this one was resolved: it decides the profile.
+        guard generation == currentUserSnapshotGeneration else { return }
+        currentUser = resolved
     }
     
     // MARK: - Permission Checks

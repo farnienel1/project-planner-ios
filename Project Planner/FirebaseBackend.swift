@@ -284,7 +284,7 @@ class FirebaseBackend: ObservableObject {
     /// Breaks recover → loadUserOrganization → org read fails → recover again loops (see firestore org self-read rules).
     private var suppressOrganizationReadPermissionRecovery = false
     /// Prevents parallel org load/recovery storms from multiple stores/views.
-    private var organizationLoadInProgress = false
+    private(set) var organizationLoadInProgress = false
     /// Recover is kicked from org load, stores, and the root shell. Never allow those to stack a full scan.
     var isRecoveringOrganizationLink = false
     /// How many of this person's waiting changes the last sign-out the app made kept on this phone.
@@ -791,6 +791,7 @@ class FirebaseBackend: ObservableObject {
                     // As at a sign-out the app makes (`clearDeviceQueuesOnSignOut`): never read for the next person.
                     self.sharedUserOrganizationId = nil
                     self.deviceSessionProfile = nil
+                    self.endVisit()
                     self.hasBootstrappedOrgDataLoad = false
                     self.isBootstrappingOrgDataLoad = false
                     self.launchQuietUntil = nil
@@ -1174,6 +1175,7 @@ class FirebaseBackend: ObservableObject {
         // The next person on this phone may have an account that names no company: theirs is never read from this one.
         sharedUserOrganizationId = nil
         deviceSessionProfile = nil
+        endVisit()
         NotificationCenter.default.post(name: .appDidSignOut, object: nil)
     }
 
@@ -1527,6 +1529,17 @@ class FirebaseBackend: ObservableObject {
     var sharedUserOrganizationId: String?
     /// Profile this phone is using when that company is not `sharedUserOrganizationId`.
     var deviceSessionProfile: AppUser?
+    /// The open company when it is not the person's own, and whether it may be shown (`VisitedCompany.swift`).
+    @Published var visit: VisitedCompany?
+    /// Counts the times it was asked, so an earlier, slower answer never replaces a later one.
+    var visitRun = 0
+    var visitListener: ListenerRegistration?
+    var visitListenerPath = ""
+    var visitListenerFailures = 0
+    var visitListenerGeneration = UUID()
+    var ownMembershipMemo = OwnMembershipMemo()
+    /// Works the signed-in person out again (`UserStore.openCompanyAgain`).
+    var ownMembershipChanged: (@MainActor () async -> Void)?
 
     /// Load organization from local storage (for offline access)
     @MainActor
@@ -1994,6 +2007,8 @@ class FirebaseBackend: ObservableObject {
             }
             
             await loadUserOrganizationFromFirebase(userId: userId)
+            organizationLoadInProgress = false
+            if visit?.opening == .wait { await ownMembershipChanged?() }
     }
 
     private nonisolated enum ServerReadTimeoutError: Error {
@@ -2177,7 +2192,7 @@ class FirebaseBackend: ObservableObject {
             
             self.sessionOrganizationId = normalizedOrganizationId(organizationId)
             self.currentOrganization = organization
-            self.userRole = UserRole(rawValue: userData["role"] as? String ?? UserRole.basic.rawValue) ?? .basic
+            self.userRole = roleInOpenCompany(accountRole: userData["role"] as? String, organizationId: organizationId)
             self.errorMessage = nil // Clear any previous errors
             // RULEBOOK 1.133.0 §35 (P155): menu words come from the rulebook (`menuItemLabel`); stored
             // `settings.uiLabels.navigationLabels` are never read for the menu and never written (rulebook §1).
@@ -2227,7 +2242,7 @@ class FirebaseBackend: ObservableObject {
                     )
                     self.sessionOrganizationId = normalizedOrganizationId(organizationId)
                     self.currentOrganization = fallbackOrganization
-                    self.userRole = UserRole(rawValue: discoveredUserRoleRaw ?? UserRole.basic.rawValue) ?? .basic
+                    self.userRole = roleInOpenCompany(accountRole: discoveredUserRoleRaw, organizationId: organizationId)
                     self.errorMessage = nil
                     storeOrganizationLocally(fallbackOrganization)
                     print("🔥🔥🔥 DEBUG: ✅ Using fallback organization context despite org-root read denial: \(organizationId)")

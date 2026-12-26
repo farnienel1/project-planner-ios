@@ -483,6 +483,12 @@ struct ProjectPlannerRootView: View {
             NoOrganisationView()
                 .environmentObject(firebaseBackend)
                 .environmentObject(userStore)
+        } else if firebaseBackend.companyOpening != .open {
+            // RULEBOOK 1.130.0 §14 `organizationOpenDecision`: a company that is not their own opens once it says what they
+            // are here; the menu of their own company is never drawn for it.
+            CompanyOpeningView(opening: firebaseBackend.companyOpening)
+                .environmentObject(firebaseBackend)
+                .environmentObject(userStore)
         } else if legalGateState == .gate {
             // `legalPackNeedsAcceptance`: not accepted, or an older pack accepted. Decided only from a profile read
             // from `users/{uid}`; the launch placeholder never flashes the gate (`AppUser.legalGateState`).
@@ -596,6 +602,7 @@ struct ProjectPlannerRootView: View {
             case .active:
                 appLock.appDidBecomeActive()
                 Task { await forcedUpdate.check() }
+                if firebaseBackend.companyOpening != .open { Task { await userStore.openCompanyAgain() } }
                 // RULEBOOK 1.38.0 §27: the silent data check on return to the foreground (throttled by the rule).
                 DataParityMonitor.shared.appBecameActive()
             default: break
@@ -704,6 +711,35 @@ struct ProjectPlannerRootView: View {
             }
             guard let oldId, let newId, oldId != newId else { return }
             contentShellEpoch += 1
+            // They may not open the company asked for and the phone went to their own: the person is worked out for it.
+            if firebaseBackend.visit != nil, !firebaseBackend.isSwitchingOrganization {
+                Task { await userStore.openCompanyAgain() }
+            }
+        }
+        .onChange(of: smartCache.isOnline) { _, online in
+            // The connection is back: a company that could not be opened is asked again by itself.
+            guard online, firebaseBackend.companyOpening != .open else { return }
+            Task { await userStore.openCompanyAgain() }
+        }
+        .onChange(of: firebaseBackend.companyOpening) { before, now in
+            guard before != .open, now == .open, firebaseBackend.isAuthenticated, !firebaseBackend.isSwitchingOrganization else { return }
+            // What was loaded meanwhile was loaded for somebody whose rights were not known.
+            Task { @MainActor in
+                while firebaseBackend.isBootstrappingOrgDataLoad { try? await Task.sleep(nanoseconds: 100_000_000) }
+                firebaseBackend.hasBootstrappedOrgDataLoad = false
+                await PlannerStoreWiring.bootstrapOrgDataIfNeeded(
+                    firebaseBackend: firebaseBackend,
+                    userStore: userStore,
+                    projectStore: projectStore,
+                    operativeStore: operativeStore,
+                    bookingStore: bookingStore,
+                    managerScheduleStore: managerScheduleStore,
+                    subcontractorStore: subcontractorStore,
+                    taskStore: taskStore,
+                    holidayStore: holidayStore,
+                    notificationService: notificationService
+                )
+            }
         }
         .onChange(of: userStore.currentUser?.id) { _, userId in
             // RULEBOOK §13: on sign-in and each time the signed-in user loads, save this device's push token to their
