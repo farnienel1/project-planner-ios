@@ -1,6 +1,7 @@
 import Foundation
 import Combine
 import FirebaseFirestore
+import FirebaseAuth
 
 @MainActor
 class SubcontractorStore: ObservableObject {
