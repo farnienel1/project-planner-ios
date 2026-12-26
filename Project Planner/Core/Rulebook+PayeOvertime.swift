@@ -69,6 +69,17 @@ nonisolated struct PayePaydayHistoryEntry: Codable, Hashable, Sendable {
     var effectiveFrom: String
 }
 
+/// `OvertimePart` (1.194.2 §25): the overtime before or after the normal day, with its own times.
+nonisolated struct OvertimePart: Codable, Hashable, Sendable {
+    var start: String
+    var end: String
+    var clockHours: Double
+    var breakHours: Double
+    var overtimeHours: Double
+    /// "0.75h × 1.5 = 1.13h".
+    var text: String
+}
+
 /// `OvertimeFigures`: hours only, never money.
 nonisolated struct OvertimeFigures: Codable, Hashable, Sendable {
     var clockHours: Double
@@ -80,6 +91,8 @@ nonisolated struct OvertimeFigures: Codable, Hashable, Sendable {
     var dayWindow: String?
     var organizationMultiplier: Double
     var customMultiplier: Double?
+    /// 1.194.2: where the overtime is (`overtimeLineDetailText`, `overtimePartLines` read it off the line handed back).
+    var parts: [OvertimePart]? = nil
 }
 
 /// `OvertimeRequestLine` as stored on a request.
@@ -819,6 +832,39 @@ extension CanonicalBusinessEngine {
         return callJSON("canGenerateOvertimeReport", arguments: [payload]) as? Bool ?? false
     }
 
+    /// `overtimeLineDetailText(line, slotText)` (1.194.2): "Fri 6 Nov · overtime 06:15–07:00 + 16:00–20:00 · booked
+    /// 06:15–20:00 · day 07:00–16:00". `slotText` is what a booking with no times reads.
+    nonisolated static func overtimeLineDetailText(_ line: OvertimeLine, slotText: String) -> String {
+        guard let payload = RulebookJSON.object(line) else { return "" }
+        return callJSON("overtimeLineDetailText", arguments: [payload, slotText]) as? String ?? ""
+    }
+
+    /// `overtimePartLines(figures)` (1.194.2): one line of words before the normal day and one after it; empty when the
+    /// overtime is on one side only.
+    nonisolated static func overtimePartLines(_ figures: OvertimeFigures?) -> [String] {
+        guard let figures, let payload = RulebookJSON.object(figures) else { return [] }
+        return callJSON("overtimePartLines", arguments: [payload]) as? [String] ?? []
+    }
+
+    /// `overtimeRequestPartLines({ line, booking, organization, timeZone })` (1.194.2): the same two lines for what a
+    /// request line asks for; empty when the booking moved since it was sent.
+    nonisolated static func overtimeRequestPartLines(
+        _ requestLine: OvertimeRequestLine,
+        booking: OvertimeBookingInput?,
+        organization: [String: Any]
+    ) -> [String] {
+        guard var line = RulebookJSON.object(requestLine) as? [String: Any] else { return [] }
+        // No rate asked for is the organisation's rate: null, as stored. Left out it means "leave the booking's rate".
+        line["proposedMultiplier"] = RulebookJSON.orNull(requestLine.proposedMultiplier)
+        let input: [String: Any] = [
+            "line": line,
+            "booking": RulebookJSON.orNull(booking?.json),
+            "organization": organization,
+            "timeZone": overtimeTimeZone,
+        ]
+        return callJSON("overtimeRequestPartLines", arguments: [input]) as? [String] ?? []
+    }
+
     // MARK: ✓ ✕ ⚙ and the three buttons (1.33.0, `overtimeChoices.ts`)
 
     nonisolated static func choicesJSON(_ choices: [String: OvertimeChoice]) -> [String: Any] {
@@ -1418,14 +1464,22 @@ extension CanonicalBusinessEngine {
         return callJSON("overtimeReportSnapshot", arguments: [input]) as? [String: Any]
     }
 
-    /// `overtimeReportRows(snapshot, { timeZone, generatedByName, nowMs })` (1.33.0: header, table, total, footer and
-    /// the out-of-date mark). `generatedByName` names the generator when the roster knows them.
-    nonisolated static func overtimeReportRows(_ snapshot: [String: Any], generatedByName: String? = nil, now: Date = Date()) -> OvertimeReportRows? {
-        let options: [String: Any] = [
+    /// `overtimeReportRows(snapshot, { timeZone, generatedByName, nowMs, organization })` (1.33.0: header, table, total,
+    /// footer and the out-of-date mark). `generatedByName` names the generator when the roster knows them. With
+    /// `organization` (1.194.2) a row reads the overtime's own times, one row before the normal day and one after it; nil
+    /// until the organisation has been read, never an empty document: the rows then read the booking's times.
+    nonisolated static func overtimeReportRows(
+        _ snapshot: [String: Any],
+        generatedByName: String? = nil,
+        organization: [String: Any]? = nil,
+        now: Date = Date()
+    ) -> OvertimeReportRows? {
+        var options: [String: Any] = [
             "timeZone": overtimeTimeZone,
             "generatedByName": RulebookJSON.orNull(generatedByName),
             "nowMs": now.timeIntervalSince1970 * 1000,
         ]
+        if let organization { options["organization"] = organization }
         return RulebookJSON.decode(OvertimeReportRows.self, from: callJSON("overtimeReportRows", arguments: [snapshot, options]))
     }
 

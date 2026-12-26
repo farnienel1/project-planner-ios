@@ -576,7 +576,9 @@ struct OvertimePastPayrunsView: View {
 
     private func share(_ report: OvertimeReportRecord) async {
         let logo = await OvertimeReportPDF.loadLogo(firebaseBackend.currentOrganization?.companyLogoURL)
-        shareURL = OvertimeReportPDF.makeFile(report: report, logo: logo, users: userStore.organizationUsers)
+        shareURL = OvertimeReportPDF.makeFile(
+            report: report, logo: logo, users: userStore.organizationUsers, organization: firebaseBackend.currentOrganization
+        )
     }
 }
 
@@ -870,6 +872,14 @@ struct OvertimeLinesView: View {
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
+                    // RULEBOOK 1.194.2: the overtime before and after the normal day, one line each.
+                    ForEach(CanonicalBusinessEngine.overtimePartLines(line.figures), id: \.self) { part in
+                        Text(part)
+                            .font(.footnote.monospacedDigit())
+                            .strikethrough(struck || (look?.figureStruck ?? false))
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("overtime.line.part")
+                    }
                 }
                 Spacer(minLength: 8)
                 // The old figure struck through on its own line, the new one under it (`overtimeChoiceView`).
@@ -924,16 +934,10 @@ struct OvertimeLinesView: View {
         .opacity(gone ? 0.6 : 1)
     }
 
+    /// The day, the overtime's own times, the booked times and the working day (`overtimeLineDetailText`, 1.194.2).
     private func lineDetail(_ line: OvertimeLine) -> String {
         // Point 160 (26 Dec): a booking with no times reads "Full day", as on the website (`bookingShiftLabel`).
-        let times = line.start.isEmpty || line.end.isEmpty
-            ? CanonicalBusinessEngine.bookingShiftLabel(line.timeSlot) : "\(line.start)–\(line.end)"
-        var text = "\(line.dayLabel) · \(times)"
-        if let requested = line.requestLine, requested.action == "edit", let start = requested.proposedStart, let end = requested.proposedEnd {
-            text += " (asked \(start)–\(end))"
-        }
-        if let window = line.figures?.dayWindow { text += " · day \(window)" }
-        return text
+        CanonicalBusinessEngine.overtimeLineDetailText(line, slotText: CanonicalBusinessEngine.bookingShiftLabel(line.timeSlot))
     }
 
     /// The pill colour of a line state (as web `stateHue`): look only.
@@ -989,7 +993,9 @@ struct OvertimeLinesView: View {
 
     private func share(_ report: OvertimeReportRecord) async {
         let logo = await OvertimeReportPDF.loadLogo(firebaseBackend.currentOrganization?.companyLogoURL)
-        shareURL = OvertimeReportPDF.makeFile(report: report, logo: logo, users: userStore.organizationUsers)
+        shareURL = OvertimeReportPDF.makeFile(
+            report: report, logo: logo, users: userStore.organizationUsers, organization: firebaseBackend.currentOrganization
+        )
     }
 
     // MARK: Request review (Users' → person → Overtime)
@@ -1022,11 +1028,21 @@ struct OvertimeLinesView: View {
                     CanonicalBusinessEngine.overtimeChoiceView(deciderChoices[line.bookingId], booking: $0, organization: organization, role: "decider")
                 }
                 let stale = booking.map { CanonicalBusinessEngine.overtimeLineIsStale(storedFingerprint: line.fingerprint, booking: $0) } ?? false
+                let parts = theirs ? CanonicalBusinessEngine.overtimeRequestPartLines(line, booking: booking, organization: organization) : []
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(alignment: .top, spacing: 12) {
-                        Text(describe(line) + bookingNote(booking, theirs: theirs))
-                            .font(.footnote)
-                            .fixedSize(horizontal: false, vertical: true)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(describe(line) + bookingNote(booking, theirs: theirs))
+                                .font(.footnote)
+                                .fixedSize(horizontal: false, vertical: true)
+                            // RULEBOOK 1.194.2: what they ask for before and after the normal day, one line each.
+                            ForEach(parts, id: \.self) { part in
+                                Text(part)
+                                    .font(.footnote.monospacedDigit())
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .accessibilityIdentifier("overtime.review.part")
+                            }
+                        }
                         Spacer(minLength: 8)
                         if let look, look.cog == "filled", let newFigure = look.newFigure {
                             OvertimeLineFigureStack(current: look.oldFigure, struck: true, replacement: newFigure)
@@ -1390,7 +1406,9 @@ struct OvertimeLinesView: View {
             ) else { return }
             reports.insert(report, at: 0)
             let logo = await OvertimeReportPDF.loadLogo(firebaseBackend.currentOrganization?.companyLogoURL)
-            shareURL = OvertimeReportPDF.makeFile(report: report, logo: logo, users: userStore.organizationUsers)
+            shareURL = OvertimeReportPDF.makeFile(
+                report: report, logo: logo, users: userStore.organizationUsers, organization: firebaseBackend.currentOrganization
+            )
             message = "Report saved. Send it to payroll yourself."
             // Guide §4 `timesheetSaved`: the OT report is saved.
             Feedback.play(.timesheetSaved)
@@ -1644,16 +1662,21 @@ struct OvertimeCogSheet: View {
 
 /// The overtime report PDF, rebuilt from the saved copy: RULEBOOK 1.33.0 every text is `overtimeReportRows` (header,
 /// generated by / at, columns, rows, a declined line's note, total, footer, out-of-date note). Drawn by
-/// `OvertimeReportPDFBuilder` in the invoice / timesheet PDF style.
+/// `OvertimeReportPDFBuilder` in the invoice / timesheet PDF style. 1.194.2: with the organisation the rows read the
+/// overtime's own times, before and after the normal day as two rows.
 enum OvertimeReportPDF {
     static func loadLogo(_ urlString: String?) async -> UIImage? {
         await CompanyLogoLoader.logo(urlString: urlString)
     }
 
     @MainActor
-    static func makeFile(report: OvertimeReportRecord, logo: UIImage?, users: [AppUser]) -> URL? {
+    static func makeFile(report: OvertimeReportRecord, logo: UIImage?, users: [AppUser], organization: Organization?) -> URL? {
         let generatorName = OvertimeScreenSupport.generatorName(report.raw["generatedBy"] as? String, users: users)
-        guard let rows = CanonicalBusinessEngine.overtimeReportRows(report.raw, generatedByName: generatorName) else { return nil }
+        // Nil while the organisation is not open yet, never an empty document (`overtimeReportRows`).
+        let document = organization.map { OvertimeOrganizationDocument.document($0) }
+        guard let rows = CanonicalBusinessEngine.overtimeReportRows(
+            report.raw, generatedByName: generatorName, organization: document
+        ) else { return nil }
         let data = OvertimeReportPDFBuilder.makeData(OvertimeReportPDFBuilder.Content(rows, logo: logo))
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("overtime-\(report.rangeStart)-\(report.rangeEnd).pdf")
         do {
