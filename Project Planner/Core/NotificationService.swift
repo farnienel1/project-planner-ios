@@ -1400,13 +1400,18 @@ class NotificationService: ObservableObject {
     /// person's name, else their email, else "Your manager" (owner 21 Dec, P410).
     /// `changedAt`: when leave that stands already was changed. That notice is a row of its own (`changedAtMs`): under
     /// the id of the booking's own notice, which is there, it is dropped.
-    func notifyAnnualLeaveBookingConfirmation(userId: String, booking: HolidayBooking, changedAt: Date? = nil) async {
+    /// `organizationId`: the leave's own company, when the notice waited for the server and another company may be open.
+    func notifyAnnualLeaveBookingConfirmation(
+        userId: String, booking: HolidayBooking, changedAt: Date? = nil, organizationId: String? = nil
+    ) async {
         // `holidayDecisionRecipients`: the person whose leave was booked, unless they booked it themselves.
         guard let targetId = holidayDecisionTarget(userId) else { return }
         var input = leaveNoticeInput(booking, recipientUserId: targetId)
         input["bookedBy"] = userStore?.currentUser.map { Self.noticeActor($0) } ?? NSNull()
         if let changedAt { input["changedAtMs"] = (changedAt.timeIntervalSince1970 * 1000).rounded() }
-        await saveLeaveNotice(CanonicalBusinessEngine.leaveChangedNotice("holidayBookedForYouNotice", input: input))
+        await saveLeaveNotice(
+            CanonicalBusinessEngine.leaveChangedNotice("holidayBookedForYouNotice", input: input), organizationId: organizationId
+        )
     }
 
     /// What `holidayBookedForYouNotice` and `holidayCancelledByManagerNotice` read about the leave and its person.
@@ -1425,9 +1430,9 @@ class NotificationService: ObservableObject {
         ["firstName": user.firstName, "surname": user.surname, "email": user.email]
     }
 
-    private func saveLeaveNotice(_ notice: LeaveChangedNoticeRow?) async {
+    private func saveLeaveNotice(_ notice: LeaveChangedNoticeRow?, organizationId ownOrganizationId: String? = nil) async {
         guard let notice, let type = AppNotification.NotificationType(rawValue: notice.type),
-              let organizationId = firebaseBackend?.currentOrganization?.firestoreDocumentId else { return }
+              let organizationId = ownOrganizationId ?? firebaseBackend?.currentOrganization?.firestoreDocumentId else { return }
         await saveNotification(AppNotification(
             id: UUID(uuidString: notice.id) ?? UUID(),
             organizationId: organizationId,

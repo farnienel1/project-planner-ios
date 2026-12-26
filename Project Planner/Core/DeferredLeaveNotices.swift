@@ -9,7 +9,8 @@
 
 import Foundation
 
-/// One `holiday_request_submitted` notice waiting for its outbox entry to be confirmed.
+/// One leave notice waiting for its outbox entry (or held write) to be confirmed: `holiday_request_submitted`, or changed
+/// leave (`changedLeave`).
 nonisolated struct DeferredLeaveNotice: Codable, Equatable, Sendable {
     /// The outbox entity id: the request's stored document id.
     var entityId: String
@@ -24,6 +25,10 @@ nonisolated struct DeferredLeaveNotice: Codable, Equatable, Sendable {
     /// When this cancellation was asked for (RULEBOOK 1.188.0 §13, 80); nil for a request, and in a notice kept by an
     /// older version.
     var cancellationRequestedAt: Date? = nil
+    /// 1.198.0 §13: leave somebody changed for `requesterUserId` (`holidayBookedForYouNotice`), as changed, and when. Nil
+    /// for the notices to approvers.
+    var changedLeave: HolidayBooking? = nil
+    var changedAt: Date? = nil
 
     func matches(entityId other: String, organizationId otherOrg: String) -> Bool {
         entityId.uppercased() == other.uppercased() && organizationId == otherOrg
@@ -66,7 +71,8 @@ final class DeferredLeaveNoticeQueue {
     }
 
     func enqueue(_ notice: DeferredLeaveNotice) {
-        notices.removeAll { $0.matches(entityId: notice.entityId, organizationId: notice.organizationId) && $0.cancellation == notice.cancellation }
+        notices.removeAll { $0.matches(entityId: notice.entityId, organizationId: notice.organizationId) && $0.cancellation == notice.cancellation
+            && ($0.changedLeave == nil) == (notice.changedLeave == nil) }
         notices.append(notice)
         persist()
     }
@@ -97,6 +103,30 @@ final class DeferredLeaveNoticeQueue {
 }
 
 extension NotificationService {
+    /// The person hears that the day part of their leave was changed: once the server has taken the change, never for one
+    /// it refused (owner 26 Dec, point 11).
+    /// `organizationId`: the company that was open when it was saved.
+    func notifyAnnualLeaveSlotChangedWhenSynced(
+        userId: String, booking: HolidayBooking, organizationId: String, pendingSync: Bool
+    ) async {
+        await notifyHolidayRequestSubmittedWhenSynced(
+            DeferredLeaveNotice(
+                entityId: booking.documentId,
+                organizationId: organizationId,
+                bookingId: booking.id,
+                requesterUserId: userId,
+                requesterName: "",
+                startDate: booking.startDate,
+                endDate: booking.endDate,
+                assignedManagerUserId: nil,
+                cancellation: false,
+                changedLeave: booking,
+                changedAt: Date()
+            ),
+            pendingSync: pendingSync
+        )
+    }
+
     /// `holiday_request_submitted` for a request (or a cancellation request): sent now when the write is on the
     /// server, or held until the outbox confirms it when the request is still Pending sync (RULEBOOK §2).
     func notifyHolidayRequestSubmittedWhenSynced(_ notice: DeferredLeaveNotice, pendingSync: Bool) async {
@@ -112,6 +142,15 @@ extension NotificationService {
     /// is open by the time the outbox confirms the request (never to the open company, never dropped).
     /// `checksOrganization` is kept for callers; the organisation is always the notice's own.
     func sendDeferredLeaveNotice(_ notice: DeferredLeaveNotice, checksOrganization: Bool = true) async {
+        if let changed = notice.changedLeave {
+            await notifyAnnualLeaveBookingConfirmation(
+                userId: notice.requesterUserId,
+                booking: changed,
+                changedAt: notice.changedAt,
+                organizationId: notice.organizationId
+            )
+            return
+        }
         await notifyHolidayRequestSubmitted(
             bookingId: notice.bookingId,
             operativeName: notice.requesterName,

@@ -1651,11 +1651,16 @@ struct OperativeAnnualLeaveCalendarView: View {
         isSaving = true
         defer { isSaving = false }
         do {
+            let slotChanged = booking.timeSlot != changeSlot
+            let organizationId = firebaseBackend.currentOrganization?.firestoreDocumentId
             booking.timeSlot = changeSlot
             try await holidayStore.saveBooking(booking)
             // RULEBOOK 1.34.0 §11: a ghost has no inbox (`ghostLeaveBooking.notify` is false).
-            if leaveProfileUser?.isGhost != true, let ownerId = booking.userId ?? person.userId {
-                await notificationService.notifyAnnualLeaveBookingConfirmation(userId: ownerId, booking: booking, changedAt: Date())
+            if slotChanged, leaveProfileUser?.isGhost != true, let ownerId = booking.userId ?? person.userId, let organizationId {
+                await notificationService.notifyAnnualLeaveSlotChangedWhenSynced(
+                    userId: ownerId, booking: booking, organizationId: organizationId,
+                    pendingSync: holidayStore.isPendingSync(booking)
+                )
             }
             selectedDay = nil
             successMessage = "Annual leave booking updated."
