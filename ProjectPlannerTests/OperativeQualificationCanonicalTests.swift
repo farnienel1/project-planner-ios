@@ -253,4 +253,28 @@ final class OperativeQualificationCanonicalTests: XCTestCase {
         XCTAssertTrue(body.contains("editOfMissingDocumentMessage"))
         XCTAssertEqual(CanonicalBusinessEngine.editOfMissingDocumentIsRefused(isCreate: false, exists: false), true)
     }
+
+    /// Qualifications need a signal (§2 `qualifications.save`): Save is refused while the phone knows it is offline, before
+    /// anything on the screen changes, in the one editor behind Edit user and both My Qualifications screens.
+    func testSavingQualificationsIsRefusedWithoutASignal() throws {
+        XCTAssertFalse(OfflinePolicy.isEnabled(.saveQualification, isOnline: false))
+        XCTAssertTrue(OfflinePolicy.isEnabled(.saveQualification, isOnline: true))
+        XCTAssertEqual(
+            OnlineOnlyActionError(actionId: OfflineAction.saveQualification.rawValue).localizedDescription,
+            "Connect to the internet to change this"
+        )
+        let views = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Project Planner/Views")
+        func source(_ name: String) throws -> String { try String(contentsOf: views.appendingPathComponent(name), encoding: .utf8) }
+        let editor = try source("OperativeQualificationsEditorView.swift")
+        let save = try XCTUnwrap(editor.range(of: "func saveChanges("))
+        let refused = try XCTUnwrap(editor.range(of: "guard OfflinePolicy.isEnabled(.saveQualification, isOnline: smartCache.isOnline)", range: save.upperBound..<editor.endIndex))
+        for change in ["selectedQualifications.formUnion(added)", "isSaving = true", "patchOperativeQualificationMaps(", "certificateUploadTargets = [:]"] {
+            let place = try XCTUnwrap(editor.range(of: change, range: save.upperBound..<editor.endIndex), change)
+            XCTAssertLessThan(refused.lowerBound, place.lowerBound, change)
+        }
+        for name in ["ManageUsersView.swift", "QualificationsManagementView.swift", "HomeView.swift"] {
+            XCTAssertTrue(try source(name).contains("OperativeQualificationsEditorView("), name)
+        }
+    }
 }

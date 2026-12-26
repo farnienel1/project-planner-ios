@@ -15,6 +15,7 @@ struct OperativeQualificationsEditorView: View {
     @EnvironmentObject var firebaseBackend: FirebaseBackend
     @EnvironmentObject var notificationService: NotificationService
     @EnvironmentObject var userStore: UserStore
+    @EnvironmentObject var smartCache: SmartCacheService
 
     let operative: Operative
     let title: String
@@ -640,6 +641,12 @@ struct OperativeQualificationsEditorView: View {
         mergeAdditions: (Set<Qualification>, [String: Date], [String: URL])?
     ) async -> Bool {
         guard canEditAssignments else { return false }
+        // Online only (RULEBOOK §2 `qualifications.save`): refused while this phone knows it has no signal, before anything
+        // changes, so what was typed and a picked certificate stay for the next Save. On a weak signal it waits as before.
+        guard OfflinePolicy.isEnabled(.saveQualification, isOnline: smartCache.isOnline) else {
+            errorMessage = OnlineOnlyActionError(actionId: OfflineAction.saveQualification.rawValue).localizedDescription
+            return false
+        }
         guard let organizationId = firebaseBackend.currentOrganization?.firestoreDocumentId else {
             errorMessage = "No organization loaded. Please retry."
             return false
