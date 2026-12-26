@@ -61,6 +61,8 @@ class NotificationService: ObservableObject {
     private var appBackgroundObserver: NSObjectProtocol?
     /// Drops the inbox listener and rows when the account signs out (`.appDidSignOut`), as web `reset()` does.
     private var signOutObserver: NSObjectProtocol?
+    /// Every sign-out, also one Firebase made itself (`.userDidSignOut`): the person's own alerts leave this phone.
+    private var ownAlertsSignOutObserver: NSObjectProtocol?
     /// True once the ordered inbox query failed with `failed-precondition` (its index is missing): listen to the
     /// unordered query (`userId ==` only) and sort on the device, rather than show an empty inbox (web 1.16.0).
     private var inboxUsesUnorderedQuery = false
@@ -89,6 +91,15 @@ class NotificationService: ObservableObject {
             Task { @MainActor [weak self] in
                 // Signed out: nobody's unread count belongs on the icon any more.
                 self?.resetInbox(clearIconBadge: true)
+            }
+        }
+        ownAlertsSignOutObserver = NotificationCenter.default.addObserver(
+            forName: .userDidSignOut,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.removeOwnAlerts()
             }
         }
     }
@@ -337,6 +348,7 @@ class NotificationService: ObservableObject {
             return
         }
 
+        let session = LocalNotificationService.shared.alertSession
         // Organization users are usually already loaded for Home; avoid a second roster fetch on launch.
         if userStore.organizationUsers.isEmpty {
             await userStore.loadOrganizationUsers()
@@ -353,7 +365,7 @@ class NotificationService: ObservableObject {
         if Self.remindedOfOwnQualifications(currentUser) {
             if let own = qualificationReminderItems(for: currentUser, operatives: operativeStore.allOperatives, roster: orgUsers) {
                 await scheduleQualificationExpiryReminders(
-                    personKey: own.personKey, personName: currentUser.fullName, items: own.items, audience: .operative
+                    personKey: own.personKey, personName: currentUser.fullName, items: own.items, audience: .operative, session: session
                 )
             }
             return
@@ -368,7 +380,7 @@ class NotificationService: ObservableObject {
                   let report = qualificationReminderItems(for: linked, operatives: operativeStore.allOperatives, roster: orgUsers),
                   seenPeople.insert(report.personKey).inserted else { continue }
             await scheduleQualificationExpiryReminders(
-                personKey: report.personKey, personName: linked.fullName.isEmpty ? linked.email : linked.fullName, items: report.items, audience: .lineManager
+                personKey: report.personKey, personName: linked.fullName.isEmpty ? linked.email : linked.fullName, items: report.items, audience: .lineManager, session: session
             )
         }
     }
@@ -414,7 +426,8 @@ class NotificationService: ObservableObject {
         personKey: String,
         personName: String,
         items: [QualificationReminderItem],
-        audience: QualificationExpiryReminderAudience
+        audience: QualificationExpiryReminderAudience,
+        session: Int
     ) async {
         let now = Date()
         // RULEBOOK §1 (one business time zone) / owner C13 (23 Nov): the reminder days and 09:00 are the
@@ -444,7 +457,8 @@ class NotificationService: ObservableObject {
                     identifier: ident,
                     title: title,
                     body: body,
-                    fireAt: fireAt
+                    fireAt: fireAt,
+                    session: session
                 )
             }
         }
@@ -1943,6 +1957,23 @@ class NotificationService: ObservableObject {
 
     func discardForOrganizationSwitch() {
         resetInbox()
+        // The company just opened sets its own alerts, as after a sign-in, once its people have loaded.
+        let session = LocalNotificationService.shared.alertSession
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 35_000_000_000)
+            guard session == LocalNotificationService.shared.alertSession else { return }
+            await self?.refreshDailyMaterialCutOffReminder()
+            await self?.refreshQualificationExpiryReminders()
+        }
+    }
+
+    /// The alerts this phone rings by itself (deadlines, qualification expiry, material cut-off) are of the person and
+    /// the company that were open: they go, and one still being set does not come after.
+    private func removeOwnAlerts() {
+        materialCutoffRefreshTask?.cancel()
+        materialCutoffRefreshTask = nil
+        pendingScheduledDeadlineNotifications = []
+        LocalNotificationService.shared.removeAllPendingAlerts()
     }
 
     /// The inbox for no session (sign-out, organisation switch): listener removed, pending retry cancelled, rows and
@@ -1962,6 +1993,7 @@ class NotificationService: ObservableObject {
         hasLoadedNotificationsThisSession = false
         notifications = []
         unreadCount = 0
+        removeOwnAlerts()
         if clearIconBadge { setAppIconBadge(0) }
     }
 
@@ -2785,6 +2817,7 @@ class NotificationService: ObservableObject {
 
     private func scheduleOsAlertsForPendingDeadlines() async {
         guard let currentUser = userStore?.currentUser else { return }
+        let session = LocalNotificationService.shared.alertSession
         for notification in pendingScheduledDeadlineNotifications {
             guard shouldShowIgnoringSchedule(notification, for: currentUser) else { continue }
             guard notification.createdAt > Date() else { continue }
@@ -2797,6 +2830,7 @@ class NotificationService: ObservableObject {
                 title: notification.title,
                 body: notification.message,
                 fireAt: notification.createdAt,
+                session: session,
                 userInfo: NotificationDeepLink.userInfo(for: notification)
             )
         }

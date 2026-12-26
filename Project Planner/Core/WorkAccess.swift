@@ -364,6 +364,7 @@ enum DeadlineLocalNotifications {
     /// Schedules reminder + due-morning local alerts for open deadlines assigned to the signed-in person.
     /// The words name the due day (not "now") and always include the project name.
     static func sync(items: [DLDeadline], currentUserId: String?, projectName: String) async {
+        let session = LocalNotificationService.shared.alertSession
         let center = UNUserNotificationCenter.current()
         let pending = await center.pendingNotificationRequests()
         let stale = pending.map(\.identifier).filter { $0.hasPrefix(idPrefix) }
@@ -380,6 +381,7 @@ enum DeadlineLocalNotifications {
                     title: notice.title,
                     body: notice.message,
                     fireAt: notice.fireAt,
+                    session: session,
                     userInfo: NotificationDeepLink.userInfo(
                         type: notice.isDue ? .deadlineDue : .deadlineReminder,
                         relatedId: item.id,

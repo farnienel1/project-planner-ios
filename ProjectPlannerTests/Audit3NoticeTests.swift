@@ -1,3 +1,4 @@
+import UserNotifications
 import XCTest
 @testable import Project_Planner
 
@@ -39,5 +40,36 @@ final class Audit3NoticeTests: XCTestCase {
         let detail = try source("Views/ProjectDetailView.swift")
         XCTAssertTrue(detail.contains("if saveResult.keepsBooking {\n                Task {\n                    await service.notifyBookedUsers("))
         XCTAssertEqual(detail.components(separatedBy: "notifyBookedUsers(").count - 1, 1)
+    }
+
+    // MARK: 3. The phone's own alerts go with the person and the company
+
+    /// An alert whose person signed out, or whose company was closed, while it was being set is not set.
+    func testARefreshFromBeforeASignOutSetsNothingAfterIt() async {
+        let alerts = LocalNotificationService.shared
+        let before = alerts.alertSession
+        alerts.removeAllPendingAlerts()
+        XCTAssertNotEqual(alerts.alertSession, before)
+        await alerts.scheduleQualificationExpiryOneShot(
+            identifier: "deadline.TEST-late.due", title: "TEST", body: "TEST", fireAt: Date().addingTimeInterval(3_600), session: before
+        )
+        let pending = await UNUserNotificationCenter.current().pendingNotificationRequests()
+        XCTAssertFalse(pending.contains { $0.identifier == "deadline.TEST-late.due" })
+    }
+
+    func testEverySignOutAndCompanySwitchTakesTheAlertsAway() throws {
+        let service = try source("Core/NotificationService.swift")
+        let observers = try part(from: "    init() {", to: "    func setFirebaseBackend(", in: service)
+        XCTAssertTrue(observers.contains("forName: .userDidSignOut"), "also when Firebase ended the session itself")
+        XCTAssertTrue(observers.contains("self?.removeOwnAlerts()"))
+        let reset = try part(from: "func resetInbox(clearIconBadge: Bool = false) {", to: "\n    }\n", in: service)
+        XCTAssertTrue(reset.contains("removeOwnAlerts()"), "the app's sign-out and a company switch")
+        let removal = try part(from: "private func removeOwnAlerts() {", to: "\n    }\n", in: service)
+        XCTAssertTrue(removal.contains("pendingScheduledDeadlineNotifications = []"))
+        XCTAssertTrue(removal.contains("LocalNotificationService.shared.removeAllPendingAlerts()"))
+        // The company just opened gets its own.
+        let opened = try part(from: "func discardForOrganizationSwitch() {", to: "\n    }\n", in: service)
+        XCTAssertTrue(opened.contains("refreshDailyMaterialCutOffReminder()"))
+        XCTAssertTrue(opened.contains("refreshQualificationExpiryReminders()"))
     }
 }
