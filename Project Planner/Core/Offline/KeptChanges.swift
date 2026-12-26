@@ -309,8 +309,11 @@ extension OfflineSyncCoordinator {
     static func keptManagerDecision(
         _ payload: OfflineSaveManagerSiteBookingPayload, live: [String: Any]?, tombstoned: Bool
     ) -> String? {
-        // The hours are asked about as they are sent: slot, start, finish and break together.
-        guard let changed = payload.changedFields.map({ BookingWritePatch.labourWriteFields(Set($0)) }) else {
+        // Asked about as it is sent: slot, start, finish and break together, and the place with its id and name.
+        // `jobCollection` only follows from the job, and an older booking has none: never somebody's change by itself.
+        guard let changed = payload.changedFields.map({
+            BookingWritePatch.managerWriteFields(Set($0)).subtracting(["jobCollection"])
+        }) else {
             // A new booking: only whether it is there already counts.
             let found: [String: Any]? = live == nil ? nil : [:]
             return CanonicalBusinessEngine.keptChangeDecision(
@@ -324,6 +327,9 @@ extension OfflineSyncCoordinator {
         if var stored = live {
             if let slot = (stored["timeSlot"] as? String).flatMap({ ManagerTimeSlot.fromStored($0) }) { stored["timeSlot"] = slot.rawValue }
             if stored["isBreakRemoved"] == nil { stored["isBreakRemoved"] = false }
+            // A place stored without its kind, or in another spelling, as the reader of every booking reads it.
+            let row: [[String: Any]] = [["id": payload.booking.documentKey, "data": FirebaseBackend.firestoreJSON(stored)]]
+            if let read = CanonicalBusinessEngine.parseManagerSiteBookingDocuments(row)?.first { stored["locationType"] = read.locationType }
             liveFields = KeptChangeFields.pick(stored, fields: changed)
         }
         return CanonicalBusinessEngine.keptChangeDecision(

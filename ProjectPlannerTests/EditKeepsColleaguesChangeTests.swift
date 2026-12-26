@@ -106,6 +106,44 @@ final class EditKeepsColleaguesChangeTests: XCTestCase {
         XCTAssertEqual(answer(colleague), "refuseChanged")
     }
 
+    /// The same for the place, which is sent as one: a change of the name of the place is not sent over a colleague's move to
+    /// a job, and a booking stored without its kind of place or its catalogue is not somebody's change.
+    func testAKeptChangeOfThePlaceIsNotSentOverAColleaguesMove() throws {
+        var previous = try manager()
+        previous.locationType = .custom
+        previous.locationId = nil
+        previous.customLocationName = "TEST-yard"
+        var edited = previous
+        edited.customLocationName = "TEST-workshop"
+        func answer(_ live: [String: Any], before: ManagerSiteBooking, after: ManagerSiteBooking, _ fields: [String]) -> String? {
+            OfflineSyncCoordinator.keptManagerDecision(
+                OfflineSaveManagerSiteBookingPayload(booking: after, changedFields: fields, previousBooking: before),
+                live: live, tombstoned: false
+            )
+        }
+        func stored(_ booking: ManagerSiteBooking) -> [String: Any] {
+            BookingWritePatch.managerValues(booking, deletesClearedFields: false)
+        }
+        let name = ["customLocationName"]
+        XCTAssertEqual(answer(stored(previous), before: previous, after: edited, name), "send")
+        XCTAssertEqual(answer(stored(edited), before: previous, after: edited, name), "alreadySaved")
+        var colleague = previous
+        colleague.locationType = .project
+        colleague.locationId = UUID()
+        XCTAssertEqual(answer(stored(colleague), before: previous, after: edited, name), "refuseChanged")
+        colleague = previous
+        colleague.workStartTime = "10:00"
+        XCTAssertEqual(answer(stored(colleague), before: previous, after: edited, name), "send", "the hours are not sent")
+
+        let onAJob = try manager()
+        var moved = onAJob
+        moved.locationId = UUID()
+        var old = stored(onAJob)
+        old["locationType"] = nil
+        old["jobCollection"] = nil
+        XCTAssertEqual(answer(old, before: onAJob, after: moved, ["locationId"]), "send", "an older booking, read as on a project")
+    }
+
     /// A colleague changed the hours; this person moved the booking to another job (Daily Overview).
     func testAMoveKeepsTheColleaguesHours() throws {
         let opened = try labour()
