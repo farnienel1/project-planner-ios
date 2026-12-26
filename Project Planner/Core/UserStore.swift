@@ -841,8 +841,8 @@ class UserStore: ObservableObject {
     }
 
     /// The `operatives` roster row for this app user, so qualifications can attach (`OperativeProfileLinkPolicy`).
-    /// The person's own row is the rulebook's (`qualificationRowPlan`, 1.184.0): by their email and their logins, never by
-    /// name and never a colleague's on a shared email. A missing row is created only by staff (never from an
+    /// The person's own row is the rulebook's (`qualificationRowPlan`, 1.184.0): by their email, their
+    /// logins or (1.199.0) an email this company gave them, never by name and never a colleague's on a shared email. A missing row is created only by staff (never from an
     /// operative-level account) and only once the `operatives` list has come from the server — a cache copy without the
     /// row proves nothing and created duplicates with random ids. The create is confirmed by the server before the row is used (`OperativeStore.addOperative`).
     /// Nil when nothing may be created or the create failed; `operativeProfileLinkError` then says why.
@@ -854,6 +854,7 @@ class UserStore: ObservableObject {
             actorLevel: currentUser?.permissionLevel,
             operatives: rows,
             users: unfoldedOrganizationUsers,
+            emailClaims: RulebookRosterSnapshot.emailClaimsHere(firebaseBackend?.currentOrganization?.firestoreDocumentId),
             listConfirmedByServer: operativeStore.operativesConfirmedByServer
         )
         switch decision {
@@ -1324,6 +1325,7 @@ class UserStore: ObservableObject {
                 return
             }
             organizationUserEmailClaims = roster.claimedEmails
+            RulebookRosterSnapshot.holdEmailClaims(roster.staff.emailClaims, organizationId: requestedOrganizationId)
             organizationUserIdAliases = roster.userIdAliases
             organizationUserDocuments = roster.documents
             organizationUserDocumentsOrganizationId = requestedOrganizationId

@@ -50,9 +50,10 @@ enum PersonQualifications {
     static func operativeRows(
         for person: AppUser,
         users: [AppUser],
-        operatives: [Operative]
+        operatives: [Operative],
+        emailClaims: [String: String]? = nil
     ) -> [Operative]? {
-        CanonicalBusinessEngine.operativeRowsForPerson(person: person, operatives: operatives, roster: users)
+        CanonicalBusinessEngine.operativeRowsForPerson(person: person, operatives: operatives, roster: users, emailClaims: emailClaims)
     }
 
     // MARK: Expiry (editor display)
@@ -83,10 +84,11 @@ enum PersonQualifications {
         for person: AppUser,
         users: [AppUser],
         operatives: [Operative],
+        emailClaims: [String: String]? = nil,
         preferredRowId: String? = nil,
         reference: Date = Date()
     ) -> [PersonQualificationRow]? {
-        guard let own = operativeRows(for: person, users: users, operatives: operatives) else { return nil }
+        guard let own = operativeRows(for: person, users: users, operatives: operatives, emailClaims: emailClaims) else { return nil }
         return rows(fromOwnRows: own, preferredRowId: preferredRowId, reference: reference)
     }
 

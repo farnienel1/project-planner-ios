@@ -689,8 +689,9 @@ class OperativeStore: ObservableObject {
         // The rows as stored: never the draft itself (an edit is checked against its stored copy, `previous`).
         var rows = operatives.filter { $0.documentId.lowercased() != draftKey }
         if let previous { rows.append(previous) }
+        let organizationId = firebaseBackend?.currentOrganization?.firestoreDocumentId
         guard let context = BookingPersonIdContext.context(
-            organizationId: firebaseBackend?.currentOrganization?.firestoreDocumentId,
+            organizationId: organizationId,
             operativeRows: rows.map(\.catalogueOperativeRow),
             users: RulebookRosterSnapshot.users
         ) else {
@@ -701,7 +702,8 @@ class OperativeStore: ObservableObject {
             context: context,
             draftId: operative.documentId,
             email: email,
-            storedEmail: previous?.email
+            storedEmail: previous?.email,
+            companyEmailClaims: RulebookRosterSnapshot.emailClaimsHere(organizationId)
         ) {
         case .none:
             return nil

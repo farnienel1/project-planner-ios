@@ -194,6 +194,7 @@ struct UserProfileSummaryView: View {
             for: person,
             users: userStore.organizationUsers,
             operatives: operativeStore.allOperatives,
+            emailClaims: RulebookRosterSnapshot.emailClaimsHere(firebaseBackend.currentOrganization?.firestoreDocumentId),
             preferredRowId: operativeStore.operativeRow(for: person)?.documentId
         )
         VStack(alignment: .leading, spacing: 8) {

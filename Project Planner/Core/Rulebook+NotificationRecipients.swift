@@ -320,6 +320,21 @@ enum RulebookRosterSnapshot {
         NotificationCenter.default.post(name: .rulebookRosterDidChange, object: nil)
     }
 
+    private static var emailClaims: (organizationId: String, claims: [String: String]?) = ("", nil)
+
+    /// `roster.staff.emailClaims` of the people list as last loaded; nil when `userEmails` could not be read.
+    static func holdEmailClaims(_ claims: [String: String]?, organizationId: String) {
+        emailClaims = (organizationId, claims)
+    }
+
+    /// Web `emailClaimsHere`: this company's own email claims (email, lower case → users id), as the people list last read
+    /// them; nil when they were not read, or are another company's (the rulebook then answers as without them).
+    static func emailClaimsHere(_ organizationId: String?) -> [String: String]? {
+        guard let organizationId, !organizationId.isEmpty,
+              emailClaims.organizationId.caseInsensitiveCompare(organizationId) == .orderedSame else { return nil }
+        return emailClaims.claims
+    }
+
     /// RULEBOOK 1.28.0: the open organisation or its creator changed (`isOrganizationSuperAdmin`): drop memoised
     /// answers so the Super Admin's self-manage toggles are read again.
     static func invalidateAnswers() {

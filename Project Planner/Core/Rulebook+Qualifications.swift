@@ -138,8 +138,11 @@ extension CanonicalBusinessEngine {
 extension CanonicalBusinessEngine {
     /// `operativeRowsForPerson({ person, operatives, roster })`: the person's `operatives` rows (placeholder rows left
     /// out). Nil when the script did not answer — the caller shows nothing rather than a guess.
+    /// `emailClaims` (1.199.0): also the rows on an email this company gave them; an older script ignores it.
     @MainActor
-    static func operativeRowsForPerson(person: AppUser, operatives: [Operative], roster: [AppUser]) -> [Operative]? {
+    static func operativeRowsForPerson(
+        person: AppUser, operatives: [Operative], roster: [AppUser], emailClaims: [String: String]? = nil
+    ) -> [Operative]? {
         var users = roster
         if !users.contains(where: { $0.id.caseInsensitiveCompare(person.id) == .orderedSame }) { users.append(person) }
         let rosterRows: [[String: Any]] = users.map { user in
@@ -165,6 +168,7 @@ extension CanonicalBusinessEngine {
             "person": ["id": person.id, "email": person.email],
             "operatives": rows,
             "roster": rosterRows,
+            "emailClaims": emailClaims.map { $0 as Any } ?? NSNull(),
         ]
         guard let answer = callJSON("operativeRowsForPerson", arguments: [input]) as? [[String: Any]] else { return nil }
         let ids = Set(answer.compactMap { $0["id"] as? String })

@@ -43,12 +43,15 @@ enum OperativeProfileLinkPolicy {
     }
 
     /// `qualificationRowPlan` for `subject`: the id of their own row, and whether one would be made for them. `users` is
-    /// every account of the company (`UserStore.unfoldedOrganizationUsers`). Nil when the script did not answer.
+    /// every account of the company (`UserStore.unfoldedOrganizationUsers`). `emailClaims` (1.199.0,
+    /// `RulebookRosterSnapshot.emailClaimsHere`): the row on an email this company gave them is theirs too; an older script
+    /// ignores it. Nil when the script did not answer.
     static func plan(
         for subject: AppUser,
         actorLevel: RulebookPermissionLevel?,
         operatives: [Operative],
         users: [AppUser],
+        emailClaims: [String: String]? = nil,
         listConfirmedByServer: Bool
     ) -> (decision: String, rowId: String?)? {
         let input: [String: Any] = [
@@ -64,6 +67,7 @@ enum OperativeProfileLinkPolicy {
                     ]) { current, _ in current }
             },
             "users": users.map(account),
+            "emailClaims": emailClaims.map { $0 as Any } ?? NSNull(),
             "listLoaded": listConfirmedByServer,
         ]
         guard let answer = CanonicalBusinessEngine.callJSON("qualificationRowPlan", arguments: [input]) as? [String: Any],
@@ -83,7 +87,8 @@ enum OperativeProfileLinkPolicy {
         ]
     }
 
-    /// The row in `operatives` that is `subject`'s own (`qualificationRowPlan`), or nil.
+    /// The row in `operatives` that is `subject`'s own (`qualificationRowPlan`), or nil. For an operative's own page, so
+    /// without the email claims: the database takes their own save only on a row with the email they sign in with.
     static func existingRow(for subject: AppUser, in operatives: [Operative], users: [AppUser]) -> Operative? {
         guard let plan = Self.plan(for: subject, actorLevel: nil, operatives: operatives, users: users, listConfirmedByServer: true) else { return nil }
         return Self.row(of: plan, in: operatives)
@@ -102,10 +107,12 @@ enum OperativeProfileLinkPolicy {
         actorLevel: RulebookPermissionLevel?,
         operatives: [Operative],
         users: [AppUser],
+        emailClaims: [String: String]? = nil,
         listConfirmedByServer: Bool
     ) -> Decision {
         let plan = Self.plan(
-            for: subject, actorLevel: actorLevel, operatives: operatives, users: users, listConfirmedByServer: listConfirmedByServer
+            for: subject, actorLevel: actorLevel, operatives: operatives, users: users, emailClaims: emailClaims,
+            listConfirmedByServer: listConfirmedByServer
         )
         if let plan, let row = Self.row(of: plan, in: operatives) { return .existing(row.id) }
         guard let actorLevel, actorLevel != .operative else { return .refuseNotStaff }
