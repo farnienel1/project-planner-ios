@@ -177,7 +177,7 @@ struct MaterialCatalogueRootView: View {
                 MaterialCatalogueEditorSheet(mode: .create) { item in
                     Task {
                         do {
-                            try await store.save(item, mode: .create)
+                            try await store.save(item, opened: nil, mode: .create)
                             showingAdd = false
                             Feedback.saved(true)
                         } catch {
@@ -217,7 +217,7 @@ struct MaterialCatalogueRootView: View {
                 MaterialCatalogueEditorSheet(mode: .edit(item)) { updated in
                     Task {
                         do {
-                            try await store.save(updated, mode: .update)
+                            try await store.save(updated, opened: item, mode: .update)
                             editItem = nil
                             if selectedItem?.id == updated.id { selectedItem = updated }
                             Feedback.saved(true)

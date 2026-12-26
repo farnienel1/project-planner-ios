@@ -11052,7 +11052,7 @@ extension FirebaseBackend {
                 createdByUserId: currentUser?.uid ?? material.addedByUserId ?? "unknown",
                 createdByName: creatorName
             )
-            try? await saveMaterialCatalogueItem(entry, organizationId: orgId, mode: .create)
+            try? await saveMaterialCatalogueItem(entry, opened: nil, organizationId: orgId, mode: .create)
             knownKeys.insert(key)
         }
     }
@@ -11884,8 +11884,9 @@ extension FirebaseBackend {
 
     /// RULEBOOK 1.8.0 §1: one catalogue item saved as a partial update (`materialCatalogueItemWriteFields`; creator
     /// fields and `createdAt` never rewritten), or created whole when it is new (`mode: .create`). An edit
-    /// (`mode: .update`) of an item deleted on another device is refused, never re-created.
-    func saveMaterialCatalogueItem(_ item: MaterialCatalogItem, organizationId: String, mode: RecordSaveMode) async throws {
+    /// (`mode: .update`) of an item deleted on another device is refused, never re-created. `opened` is the item as the
+    /// form opened it (nil for a new one): only what this person changed is written, so what a colleague saved stays.
+    func saveMaterialCatalogueItem(_ item: MaterialCatalogItem, opened: MaterialCatalogItem?, organizationId: String, mode: RecordSaveMode) async throws {
         let orgId = try await resolvedOrganizationIdForMaterialCatalogueWrite(organizationId)
         guard let payload = Self.materialCatalogueItemPayload(item) else {
             throw CanonicalWriteUnavailableError(function: "materialCatalogueItemFields")
@@ -11893,7 +11894,8 @@ extension FirebaseBackend {
         let ref = db.collection("organizations").document(orgId)
             .collection("materialCatalogue")
             .document(WorkDocumentKeys.storedId(for: item.id))
-        try await writeChangedRosterRow(ref, payload: payload, previousPayload: nil, writeFields: "materialCatalogueItemWriteFields", mode: mode)
+        let openedPayload = opened.flatMap { Self.materialCatalogueItemPayload($0) }
+        try await writeChangedRosterRow(ref, payload: payload, previousPayload: openedPayload, writeFields: "materialCatalogueItemWriteFields", mode: mode)
     }
 
     func deleteMaterialCatalogueItem(_ itemId: UUID, organizationId: String) async throws {
