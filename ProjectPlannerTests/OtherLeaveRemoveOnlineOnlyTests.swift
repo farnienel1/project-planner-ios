@@ -96,7 +96,7 @@ final class OtherLeaveRemoveOnlineOnlyTests: XCTestCase {
             let start = try XCTUnwrap(text.range(of: "let removed = await holidayStore.deleteBooking(request)"))
             let after = text[start.upperBound...]
             let refused = try XCTUnwrap(after.range(of: "if case .refused(let message) = removed {"))
-            let notice = try XCTUnwrap(after.range(of: "notifyAnnualLeaveCancelledByManager("))
+            let notice = try XCTUnwrap(after.range(of: "notifyAnnualLeaveCancellationAnswered("))
             XCTAssertLessThan(refused.lowerBound, notice.lowerBound)
         }
     }

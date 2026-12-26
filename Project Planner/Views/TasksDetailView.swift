@@ -566,13 +566,12 @@ struct TasksDetailView: View {
                     leaveRemovalError = message
                     return
                 }
-                if let ownerId = request.userId {
-                    await notificationService.notifyAnnualLeaveCancelledByManager(
-                        userId: ownerId,
-                        booking: request,
-                        managerName: name
-                    )
-                }
+                await notificationService.notifyAnnualLeaveCancellationAnswered(
+                    requesterUserId: AnnualLeaveApproval.noticeUserId(
+                        for: request, users: userStore.organizationUsers, operatives: operativeStore.allOperatives
+                    ),
+                    booking: request, accepted: true, decidedByName: name
+                )
                 await tellOtherLineManagers(of: request, actorUserId: uid, actorName: name, actionVerb: "approved")
                 await notificationService.loadNotifications()
                 return
@@ -602,13 +601,12 @@ struct TasksDetailView: View {
                 }
                 Feedback.play(FeedbackDecision.leaveEvent(pendingSync: holidayStore.isPendingSync(request), success: .leaveDeclined))
                 let name = userStore.currentUser?.fullName ?? userStore.currentUser?.email ?? "Manager"
-                if let ownerId = request.userId {
-                    await notificationService.notifyAnnualLeaveCancellationRefused(
-                        userId: ownerId,
-                        booking: request,
-                        decidedByName: name
-                    )
-                }
+                await notificationService.notifyAnnualLeaveCancellationAnswered(
+                    requesterUserId: AnnualLeaveApproval.noticeUserId(
+                        for: request, users: userStore.organizationUsers, operatives: operativeStore.allOperatives
+                    ),
+                    booking: request, accepted: false, decidedByName: name
+                )
                 await tellOtherLineManagers(of: request, actorUserId: uid, actorName: name, actionVerb: "declined")
                 await notificationService.loadNotifications()
                 return

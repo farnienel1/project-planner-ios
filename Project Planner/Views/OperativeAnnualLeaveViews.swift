@@ -463,13 +463,12 @@ private struct OperativeAnnualLeaveRequestsListView: View {
                     return
                 }
                 let approverName = userStore.currentUser?.fullName ?? userStore.currentUser?.email ?? "Manager"
-                if let ownerId = request.userId {
-                    await notificationService.notifyAnnualLeaveCancelledByManager(
-                        userId: ownerId,
-                        booking: request,
-                        managerName: approverName
-                    )
-                }
+                await notificationService.notifyAnnualLeaveCancellationAnswered(
+                    requesterUserId: AnnualLeaveApproval.noticeUserId(
+                        for: request, users: userStore.organizationUsers, operatives: operativeStore.allOperatives
+                    ),
+                    booking: request, accepted: true, decidedByName: approverName
+                )
                 await notifyAnnualLeavePeerManagers(
                     request: request,
                     actorUserId: uid,
@@ -517,13 +516,12 @@ private struct OperativeAnnualLeaveRequestsListView: View {
                 }
                 Feedback.play(FeedbackDecision.leaveEvent(pendingSync: holidayStore.isPendingSync(request), success: .leaveDeclined))
                 let approverName = userStore.currentUser?.fullName ?? userStore.currentUser?.email ?? "Manager"
-                if let ownerId = request.userId {
-                    await notificationService.notifyAnnualLeaveCancellationRefused(
-                        userId: ownerId,
-                        booking: request,
-                        decidedByName: approverName
-                    )
-                }
+                await notificationService.notifyAnnualLeaveCancellationAnswered(
+                    requesterUserId: AnnualLeaveApproval.noticeUserId(
+                        for: request, users: userStore.organizationUsers, operatives: operativeStore.allOperatives
+                    ),
+                    booking: request, accepted: false, decidedByName: approverName
+                )
                 await notifyAnnualLeavePeerManagers(
                     request: request,
                     actorUserId: uid,

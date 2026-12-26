@@ -2065,13 +2065,12 @@ struct HolidayView: View {
                     return
                 }
                 let approverName = userStore.currentUser?.fullName ?? userStore.currentUser?.email ?? "Manager"
-                if let ownerId = request.userId {
-                    await notificationService.notifyAnnualLeaveCancelledByManager(
-                        userId: ownerId,
-                        booking: request,
-                        managerName: approverName
-                    )
-                }
+                await notificationService.notifyAnnualLeaveCancellationAnswered(
+                    requesterUserId: AnnualLeaveApproval.noticeUserId(
+                        for: request, users: userStore.organizationUsers, operatives: operativeStore.allOperatives
+                    ),
+                    booking: request, accepted: true, decidedByName: approverName
+                )
                 await notifyPeerLineManagers(
                     for: request,
                     actorUserId: uid,
@@ -2170,13 +2169,12 @@ struct HolidayView: View {
             }
             Feedback.play(FeedbackDecision.leaveEvent(pendingSync: holidayStore.isPendingSync(request), success: .leaveDeclined))
             let approverName = userStore.currentUser?.fullName ?? userStore.currentUser?.email ?? "Manager"
-            if let ownerId = request.userId {
-                await notificationService.notifyAnnualLeaveCancellationRefused(
-                    userId: ownerId,
-                    booking: request,
-                    decidedByName: approverName
-                )
-            }
+            await notificationService.notifyAnnualLeaveCancellationAnswered(
+                requesterUserId: AnnualLeaveApproval.noticeUserId(
+                    for: request, users: userStore.organizationUsers, operatives: operativeStore.allOperatives
+                ),
+                booking: request, accepted: false, decidedByName: approverName
+            )
             await notifyPeerLineManagers(
                 for: request,
                 actorUserId: actorUserId,

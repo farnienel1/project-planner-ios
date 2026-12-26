@@ -249,4 +249,37 @@ final class Audit3NoticeTests: XCTestCase {
         XCTAssertNil(told(leave(" ")))
         XCTAssertNil(told(leave(nil, operativeId: UUID())))
     }
+
+    // MARK: 6. The answer to "cancel my leave" says the same on every app
+
+    func testTheAnswerToARequestToCancelIsTheRulebooks() throws {
+        func answer(_ kind: String, askedAt: Double? = 1_767_000_000_000) throws -> LeaveChangedNoticeRow {
+            try XCTUnwrap(CanonicalBusinessEngine.leaveChangedNotice("holidayDecisionNotice", input: [
+                "holidayId": "TEST-LEAVE", "recipientUserId": "TEST-SAM", "startDayKey": "2026-12-08", "endDayKey": "2026-12-08",
+                "timeSlot": "FULL DAY", "person": ["ghost": false], "kind": kind, "decidedByName": "Pat Lee",
+                "cancellationRequestedAtMs": askedAt ?? NSNull(),
+            ]))
+        }
+        let accepted = try answer("cancellationApproved")
+        XCTAssertEqual(accepted.type, AppNotification.NotificationType.holidayRequestApproved.rawValue)
+        XCTAssertEqual(accepted.title, "Annual Leave Cancelled")
+        XCTAssertEqual(accepted.message, "Pat Lee accepted your request to cancel annual leave for 8 Dec 2026 (FULL DAY).")
+        let refused = try answer("cancellationDeclined")
+        XCTAssertEqual(refused.type, AppNotification.NotificationType.holidayRequestDeclined.rawValue)
+        XCTAssertEqual(refused.title, "Leave Cancellation Declined")
+        XCTAssertEqual(refused.message, "Pat Lee declined your request to cancel annual leave for 8 Dec 2026 (FULL DAY). Your leave still stands.")
+        XCTAssertNotEqual(refused.id, try answer("cancellationDeclined", askedAt: 1_767_100_000_000).id, "asked again: told again")
+    }
+
+    /// Each page that answers one; leave a manager takes away unasked keeps its own notice.
+    func testEveryPageAnswersARequestToCancelInTheSameWords() throws {
+        for (page, removals) in [("TasksDetailView", 0), ("HolidayView", 0), ("OperativeAnnualLeaveViews", 1)] {
+            let text = try source("Views/\(page).swift")
+            for accepted in ["true", "false"] {
+                XCTAssertEqual(text.components(separatedBy: "booking: request, accepted: \(accepted), decidedByName:").count - 1, 1, page)
+            }
+            XCTAssertEqual(text.components(separatedBy: "notifyAnnualLeaveCancelledByManager(").count - 1, removals, page)
+        }
+        XCTAssertFalse(try source("Core/NotificationService.swift").contains("Annual Leave Kept"))
+    }
 }
