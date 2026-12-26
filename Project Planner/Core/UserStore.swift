@@ -4535,8 +4535,7 @@ class UserStore: ObservableObject {
     func updateManagerDayRate(
         for user: AppUser,
         dayRate: Double?,
-        effectiveAt: Date? = nil,
-        operativeStore: OperativeStore? = nil
+        effectiveAt: Date? = nil
     ) async -> Bool {
         guard let firebaseBackend = firebaseBackend else { return false }
         guard organizationUsers.contains(where: { $0.id == user.id }) else { return false }
@@ -4590,9 +4589,8 @@ class UserStore: ObservableObject {
                 payBasis: previousPay.basis
             )
             organizationUsers[index] = updatedUser
-            if let operativeStore {
-                await syncOperativeDayRateFromStaffUser(updatedUser, operativeStore: operativeStore)
-            }
+            // Point 5 (26 Dec): not copied onto the person's Operatives entry any more, as on the website. The rate a manager
+            // is paid is read from their own record first, so no figure changes.
             await loadOrganizationUsers(forceRefresh: true)
             return true
         } catch {
@@ -4602,23 +4600,6 @@ class UserStore: ObservableObject {
             print("🔥🔥🔥 DEBUG: Error updating staff day rate: \(error)")
             return false
         }
-    }
-
-    private func syncOperativeDayRateFromStaffUser(_ user: AppUser, operativeStore: OperativeStore) async {
-        guard canChangePay(of: user) else { return }
-        let em = user.email.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !em.isEmpty,
-              let idx = operativeStore.operatives.firstIndex(where: {
-                  $0.email.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) == em
-              }) else { return }
-        var op = operativeStore.operatives[idx]
-        let targetDay = user.dayRate
-        let targetHourly = user.hourlyRate
-        guard op.dayRate != targetDay || op.hourlyRate != targetHourly else { return }
-        op.dayRate = targetDay
-        op.hourlyRate = targetHourly
-        op.updatedAt = Date()
-        await operativeStore.updateOperative(op, checkDuplicate: false)
     }
              
              // MARK: - User Active Status

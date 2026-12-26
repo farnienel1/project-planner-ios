@@ -1167,6 +1167,18 @@ nonisolated struct PaymentRunDateRange: Identifiable, Codable, Hashable, Sendabl
         self.endDay = Self.clampDay(endDay)
     }
 
+    /// Point 108 (26 Dec): a run whose days are not set (0 to 0, as web `parsePaymentRunDateRanges`): it covers no day.
+    /// Only the Payment runs screen makes one; it is never stored.
+    static var unset: PaymentRunDateRange {
+        var range = PaymentRunDateRange(startDay: 1, endDay: 1)
+        range.startDay = 0
+        range.endDay = 0
+        return range
+    }
+
+    /// Both days are chosen.
+    var isSet: Bool { startDay >= 1 && endDay >= 1 }
+
     static func clampDay(_ day: Int) -> Int {
         min(max(day, 1), 31)
     }
@@ -1177,6 +1189,7 @@ nonisolated struct PaymentRunDateRange: Identifiable, Codable, Hashable, Sendabl
     }
 
     func contains(day: Int) -> Bool {
+        guard isSet else { return false }
         let d = Self.clampDay(day)
         if startDay <= endDay {
             return (startDay...endDay).contains(d)

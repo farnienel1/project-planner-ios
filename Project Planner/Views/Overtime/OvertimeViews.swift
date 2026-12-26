@@ -912,7 +912,10 @@ struct OvertimeLinesView: View {
     }
 
     private func lineDetail(_ line: OvertimeLine) -> String {
-        var text = "\(line.dayLabel) · \(line.start.isEmpty || line.end.isEmpty ? line.timeSlot : "\(line.start)–\(line.end)")"
+        // Point 160 (26 Dec): a booking with no times reads "Full day", as on the website (`bookingShiftLabel`).
+        let times = line.start.isEmpty || line.end.isEmpty
+            ? CanonicalBusinessEngine.bookingShiftLabel(line.timeSlot) : "\(line.start)–\(line.end)"
+        var text = "\(line.dayLabel) · \(times)"
         if let requested = line.requestLine, requested.action == "edit", let start = requested.proposedStart, let end = requested.proposedEnd {
             text += " (asked \(start)–\(end))"
         }

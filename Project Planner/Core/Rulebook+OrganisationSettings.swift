@@ -264,6 +264,13 @@ extension CanonicalBusinessEngine {
         return callJSON("paymentRunPayDate", arguments: [invoicing, window, timeZone]) as? String
     }
 
+    /// RULEBOOK `paymentRunGlanceLines(settings)`: the "At a glance" lines of the payment run settings as they are being
+    /// edited, a line per date range or two for a weekly run. Empty when the script did not answer.
+    nonisolated static func paymentRunGlanceLines(_ settings: OrganizationInvoicingSettings) -> [String] {
+        guard let invoicing = invoicingJSON(settings) else { return [] }
+        return callJSON("paymentRunGlanceLines", arguments: [invoicing]) as? [String] ?? []
+    }
+
     /// `formatPaymentRunDay`: `2026-11-06` → `Fri 6 Nov`.
     nonisolated static func formatPaymentRunDay(_ dayKey: String) -> String {
         callJSON("formatPaymentRunDay", arguments: [dayKey]) as? String ?? dayKey

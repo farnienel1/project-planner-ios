@@ -711,6 +711,12 @@ extension CanonicalBusinessEngine {
         )
     }
 
+    /// `bookingShiftLabel(timeSlot)`: the words of a stored slot, "FULL DAY" as "Full day". The stored text when the script
+    /// did not answer.
+    nonisolated static func bookingShiftLabel(_ timeSlot: String) -> String {
+        callJSON("bookingShiftLabel", arguments: [timeSlot]) as? String ?? timeSlot
+    }
+
     // MARK: PAYE payday and payruns (§4.5)
 
     /// `payePaydayHistory(org)`.

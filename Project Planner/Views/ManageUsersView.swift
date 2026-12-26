@@ -4772,8 +4772,7 @@ struct EditUserView: View {
             managerDayRateSuccess = await userStore.updateManagerDayRate(
                 for: subjectUser,
                 dayRate: parsed,
-                effectiveAt: effective,
-                operativeStore: operativeStore
+                effectiveAt: effective
             )
         }
 

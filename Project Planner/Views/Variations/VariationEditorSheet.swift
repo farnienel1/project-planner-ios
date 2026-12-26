@@ -1077,8 +1077,8 @@ struct VariationEditorSheet: View {
                     composerField("Name", text: $customComposer.name, id: "customName")
                     composerField("Description", text: $customComposer.description, id: "customDescription")
                     HStack(spacing: 8) {
-                        composerField("Quantity", text: $customComposer.quantity, id: "customQuantity", decimal: true)
-                        composerField("Cost each (\(OrgMoney.symbol()))", text: $customComposer.cost, id: "customCost", decimal: true)
+                        composerField("Quantity", text: $customComposer.quantity, id: "customQuantity", keyboard: .decimalPad)
+                        composerField("Cost each (\(OrgMoney.symbol()))", text: $customComposer.cost, id: "customCost", keyboard: .money)
                     }
                     Text("Line total \(OrgMoney.format(lineTotal(quantity: customComposer.quantity, cost: customComposer.costValue)))")
                         .font(.system(size: 13, weight: .semibold))
@@ -1151,8 +1151,8 @@ struct VariationEditorSheet: View {
                     ), id: "subcontractorName")
                     composerField("Quote number", text: $subcontractorComposer.quoteNumber, id: "subcontractorQuote")
                     HStack(spacing: 8) {
-                        composerField("Quantity", text: $subcontractorComposer.quantity, id: "subcontractorQuantity", decimal: true)
-                        composerField("Cost (\(OrgMoney.symbol()))", text: $subcontractorComposer.cost, id: "subcontractorCost", decimal: true)
+                        composerField("Quantity", text: $subcontractorComposer.quantity, id: "subcontractorQuantity", keyboard: .decimalPad)
+                        composerField("Cost (\(OrgMoney.symbol()))", text: $subcontractorComposer.cost, id: "subcontractorCost", keyboard: .money)
                     }
                     Text("Line total \(OrgMoney.format(lineTotal(quantity: subcontractorComposer.quantity, cost: subcontractorComposer.costValue)))")
                         .font(.system(size: 13, weight: .semibold))
@@ -1180,11 +1180,11 @@ struct VariationEditorSheet: View {
     private static let freshCustom = CustomLineDraft(id: "", name: "", description: "", quantity: "1", cost: "")
     private static let freshSubcontractor = SubcontractorLineDraft(id: "", subcontractorId: "", name: "", quoteNumber: "", quantity: "1", cost: "")
 
-    private func composerField(_ title: String, text: Binding<String>, id: String, decimal: Bool = false) -> some View {
+    private func composerField(_ title: String, text: Binding<String>, id: String, keyboard: UIKeyboardType = .default) -> some View {
         TextField(title, text: text)
             .accessibilityIdentifier("variationEditor.\(id)")
             .font(.system(size: 16))
-            .keyboardType(decimal ? .decimalPad : .default)
+            .keyboardType(keyboard)
             .padding(13)
             .background(VariationFormColors.card)
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))

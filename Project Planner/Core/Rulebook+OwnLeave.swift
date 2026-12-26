@@ -60,6 +60,21 @@ extension CanonicalBusinessEngine {
     nonisolated static let otherLeaveRemoveCopy: RulebookOtherLeaveRemoveCopy =
         constant("OTHER_LEAVE_REMOVE_COPY", as: RulebookOtherLeaveRemoveCopy.self) ?? .fallback
 
+    /// Point 143 (26 Dec) `leaveRowStatus(record).text`: "Awaiting approval", "Approved", "Declined" or, first, "Cancellation
+    /// pending", the website's words. The same words here when the script did not answer.
+    nonisolated static func leaveRowStatusText(status: HolidayStatus, cancellationRequested: Bool) -> String {
+        let record: [String: Any] = ["status": status.rawValue, "cancellationRequested": cancellationRequested]
+        if let answer = callJSON("leaveRowStatus", arguments: [record]) as? [String: Any], let text = answer["text"] as? String {
+            return text
+        }
+        if cancellationRequested { return "Cancellation pending" }
+        switch status {
+        case .pending: return "Awaiting approval"
+        case .approved: return "Approved"
+        case .rejected: return "Declined"
+        }
+    }
+
     /// RULEBOOK 1.133.0 §9 (P300) `ownLeaveRowAction(record, { selfBooks, todayDayKey })`: a self-booker gets Remove
     /// on any record that is not rejected and has not ended before today (organisation day); anyone else
     /// "Request cancellation" on approved leave with no request yet. `none` when the script did not answer, so a

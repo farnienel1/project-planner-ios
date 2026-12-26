@@ -263,12 +263,12 @@ struct AddUserView: View {
                 if ghostPayBasis == "hourly" {
                     TextField("e.g. 30", text: $ghostHourlyRateText)
                         .accessibilityIdentifier("addUser.ghostHourlyRate")
-                        .keyboardType(.decimalPad)
+                        .keyboardType(.money)
                         .monospacedDigit()
                 } else {
                     TextField("e.g. 250", text: $operativeDayRateText)
                         .accessibilityIdentifier("addUser.eG250")
-                        .keyboardType(.decimalPad)
+                        .keyboardType(.money)
                         .monospacedDigit()
                 }
                 Text(ghostPayBasis == "hourly" ? "per hour" : "per day")
@@ -948,7 +948,7 @@ struct AddUserView: View {
                                 .accessibilityHidden(true)
                             TextField("e.g. 250", text: dayRateBindingForSelectedType)
                                 .accessibilityIdentifier("addUser.eG250")
-                                .keyboardType(.decimalPad)
+                                .keyboardType(.money)
                                 .monospacedDigit()
                             Text("per day")
                                 .font(.caption)
