@@ -3868,6 +3868,15 @@ class UserStore: ObservableObject {
                  }
              }
 
+    /// One account as `accountTypeChangeWrites` reads the roster.
+    static func accountTypeRosterRow(_ account: AppUser) -> [String: Any] {
+        var row: [String: Any] = [
+            "id": account.id, "email": account.email, "organizationId": account.storedOrganizationId ?? account.organizationId,
+        ]
+        if account.accountNamesNoCompany { row["accountNamesNoCompany"] = true }
+        return row
+    }
+
     /// RULEBOOK 1.11.0 / 1.12.2 §11: "Change user type" through `accountTypeChangeWrites` — every document that decides
     /// the type: `users/{uid}`, the same-email `users` documents of this organisation, `members.{uid}` and
     /// `users/{uid}/orgMemberships/{orgId}`, written as **one atomic batch** (`commitAccountTypeChangeWrites`, web
@@ -3922,14 +3931,13 @@ class UserStore: ObservableObject {
         // The roster the plan scans for same-email documents of this organisation: RULEBOOK 1.31.0 the UNFOLDED users
         // documents (`unfoldedOrganizationUsers`), never the email fold; a document still missing is read here (its
         // own `organizationId` decides whether it is written).
-        var roster: [[String: Any]] = unfoldedOrganizationUsers.map {
-            ["id": $0.id, "email": $0.email, "organizationId": $0.storedOrganizationId ?? $0.organizationId]
-        }
+        // RULEBOOK 1.197.0: a second account that names no company is never written (`accountNamesNoCompany`).
+        var roster: [[String: Any]] = unfoldedOrganizationUsers.map { Self.accountTypeRosterRow($0) }
         for aliasId in ([person.id] + person.sameEmailUserIds) where aliasId.caseInsensitiveCompare(planId) != .orderedSame
             && !roster.contains(where: { ($0["id"] as? String)?.caseInsensitiveCompare(aliasId) == .orderedSame }) {
             guard case .present(let alias) = await firebaseBackend.probeOrganizationUser(userId: aliasId, organizationId: orgId),
                   !alias.isSuperAdmin else { continue }
-            roster.append(["id": alias.id, "email": alias.email, "organizationId": alias.organizationId])
+            roster.append(Self.accountTypeRosterRow(alias))
         }
         guard let plan = CanonicalBusinessEngine.accountTypeChangeWrites(
             person: personRow,

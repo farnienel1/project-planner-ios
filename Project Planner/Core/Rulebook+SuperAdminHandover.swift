@@ -35,8 +35,9 @@ enum SuperAdminHandover {
 
     typealias Rule = @MainActor (_ roster: [AppUser], _ currentUserId: String, _ organizationId: String?) -> [AppUser]
 
-    /// Every account of the company, not one for each email: of two accounts on one email the one that can take over is
-    /// offered. The people as they are `listed` come first, so the listed account is the one offered whenever it can.
+    /// Every account of the company, not one for each email. The people as they are `listed` come first: of two accounts on
+    /// one email the first of this company decides (RULEBOOK 1.197.0), so an older copy is never offered in its place, and a
+    /// second account is offered when the listed one names no company.
     static func accounts(listed: [AppUser], all: [AppUser]) -> [AppUser] {
         let ids = Set(listed.map { $0.id.lowercased() })
         return listed + all.filter { !ids.contains($0.id.lowercased()) }

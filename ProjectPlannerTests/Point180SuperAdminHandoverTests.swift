@@ -56,8 +56,8 @@ final class Point180SuperAdminHandoverTests: XCTestCase {
         ))
     }
 
-    /// Every account is given, not one for each email: of two on one email the one that can take over is offered, the listed
-    /// one when both can. The signed-in person's own second account never.
+    /// Every account is given, not one for each email: of two on one email the first of this company decides, the listed one
+    /// (RULEBOOK 1.197.0), and one whose account names no company is passed over. The signed-in person's own second one never.
     func testTwoAccountsOnOneEmail() {
         func offered(_ rule: SuperAdminHandover.Rule, listed: [AppUser], all: [AppUser]) -> [String] {
             SuperAdminHandover.offered(
@@ -77,10 +77,49 @@ final class Point180SuperAdminHandoverTests: XCTestCase {
         let bob = person("U-BOB", "Bob", level: .admin)
         pending.email = bob.email
 
-        XCTAssertEqual(offered(successors, listed: [me, pending], all: [mySecond, bob, pending, me]), ["U-BOB"])
+        XCTAssertEqual(
+            offered(successors, listed: [me, pending], all: [mySecond, bob, pending, me]), [], "an older copy is not offered in its place"
+        )
         XCTAssertEqual(offered(promotable, listed: [me, pending], all: [mySecond, bob, pending, me]), [])
         pending.passwordSet = true
         XCTAssertEqual(offered(successors, listed: [me, pending], all: [mySecond, bob, pending, me]), ["U-BOB-OLD"], "the listed one")
+        pending.storedOrganizationId = nil
+        pending.accountNamesNoCompany = true
+        XCTAssertEqual(offered(successors, listed: [me, pending], all: [mySecond, bob, pending, me]), ["U-BOB"])
+    }
+
+    /// RULEBOOK 1.197.0 (Android P950): the security rules let no admin write an account that names no company, so its person is
+    /// in neither list and the change is refused; a second account of that kind is left alone, by the user type before it too.
+    func testNobodyWhoseAccountNamesNoCompany() throws {
+        func namingNone(_ id: String, _ level: UserRole) -> AppUser {
+            var user = person(id, id, level: level)
+            user.storedOrganizationId = nil
+            user.accountNamesNoCompany = true
+            return user
+        }
+        let me = person("U-ME", "Me", level: .admin)
+        let admin = namingNone("U-NONE", .admin)
+        let roster = [me, admin, namingNone("U-NONE-M", .manager)]
+        XCTAssertEqual(CanonicalBusinessEngine.superAdminSuccessors(roster, currentUserId: me.id, organizationId: open), [])
+        XCTAssertEqual(CanonicalBusinessEngine.superAdminPromotable(roster, currentUserId: me.id, organizationId: open), [])
+        XCTAssertNil(CanonicalBusinessEngine.superAdminTransferWrites(
+            organizationId: open, fromUserId: me.id, toUserId: admin.id, previousCreatorUserId: me.id,
+            roster: SuperAdminHandover.transferRoster(roster, me: me, ownCompany: open)
+        ))
+
+        let bob = person("U-BOB", "Bob", level: .admin)
+        var second = namingNone("U-BOB-2", .admin)
+        second.email = bob.email
+        let change = CanonicalBusinessEngine.accountTypeChangeWrites(
+            person: ["id": bob.id, "email": bob.email, "organizationId": open], kind: .manager, organizationId: open,
+            roster: [bob, second].map { UserStore.accountTypeRosterRow($0) }, permissions: nil
+        )
+        guard case .ok(_, _, let writes, _) = try XCTUnwrap(change) else { return XCTFail("refused") }
+        let profiles = writes.compactMap { write -> String? in
+            if case .userProfile(let path, _) = write { return path }
+            return nil
+        }
+        XCTAssertEqual(profiles, ["users/U-BOB"])
     }
 
     /// RULEBOOK 1.191.0 §11: the account of somebody of another company is left alone, the signed-in person's too when the
