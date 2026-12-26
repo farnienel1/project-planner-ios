@@ -142,10 +142,13 @@ extension CanonicalBusinessEngine {
         return answer == nil ? "The rulebook did not answer. Try again." : nil
     }
 
-    /// `canEditTimesheetEntry(sheet, { viewerIsOwner, selfSigned })`: only the owner, and only while they may add one.
+    /// `canEditTimesheetEntry(sheet, { viewerIsOwner, selfSigned })`: only the owner, and only while they may add one
+    /// (`timesheetOwnerCanAddExtras`: since 1.197.0 not on an exported sheet they sign themselves).
     nonisolated static func canEditTimesheetEntry(
         managerSignedAt: Date?,
         approvedAt: Date?,
+        exportedAt: Date? = nil,
+        invoiceGeneratedAt: Date? = nil,
         viewerIsOwner: Bool,
         selfSigned: Bool,
         revision: Int? = nil
@@ -154,6 +157,8 @@ extension CanonicalBusinessEngine {
         let sheet: [String: Any] = [
             "managerSignedAt": managerSignedAt.map { $0.timeIntervalSince1970 * 1000 as Any } ?? NSNull(),
             "approvedAt": approvedAt.map { $0.timeIntervalSince1970 * 1000 as Any } ?? NSNull(),
+            "exportedAt": exportedAt.map { $0.timeIntervalSince1970 * 1000 as Any } ?? NSNull(),
+            "invoiceGeneratedAt": invoiceGeneratedAt.map { $0.timeIntervalSince1970 * 1000 as Any } ?? NSNull(),
             "revision": revision ?? 0,
         ]
         return RulebookTimesheetExtrasPermission(

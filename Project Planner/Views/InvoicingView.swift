@@ -4538,13 +4538,14 @@ struct MyTimesheetView: View {
     }
 
     /// RULEBOOK 1.43.0 §8 `timesheetOwnerCanAddExtras(sheet, { selfSigned: timesheetSelfSigned })`: whether the person
-    /// may still add price work or expenses (not once their line manager has signed).
+    /// may still add price work or expenses (not once their line manager has signed, nor on their own exported one).
     private var extrasPermission: RulebookTimesheetExtrasPermission {
-        if let exported = TimesheetOwnerChange.exportedLock(draft) { return exported }
         let selfSigned = userStore.displayUser.map { !TimesheetApprovalPolicy.requiresLineManagerCounterSign(for: $0) } ?? false
         return CanonicalBusinessEngine.timesheetOwnerCanAddExtras(
             managerSignedAt: draft.managerSignedAt,
             approvedAt: draft.approvedAt,
+            exportedAt: draft.exportedAt,
+            invoiceGeneratedAt: draft.invoiceGeneratedAt,
             selfSigned: selfSigned,
             revision: draft.revision
         )
@@ -5077,11 +5078,12 @@ struct MyTimesheetView: View {
     /// RULEBOOK 1.45.0 §8 `canEditTimesheetEntry(sheet, { viewerIsOwner, selfSigned })`: the owner edits or deletes a
     /// price work or expense entry only while they may add one (never once the line manager has signed).
     private var entryEditPermission: RulebookTimesheetExtrasPermission {
-        if let exported = TimesheetOwnerChange.exportedLock(draft) { return exported }
         let selfSigned = userStore.displayUser.map { !TimesheetApprovalPolicy.requiresLineManagerCounterSign(for: $0) } ?? false
         return CanonicalBusinessEngine.canEditTimesheetEntry(
             managerSignedAt: draft.managerSignedAt,
             approvedAt: draft.approvedAt,
+            exportedAt: draft.exportedAt,
+            invoiceGeneratedAt: draft.invoiceGeneratedAt,
             viewerIsOwner: true,
             selfSigned: selfSigned,
             revision: draft.revision

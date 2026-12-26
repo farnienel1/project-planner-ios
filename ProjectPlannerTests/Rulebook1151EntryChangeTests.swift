@@ -211,16 +211,36 @@ final class Rulebook1151EntryChangeTests: XCTestCase {
         XCTAssertFalse(warns(exported, selfSigned: true))
     }
 
-    /// Point 53: on an exported sheet Add, Edit and Delete are off before a form opens, with the sentence the save refuses with.
-    func testAnExportedSheetTakesNoEntriesAndSaysWhy() {
-        var exported = signedDraft()
-        XCTAssertNil(TimesheetOwnerChange.exportedLock(exported), "signed, not exported: still open")
-        exported.exportedAt = managerAt
-        let lock = TimesheetOwnerChange.exportedLock(exported)
-        XCTAssertEqual(lock?.allowed, false)
-        XCTAssertEqual(lock?.message, "This timesheet has been exported — add it to your next timesheet.")
-        exported.invoiceGeneratedAt = managerAt.addingTimeInterval(-30)
-        XCTAssertNil(TimesheetOwnerChange.exportedLock(exported), "a time left by an older build's own PDF is not an export")
+    /// Point 53 (RULEBOOK 1.197.0): a sheet the person signs themselves takes no price work or expense once exported, and Add,
+    /// Edit and Delete are off before a form opens, with the sentence the save refuses with.
+    func testAnExportedSheetTakesNoEntriesAndSaysWhy() throws {
+        func answers(_ exportedAt: Date?, _ invoiceGeneratedAt: Date? = nil) -> [RulebookTimesheetExtrasPermission] {
+            [
+                CanonicalBusinessEngine.timesheetOwnerCanAddExtras(
+                    managerSignedAt: nil, approvedAt: nil, exportedAt: exportedAt, invoiceGeneratedAt: invoiceGeneratedAt, selfSigned: true
+                ),
+                CanonicalBusinessEngine.canEditTimesheetEntry(
+                    managerSignedAt: nil, approvedAt: nil, exportedAt: exportedAt, invoiceGeneratedAt: invoiceGeneratedAt,
+                    viewerIsOwner: true, selfSigned: true
+                ),
+            ]
+        }
+        XCTAssertTrue(answers(nil).allSatisfy(\.allowed), "signed, not exported: still open")
+        for answer in answers(managerAt) {
+            XCTAssertFalse(answer.allowed)
+            XCTAssertEqual(answer.message, "This timesheet has been exported — add it to your next timesheet.")
+        }
+        XCTAssertTrue(
+            answers(managerAt, managerAt.addingTimeInterval(-30)).allSatisfy(\.allowed),
+            "a time left by an older build's own PDF is not an export"
+        )
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let page = try String(contentsOf: root.appendingPathComponent("Project Planner/Views/InvoicingView.swift"), encoding: .utf8)
+        for rule in ["timesheetOwnerCanAddExtras(", "canEditTimesheetEntry("] {
+            let call = try XCTUnwrap(page.range(of: "return CanonicalBusinessEngine.\(rule)"))
+            let given = page[call.upperBound...].prefix(300)
+            XCTAssertTrue(given.contains("exportedAt: draft.exportedAt,") && given.contains("invoiceGeneratedAt: draft.invoiceGeneratedAt,"), rule)
+        }
     }
 
     /// The stored sheet, an earlier line manager's decision inside its only expense.
