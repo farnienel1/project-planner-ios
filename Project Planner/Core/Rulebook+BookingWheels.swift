@@ -61,3 +61,39 @@ nonisolated enum BookLabourClockWheels {
         return (from, max(from + step, min(end, minutesInDay)))
     }
 }
+
+extension CanonicalBusinessEngine {
+    /// `bookLabourOperativeDraft` with nothing set yet: the minutes Book labour's clock page opens on for one person, from
+    /// the end of their last booking, and whether the unpaid break is off (never by itself). `bookings`: theirs of
+    /// `dayKey` and the day before. The day's own hours when the script did not answer.
+    nonisolated static func bookLabourOpening(
+        dayKey: String,
+        bookings: [Booking],
+        policy: OrgPayrollTimePolicy,
+        timeZone: String = OrganizationRulebookContext.timeZoneIdentifier
+    ) -> (start: Int, end: Int, isBreakRemoved: Bool) {
+        let personId = "person"
+        let rows = bookings.map { booking in
+            shortfallRow(booking).merging(
+                ["personId": personId, "dayKey": bookingDayKey(booking.date), "status": booking.status.rawValue],
+                uniquingKeysWith: { stored, _ in stored }
+            )
+        }
+        if let policyJSON = payrollPolicyJSON(policy) {
+            let input: [String: Any] = [
+                "dayKey": dayKey, "personIds": [personId], "bookings": rows, "policy": policyJSON, "timeZone": timeZone,
+            ]
+            if let answer = memoCallJSON("bookLabourOperativeDraft", arguments: [input]) as? [String: Any],
+               let start = ManagerScheduleInterval.parseMinutes(answer["start"] as? String ?? ""),
+               let endText = answer["end"] as? String,
+               let end = endText == "24:00" ? BookLabourClockWheels.minutesInDay : ManagerScheduleInterval.parseMinutes(endText) {
+                return (start, end, answer["isBreakRemoved"] as? Bool ?? false)
+            }
+        }
+        return (
+            ManagerScheduleInterval.parseMinutes(policy.standardDayStart) ?? 450,
+            ManagerScheduleInterval.parseMinutes(policy.standardDayEnd) ?? 960,
+            false
+        )
+    }
+}
