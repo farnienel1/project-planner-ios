@@ -280,6 +280,9 @@ class NotificationService: ObservableObject {
         // changes; the record is the one laid over.
         guard SecuritySwitchContext.hasRead else { return }
         if userStore?.ownPaySettled == false { return }
+        // RULEBOOK 1.195.0 §11: in a company that is not their own, nor before its record of them was read (their
+        // Timesheets switch there is on it).
+        if let details = userStore?.ownDetailsRead, details != .loaded { return }
         guard let user = userStore?.currentUserWithPay, user.isActive, user.participatesInTimesheets() else {
             await LocalNotificationService.shared.removeTimesheetSubmissionReminders()
             return

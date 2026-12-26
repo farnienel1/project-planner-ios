@@ -21,6 +21,8 @@ class UserStore: ObservableObject {
             if let user = currentUser, let named = MemberNameOverlay.apply([user], names: memberNames)?.first {
                 currentUser = named
             }
+            // RULEBOOK 1.195.0 §11: in a company that is not their own, what that company keeps of them (`memberDetails`).
+            if let user = currentUser, let laid = withDetailsHere(user) { currentUser = laid }
             refreshJobAccessContext()
             // RULEBOOK §8: the signed-in person's own pay profile (`currentUserWithPay`, `OwnPayOverlay.swift`).
             scheduleOwnPayOverlay()
@@ -43,6 +45,11 @@ class UserStore: ObservableObject {
                 organizationId: lineManagerRecordsOrg,
                 records: lineManagerRecords
             ) { organizationUsers = laid }
+            // RULEBOOK 1.195.0 §11: a visiting member's number, photo, trade, start date, leave settings and Timesheets
+            // switch are this company's (`memberDetails/{uid}`, live). After their pay here: a type changes them.
+            if let laid = OtherCompanyDetails.lay(organizationUsers, organizationId: openOrganizationIdForDetails) {
+                organizationUsers = laid
+            }
             revision &+= 1
             restampSameEmailAliasesIfNeeded()
             // Rules that run without a store (`timesheetSelfSigned` in `TimesheetApprovalPolicy`) read this roster.
@@ -100,6 +107,9 @@ class UserStore: ObservableObject {
     /// True after the listener failed and has not answered since: the line managers shown for visiting members are
     /// the last ones read (or their users documents'), not live. Logged; the listener is retried.
     private(set) var lineManagerRecordsStale = false
+    /// RULEBOOK 1.195.0 §11: the listener on the open organisation's `memberDetails` records.
+    private let memberDetailsLive = MemberDetailsLive()
+    private var memberDetailsCancellable: AnyCancellable?
     private var memberNamesOrganizationId = ""
     private var memberNamesListener: ListenerRegistration?
     private var memberNamesCancellable: AnyCancellable?
@@ -124,7 +134,14 @@ class UserStore: ObservableObject {
     var ownPayOverlayGeneration = 0
     /// RULEBOOK 1.31.0 §11: every `users` document of the open organisation, unfolded (one row per document, not per
     /// email), from the last roster load plus live changes. `organizationUserDocumentsOrganizationId` names its company.
-    private(set) var organizationUserDocuments: [AppUser] = []
+    private(set) var organizationUserDocuments: [AppUser] = [] {
+        didSet {
+            // These rows name people and are listed too (`bookingNameUsers`, `unfoldedOrganizationUsers`).
+            if let laid = OtherCompanyDetails.lay(organizationUserDocuments, organizationId: openOrganizationIdForDetails) {
+                organizationUserDocuments = laid
+            }
+        }
+    }
     private var organizationUserDocumentsOrganizationId: String?
     /// Folded same-email `users` document id → the id the roster kept, from the last roster load.
     /// Bookings saved under the folded id (often the person's sign-in uid) must count for the kept person.
@@ -445,6 +462,22 @@ class UserStore: ObservableObject {
             .sink { [weak self] organizationId in
                 Task { @MainActor [weak self] in self?.listenToMemberLineManagers(organizationId: organizationId) }
             }
+        memberDetailsLive.answered = { [weak self] in self?.memberDetailsAnswered() }
+        memberDetailsLive.isOffline = { [weak self] in self?.isOffline ?? false }
+        memberDetailsLive.mayRetry = { [weak self] organizationId in
+            LiveListenerAttachPolicy.mayRetryAttach(
+                listenerOrganizationId: organizationId,
+                currentOrganizationId: self?.firebaseBackend?.currentOrganization?.firestoreDocumentId,
+                isAuthenticated: self?.firebaseBackend?.isAuthenticated ?? false
+            )
+        }
+        memberDetailsCancellable = firebaseBackend.$currentOrganization
+            .map { $0?.firestoreDocumentId ?? "" }
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] organizationId in
+                Task { @MainActor [weak self] in self?.listenToMemberDetails(organizationId: organizationId) }
+            }
         companyListCancellable = firebaseBackend.$organizationMembersSnapshot
             .compactMap { $0 }
             .receive(on: DispatchQueue.main)
@@ -615,6 +648,39 @@ class UserStore: ObservableObject {
         var next = lineManagerRecords
         next[userId.lowercased()] = record
         applyLineManagerRecords(next)
+    }
+
+    /// RULEBOOK 1.195.0 §11: one listener on `organizations/{orgId}/memberDetails` for the open organisation (every
+    /// member may read it). What it held goes with a company switch and with the sign-out (no company open).
+    private func listenToMemberDetails(organizationId: String) {
+        memberDetailsLive.listen(organizationId: organizationId, userId: Auth.auth().currentUser?.uid ?? "")
+    }
+
+    /// The company the details are laid over the people for; empty before one is open.
+    private var openOrganizationIdForDetails: String { firebaseBackend?.currentOrganization?.firestoreDocumentId ?? "" }
+
+    /// The signed-in person with the open company's details; nil when nothing changes. Their own company is the one their
+    /// account names (`ownHomeOrganizationId`): their profile here can be the open company's membership.
+    private func withDetailsHere(_ user: AppUser) -> AppUser? {
+        let open = openOrganizationIdForDetails
+        let laid = OtherCompanyDetails.lay(
+            user, organizationId: open.isEmpty ? user.organizationId : open,
+            home: firebaseBackend?.sharedUserOrganizationId ?? user.storedOrganizationId
+        )
+        return laid == user ? nil : laid
+    }
+
+    /// The open company's records changed: laid over the people and the signed-in person again. The reminder about
+    /// timesheets waits for the person's own record.
+    private func memberDetailsAnswered() {
+        let open = openOrganizationIdForDetails
+        if let laid = OtherCompanyDetails.lay(organizationUserDocuments, organizationId: open) { organizationUserDocuments = laid }
+        if let laid = OtherCompanyDetails.lay(organizationUsers, organizationId: open) { organizationUsers = laid }
+        guard let user = currentUser, let laid = withDetailsHere(user) else { return }
+        currentUser = laid
+        if ownDetailsRead == .loaded {
+            Task { await self.notificationService?.refreshTimesheetSubmissionReminders() }
+        }
     }
 
     /// RULEBOOK 1.81.0 §11: listens to `organizations/{orgId}/memberNames` for the open organisation and lays the
@@ -789,6 +855,7 @@ class UserStore: ObservableObject {
             .sink { [weak self] online in
                 Task { @MainActor [weak self] in
                     self?.isOffline = !online
+                    if !online { self?.memberDetailsLive.wentOffline() }
                     guard online else { return }
                     self?.retryOwnPayOverlayIfFailed()
                     self?.retryRosterPayOverlayIfFailed()
@@ -1556,6 +1623,7 @@ class UserStore: ObservableObject {
             // The company's names for people and its line managers of visiting members; nothing happens while they listen.
             listenToMemberNames(organizationId: open)
             listenToMemberLineManagers(organizationId: open)
+            listenToMemberDetails(organizationId: open)
         }
         let orgId = normalizedOrganizationId(firebaseBackend?.currentOrganization?.firestoreDocumentId ?? "")
         guard !orgId.isEmpty, !organizationUsersListenerAttached(organizationId: orgId) else { return }
@@ -1670,7 +1738,8 @@ class UserStore: ObservableObject {
                 stored.firstName = rev.firstName
                 stored.surname = rev.surname
                 stored.email = rev.email
-                stored.mobileNumber = rev.mobile
+                // Of somebody whose own company is another one that number is not their account's (1.195.0).
+                if !OtherCompanyPay.isVisitor(user, organizationId: organizationId) { stored.mobileNumber = rev.mobile }
             }
             byId[user.id] = stored
         }

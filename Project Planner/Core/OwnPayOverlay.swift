@@ -665,7 +665,16 @@ extension UserStore {
         case .loading: shown.otherCompanyPay?.read = .waiting
         case .failed: shown.otherCompanyPay?.read = .failed
         }
-        return shown
+        // Again, now that their employment type here is on them: Timesheets not set here follows it.
+        return OtherCompanyDetails.lay(shown, organizationId: ownPayOrganizationId, home: ownHomeOrganizationId)
+    }
+
+    /// Whether this company's record of the signed-in person was read, where their own company is another one. Nil in
+    /// their own company: nothing is waited for.
+    var ownDetailsRead: MemberDetailsRead? {
+        guard let account = currentUser,
+              OtherCompanyPay.isVisitor(home: ownHomeOrganizationId, organizationId: ownPayOrganizationId) else { return nil }
+        return OtherCompanyDetails.held.answer(organizationId: ownPayOrganizationId, userId: account.id).read
     }
 
     /// True when the person's own employment type can be decided on: nobody is signed in, or `platformConfig/app` has
