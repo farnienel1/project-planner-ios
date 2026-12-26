@@ -108,8 +108,8 @@ final class LeaveWriteAckTests: XCTestCase {
         XCTAssertFalse(backend.contains(".document(create.documentId).setData(data)"), "no unbounded create")
         let store = try source("Core/HolidayStore.swift")
         XCTAssertTrue(store.contains("LeaveWriteAck.isPending(documentId: booking.documentId)"))
-        for call in ["fb.saveHolidayBooking(booking, organizationId: orgId, session: session)",
-                     "fb.saveHolidayBooking(draft, organizationId: orgId, session: session)",
+        XCTAssertFalse(store.contains("fb.saveHolidayBooking(booking,"), "a change never writes a removed record back")
+        for call in ["fb.saveHolidayBooking(draft, organizationId: orgId, session: session)",
                      "session: writeSession(orgId)"] {
             XCTAssertTrue(store.contains(call), call)
         }

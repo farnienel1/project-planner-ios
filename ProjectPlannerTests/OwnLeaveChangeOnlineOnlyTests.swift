@@ -56,4 +56,18 @@ final class OwnLeaveChangeOnlineOnlyTests: XCTestCase {
         XCTAssertEqual(store.bookings, [booked])
         XCTAssertEqual(OfflineOutboxStore.shared.entries.count, queuedBefore)
     }
+
+    /// Somebody removed the leave while the sheet was open: the change is refused, the record is not written back.
+    func testAChangeToLeaveThatIsGoneIsRefused() async throws {
+        let store = HolidayStore()
+        var changed = try leave()
+        changed.timeSlot = .fullDay
+        do {
+            try await store.saveBooking(changed)
+            XCTFail("the change must be refused")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, HolidayStore.notSavedMessage)
+        }
+        XCTAssertTrue(store.bookings.isEmpty)
+    }
 }

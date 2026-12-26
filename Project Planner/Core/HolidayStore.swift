@@ -569,34 +569,31 @@ class HolidayStore: ObservableObject {
             && organizationIdsMatch(currentOrganizationId, organizationId)
     }
 
-    /// A new booking creates one document (`holidayRequestWriteFields`). A booking already in the store
-    /// writes only the fields that changed (partial update + `WriteMetadata`), never a full merge-set.
+    /// Changes a booking already in the store: only the fields that changed (partial update + `WriteMetadata`), never a
+    /// full merge-set. One that is gone from the store was removed meanwhile, here or elsewhere: refused, never written
+    /// back (new leave is `createRequests`).
     /// Changing leave between full and half day and asking to cancel it are online only (RULEBOOK §2, owner decision
     /// 14 Dec): refused offline and never held for later. A change an older build queued is still sent by the outbox.
     func saveBooking(_ booking: HolidayBooking, action: OfflineAction = .annualLeaveChangeSlot) async throws {
         guard OfflinePolicy.isEnabled(action, isOnline: !isOffline) else {
             throw OnlineOnlyActionError(actionId: action.rawValue)
         }
+        guard let previous = bookings.first(where: { $0.id == booking.id }) else {
+            throw NSError(domain: "HolidayStore", code: 404, userInfo: [NSLocalizedDescriptionKey: Self.notSavedMessage])
+        }
         guard let fb = firebaseBackend else { return }
         let orgId = try await resolveOrganizationId()
         let session = writeSession(orgId)
-        if let previous = bookings.first(where: { $0.id == booking.id }) {
-            let fields = Self.changedFields(from: previous, to: booking)
-            lastSaveWasPendingSync = try await fb.updateHolidayBookingFields(
-                documentId: booking.documentId,
-                fields: fields,
-                organizationId: orgId,
-                session: session
-            )
-            if let index = bookings.firstIndex(where: { $0.id == booking.id }) {
-                bookings[index] = booking
-            }
-            return
+        let fields = Self.changedFields(from: previous, to: booking)
+        lastSaveWasPendingSync = try await fb.updateHolidayBookingFields(
+            documentId: booking.documentId,
+            fields: fields,
+            organizationId: orgId,
+            session: session
+        )
+        if let index = bookings.firstIndex(where: { $0.id == booking.id }) {
+            bookings[index] = booking
         }
-        let result = try await fb.saveHolidayBooking(booking, organizationId: orgId, session: session)
-        lastSaveWasPendingSync = result.pendingSync
-        bookings.removeAll { $0.id == result.stored.id }
-        bookings.append(result.stored)
     }
 
     /// One document per request range (`holidayRequestRanges` → `holidayRequestWriteFields`, §9).
