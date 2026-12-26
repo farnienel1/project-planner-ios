@@ -573,6 +573,7 @@ struct TasksDetailView: View {
                         managerName: name
                     )
                 }
+                await tellOtherLineManagers(of: request, actorUserId: uid, actorName: name, actionVerb: "approved")
                 await notificationService.loadNotifications()
                 return
             }
@@ -584,6 +585,7 @@ struct TasksDetailView: View {
                 return
             }
             await notifyDecision(to: request, approved: true, decidedByName: name)
+            await tellOtherLineManagers(of: request, actorUserId: uid, actorName: name, actionVerb: "approved")
             await notificationService.loadNotifications()
         }
     }
@@ -599,14 +601,15 @@ struct TasksDetailView: View {
                     return
                 }
                 Feedback.play(FeedbackDecision.leaveEvent(pendingSync: holidayStore.isPendingSync(request), success: .leaveDeclined))
+                let name = userStore.currentUser?.fullName ?? userStore.currentUser?.email ?? "Manager"
                 if let ownerId = request.userId {
-                    let name = userStore.currentUser?.fullName ?? userStore.currentUser?.email ?? "Manager"
                     await notificationService.notifyAnnualLeaveCancellationRefused(
                         userId: ownerId,
                         booking: request,
                         decidedByName: name
                     )
                 }
+                await tellOtherLineManagers(of: request, actorUserId: uid, actorName: name, actionVerb: "declined")
                 await notificationService.loadNotifications()
                 return
             }
@@ -618,34 +621,37 @@ struct TasksDetailView: View {
             }
             let name = userStore.currentUser?.fullName ?? userStore.currentUser?.email ?? "Manager"
             await notifyDecision(to: request, approved: false, decidedByName: name)
+            await tellOtherLineManagers(of: request, actorUserId: uid, actorName: name, actionVerb: "declined")
             await notificationService.loadNotifications()
         }
     }
 
     private func notifyDecision(to request: HolidayBooking, approved: Bool, decidedByName: String) async {
-        if let requesterUserId = request.userId {
-            await notificationService.notifyHolidayRequestDecisionToUser(
-                userId: requesterUserId,
-                bookingId: request.id,
-                approved: approved,
-                decidedByName: decidedByName
-            )
-            // RULEBOOK §13: a decision notifies the requester only (`holidayDecisionRecipients`); no admin copy.
-            return
-        }
-        if let oid = request.operativeId,
-           let op = operativeStore.allOperatives.first(where: { $0.id == oid }),
-           let operativeUser = userStore.organizationUsers.first(where: {
-               ($0.permissions.operativeMode || $0.role == .operative) &&
-               $0.email.lowercased() == op.email.lowercased()
-           }) {
-            await notificationService.notifyHolidayRequestDecisionToUser(
-                userId: operativeUser.id,
-                bookingId: request.id,
-                approved: approved,
-                decidedByName: decidedByName
-            )
-        }
+        // RULEBOOK §13: a decision notifies the requester only (`holidayDecisionRecipients`); no admin copy.
+        guard let requesterId = AnnualLeaveApproval.noticeUserId(
+            for: request,
+            users: userStore.organizationUsers,
+            operatives: operativeStore.allOperatives
+        ) else { return }
+        await notificationService.notifyHolidayRequestDecisionToUser(
+            userId: requesterId,
+            bookingId: request.id,
+            approved: approved,
+            decidedByName: decidedByName
+        )
+    }
+
+    /// The person's other line managers hear of it too (`lineManagerPeerRecipients`), as on the leave pages.
+    private func tellOtherLineManagers(of request: HolidayBooking, actorUserId: String, actorName: String, actionVerb: String) async {
+        await notifyAnnualLeavePeerManagers(
+            request: request,
+            actorUserId: actorUserId,
+            actorName: actorName,
+            actionVerb: actionVerb,
+            users: userStore.organizationUsers,
+            operatives: operativeStore.allOperatives,
+            notificationService: notificationService
+        )
     }
 }
 

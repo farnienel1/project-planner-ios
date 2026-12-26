@@ -344,6 +344,13 @@ enum AnnualLeaveApproval {
         return nil
     }
 
+    /// Who hears about this leave: the account found by `requester`, else the user id the record stores.
+    static func noticeUserId(for booking: HolidayBooking, users: [AppUser], operatives: [Operative]) -> String? {
+        let id = requester(for: booking, users: users, operatives: operatives)?.id
+            ?? booking.userId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return id?.isEmpty == false ? id : nil
+    }
+
     /// `LeaveRequester` for the script. A request with no account found still names its stored user id.
     static func requesterPayload(_ requester: AppUser?, fallbackUserId: String?) -> [String: Any] {
         guard let requester else {

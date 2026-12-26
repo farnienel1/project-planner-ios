@@ -224,4 +224,29 @@ final class Audit3NoticeTests: XCTestCase {
         XCTAssertTrue(refresh.contains("dueNow: true"))
         XCTAssertEqual(service.components(separatedBy: "dueNow: true").count - 1, 1, "every other scheduled row keeps its own time")
     }
+
+    // MARK: 5. Leave decided on the Tasks page tells the same people
+
+    func testLeaveDecidedOnTheTasksPageTellsTheOtherLineManagersToo() throws {
+        let tasks = try source("Views/TasksDetailView.swift")
+        let approve = try part(from: "private func approveHolidayRequest(", to: "private func declineHolidayRequest(", in: tasks)
+        let decline = try part(from: "private func declineHolidayRequest(", to: "private func notifyDecision(", in: tasks)
+        // The request itself and a request to cancel, each way.
+        XCTAssertEqual(approve.components(separatedBy: "await tellOtherLineManagers(of: request, actorUserId: uid, actorName: name, actionVerb: \"approved\")").count - 1, 2)
+        XCTAssertEqual(decline.components(separatedBy: "await tellOtherLineManagers(of: request, actorUserId: uid, actorName: name, actionVerb: \"declined\")").count - 1, 2)
+        XCTAssertFalse(tasks.contains("email.lowercased() =="), "the person is the one the record names, never an email match")
+    }
+
+    /// The person's account, by whichever id the leave is filed under; with nobody found, the id on the record.
+    func testWhoHearsAboutALeaveDecision() {
+        func leave(_ userId: String?, operativeId: UUID? = nil) -> HolidayBooking {
+            HolidayBooking(organizationId: "TEST-org", operativeId: operativeId, userId: userId, startDate: Date(), endDate: Date(), status: .approved)
+        }
+        func told(_ booking: HolidayBooking) -> String? {
+            AnnualLeaveApproval.noticeUserId(for: booking, users: [], operatives: [])
+        }
+        XCTAssertEqual(told(leave(" U-SAM ")), "U-SAM")
+        XCTAssertNil(told(leave(" ")))
+        XCTAssertNil(told(leave(nil, operativeId: UUID())))
+    }
 }

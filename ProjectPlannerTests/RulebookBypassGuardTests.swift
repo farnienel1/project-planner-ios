@@ -113,7 +113,6 @@ final class RulebookBypassGuardTests: XCTestCase {
             "Views/ProjectDetailView.swift": 3,
             "Views/ProjectHealthSafetyView.swift": 4,
             "Views/SettingsView.swift": 5,
-            "Views/TasksDetailView.swift": 2,
         ],
         "emailEquality": [
             "Core/ProjectManagerPickerSupport.swift": 3,
@@ -133,7 +132,6 @@ final class RulebookBypassGuardTests: XCTestCase {
             "Views/ScheduleOperativeView.swift": 1,
             "Views/SettingsView.swift": 2,
             "Views/SmallWorksView.swift": 1,
-            "Views/TasksDetailView.swift": 1,
         ],
         "rawLineManagerIds": [
             "Core/DeferredLeaveNotices.swift": 1,
