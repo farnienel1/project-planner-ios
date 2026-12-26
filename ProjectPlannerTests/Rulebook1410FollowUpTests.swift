@@ -54,7 +54,7 @@ final class Rulebook1410FollowUpTests: XCTestCase {
         ] {
             let text = try source(path)
             XCTAssertTrue(text.contains("SignedTimesheetPeople.timesheetUserIds(personId:"), path)
-            XCTAssertTrue(text.contains("signedTimesheetCandidates(organizationId: organizationId, userIds: userIds)"), path)
+            XCTAssertTrue(text.contains("signedTimesheetCandidates(organizationId: organizationId, userIds: userIds"), path)
             XCTAssertFalse(text.contains("signedTimesheetCandidates(organizationId: organizationId, userId:"), path)
         }
         let reader = try source("Project Planner/Core/FirebaseBackend+OfflineDelete.swift")

@@ -214,8 +214,8 @@ extension FirebaseBackend {
     /// `timesheet_{id}_…` document ids for a sheet stored without `userId` (`timesheetDocumentSubjectId`) — the same
     /// reads as web `personTimesheetDocs` (platform guardrail 1). Each sheet's pay run is the rulebook's
     /// (`parsePayrunSnapshotSheet`). A read the viewer may not make gives no sheets for it (no warning is shown then; the
-    /// delete never depends on it).
-    func signedTimesheetCandidates(organizationId: String, userIds: [String]) async -> [[String: Any]] {
+    /// delete never depends on it). `fromThisPhone`: only the copies kept on this phone, so an offline Replace never waits.
+    func signedTimesheetCandidates(organizationId: String, userIds: [String], fromThisPhone: Bool = false) async -> [[String: Any]] {
         let orgId = normalizedOrganizationId(organizationId)
         var seenIds = Set<String>()
         let people = userIds
@@ -255,7 +255,7 @@ extension FirebaseBackend {
             for (index, query) in queries.enumerated() {
                 group.addTask {
                     do {
-                        return (index, try await query.getDocuments())
+                        return (index, try await query.getDocuments(source: fromThisPhone ? .cache : .default))
                     } catch {
                         NSLog("SIGNED_TIMESHEET_READ_FAILED error=%@", error.localizedDescription)
                         return (index, nil)

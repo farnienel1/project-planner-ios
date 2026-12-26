@@ -363,7 +363,7 @@ class ManagerScheduleStore: ObservableObject {
     /// (`FirebaseBackend.createBookingReplacing`, `CanonicalBusinessEngine.bookingReplaceWrites`); offline (1.86.0) one
     /// queued outbox item replayed through `offlineReplaceReplayDecision`.
     /// `labourBookings`: the labour bookings on this phone, so a replaced one is resolved from what the person was shown.
-    /// The delete's signed-timesheet warning first (`CanonicalBusinessEngine.bookingDeleteSignedTimesheetWarning`), the
+    /// The signed-timesheet question first (`CanonicalBusinessEngine.bookingReplaceSignedTimesheetQuestion`), the
     /// overtime reopen notices after (review 1.41 #1, #2). Returns nil when saved, else why nothing was saved.
     func saveBookingReplacing(
         _ booking: ManagerSiteBooking,
@@ -387,19 +387,17 @@ class ManagerScheduleStore: ObservableObject {
         normalized.date = BookingDay.organizationMidnight(for: booking.date)
         normalized.bookedByUserId = fb.currentUser?.uid
         normalized.updatedAt = Date()
-        if OfflinePolicy.queuesWhileOffline(.replaceBooking, isOnline: smartCache?.isOnline != false) {
+        let offline = OfflinePolicy.queuesWhileOffline(.replaceBooking, isOnline: smartCache?.isOnline != false)
+        if let stopped = await BookingReplaceNotices.stoppedOnSignedTimesheet(
+            targets, organizationId: orgId, firebaseBackend: fb, offline: offline
+        ) { return stopped }
+        if offline {
             // RULEBOOK 1.86.0 §2 / §5: one queued item; the new booking shows "Pending sync", the replaced ones leave.
             if let problem = OfflineOutboxStore.shared.enqueueReplaceBooking(
                 manager: normalized, replacing: targets, organizationId: orgId
             ) {
                 errorMessage = problem
                 return problem
-            }
-            // The delete's signed-timesheet warning, as for an offline delete: read in the background (cache offline),
-            // never holding the save.
-            let warnBackend = fb
-            Task { @MainActor in
-                await BookingReplaceNotices.warnIfOnSignedTimesheet(targets, organizationId: orgId, firebaseBackend: warnBackend)
             }
             BookingReplaceNotices.hideReplacedLocally(targets, organizationId: orgId)
             let gone = Set(targets.filter { $0.ref.collection == "managerSiteBookings" }.map { $0.ref.bookingId.lowercased() })
@@ -408,7 +406,6 @@ class ManagerScheduleStore: ObservableObject {
             ScheduleChangeNotifier.postBookingStoreDidChange()
             return nil
         }
-        await BookingReplaceNotices.warnIfOnSignedTimesheet(targets, organizationId: orgId, firebaseBackend: fb)
         do {
             try await fb.createBookingReplacing(manager: normalized, replacing: targets, organizationId: orgId,
                 onLateApply: { BookingReplaceNotices.reopenOvertime(targets, organizationId: orgId) }

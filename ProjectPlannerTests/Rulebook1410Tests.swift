@@ -204,17 +204,36 @@ final class Rulebook1410Tests: XCTestCase {
     }
 
     func testAReplaceSendsTheDeleteFollowUps() throws {
-        // Review 1.41 #1, #2: the signed-timesheet warning before, the overtime reopen notice after, on both stores.
+        // Review 1.41 #1, #2: the signed-timesheet question before (point 4), the overtime reopen notice after, on both stores.
         for path in ["Project Planner/Core/BookingStore.swift", "Project Planner/Core/ManagerScheduleStore.swift"] {
             let store = try source(path)
-            XCTAssertTrue(store.contains("await BookingReplaceNotices.warnIfOnSignedTimesheet(targets,"), path)
+            // Asked before either way of writing it: the queued one and the one the server confirms.
+            let asked = try XCTUnwrap(store.range(of: "if let stopped = await BookingReplaceNotices.stoppedOnSignedTimesheet("), path)
+            let queued = try XCTUnwrap(store.range(of: "OfflineOutboxStore.shared.enqueueReplaceBooking("), path)
+            let written = try XCTUnwrap(store.range(of: ".createBookingReplacing("), path)
+            XCTAssertLessThan(asked.lowerBound, queued.lowerBound, path)
+            XCTAssertLessThan(asked.lowerBound, written.lowerBound, path)
             XCTAssertTrue(store.contains("BookingReplaceNotices.reopenOvertime(targets, organizationId:"), path)
             XCTAssertTrue(store.contains("onLateApply: { BookingReplaceNotices.reopenOvertime(targets, organizationId:"), path)
         }
         let notices = try source("Project Planner/Core/Rulebook+BookingReplace.swift")
         XCTAssertTrue(notices.contains("OvertimeReopenNotice.labour(before: booking, after: nil, organizationId: organizationId)"))
         XCTAssertTrue(notices.contains("OvertimeReopenNotice.managerSite(before: booking, after: nil, organizationId: organizationId)"))
-        XCTAssertTrue(notices.contains("CanonicalBusinessEngine.bookingDeleteSignedTimesheetWarning("))
+        XCTAssertTrue(notices.contains("? nil : question.nothingSavedMessage"), "Cancel saves nothing")
+    }
+
+    /// Point 4: the question and its buttons are the script's; no signed sheet over the day asks nothing.
+    func testAReplaceOnASignedTimesheetAsksFirst() throws {
+        let unsigned: [String: Any] = ["userId": "u1", "startDayKey": "2026-11-16", "endDayKey": "2026-11-22"]
+        var exported = unsigned
+        exported["exportedAt"] = 1_760_000_000_000 as Double
+        let question = try XCTUnwrap(CanonicalBusinessEngine.bookingReplaceSignedTimesheetQuestion(dayKey: "2026-11-17", sheets: [unsigned, exported]))
+        XCTAssertTrue(question.message.hasSuffix("Replace the booking anyway?"))
+        XCTAssertEqual([question.confirmLabel, question.cancelLabel], ["OK", "Cancel"])
+        XCTAssertEqual(question.nothingSavedMessage, "Not replaced — nothing was saved.")
+        XCTAssertNil(CanonicalBusinessEngine.bookingReplaceSignedTimesheetQuestion(dayKey: "2026-11-17", sheets: [unsigned]))
+        XCTAssertNil(CanonicalBusinessEngine.bookingReplaceSignedTimesheetQuestion(dayKey: "2026-11-23", sheets: [exported]))
+        XCTAssertNil(CanonicalBusinessEngine.bookingReplaceSignedTimesheetQuestion(dayKey: "2026-11-17", sheets: []))
     }
 
     func testAReplacedBookingNoLongerOnThisPhoneReplacesNothing() throws {
