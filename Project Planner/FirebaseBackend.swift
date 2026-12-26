@@ -2960,7 +2960,9 @@ class FirebaseBackend: ObservableObject {
         print("🔥🔥🔥 DEBUG: Job types saved successfully to Firebase")
     }
     
-    func loadJobTypes(organizationId: String) async throws -> Set<String> {
+    /// The stored job types. Empty when the last one was deleted; nil when none were ever saved, or when they could not be
+    /// read (the caller keeps what it shows).
+    func loadJobTypes(organizationId: String) async throws -> Set<String>? {
         let orgId = try await ensureReadableOrganization(organizationId)
         print("🔥🔥🔥 DEBUG: loadJobTypes called for organization: \(orgId)")
         let docRef = db.collection("organizations").document(orgId).collection("settings").document("jobTypes")
@@ -2981,14 +2983,12 @@ class FirebaseBackend: ObservableObject {
         if doc.exists, let data = doc.data() {
             // RULEBOOK 1.8.0 §1: `parseJobTypesDocument` (strings, `{ name }` maps, comma lists; enum spellings read
             // as the canonical names).
-            let parsed = Set(CanonicalBusinessEngine.parseJobTypesDocument(data) ?? [])
-            if !parsed.isEmpty {
-                print("🔥🔥🔥 DEBUG: Loaded \(parsed.count) job types from Firebase")
-                return parsed
-            }
+            let parsed = CanonicalBusinessEngine.parseJobTypesDocument(data).map(Set.init)
+            print("🔥🔥🔥 DEBUG: Loaded \(parsed?.count ?? 0) job types from Firebase")
+            return parsed
         }
-        print("🔥🔥🔥 DEBUG: No job types found in Firebase, returning empty set")
-        return []
+        print("🔥🔥🔥 DEBUG: No job types document in Firebase")
+        return nil
     }
 
     // MARK: - Project Task Management

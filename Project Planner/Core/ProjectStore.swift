@@ -446,13 +446,11 @@ class ProjectStore: ObservableObject {
                             let recovered = jobTypesRecoveredFromWorks(merged)
                             // RULEBOOK 1.8.0 §1: `mergeJobTypeCatalogues` (stored list + names on live jobs + the
                             // restored defaults, canonical names). Fallback below only when the script did not answer.
-                            let storedTypes = firebaseJobTypes.isEmpty ? existingJobTypesBeforeLoad : firebaseJobTypes
-                            if let mergedTypes = CanonicalBusinessEngine.mergeJobTypeCatalogues(
-                                stored: Array(storedTypes),
-                                recovered: Array(recovered)
-                            ), !mergedTypes.isEmpty {
-                                self.jobTypes = Set(mergedTypes)
-                            } else if firebaseJobTypes.isEmpty {
+                            if let shown = Self.jobTypesShown(
+                                stored: firebaseJobTypes, onScreen: existingJobTypesBeforeLoad, onJobs: recovered
+                            ) {
+                                self.jobTypes = shown
+                            } else if firebaseJobTypes?.isEmpty ?? true {
                                 if !existingJobTypesBeforeLoad.isEmpty {
                                     self.jobTypes = existingJobTypesBeforeLoad.union(recovered)
                                     print("🔥🔥🔥 DEBUG: Firebase returned 0 job types, preserving \(self.jobTypes.count) in-memory/recovered types")
@@ -464,8 +462,8 @@ class ProjectStore: ObservableObject {
                                     print("🔥🔥🔥 DEBUG: No stored job types; seeding recommended defaults")
                                 }
                             } else {
-                                self.jobTypes = firebaseJobTypes.union(recovered)
-                                print("🔥🔥🔥 DEBUG: Loaded \(firebaseJobTypes.count) job types from Firebase (+ \(recovered.count) recovered)")
+                                self.jobTypes = (firebaseJobTypes ?? []).union(recovered)
+                                print("🔥🔥🔥 DEBUG: Loaded \(firebaseJobTypes?.count ?? 0) job types from Firebase (+ \(recovered.count) recovered)")
                             }
                         } catch {
                             let recovered = jobTypesRecoveredFromWorks(merged)
@@ -607,15 +605,23 @@ class ProjectStore: ObservableObject {
             document: { $0.collection("settings").document("jobTypes") }
         ) { [weak self] data, fromCache, _ in
             guard let self, let data, !fromCache else { return }
-            let stored = CanonicalBusinessEngine.parseJobTypesDocument(data) ?? []
-            guard !stored.isEmpty,
-                  let merged = CanonicalBusinessEngine.mergeJobTypeCatalogues(
-                    stored: stored,
-                    recovered: Array(self.jobTypesRecoveredFromWorks(self.projects))
-                  ), !merged.isEmpty else { return }
-            let next = Set(merged)
+            guard let next = Self.jobTypesShown(
+                stored: CanonicalBusinessEngine.parseJobTypesDocument(data).map(Set.init),
+                onScreen: self.jobTypes,
+                onJobs: self.jobTypesRecoveredFromWorks(self.projects)
+            ) else { return }
             if next != self.jobTypes { self.jobTypes = next }
         }
+    }
+
+    /// The job types to show (`mergeJobTypeCatalogues`): the stored list, the names on jobs and the standard ones. A stored
+    /// list with nothing in it is one whose last type was deleted, so nothing is kept from the screen then; `stored` nil is
+    /// "not known", and what is on screen stays. Nil when the script did not answer.
+    static func jobTypesShown(stored: Set<String>?, onScreen: Set<String>, onJobs: Set<String>) -> Set<String>? {
+        guard let merged = CanonicalBusinessEngine.mergeJobTypeCatalogues(
+            stored: Array(stored ?? onScreen), recovered: Array(onJobs)
+        ), !merged.isEmpty else { return nil }
+        return Set(merged)
     }
 
     /// RULEBOOK 1.10.0 §17: the job listeners follow the read plan (viewer, an operative's booked job ids).
