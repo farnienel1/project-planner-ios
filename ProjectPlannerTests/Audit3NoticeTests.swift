@@ -135,4 +135,41 @@ final class Audit3NoticeTests: XCTestCase {
         let settings = try source("Views/SettingsHubSupportViews.swift")
         XCTAssertTrue(settings.contains("await notificationService.refreshDeadlineAlerts()"))
     }
+
+    // MARK: 10. Switches changed elsewhere reach the phone's own alerts
+
+    func testAlertsAreSetAgainOnlyWhenTheStoredSwitchesAreOtherOnes() async {
+        let settings = AppSettingsStore()
+        var stored = settings.settings.notifications
+        stored.preferenceValues = ["qualificationExpiry": true]
+        var told = 0
+        let observer = NotificationCenter.default.addObserver(forName: .ownNotificationSwitchesDidChange, object: nil, queue: nil) { _ in told += 1 }
+        defer { NotificationCenter.default.removeObserver(observer) }
+
+        await settings.takeStoredNotificationSettings(stored)
+        XCTAssertEqual(told, 0, "this phone had no switches yet")
+        await settings.takeStoredNotificationSettings(stored)
+        XCTAssertEqual(told, 0, "the same switches")
+        stored.setCanonicalPreference("qualificationExpiry", enabled: false)
+        await settings.takeStoredNotificationSettings(stored)
+        XCTAssertEqual(told, 1, "switched off on the website")
+        XCTAssertFalse(settings.settings.notifications.canonicalPreferenceIsOn("qualificationExpiry"))
+    }
+
+    func testTheLiveDocumentBringsTheSwitchesUnlessThisPhonesOwnStillWait() throws {
+        let backend = try source("FirebaseBackend.swift")
+        let live = try part(from: "func observeCurrentUserDocument(", to: "\n    }\n", in: backend)
+        XCTAssertTrue(live.contains("if !fromCache { self?.takeLiveNotificationSwitches("))
+        let take = try part(from: "private func takeLiveNotificationSwitches(", to: "\n    }\n", in: backend)
+        XCTAssertTrue(take.contains("!OfflineOutboxStore.shared.hasPendingSync(entityId: \"notifications_\\(userId)\")"))
+        XCTAssertTrue(take.contains("post(name: .ownNotificationSwitchesRead"))
+        let service = try source("Core/NotificationService.swift")
+        let again = try part(from: "private func refreshOwnAlerts() async {", to: "\n    }\n", in: service)
+        for call in ["refreshDeadlineAlerts()", "refreshDailyMaterialCutOffReminder()", "refreshQualificationExpiryReminders()"] {
+            XCTAssertTrue(again.contains(call), call)
+        }
+        // The page keeps what the person is changing: it reads the settings once, when it opens.
+        let page = try source("Views/SettingsHubSupportViews.swift")
+        XCTAssertTrue(page.contains("guard !didLoad else { return }\n        draft = appSettings.settings.notifications"))
+    }
 }

@@ -70,6 +70,8 @@ class NotificationService: ObservableObject {
     private var signOutObserver: NSObjectProtocol?
     /// Every sign-out, also one Firebase made itself (`.userDidSignOut`): the person's own alerts leave this phone.
     private var ownAlertsSignOutObserver: NSObjectProtocol?
+    /// The person's switches were changed on the website or on another phone (`.ownNotificationSwitchesDidChange`).
+    private var ownSwitchesObserver: NSObjectProtocol?
     /// True once the ordered inbox query failed with `failed-precondition` (its index is missing): listen to the
     /// unordered query (`userId ==` only) and sort on the device, rather than show an empty inbox (web 1.16.0).
     private var inboxUsesUnorderedQuery = false
@@ -107,6 +109,15 @@ class NotificationService: ObservableObject {
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.removeOwnAlerts()
+            }
+        }
+        ownSwitchesObserver = NotificationCenter.default.addObserver(
+            forName: .ownNotificationSwitchesDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                await self?.refreshOwnAlerts()
             }
         }
     }
@@ -1972,6 +1983,15 @@ class NotificationService: ObservableObject {
             await self?.refreshDailyMaterialCutOffReminder()
             await self?.refreshQualificationExpiryReminders()
         }
+    }
+
+    /// The alerts this phone rings by itself, set again for the switches as they are now. No company open yet: they are
+    /// set once one is.
+    private func refreshOwnAlerts() async {
+        guard firebaseBackend?.currentOrganization != nil else { return }
+        await refreshDeadlineAlerts()
+        await refreshDailyMaterialCutOffReminder()
+        await refreshQualificationExpiryReminders()
     }
 
     /// The alerts this phone rings by itself (deadlines, qualification expiry, material cut-off) are of the person and

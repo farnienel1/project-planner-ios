@@ -78,6 +78,18 @@ class AppSettingsStore: ObservableObject {
         }
 
         NotificationCenter.default.addObserver(
+            forName: .ownNotificationSwitchesRead,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            guard let stored = notification.object as? NotificationSettings else { return }
+            Task { @MainActor [weak self] in
+                guard let self, stored.preferenceValues != self.settings.notifications.preferenceValues else { return }
+                await self.takeStoredNotificationSettings(stored)
+            }
+        }
+
+        NotificationCenter.default.addObserver(
             forName: .organizationMyScheduleOptionsDidChange,
             object: nil,
             queue: .main
@@ -161,14 +173,25 @@ class AppSettingsStore: ObservableObject {
         }
     }
 
+    /// The person's stored switches are the ones this phone goes by. When they are other ones than before, the alerts it
+    /// rings by itself are set again (`.ownNotificationSwitchesDidChange`).
+    func takeStoredNotificationSettings(_ stored: NotificationSettings) async {
+        let before = settings.notifications.preferenceValues
+        settings.notifications = stored
+        applyOrganizationMaterialCutOff()
+        await persistSettingsWithoutMyScheduleMerge()
+        // Nil: this phone had none yet, so no alert was decided by them.
+        if let before, before != stored.preferenceValues {
+            NotificationCenter.default.post(name: .ownNotificationSwitchesDidChange, object: nil)
+        }
+    }
+
     private func syncNotificationPreferencesFromFirebaseIfPossible() async {
         guard let backend = firebaseBackend,
               let userId = backend.currentUser?.uid else { return }
         do {
             if let remote = try await backend.loadUserNotificationPreferences(userId: userId) {
-                settings.notifications = remote
-                applyOrganizationMaterialCutOff()
-                await persistSettingsWithoutMyScheduleMerge()
+                await takeStoredNotificationSettings(remote)
             } else {
                 try await backend.saveUserNotificationPreferences(settings.notifications, userId: userId)
             }

@@ -4707,7 +4707,7 @@ class FirebaseBackend: ObservableObject {
         onChange: @escaping @MainActor (AppUser?) -> Void
     ) -> ListenerRegistration {
         let memo = CurrentUserSnapshotMemo()
-        return db.collection("users").document(userId).addSnapshotListener(includeMetadataChanges: true) { snapshot, error in
+        return db.collection("users").document(userId).addSnapshotListener(includeMetadataChanges: true) { [weak self] snapshot, error in
             if let error {
                 print("🔥🔥🔥 DEBUG: current user listen error: \(error.localizedDescription)")
                 return
@@ -4721,7 +4721,10 @@ class FirebaseBackend: ObservableObject {
             guard memo.shouldForward(data: data, fromCache: fromCache) else { return }
             var parsed = Self.parseAppUserDocument(userId: userId, data: data)
             parsed.readFromLocalCache = fromCache
-            Task { @MainActor in onChange(parsed) }
+            Task { @MainActor [weak self] in
+                if !fromCache { self?.takeLiveNotificationSwitches(data["notificationPreferences"] as? [String: Any], userId: userId) }
+                onChange(parsed)
+            }
         }
     }
     
@@ -6232,6 +6235,17 @@ class FirebaseBackend: ObservableObject {
     private func noteStoredNotificationSwitches(of doc: DocumentSnapshot, userId: String) {
         guard doc.exists, let data = doc.data() else { return }
         storedNotificationSwitches = (userId: userId, stored: data["notificationPreferences"] as? [String: Any] ?? [:])
+    }
+
+    /// The switches as the live document has them, also when they were changed on the website or on another phone. Not
+    /// while this phone still has switches of its own waiting to be sent: those stand until they are.
+    private func takeLiveNotificationSwitches(_ raw: [String: Any]?, userId: String) {
+        guard let raw, currentUser?.uid == userId,
+              !OfflineOutboxStore.shared.hasPendingSync(entityId: "notifications_\(userId)") else { return }
+        if let known = storedNotificationSwitches, known.userId == userId,
+           NSDictionary(dictionary: known.stored).isEqual(NSDictionary(dictionary: raw)) { return }
+        storedNotificationSwitches = (userId: userId, stored: raw)
+        NotificationCenter.default.post(name: .ownNotificationSwitchesRead, object: notificationSettingsFromFirestore(raw))
     }
 
     /// Switches this phone saved or queued are what the next change of them starts from.

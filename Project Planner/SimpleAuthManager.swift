@@ -9,6 +9,10 @@ extension Notification.Name {
     static let organizationDidLoad = Notification.Name("organizationDidLoad")
     static let organizationMyScheduleOptionsDidChange = Notification.Name("organizationMyScheduleOptionsDidChange")
     static let organizationMaterialCutOffDidChange = Notification.Name("organizationMaterialCutOffDidChange")
+    /// The signed-in person's stored notification switches arrived with their live document (`object`: `NotificationSettings`).
+    static let ownNotificationSwitchesRead = Notification.Name("ownNotificationSwitchesRead")
+    /// The switches this phone goes by are other ones now: changed on the website or on another phone.
+    static let ownNotificationSwitchesDidChange = Notification.Name("ownNotificationSwitchesDidChange")
     static let syncOfflineChanges = Notification.Name("syncOfflineChanges")
 }
 
