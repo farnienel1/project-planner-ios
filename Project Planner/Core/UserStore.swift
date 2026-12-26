@@ -3524,11 +3524,14 @@ class UserStore: ObservableObject {
                     previousMobile: before.mobileNumber,
                     operativeStore: opStore
                 )
+                // 1.195.0: a number nobody changed stays on the row of somebody of another company: it may be the only one
+                // this company has of them.
+                let keepsRowMobile = before.otherCompanyDetails != nil && (before.mobileNumber ?? "") == (mobileOut ?? "")
                 for mi in opStore.managers.indices where followers.managerRowIds.contains(opStore.managers[mi].firestoreDocumentId) {
                     opStore.managers[mi].email = savedEmail
                     opStore.managers[mi].firstName = trimmedFirst
                     opStore.managers[mi].lastName = trimmedSurname
-                    opStore.managers[mi].mobileNumber = mobileOut ?? ""
+                    if !keepsRowMobile { opStore.managers[mi].mobileNumber = mobileOut ?? "" }
                     opStore.managers[mi].updatedAt = Date()
                 }
                 if !followers.managerRowIds.isEmpty { do {
@@ -3538,7 +3541,7 @@ class UserStore: ObservableObject {
                         firstName: trimmedFirst,
                         lastName: trimmedSurname,
                         email: savedEmail,
-                        mobileNumber: mobileOut ?? ""
+                        mobileNumber: keepsRowMobile ? nil : mobileOut ?? ""
                     )
                 } catch {
                     print("🔥🔥🔥 DEBUG: manager identity update skipped: \(error.localizedDescription)")
@@ -3904,9 +3907,21 @@ class UserStore: ObservableObject {
              /// RULEBOOK 1.174.0 §11 `homeCompanyEditRefusal`: what stops this save of a person from the open company, or nil.
              /// Each save asks before it writes. The person's own company is the one their account names, read now when
              /// this device does not hold it.
+             /// 1.195.0: a detail the open company keeps of them itself (`memberDetailsWrites`) is no change of their account;
+             /// it is refused only while this company's record of them is not read, or by who may not change it here.
              func otherCompanyEditRefusal(of user: AppUser, changedFields: [String]) async -> String? {
                  guard let firebaseBackend, !changedFields.isEmpty else { return nil }
-                 let home = await firebaseBackend.homeOrganizationForNameEdit(userId: user.id, known: user.storedOrganizationId)
+                 // The signed-in person's profile can be the open company's membership, which does not name their own.
+                 let own = user.id == currentUser?.id ? firebaseBackend.sharedUserOrganizationId : nil
+                 let home = await firebaseBackend.homeOrganizationForNameEdit(userId: user.id, known: own ?? user.storedOrganizationId)
+                 var changedFields = changedFields
+                 do {
+                     let asked = Dictionary(changedFields.map { ($0, true as Any) }, uniquingKeysWith: { first, _ in first })
+                     if let split = try firebaseBackend.memberDetailsSplit(userId: user.id, homeOrganizationId: home, payload: asked) {
+                         if let refusal = firebaseBackend.memberDetailsRefusal(split, userId: user.id, homeOrganizationId: home) { return refusal }
+                         changedFields = split.account.keys.sorted()
+                     }
+                 } catch { return error.localizedDescription }
                  return CanonicalBusinessEngine.homeCompanyEditRefusal(
                      organizationId: firebaseBackend.currentOrganization?.firestoreDocumentId,
                      homeOrganizationId: home,
@@ -4843,6 +4858,11 @@ class UserStore: ObservableObject {
         guard let firebaseBackend = firebaseBackend else { return false }
         guard let orgId = firebaseBackend.currentOrganization?.firestoreDocumentId else {
             errorMessage = "No organization loaded."
+            return false
+        }
+        // Before the picture is sent: details that were not read, or that this person may not change here (1.195.0).
+        if let refusal = await otherCompanyEditRefusal(of: user, changedFields: ["profilePhotoURL", "profilePhotoUpdatedAt"]) {
+            errorMessage = refusal
             return false
         }
         do {

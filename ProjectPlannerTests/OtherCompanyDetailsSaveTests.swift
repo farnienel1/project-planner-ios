@@ -1,0 +1,106 @@
+import FirebaseFirestore
+import XCTest
+@testable import Project_Planner
+
+/// RULEBOOK 1.195.0 §11 on iOS: what is saved of somebody whose own company is another one. Their details go on this
+/// company's record of them (`memberDetailsWrites`) and their switches on their membership here
+/// (`orgMembershipWriteFields`), never on their account. For everybody else each save is what it was. Expected values
+/// were checked in node against the packed `canonical-business.js`.
+@MainActor
+final class OtherCompanyDetailsSaveTests: XCTestCase {
+    private let open = "TEST-open"
+
+    override func setUp() {
+        super.setUp()
+        OtherCompanyDetails.held = HeldMemberDetails(organizationId: open)
+        OtherCompanyDetails.held.answered([], fromCache: false, remembered: nil, offline: false)
+    }
+
+    override func tearDown() {
+        OtherCompanyDetails.held = HeldMemberDetails()
+        super.tearDown()
+    }
+
+    private func person(home: String?) -> AppUser {
+        var user = LogicFixtures.selfEmployedUser(id: "U-VIS", email: "visitor@site.example")
+        user.organizationId = open
+        user.storedOrganizationId = home
+        user.mobileNumber = "07 ACCOUNT"
+        return OtherCompanyDetails.lay(user, organizationId: open, home: home)
+    }
+
+    private func split(_ payload: [String: Any], home: String? = "TEST-B", writer: String = "U-ADM", isAdmin: Bool = true) throws -> MemberDetailsSplit {
+        try XCTUnwrap(CanonicalBusinessEngine.memberDetailsWrites(
+            organizationId: open, homeOrganizationId: home, userId: "U-VIS", payload: payload,
+            writerUserId: writer, writerIsAdmin: isAdmin
+        ))
+    }
+
+    // MARK: Where a detail goes
+
+    func testADetailGoesOnThisCompanysRecordAndNoneOnTheAccount() throws {
+        let trade = try split(["tradeTypePreset": "Joiner", "tradeTypeCustom": FieldValue.delete(), "updatedAt": Timestamp(date: Date())])
+        XCTAssertTrue(trade.account.isEmpty, "the account is not written, its metadata neither")
+        XCTAssertEqual(trade.record?.path, "organizations/\(open)/memberDetails/U-VIS")
+        XCTAssertEqual(trade.record?.fields["tradeTypePreset"] as? String, "Joiner")
+        XCTAssertTrue(trade.record?.fields["tradeTypeCustom"] is FieldValue)
+        XCTAssertEqual(trade.record?.fields["updatedBy"] as? String, "U-ADM")
+        XCTAssertEqual(trade.record?.fields["updatedFrom"] as? String, "ios")
+
+        for payload in [["annualLeaveDaysPerYear": 12.0], ["employmentStartDate": "2026-05-01"], ["annualLeaveEnabled": true],
+                        ["timesheetsEnabled": false], ["mobileNumber": "07 HERE"]] as [[String: Any]] {
+            let write = try split(payload)
+            XCTAssertTrue(write.account.isEmpty)
+            XCTAssertNotNil(write.record?.fields[payload.keys.first ?? ""])
+            XCTAssertEqual(write.refused, [])
+        }
+        let named = try split(["firstName": "TEST-Jo", "mobileNumber": "07 HERE"])
+        XCTAssertEqual(named.account.keys.sorted(), ["firstName"])
+        XCTAssertNil(named.record?.fields["firstName"])
+    }
+
+    func testOnlyAnAdminOrThePersonsOwnThree() throws {
+        XCTAssertEqual(try split(["tradeTypePreset": "Joiner"], writer: "U-MGR", isAdmin: false).refused, ["tradeTypePreset"])
+        XCTAssertNil(try split(["tradeTypePreset": "Joiner"], writer: "U-MGR", isAdmin: false).record)
+        let photo = try split(["profilePhotoURL": "https://photo.example/here", "profilePhotoUpdatedAt": FieldValue.serverTimestamp()], writer: "U-VIS", isAdmin: false)
+        XCTAssertEqual(photo.refused, [])
+        XCTAssertTrue(photo.record?.fields["profilePhotoUpdatedAt"] is FieldValue)
+        XCTAssertEqual(try split(["annualLeaveEnabled": true], writer: "U-VIS", isAdmin: false).refused, ["annualLeaveEnabled"])
+    }
+
+    func testASaveOfAColleagueIsAsItWas() throws {
+        let write = try split(["mobileNumber": "07 NEW", "tradeTypeCustom": FieldValue.delete(), "updatedAt": Timestamp(date: Date())], home: open)
+        XCTAssertNil(write.record)
+        XCTAssertEqual(write.refused, [])
+        XCTAssertEqual(write.account.keys.sorted(), ["mobileNumber", "tradeTypeCustom", "updatedAt"])
+        XCTAssertTrue(write.account["tradeTypeCustom"] is FieldValue)
+        XCTAssertTrue(write.account["updatedAt"] is Timestamp)
+    }
+
+    /// Every partial save of a detail in `FirebaseBackend` asks where it goes.
+    func testEveryWriterOfADetailAsks() throws {
+        let backend = try source("Project Planner/FirebaseBackend.swift")
+        for marker in ["func patchOwnUserTimesheetsEnabled(", "func updateAnnualLeaveEntitlement(", "func updateEmploymentStartDate(",
+                       "func updateAnnualLeaveEnabled(", "func updateUserProfilePhotoURL(", "func updateUserStaffTradeMetadata("] {
+            let save = try XCTUnwrap(AddUserSavedDataGuardTests.declaration(startingAt: marker, in: backend), marker)
+            XCTAssertTrue(save.contains("updateUserFields("), marker)
+            XCTAssertFalse(save.contains(".updateData("), marker)
+        }
+        let identity = try XCTUnwrap(AddUserSavedDataGuardTests.declaration(startingAt: "func patchUserIdentity(", in: backend))
+        XCTAssertTrue(identity.contains("memberDetailsRoute("))
+    }
+
+    /// A changed number is asked about before the first write.
+    func testEditUserAsksAboutTheNumberFirst() throws {
+        let editor = try source("Project Planner/Views/ManageUsersView.swift")
+        let save = try XCTUnwrap(AddUserSavedDataGuardTests.declaration(startingAt: "private func runPersistUserEdits(", in: editor))
+        let asked = try XCTUnwrap(save.range(of: "(mobileChanged ? [\"mobileNumber\"] : [])) {"))
+        let firstWrite = try XCTUnwrap(save.range(of: "await userStore.updateUserPermissions("))
+        XCTAssertLessThan(asked.lowerBound, firstWrite.lowerBound)
+    }
+
+    private func source(_ path: String) throws -> String {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        return try String(contentsOf: root.appendingPathComponent(path), encoding: .utf8)
+    }
+}

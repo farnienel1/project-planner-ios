@@ -234,7 +234,12 @@ extension FirebaseBackend {
     /// profile). A users half left with nothing but write metadata is not sent.
     func updateUserDocumentWithPayProfile(userId: String, payload: [String: Any]) async throws {
         let batch = db.batch()
-        let shared = CanonicalBusinessEngine.sharedDocumentPayWrite(payload, privatePay: payKeptInCompanyProfile(userId: userId))
+        // RULEBOOK 1.195.0 §11: the details of somebody of another company go on the open company's record of them.
+        let details = try await memberDetailsRoute(userId: userId, payload: payload)
+        if let record = details?.record { batch.setData(record.fields, forDocument: db.document(record.path), merge: true) }
+        let shared = CanonicalBusinessEngine.sharedDocumentPayWrite(
+            details?.account ?? payload, privatePay: payKeptInCompanyProfile(userId: userId)
+        )
         if Self.hasFieldsBesidesMetadata(shared) {
             batch.updateData(shared, forDocument: db.collection("users").document(userId))
         }

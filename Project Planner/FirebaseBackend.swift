@@ -4333,20 +4333,21 @@ class FirebaseBackend: ObservableObject {
             firstName: String,
             lastName: String,
             email: String,
-            mobileNumber: String
+            mobileNumber: String?
         ) async throws {
             let orgId = normalizedOrganizationId(organizationId)
             let next = email.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
             guard !orgId.isEmpty, !next.isEmpty else { return }
             let managers = db.collection("organizations").document(orgId).collection("managers")
             for rowId in rowIds.sorted() where !rowId.isEmpty && !rowId.contains("/") {
-                try await managers.document(rowId).updateData([
+                var fields: [String: Any] = [
                     "firstName": firstName,
                     "lastName": lastName,
                     "email": next,
-                    "mobileNumber": mobileNumber,
                     "updatedAt": Timestamp(date: Date())
-                ])
+                ]
+                if let mobileNumber { fields["mobileNumber"] = mobileNumber }
+                try await managers.document(rowId).updateData(fields)
             }
             print("🔥🔥🔥 DEBUG: Updated \(rowIds.count) existing manager document(s)")
         }
@@ -7038,7 +7039,13 @@ class FirebaseBackend: ObservableObject {
         }
         let batch = db.batch()
         var writes = 0
-        if !changes.isEmpty {
+        // RULEBOOK 1.195.0 §11: in a company that is not their own the mobile number is that company's, on its record.
+        let details = changes.isEmpty ? nil : try await memberDetailsRoute(
+            userId: userId, payload: WriteMetadata.stamped(changes, userId: auth.currentUser?.uid)
+        )
+        if let details {
+            if addMemberDetails(details, to: batch, userId: userId) { writes += 1 }
+        } else if !changes.isEmpty {
             batch.updateData(WriteMetadata.stamped(changes, userId: auth.currentUser?.uid), forDocument: db.collection("users").document(userId))
             writes += 1
         }
@@ -7056,7 +7063,7 @@ class FirebaseBackend: ObservableObject {
             try await batch.commit()
         } catch {
             // A refused home-company entry removal must not lose the users document edit: retry without it.
-            if let plan, plan.deleteEntry, !changes.isEmpty {
+            if let plan, plan.deleteEntry, details == nil, !changes.isEmpty {
                 try await db.collection("users").document(userId)
                     .updateData(WriteMetadata.stamped(changes, userId: auth.currentUser?.uid))
                 return
@@ -7150,7 +7157,7 @@ class FirebaseBackend: ObservableObject {
                 userInfo: [NSLocalizedDescriptionKey: "Timesheets setting needs a user id."]
             )
         }
-        try await db.collection("users").document(trimmed).updateData([
+        try await updateUserFields(userId: trimmed, [
             "timesheetsEnabled": enabled,
             "updatedAt": Timestamp(date: Date())
         ])
@@ -7307,15 +7314,16 @@ class FirebaseBackend: ObservableObject {
             payload["annualLeaveYearAllowanceKey"] = yearAllowanceKey
         }
         guard payload.keys.contains(where: { $0 != "updatedAt" }) else { return }
-        try await db.collection("users").document(userId).updateData(payload)
+        try await updateUserFields(userId: userId, payload)
     }
 
     /// Patch-only: show or hide annual leave in the app. Does not write organizationId.
     /// RULEBOOK 1.13.0 §4.4: `users/{uid}.employmentStartDate` (`YYYY-MM-DD`), or deleted when blank.
     func updateEmploymentStartDate(userId: String, dayKey: String?) async throws {
         let value: Any = dayKey.map { $0 as Any } ?? FieldValue.delete()
-        try await db.collection("users").document(userId)
-            .updateData(WriteMetadata.stamped(["employmentStartDate": value], userId: auth.currentUser?.uid))
+        try await updateUserFields(
+            userId: userId, WriteMetadata.stamped(["employmentStartDate": value], userId: auth.currentUser?.uid)
+        )
     }
 
     func updateAnnualLeaveEnabled(userId: String, enabled: Bool) async throws {
@@ -7323,7 +7331,7 @@ class FirebaseBackend: ObservableObject {
             "annualLeaveEnabled": enabled,
             "updatedAt": Timestamp(date: Date()),
         ]
-        try await db.collection("users").document(userId).updateData(payload)
+        try await updateUserFields(userId: userId, payload)
     }
 
     /// Employment fields only, plus `updatedAt`. Does not write organizationId.
@@ -7440,8 +7448,7 @@ class FirebaseBackend: ObservableObject {
             payload["profilePhotoURL"] = FieldValue.delete()
         }
         payload["profilePhotoUpdatedAt"] = FieldValue.serverTimestamp()
-        try await db.collection("users").document(userId)
-            .updateData(WriteMetadata.stamped(payload, userId: auth.currentUser?.uid))
+        try await updateUserFields(userId: userId, WriteMetadata.stamped(payload, userId: auth.currentUser?.uid))
     }
 
     func updateUserStaffTradeMetadata(userId: String, tradeTypePreset: String?, tradeTypeCustom: String?) async throws {
@@ -7460,7 +7467,7 @@ class FirebaseBackend: ObservableObject {
         } else {
             payload["tradeTypeCustom"] = FieldValue.delete()
         }
-        try await db.collection("users").document(userId).updateData(payload)
+        try await updateUserFields(userId: userId, payload)
     }
 
     /// `payBasis` plus exactly one of `dayRate` / `hourlyRate`, the other deleted (RULEBOOK §8, `exclusiveRates`).

@@ -4676,8 +4676,9 @@ struct EditUserView: View {
         )
         let emailChanged = canEditIdentityDetails && identityDirty && !isGhostProfile
             && StaffEmailIdentity.emailKey(editEmail) != StaffEmailIdentity.emailKey(opened.email)
+        let mobileChanged = canEditIdentityDetails && identityDraft.mobile != UserIdentityDraft(opened).mobile
         // RULEBOOK 1.187.0 §11 (92): somebody of another company keeps the email of their own company.
-        if let refusal = await userStore.otherCompanyEditRefusal(of: subjectUser, changedFields: changedAccountFields + (emailChanged ? ["email"] : [])) {
+        if let refusal = await userStore.otherCompanyEditRefusal(of: subjectUser, changedFields: changedAccountFields + (emailChanged ? ["email"] : []) + (mobileChanged ? ["mobileNumber"] : [])) {
             await MainActor.run {
                 isUpdating = false
                 saveErrorMessage = refusal
