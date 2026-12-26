@@ -3132,6 +3132,15 @@ class FirebaseBackend: ObservableObject {
         return saved
     }
 
+    /// `form`, opened as `opened`, over the task as it is `now` (`taskEditFields`, as the save does it).
+    static func projectTask(_ form: ProjectTask, openedAs opened: ProjectTask, over now: ProjectTask) -> ProjectTask? {
+        guard let stored = projectTaskFields(now, organizationId: ""),
+              let openedFields = projectTaskFields(opened, organizationId: ""),
+              let next = projectTaskFields(form, organizationId: ""),
+              let edit = CanonicalBusinessEngine.taskEditFields(stored: stored, opened: openedFields, next: next) else { return nil }
+        return projectTask(documentId: WorkDocumentKeys.storedId(for: now.id), stored: stored, edit: edit.fields)
+    }
+
     /// The stored task with an edit's fields on it (`NSNull`: the field goes), as every screen reads it.
     static func projectTask(documentId: String, stored: [String: Any], edit: [String: Any], now: Date = Date()) -> ProjectTask? {
         var document = stored.merging(edit) { _, new in new }.filter { !($0.value is NSNull) }

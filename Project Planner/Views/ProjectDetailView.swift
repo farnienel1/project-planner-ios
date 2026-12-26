@@ -5646,8 +5646,8 @@ struct TaskCompletionPopupView: View {
     let task: ProjectTask
     @Binding var isPresented: Bool
     /// The task as this step opened, then who completed it, photos, files and notes. completionNotes may be nil or empty
-    /// when the user leaves notes blank.
-    let onComplete: (ProjectTask, String, [String], [String], String?) -> Void
+    /// when the user leaves notes blank. Nil when it was saved, else why not: this step then stays open.
+    let onComplete: (ProjectTask, String, [String], [String], String?) async -> String?
     
     @EnvironmentObject var firebaseBackend: FirebaseBackend
     @EnvironmentObject var userStore: UserStore
@@ -5670,11 +5670,16 @@ struct TaskCompletionPopupView: View {
     /// The task as it was when this step opened, kept while a colleague saves it: only what differs from it is this
     /// person's change (RULEBOOK 1.174.0 §34 `taskEditFields`), so a photo added meanwhile is never read as taken off.
     @State private var displayTask: ProjectTask
+    /// Photos and files already sent up by a press whose save was refused: the next press uses them, never sends them twice.
+    @State private var uploadedImages: [UUID: String] = [:]
+    @State private var uploadedFiles: [URL: String] = [:]
+    /// After a refused save this step follows the task as it is now (`takeTaskAsItIsNow`).
+    @State private var followsTask = false
 
     init(
         task: ProjectTask,
         isPresented: Binding<Bool>,
-        onComplete: @escaping (ProjectTask, String, [String], [String], String?) -> Void
+        onComplete: @escaping (ProjectTask, String, [String], [String], String?) async -> String?
     ) {
         self.task = task
         self._isPresented = isPresented
@@ -5855,6 +5860,9 @@ struct TaskCompletionPopupView: View {
             .onAppear {
                 draftCompletedItemIds = Set(displayTask.completedItemIds)
                 completionNotes = displayTask.completionNotes ?? ""
+            }
+            .onChange(of: taskInTheList) { _, _ in
+                if followsTask, !isUploading { takeTaskAsItIsNow() }
             }
         }
     }
@@ -6173,6 +6181,21 @@ struct TaskCompletionPopupView: View {
         }
     }
     
+    private var taskInTheList: ProjectTask? { taskStore.tasks.first(where: { $0.id == task.id }) }
+
+    /// After a refused save: the task as it is now, with this person's own ticks and notes still on it (`taskEditFields`,
+    /// as the save itself does), so a checklist line somebody added meanwhile is here to tick.
+    private func takeTaskAsItIsNow() {
+        guard let now = taskInTheList else { return }
+        var draft = displayTask
+        draft.completedItemIds = Array(draftCompletedItemIds)
+        draft.completionNotes = completionNotes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : completionNotes
+        guard let merged = FirebaseBackend.projectTask(draft, openedAs: displayTask, over: now) else { return }
+        draftCompletedItemIds = Set(merged.completedItemIds)
+        completionNotes = merged.completionNotes ?? ""
+        displayTask = now
+    }
+
     private func save(complete: Bool) {
         if complete && !markCompleteEnabled { return }
         isUploading = true
@@ -6187,12 +6210,16 @@ struct TaskCompletionPopupView: View {
             
             do {
                 for captured in selectedImages {
-                    let stamped = StorageUploadPolicy.stampedProofPhoto(captured.image, takenAt: captured.capturedAt)
-                    imageURLs.append(try await uploadImage(stamped))
+                    if uploadedImages[captured.id] == nil {
+                        let stamped = StorageUploadPolicy.stampedProofPhoto(captured.image, takenAt: captured.capturedAt)
+                        uploadedImages[captured.id] = try await uploadImage(stamped)
+                    }
+                    if let url = uploadedImages[captured.id] { imageURLs.append(url) }
                     uploadProgress += 1.0 / Double(totalUploads)
                 }
                 for file in selectedFiles {
-                    fileURLs.append(try await uploadFile(file))
+                    if uploadedFiles[file] == nil { uploadedFiles[file] = try await uploadFile(file) }
+                    if let url = uploadedFiles[file] { fileURLs.append(url) }
                     uploadProgress += 1.0 / Double(totalUploads)
                 }
             } catch {
@@ -6209,9 +6236,15 @@ struct TaskCompletionPopupView: View {
             let notesTrim = completionNotes.trimmingCharacters(in: .whitespacesAndNewlines)
             let notesOut: String? = notesTrim.isEmpty ? nil : notesTrim
             if complete {
-                await MainActor.run {
-                    isUploading = false
-                    onComplete(displayTask, completedBy, imageURLs, fileURLs, notesOut)
+                // Owner, 26 Dec, point 1: this step closes once the task is saved. A refused save keeps it open with the
+                // reason, the notes and the photos.
+                let refusal = await onComplete(displayTask, completedBy, imageURLs, fileURLs, notesOut)
+                isUploading = false
+                if let refusal {
+                    followsTask = true
+                    takeTaskAsItIsNow()
+                    validationMessage = refusal
+                } else {
                     isPresented = false
                 }
                 return
@@ -6224,7 +6257,7 @@ struct TaskCompletionPopupView: View {
             updatedTask.completionFiles = fileURLs
             updatedTask.completionNotes = notesOut
             updatedTask.updatedAt = Date()
-            let ok = await taskStore.updateTaskReportingError(updatedTask, opened: displayTask)
+            let ok = await taskStore.updateTaskReportingError(updatedTask, opened: displayTask, listWaits: true)
             
             await MainActor.run {
                 isUploading = false
@@ -6233,7 +6266,10 @@ struct TaskCompletionPopupView: View {
                     selectedFiles.removeAll()
                     isPresented = false
                 } else {
-                    validationMessage = taskStore.lastWriteError
+                    let refusal = taskStore.lastWriteError
+                    followsTask = true
+                    takeTaskAsItIsNow()
+                    validationMessage = refusal
                 }
                 Feedback.saved(ok)
             }
@@ -6836,9 +6872,7 @@ struct CompletedTaskDetailView: View {
                     task: displayTask,
                     isPresented: $showingCarryOut,
                     onComplete: { opened, completedBy, images, files, notes in
-                        Task {
-                            await applyCompletion(of: opened, completedBy: completedBy, images: images, files: files, notes: notes)
-                        }
+                        await applyCompletion(of: opened, completedBy: completedBy, images: images, files: files, notes: notes)
                     }
                 )
                 .environmentObject(firebaseBackend)
@@ -7327,12 +7361,11 @@ struct CompletedTaskDetailView: View {
     }
 
     /// `opened` is the task as the complete step opened it: a photo a colleague added meanwhile stays (`taskEditFields`).
-    private func applyCompletion(of opened: ProjectTask, completedBy: String, images: [String], files: [String], notes: String?) async {
+    /// Nil when it was saved, else why not: the complete step stays open with it and nobody is told.
+    private func applyCompletion(of opened: ProjectTask, completedBy: String, images: [String], files: [String], notes: String?) async -> String? {
         // RULEBOOK 1.89.0 §34: who and when from `taskStatusChangeFields`; ticks are the real items (F25), older kept.
         guard var updatedTask = TaskRulebook.applyingStatus(.completed, to: opened, by: completedBy) else {
-            actionError = "Couldn't save. The app's rules did not load — close and reopen the app, then try again."
-            Feedback.saved(false)
-            return
+            return refused("Couldn't save. The app's rules did not load — close and reopen the app, then try again.")
         }
         var ticks = updatedTask.completedItemIds
         for item in updatedTask.items where !ticks.contains(item.id) { ticks.append(item.id) }
@@ -7341,13 +7374,20 @@ struct CompletedTaskDetailView: View {
         updatedTask.completionFiles = files
         updatedTask.completionNotes = notes
         updatedTask.updatedAt = Date()
-        guard await taskStore.updateTaskReportingError(updatedTask, opened: opened) else {
-            actionError = taskStore.lastWriteError
-            Feedback.saved(false)
-            return
+        guard await taskStore.updateTaskReportingError(updatedTask, opened: opened, listWaits: true) else {
+            return refused(taskStore.lastWriteError
+                ?? TaskRulebook.copy("errors", "saveFailed", fallback: "The task wasn't saved. Check your connection and try again."))
         }
         Feedback.saved(true)
-        await notificationService.notifyTaskCompleted(task: updatedTask, completedBy: completedBy)
+        Task { await notificationService.notifyTaskCompleted(task: updatedTask, completedBy: completedBy) }
+        return nil
+    }
+
+    /// The complete step shows why it was not saved; closed meanwhile, this screen does.
+    private func refused(_ reason: String) -> String {
+        if !showingCarryOut { actionError = reason }
+        Feedback.saved(false)
+        return reason
     }
 }
 

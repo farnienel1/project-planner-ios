@@ -782,7 +782,7 @@ private struct MyTasksRedesignTaskCard: View {
                 task: resolvedTask,
                 isPresented: $showingCarryOut,
                 onComplete: { opened, completedBy, images, files, notes in
-                    Task { await applyTaskCompletion(of: opened, completedBy: completedBy, images: images, files: files, notes: notes) }
+                    await applyTaskCompletion(of: opened, completedBy: completedBy, images: images, files: files, notes: notes)
                 }
             )
             .environmentObject(firebaseBackend)
@@ -793,13 +793,12 @@ private struct MyTasksRedesignTaskCard: View {
     }
 
     /// `opened` is the task as the complete step opened it: a photo a colleague added meanwhile stays (`taskEditFields`).
-    private func applyTaskCompletion(of opened: ProjectTask, completedBy: String, images: [String], files: [String], notes: String?) async {
+    /// Nil when it was saved, else why not: the complete step stays open with it and nobody is told.
+    private func applyTaskCompletion(of opened: ProjectTask, completedBy: String, images: [String], files: [String], notes: String?) async -> String? {
         // RULEBOOK 1.89.0 §34: who and when come from `taskStatusChangeFields`; ticks are the task's real items only
         // (F25), older ticks kept.
         guard var updatedTask = TaskRulebook.applyingStatus(.completed, to: opened, by: completedBy) else {
-            actionError = "Couldn't save. The app's rules did not load — close and reopen the app, then try again."
-            Feedback.saved(false)
-            return
+            return refused("Couldn't save. The app's rules did not load — close and reopen the app, then try again.")
         }
         var ticks = updatedTask.completedItemIds
         for item in updatedTask.items where !ticks.contains(item.id) { ticks.append(item.id) }
@@ -808,13 +807,20 @@ private struct MyTasksRedesignTaskCard: View {
         updatedTask.completionFiles = files
         updatedTask.completionNotes = notes
         updatedTask.updatedAt = Date()
-        guard await taskStore.updateTaskReportingError(updatedTask, opened: opened) else {
-            actionError = taskStore.lastWriteError
-            Feedback.saved(false)
-            return
+        guard await taskStore.updateTaskReportingError(updatedTask, opened: opened, listWaits: true) else {
+            return refused(taskStore.lastWriteError
+                ?? TaskRulebook.copy("errors", "saveFailed", fallback: "The task wasn't saved. Check your connection and try again."))
         }
         Feedback.saved(true)
-        await notificationService.notifyTaskCompleted(task: updatedTask, completedBy: completedBy)
+        Task { await notificationService.notifyTaskCompleted(task: updatedTask, completedBy: completedBy) }
+        return nil
+    }
+
+    /// The complete step shows why it was not saved; closed meanwhile, this screen does.
+    private func refused(_ reason: String) -> String {
+        if !showingCarryOut { actionError = reason }
+        Feedback.saved(false)
+        return reason
     }
 
     @ViewBuilder

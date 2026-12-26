@@ -20,6 +20,9 @@ struct CreateClientView: View {
     @State private var isLoading = false
     @State private var showingAlert = false
     @State private var alertMessage = ""
+    @State private var saveRefusal: String?
+    /// One client per open form: pressing Create Client again after a refused save never makes a second one.
+    @State private var newClientId = UUID()
     
     var body: some View {
         NavigationView {
@@ -91,6 +94,12 @@ struct CreateClientView: View {
             } message: {
                 Text(alertMessage)
             }
+            .alert("Not saved", isPresented: Binding(get: { saveRefusal != nil }, set: { if !$0 { saveRefusal = nil } })) {
+                Button("OK", role: .cancel) { saveRefusal = nil }
+                    .accessibilityIdentifier("createClient.notSavedOk")
+            } message: {
+                Text(saveRefusal ?? "")
+            }
         }
     }
     
@@ -108,6 +117,7 @@ struct CreateClientView: View {
         
         // Create a simple client with the provided information
         let newClient = Client(
+            id: newClientId,
             name: clientName.trimmingCharacters(in: .whitespacesAndNewlines),
             contactPerson: nil,
             email: clientEmail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : clientEmail.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -117,16 +127,17 @@ struct CreateClientView: View {
         
         // Add the client to the store
         Task {
-            await projectStore.addClient(newClient)
-            onCreated?(newClient)
-            
-            DispatchQueue.main.async {
-                isLoading = false
+            let refusal = await projectStore.addClient(newClient)
+            isLoading = false
+            // A failed save is shown and what was typed stays; the form that opened this one gets the client once it is saved.
+            if let refusal {
+                saveRefusal = refusal
+            } else {
+                onCreated?(newClient)
                 alertMessage = "Client '\(newClient.name)' has been created successfully!"
                 showingAlert = true
             }
-            // Local result: addClient reports no failure; the store keeps and retries the write.
-            Feedback.saved(true)
+            Feedback.saved(refusal: refusal)
         }
     }
 }

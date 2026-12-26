@@ -192,6 +192,9 @@ class ProjectTaskStore: ObservableObject {
         .sorted { $0.createdAt > $1.createdAt }
     }
     
+    /// Saves a new task. Throws when it was not saved, with the reason the form shows: the task then leaves this phone
+    /// again, so what the form still holds is the only copy (owner, 26 Dec, point 1). A task whose save has no answer yet
+    /// when the app closes stays, as before (`unconfirmedNewTasks`).
     func addTask(_ task: ProjectTask) async throws {
         // Check task limit (500 per project)
         let projectTaskCount = tasks(for: task.projectId, includeCompleted: true).count
@@ -202,12 +205,20 @@ class ProjectTaskStore: ObservableObject {
         // RULEBOOK 1.10.0 §13: a new task stores who created it (`createdByUserId`, the signed-in account).
         var task = task
         if (task.createdByUserId ?? "").isEmpty { task.createdByUserId = firebaseBackend?.currentUser?.uid }
-        tasks.append(task)
-        if let organizationId = firebaseBackend?.currentOrganization?.firestoreDocumentId {
+        if !tasks.contains(where: { $0.id == task.id }) { tasks.append(task) }
+        let organizationId = firebaseBackend?.currentOrganization?.firestoreDocumentId
+        if let organizationId {
             OfflineTaskLocalStore.shared.addUnconfirmedNewTask(task, organizationId: organizationId)
             OfflineTaskLocalStore.shared.upsert(task, organizationId: organizationId)
         }
-        await save(task, opened: nil)
+        guard await save(task, opened: nil) == nil else { return }
+        tasks.removeAll { $0.id == task.id }
+        if let organizationId {
+            OfflineTaskLocalStore.shared.forgetUnconfirmedNewTasks([task.id], organizationId: organizationId)
+            OfflineTaskLocalStore.shared.remove(taskId: task.id, organizationId: organizationId)
+        }
+        throw RecordEditRefusedError(message: lastWriteError
+            ?? TaskRulebook.copy("errors", "saveFailed", fallback: "The task wasn't saved. Check your connection and try again."))
     }
     
     enum TaskLimitError: LocalizedError {
@@ -231,9 +242,11 @@ class ProjectTaskStore: ObservableObject {
     
     /// Saves an edited task and says whether the server accepted it. On a refusal the row on screen goes back to the
     /// stored copy and `lastWriteError` says why. `opened` is the task as the person's screen opened it: only what they
-    /// changed since is written (RULEBOOK 1.174.0 §34 `taskEditFields`).
+    /// changed since is written (RULEBOOK 1.174.0 §34 `taskEditFields`). `listWaits`: the list shows the change only once
+    /// it is saved. The complete step needs that: a task shown as completed at once leaves the list it was opened from,
+    /// and takes the step, with its notes and photos, away before the server has answered.
     @discardableResult
-    func updateTaskReportingError(_ task: ProjectTask, opened: ProjectTask) async -> Bool {
+    func updateTaskReportingError(_ task: ProjectTask, opened: ProjectTask, listWaits: Bool = false) async -> Bool {
         guard let index = tasks.firstIndex(where: { $0.id == task.id }) else {
             // The list no longer holds it: deleted on another device while this screen was open.
             let mode = (firebaseBackend?.currentOrganization?.firestoreDocumentId).map { saveMode(for: task.id, organizationId: $0) }
@@ -243,11 +256,14 @@ class ProjectTaskStore: ObservableObject {
             return false
         }
         let previous = tasks[index]
-        tasks[index] = task
-        if let organizationId = firebaseBackend?.currentOrganization?.firestoreDocumentId {
-            OfflineTaskLocalStore.shared.upsert(task, organizationId: organizationId)
+        if !listWaits {
+            tasks[index] = task
+            if let organizationId = firebaseBackend?.currentOrganization?.firestoreDocumentId {
+                OfflineTaskLocalStore.shared.upsert(task, organizationId: organizationId)
+            }
         }
         let saved = await save(task, opened: opened)
+        if listWaits, saved == nil { return false }
         // The task as it is stored now, not the copy this screen held: a colleague's photo or tick stays on the screen.
         if let back = tasks.firstIndex(where: { $0.id == task.id }) {
             let shown = saved ?? previous

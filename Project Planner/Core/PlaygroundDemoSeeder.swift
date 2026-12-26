@@ -32,7 +32,7 @@ enum PlaygroundDemoSeeder {
             demoClient = existing
         } else {
             let c = Client(name: demoClientName, contactPerson: "Demo", email: "demo@example.com")
-            await projectStore.addClient(c)
+            if let refusal = await projectStore.addClient(c) { throw RecordEditRefusedError(message: refusal) }
             demoClient = projectStore.clients.first(where: { $0.id == c.id }) ?? c
         }
 

@@ -173,7 +173,7 @@ final class Rulebook1174Tests: XCTestCase {
         XCTAssertTrue(project.contains("@State private var task: ProjectTask\n"), "Edit Task")
         XCTAssertTrue(project.contains("@State private var displayTask: ProjectTask\n"), "Complete")
         XCTAssertTrue(project.contains("updateTaskReportingError(updatedTask, opened: task)"))
-        XCTAssertTrue(project.contains("updateTaskReportingError(updatedTask, opened: displayTask)"))
+        XCTAssertTrue(project.contains("updateTaskReportingError(updatedTask, opened: displayTask, listWaits: true)"))
         let detail = try source("Views/TasksDetailView.swift")
         XCTAssertFalse(detail.contains("applyingStatus(.completed, to: resolvedTask"), "Complete starts from the task its step opened")
         let backend = try source("FirebaseBackend.swift")

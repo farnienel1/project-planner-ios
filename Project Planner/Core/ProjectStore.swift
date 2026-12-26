@@ -1287,24 +1287,42 @@ class ProjectStore: ObservableObject {
     
     // MARK: - Client Operations
     
-    func addClient(_ client: Client) async {
+    /// Adds a client. Nil when it was saved, else why not: the client has then left this phone's list again and nobody is
+    /// told, so the form keeps what was typed (owner, 26 Dec, point 1).
+    func addClient(_ client: Client) async -> String? {
         print("🔥🔥🔥 DEBUG: addClient called with client: \(client.name)")
         print("🔥🔥🔥 DEBUG: Current clients count before adding: \(clients.count)")
-        clients.append(client)
+        let epoch = organizationEpoch
+        if !clients.contains(where: { $0.id == client.id }) { clients.append(client) }
         pendingCreateIds.insert(client.id)
         defer { pendingCreateIds.remove(client.id) }
         print("🔥🔥🔥 DEBUG: Current clients count after adding: \(clients.count)")
         
-        let saveResult = await saveDataWithRetry(.createClient(client), description: "adding client \(client.name)")
-        if case .success = saveResult,
-           firebaseBackend?.isAuthenticated == true,
-           firebaseBackend?.currentOrganization != nil {
+        let refusal: String?
+        switch await saveDataWithRetry(.createClient(client), description: "adding client \(client.name)") {
+        case .success(let answer):
+            let reached = firebaseBackend?.isAuthenticated == true && firebaseBackend?.currentOrganization != nil
+            refusal = answer ?? (reached ? nil : "Not saved: your company has not loaded yet. Please try again.")
+        case .failure(let error):
+            refusal = error.localizedDescription
+        }
+        // Another company opened meanwhile: its list and its people have nothing to do with this client.
+        let sameCompany = epoch == organizationEpoch
+        if let refusal {
+            if sameCompany {
+                clients.removeAll { $0.id == client.id }
+                _ = await saveDataWithRetry(.localOnly, description: "saving state after client \(client.name) was not added")
+            }
+            return refusal
+        }
+        if sameCompany {
             await notificationService?.notifyClientCreated(
                 clientId: client.id,
                 clientName: client.name,
                 createdBy: creatorDisplayNameForNotifications()
             )
         }
+        return nil
     }
     
     /// Edit client: writes only what this person changed from `opened`, the client as the form opened it
