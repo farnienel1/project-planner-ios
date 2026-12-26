@@ -93,6 +93,7 @@ struct OrgSitesMapView: View {
                 }
             }
             .task { await loadMapData() }
+            .onOrganizationDayChange { selectedDate = OrganizationDayWatch.shownDay(selectedDate, whenTodayWas: $0) }
             .onChange(of: selectedDate) { _, _ in
                 Task { await loadMapData() }
             }

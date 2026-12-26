@@ -1109,6 +1109,12 @@ struct ManagerScheduleContentView: View {
             selectedDate = calendar.startOfDay(for: Date())
             managerScheduleStore.loadData()
         }
+        .onOrganizationDayChange { previousDayKey in
+            // Only when the person was looking at today; a day they chose stays.
+            guard let shown = selectedDate, OrganizationRulebookContext.dayKey(shown) == previousDayKey else { return }
+            weekStart = Date()
+            selectedDate = OrganizationDayWatch.shownDay(shown, whenTodayWas: previousDayKey)
+        }
         .onReceive(NotificationCenter.default.publisher(for: .bookingStoreDidChange)) { _ in
             // Operative project bookings refresh via @Published bookingStore; reload manager rows too.
             managerScheduleStore.loadData(force: true)
@@ -3166,6 +3172,7 @@ struct OperativeScheduleContentView: View {
             addToCalendarButton
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onOrganizationDayChange { weekStart = OrganizationDayWatch.shownWeek(weekStart, whenTodayWas: $0) }
         .background(PPColor.page.ignoresSafeArea())
         .alert("Calendar", isPresented: .constant(addToCalendarMessage != nil)) {
             Button("OK") { addToCalendarMessage = nil }

@@ -16,4 +16,48 @@ final class Audit3LeaveWarningsTests: XCTestCase {
         XCTAssertFalse(home.contains("cancelInFlightRefresh"))
         XCTAssertEqual(home.components(separatedBy: "WarningsRefreshHelper.warningsSheetDidOpen()").count - 1, 2)
     }
+
+    // MARK: Midnight and the material order cut-off on an open app
+
+    private func moment(_ dayKey: String, _ hour: Int, _ minute: Int) throws -> Date {
+        let midnight = try XCTUnwrap(CanonicalBusinessEngine.date(fromDayKey: dayKey))
+        return try XCTUnwrap(OrganizationRulebookContext.calendar.date(byAdding: .minute, value: hour * 60 + minute, to: midnight))
+    }
+
+    func testTheClockAsksForAScanAtMidnightAndAtTheCutOff() throws {
+        let afternoon = OrganizationClockReading(at: try moment("2026-11-10", 15, 59), cutOffMinutes: 960)
+        let cutOff = OrganizationClockReading(at: try moment("2026-11-10", 16, 0), cutOffMinutes: 960)
+        let evening = OrganizationClockReading(at: try moment("2026-11-10", 23, 59), cutOffMinutes: 960)
+        let nextDay = OrganizationClockReading(at: try moment("2026-11-11", 0, 0), cutOffMinutes: 960)
+        XCTAssertFalse(afternoon.cutOffPassed)
+        XCTAssertTrue(cutOff.needsWarningScan(after: afternoon))
+        XCTAssertFalse(evening.needsWarningScan(after: cutOff))
+        XCTAssertEqual(nextDay.dayKey, "2026-11-11")
+        XCTAssertTrue(nextDay.needsWarningScan(after: evening))
+        // Not known yet (the organisation is loading): no cut-off.
+        XCTAssertFalse(OrganizationClockReading(at: try moment("2026-11-10", 18, 0), cutOffMinutes: nil).cutOffPassed)
+    }
+
+    func testAPageMovesOnOnlyWhenItWasShowingToday() throws {
+        let now = try moment("2026-11-16", 0, 0)
+        let shown = { (dayKey: String) throws -> String in
+            let day = try XCTUnwrap(CanonicalBusinessEngine.date(fromDayKey: dayKey))
+            return OrganizationRulebookContext.dayKey(OrganizationDayWatch.shownDay(day, whenTodayWas: "2026-11-15", now: now))
+        }
+        XCTAssertEqual(try shown("2026-11-15"), "2026-11-16")
+        XCTAssertEqual(try shown("2026-11-20"), "2026-11-20", "a day the person chose stays")
+        // Sunday 15 November to Monday 16 November: the week that held today moves on, another week stays.
+        let thisWeek = OrganizationDayWatch.shownWeek(try moment("2026-11-11", 9, 0), whenTodayWas: "2026-11-15", now: now)
+        XCTAssertEqual(OrganizationRulebookContext.dayKey(thisWeek), "2026-11-16")
+        let otherWeek = OrganizationDayWatch.shownWeek(try moment("2026-11-24", 9, 0), whenTodayWas: "2026-11-15", now: now)
+        XCTAssertEqual(OrganizationRulebookContext.dayKey(otherWeek), "2026-11-24")
+    }
+
+    func testThePagesThatShowTodayListen() throws {
+        XCTAssertTrue(try source("ContentView.swift").contains(".modifier(organizationDayWatch)"))
+        XCTAssertTrue(try source("Views/HomeView.swift").contains("dayKey: OrganizationRulebookContext.dayKey(Date()),"))
+        XCTAssertEqual(try source("Views/DailyOverviewView.swift").components(separatedBy: ".onOrganizationDayChange {").count - 1, 2)
+        XCTAssertEqual(try source("Views/MyScheduleView.swift").components(separatedBy: ".onOrganizationDayChange {").count - 1, 2)
+        XCTAssertTrue(try source("Views/OrgSitesMapView.swift").contains(".onOrganizationDayChange {"))
+    }
 }

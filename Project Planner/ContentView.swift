@@ -369,6 +369,31 @@ struct ContentView: View {
         )
     }
 
+    private var organizationDayWatch: OrganizationDayWatchModifier {
+        OrganizationDayWatchModifier(
+            cutOffMinutes: {
+                let organization = firebaseBackend.currentOrganization
+                return OrgMaterialCutOff.clockMinutes(
+                    stored: organization?.settings.materialCutOff, organizationLoaded: organization != nil
+                )
+            },
+            onNewDay: { redrawPagesForNewDay() },
+            onWarningsDue: { scheduleWarningsForBookingChange() }
+        )
+    }
+
+    /// Every open page works out "today" when it is drawn, from one of these stores: midnight draws them again.
+    private func redrawPagesForNewDay() {
+        firebaseBackend.objectWillChange.send()
+        userStore.objectWillChange.send()
+        projectStore.objectWillChange.send()
+        operativeStore.objectWillChange.send()
+        bookingStore.objectWillChange.send()
+        managerScheduleStore.objectWillChange.send()
+        holidayStore.objectWillChange.send()
+        taskStore.objectWillChange.send()
+    }
+
     @ViewBuilder
     private var contentShellCore: some View {
         VStack(spacing: 0) {
@@ -378,6 +403,7 @@ struct ContentView: View {
             mainTabContent
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .preference(key: HideBottomMenuKey.self, value: false)
+                .modifier(organizationDayWatch)
             if !hideBottomMenu {
                 bottomBar
             }

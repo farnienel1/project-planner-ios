@@ -300,6 +300,10 @@ struct DailyOverviewView: View {
             }
         }
         .background(PPColor.page.ignoresSafeArea())
+        // Midnight: only when the person was looking at today; a day they chose stays.
+        .onOrganizationDayChange {
+            selectedCalendarDay = OrganizationDayWatch.shownDay(selectedCalendarDay, whenTodayWas: $0)
+        }
         // Once per render (not per row); `onChange` sees the new user / preset, unlike `onReceive` on a `@Published`
         // (which fires on willSet and would read the old value).
         .onChange(of: userStore.canOpenJobScheduling(), initial: true) { _, allowed in canBookLabour = allowed }
@@ -1557,6 +1561,7 @@ struct HistoricDailyOverviewView: View {
                 DailyOverviewView(displayDate: selectedDate)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .onOrganizationDayChange { selectedDate = OrganizationDayWatch.shownDay(selectedDate, whenTodayWas: $0) }
             .background(ProjectWorksRevampColors.canvas.ignoresSafeArea())
             .navigationTitle("Date Overview")
             .navigationBarTitleDisplayMode(.inline)

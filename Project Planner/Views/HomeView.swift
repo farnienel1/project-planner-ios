@@ -1405,6 +1405,7 @@ struct HomeView: View {
     
     private var homeDataRefreshTrigger: HomeDataRefreshTrigger {
         HomeDataRefreshTrigger(
+            dayKey: OrganizationRulebookContext.dayKey(Date()),
             operativeCount: operativeStore.allOperatives.count,
             bookingCount: bookingStore.bookings.count,
             projectCount: projectStore.projects.count,
@@ -2024,6 +2025,8 @@ struct HomeQuickActionAddSheet: View {
 
 
 private struct HomeDataRefreshTrigger: Equatable {
+    /// The company's day: Home's figures for today and Up Next move on at midnight (`OrganizationDayWatch`).
+    var dayKey: String
     var operativeCount: Int
     var bookingCount: Int
     var projectCount: Int
