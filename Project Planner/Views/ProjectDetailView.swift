@@ -2066,6 +2066,7 @@ struct ProjectDetailView: View {
                 Task {
                     let result = await bookingStore.updateBookingReportingProblem(
                         updated,
+                        openedAs: booking,
                         organizationId: savingOrganizationId,
                         session: BookingWriteSession(organizationId: savingOrganizationId)
                     )
@@ -2112,6 +2113,7 @@ struct ProjectDetailView: View {
                 Task {
                     let result = await managerScheduleStore.saveBookingReportingProblem(
                         updated,
+                        openedAs: booking,
                         organizationId: savingOrganizationId,
                         session: BookingWriteSession(organizationId: savingOrganizationId)
                     )

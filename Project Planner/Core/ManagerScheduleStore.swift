@@ -425,8 +425,10 @@ class ManagerScheduleStore: ObservableObject {
 
     /// Returns this save's own outcome (`saveBookingReportingProblem`) for the feedback sound; unchanged writes.
     @discardableResult
-    func saveBooking(_ booking: ManagerSiteBooking, replacing: ManagerSiteBooking? = nil) async -> BookingSaveResult {
-        await saveBookingReportingProblem(booking, replacing: replacing)
+    func saveBooking(
+        _ booking: ManagerSiteBooking, openedAs opened: ManagerSiteBooking? = nil, replacing: ManagerSiteBooking? = nil
+    ) async -> BookingSaveResult {
+        await saveBookingReportingProblem(booking, openedAs: opened, replacing: replacing)
     }
 
     /// RULEBOOK 1.138.1 §1 `bookedByUserId`: the signed-in person on a new booking; kept by an edit, also by one saved as a
@@ -451,10 +453,12 @@ class ManagerScheduleStore: ObservableObject {
     /// `saveBooking`, then this save's own outcome: saved, queued as Pending sync, or refused with why (1.33.1 review
     /// item 2, the Scheduling grid's Edit booking). `organizationId`: the organisation captured when Save was pressed;
     /// nothing is written once another organisation is open (`BookingStore.organizationChanged`). `session`: the
-    /// save's waits (`BookingWriteSession`). What is written is unchanged.
+    /// save's waits (`BookingWriteSession`). What is written is unchanged. `openedAs`: the booking the form opened with;
+    /// only what was changed from it is saved (`BookingWritePatch.managerEdit`).
     @discardableResult
     func saveBookingReportingProblem(
         _ booking: ManagerSiteBooking,
+        openedAs opened: ManagerSiteBooking? = nil,
         organizationId capturedOrganizationId: String? = nil,
         session: BookingWriteSession? = nil,
         replacing: ManagerSiteBooking? = nil
@@ -470,6 +474,12 @@ class ManagerScheduleStore: ObservableObject {
         // 1.33.1: every save is bounded by a session (Quick Add, My Schedule and Daily Overview passed none, so the
         // write waited 15 s for the server and the organisation check had no limit at all).
         let session = session ?? BookingWriteSession(organizationId: orgId)
+        var booking = booking
+        // RULEBOOK §1: organisation-zone midnight of the picked day (`BookingDay`), never the phone's midnight.
+        booking.date = BookingDay.organizationMidnight(for: booking.date)
+        if let opened, let live = managerSiteBookings.first(where: { $0.id == booking.id }) {
+            booking = BookingWritePatch.managerEdit(booking, openedAs: opened, over: live)
+        }
         // Both the job it was on and the job it moves to must be the viewer's, as `BookingStore.updateBooking`.
         let movedFrom = managerSiteBookings.first { $0.id == booking.id && $0.storedLocationId != booking.storedLocationId }
         if let refusal = writeRefusal(booking) ?? movedFrom.flatMap({ writeRefusal($0) }) {
@@ -477,10 +487,7 @@ class ManagerScheduleStore: ObservableObject {
             return .refused(refusal)
         }
 
-        // RULEBOOK §1: organisation-zone midnight of the picked day (`BookingDay`), never the phone's midnight.
-        let normalizedDate = BookingDay.organizationMidnight(for: booking.date)
         var normalizedBooking = booking
-        normalizedBooking.date = normalizedDate
         normalizedBooking.updatedAt = Date()
         let key = semanticKey(for: normalizedBooking)
 

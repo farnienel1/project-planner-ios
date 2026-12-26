@@ -615,15 +615,18 @@ class BookingStore: ObservableObject {
     
     /// Saves only the fields that changed against the copy on this device (RULEBOOK §1 partial writes). Returns this
     /// edit's own outcome for the feedback sound (guide §4); what is written is unchanged.
+    /// `openedAs`: the booking the form opened with; only what was changed from it is saved
+    /// (`BookingWritePatch.labourEdit`).
     @discardableResult
-    func updateBooking(_ booking: Booking) async -> BookingSaveResult {
-        await updateBookingReturningResult(booking)
+    func updateBooking(_ booking: Booking, openedAs opened: Booking? = nil) async -> BookingSaveResult {
+        await updateBookingReturningResult(booking, openedAs: opened)
     }
 
     /// `updateBooking`, returning what happened to this edit (1.33.1). An edit that changes nothing is `.saved`.
     @discardableResult
     private func updateBookingReturningResult(
         _ booking: Booking,
+        openedAs opened: Booking? = nil,
         organizationId capturedOrganizationId: String? = nil,
         session: BookingWriteSession? = nil
     ) async -> BookingSaveResult {
@@ -634,6 +637,7 @@ class BookingStore: ObservableObject {
         var booking = booking
         booking.date = BookingDay.organizationMidnight(for: booking.date)
         if let index = bookings.firstIndex(where: { $0.id == booking.id }) {
+            if let opened { booking = BookingWritePatch.labourEdit(booking, openedAs: opened, over: bookings[index]) }
             // RULEBOOK 1.138.1 §1: an edit keeps the stored booker (a queued create edited offline still carries it).
             booking.bookedByUserId = bookings[index].bookedByUserId
             // RULEBOOK 1.101.0 §11 `bookingPersonIdForEdit`: an edit that carries a person keeps the stored id unless
@@ -695,12 +699,14 @@ class BookingStore: ObservableObject {
     /// state for every booking of a Confirm. Without one, the edit is its own save.
     func updateBookingReportingProblem(
         _ booking: Booking,
+        openedAs opened: Booking? = nil,
         organizationId: String? = nil,
         session: BookingWriteSession? = nil
     ) async -> BookingSaveResult {
         errorMessage = nil
         return await updateBookingReturningResult(
             booking,
+            openedAs: opened,
             organizationId: organizationId,
             session: session ?? BookingWriteSession(organizationId: organizationId)
         )

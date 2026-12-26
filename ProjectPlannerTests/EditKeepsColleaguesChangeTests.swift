@@ -1,0 +1,194 @@
+import XCTest
+@testable import Project_Planner
+
+/// Edit booking saves only what the person changed since the form opened (RULEBOOK §1 "Never re-save what you didn't
+/// change"; web `changeBase`). Before, the form was compared with the booking as the phone held it at Save, so a
+/// colleague's change that arrived while the form was open was written back to what the form had opened with.
+@MainActor
+final class EditKeepsColleaguesChangeTests: XCTestCase {
+    /// Main-actor stores must not be released inside this test host.
+    private static var retained: [AnyObject] = []
+
+    nonisolated override func setUp() {
+        super.setUp()
+        JobAccessContext.updateViewer(nil)
+    }
+
+    nonisolated override func tearDown() {
+        JobAccessContext.updateViewer(nil)
+        super.tearDown()
+    }
+
+    private func monday() throws -> Date {
+        try XCTUnwrap(CanonicalBusinessEngine.date(fromDayKey: "2026-11-02"))
+    }
+
+    private func labour() throws -> Booking {
+        var booking = LogicFixtures.booking(on: try monday(), slot: .customHours, start: "08:00", end: "12:00")
+        booking.operativeKey = "TEST-person"
+        booking.notes = "TEST-opened"
+        return booking
+    }
+
+    private func manager() throws -> ManagerSiteBooking {
+        ManagerSiteBooking(
+            userId: "TEST-manager", date: try monday(), timeSlot: .customHours, locationType: .project, locationId: UUID(),
+            workStartTime: "08:00", workEndTime: "12:00"
+        )
+    }
+
+    // MARK: Operatives' bookings
+
+    /// A colleague moved the booking to another job and cancelled it while the form was open; the form changed the hours.
+    func testTheHoursAreSavedAndTheColleaguesJobAndStatusStay() throws {
+        let opened = try labour()
+        var live = opened
+        live.projectId = UUID()
+        live.status = .cancelled
+        live.notes = "TEST-colleague"
+        var edited = opened
+        edited.workEndTime = "14:00"
+        let saved = BookingWritePatch.labourEdit(edited, openedAs: opened, over: live)
+        XCTAssertEqual(BookingWritePatch.changedLabourFields(from: live, to: saved), ["workEndTime"])
+        XCTAssertEqual(saved.projectId, live.projectId)
+        XCTAssertEqual(saved.status, .cancelled)
+        XCTAssertEqual(saved.notes, "TEST-colleague")
+    }
+
+    /// A colleague changed the hours; this person moved the booking to another job (Daily Overview).
+    func testAMoveKeepsTheColleaguesHours() throws {
+        let opened = try labour()
+        var live = opened
+        live.timeSlot = .fullDay
+        live.workStartTime = nil
+        live.workEndTime = nil
+        live.otMultiplierOverride = 2
+        var moved = opened
+        moved.projectId = UUID()
+        moved.projectKey = "TEST-job"
+        let saved = BookingWritePatch.labourEdit(moved, openedAs: opened, over: live)
+        XCTAssertEqual(BookingWritePatch.changedLabourFields(from: live, to: saved), ["projectId"])
+        XCTAssertEqual(saved.storedProjectId, "TEST-job")
+        XCTAssertEqual(saved.timeSlot, .fullDay)
+        XCTAssertEqual(saved.otMultiplierOverride, 2)
+    }
+
+    /// The slot, its times and the break are one choice (`BOOKING_SLOT_WRITE_GROUP`): never half of each person's.
+    func testTheHoursGoTogether() throws {
+        let opened = try labour()
+        var live = opened
+        live.timeSlot = .fullDay
+        live.workStartTime = nil
+        live.workEndTime = nil
+        live.isBreakRemoved = true
+        var edited = opened
+        edited.workEndTime = "14:00"
+        let saved = BookingWritePatch.labourEdit(edited, openedAs: opened, over: live)
+        XCTAssertEqual(saved.timeSlot, .customHours)
+        XCTAssertEqual(saved.workStartTime, "08:00")
+        XCTAssertEqual(saved.workEndTime, "14:00")
+        XCTAssertFalse(saved.isBreakRemoved)
+    }
+
+    func testNothingChangedInTheFormChangesNothing() throws {
+        let opened = try labour()
+        var live = opened
+        live.workEndTime = "15:00"
+        var pressed = opened
+        pressed.updatedAt = Date()
+        let saved = BookingWritePatch.labourEdit(pressed, openedAs: opened, over: live)
+        XCTAssertEqual(BookingWritePatch.changedLabourFields(from: live, to: saved), [])
+    }
+
+    /// The booking is as it was when the form opened: the edit goes on exactly as it is, as before.
+    func testNothingArrivedMeanwhileLeavesTheEditAsItIs() throws {
+        let opened = try labour()
+        var edited = opened
+        edited.workEndTime = "14:00"
+        edited.updatedAt = Date()
+        XCTAssertEqual(BookingWritePatch.labourEdit(edited, openedAs: opened, over: opened), edited)
+        let openedManager = try manager()
+        var editedManager = openedManager
+        editedManager.workEndTime = "14:00"
+        XCTAssertEqual(
+            BookingWritePatch.managerEdit(editedManager, openedAs: openedManager, over: openedManager), editedManager
+        )
+    }
+
+    /// The store itself, with a colleague's change on the phone when Save is pressed.
+    func testTheStoreKeepsTheColleaguesChange() async throws {
+        let opened = try labour()
+        var live = opened
+        live.notes = "TEST-colleague"
+        let store = BookingStore()
+        Self.retained.append(store)
+        store.bookings = [live]
+        var edited = opened
+        edited.workEndTime = "14:00"
+        _ = await store.updateBooking(edited, openedAs: opened)
+        let kept = try XCTUnwrap(store.bookings.first { $0.id == opened.id })
+        XCTAssertEqual(kept.notes, "TEST-colleague")
+        XCTAssertEqual(kept.workEndTime, "14:00")
+    }
+
+    // MARK: Managers' bookings
+
+    func testAManagersPlaceGoesTogetherAndTheHoursStay() throws {
+        let opened = try manager()
+        var live = opened
+        live.locationType = .custom
+        live.locationId = nil
+        live.customLocationName = "TEST-Yard"
+        live.workEndTime = "15:00"
+        var moved = opened
+        moved.locationId = UUID()
+        let saved = BookingWritePatch.managerEdit(moved, openedAs: opened, over: live)
+        XCTAssertEqual(saved.locationType, .project)
+        XCTAssertEqual(saved.locationId, moved.locationId)
+        XCTAssertNil(saved.customLocationName, "never a job with the name of the colleague's place")
+        XCTAssertEqual(saved.workEndTime, "15:00")
+    }
+
+    func testTheManagerStoreWritesOnlyWhatTheFormChanged() async throws {
+        let opened = try manager()
+        var live = opened
+        live.locationType = .office
+        live.locationId = nil
+        let backend = FirebaseBackend()
+        let store = ManagerScheduleStore()
+        Self.retained += [backend, store]
+        store.setFirebaseBackend(backend)
+        store.managerSiteBookings = [live]
+        var written: [Set<String>] = []
+        var places: [ManagerLocationType] = []
+        store.saveWriteTestSeam = { booking, changedFields in
+            written.append(changedFields ?? ["a new booking"])
+            places.append(booking.locationType)
+        }
+        let organizationId = backend.resolvedOrganizationIdForOfflineWrites() ?? "TEST-ORG"
+        var edited = opened
+        edited.workEndTime = "14:00"
+        let result = await store.saveBookingReportingProblem(edited, openedAs: opened, organizationId: organizationId)
+        XCTAssertEqual(result, .saved)
+        XCTAssertEqual(written, [["workEndTime"]])
+        XCTAssertEqual(places, [.office])
+    }
+
+    // MARK: Every Edit booking hands over the booking it opened with
+
+    func testEveryEditBookingPassesTheOpenedBooking() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let views = [
+            ("DailyOverviewView", "(updated, openedAs: booking)", 2),
+            ("MyScheduleView", "(updated, openedAs: booking)", 2),
+            ("ProjectDetailView", "updated,\n                        openedAs: booking,", 2),
+            ("ScheduleOperativeView", "openedAs: openedBookingsForEdit[rid]", 1),
+        ]
+        for (name, text, count) in views {
+            let source = try String(
+                contentsOf: root.appendingPathComponent("Project Planner/Views/\(name).swift"), encoding: .utf8
+            )
+            XCTAssertEqual(source.components(separatedBy: text).count - 1, count, name)
+        }
+    }
+}

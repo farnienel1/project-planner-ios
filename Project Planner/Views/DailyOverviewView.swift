@@ -1394,7 +1394,7 @@ private extension DailyOverviewView {
         ) : []
         leaveGate.runSingle(rows: rows, afterDismiss: true) {
             Task {
-                let result = await bookingStore.updateBooking(updated)
+                let result = await bookingStore.updateBooking(updated, openedAs: booking)
                 Feedback.play(result, success: .bookingEdited)
                 if case .refused(let message) = result {
                     bookingEditRefusalMessage = BookingNotSavedOnceUncovered.text(message, person: personName, day: booking.date)
@@ -1462,7 +1462,7 @@ private extension DailyOverviewView {
         ) : []
         leaveGate.runSingle(rows: rows, afterDismiss: true) {
             Task {
-                let result = await managerScheduleStore.saveBooking(updated)
+                let result = await managerScheduleStore.saveBooking(updated, openedAs: booking)
                 Feedback.play(result, success: .bookingEdited)
                 if case .refused(let message) = result {
                     bookingEditRefusalMessage = BookingNotSavedOnceUncovered.text(message, person: personName, day: booking.date)

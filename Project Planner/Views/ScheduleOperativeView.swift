@@ -62,6 +62,8 @@ struct ScheduleOperativeView: View {
     @State private var didApplyEditingGroupPrefill = false
     /// `operativeOverrideKey` → booking id to delete before creating the replacement on confirm.
     @State private var replaceBookingOnConfirmByOverrideKey: [String: UUID] = [:]
+    /// Those bookings as this screen opened with them: only what is changed from them is saved (`openedAs`).
+    @State private var openedBookingsForEdit: [UUID: Booking] = [:]
     /// RULEBOOK 1.102.0 §11: bookings of the edited group whose person's sign-up is pending — shown, kept as they are.
     @State private var keptPendingGroupBookings: [Booking] = []
     @State private var acknowledgedConflictIds: Set<String> = []
@@ -618,6 +620,7 @@ struct ScheduleOperativeView: View {
         operativeSlotOverrides[k] = choice
         operativeDefaultChoice[personId] = choice
         replaceBookingOnConfirmByOverrideKey[k] = booking.id
+        openedBookingsForEdit[booking.id] = booking
         // The booking keeps its stored hours; only a later change of selection kind resets the shared hours (1.18.0).
         customHoursKind = CustomHoursKindTracker(
             seed: CanonicalBusinessEngine.customHoursPrefill(on: [day], fallbackPolicy: payrollPolicy(for: day))
@@ -660,6 +663,7 @@ struct ScheduleOperativeView: View {
             operativeSlotOverrides[k] = choice
             operativeDefaultChoice[personId] = choice
             replaceBookingOnConfirmByOverrideKey[k] = b.id
+            openedBookingsForEdit[b.id] = b
         }
         customHoursKind = CustomHoursKindTracker(
             seed: CanonicalBusinessEngine.customHoursPrefill(on: selectedDates.sorted(), fallbackPolicy: primarySelectedDatePolicy)
@@ -2065,6 +2069,7 @@ struct ScheduleOperativeView: View {
                         // 1.33.1: judged on this save's own message, never one an earlier load or save left behind.
                         let result = await bookingStore.updateBookingReportingProblem(
                             replaced,
+                            openedAs: openedBookingsForEdit[rid],
                             organizationId: savingOrganizationId,
                             session: writeSession
                         )
