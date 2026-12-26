@@ -43,6 +43,13 @@ final class ReleaseReadinessTests: XCTestCase {
             XCTAssertEqual(row["NSPrivacyCollectedDataTypeTracking"] as? Bool, false)
             XCTAssertEqual(row["NSPrivacyCollectedDataTypeLinked"] as? Bool, true)
         }
+        // What the app sends to the server, as on the App Store privacy answers (owner, 26 Dec).
+        let types = collected.compactMap { ($0["NSPrivacyCollectedDataType"] as? String)?.replacingOccurrences(of: "NSPrivacyCollectedDataType", with: "") }
+        XCTAssertEqual(Set(types), [
+            "Name", "EmailAddress", "PhoneNumber", "PhysicalAddress", "OtherFinancialInfo", "EmailsOrTextMessages", "PhotosorVideos",
+            "OtherUserContent", "UserID", "DeviceID", "ProductInteraction", "CrashData", "OtherDiagnosticData"
+        ])
+        XCTAssertEqual(types.count, Set(types).count, "no type twice")
     }
 
     // MARK: Pay inputs
