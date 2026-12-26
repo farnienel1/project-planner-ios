@@ -464,6 +464,11 @@ struct ProjectPlannerRootView: View {
             AccountDeactivatedView()
                 .environmentObject(firebaseBackend)
                 .environmentObject(userStore)
+        } else if let message = firebaseBackend.blockedCompanyMessage {
+            // RULEBOOK §36 `trialLoginBlockMessage`: locked, or a second trial, for somebody with another company.
+            BlockedCompanyView(message: message)
+                .environmentObject(firebaseBackend)
+                .environmentObject(userStore)
         } else if let organization = firebaseBackend.currentOrganization,
                   organization.deletionState.isLocked,
                   !CanonicalBusinessEngine.isPlatformOwnerEmail(userStore.currentUser?.email) {

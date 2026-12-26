@@ -800,6 +800,7 @@ class FirebaseBackend: ObservableObject {
                     self.sharedUserOrganizationId = nil
                     self.deviceSessionProfile = nil
                     self.endVisit()
+                    self.blockedCompany = nil
                     self.hasBootstrappedOrgDataLoad = false
                     self.isBootstrappingOrgDataLoad = false
                     self.launchQuietUntil = nil
@@ -833,7 +834,9 @@ class FirebaseBackend: ObservableObject {
         if !provisional.isEmpty {
             sessionOrganizationId = provisional
         }
-        if currentOrganization == nil {
+        // A company that did not open last time is asked first, as at a sign-in (`rejectTrialBlockedOrganizationIfNeeded`).
+        let blocked = UserDefaults.standard.string(forKey: Self.blockedCompanyKey)
+        if currentOrganization == nil, !organizationIdsMatch(blocked, provisional) {
             publishSessionOrganizationIfNeeded(provisional)
         }
         userStore.setFirebaseBackend(self)
@@ -1184,6 +1187,7 @@ class FirebaseBackend: ObservableObject {
         sharedUserOrganizationId = nil
         deviceSessionProfile = nil
         endVisit()
+        blockedCompany = nil
         NotificationCenter.default.post(name: .appDidSignOut, object: nil)
     }
 
@@ -1539,6 +1543,12 @@ class FirebaseBackend: ObservableObject {
     var deviceSessionProfile: AppUser?
     /// The open company when it is not the person's own, and whether it may be shown (`VisitedCompany.swift`).
     @Published var visit: VisitedCompany?
+    /// The open company when it does not open (locked, or a second trial) and the person has another one.
+    @Published var blockedCompany: BlockedCompany? {
+        didSet { UserDefaults.standard.set(blockedCompany?.organizationId, forKey: Self.blockedCompanyKey) }
+    }
+    /// Kept until the company was asked again, so that it does not open by starting the app again.
+    static let blockedCompanyKey = "blocked_organizationId"
     /// Counts the times it was asked, so an earlier, slower answer never replaces a later one.
     var visitRun = 0
     var visitListener: ListenerRegistration?

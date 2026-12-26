@@ -443,23 +443,14 @@ extension FirebaseBackend {
         }
     }
 
+    /// A company that is locked, or a trial that is not the person's first, does not open at sign-in. Somebody with another
+    /// company stays signed in and chooses it on the page (`blockedCompany`); everybody else is signed out.
     @MainActor
     func rejectTrialBlockedOrganizationIfNeeded(organizationId: String, orgData: [String: Any]) async -> Bool {
-        // Fast path: locked org does not need a memberships query.
-        if OrganizationTrialPolicy.isAccessBlocked(orgData) {
-            let blocked = OrganizationTrialPolicy.blockedMessage(from: orgData)
-            errorMessage = blocked
-            // RULEBOOK §13: a forced sign-out removes this device's push token too (while the company is still
-            // known, so same-email copies are found) — the one sign-out path, as `AppSignOut` uses.
-            await signOutRemovingPushToken(reason: .trialBlocked)
-            if keptChangesAtLastSignOut > 0 { errorMessage = forcedSignOutMessage(blocked) }
-            currentOrganization = nil
-            sessionOrganizationId = ""
-            return true
-        }
-
+        let isLocked = OrganizationTrialPolicy.isAccessBlocked(orgData)
         // Multi-trial rule only applies to trial orgs — skip the memberships fetch otherwise.
-        guard OrganizationTrialPolicy.isTrialOrganization(orgData) else {
+        guard isLocked || OrganizationTrialPolicy.isTrialOrganization(orgData) else {
+            blockedCompany = nil
             return false
         }
 
@@ -470,15 +461,32 @@ extension FirebaseBackend {
             memberships: memberships.rows,
             membershipsComplete: memberships.complete
         ) else {
+            blockedCompany = nil
             return false
         }
 
+        // Without a signal the list of their companies may be short: who was on the page stays there.
+        let wasBlocked = organizationIdsMatch(UserDefaults.standard.string(forKey: Self.blockedCompanyKey), organizationId)
+        if OrganizationTrialPolicy.hasAnotherCompany(memberships.rows, than: organizationId) || (wasBlocked && !memberships.complete) {
+            errorMessage = nil
+            blockedCompany = BlockedCompany(organizationId: organizationId, message: message)
+            return true
+        }
+
         errorMessage = message
+        // RULEBOOK §13: a forced sign-out removes this device's push token too (while the company is still
+        // known, so same-email copies are found) — the one sign-out path, as `AppSignOut` uses.
         await signOutRemovingPushToken(reason: .trialBlocked)
         if keptChangesAtLastSignOut > 0 { errorMessage = forcedSignOutMessage(message) }
         currentOrganization = nil
         sessionOrganizationId = ""
         return true
+    }
+
+    /// Why the open company does not open, for somebody who has another one.
+    var blockedCompanyMessage: String? {
+        guard let blockedCompany, organizationIdsMatch(blockedCompany.organizationId, currentOrganization?.firestoreDocumentId) else { return nil }
+        return blockedCompany.message
     }
 
     @MainActor

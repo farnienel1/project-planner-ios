@@ -109,6 +109,12 @@ enum OrganizationSwitchError: LocalizedError {
     }
 }
 
+/// A company that does not open at sign-in (`trialLoginBlockMessage`), and the sentence that says why.
+nonisolated struct BlockedCompany: Equatable, Sendable {
+    let organizationId: String
+    let message: String
+}
+
 enum OrganizationTrialPolicy {
     static let blockedLoginMessage = "Email info@projectplanner.us to unlock this organisation."
 
@@ -172,6 +178,11 @@ enum OrganizationTrialPolicy {
             "membershipsComplete": membershipsComplete,
         ]
         return CanonicalBusinessEngine.callJSON("trialLoginBlockMessage", arguments: [input]) as? String
+    }
+
+    /// Whether the person has a company to choose instead of `organizationId`: not one that is locked itself.
+    static func hasAnotherCompany(_ memberships: [OrgMembershipSummary], than organizationId: String) -> Bool {
+        memberships.contains { !$0.trialAccessBlocked && !organizationIdsMatch($0.id, organizationId) }
     }
 
     static func membershipSummary(

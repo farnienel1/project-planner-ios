@@ -115,6 +115,40 @@ struct NoOrganisationView: View {
     }
 }
 
+/// RULEBOOK §36 `trialLoginBlockMessage`: the company is locked, or is a trial that is not the person's first. Only for
+/// somebody with another company (`FirebaseBackend.blockedCompany`): the sentence, Switch organisation and Sign out.
+struct BlockedCompanyView: View {
+    let message: String
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                Spacer()
+                VStack(spacing: 18) {
+                    Image(systemName: "building.2.crop.circle")
+                        .font(.system(size: 44, weight: .regular))
+                        .foregroundStyle(ProjectWorksRevampColors.muted)
+                    Text(message)
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(ProjectWorksRevampColors.ink)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("blockedCompany.message")
+                }
+                .padding(24)
+                .frame(maxWidth: 420)
+                Spacer()
+                GateAccountActions(showsDeleteAccount: false, idPrefix: "blockedCompany")
+                    .padding(.bottom, 28)
+            }
+            .padding(.horizontal, 24)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(ProjectWorksRevampColors.canvas.ignoresSafeArea())
+            .navigationBarHidden(true)
+        }
+    }
+}
+
 /// RULEBOOK 1.130.0 §14: the open company, not the person's own, has not said what they are here (`CompanyOpening`).
 struct CompanyOpeningView: View {
     @EnvironmentObject var userStore: UserStore
