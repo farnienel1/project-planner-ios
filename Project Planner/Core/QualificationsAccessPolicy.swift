@@ -14,13 +14,13 @@ import Foundation
 /// operative profile. Changing who may *manage* the catalogue must never rewrite
 /// or delete either store.
 enum QualificationsAccessPolicy {
-    /// Whether the user may add / rename / delete organisation qualification templates.
+    /// Whether the user may add / rename / delete organisation qualification templates: RULEBOOK 1.156.0 §38
+    /// `canManageOrganisationQualifications`, every admin, and a manager with the Qualifications toggle.
     static func canManageOrganisationCatalogue(user: AppUser?, isOperativeMode: Bool, hasAdminAccess: Bool) -> Bool {
         if isOperativeMode { return false }
         guard let user else { return false }
-        if user.isSuperAdmin { return true }
-        _ = hasAdminAccess
-        return user.permissions.qualifications
+        return CanonicalBusinessEngine.callJSON("canManageOrganisationQualifications", arguments: [user.permissionSubject]) as? Bool
+            ?? (hasAdminAccess || user.isSuperAdmin || user.permissions.qualifications)
     }
 
     /// Whether the user may open the Qualifications hub at all (at least My Qualifications).

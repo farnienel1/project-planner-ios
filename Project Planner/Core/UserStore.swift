@@ -1904,7 +1904,7 @@ class UserStore: ObservableObject {
     }
 
     /// Organisation qualification templates (add / rename / delete).
-    /// Super admin always can. Admins and managers follow the Qualifications toggle.
+    /// Every admin can. Managers follow the Qualifications toggle.
     ///
     /// **Permission scope (important):** toggling `permissions.qualifications` only
     /// changes who may open the Organisation Qualifications editor. It must never
