@@ -734,18 +734,11 @@ class ManagerScheduleStore: ObservableObject {
         NotificationCenter.default.post(name: didChangeNotificationName, object: nil)
     }
 
-    private func applyRemoteManagerBookings(_ remote: [ManagerSiteBooking], organizationId: String) {
+    /// RULEBOOK 1.183.0 §17: the server's "none" is the answer, for everybody as for operatives' bookings: the last day taken
+    /// off must leave the schedule. (A snapshot from this phone's copy that is empty never gets here.)
+    func applyRemoteManagerBookings(_ remote: [ManagerSiteBooking], organizationId: String) {
         // RULEBOOK 1.33.0 §2: a queued delete stays gone until the outbox replays it.
         let remote = withoutQueuedDeletes(remote, organizationId: organizationId)
-        // RULEBOOK 1.183.0 §17: for somebody who reads only their own, the server's "none" is the answer: a day taken off
-        // must leave their timesheet. (A snapshot from this phone's copy that is empty never gets here.)
-        if remote.isEmpty && !managerSiteBookings.isEmpty && !Self.readsOnlyOwnBookings {
-            let lowerBound = firebaseBackend?.scheduleBookingQueryStart()
-            managerSiteBookings = managerSiteBookings.filter {
-                LaunchStartupPolicy.launchBookingIncludes(date: $0.date, lowerBound: lowerBound)
-            }
-            return
-        }
         // RULEBOOK 1.190.0 §2: their own waiting changes stay on screen over the server's list.
         let next = sortedOnce(withQueuedChanges(remote, organizationId: organizationId))
         let incoming = next.sorted { $0.id.uuidString < $1.id.uuidString }
@@ -765,11 +758,6 @@ class ManagerScheduleStore: ObservableObject {
         lastLoadAt = Date()
         NotificationCenter.default.post(name: didChangeNotificationName, object: nil)
         ScheduleChangeNotifier.postBookingStoreDidChange()
-    }
-
-    /// `readsEveryBooking` says no for the signed-in person. False before their profile is known.
-    private static var readsOnlyOwnBookings: Bool {
-        JobAccessContext.readViewer.map { !CanonicalBusinessEngine.readsEveryBooking($0) } ?? false
     }
 
     func bookings(for userId: String, on date: Date) -> [ManagerSiteBooking] {

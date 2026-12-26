@@ -156,6 +156,24 @@ final class ManagerScheduleSaveIdentityTests: XCTestCase {
         XCTAssertEqual(back, .refused("This booking is already on the schedule for that day and slot."))
     }
 
+    /// The last manager booking was deleted on another phone or the website: the server answers "none". Before, everybody
+    /// who reads every booking (admins and managers) kept it on the schedule until the app was restarted.
+    func testTheServersNoneEmptiesTheScheduleForAnAdminToo() throws {
+        JobAccessContext.updateViewer(JobAccessViewer(
+            role: CanonicalBusinessEngine.CanonicalStaffAccountRole(isSuperAdmin: false, isAdmin: true, isManager: false, isOperativeMode: false),
+            projectsToggle: true,
+            smallWorksToggle: true,
+            uid: "TEST-admin",
+            ids: ["TEST-admin"],
+            email: "TEST-admin@x.t"
+        ))
+        let store = makeStore(existing: [try booking(), try booking(start: "13:00", end: "16:00")])
+        defer { OfflineManagerScheduleLocalStore.save([], organizationId: org) }
+        store.applyRemoteManagerBookings([], organizationId: org)
+        XCTAssertTrue(store.managerSiteBookings.isEmpty)
+        XCTAssertTrue(OfflineManagerScheduleLocalStore.load(organizationId: org).isEmpty, "nor in the copy kept for no signal")
+    }
+
     /// The app deletes a manager booking only when a person asks for it.
     func testNoBookingIsDeletedByItself() throws {
         let path = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
