@@ -204,9 +204,4 @@ nonisolated enum InvitationDocument {
         }
         return fields
     }
-
-    /// `{ isUsed: true, usedAt }` for an `updateData` (never a rewrite of the invitation).
-    static func usedFields(usedAt: Any = FieldValue.serverTimestamp()) -> [String: Any] {
-        CanonicalBusinessEngine.invitationUsedWriteFields(usedAt: usedAt) ?? ["isUsed": true, "usedAt": usedAt]
-    }
 }

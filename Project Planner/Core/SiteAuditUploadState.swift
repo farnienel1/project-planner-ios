@@ -23,6 +23,8 @@ nonisolated enum SiteAuditUploadState: Equatable, Sendable {
     case failedWillRetry(lastError: String?)
     /// Queued, and the automatic tries have run out: only Retry upload (or Pending sync) tries again.
     case needsRetry(lastError: String?)
+    /// A change to a saved audit that can never be saved (`SiteAuditEditSave.finalRefusal`): no longer queued.
+    case refused(reason: String)
 
     static func resolve(
         isQueued: Bool,
@@ -30,9 +32,10 @@ nonisolated enum SiteAuditUploadState: Equatable, Sendable {
         isOnline: Bool,
         attemptCount: Int,
         maxAutoAttempts: Int,
-        lastError: String? = nil
+        lastError: String? = nil,
+        refusedReason: String? = nil
     ) -> SiteAuditUploadState {
-        guard isQueued else { return .saved }
+        guard isQueued else { return refusedReason.map { .refused(reason: $0) } ?? .saved }
         if isUploading { return .uploading }
         if !isOnline { return .waitingForConnection }
         if attemptCount >= maxAutoAttempts { return .needsRetry(lastError: lastError) }
@@ -51,6 +54,7 @@ nonisolated enum SiteAuditUploadState: Equatable, Sendable {
         case .waitingToUpload: return "Waiting to upload"
         case .failedWillRetry: return "Not uploaded yet — it will try again automatically"
         case .needsRetry: return "Not uploaded — tap Retry upload"
+        case .refused: return "Change not saved"
         }
     }
 
@@ -60,6 +64,8 @@ nonisolated enum SiteAuditUploadState: Equatable, Sendable {
         case .failedWillRetry(let message), .needsRetry(let message):
             guard let message, !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
             return "Last error: \(message)"
+        case .refused(let reason):
+            return reason
         default:
             return nil
         }
@@ -68,11 +74,22 @@ nonisolated enum SiteAuditUploadState: Equatable, Sendable {
     /// The reassurance under it while not saved yet.
     var detailText: String? {
         switch self {
-        case .saved: return nil
+        case .saved, .refused: return nil
         case .needsRetry:
             return "It is kept on this phone until it uploads. It also shows in Pending sync."
         default:
             return "It is kept on this phone until it uploads, even if you close the app."
+        }
+    }
+
+    /// The page after Submit: its bar title, its headline and the line under it. A change that is not saved has one title and,
+    /// under it, its reason (`errorText`).
+    func pageText(isUpdate: Bool) -> (barTitle: String, headline: String, line: String?) {
+        let done = isUpdate ? "Audit updated" : "Audit submitted"
+        switch self {
+        case .saved: return (done, done, isUpdate ? "Changes saved · PDF ready" : "Saved · PDF ready")
+        case .refused: return ("", statusText, nil)
+        default: return (done, "PDF ready", statusText)
         }
     }
 

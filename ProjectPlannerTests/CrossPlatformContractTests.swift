@@ -121,7 +121,8 @@ final class CrossPlatformContractTests: XCTestCase {
         }
         XCTAssertEqual(
             calls,
-            ["worksCardProgress", "worksCardDeadline", "jobTypeDisplay", "jobManagerDisplayName", "jobManagerDisplayNames", "worksListSearch"]
+            ["worksCardProgress", "worksCardDeadline", "jobTypeDisplay", "jobManagerDisplayName", "jobManagerDisplayNames", "worksListSearch",
+             "worksCards"]
         )
     }
 

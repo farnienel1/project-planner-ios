@@ -995,17 +995,22 @@ struct WeeklyReportView: View {
                 return
             }
             do {
-                let sections = try buildExportSections()
-                let exports = try WeeklyReportExportBuilder.makeExports(
-                    context: WeeklyReportExportBuilder.Context(
-                        organizationName: organizationName,
-                        periodStart: reportStartDay,
-                        periodEnd: reportEndDay,
-                        invoicingPeriodLabel: invoicingPeriod.currentPeriodLabel,
-                        logoImage: logoImage,
-                        sections: sections
-                    )
+                let (sections, figures) = try buildExportSections()
+                var context = WeeklyReportExportBuilder.Context(
+                    organizationName: organizationName,
+                    periodStart: reportStartDay,
+                    periodEnd: reportEndDay,
+                    invoicingPeriodLabel: invoicingPeriod.currentPeriodLabel,
+                    logoImage: logoImage,
+                    sections: sections
                 )
+                // Point 149 (26 Dec): the PDF has the website's layout and words; the Excel file is as it was.
+                context.pdfSections = WeeklyReportExportBuilder.pdfSections(own: sections, figures: figures)
+                let run = invoicingPeriod
+                if run.currentPeriodStart < run.currentPeriodEnd {
+                    context.pdfInvoicingPeriod = CanonicalBusinessEngine.paymentRunPeriodText(start: run.currentPeriodStart, end: run.currentPeriodEnd)
+                }
+                let exports = try WeeklyReportExportBuilder.makeExports(context: context)
                 await MainActor.run {
                     generatedXLSXURL = exports.xlsx
                     generatedPDFURL = exports.pdf
@@ -1025,6 +1030,9 @@ struct WeeklyReportView: View {
     /// Which of the lists the report is made from could not be loaded.
     private struct ListReads: Equatable {
         var bookingsFailed = false
+        var settingsFailed = false
+        var operativesFailed = false
+        var subcontractorsFailed = false
         var leaveFailed = false
         var bankHolidaysFailed = false
 
@@ -1032,7 +1040,8 @@ struct WeeklyReportView: View {
     }
 
     /// RULEBOOK 1.176.0 §7: the bookings of the period, the jobs, the sub contractor bookings, annual leave and the bank
-    /// holidays of the period's own years. What did not load is read again once.
+    /// holidays of the period's own years; 1.186.0: also the company settings, the operatives and the sub contractor names.
+    /// What did not load is read again once.
     private func readReportLists() async -> ListReads {
         let reads = [
             ReportReads.periodBookings(
@@ -1046,6 +1055,12 @@ struct WeeklyReportView: View {
         for list in reads {
             if await ReportReads.failed(list) { out.bookingsFailed = true }
         }
+        let settingsRead = await firebaseBackend.refreshWarningDetectionFromServer()
+        out.settingsFailed = !settingsRead
+        out.operativesFailed = await ReportReads.failed(ReportReads.operatives(operativeStore: operativeStore))
+        out.subcontractorsFailed = await ReportReads.failed(
+            ReportReads.subcontractorFirms(firebaseBackend: firebaseBackend, subcontractorStore: subcontractorStore)
+        )
         out.leaveFailed = await ReportReads.failed(ReportReads.leave(firebaseBackend: firebaseBackend, holidayStore: holidayStore))
         // Before `OrganizationBankHolidays.dayKeys` is read: a report on another year needs that year's days.
         let years = ReportReads.years(
@@ -1119,15 +1134,22 @@ struct WeeklyReportView: View {
         }
         let check = ReportReads.check(
             bookingsFailed: lists.bookingsFailed,
+            settingsFailed: lists.settingsFailed,
+            operativesFailed: lists.operativesFailed,
+            subcontractorsFailed: lists.subcontractorsFailed,
             leaveFailed: lists.leaveFailed,
             bankHolidaysFailed: lists.bankHolidaysFailed,
-            payFailedNames: unreadNames,
+            payFailedNames: unreadNames + ReportReads.employmentTypeUnreadNames(users),
             timesheetsFailedNames: read.failedNames,
             payRateHistoryFailed: !payRateHistoryRead,
             clashApprovalsFailed: !clashApprovalsRead
         )
         guard check?.ready == true else {
-            message = check?.message ?? TimesheetPayrollSummary.calculationFailedMessage
+            message = StoredDateReads.adding(
+                to: check?.message ?? TimesheetPayrollSummary.calculationFailedMessage,
+                PayInputsLoad.bookingLists + ["subcontractorBookings", "holidayBookings", "operativeDayRateHistory"],
+                organizationId: organizationId, also: read.unreadDates
+            )
             readsFailed = true
             return nil
         }
@@ -1175,11 +1197,13 @@ struct WeeklyReportView: View {
         )
     }
 
-    private func buildExportSections() throws -> [WeeklyReportExportBuilder.Section] {
+    /// The report's sections, and the same figures as `weeklyReportSections` reads them, for the PDF's words
+    /// (`exportSections`): this only gathers the rows from the stores.
+    private func buildExportSections() throws -> (sections: [WeeklyReportExportBuilder.Section], figures: [String: Any]) {
         let range = reportDateRange
-        var sections: [WeeklyReportExportBuilder.Section] = []
         // RULEBOOK 1.51.0 §7: one call prices the Pay Summary, every check line and every booking's paid days.
         let pay = try weeklyReportPay()
+        var out = ExportRows(pay: pay.result)
 
         // RULEBOOK 1.51.0 §7 (Q4d): an open warning reads `WEEKLY_REPORT_WARNING_OPEN` ("Open").
         let open = CanonicalBusinessEngine.weeklyReportWarningOpen
@@ -1196,18 +1220,8 @@ struct WeeklyReportView: View {
         for warning in activeWarningsService.materialsCutoffWarnings(in: range) {
             warningRows.append(clashExportCells(warning, status: open))
         }
-        if warningRows.isEmpty {
-            warningRows.append(["", "", "", "", "No warnings in period", "", ""])
-        }
-        sections.append(
-            WeeklyReportExportBuilder.Section(
-                title: "⚠  Warnings Summary",
-                headers: ["Status", "Priority", "Type", "Date", "Description", "Detail", "For"],
-                rows: warningRows,
-                totalRow: nil,
-                note: unreadNotice
-            )
-        )
+        out.warnings = warningRows
+        out.unreadNotice = unreadNotice
 
         // RULEBOOK 1.51.0 §7 (Q4a): Hours and Paid days from `paidDays` (uncapped, so they tie to the Pay Summary).
         let projectKinds: Set<String> = [ManagerLocationType.project.rawValue, ManagerLocationType.smallWork.rawValue]
@@ -1227,22 +1241,15 @@ struct WeeklyReportView: View {
             }
             projectGroups.append(ProjectBreakdownGroup(projectName: group[0].projectName, lines: lines, hours: groupHours, days: groupDays))
         }
-        sections.append(contentsOf: Self.projectBreakdownSections(projectGroups))
+        out.projects = projectGroups
 
         var subcontractorTotal = 0.0
         let subRows = try subcontractorRows().map { row -> [String] in
             subcontractorTotal += row.days
             return [row.projectName, row.jobNumber, row.subcontractorName, row.people, row.subcontractorType, row.timeSlotLabel, daysText(row.days)]
         }
-        // RULEBOOK 1.143.0 §7 (owner 20 Dec, row 17 e): who from the firm was booked.
-        var subcontractorSection = WeeklyReportExportBuilder.Section(
-            title: "🔧  Sub Contractors",
-            headers: ["Project", "Job No.", "Sub Contractor", "People", "Type", "Time", "Days"],
-            rows: subRows,
-            totalRow: ["", "", "", "", "", "Sub Contractor Total", daysText(subcontractorTotal)]
-        )
-        subcontractorSection.growsRows = true
-        sections.append(subcontractorSection)
+        out.subContractors = subRows
+        out.subContractorDays = subcontractorTotal
 
         // RULEBOOK 1.51.0 §7 (Q4b): `weeklyReportLeaveRows` — per person under every id and email.
         let leave = CanonicalBusinessEngine.weeklyReportLeaveRows(
@@ -1253,14 +1260,9 @@ struct WeeklyReportView: View {
             nonWorkingDayKeys: OrganizationBankHolidays.dayKeys,
             formerPeople: formerPeople
         ) ?? (rows: [], total: 0)
-        sections.append(
-            WeeklyReportExportBuilder.Section(
-                title: "🌴  Annual Leave",
-                headers: ["Person", "Role", "Days", "Type"],
-                rows: leave.rows.map { [$0.person, $0.role, daysText($0.days), $0.type] },
-                totalRow: ["", "", daysText(leave.total), "Annual Leave Total"]
-            )
-        )
+        let leaveRows = leave.rows.map { [$0.person, $0.role, daysText($0.days), $0.type] }
+        out.leave = leaveRows
+        out.leaveDays = leave.total
 
         // RULEBOOK 1.51.0 §7 (Q4a): the places that are not jobs, from `paidDays`.
         let additionalKinds: Set<String> = [
@@ -1289,63 +1291,172 @@ struct WeeklyReportView: View {
             if lhs.name == rhs.name { return lhs.location < rhs.location }
             return lhs.name < rhs.name
         }
-        let scheduleRows: [[String]] = scheduleEntries.map { $0.cells }
-        sections.append(
-            WeeklyReportExportBuilder.Section(
-                title: "📅  Manager / Admin Additional Schedule",
-                headers: ["Person", "Role", "Location", "Time", "Hours", "Paid days"],
-                rows: scheduleRows,
-                totalRow: ["", "", "Total", "", hoursText(scheduleHours), daysText(scheduleDays)]
-            )
-        )
+        out.schedule = scheduleEntries.map { $0.cells }
+        out.scheduleHours = scheduleHours
+        out.scheduleDays = scheduleDays
 
         // RULEBOOK 1.29.0 §7: PAYE overtime per person per job (hours only). 1.32.0: per multiplier, "2h at ×1.5 = 3h",
         // a row changed from the organisation rate marked (`payeOvertimeHoursCell`).
         let payeRows = try payeOvertimeRows()
-        let payeTotal = (payeRows.reduce(0) { $0 + $1.overtimeHours } * 100).rounded() / 100
-        sections.append(
-            WeeklyReportExportBuilder.Section(
-                title: "⏱  PAYE overtime",
-                headers: ["Person", "Job No.", "Job", "Overtime hours"],
-                rows: payeRows.isEmpty
-                    ? [["No PAYE overtime in this period", "", "", ""]]
-                    : payeRows.map { [$0.name, $0.jobNumber, $0.jobName, payeOvertimeHoursCell($0)] },
-                totalRow: payeRows.isEmpty ? nil : ["", "", "Total", "\(ScheduleCoverageFormat.hours(payeTotal))h"]
-            )
-        )
+        out.payeOvertime = payeRows.map { [$0.name, $0.jobNumber, $0.jobName, payeOvertimeHoursCell($0)] }
+        out.payeOvertimeHours = (payeRows.reduce(0) { $0 + $1.overtimeHours } * 100).rounded() / 100
 
-        let priceWorkRows = try timesheetMoneyRows("priceWork")
-        var priceWorkTotal = 0.0
-        let priceWorkExportRows = priceWorkRows.map { row -> [String] in
-            priceWorkTotal += row.amount
-            return [row.personName, row.title, row.jobNumber, formatDate(row.date), row.details, formatCurrency(row.amount)]
+        func money(_ rows: [TimesheetMoneyExportRow]) -> [ExportMoneyRow] {
+            rows.map { ExportMoneyRow(cells: [$0.personName, $0.title, $0.jobNumber, formatDate($0.date), $0.details], amount: $0.amount) }
         }
-        sections.append(
-            WeeklyReportExportBuilder.Section(
-                title: "🧱  Price Work",
-                headers: ["Person", "Title", "Job No.", "Date", "Details", "Amount"],
-                rows: priceWorkExportRows,
-                totalRow: ["", "", "", "", "Price Work Total", formatCurrency(priceWorkTotal)]
-            )
-        )
+        out.priceWork = try money(timesheetMoneyRows("priceWork"))
+        out.expenses = try money(timesheetMoneyRows("expenses"))
+        return Self.exportSections(out)
+    }
 
-        let expenseRows = try timesheetMoneyRows("expenses")
-        var expenseTotal = 0.0
-        let expenseExportRows = expenseRows.map { row -> [String] in
-            expenseTotal += row.amount
-            return [row.personName, row.title, row.jobNumber, formatDate(row.date), row.details, formatCurrency(row.amount)]
+    /// The rows of the export as the stores gave them: each row's cells, in the order of its table's columns.
+    struct ExportRows {
+        let pay: RulebookWeeklyReportPay
+        var warnings: [[String]] = []
+        var unreadNotice: String? = nil
+        var projects: [ProjectBreakdownGroup] = []
+        var subContractors: [[String]] = []
+        var subContractorDays = 0.0
+        var leave: [[String]] = []
+        var leaveDays = 0.0
+        var schedule: [[String]] = []
+        var scheduleHours = 0.0
+        var scheduleDays = 0.0
+        var payeOvertime: [[String]] = []
+        var payeOvertimeHours = 0.0
+        var priceWork: [ExportMoneyRow] = []
+        var expenses: [ExportMoneyRow] = []
+    }
+
+    /// A price work or expense row: person, title, job number, date and details, then its amount.
+    struct ExportMoneyRow {
+        let cells: [String]
+        let amount: Double
+    }
+
+    /// The report's sections (Excel, and the PDF where a section does not match) with the same rows as figures for
+    /// `weeklyReportSections` (`WeeklyReportSectionFigures`). Not private: `PDFLayout149Tests` checks that every section
+    /// matches, so a key that slips is noticed.
+    static func exportSections(_ rows: ExportRows) -> (sections: [WeeklyReportExportBuilder.Section], figures: [String: Any]) {
+        func section(_ title: String, _ headers: [String], _ cells: [[String]], total: [String]?, note: String? = nil) -> WeeklyReportExportBuilder.Section {
+            WeeklyReportExportBuilder.Section(title: title, headers: headers, rows: cells, totalRow: total, note: note)
         }
-        sections.append(
-            WeeklyReportExportBuilder.Section(
-                title: "🧾  Expenses",
-                headers: ["Person", "Title", "Job No.", "Date", "Details", "Amount"],
-                rows: expenseExportRows,
-                totalRow: ["", "", "", "", "Expenses Total", formatCurrency(expenseTotal)]
-            )
-        )
+        let hours = reportHoursText, days = reportDaysText
+        var sections: [WeeklyReportExportBuilder.Section] = []
+        var figures: [String: Any] = ["currencyCode": OrganizationRulebookContext.currencyCode, "approvedClashes": [String]()]
 
-        sections.append(Self.paySummarySection(pay.result))
-        return sections
+        let warningKeys = ["status", "priority", "type", "date", "description", "detail", "forPerson"]
+        figures["warnings"] = rows.warnings.map { Dictionary(uniqueKeysWithValues: zip(warningKeys, $0)) }
+        let unreadNotice = rows.unreadNotice
+        figures["unreadNotice"] = unreadNotice
+        sections.append(section(
+            "⚠  Warnings Summary", ["Status", "Priority", "Type", "Date", "Description", "Detail", "For"],
+            rows.warnings.isEmpty ? [["", "", "", "", "No warnings in period", "", ""]] : rows.warnings, total: nil, note: unreadNotice
+        ))
+
+        figures.merge(projectFigures(rows.projects)) { _, new in new }
+        sections.append(contentsOf: projectBreakdownSections(rows.projects))
+
+        // RULEBOOK 1.143.0 §7 (owner 20 Dec, row 17 e): who from the firm was booked.
+        figures["subContractorRows"] = figureRows(
+            rows.subContractors, ["projectName", "jobNumber", "subContractor", "people", "type", "time"], days: 6
+        )
+        figures["subContractorTotal"] = printedNumber(days(rows.subContractorDays))
+        sections.append(section(
+            "🔧  Sub Contractors", ["Project", "Job No.", "Sub Contractor", "People", "Type", "Time", "Days"],
+            rows.subContractors, total: ["", "", "", "", "", "Sub Contractor Total", days(rows.subContractorDays)]
+        ))
+
+        figures["annualLeaveRows"] = figureRows(rows.leave, ["person", "role", "", "type"], days: 2)
+        figures["annualLeaveTotal"] = printedNumber(days(rows.leaveDays))
+        sections.append(section(
+            "🌴  Annual Leave", ["Person", "Role", "Days", "Type"], rows.leave, total: ["", "", days(rows.leaveDays), "Annual Leave Total"]
+        ))
+
+        figures["managerScheduleRows"] = figureRows(rows.schedule, ["person", "role", "location", "time"], hours: 4, days: 5)
+        figures["managerScheduleTotal"] = printedNumber(days(rows.scheduleDays))
+        sections.append(section(
+            "📅  Manager / Admin Additional Schedule", ["Person", "Role", "Location", "Time", "Hours", "Paid days"],
+            rows.schedule, total: ["", "", "Total", "", hours(rows.scheduleHours), days(rows.scheduleDays)]
+        ))
+
+        let payeKeys = ["person", "jobNumber", "jobName", "hoursCell"]
+        figures["payeOvertimeRows"] = rows.payeOvertime.map { Dictionary(uniqueKeysWithValues: zip(payeKeys, $0)) }
+        figures["payeOvertimeTotal"] = rows.payeOvertimeHours
+        sections.append(section(
+            "⏱  PAYE overtime", ["Person", "Job No.", "Job", "Overtime hours"],
+            rows.payeOvertime.isEmpty ? [["No PAYE overtime in this period", "", "", ""]] : rows.payeOvertime,
+            total: rows.payeOvertime.isEmpty ? nil : ["", "", "Total", "\(ScheduleCoverageFormat.hours(rows.payeOvertimeHours))h"]
+        ))
+
+        func addMoney(_ title: String, _ label: String, _ money: [ExportMoneyRow], rowsKey: String, totalKey: String) {
+            let total = money.reduce(0) { $0 + $1.amount }
+            figures[rowsKey] = money.map { row -> [String: Any] in
+                var figure: [String: Any] = ["amount": row.amount]
+                for (key, cell) in zip(["person", "title", "jobNumber", "date", "details"], row.cells) { figure[key] = cell }
+                return figure
+            }
+            figures[totalKey] = total
+            sections.append(section(
+                title, ["Person", "Title", "Job No.", "Date", "Details", "Amount"],
+                money.map { $0.cells + [OrgMoney.format($0.amount)] }, total: ["", "", "", "", label, OrgMoney.format(total)]
+            ))
+        }
+        addMoney("🧱  Price Work", "Price Work Total", rows.priceWork, rowsKey: "priceWorkRows", totalKey: "priceWorkTotal")
+        addMoney("🧾  Expenses", "Expenses Total", rows.expenses, rowsKey: "expenseRows", totalKey: "expenseTotal")
+
+        figures.merge(payFigures(rows.pay)) { _, new in new }
+        sections.append(paySummarySection(rows.pay))
+        return (sections, figures)
+    }
+
+    /// A figure as it is printed ("8.5h", "1.00"), so the PDF prints exactly that.
+    static func printedNumber(_ text: String) -> Double {
+        Double(text.hasSuffix("h") ? String(text.dropLast()) : text) ?? 0
+    }
+
+    /// `rows` with their cells named by column ("" for one that is a figure), for `weeklyReportSections`.
+    static func figureRows(_ rows: [[String]], _ keys: [String], hours: Int? = nil, days: Int) -> [[String: Any]] {
+        rows.map { cells in
+            var row: [String: Any] = ["days": printedNumber(cells[days])]
+            if let hours { row["hours"] = printedNumber(cells[hours]) }
+            for (key, cell) in zip(keys, cells) where !key.isEmpty { row[key] = cell }
+            return row
+        }
+    }
+
+    static func projectFigures(_ groups: [ProjectBreakdownGroup]) -> [String: Any] {
+        [
+            "projectGroups": groups.map { group -> [String: Any] in
+                [
+                    "projectName": group.projectName, "jobNumber": group.lines.first?[1] ?? "",
+                    "rows": figureRows(group.lines, ["", "", "person", "trade", "role"], hours: 5, days: 6),
+                    "projectHours": printedNumber(reportHoursText(group.hours)), "projectTotal": printedNumber(reportDaysText(group.days)),
+                ]
+            },
+            "allProjectHoursTotal": printedNumber(reportHoursText(groups.reduce(0) { $0 + $1.hours })),
+            "allProjectWorkTotal": printedNumber(reportDaysText(groups.reduce(0) { $0 + $1.days })),
+        ]
+    }
+
+    static func payFigures(_ pay: RulebookWeeklyReportPay) -> [String: Any] {
+        [
+            "paySummary": pay.people.map { person -> [String: Any] in
+                [
+                    "person": person.person, "role": person.role,
+                    "lines": person.lines.map { line -> [String: Any] in
+                        [
+                            "kind": line.kind, "dates": line.dates, "line": line.line, "hours": printedNumber(reportHoursText(line.hours)),
+                            "days": line.days, "daysExact": RulebookJSON.orNull(line.daysExact), "rateText": line.rateText, "pay": line.pay,
+                            "payLabel": RulebookJSON.orNull(line.payLabel), "source": line.source,
+                        ]
+                    },
+                    "personTotal": person.personTotal, "personTotalLabel": RulebookJSON.orNull(person.personTotalLabel),
+                    "check": RulebookJSON.orNull(person.check.map { ["label": $0.label, "tone": $0.tone] }),
+                ]
+            },
+            "grandTotal": pay.grandTotal, "payHiddenPeople": pay.hiddenPeople,
+        ]
     }
 
     /// One project's rows in the Project Breakdown: its person lines and the hours and paid days they add up to.

@@ -492,6 +492,8 @@ enum SignedTimesheetChangeInputs {
             row["bookingFingerprint"] = line.bookingFingerprint ?? NSNull()
             // RULEBOOK 1.97.0: the line's money, for the record's `amountPence` and the pay comparison.
             if line.amount.isFinite { row["amount"] = line.amount }
+            // RULEBOOK 1.189.0 §8: no pay change of this company covers the day of somebody of another company.
+            if line.payNotCompared { row["payNotCompared"] = true }
             return row
         }
     }

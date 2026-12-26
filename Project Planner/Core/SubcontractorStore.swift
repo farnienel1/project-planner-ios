@@ -8,9 +8,11 @@ class SubcontractorStore: ObservableObject {
     @Published var bookings: [SubcontractorBooking] = []
     @Published var isLoading = false
     @Published var errorMessage: String?
-    /// The organisation whose firms and bookings the server answered in the last `loadData`; nil when that read failed or
+    /// The organisation whose sub contractor bookings the server answered in the last `loadData`; nil when that read failed or
     /// this phone's own copy answered it. The Weekly report waits for it (RULEBOOK 1.176.0 §7).
     private(set) var serverReadOrganizationId: String?
+    /// The same for the firms, whose names the bookings do not hold (RULEBOOK 1.186.0 §7).
+    private(set) var firmsServerReadOrganizationId: String?
     
     private var firebaseBackend: FirebaseBackend?
     private var readPlanObserver: NSObjectProtocol?
@@ -66,6 +68,7 @@ class SubcontractorStore: ObservableObject {
             plan: firebaseBackend.bookingReadSources(organizationId: organizationId, collection: "subcontractorBookings", startingOn: nil)
         ) { [weak self] rows, fromCache in
             guard let self else { return }
+            StoredDateReads.note("subcontractorBookings", organizationId: organizationId, records: rows.map(\.data))
             let incoming = FirebaseBackend.subcontractorBookings(fromDocuments: rows)
             guard let next = LiveSnapshotMerge.apply(existing: self.bookings, incoming: incoming, fromCache: fromCache, rowCount: LiveSnapshotMerge.readableRowCount(rows), collection: "subcontractorBookings"),
                   next != self.bookings else { return }
@@ -78,6 +81,7 @@ class SubcontractorStore: ObservableObject {
         subcontractors = []
         bookings = []
         serverReadOrganizationId = nil
+        firmsServerReadOrganizationId = nil
     }
 
     func loadData() async {
@@ -88,11 +92,13 @@ class SubcontractorStore: ObservableObject {
         }
         isLoading = true
         errorMessage = nil
+        firmsServerReadOrganizationId = nil
         print("🔥🔥🔥 DEBUG: SubcontractorStore.loadData starting for org \(orgId)…")
         do {
             async let loadedSubcontractors = firebaseBackend.loadSubcontractorsReportingServer(organizationId: orgId)
             async let loadedBookings = firebaseBackend.loadSubcontractorBookings(organizationId: orgId)
             let firms = try await loadedSubcontractors
+            firmsServerReadOrganizationId = firms.fromServer ? orgId : nil
             let firmBookings = try await loadedBookings
             // Deduplicate contact ids within each firm — duplicate ForEach ids crash SwiftUI.
             subcontractors = firms.firms.map { firm in
@@ -102,7 +108,7 @@ class SubcontractorStore: ObservableObject {
                 return copy
             }
             bookings = firmBookings.bookings
-            serverReadOrganizationId = firms.fromServer && firmBookings.fromServer ? orgId : nil
+            serverReadOrganizationId = firmBookings.fromServer ? orgId : nil
             print("🔥🔥🔥 DEBUG: SubcontractorStore.loadData finished — \(subcontractors.count) firms, \(bookings.count) bookings")
         } catch {
             serverReadOrganizationId = nil

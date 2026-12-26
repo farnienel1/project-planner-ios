@@ -159,8 +159,9 @@ final class Rulebook1300Tests: XCTestCase {
         }
         let small = try XCTUnwrap(PersonalSiteAuditPDF.downscaledPhoto(big))
         let pixels = max(small.image.size.width * small.image.scale, small.image.size.height * small.image.scale)
-        XCTAssertLessThanOrEqual(pixels, 1600.5)
-        XCTAssertGreaterThan(pixels, 1500, "scaled to the limit, not further")
+        // RULEBOOK 1.187.0 (165): 1280 px, the size a job audit's PDF uses too (it was 1600).
+        XCTAssertLessThanOrEqual(pixels, 1280.5)
+        XCTAssertGreaterThan(pixels, 1200, "scaled to the limit, not further")
         let tiny = UIGraphicsImageRenderer(size: CGSize(width: 300, height: 200), format: format).image { _ in }
         let kept = try XCTUnwrap(PersonalSiteAuditPDF.downscaledPhoto(tiny))
         XCTAssertEqual(kept.image.size.width * kept.image.scale, 300, accuracy: 0.5, "never enlarged")

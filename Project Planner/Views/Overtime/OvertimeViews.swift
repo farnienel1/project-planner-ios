@@ -310,6 +310,13 @@ struct OvertimeUsersListView: View {
     @State private var search = ""
     @State private var filter = 0
 
+    /// RULEBOOK 1.189.0 §8: "Not set" while nobody has chosen a type here for somebody whose own company is another one.
+    private func subtitle(_ user: AppUser) -> String {
+        if CanonicalBusinessEngine.employmentTypeChangeUnread(user) { return "Not loaded" }
+        if user.isPayeEmployment { return "PAYE" }
+        return user.isSelfEmployedHere ? "Self-employed" : user.employmentTypeTitle()
+    }
+
     private var subjects: [AppUser] {
         guard let viewer = userStore.displayUser else { return [] }
         let ids = Set(CanonicalBusinessEngine.overtimeUserSubjects(
@@ -319,7 +326,8 @@ struct OvertimeUsersListView: View {
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return userStore.organizationUsers
             .filter { ids.contains($0.id.lowercased()) }
-            .filter { filter == 0 || (filter == 1 ? $0.isPayeEmployment : !$0.isPayeEmployment) }
+            // 1.190.0: somebody whose stored change of type has a day no calendar has is under Everyone only.
+            .filter { filter == 0 || (filter == 1 ? $0.isPayeEmployment : $0.isSelfEmployedHere) && !CanonicalBusinessEngine.employmentTypeChangeUnread($0) }
             .filter { query.isEmpty || OvertimeScreenSupport.name($0).lowercased().contains(query) }
             .sorted { OvertimeScreenSupport.name($0).localizedCaseInsensitiveCompare(OvertimeScreenSupport.name($1)) == .orderedAscending }
     }
@@ -343,7 +351,7 @@ struct OvertimeUsersListView: View {
                 NavigationLink {
                     OvertimePersonView(subjectId: user.id, scope: .review)
                 } label: {
-                    OvertimeTile(title: OvertimeScreenSupport.name(user), subtitle: user.isPayeEmployment ? "PAYE" : "Self-employed")
+                    OvertimeTile(title: OvertimeScreenSupport.name(user), subtitle: subtitle(user))
                 }
                 .buttonStyle(.plain)
             }
@@ -420,8 +428,13 @@ struct OvertimeRangesView: View {
         let past = CanonicalBusinessEngine.payePastPayruns(org, todayKey: today)
         OvertimeScreenScaffold(title: "Overtime") {
             if let subject, visible {
-                if scope == .review && !subject.isPayeEmployment {
-                    Text("\(OvertimeScreenSupport.name(subject)) is self-employed: their overtime is on their timesheet. Open User Timesheets.")
+                if CanonicalBusinessEngine.employmentTypeChangeUnread(subject) {
+                    // RULEBOOK 1.190.0 §1: which type a day had is not known, so no overtime is worked out.
+                    Text(PrivatePayOverlayReadiness.typeUnreadMessage(subject, own: scope == .mine))
+                } else if scope == .review && !subject.isPayeEmployment {
+                    Text(subject.selfEmployedSentence(
+                        name: OvertimeScreenSupport.name(subject), "their overtime is on their timesheet. Open User Timesheets."
+                    ))
                 } else {
                     Text(current.map { CanonicalBusinessEngine.payePayrunLabel($0) }
                         ?? CanonicalBusinessEngine.overtimeText("PAYE_PAYDAY_NOT_SET_MESSAGE", fallback: "Ask an admin to set the PAYE payday"))
@@ -912,7 +925,10 @@ struct OvertimeLinesView: View {
     }
 
     private func lineDetail(_ line: OvertimeLine) -> String {
-        var text = "\(line.dayLabel) · \(line.start.isEmpty || line.end.isEmpty ? line.timeSlot : "\(line.start)–\(line.end)")"
+        // Point 160 (26 Dec): a booking with no times reads "Full day", as on the website (`bookingShiftLabel`).
+        let times = line.start.isEmpty || line.end.isEmpty
+            ? CanonicalBusinessEngine.bookingShiftLabel(line.timeSlot) : "\(line.start)–\(line.end)"
+        var text = "\(line.dayLabel) · \(times)"
         if let requested = line.requestLine, requested.action == "edit", let start = requested.proposedStart, let end = requested.proposedEnd {
             text += " (asked \(start)–\(end))"
         }
@@ -1145,6 +1161,11 @@ struct OvertimeLinesView: View {
     private func startListening() {
         listeners.stop()
         loadError = nil
+        // RULEBOOK 1.190.0 §1: which type a day had is not known, so no overtime is worked out or sent.
+        if let subject, CanonicalBusinessEngine.employmentTypeChangeUnread(subject) {
+            loadError = PrivatePayOverlayReadiness.typeUnreadMessage(subject, own: scope == .mine)
+            return
+        }
         let onError: (Error) -> Void = { error in loadError = error.localizedDescription }
         let ids = personIds
         let managerIds = subject.map { OvertimeScreenSupport.managerSiteIds(for: $0, users: userStore.organizationUsers) } ?? []

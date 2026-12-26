@@ -38,6 +38,13 @@ struct WeekRange: Hashable {
         let title = "\(s.formatted(date: .abbreviated, time: .omitted)) - \(e.formatted(date: .abbreviated, time: .omitted))"
         return WeekRange(start: s, end: e, title: title)
     }
+
+    /// Point 119 (26 Dec): whether a search finds this pay run, in the short dates it is listed with ("16 Nov 2026") or the
+    /// website's full ones ("16 – 30 November 2026", `paymentRunPeriodText`). `needle` is in small letters.
+    func matchesSearch(_ needle: String) -> Bool {
+        title.lowercased().contains(needle)
+            || CanonicalBusinessEngine.paymentRunPeriodText(start: start, end: end)?.lowercased().contains(needle) == true
+    }
 }
 
 enum TimesheetPayrollPolicy {
@@ -120,11 +127,26 @@ enum TimesheetPayrollPolicy {
         return WeekRange.titled(start: start, end: end, calendar: CanonicalBusinessEngine.businessCalendar)
     }
 
+    /// Point 24 (26 Dec), RULEBOOK 1.190.0 `payRunListStartDayKey({ createdAt, storedDayKeys, timeZone })`: the first day a
+    /// list of pay runs goes back to, the day the company was created. `createdAt`: the stored one only
+    /// (`Organization.storedCreatedAt`). Nil = no bound (nothing stored, or the script did not answer): no run is left out.
+    static func payRunListStartDayKey(createdAt: Date?, storedDayKeys: [String] = []) -> String? {
+        let input: [String: Any] = [
+            "createdAt": RulebookJSON.orNull(createdAt.map { $0.timeIntervalSince1970 * 1000 }),
+            "storedDayKeys": storedDayKeys,
+            "timeZone": organizationTimeZone,
+        ]
+        return CanonicalBusinessEngine.callJSON("payRunListStartDayKey", arguments: [input]) as? String
+    }
+
+    /// `notBeforeDayKey` (`payRunListStartDayKey`): a run that ends before it is left out, never one with a stored sheet
+    /// (`observed`), as web `listSelectablePayPeriods`.
     static func selectablePayPeriods(
         settings: OrganizationInvoicingSettings,
         observed: [CanonicalBusinessEngine.CanonicalTimesheetPeriod] = [],
         referenceDate: Date = Date(),
-        lookbackCount: Int = 120
+        lookbackCount: Int = 120,
+        notBeforeDayKey: String? = nil
     ) -> [WeekRange] {
         guard let referenceDayKey = CanonicalBusinessEngine.dayKeyInOrganizationZone(
             referenceDate,
@@ -140,7 +162,12 @@ enum TimesheetPayrollPolicy {
               ) else {
             return []
         }
-        return periods.compactMap { weekRange(for: CanonicalBusinessEngine.CanonicalTimesheetPeriod(startDayKey: $0.startDayKey, endDayKey: $0.endDayKey)) }
+        let observedKeys = Set(observed.map { "\($0.startDayKey)|\($0.endDayKey)" })
+        return periods.compactMap { period -> WeekRange? in
+            if let notBeforeDayKey, period.source != "observed", period.endDayKey < notBeforeDayKey,
+               !observedKeys.contains("\(period.startDayKey)|\(period.endDayKey)") { return nil }
+            return weekRange(for: CanonicalBusinessEngine.CanonicalTimesheetPeriod(startDayKey: period.startDayKey, endDayKey: period.endDayKey))
+        }
     }
 
     /// Most recent **completed** pay run (in arrears). Used for invoice generation of finished periods.

@@ -319,6 +319,7 @@ private struct OperativeAnnualLeaveApprovedListView: View {
                             }
                             .accessibilityIdentifier("operativeAnnualLeaveApprovedList.row.\(booking.id).removeAnnualLeaveBooking")
                             .buttonStyle(.plain)
+                            .disabled(holidayStore.isDeciding(booking))
                             .accessibilityLabel("Remove annual leave booking")
                             // RULEBOOK §2 `annual_leave.remove_for_other`: online only.
                             .offlinePolicy(.annualLeaveRemoveForOther, isOnline: smartCache.isOnline, showsMessage: false)
@@ -342,6 +343,7 @@ private struct OperativeAnnualLeaveApprovedListView: View {
                         onYes: {
                             guard let booking = bookingPendingRemoval else { return }
                             bookingPendingRemoval = nil
+                            guard holidayStore.beginDecision(booking) else { return }
                             Task {
                                 let result = await holidayStore.deleteBooking(booking)
                                 // Owner decision 5: removing leave plays "removed".
@@ -434,6 +436,7 @@ private struct OperativeAnnualLeaveRequestsListView: View {
                         requesterName: personFor(booking: request)?.displayName ?? "Unknown",
                         conflictingApprovedOperatives: [],
                         canApprove: true,
+                        isDeciding: holidayStore.isDeciding(request),
                         onApprove: { approve(request) },
                         onDecline: { decline(request) }
                     )
@@ -448,7 +451,7 @@ private struct OperativeAnnualLeaveRequestsListView: View {
     }
 
     private func approve(_ request: HolidayBooking) {
-        guard let uid = firebaseBackend.currentUser?.uid, canDecide(request) else { return }
+        guard let uid = firebaseBackend.currentUser?.uid, canDecide(request), holidayStore.beginDecision(request) else { return }
         Task {
             if request.cancellationRequestedAt != nil {
                 let removed = await holidayStore.deleteBooking(request)
@@ -481,6 +484,11 @@ private struct OperativeAnnualLeaveRequestsListView: View {
             } else {
                 let result = await holidayStore.approveBooking(request, approvedByUserId: uid)
                 Feedback.play(result, success: .leaveApproved)
+                // Not saved (somebody else was first, or no answer): nobody is told of a decision.
+                if case .refused(let message) = result {
+                    leaveRemovalError = message
+                    return
+                }
             }
             let approverName = userStore.currentUser?.fullName ?? userStore.currentUser?.email ?? "Admin"
             await notifyDecision(to: request, approved: true, decidedByName: approverName)
@@ -497,13 +505,14 @@ private struct OperativeAnnualLeaveRequestsListView: View {
     }
 
     private func decline(_ request: HolidayBooking) {
-        guard let uid = firebaseBackend.currentUser?.uid, canDecide(request) else { return }
+        guard let uid = firebaseBackend.currentUser?.uid, canDecide(request), holidayStore.beginDecision(request) else { return }
         if request.cancellationRequestedAt != nil {
             // Refuse the cancellation (§9): the leave stays approved; the requester is told
             // (`holidayDecisionRecipients`) and the other line managers (`lineManagerPeerRecipients`).
             Task {
                 guard await holidayStore.refuseCancellation(request) else {
                     Feedback.play(.actionRefused)
+                    leaveRemovalError = holidayStore.errorMessage ?? HolidayStore.notSavedMessage
                     return
                 }
                 Feedback.play(FeedbackDecision.leaveEvent(pendingSync: holidayStore.isPendingSync(request), success: .leaveDeclined))
@@ -530,6 +539,10 @@ private struct OperativeAnnualLeaveRequestsListView: View {
         Task {
             let result = await holidayStore.rejectBooking(request, rejectedByUserId: uid)
             Feedback.play(result, success: .leaveDeclined)
+            if case .refused(let message) = result {
+                leaveRemovalError = message
+                return
+            }
             let approverName = userStore.currentUser?.fullName ?? userStore.currentUser?.email ?? "Admin"
             await notifyDecision(to: request, approved: false, decidedByName: approverName)
             await notifyAnnualLeavePeerManagers(
@@ -651,26 +664,47 @@ struct OperativeAnnualLeaveCalendarView: View {
         return adjustmentsModel.rows(for: RulebookPeople.ownerIds(for: subject, users: userStore.organizationUsers))
     }
 
-    private func saveAdjustment(days: Double, reason: String, yearKey: String) async throws {
+    private func saveAdjustment(
+        days: Double,
+        reason: String,
+        yearKey: String,
+        onLater: @escaping (AnnualLeaveAdjustmentSave) -> Bool
+    ) async throws -> AnnualLeaveAdjustmentSave {
         guard let subject = leaveProfileUser else {
             throw AnnualLeaveAdjustmentRefused(message: "Only people with an app account can have their leave adjusted.")
         }
         let actorName = signedInViewer.map { $0.fullName.isEmpty ? $0.email : $0.fullName } ?? ""
-        let id = try await firebaseBackend.addAnnualLeaveAdjustment(
+        let notices = notificationService
+        let personName = person.displayName
+        // The admins hear of what was saved, once: they heard already when the answer is a kept one.
+        func tellAdmins(_ save: AnnualLeaveAdjustmentSave) async {
+            guard save.isSaved, !save.kept else { return }
+            await notices.notifyAnnualLeaveAdjusted(
+                personUserId: subject.id,
+                personName: personName,
+                actorName: actorName,
+                days: save.days,
+                reason: save.reason,
+                adjustmentId: save.id
+            )
+        }
+        let save = try await firebaseBackend.addAnnualLeaveAdjustment(
             subject: subject,
             days: days,
             reason: reason,
-            yearKey: yearKey
+            yearKey: yearKey,
+            onLater: { late in
+                Task { await tellAdmins(late) }
+                return onLater(late)
+            }
         )
-        await notificationService.notifyAnnualLeaveAdjusted(
-            personUserId: subject.id,
-            personName: person.displayName,
-            actorName: actorName,
-            days: days,
-            reason: reason,
-            adjustmentId: id
-        )
-        successMessage = "Annual leave adjusted for \(person.displayName)."
+        await tellAdmins(save)
+        return save
+    }
+
+    /// The alert a saved adjustment shows: that it was adjusted, or `annualLeaveAdjustmentSaveMessage`.
+    private func showAdjustmentSaved(_ message: String?) {
+        successMessage = message ?? "Annual leave adjusted for \(person.displayName)."
         showSuccess = true
     }
 
@@ -711,9 +745,10 @@ struct OperativeAnnualLeaveCalendarView: View {
                                 personName: person.displayName,
                                 remaining: summary.remainingDays,
                                 isOnline: smartCache.isOnline,
-                                onSave: { days, reason in
-                                    try await saveAdjustment(days: days, reason: reason, yearKey: summary.yearKey)
-                                }
+                                onSave: { days, reason, onLater in
+                                    try await saveAdjustment(days: days, reason: reason, yearKey: summary.yearKey, onLater: onLater)
+                                },
+                                onSaved: showAdjustmentSaved
                             )
                         }
                         if canViewAdjustments {
@@ -983,6 +1018,7 @@ struct OperativeAnnualLeaveCalendarView: View {
                 .accessibilityIdentifier("operativeAnnualLeaveCalendar.decline")
                 .buttonStyle(.plain)
             }
+            .disabled(pendingBooking(on: day).map { holidayStore.isDeciding($0) } ?? false)
             // RULEBOOK §2: annual leave approval is online only.
             .onlineOnly(isOnline: smartCache.isOnline)
             }
@@ -1664,11 +1700,16 @@ struct OperativeAnnualLeaveCalendarView: View {
     private func approvePending(on day: Date) async {
         guard let booking = pendingBooking(on: day),
               let uid = firebaseBackend.currentUser?.uid,
-              canDecide(booking) else { return }
+              canDecide(booking), holidayStore.beginDecision(booking) else { return }
         isSaving = true
         defer { isSaving = false }
         let result = await holidayStore.approveBooking(booking, approvedByUserId: uid)
         Feedback.play(result, success: .leaveApproved)
+        if case .refused(let message) = result {
+            errorMessage = message
+            showError = true
+            return
+        }
         let approverName = userStore.currentUser?.fullName ?? userStore.currentUser?.email ?? "Admin"
         await notifyDecision(to: booking, approved: true, decidedByName: approverName)
         await notifyAnnualLeavePeerManagers(
@@ -1689,11 +1730,16 @@ struct OperativeAnnualLeaveCalendarView: View {
     private func declinePending(on day: Date) async {
         guard let booking = pendingBooking(on: day),
               let uid = firebaseBackend.currentUser?.uid,
-              canDecide(booking) else { return }
+              canDecide(booking), holidayStore.beginDecision(booking) else { return }
         isSaving = true
         defer { isSaving = false }
         let result = await holidayStore.rejectBooking(booking, rejectedByUserId: uid)
         Feedback.play(result, success: .leaveDeclined)
+        if case .refused(let message) = result {
+            errorMessage = message
+            showError = true
+            return
+        }
         let approverName = userStore.currentUser?.fullName ?? userStore.currentUser?.email ?? "Admin"
         await notifyDecision(to: booking, approved: false, decidedByName: approverName)
         await notifyAnnualLeavePeerManagers(
@@ -1840,7 +1886,13 @@ enum AnnualLeavePersonBuilder {
         return (candidates, rows)
     }
 
-    private static func tradeLabel(for user: AppUser, operative: Operative?) -> String {
+    static func tradeLabel(for user: AppUser, operative: Operative?) -> String {
+        // RULEBOOK 1.144.0 §9 `annualLeaveTeamPersonRow`: with no Operatives row, the trade on the person's own account.
+        if let trade = CanonicalBusinessEngine.annualLeaveTeamTrade(
+            manager: user.permissions.manager,
+            userTrade: (preset: user.tradeTypePreset, custom: user.tradeTypeCustom),
+            operativeTrade: operative.map { (preset: $0.tradeTypePreset, custom: $0.tradeTypeCustom) }
+        ) { return trade }
         if let operative { return operativeTradeLabel(operative) }
         if user.permissions.manager { return "Management" }
         return "General"

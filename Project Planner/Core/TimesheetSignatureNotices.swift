@@ -66,4 +66,32 @@ enum TimesheetSignatureNotices {
             "roster": roster,
         ])
     }
+
+    /// RULEBOOK 1.190.0 §13 (owner 26 Dec) `timesheetDeclinedEntryNotices`: something declined was deleted and the same added
+    /// again (those who sign the timesheet are told), or a self-signed person changed something declined (every admin is).
+    /// `before`: the sheet as the person had it; `after`: the one they saved.
+    static func declinedEntryNotices(
+        subject: AppUser,
+        before: TimesheetDraft,
+        after: TimesheetDraft,
+        weekStart: Date,
+        currency: String?,
+        roster: [[String: Any]]
+    ) -> [RulebookTimesheetSignedNotice] {
+        func sheet(_ draft: TimesheetDraft) -> [String: Any] {
+            var map = FirebaseBackend.firestoreJSON(TimesheetDraftStore.asFirestoreMap(draft)) as? [String: Any] ?? [:]
+            map["extraEntryReviews"] = TimesheetLateExtrasSupport.storedReviews(draft)
+            return map
+        }
+        return CanonicalBusinessEngine.timesheetDeclinedEntryNotices([
+            "subject": RulebookPeople.person(subject).merging(subject.noticePerson) { _, name in name },
+            "before": sheet(before),
+            "after": sheet(after),
+            "periodStartDayKey": OrganizationRulebookContext.dayKey(weekStart),
+            "timeZone": OrganizationRulebookContext.timeZoneIdentifier,
+            "revision": RulebookJSON.orNull(after.revision),
+            "currency": RulebookJSON.orNull(currency),
+            "roster": roster,
+        ])
+    }
 }

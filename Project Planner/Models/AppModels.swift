@@ -526,6 +526,10 @@ struct AppUser: Identifiable, Codable, Hashable {
     /// record) is laid over the line-manager fields (`OrgLineManagerOverlay`), with the users document's own under it.
     /// Not written or encoded.
     var orgLineManagerOverlay: OrgLineManagerMark? = nil
+    /// RULEBOOK 1.189.0 §8: set while the pay fields show what the open company pays somebody whose own company is
+    /// another one (`OtherCompanyPay`), with the account's own under it. Not written; the phone's saved copy keeps the
+    /// account's.
+    var otherCompanyPay: OtherCompanyPayMark? = nil
     /// `users/{uid}.status` as stored (`pending` until sign-up finishes). `unbookedLabourRows` skips pending users (RULEBOOK §5).
     var status: String? = nil
     /// `users/{uid}.payBasis`: `day` or `hourly` (RULEBOOK §8). A rate save writes exactly one basis.
@@ -756,6 +760,7 @@ extension AppUser {
     }
 
     func encode(to encoder: Encoder) throws {
+        if otherCompanyPay != nil { return try withAccountPay.encode(to: encoder) }
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(id, forKey: .id)
         try container.encode(email, forKey: .email)
@@ -1167,6 +1172,18 @@ nonisolated struct PaymentRunDateRange: Identifiable, Codable, Hashable, Sendabl
         self.endDay = Self.clampDay(endDay)
     }
 
+    /// Point 108 (26 Dec): a run whose days are not set (0 to 0, as web `parsePaymentRunDateRanges`): it covers no day.
+    /// Only the Payment runs screen makes one; it is never stored.
+    static var unset: PaymentRunDateRange {
+        var range = PaymentRunDateRange(startDay: 1, endDay: 1)
+        range.startDay = 0
+        range.endDay = 0
+        return range
+    }
+
+    /// Both days are chosen.
+    var isSet: Bool { startDay >= 1 && endDay >= 1 }
+
     static func clampDay(_ day: Int) -> Int {
         min(max(day, 1), 31)
     }
@@ -1177,6 +1194,7 @@ nonisolated struct PaymentRunDateRange: Identifiable, Codable, Hashable, Sendabl
     }
 
     func contains(day: Int) -> Bool {
+        guard isSet else { return false }
         let d = Self.clampDay(day)
         if startDay <= endDay {
             return (startDay...endDay).contains(d)

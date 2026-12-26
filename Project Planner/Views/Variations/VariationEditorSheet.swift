@@ -401,23 +401,24 @@ struct VariationEditorSheet: View {
         let query = materialComposer.name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return [] }
         if !catalogue.isEmpty {
+            // The kept search finds the best ones in a long list; the rule (1.190.0) then says what is offered of them.
             let hits = CanonicalBusinessEngine.rankMaterialRecords(
                 query: query,
                 records: catalogueRecords,
                 limit: 80,
                 cacheIdentity: catalogueSearchGeneration
             ) ?? []
-            return hits.compactMap { hit in
-                catalogue.indices.contains(hit.index) ? catalogue[hit.index] : nil
+            let found = hits.compactMap { hit -> [String: Any]? in
+                guard catalogue.indices.contains(hit.index), catalogueRecords.indices.contains(hit.index) else { return nil }
+                let record = catalogueRecords[hit.index]
+                return [
+                    "name": record.name, "brand": record.brand, "productCode": record.productCode, "category": record.category,
+                    "size": record.size, "length": record.length, "defaultUnit": catalogue[hit.index].defaultUnit.rawValue,
+                ]
             }
-            .map { ($0.name, Self.formUnit(for: $0.defaultUnit)) }
+            return CanonicalBusinessEngine.variationMaterialSuggestions(typed: query, catalogue: found)
         }
-        let names = materialNames.map { name in
-            (name: name, unit: "no")
-        }
-        return CanonicalBusinessEngine.rankedItems(names, query: query, limit: 80) { row in
-            CanonicalBusinessEngine.CanonicalMaterialRecord(name: row.name)
-        }
+        return CanonicalBusinessEngine.variationMaterialSuggestions(typed: query, catalogue: materialNames.map { ["name": $0] })
     }
 
     var body: some View {
@@ -809,17 +810,16 @@ struct VariationEditorSheet: View {
 
             if let duplicateId = labourComposer.duplicateOf,
                let existingLine = labour.first(where: { $0.id == duplicateId }) {
+                let warning = CanonicalBusinessEngine.variationLabourTwinWarning(
+                    trade: labourComposer.trade, hoursEach: existingLine.hoursEach
+                )
                 HStack(alignment: .top, spacing: 9) {
                     Text("⚠")
                         .font(.system(size: 13))
                         .foregroundStyle(VariationFormColors.amber)
                     (
-                        Text(labourComposer.trade).fontWeight(.bold).foregroundColor(VariationFormColors.amber)
-                        + Text(" is already on this variation")
-                            .fontWeight(.bold)
-                            .foregroundColor(VariationFormColors.amber)
-                        + Text(" at \(formatHours(existingLine.hoursEach)) hrs each. Merge them into one line, or add a second line if this was a separate visit.")
-                            .foregroundColor(VariationFormColors.ink2)
+                        Text(warning.bold).fontWeight(.bold).foregroundColor(VariationFormColors.amber)
+                        + Text(warning.rest).foregroundColor(VariationFormColors.ink2)
                     )
                     .font(.system(size: 12.5))
                 }
@@ -1077,8 +1077,8 @@ struct VariationEditorSheet: View {
                     composerField("Name", text: $customComposer.name, id: "customName")
                     composerField("Description", text: $customComposer.description, id: "customDescription")
                     HStack(spacing: 8) {
-                        composerField("Quantity", text: $customComposer.quantity, id: "customQuantity", decimal: true)
-                        composerField("Cost each (\(OrgMoney.symbol()))", text: $customComposer.cost, id: "customCost", decimal: true)
+                        composerField("Quantity", text: $customComposer.quantity, id: "customQuantity", keyboard: .decimalPad)
+                        composerField("Cost each (\(OrgMoney.symbol()))", text: $customComposer.cost, id: "customCost", keyboard: .money)
                     }
                     Text("Line total \(OrgMoney.format(lineTotal(quantity: customComposer.quantity, cost: customComposer.costValue)))")
                         .font(.system(size: 13, weight: .semibold))
@@ -1151,8 +1151,8 @@ struct VariationEditorSheet: View {
                     ), id: "subcontractorName")
                     composerField("Quote number", text: $subcontractorComposer.quoteNumber, id: "subcontractorQuote")
                     HStack(spacing: 8) {
-                        composerField("Quantity", text: $subcontractorComposer.quantity, id: "subcontractorQuantity", decimal: true)
-                        composerField("Cost (\(OrgMoney.symbol()))", text: $subcontractorComposer.cost, id: "subcontractorCost", decimal: true)
+                        composerField("Quantity", text: $subcontractorComposer.quantity, id: "subcontractorQuantity", keyboard: .decimalPad)
+                        composerField("Cost (\(OrgMoney.symbol()))", text: $subcontractorComposer.cost, id: "subcontractorCost", keyboard: .money)
                     }
                     Text("Line total \(OrgMoney.format(lineTotal(quantity: subcontractorComposer.quantity, cost: subcontractorComposer.costValue)))")
                         .font(.system(size: 13, weight: .semibold))
@@ -1180,11 +1180,11 @@ struct VariationEditorSheet: View {
     private static let freshCustom = CustomLineDraft(id: "", name: "", description: "", quantity: "1", cost: "")
     private static let freshSubcontractor = SubcontractorLineDraft(id: "", subcontractorId: "", name: "", quoteNumber: "", quantity: "1", cost: "")
 
-    private func composerField(_ title: String, text: Binding<String>, id: String, decimal: Bool = false) -> some View {
+    private func composerField(_ title: String, text: Binding<String>, id: String, keyboard: UIKeyboardType = .default) -> some View {
         TextField(title, text: text)
             .accessibilityIdentifier("variationEditor.\(id)")
             .font(.system(size: 16))
-            .keyboardType(decimal ? .decimalPad : .default)
+            .keyboardType(keyboard)
             .padding(13)
             .background(VariationFormColors.card)
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -1732,8 +1732,9 @@ struct VariationEditorSheet: View {
     private func commitMaterial() {
         let name = materialComposer.name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return }
-        let quantity = materialComposer.quantity.trimmingCharacters(in: .whitespacesAndNewlines)
-        let amount = quantity.isEmpty ? "1" : quantity
+        // The stored text of an old line being edited whose quantity is no number ("1-").
+        let notANumber = materials.first { $0.id == materialComposer.editId }.flatMap { $0.quantityValue == nil ? $0.storedText : nil }
+        let amount = CanonicalBusinessEngine.variationMaterialQuantityTyped(materialComposer.quantity, notANumber: notANumber)
         // RULEBOOK 1.52.0 §22 `variationMaterialQuantityError`: a number of at least 0.001 (three decimals).
         if let refusal = CanonicalBusinessEngine.variationMaterialQuantityError(amount) {
             errorMessage = refusal
@@ -1781,23 +1782,8 @@ struct VariationEditorSheet: View {
         let known = (extraTrades + VariationTrades.mergedPickerOptions(custom: store.customTrades))
             .contains { $0.caseInsensitiveCompare(name) == .orderedSame }
         if !known {
+            // Point 58, as web: it goes onto the company's list when the variation is saved (`saveTypedTrades`).
             extraTrades.insert(name, at: 0)
-            if !store.customTrades.contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) {
-                store.customTrades.append(name)
-            }
-            if let orgId = firebaseBackend.currentOrganization?.firestoreDocumentId {
-                // The trade is used on this line either way; only the saved pick-list entry can fail, and then
-                // the editor says so (owner 25 Nov: no silent failed saves).
-                Task {
-                    do {
-                        try await firebaseBackend.addCustomVariationTrade(name, organizationId: orgId)
-                        Feedback.saved(true)
-                    } catch {
-                        errorMessage = "“\(name)” was not saved to your trade list. \(error.localizedDescription) It is still used on this line."
-                        Feedback.saved(false)
-                    }
-                }
-            }
         }
         customTradeDraft = ""
         customTradeOpen = false
@@ -1840,16 +1826,8 @@ struct VariationEditorSheet: View {
         CanonicalBusinessEngine.installMaterialSearchRecords(catalogueRecords, cacheIdentity: catalogueSearchGeneration)
     }
 
-    private static func formUnit(for unit: MaterialUnit) -> String {
-        switch unit {
-        case .box: return "box"
-        case .length: return "m"
-        default: return "no"
-        }
-    }
-
     private func formatHours(_ value: Double) -> String {
-        abs(value - value.rounded()) < 0.05 ? String(format: "%.0f", value) : String(format: "%.1f", value)
+        CanonicalBusinessEngine.variationHoursText(value)
     }
 
     @MainActor
@@ -2196,8 +2174,37 @@ struct VariationEditorSheet: View {
             Feedback.saved(false)
             return
         }
+        let tradesAdded = await saveTypedTrades(orgId: orgId, lineTrades: savedLabour.map(\.trade))
         dismiss()
         Feedback.saved(true)
+        guard !tradesAdded else { return }
+        // As web: the editor closes and the person is told, in the app's own notice for a change that was
+        // not saved, titled "Trade not added"
+        // (`OfflineStatusBanner`), once the editor has gone: only one thing can be over the screen at a time.
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        OfflineOutboxStore.shared.lastRefusalMessage = VariationTrades.notAddedMessage
+    }
+
+    /// Adds the trades typed on this variation to the company's list (`variationTradesWriteFields`), once the variation is
+    /// saved. The variation keeps them either way. False when one was not added.
+    private func saveTypedTrades(orgId: String, lineTrades: [String]) async -> Bool {
+        var signalGone = false
+        for trade in VariationTrades.toSave(typed: extraTrades, lineTrades: lineTrades, custom: store.customTrades) {
+            do {
+                // Bounded: when the signal goes the editor still closes, and Firestore sends the trade later. The whole wait
+                // once only: the trades after one that had no answer are handed to Firestore without waiting for each.
+                try await FirestoreWriteAck.run(timeoutSeconds: signalGone ? 1 : FirestoreWriteAck.defaultTimeoutSeconds, onSettledAfterTimeout: { failure in
+                    if failure != nil { OfflineOutboxStore.shared.lastRefusalMessage = VariationTrades.notAddedMessage }
+                }) {
+                    try await firebaseBackend.addCustomVariationTrade(trade, organizationId: orgId)
+                }
+            } catch {
+                guard FirestoreWriteAck.isPendingInSDK(error) else { return false }
+                signalGone = true
+            }
+            store.customTrades.append(trade)
+        }
+        return true
     }
 
     /// Uploads files queued on this variation, then links them (RULEBOOK 1.52.0 §24

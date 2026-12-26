@@ -162,6 +162,65 @@ enum AppEmailClient {
     }
 }
 
+/// Remembers the `Retry-After` of the last answer, which the email's error does not carry.
+final class TimesheetExportEmailTransport: MaterialRequestEmailTransport {
+    private let base: MaterialRequestEmailTransport
+    private(set) var retryAfter: String?
+
+    init(base: MaterialRequestEmailTransport = URLSessionMaterialRequestEmailTransport()) {
+        self.base = base
+    }
+
+    func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+        retryAfter = nil
+        let (data, response) = try await base.data(for: request)
+        retryAfter = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Retry-After")
+        return (data, response)
+    }
+}
+
+/// Point 13 (26 Dec): an export email that was not sent is asked for once more, as on the website: after the wait the email
+/// service asks for when it is busy, at once after a fault or no answer, never after a refusal.
+enum TimesheetExportEmailSend {
+    /// The status `timesheetExportEmailRetry` reads; nil = no answer. `stillSending` is the function's 409 and `unconfirmed`
+    /// its 502 (`MaterialRequestEmailPayload.parseResponse`).
+    static func status(of error: Error) -> Int? {
+        guard let answer = error as? MaterialRequestEmailError else { return nil }
+        switch answer {
+        case .refused(let status, _): return status > 0 ? status : nil
+        case .stillSending: return 409
+        case .unconfirmed: return 502
+        case .notConfigured, .notSignedIn, .timedOut: return nil
+        }
+    }
+
+    /// Nil when it was sent, else the last error. `send` uses the same request id each time, so an email that did go out is
+    /// never delivered twice.
+    static func run(
+        transport: TimesheetExportEmailTransport,
+        wait: (Int) async -> Void = { ms in _ = try? await Task.sleep(nanoseconds: UInt64(max(0, ms)) * 1_000_000) },
+        send: () async throws -> Void
+    ) async -> Error? {
+        var lastError: Error?
+        for sends in 1...2 {
+            do {
+                try await send()
+                return nil
+            } catch {
+                lastError = error
+                guard let next = CanonicalBusinessEngine.timesheetExportEmailRetry(
+                    status: status(of: error),
+                    retryAfter: transport.retryAfter,
+                    sends: sends,
+                    nowMs: Date().timeIntervalSince1970 * 1000
+                ), next.askAgain else { return error }
+                if next.waitMs > 0 { await wait(next.waitMs) }
+            }
+        }
+        return lastError
+    }
+}
+
 /// Who a timesheet export email goes to: the signed-in person's own sign-in email (the email function's
 /// `timesheet_export` sends only to the caller's ID-token email, web #334), else the users-document copy.
 enum TimesheetExportRecipient {

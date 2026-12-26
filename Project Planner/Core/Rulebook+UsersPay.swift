@@ -258,7 +258,8 @@ extension CanonicalBusinessEngine {
         writerHasOperativesAccess: Bool,
         writerIsOperativeMode: Bool,
         subjectUserId: String?,
-        subjectIsOperative: Bool
+        subjectIsOperative: Bool,
+        otherCompanyPerson: Bool = false
     ) -> Bool {
         let writer: [String: Any] = [
             "userId": writerUserId ?? NSNull(),
@@ -270,7 +271,9 @@ extension CanonicalBusinessEngine {
         ]
         let subject: [String: Any] = [
             "userId": subjectUserId ?? NSNull(),
-            "isOperative": subjectIsOperative
+            "isOperative": subjectIsOperative,
+            // 1.189.0: only an admin sets what this company pays somebody whose own company is another one.
+            "otherCompanyPerson": otherCompanyPerson
         ]
         return (callJSON("canChangePersonPay", arguments: [writer, subject]) as? Bool) ?? false
     }
@@ -395,13 +398,14 @@ extension CanonicalBusinessEngine {
 
     /// RULEBOOK 1.184.0 §8, §11 `organizationUsersMissingPayRate`: ids of active self-employed people with no rate above 0 in
     /// the open company (the rate somebody has at another company is none here; while `privatePay` is off they are not
-    /// listed, because it is changed there). `payProfiles` are documents as stored, by id. Nil when the script did not
-    /// answer.
+    /// listed, because it is changed there, unless this phone read their pay here: `otherCompanyPayRead`, 1.189.0).
+    /// `payProfiles` are documents as stored, by id. Nil when the script did not answer.
     nonisolated static func organizationUsersMissingPayRate(
         organizationId: String,
         privatePay: Bool,
         roster: [[String: Any]],
-        payProfiles: [String: [String: Any]]
+        payProfiles: [String: [String: Any]],
+        otherCompanyPayRead: Bool = false
     ) -> [String]? {
         let parsed = payProfiles.compactMap { id, profile in
             callJSON("parsePayProfileDocument", arguments: [id, FirebaseBackend.firestoreJSON(profile)])
@@ -411,6 +415,7 @@ extension CanonicalBusinessEngine {
             "privatePay": privatePay,
             "roster": roster,
             "payProfiles": parsed,
+            "otherCompanyPayRead": otherCompanyPayRead,
         ]
         return callJSON("organizationUsersMissingPayRate", arguments: [input]) as? [String]
     }
@@ -423,12 +428,14 @@ enum PayRateRequiredRulebook {
     /// `payRateRequiredError` for a person as they will be saved: their employment type (the draft's new type) and
     /// the rate on the single rate field, read with the stored basis (`readStoredRates`). `opened` is the record Edit
     /// User started from (1.181.0, P811): with the open company it is the rule's `visitor`. Nil in Add user.
+    /// `typeChosen` false (1.189.0): nobody has chosen a type here, so a new rate is refused until one is.
     static func error(
         employmentType: EmploymentType,
         payBasis: String,
         amount: Double?,
         opened: AppUser? = nil,
-        openOrganizationId: String? = nil
+        openOrganizationId: String? = nil,
+        typeChosen: Bool = true
     ) -> String? {
         let visitor: [String: Any]? = opened.map { person in
             let stored = UserStore.storedPay(of: person)
@@ -436,7 +443,7 @@ enum PayRateRequiredRulebook {
                 "organizationId": openOrganizationId ?? NSNull(),
                 "homeOrganizationId": person.storedOrganizationId ?? NSNull(),
                 "opened": CanonicalBusinessEngine.payRateRequiredInput(
-                    employmentType: person.employmentType.rawValue,
+                    employmentType: person.employmentTypeNotChosenHere ? nil : person.employmentType.rawValue,
                     payBasis: stored.basis,
                     dayRate: stored.basis == "hourly" ? nil : stored.amount,
                     hourlyRate: stored.basis == "hourly" ? stored.amount : nil
@@ -444,7 +451,7 @@ enum PayRateRequiredRulebook {
             ]
         }
         return CanonicalBusinessEngine.payRateRequiredError(
-            employmentType: employmentType.rawValue,
+            employmentType: typeChosen ? employmentType.rawValue : nil,
             payBasis: payBasis,
             dayRate: payBasis == "hourly" ? nil : amount,
             hourlyRate: payBasis == "hourly" ? amount : nil,
@@ -468,14 +475,16 @@ enum PayRateRequiredRulebook {
         _ users: [AppUser],
         organizationId: String = "",
         privatePay: Bool = false,
-        payProfiles: [String: [String: Any]] = [:]
+        payProfiles: [String: [String: Any]] = [:],
+        otherCompanyPayRead: Bool = false
     ) -> [AppUser] {
         var sent: [String: [String: Any]] = [:]
         for user in users where !organizationId.isEmpty && (user.storedOrganizationId ?? organizationId) != organizationId {
             for id in [user.id] + user.formerUserIds { sent[id] = payProfiles[id] }
         }
         guard let ids = CanonicalBusinessEngine.organizationUsersMissingPayRate(
-            organizationId: organizationId, privatePay: privatePay, roster: users.map { row($0) }, payProfiles: sent
+            organizationId: organizationId, privatePay: privatePay, roster: users.map { row($0) }, payProfiles: sent,
+            otherCompanyPayRead: otherCompanyPayRead
         ) else { return [] }
         let missing = Set(ids.map { $0.lowercased() })
         return users.filter { missing.contains($0.id.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()) }

@@ -317,6 +317,11 @@ final class Rulebook1167Tests: XCTestCase {
         XCTAssertTrue(TimesheetDraftAdjustments.decisionsCountInTotals(revision))
         XCTAssertEqual(try page(draft), 490, accuracy: 0.001)
         XCTAssertEqual(try list(draft), 450, accuracy: 0.001)
+        // Point 8 (26 Dec, 1.190.0): the reviewer's own total takes them, as the invoice does; nobody else's answer changes.
+        XCTAssertTrue(TimesheetDraftAdjustments.decisionsCountInTotals(draft, viewerIsReviewer: true))
+        XCTAssertFalse(TimesheetDraftAdjustments.decisionsCountInTotals(draft), "the reviewer's answer is kept apart")
+        XCTAssertFalse(TimesheetDraftAdjustments.decisionsApply(draft))
+        XCTAssertTrue(try invoicingView().contains("decided: TimesheetDraftAdjustments.decisionsCountInTotals(draft, viewerIsReviewer: viewerIsReviewer) || canManagerReview,"))
         draft.managerSignedAt = signedAt
         XCTAssertEqual(try page(draft), 250, accuracy: 0.001)
         XCTAssertEqual(try list(draft), 250, accuracy: 0.001)

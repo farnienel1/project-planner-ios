@@ -149,10 +149,12 @@ enum OrganizationTrialPolicy {
 
     /// Blocks access when the org is explicitly locked, or when this trial org is not the user's first trial membership
     /// (rulebook 1.155.0 `trialLoginBlockMessage`). The lock is asked first, so it holds even when the script did not answer.
+    /// `membershipsComplete` false: the list of companies was not read in full, so only a lock refuses (1.188.0, 85).
     static func loginBlockMessage(
         organizationId: String,
         orgData: [String: Any],
-        memberships: [OrgMembershipSummary]
+        memberships: [OrgMembershipSummary],
+        membershipsComplete: Bool = true
     ) -> String? {
         if isAccessBlocked(orgData) {
             return blockedMessage(from: orgData)
@@ -167,6 +169,7 @@ enum OrganizationTrialPolicy {
         }
         let input: [String: Any] = [
             "organizationId": organizationId, "orgData": trialFields(orgData), "memberships": rows,
+            "membershipsComplete": membershipsComplete,
         ]
         return CanonicalBusinessEngine.callJSON("trialLoginBlockMessage", arguments: [input]) as? String
     }

@@ -6,7 +6,8 @@
 //  the iOS counterpart of web `lib/payeClaims/payeClaimsData.ts`. Every rule is in the packed script
 //  (`Rulebook+PayeClaims.swift`): documents are read through the rulebook readers, writes are the rulebook's write fields
 //  plus `createdAt` / `generatedAt` and the write metadata, and Storage paths are the rulebook's
-//  (`payeClaimEvidencePath`, `personalSiteAuditImagePath`). Online only (no offline queue).
+//  (`payeClaimEvidencePath`, `personalSiteAuditImagePath`). Online only, except a new personal site audit, which waits on
+//  the phone when there is no signal (`SiteAuditOfflineStore`).
 //
 
 import Foundation
@@ -77,9 +78,17 @@ extension FirebaseBackend {
     ) -> ListenerRegistration? {
         guard let org = try? payeClaimsOrganizationRef() else { return nil }
         let orgId = org.documentID
-        return org.collection(kind.collection).whereField("userId", isEqualTo: userId).addSnapshotListener { snapshot, error in
+        let collection = kind.collection
+        return org.collection(collection).whereField("userId", isEqualTo: userId).addSnapshotListener { snapshot, error in
             if let error {
                 Task { @MainActor in onError(error) }
+                return
+            }
+            // RULEBOOK 1.190.0 §1: the screen adds these up and reports them, so one whose day is on no calendar is said,
+            // never left out.
+            let unread = FigureDates.unread(collection, (snapshot?.documents ?? []).map { $0.data() })
+            guard unread.isEmpty else {
+                Task { @MainActor in onError(FigureDates.unreadError(unread)) }
                 return
             }
             let rows = (snapshot?.documents ?? []).compactMap { doc in
@@ -111,7 +120,7 @@ extension FirebaseBackend {
                     onChange(merge.rows(uniqueBy: \.id))
                 },
                 onError: { error in
-                    if index == 0 {
+                    if index == 0 || FigureDates.isUnreadError(error) {
                         onError(error)
                     } else {
                         merge.set(id, [])
@@ -127,8 +136,14 @@ extension FirebaseBackend {
             let key = "personUserId:\(personUserId)"
             merge.add(key)
             let orgId = org.documentID
+            let collection = kind.collection
             registrations.append(
-                org.collection(kind.collection).whereField("personUserId", isEqualTo: personUserId).addSnapshotListener { snapshot, error in
+                org.collection(collection).whereField("personUserId", isEqualTo: personUserId).addSnapshotListener { snapshot, error in
+                    let unread = FigureDates.unread(collection, (snapshot?.documents ?? []).map { $0.data() })
+                    guard unread.isEmpty else {
+                        Task { @MainActor in onError(FigureDates.unreadError(unread)) }
+                        return
+                    }
                     let rows: [PayeClaimItem] = error != nil ? [] : (snapshot?.documents ?? []).compactMap { doc in
                         CanonicalBusinessEngine.parsePayeClaimDocument(kind: kind, docId: doc.documentID, data: doc.data(), organizationId: orgId)
                     }
@@ -432,14 +447,17 @@ extension FirebaseBackend {
             rangeEnd: rangeEnd,
             items: items,
             generatedBy: uid
-        ) else { throw PayeClaimRefused(message: "The report could not be made.") }
+        ) else { throw PayeClaimRefused(message: CanonicalBusinessEngine.claimReportNotSavedMessage) }
         let collection = CanonicalBusinessEngine.payeClaimText("PAYE_CLAIM_REPORTS_COLLECTION", fallback: "payeClaimReports")
-        let ref = org.collection(collection).document()
         var readBack = snapshot
         snapshot["generatedAt"] = FieldValue.serverTimestamp()
-        try await ref.setData(WriteMetadata.stamped(snapshot, userId: uid))
+        // RULEBOOK 1.186.0 §1: a lost answer never makes the same report twice.
+        let reportId = try await NewRecordSave.ownReport(
+            org.collection(collection), snapshot: readBack,
+            fields: WriteMetadata.stamped(snapshot, userId: uid), userId: person.id
+        )
         readBack["generatedAt"] = Date().timeIntervalSince1970 * 1000
-        guard let record = CanonicalBusinessEngine.parsePayeClaimReportDocument(docId: ref.documentID, data: readBack) else {
+        guard let record = CanonicalBusinessEngine.parsePayeClaimReportDocument(docId: reportId, data: readBack) else {
             throw PayeClaimRefused(message: "The report was saved but could not be read back.")
         }
         return record
@@ -450,6 +468,8 @@ extension FirebaseBackend {
     func loadTimesheetClaimSheets(userId: String) async throws -> [[String: Any]] {
         let org = try payeClaimsOrganizationRef()
         let snapshot = try await org.collection("settings").whereField("userId", isEqualTo: userId).getDocuments()
+        let unread = FigureDates.unread("settings", snapshot.documents.map { $0.data() })
+        guard unread.isEmpty else { throw FigureDates.unreadError(unread) }
         // RULEBOOK 1.55.0 §8: a revision copies its pay run's entries — list each pay run once, from its latest version
         // (`timesheetLatestVersion`), never the original and its revisions side by side.
         let latest = FirebaseBackend.collapseTimesheetVersions(
@@ -486,6 +506,14 @@ extension FirebaseBackend {
         async let expenseSnap = org.collection(PayeClaimKind.expense.collection).getDocuments(source: .server)
         async let reportSnap = org.collection(reportsCollection).getDocuments(source: .server)
         let (priceDocs, expenseDocs, reportDocs) = try await (priceSnap, expenseSnap, reportSnap)
+        // RULEBOOK 1.190.0 §1: an item whose day is on no calendar could be in the period or not: a read that failed.
+        var unread: [UnreadDateRecord] = []
+        for (kind, docs) in [(PayeClaimKind.priceWork, priceDocs), (PayeClaimKind.expense, expenseDocs)] {
+            let stored = docs.documents.map { $0.data() }
+            StoredDateReads.note(kind.collection, organizationId: orgId, records: stored)
+            unread += FigureDates.unread(kind.collection, stored)
+        }
+        guard unread.isEmpty else { throw FigureDates.unreadError(unread) }
         return (
             priceDocs.documents.compactMap {
                 CanonicalBusinessEngine.parsePayeClaimDocument(kind: .priceWork, docId: $0.documentID, data: $0.data(), organizationId: orgId)
@@ -549,9 +577,13 @@ extension FirebaseBackend {
 
     /// Uploads one personal audit photo (JPEG) into the owner's folder (`personalSiteAuditImagePath`); returns its path.
     /// `createdAtMs` / `index`: the audit's submit time and the photo's place (`siteAuditPhotoObjectPath`, final review
-    /// of #389 / #262), so no two photos of one audit ever share a name.
-    func uploadPersonalSiteAuditPhoto(auditId: String, jpegData: Data, createdAtMs: Int64, index: Int) async throws -> String {
-        guard let orgId = payeClaimsOrganizationId, let uid = payeClaimsUid,
+    /// of #389 / #262), so no two photos of one audit ever share a name. `kept`: an audit that waited on this phone, sent
+    /// only as the person who made it and to the company it was made in, whichever is open now.
+    func uploadPersonalSiteAuditPhoto(
+        auditId: String, jpegData: Data, createdAtMs: Int64, index: Int, kept: PendingPersonalSiteAudit? = nil
+    ) async throws -> String {
+        guard let orgId = kept?.organizationId ?? payeClaimsOrganizationId, let uid = payeClaimsUid,
+              kept == nil || kept?.ownerUserId == uid,
               let path = CanonicalBusinessEngine.siteAuditPhotoObjectPath(
                 kind: "personal",
                 organizationId: orgId,
@@ -563,14 +595,21 @@ extension FirebaseBackend {
               ) else {
             throw PayeClaimRefused(message: "You must be signed in to upload photos.")
         }
-        try await putPayeClaimData(jpegData, path: path, contentType: "image/jpeg")
+        do {
+            try await putPayeClaimData(jpegData, path: path, contentType: "image/jpeg")
+        } catch {
+            // Refused because an earlier try already put this photo there (its name is the audit's own): it has gone.
+            guard kept != nil,
+                  await Self.existingDownloadURLAfterRefusal(error, storageRef: storage.reference().child(path)) != nil else { throw error }
+        }
         return path
     }
 
     /// Deletes the owner's just-uploaded audit photos after a refused save (the uploader's §24 undo window, checked by
-    /// `fileDeletePermission`). A refused or failed delete keeps the file.
-    func discardPersonalSiteAuditPhotos(_ paths: [String]) async {
-        guard let orgId = payeClaimsOrganizationId, let uid = payeClaimsUid else { return }
+    /// `fileDeletePermission`). `orgId`: the company the audit was made in, whichever is open now. A refused or failed delete
+    /// keeps the file.
+    func discardPersonalSiteAuditPhotos(_ paths: [String], organizationId orgId: String) async {
+        guard let uid = payeClaimsUid else { return }
         for path in paths {
             let permission = CanonicalBusinessEngine.fileDeletePermission(
                 storagePath: path,
@@ -588,6 +627,7 @@ extension FirebaseBackend {
     }
 
     /// Create Personal Site Audit (`personalSiteAuditWriteFields`); the document id is the one its photos were filed under.
+    /// Throws `FirestoreWriteAck.TimedOut` when the signal went and the server does not answer: Firestore holds the save.
     func savePersonalSiteAudit(auditId: String, draft: [String: Any]) async throws {
         let org = try payeClaimsOrganizationRef()
         guard let uid = payeClaimsUid else { throw PayeClaimRefused(message: "You must be signed in.") }
@@ -599,7 +639,56 @@ extension FirebaseBackend {
         }
         fields["createdAt"] = FieldValue.serverTimestamp()
         let collection = CanonicalBusinessEngine.payeClaimText("PERSONAL_SITE_AUDITS_COLLECTION", fallback: "personalSiteAudits")
-        try await org.collection(collection).document(auditId).setData(WriteMetadata.stamped(fields, userId: uid))
+        let ref = org.collection(collection).document(auditId)
+        let data = WriteMetadata.stamped(fields, userId: uid)
+        // No `pendingKey`: a refusal that comes later shows on the waiting audit, not as a booking that was not saved.
+        try await FirestoreWriteAck.run { try await ref.setData(data) }
+    }
+
+    /// Whether an audit that waited is already saved (web `personalSiteAuditSavedOnServer`): asked with the owner's query,
+    /// never a plain get, which the rules may refuse for an audit that does not exist yet. Throws when the server did not
+    /// answer. A save Firestore still holds on this phone is in the answer too, and does not count as saved, except where its
+    /// photos would be deleted (`countingHeldSave`): that save can still arrive.
+    func personalSiteAuditSavedOnServer(_ audit: PendingPersonalSiteAudit, countingHeldSave: Bool = false) async throws -> Bool {
+        let collection = CanonicalBusinessEngine.payeClaimText("PERSONAL_SITE_AUDITS_COLLECTION", fallback: "personalSiteAudits")
+        let snapshot = try await db.collection("organizations").document(audit.organizationId).collection(collection)
+            .whereField("ownerUserId", isEqualTo: audit.ownerUserId)
+            .order(by: FieldPath.documentID())
+            .start(at: [audit.id.uuidString])
+            .limit(to: 1)
+            .getDocuments(source: .server)
+        return snapshot.documents.contains { $0.documentID == audit.id.uuidString && (countingHeldSave || !$0.metadata.hasPendingWrites) }
+    }
+
+    /// Saves a personal audit that waited on this phone, once: as the person who made it, in the company it was made in, with
+    /// the time it was made. One an earlier try already saved is left as it is on the server.
+    func saveKeptPersonalSiteAudit(_ audit: PendingPersonalSiteAudit) async throws {
+        guard payeClaimsUid == audit.ownerUserId else {
+            throw PayeClaimRefused(message: "Sign in as the person who made this audit, then retry.")
+        }
+        do {
+            if try await personalSiteAuditSavedOnServer(audit) { return }
+        } catch {
+            // As web (§26): a refused check is never a failed save. No answer is: the audit waits for the next try.
+            let nsError = error as NSError
+            guard nsError.domain == "FIRFirestoreErrorDomain", nsError.code == 7 else { throw error }
+        }
+        if let message = CanonicalBusinessEngine.personalSiteAuditValidationError(
+            draft: audit.draft, organizationId: audit.organizationId, ownerUserId: audit.ownerUserId
+        ) {
+            throw PayeClaimRefused(message: message)
+        }
+        guard var fields = CanonicalBusinessEngine.personalSiteAuditWriteFields(
+            ownerUserId: audit.ownerUserId, draft: audit.draft, organizationId: audit.organizationId
+        ) else {
+            throw PayeClaimRefused(message: "This audit cannot be saved.")
+        }
+        fields["createdAt"] = Timestamp(date: Date(timeIntervalSince1970: Double(audit.createdAtMs) / 1000))
+        let collection = CanonicalBusinessEngine.payeClaimText("PERSONAL_SITE_AUDITS_COLLECTION", fallback: "personalSiteAudits")
+        let ref = db.collection("organizations").document(audit.organizationId).collection(collection)
+            .document(audit.id.uuidString)
+        let data = WriteMetadata.stamped(fields, userId: audit.ownerUserId)
+        try await FirestoreWriteAck.run { try await ref.setData(data) }
     }
 
     /// Attach a personal site audit: upload its frozen PDF copy into the claim folder and return the evidence entry

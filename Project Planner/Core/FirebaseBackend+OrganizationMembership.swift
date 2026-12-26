@@ -45,7 +45,14 @@ extension FirebaseBackend {
     /// once the project has more than a handful of orgs.
     @MainActor
     func fetchOrganizationsForCurrentUser() async -> [OrgMembershipSummary] {
-        guard let userId = currentUser?.uid else { return listedOrganizationMemberships }
+        await fetchOrganizationMemberships().rows
+    }
+
+    /// `complete`: every read of the person's companies went through (RULEBOOK 1.188.0 §14, point 85: only then may the
+    /// one-trial rule refuse a company).
+    @MainActor
+    func fetchOrganizationMemberships() async -> (rows: [OrgMembershipSummary], complete: Bool) {
+        guard let userId = currentUser?.uid else { return (listedOrganizationMemberships, false) }
         let previous = listedOrganizationMemberships
         let known = knownOrganizationMembershipsBeforeScan()
         if !known.isEmpty {
@@ -113,7 +120,7 @@ extension FirebaseBackend {
             explicitOrganizationId: organizationSwitchTargetId ?? sessionOrganizationId,
             discoveryIncomplete: incomplete
         )
-        guard let ids else { return previous }
+        guard let ids else { return (previous, false) }
 
         let rows: [OrgMembershipSummary] = ids.map { organizationId in
             if let match = byId.first(where: { organizationIdsMatch($0.key, organizationId) }) {
@@ -152,7 +159,7 @@ extension FirebaseBackend {
             return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
         }
         listedOrganizationMemberships = sorted
-        return sorted
+        return (sorted, !incomplete)
     }
 
     /// Remembered company and the user-document company, before the members or creator scan.
@@ -304,11 +311,12 @@ extension FirebaseBackend {
             throw OrganizationSwitchError.notAMember
         }
 
-        let memberships = await fetchOrganizationsForCurrentUser()
+        let memberships = await fetchOrganizationMemberships()
         if let blockMessage = OrganizationTrialPolicy.loginBlockMessage(
             organizationId: trimmedId,
             orgData: orgData,
-            memberships: memberships
+            memberships: memberships.rows,
+            membershipsComplete: memberships.complete
         ) {
             throw OrganizationSwitchError.trialBlocked(blockMessage)
         }
@@ -369,10 +377,12 @@ extension FirebaseBackend {
     func rejectTrialBlockedOrganizationIfNeeded(organizationId: String, orgData: [String: Any]) async -> Bool {
         // Fast path: locked org does not need a memberships query.
         if OrganizationTrialPolicy.isAccessBlocked(orgData) {
-            errorMessage = OrganizationTrialPolicy.blockedMessage(from: orgData)
+            let blocked = OrganizationTrialPolicy.blockedMessage(from: orgData)
+            errorMessage = blocked
             // RULEBOOK §13: a forced sign-out removes this device's push token too (while the company is still
             // known, so same-email copies are found) — the one sign-out path, as `AppSignOut` uses.
             await signOutRemovingPushToken(reason: .trialBlocked)
+            if keptChangesAtLastSignOut > 0 { errorMessage = forcedSignOutMessage(blocked) }
             currentOrganization = nil
             sessionOrganizationId = ""
             return true
@@ -383,17 +393,19 @@ extension FirebaseBackend {
             return false
         }
 
-        let memberships = await fetchOrganizationsForCurrentUser()
+        let memberships = await fetchOrganizationMemberships()
         guard let message = OrganizationTrialPolicy.loginBlockMessage(
             organizationId: organizationId,
             orgData: orgData,
-            memberships: memberships
+            memberships: memberships.rows,
+            membershipsComplete: memberships.complete
         ) else {
             return false
         }
 
         errorMessage = message
         await signOutRemovingPushToken(reason: .trialBlocked)
+        if keptChangesAtLastSignOut > 0 { errorMessage = forcedSignOutMessage(message) }
         currentOrganization = nil
         sessionOrganizationId = ""
         return true
@@ -614,7 +626,7 @@ extension FirebaseBackend {
             userDocument: sharedUserData,
             membership: membershipSnap.exists ? membershipSnap.data() : nil,
             creatorUserId: creatorUserId
-        )
+        ).withSuperAdminOfOpenCompany(organizationId: orgId, homeOrganizationId: sharedUserOrganizationId, creatorUserId: creatorUserId)
         // RULEBOOK 1.88.0 §8, §11 `organizationLineManagerFields` (the `withOrganizationLineManager` rule with the
         // home company `sharedUserOrganizationId`): the line manager here is this company's own record for the
         // signed-in person (`memberLineManagers/{uid}`) when it holds one, else NONE here (empty fields; the home
@@ -711,6 +723,7 @@ extension FirebaseBackend {
                 membership: nil,
                 creatorUserId: creator
             ).carryingLegalAcceptance(from: user)
+                .withSuperAdminOfOpenCompany(organizationId: sessionOrg, homeOrganizationId: shared, creatorUserId: creator)
             // RULEBOOK 1.88.0 §8, §11: nor the home company's line manager — this company's record, else none here.
             let lineManagerRecord = await readMemberLineManagerRecord(userId: user.id, organizationId: sessionOrg)
             if let fields = CanonicalBusinessEngine.organizationLineManagerFields(

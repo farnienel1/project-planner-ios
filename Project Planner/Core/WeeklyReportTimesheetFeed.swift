@@ -119,9 +119,11 @@ struct WeeklyReportTimesheetFeed {
     }
 
     /// `weeklyReportTimesheetInputs`: the weeks and sheets the report prices. When the script could not work a
-    /// timesheet out, no weeks and `calculationFailedMessage`.
+    /// timesheet out, no weeks and `calculationFailedMessage`. The same for a sheet with a day no calendar has (RULEBOOK
+    /// 1.190.0 §1): the script reads past it, and the report would leave the sheet out without a word.
     static func make(_ s: Sources) -> WeeklyReportTimesheetFeed {
-        guard let argument = inputJSON(s),
+        guard !FigureDates.anyUnread("settings", s.storedSheets.map(\.data)),
+              let argument = inputJSON(s),
               let answer = CanonicalBusinessEngine.callJSON("weeklyReportTimesheetInputs", arguments: [argument]) as? [String: Any],
               let weeks = answer["weeks"] as? [[String: Any]],
               let sheets = answer["sheets"] as? [[String: Any]] else {

@@ -31,6 +31,8 @@ struct ProjectDeadlinesView: View {
     @State private var ownEdits = DeadlineOwnEdits()
     /// Saves run one after another, so two quick changes are both kept.
     @State private var persistTask: Task<Void, Never>?
+    /// The reminder rows of saved deadlines, one save after another, never holding the next save.
+    @State private var reminderRowsTask: Task<Void, Never>?
 
     /// RULEBOOK 1.166.0 §23 `canManageDeadlines`.
     private var canManage: Bool { userStore.canManageDeadlines() }
@@ -82,7 +84,7 @@ struct ProjectDeadlinesView: View {
                     authorName: authorName,
                     people: people,
                     siteAudits: siteAudits.map { WorkAccess.siteAuditRef($0) },
-                    tradeOptions: ["General"] + StaffTradeType.pickerCases.map(\.rawValue),
+                    tradeOptions: CanonicalBusinessEngine.deadlineFormTrades(nil),
                     onCommit: { deadline, opened, fileURL in
                         Task { await commit(deadline, opened: opened, localFileURL: fileURL) }
                     },
@@ -108,7 +110,7 @@ struct ProjectDeadlinesView: View {
             store.bindPersistence { items, edit in
                 await persistDeadlines(items, edit: edit)
             } syncNotifications: { items in
-                await syncDeadlineNotifications(items)
+                await syncDeadlineAlerts(items)
             }
             await load()
         }
@@ -192,7 +194,8 @@ struct ProjectDeadlinesView: View {
             if smartCache.isOnline {
                 siteAudits = (try? await firebaseBackend.loadSiteAudits(organizationId: orgId, projectId: project.id)) ?? siteAudits
             }
-            await syncDeadlineNotifications(store.items)
+            await syncDeadlineAlerts(store.items)
+            await notificationService.syncDeadlineInboxNotifications(items: store.items, projectName: projectNotificationName)
         } catch {
             if let local = OfflineDeadlineLocalStore.shared.load(projectId: project.id, organizationId: orgId) {
                 store.replaceAll(local.items)
@@ -253,7 +256,9 @@ struct ProjectDeadlinesView: View {
             ownEdits.readBack(result.items)
             storedRows.merge(result.storedRows) { _, newest in newest }
             if result.message == nil {
-                ownEdits.saved(edit, as: result.items.first { $0.id == edit.to.id })
+                let saved = result.items.first { $0.id == edit.to.id }
+                ownEdits.saved(edit, as: saved)
+                writeReminderRows(previous: edit.from, saved: saved ?? edit.to, organizationId: orgId)
             } else {
                 ownEdits.notSaved(edit)
             }
@@ -334,19 +339,29 @@ struct ProjectDeadlinesView: View {
         let previous = store.items.first(where: { $0.id == item.id })
         store.upsert(item, opened: base)
         await notifyNewAssignees(previous: previous, current: item)
-        await syncDeadlineNotifications(store.items)
+        await syncDeadlineAlerts(store.items)
     }
 
-    private func syncDeadlineNotifications(_ items: [DLDeadline]) async {
+    /// The alerts of this phone. The inbox rows are written when Deadlines is opened and after each save.
+    private func syncDeadlineAlerts(_ items: [DLDeadline]) async {
         await DeadlineLocalNotifications.sync(
             items: items,
             currentUserId: userStore.currentUser?.id,
             projectName: projectNotificationName
         )
-        await notificationService.syncDeadlineInboxNotifications(
-            items: items,
-            projectName: projectNotificationName
-        )
+    }
+
+    /// RULEBOOK 1.188.0 §13 (67): the reminder and due morning rows of a deadline once it is saved.
+    private func writeReminderRows(previous: DLDeadline?, saved: DLDeadline, organizationId: String) {
+        let earlier = reminderRowsTask
+        let notices = notificationService
+        let projectName = projectNotificationName
+        reminderRowsTask = Task { @MainActor in
+            await earlier?.value
+            await notices.saveDeadlineReminderRows(
+                previous: previous, deadline: saved, projectName: projectName, organizationId: organizationId
+            )
+        }
     }
 
     private func notifyNewAssignees(previous: DLDeadline?, current: DLDeadline) async {

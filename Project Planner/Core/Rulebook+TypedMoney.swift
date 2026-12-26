@@ -7,6 +7,7 @@
 //
 
 import Foundation
+import UIKit
 
 /// What a money field passes on (`moneyFieldValue`): the stored amount while the field still shows it, else what was typed.
 nonisolated enum RulebookMoneyValue: Equatable, Sendable {
@@ -32,6 +33,13 @@ extension CanonicalBusinessEngine {
     /// `TYPED_MONEY_UNCLEAR_MESSAGE`.
     nonisolated static var typedMoneyUnclearMessage: String {
         constant("TYPED_MONEY_UNCLEAR_MESSAGE", as: String.self) ?? "Type the amount like 1250, 1,250 or 1,250.50."
+    }
+
+    /// `timesheetReviewAmountTyped(typed)` (RULEBOOK 1.190.0 §8): what the line manager typed in the ⚙ box. `error` is
+    /// what to show, with nothing saved; an empty box has one too. The older reading when the script did not answer.
+    nonisolated static func timesheetReviewAmountTyped(_ typed: String) -> RulebookTypedMoney {
+        guard let answer = callJSON("timesheetReviewAmountTyped", arguments: [typed]) as? [String: Any] else { return typedMoney(typed) }
+        return RulebookTypedMoney(amount: (answer["amount"] as? NSNumber)?.doubleValue, error: answer["error"] as? String)
     }
 
     /// `moneyFieldValue(typed, stored)`: `stored` is the amount the field was opened with (nil on a new form).
@@ -73,5 +81,17 @@ extension CanonicalBusinessEngine {
         // "1e-05": written out, as the rule's own text of a number is.
         if text.contains("e") { return Decimal(string: text).map { "\($0)" } ?? text }
         return text.hasSuffix(".0") ? String(text.dropLast(2)) : text
+    }
+}
+
+// MARK: - The keyboard of a money field
+
+extension UIKeyboardType {
+    /// Point 28 (26 Dec): the number pad, or the full keyboard on a phone whose region writes "18,50": its number pad has a
+    /// comma and no full stop, and `typedMoney` reads pence after a full stop only.
+    static var money: UIKeyboardType { forMoney(decimalSeparator: Locale.autoupdatingCurrent.decimalSeparator) }
+
+    static func forMoney(decimalSeparator: String?) -> UIKeyboardType {
+        (decimalSeparator ?? ".") == "." ? .decimalPad : .numbersAndPunctuation
     }
 }

@@ -159,6 +159,13 @@ extension FirebaseBackend {
                     Task { @MainActor in onError(error) }
                     return
                 }
+                // RULEBOOK 1.190.0 §1: the screen adds these up and reports them, so one whose day is on no calendar is
+                // said, never left out.
+                let unread = FigureDates.unread("bookings", (snapshot?.documents ?? []).map { $0.data() })
+                guard unread.isEmpty else {
+                    Task { @MainActor in onError(FigureDates.unreadError(unread)) }
+                    return
+                }
                 let payload: [[String: Any]] = (snapshot?.documents ?? []).map {
                     ["id": $0.documentID, "data": FirebaseBackend.firestoreJSON($0.data())]
                 }
@@ -182,6 +189,11 @@ extension FirebaseBackend {
                         box.parts[key] = []
                         emit()
                     }
+                    return
+                }
+                let unread = FigureDates.unread("managerSiteBookings", (snapshot?.documents ?? []).map { $0.data() })
+                guard unread.isEmpty else {
+                    Task { @MainActor in onError(FigureDates.unreadError(unread)) }
                     return
                 }
                 let payload: [[String: Any]] = (snapshot?.documents ?? []).map {
@@ -464,13 +476,16 @@ extension FirebaseBackend {
             lines: lines,
             generatedBy: person.id
         ) else { return nil }
-        let ref = org.collection("overtimeReports").document()
         let copy = snapshot
         snapshot["generatedAt"] = FieldValue.serverTimestamp()
-        try await ref.setData(WriteMetadata.stamped(snapshot, userId: overtimeUid))
+        // RULEBOOK 1.186.0 §1: a lost answer never makes the same report twice.
+        let reportId = try await NewRecordSave.ownReport(
+            org.collection("overtimeReports"), snapshot: copy,
+            fields: WriteMetadata.stamped(snapshot, userId: overtimeUid), userId: person.id
+        )
         var readBack = copy
         readBack["generatedAt"] = Date().timeIntervalSince1970 * 1000
-        return CanonicalBusinessEngine.parseOvertimeReportDocument(docId: ref.documentID, data: readBack)
+        return CanonicalBusinessEngine.parseOvertimeReportDocument(docId: reportId, data: readBack)
     }
 
     // MARK: One-off reads (reopen notice, Payrun Snapshot)

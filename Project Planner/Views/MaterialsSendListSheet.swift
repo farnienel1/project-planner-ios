@@ -14,6 +14,8 @@ struct MaterialsSendListSheet: View {
     let project: Project
     let materials: [MaterialItem]
     var materialsDay: Date?
+    /// The lines ticked when the list opens.
+    @Binding var tickedIds: Set<UUID>
     @Binding var isPresented: Bool
 
     @State private var wholesalers: [Wholesaler] = []
@@ -141,7 +143,7 @@ struct MaterialsSendListSheet: View {
             }
             .task {
                 await loadWholesalers()
-                selectedMaterialIds = Set(materials.map(\.id))
+                selectedMaterialIds = Set(materials.map(\.id)).intersection(tickedIds)
             }
             .alert("Multiple wholesalers", isPresented: $showingMultipleWholesalerAlert) {
                 Button("OK", role: .cancel) {}
