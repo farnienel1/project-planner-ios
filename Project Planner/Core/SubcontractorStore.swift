@@ -78,8 +78,15 @@ class SubcontractorStore: ObservableObject {
         }
     }
     
-    /// Another company was opened: nothing of the previous one stays.
+    /// Moves on each `discardInMemoryForOrganizationSwitch`, as in `BookingStore`: a load started before it never writes
+    /// its rows afterwards.
+    private var discardEpoch = 0
+
+    /// Another company was opened, or nobody is signed in: nothing of the previous one stays.
     func discardInMemoryForOrganizationSwitch() {
+        discardEpoch += 1
+        isLoading = false
+        errorMessage = nil
         subcontractors = []
         bookings = []
         serverReadOrganizationId = nil
@@ -92,6 +99,7 @@ class SubcontractorStore: ObservableObject {
               let orgId = firebaseBackend.currentOrganization?.firestoreDocumentId else {
             return
         }
+        let epoch = discardEpoch
         isLoading = true
         errorMessage = nil
         firmsServerReadOrganizationId = nil
@@ -100,8 +108,10 @@ class SubcontractorStore: ObservableObject {
             async let loadedSubcontractors = firebaseBackend.loadSubcontractorsReportingServer(organizationId: orgId)
             async let loadedBookings = firebaseBackend.loadSubcontractorBookings(organizationId: orgId)
             let firms = try await loadedSubcontractors
+            guard epoch == discardEpoch else { return }
             firmsServerReadOrganizationId = firms.fromServer ? orgId : nil
             let firmBookings = try await loadedBookings
+            guard epoch == discardEpoch else { return }
             // Deduplicate contact ids within each firm — duplicate ForEach ids crash SwiftUI.
             subcontractors = firms.firms.map { firm in
                 var copy = firm
@@ -113,6 +123,7 @@ class SubcontractorStore: ObservableObject {
             serverReadOrganizationId = firmBookings.fromServer ? orgId : nil
             print("🔥🔥🔥 DEBUG: SubcontractorStore.loadData finished — \(subcontractors.count) firms, \(bookings.count) bookings")
         } catch {
+            guard epoch == discardEpoch else { return }
             serverReadOrganizationId = nil
             errorMessage = error.localizedDescription
             print("🔥🔥🔥 DEBUG: SubcontractorStore.loadData failed: \(error.localizedDescription)")

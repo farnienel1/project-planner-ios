@@ -561,6 +561,9 @@ struct ProjectPlannerRootView: View {
             SiteAuditVisibility.signedInPerson = nil
             // Approvals and dismissals of warnings: the next sign-in listens anew, also in the same company.
             WarningResolutionStore.shared.clearOnSignOut()
+            // The warnings and the sub contractors go with the person, as the lists above do.
+            WarningsService.shared.clearOnSignOut()
+            subcontractorStore.discardInMemoryForOrganizationSwitch()
         }
         .onChange(of: legalCacheGraceKey) { _, _ in
             // A server copy, or another signed-in person, ends the cache-only phase: the next one waits afresh.

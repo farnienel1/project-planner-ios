@@ -227,6 +227,15 @@ class WarningsService: ObservableObject {
         print("🔥🔥🔥 DEBUG: WarningsService adopted org=\(trimmed) active=\(activeWarnings.count)")
     }
 
+    /// Nobody is signed in: the list and the count of the last person go, and a scan in flight never publishes. The next
+    /// sign-in adopts its company anew, the same one included.
+    func clearOnSignOut() {
+        cancelInFlightUpdate()
+        cacheOrganizationId = nil
+        clearPublishedWarnings()
+        WarningsRefreshHelper.postWarningsCountDidChange()
+    }
+
     private func clearPublishedWarnings() {
         allGeneratedWarnings = []
         activeWarnings = []

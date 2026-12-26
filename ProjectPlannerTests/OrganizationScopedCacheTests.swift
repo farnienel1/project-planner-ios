@@ -79,6 +79,33 @@ final class OrganizationScopedCacheTests: XCTestCase {
         }
     }
 
+    /// The warnings and the sub contractors (firms and their bookings) go with the person too.
+    @MainActor
+    func testSignOutEmptiesTheWarningsAndTheSubcontractors() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let source = try String(
+            contentsOf: root.appendingPathComponent("Project Planner/ProjectPlannerRootView.swift"),
+            encoding: .utf8
+        )
+        let start = try XCTUnwrap(source.range(of: "publisher(for: .userDidSignOut)"))
+        let body = source[start.upperBound...].prefix(2600)
+        XCTAssertTrue(body.contains("subcontractorStore.discardInMemoryForOrganizationSwitch()"))
+        XCTAssertTrue(body.contains("WarningsService.shared.clearOnSignOut()"))
+
+        let store = SubcontractorStore()
+        store.subcontractors = [Subcontractor(name: "Test firm", subcontractorType: "Roofer")]
+        store.bookings = [SubcontractorBooking(subcontractorId: UUID(), projectId: UUID(), date: Date(), timeSlot: .fullDay, bookedBy: "test")]
+        store.isLoading = true
+        store.discardInMemoryForOrganizationSwitch()
+        XCTAssertTrue(store.subcontractors.isEmpty)
+        XCTAssertTrue(store.bookings.isEmpty)
+        XCTAssertFalse(store.isLoading)
+
+        // A load that was still running never puts them back.
+        let loader = try String(contentsOf: root.appendingPathComponent("Project Planner/Core/SubcontractorStore.swift"), encoding: .utf8)
+        XCTAssertEqual(loader.components(separatedBy: "guard epoch == discardEpoch else { return }").count - 1, 3)
+    }
+
     func testProjectDataNeedsThePerson() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         let source = try String(
