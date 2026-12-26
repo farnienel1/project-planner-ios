@@ -44,10 +44,10 @@ final class BookingSaveCallSiteTests: XCTestCase {
 
     /// RULEBOOK 1.160.0 §1, §4.3: neither unchanged hours nor unchanged people are written.
     func testTheSubcontractorStoreWritesOnlyWhatChanged() throws {
-        let save = try function("func saveBooking(_ booking: SubcontractorBooking)", in: source("Core/SubcontractorStore.swift"))
+        let save = try function("func saveBooking(\n        _ booking: SubcontractorBooking,", in: source("Core/SubcontractorStore.swift"))
         XCTAssertTrue(save.contains("let writesHours = !isEdit || loaded?.hasSameHours(as: booking) != true"))
         XCTAssertTrue(save.contains("let operativeNames = CanonicalBusinessEngine.subcontractorBookingPeopleNames("))
-        XCTAssertTrue(save.contains("operativeNames: operativeNames,\n                writesHours: writesHours\n"))
+        XCTAssertTrue(save.contains("operativeNames: operativeNames,\n                        writesHours: writesHours\n"))
         let write = try function("func saveSubcontractorBooking(", in: source("FirebaseBackend.swift"))
         XCTAssertTrue(write.contains("if writesHours {"))
         XCTAssertTrue(write.contains("if let operativeNames {"))

@@ -23,6 +23,8 @@ struct ScheduleSubcontractorView: View {
     @State private var isSaving = false
     /// Why days were not booked; the screen stays open on them.
     @State private var notSavedMessage: String?
+    /// Every day is on this phone, but the server has not confirmed them all; the screen closes once it is read.
+    @State private var pendingSyncAlert: ScheduleBookingSaveAlert?
     @State private var searchText = ""
     @State private var selectedTypeFilter = "All Types"
     
@@ -78,6 +80,13 @@ struct ScheduleSubcontractorView: View {
                 Text(dateSelectionAlertMessage)
             }
             .bookingNotSavedAlert($notSavedMessage)
+            .alert(item: $pendingSyncAlert) { alert in
+                Alert(
+                    title: Text(alert.title),
+                    message: Text(alert.message),
+                    dismissButton: .default(Text("OK")) { dismiss() }
+                )
+            }
         }
     }
 
@@ -701,6 +710,7 @@ struct ScheduleSubcontractorView: View {
             /// Feedback guide §4: one sound for every day saved.
             var results: [BookingSaveResult] = []
             var savedDays: [Date] = []
+            var waitSeconds = FirestoreWriteAck.defaultTimeoutSeconds
             for date in selectedDates {
                 let key = slotKey(for: date)
                 let slot = dateTimeSlots[key] ?? .defaultPickerSlot(on: date)
@@ -716,16 +726,20 @@ struct ScheduleSubcontractorView: View {
                     bookedBy: "Project Planner",
                     bookedContactIds: contactIds
                 )
-                let result = await subcontractorStore.saveBooking(booking)
+                let result = await subcontractorStore.saveBooking(booking, waitSeconds: waitSeconds)
+                // The whole wait once only, as for a labour booking.
+                if case .queued = result { waitSeconds = BookingWriteSession.afterTimeoutWaitSeconds }
                 results.append(result)
                 if result.keepsBooking { savedDays.append(date) }
             }
             let bookedDays = savedDays
+            let refusal = Self.notSavedMessage(results: results, savedDays: bookedDays)
+            let pending = Self.pendingSyncAlert(results: results)
             let savedResults = results
-            let refusal = Self.notSavedMessage(results: savedResults, savedDays: bookedDays)
             await MainActor.run {
                 isSaving = false
-                if refusal == nil { dismiss() }
+                pendingSyncAlert = pending
+                if refusal == nil, pending == nil { dismiss() }
                 Feedback.play(results: savedResults, success: .bookingSaved)
                 if let refusal {
                     // The days that are saved leave the choice, so a second press never books them again.
@@ -735,6 +749,14 @@ struct ScheduleSubcontractorView: View {
                 if savedResults.contains(where: { $0.keepsBooking }) { onBooked?(bookedDays) }
             }
         }
+    }
+
+    /// The notice for days the server has not confirmed yet, in the words of a labour booking; nil when there are none, or
+    /// when a day was refused (`notSavedMessage`).
+    static func pendingSyncAlert(results: [BookingSaveResult]) -> ScheduleBookingSaveAlert? {
+        let outcome = ScheduleBookingSaveOutcome.decide(results: results)
+        guard case .pendingSync(let message) = outcome else { return nil }
+        return ScheduleBookingSaveAlert(outcome: outcome, message: message)
     }
 
     /// Point 33: why a day was refused, with the days that are saved named as on the website; nil when every day is saved.

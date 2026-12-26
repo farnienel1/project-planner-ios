@@ -13764,7 +13764,8 @@ extension FirebaseBackend {
     /// `next` is only what the person changed. `opened` is the copy they changed, then any earlier copy of their own
     /// that led to it and may still be the stored one (a first press that did not save); empty for a new deadline. Nil
     /// is a list an older build queued without it: when the stored list changed after `baseUpdatedAt`, or that is
-    /// missing, only its new deadlines are added.
+    /// missing, only its new deadlines are added. `onStored`: the server's answer about the deadlines themselves, before
+    /// the job's list of assigned people is written.
     @discardableResult
     func saveDeadlineChanges(
         opened: [DeadlineOpenedCopy]?,
@@ -13773,7 +13774,8 @@ extension FirebaseBackend {
         projectKey: String? = nil,
         isSmallWorks: Bool,
         organizationId: String,
-        baseUpdatedAt: Date? = nil
+        baseUpdatedAt: Date? = nil,
+        onStored: ((DeadlineSaveResult) -> Void)? = nil
     ) async throws -> DeadlineSaveResult {
         // The job id as stored (RULEBOOK 1.7.0): the caller's, else the remembered stored id, else the UUID.
         let jobKey = projectKey ?? WorkDocumentKeys.storedId(for: projectId)
@@ -13823,6 +13825,8 @@ extension FirebaseBackend {
             throw CanonicalWriteUnavailableError(function: "parseDeadlineDocument")
         }
         let message = outcome.object["message"] as? String
+        let result = DeadlineSaveResult(items: parsed, storedRows: Self.deadlineStoredRows(written, of: parsed), message: message)
+        onStored?(result)
         // Also when nothing changed and nothing was refused: an earlier try was stored but its answer was lost, so this
         // write after it may be missing.
         if (outcome.object["changed"] as? Bool) == true || message == nil {
@@ -13832,7 +13836,7 @@ extension FirebaseBackend {
                 organizationId: orgId
             )
         }
-        return DeadlineSaveResult(items: parsed, storedRows: Self.deadlineStoredRows(written, of: parsed), message: message)
+        return result
     }
 
     /// The plan for a change to a deadline the person had open: compared with the copy they changed, else with an

@@ -422,7 +422,7 @@ struct DLDeadlineDetailSheet: View {
         .sheet(isPresented: $showReschedule) {
             DLRescheduleSheet(item: live, store: store, authorName: authorName)
         }
-        .sheet(item: $editing) { opened in
+        .sheet(item: $editing, onDismiss: { store.unanswered = [:] }) { opened in
             DLEditDeadlineScreen(
                 contextKind: contextKind,
                 contextTitle: contextTitle,
@@ -941,6 +941,7 @@ struct DLEditDeadlineScreen: View {
     @State private var pickedFileURL: URL?
     @State private var pickedFileName: String?
     @State private var saving = false
+    @State private var saveTask: Task<Void, Never>?
     @State private var notSaved: String?
     /// What the last press sent, so a second press is the same deadline and never a second one (`draftToSend`).
     @State private var sent: DLDeadline?
@@ -999,7 +1000,12 @@ struct DLEditDeadlineScreen: View {
         VStack(spacing: 0) {
             HSNavBar(title: existing == nil ? "New deadline" : "Edit deadline",
                      subtitle: contextTitle.isEmpty ? contextKind : contextTitle,
-                     onBack: { if !saving { dismiss() } },
+                     // While it is being saved this only closes the form: the save goes on, and the page behind says so when
+                     // it is refused (`onSave` answers to a cancelled task).
+                     onBack: {
+                         saveTask?.cancel()
+                         dismiss()
+                     },
                      backSymbol: "xmark") { EmptyView() }
                 .modifier(DLNavyBand())
 
@@ -1059,7 +1065,7 @@ struct DLEditDeadlineScreen: View {
         }
         .onAppear { hydrateFromExisting() }
         .interactiveDismissDisabled(saving)
-        .alert("Deadline not saved", isPresented: Binding(
+        .alert("Deadlines", isPresented: Binding(
             get: { notSaved != nil },
             set: { if !$0 { notSaved = nil } }
         )) {
@@ -1076,8 +1082,10 @@ struct DLEditDeadlineScreen: View {
         saving = true
         let draft = Self.draftToSend(builtDeadline(), after: sent)
         sent = draft
-        Task {
+        saveTask = Task {
             let refusal = await onSave?(draft, pickedFileURL)
+            // Closed meanwhile: `dismiss` could close a form opened since.
+            guard !Task.isCancelled else { return }
             saving = false
             if let refusal {
                 notSaved = refusal
@@ -1087,15 +1095,17 @@ struct DLEditDeadlineScreen: View {
         }
     }
 
-    /// A press after one that was refused sends the same deadline (its id, and its history when nothing else changed), so
-    /// one that was stored after all while its answer was lost is not added twice (`deadlineListSavePlan`).
+    /// A press after one that was refused sends the same deadline (its id, and the same line in its history for the same
+    /// change), so one that was stored after all while its answer was lost is not added twice (`deadlineListSavePlan`).
     static func draftToSend(_ draft: DLDeadline, after sent: DLDeadline?) -> DLDeadline {
         guard let sent else { return draft }
         var next = draft
         next.id = sent.id
-        var asSent = next
-        asSent.history = sent.history
-        return asSent == sent ? sent : next
+        next.history = draft.history.map { line in
+            guard !sent.history.contains(line) else { return line }
+            return sent.history.first { $0.kind == line.kind && $0.author == line.author && !draft.history.contains($0) } ?? line
+        }
+        return next
     }
 
     private var whatSection: some View {

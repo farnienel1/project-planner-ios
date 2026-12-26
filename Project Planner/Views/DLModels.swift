@@ -543,6 +543,9 @@ final class DLStore: ObservableObject {
     var onItemsChanged: (([DLDeadline], DLDeadlineEdit) -> Void)? = nil
     /// Remote document `updatedAt` from the last successful load/save. Used for first-writer-wins sync.
     var lastKnownUpdatedAt: Date? = nil
+    /// What the open form sent without hearing that it was saved, by deadline: one of them may be the stored copy, so the
+    /// form's next press is compared with them too. Emptied when the form closes.
+    var unanswered: [UUID: [DLDeadline]] = [:]
 
     init(items: [DLDeadline]) {
         self.items = items

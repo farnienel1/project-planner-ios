@@ -31,6 +31,8 @@ struct ProjectDeadlinesView: View {
     @State private var storedRows: [DLDeadline: RulebookJSONBox] = [:]
     /// This person's own changes on this screen, so that one is never taken for somebody else's.
     @State private var ownEdits = DeadlineOwnEdits()
+    /// The files of refused presses that did upload: the next press takes the same one.
+    @State private var uploadedFiles: [URL: (url: String, change: DLChange)] = [:]
     /// Saves run one after another, so two quick changes are both kept.
     @State private var persistTask: Task<Void, Never>?
     /// The reminder rows of saved deadlines, one save after another, never holding the next save.
@@ -88,7 +90,13 @@ struct ProjectDeadlinesView: View {
                     siteAudits: siteAudits.map { WorkAccess.siteAuditRef($0) },
                     tradeOptions: CanonicalBusinessEngine.deadlineFormTrades(nil),
                     onCommit: { deadline, opened, fileURL in
-                        await commit(deadline, opened: opened, localFileURL: fileURL)
+                        // In its own task: closing the form never stops the save.
+                        let refusal = await Task { await commit(deadline, opened: opened, localFileURL: fileURL) }.value
+                        guard Task.isCancelled else { return refusal }
+                        // The form was closed while it was being saved, so this page says it.
+                        store.unanswered[deadline.id] = nil
+                        if let refusal { errorMessage = refusal }
+                        return nil
                     },
                     onBack: { dismiss() },
                     project: project,
@@ -233,7 +241,8 @@ struct ProjectDeadlinesView: View {
     }
 
     private func openedCopies(of edit: DLDeadlineEdit) -> [FirebaseBackend.DeadlineOpenedCopy] {
-        ownEdits.opened(by: edit).map { copy in
+        let earlier = edit.answered == nil ? [] : store.unanswered[edit.to.id] ?? []
+        return DeadlineOwnEdits.withUnanswered(earlier, opened: ownEdits.opened(by: edit)).map { copy in
             FirebaseBackend.DeadlineOpenedCopy(item: copy, storedRow: copy.flatMap { storedRows[$0] })
         }
     }
@@ -250,16 +259,25 @@ struct ProjectDeadlinesView: View {
             Feedback.saved(false)
             return OnlineOnlyActionError(actionId: OfflineAction.saveDeadlines.rawValue).localizedDescription
         }
+        let answer = DeadlineSaveAnswer()
         do {
-            let result = try await firebaseBackend.saveDeadlineChanges(
-                opened: openedCopies(of: edit),
-                next: [edit.to],
-                projectId: project.id,
-                projectKey: project.documentId,
-                isSmallWorks: project.isSmallWorksDocument,
-                organizationId: orgId,
-                baseUpdatedAt: store.lastKnownUpdatedAt
-            )
+            let opened = openedCopies(of: edit)
+            let baseUpdatedAt = store.lastKnownUpdatedAt
+            // Bounded, so neither a form nor the next change waits for ever on a dead link.
+            let result = try await answer.wait(late: { result in
+                followUp(edit, saved: result.items.first { $0.id == edit.to.id }, organizationId: orgId)
+            }) { stored in
+                _ = try await firebaseBackend.saveDeadlineChanges(
+                    opened: opened,
+                    next: [edit.to],
+                    projectId: project.id,
+                    projectKey: project.documentId,
+                    isSmallWorks: project.isSmallWorksDocument,
+                    organizationId: orgId,
+                    baseUpdatedAt: baseUpdatedAt,
+                    onStored: stored
+                )
+            }
             // The list as stored, read back through the rulebook reader.
             serverBaseItems = result.items
             ownEdits.readBack(result.items)
@@ -267,7 +285,8 @@ struct ProjectDeadlinesView: View {
             if result.message == nil {
                 let saved = result.items.first { $0.id == edit.to.id }
                 ownEdits.saved(edit, as: saved)
-                writeReminderRows(previous: edit.from, saved: saved ?? edit.to, organizationId: orgId)
+                store.unanswered[edit.to.id] = nil
+                followUp(edit, saved: saved, organizationId: orgId)
             } else {
                 ownEdits.notSaved(edit)
             }
@@ -288,6 +307,7 @@ struct ProjectDeadlinesView: View {
             return result.message
         } catch {
             ownEdits.notSaved(edit)
+            if edit.answered != nil { store.unanswered[edit.to.id, default: []].insert(edit.to, at: 0) }
             // Puts back only what this save sent; a newer edit made since stays (its own save follows).
             store.replaceAll(DeadlineScreenMerge.screenAfterSave(sent: items, saved: serverBaseItems, onScreen: store.items))
             Feedback.saved(false)
@@ -295,8 +315,19 @@ struct ProjectDeadlinesView: View {
         }
     }
 
+    /// What follows a save the server accepted, also one that it answered late: the reminder rows, and new people are told.
+    /// In tasks of its own: these writes have no time limit, so neither the form nor the next change waits for them.
+    private func followUp(_ edit: DLDeadlineEdit, saved: DLDeadline?, organizationId orgId: String) {
+        writeReminderRows(previous: edit.from, saved: saved ?? edit.to, organizationId: orgId)
+        Task {
+            // Another company opened since: its inbox is not this deadline's.
+            guard organizationId() == orgId else { return }
+            await notifyNewAssignees(previous: edit.from, current: edit.to)
+        }
+    }
+
     /// Saves what the form sends. The answer is why it was not saved, for the form to show and stay open on; nil once it
-    /// is saved, and only then are new people told.
+    /// is saved.
     private func commit(_ draft: DLDeadline, opened: DLDeadline?, localFileURL: URL?) async -> String? {
         guard let orgId = organizationId() else {
             Feedback.saved(false)
@@ -313,7 +344,11 @@ struct ProjectDeadlinesView: View {
         if item.createdByUserId.isEmpty {
             item.createdByUserId = userStore.currentUser?.id ?? firebaseBackend.currentUser?.uid ?? ""
         }
-        if let localFileURL {
+        if let localFileURL, let uploaded = uploadedFiles[localFileURL] {
+            item.fileURL = uploaded.url
+            item.fileName = item.fileName ?? localFileURL.lastPathComponent
+            item.history.insert(uploaded.change, at: 0)
+        } else if let localFileURL {
             do {
                 let name = item.fileName ?? localFileURL.lastPathComponent
                 let url = try await firebaseBackend.uploadHealthSafetyFile(
@@ -325,7 +360,9 @@ struct ProjectDeadlinesView: View {
                 )
                 item.fileURL = url
                 item.fileName = name
-                item.history.insert(DLChange(at: Date(), author: authorName, kind: .fileAttached(name: name)), at: 0)
+                let change = DLChange(at: Date(), author: authorName, kind: .fileAttached(name: name))
+                item.history.insert(change, at: 0)
+                uploadedFiles[localFileURL] = (url, change)
             } catch {
                 Feedback.saved(false)
                 return error.localizedDescription
@@ -344,14 +381,9 @@ struct ProjectDeadlinesView: View {
                 base = newest
             }
         }
-        let previous = store.items.first(where: { $0.id == item.id })
-        let refusal: String? = await withCheckedContinuation { answer in
+        return await withCheckedContinuation { answer in
             store.upsert(item, opened: base) { answer.resume(returning: $0) }
         }
-        guard refusal == nil else { return refusal }
-        await notifyNewAssignees(previous: previous, current: item)
-        await syncDeadlineAlerts(store.items)
-        return nil
     }
 
     /// The alerts of this phone. The inbox rows are written when Deadlines is opened and after each save.
@@ -491,5 +523,34 @@ enum DeadlineScreenMerge {
             out.append(fresh)
         }
         return out
+    }
+}
+
+/// One wait for the server's answer to a deadline save (point 33). `wait` gives the answer, or after `seconds` throws
+/// `BoundedWait.TimedOut` ("No answer from the server after 15 seconds. Check your connection and try again."); the save
+/// itself goes on, and `late` hears of one that was accepted after all.
+final class DeadlineSaveAnswer {
+    private var result: FirebaseBackend.DeadlineSaveResult?
+    private var given = false
+
+    func wait(
+        seconds: Double = FirestoreWriteAck.defaultTimeoutSeconds,
+        late: @escaping (FirebaseBackend.DeadlineSaveResult) -> Void,
+        _ save: @escaping (_ stored: @escaping (FirebaseBackend.DeadlineSaveResult) -> Void) async throws -> Void
+    ) async throws -> FirebaseBackend.DeadlineSaveResult {
+        do {
+            try await FirestoreWriteAck.run(timeoutSeconds: seconds, onSettledAfterTimeout: { _ in
+                guard !self.given, let result = self.result, result.message == nil else { return }
+                self.given = true
+                late(result)
+            }) {
+                try await save { self.result = $0 }
+            }
+        } catch is FirestoreWriteAck.TimedOut {
+            // The deadline is stored; only the job's list of assigned people still waits, and Firestore sends that itself.
+        }
+        guard let result else { throw BoundedWait.TimedOut(seconds: seconds) }
+        given = true
+        return result
     }
 }
