@@ -28,6 +28,8 @@ struct OperativeQualificationsEditorView: View {
     @State private var qualificationCertificateURLs: [String: String]
     /// Local temp copies of security-scoped picks, ready to upload on Save.
     @State private var certificateUploadTargets: [String: URL] = [:]
+    /// Links of the picked files (by local copy) already in Storage: a Save after a failed one never sends them again.
+    @State private var sentCertificates: [URL: String] = [:]
     /// Kept separate from the importer presented flag so dismissing the picker cannot clear the target id before the result arrives.
     @State private var pendingUploadQualificationId: String?
     @State private var showingCertificateImporter = false
@@ -54,9 +56,8 @@ struct OperativeQualificationsEditorView: View {
         return hint.isEmpty ? "A photo or a PDF · up to 10 MB" : hint
     }
 
-    /// Issue #16 (17 Nov): how long a save waits before saying so, never "Saving…" for ever. An upload of up to 10 MB
-    /// on a slow phone signal gets longer than a Firestore write.
-    static let uploadWaitSeconds: Double = 180
+    /// Issue #16 (17 Nov): how long a save waits before saying so, never "Saving…" for ever. An upload has no such limit:
+    /// it stops only after a minute with nothing sent (`putStallWatched`).
     static let writeWaitSeconds: Double = 20
     static let waitingForServerMessage =
         "Saved on this phone, waiting for the server to confirm. Check your connection; it is sent when you are back online. A certificate not uploaded yet stays ready for the next Save."
@@ -769,30 +770,38 @@ struct OperativeQualificationsEditorView: View {
 
         if !certificateUploadTargets.isEmpty {
             var uploaded: [String: String] = [:]
+            var uploadError: Error?
             do {
                 for (qualificationId, fileURL) in certificateUploadTargets {
+                    if let sent = sentCertificates[fileURL] {
+                        uploaded[qualificationId] = sent
+                        continue
+                    }
                     let data = try Data(contentsOf: fileURL)
                     // RULEBOOK 1.50.0 §24: no type is assumed here; the bytes decide (`uploadAllowed`).
-                    let backend = firebaseBackend
-                    let documentId = operative.documentId
-                    let uploadedURL = try await BoundedWait.run(seconds: Self.uploadWaitSeconds) {
-                        try await backend.uploadQualificationDocument(
-                            data: data,
-                            organizationId: organizationId,
-                            operativeId: documentId,
-                            qualificationId: qualificationId,
-                            fileName: fileURL.lastPathComponent,
-                            contentType: ""
-                        )
-                    }
+                    let uploadedURL = try await firebaseBackend.uploadQualificationDocument(
+                        data: data,
+                        organizationId: organizationId,
+                        operativeId: operative.documentId,
+                        qualificationId: qualificationId,
+                        fileName: fileURL.lastPathComponent,
+                        contentType: ""
+                    )
+                    sentCertificates[fileURL] = uploadedURL
                     uploaded[qualificationId] = uploadedURL
                 }
             } catch {
+                uploadError = error
+            }
+            /// The certificates still to send stay ready for the next Save.
+            func uploadFailed(_ error: Error) async -> Bool {
+                certificateUploadTargets = certificateUploadTargets.filter { uploaded[$0.key] == nil }
                 errorMessage = "Upload failed for one of the certificates: \(error.localizedDescription)"
                 syncBaselineFromWorkingState()
                 await notificationService.refreshQualificationExpiryReminders()
                 return false
             }
+            if let uploadError, uploaded.isEmpty { return await uploadFailed(uploadError) }
 
             // Issue #16: a renewed certificate is set under its id and every OTHER spelling of that id is removed, so
             // View certificate shows the new file on both apps. Nothing else in the maps is touched. The old file
@@ -829,6 +838,7 @@ struct OperativeQualificationsEditorView: View {
                 // The file is uploaded and the link is written on this phone; Firestore sends it when the server
                 // answers. Show the new certificate, keep the screen open and say so — never "Saving…" for ever.
                 applyCertificates()
+                if let uploadError { return await uploadFailed(uploadError) }
                 certificateUploadTargets = [:]
                 syncBaselineFromWorkingState()
                 errorMessage = Self.waitingForServerMessage
@@ -839,6 +849,7 @@ struct OperativeQualificationsEditorView: View {
                 return false
             }
             applyCertificates()
+            if let uploadError { return await uploadFailed(uploadError) }
         }
 
         certificateUploadTargets = [:]

@@ -297,4 +297,28 @@ final class Rulebook1500UploadTests: XCTestCase {
             context.fill(CGRect(x: 0, y: 0, width: size, height: size))
         }
     }
+
+    // MARK: - Uploads that take long
+
+    private func source(_ path: String) throws -> String {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        return try String(contentsOf: root.appendingPathComponent(path), encoding: .utf8)
+    }
+
+    private func functionBody(_ name: String, in source: String) throws -> String {
+        let start = try XCTUnwrap(source.range(of: "func \(name)("), name)
+        let rest = source[start.upperBound...]
+        let end = rest.range(of: "\n    }\n")?.lowerBound ?? rest.endIndex
+        return String(rest[..<end])
+    }
+
+    /// A certificate upload stops only after a minute with nothing sent, never for taking long on a slow signal, and a
+    /// certificate already in Storage is not sent again when another one failed.
+    func testACertificateUploadStopsOnlyWhenNothingIsSent() throws {
+        let upload = try functionBody("uploadQualificationDocument", in: source("Project Planner/FirebaseBackend.swift"))
+        XCTAssertTrue(upload.contains("putStallWatched("))
+        let editor = try source("Project Planner/Views/OperativeQualificationsEditorView.swift")
+        XCTAssertFalse(editor.contains("uploadWaitSeconds"))
+        XCTAssertTrue(editor.contains("if let sent = sentCertificates[fileURL] {"))
+    }
 }
