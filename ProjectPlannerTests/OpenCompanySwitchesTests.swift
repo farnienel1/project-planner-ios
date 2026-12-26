@@ -78,6 +78,56 @@ final class OpenCompanySwitchesTests: XCTestCase {
         XCTAssertEqual(OrgMembershipSwitches.held(nil), [:])
     }
 
+    /// The signed-in person's own session there: a membership that names no level takes the one of this company's list.
+    func testTheirOwnSessionHasTheLevelOfTheListWhenTheMembershipNamesNone() throws {
+        func asRead(_ membership: [String: Any]) throws -> AppUser {
+            var user = FirebaseBackend.parseAppUserDocument(userId: "TEST-SAM", data: membership)
+            let read = try XCTUnwrap(FirebaseBackend.orgMembership(organizationId: open, data: membership))
+            user.permissions = FirebaseBackend.userPermissions(fromMembership: read.permissions, fallback: user.permissions)
+            user.isSuperAdmin = read.isSuperAdmin
+            return user
+        }
+        func session(_ membership: [String: Any], listed: String) throws -> AppUser {
+            try asRead(membership).atListedLevel(membership: membership, listedRole: listed)
+        }
+        let levels: [(String, UserRole, RulebookPermissionLevel)] = [
+            ("admin", .admin, .admin), ("manager", .manager, .manager), ("operative", .operative, .operative),
+        ]
+        let nameless: [[String: Any]] = [
+            ["accountActive": true], ["role": "member"], ["role": "", "permissions": ["projects": true]], ["isSuperAdmin": true],
+        ]
+        for membership in nameless {
+            for (listed, role, level) in levels {
+                let user = try session(membership, listed: listed)
+                XCTAssertEqual(user.role, role)
+                XCTAssertEqual(user.permissionLevel, level)
+                XCTAssertEqual(user.permissions.operativeMode, level == .operative)
+                XCTAssertFalse(user.isSuperAdmin)
+                XCTAssertEqual(user.permissions.projects, membership["permissions"] != nil, "the switches stay the ones of their membership")
+            }
+            // Nothing on the list either (the caller then says "member"): no level at all.
+            let nothing = try session(membership, listed: "member")
+            XCTAssertEqual(nothing.role, .viewer)
+            XCTAssertFalse(nothing.permissions.adminAccess || nothing.permissions.manager)
+        }
+        // A membership that says it itself does not ask the list; an admin on the list is one whatever the switches say.
+        for membership: [String: Any] in [["role": "operative"], ["role": "manager"], ["permissions": ["adminAccess": true]]] {
+            let read = try asRead(membership)
+            XCTAssertEqual(read.atListedLevel(membership: membership, listedRole: "admin"), read)
+        }
+        let manager: [String: Any] = ["permissions": ["manager": true]]
+        let read = try asRead(manager)
+        XCTAssertEqual(read.atListedLevel(membership: manager, listedRole: "operative"), read)
+        XCTAssertEqual(try session(manager, listed: "admin").permissionLevel, .admin)
+
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let file = root.appendingPathComponent("Project Planner/Core/FirebaseBackend+OrganizationMembership.swift")
+        let load = try XCTUnwrap(AddUserSavedDataGuardTests.declaration(
+            startingAt: "    func loadDeviceSessionProfile(", in: String(contentsOf: file, encoding: .utf8)
+        ))
+        XCTAssertTrue(load.contains("profile = profile.atListedLevel(membership: data, listedRole: roleInOrg)"))
+    }
+
     func testEverybodyWithOneCompanyIsExactlyAsBefore() {
         for role in ["admin", "manager", "operative"] {
             var switches = ownSwitches

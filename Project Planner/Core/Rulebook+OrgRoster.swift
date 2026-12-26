@@ -83,16 +83,15 @@ extension CanonicalBusinessEngine {
 }
 
 extension AppUser {
-    /// 1.191.0 §11 (points 89 and 90): the signed-in person in a company that is not their own is Super Admin only as its creator
-    /// (`isOrganizationSuperAdmin`), and an admin there otherwise. The mark they came with stays in their own company and
-    /// while it is not known who made this one.
+    /// 1.130.0 §14, 1.191.0 §11 (points 89 and 90): the signed-in person in a company that is not their own is Super Admin only
+    /// as its creator (`isOrganizationSuperAdmin`), and an admin there otherwise, also while it is not known who made it. Neither
+    /// the mark on their account nor one on their membership counts there. In their own company nothing changes.
     func withSuperAdminOfOpenCompany(organizationId: String, homeOrganizationId: String?, creatorUserId: String?) -> AppUser {
-        let creator = creatorUserId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        guard !creator.isEmpty,
-              CanonicalBusinessEngine.ownCompanyIsAnother(organizationId: organizationId, homeOrganizationId: homeOrganizationId),
+        guard CanonicalBusinessEngine.ownCompanyIsAnother(organizationId: organizationId, homeOrganizationId: homeOrganizationId),
               let made = CanonicalBusinessEngine.isOrganizationSuperAdmin(
                   viewerId: id, viewerIsSuperAdmin: false, viewerOrganizationId: homeOrganizationId,
-                  organizationId: organizationId, creatorUserId: creator
+                  organizationId: organizationId,
+                  creatorUserId: creatorUserId?.trimmingCharacters(in: .whitespacesAndNewlines)
               ) else { return self }
         var user = self
         user.isSuperAdmin = made && (role == .admin || permissions.adminAccess)
@@ -151,6 +150,20 @@ extension AppUser {
         return user.applyingOrganizationSelfManageFlags(
             organizationId: organizationId, userDocument: account, membership: membership, creatorUserId: creatorUserId
         )
+    }
+
+    /// The signed-in person as read from their membership in a company that is not their own (`loadDeviceSessionProfile`): one
+    /// that names no level has the level of this company's own list, as its list of people shows them (`sayingItsLevel`). Where
+    /// the list names none either they stay as read, with no level at all.
+    func atListedLevel(membership: [String: Any], listedRole: String) -> AppUser {
+        // A Super Admin mark on a membership says nothing here (§14).
+        let unmarked = membership.filter { $0.key != "isSuperAdmin" }
+        guard let role = OrgMembershipSwitches.sayingItsLevel(unmarked, listedRole: listedRole)["role"] as? String,
+              role != membership["role"] as? String,
+              let level = CanonicalBusinessEngine.organizationLevelFor(
+                  organizationId: "-", userId: id, user: nil, membership: nil, membersRole: role, creatorUserId: nil
+              ), level.level.rawValue == role.lowercased() else { return self }
+        return atOrganizationLevel(level)
     }
 
     /// This person shown at `level` in the open organisation (`organizationLevelFor`). Only the in-memory roster row

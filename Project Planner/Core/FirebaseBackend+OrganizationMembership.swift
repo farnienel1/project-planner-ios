@@ -675,6 +675,8 @@ extension FirebaseBackend {
                 profile.isSuperAdmin = membership.isSuperAdmin
                 profile.isActive = membership.accountActive
             }
+            // RULEBOOK 1.191.0 §11: a membership that names no level has the one this company's own list says.
+            profile = profile.atListedLevel(membership: data, listedRole: roleInOrg)
         } else {
             let shaped = Self.sessionPermissions(forMembersRole: roleInOrg, isCreator: isCreator)
             profile = base

@@ -2,7 +2,7 @@ import XCTest
 @testable import Project_Planner
 
 /// RULEBOOK 1.191.0 §11 (points 89 and 90): in a company that is not their own the signed-in person is Super Admin only as
-/// its creator. Nothing changes in their own company, nor while it is not known who made the open one.
+/// its creator, also while it is not known who made the open one. Nothing changes in their own company.
 @MainActor
 final class OpenCompanySuperAdminTests: XCTestCase {
     private func admin(marked: Bool, level: UserRole = .admin) -> AppUser {
@@ -27,12 +27,24 @@ final class OpenCompanySuperAdminTests: XCTestCase {
         XCTAssertTrue(passedOn.permissions.adminAccess, "still an admin there")
     }
 
-    func testNothingChangesInTheirOwnCompanyOrBeforeTheCreatorIsKnown() {
+    func testNothingChangesInTheirOwnCompany() {
         for marked in [true, false] {
             for home in ["TEST-open", "", nil] {
                 for creator in ["U1", "U2", nil] { XCTAssertEqual(isSuperAdmin(admin(marked: marked), home: home, creator: creator), marked) }
             }
-            for creator in ["", nil] { XCTAssertEqual(isSuperAdmin(admin(marked: marked), home: "TEST-B", creator: creator), marked) }
+        }
+    }
+
+    /// §14: a mark, on their account or on their membership, never counts in another company; until its creator is known they
+    /// are an admin like any other.
+    func testBeforeTheCreatorIsKnownTheyAreAPlainAdmin() {
+        for creator in ["", " ", nil] {
+            for marked in [true, false] {
+                let user = admin(marked: marked).withSuperAdminOfOpenCompany(organizationId: "TEST-open", homeOrganizationId: "TEST-B", creatorUserId: creator)
+                XCTAssertFalse(user.isSuperAdmin)
+                XCTAssertEqual(user.role, .admin)
+                XCTAssertTrue(user.permissions.adminAccess)
+            }
         }
     }
 }
