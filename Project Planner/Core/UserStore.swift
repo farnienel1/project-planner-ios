@@ -4492,6 +4492,11 @@ class UserStore: ObservableObject {
         return (basis, amount)
     }
 
+    /// `amount` as the person's rate, on the basis they have.
+    static func applyRate(_ amount: Double?, to user: inout AppUser) {
+        applyStoredPay(to: &user, basis: storedPay(of: user).basis, amount: amount)
+    }
+
     /// The in-memory copy after a rate save: `payBasis` plus exactly one amount (`exclusiveRates`).
     static func applyStoredPay(to user: inout AppUser, basis: String, amount: Double?) {
         guard let amount else {

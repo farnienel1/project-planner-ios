@@ -241,6 +241,45 @@ enum UserPermissionsDraftMerge {
     }
 }
 
+/// Edit user's four contact boxes, trimmed. The save sends the boxes the person changed since the page was opened, laid
+/// over the person as stored now (rulebook §1 "Never re-save what you didn't change"). No rule is decided here.
+struct UserIdentityDraft: Equatable {
+    var firstName: String
+    var surname: String
+    var email: String
+    var mobile: String
+
+    private static let boxes: [WritableKeyPath<UserIdentityDraft, String>] = [\.firstName, \.surname, \.email, \.mobile]
+
+    init(firstName: String, surname: String, email: String, mobile: String) {
+        self.firstName = firstName.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.surname = surname.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.email = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        self.mobile = mobile.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    init(_ person: AppUser) {
+        self.init(firstName: person.firstName, surname: person.surname, email: person.email, mobile: person.mobileNumber ?? "")
+    }
+
+    /// Each box changed since `opened` as typed; every other box as `stored`.
+    func applied(since opened: UserIdentityDraft, onto stored: UserIdentityDraft) -> UserIdentityDraft {
+        var result = stored
+        for box in Self.boxes where self[keyPath: box] != opened[keyPath: box] {
+            result[keyPath: box] = self[keyPath: box]
+        }
+        return result
+    }
+
+    /// Puts the four boxes on `person`: the opened copy after they were saved.
+    func fill(_ person: inout AppUser) {
+        person.firstName = firstName
+        person.surname = surname
+        person.email = email
+        person.mobileNumber = mobile
+    }
+}
+
 /// Edit User copy for switching Annual Leave Management off. Owner decision 4 Nov ("Never delete leave"): the toggle
 /// only decides whether future leave saves approved or is requested; existing approved and pending leave stays.
 enum ManageUsersLeaveCopy {

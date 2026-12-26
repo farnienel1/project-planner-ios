@@ -1570,6 +1570,11 @@ struct EditUserView: View {
     @State private var editEmail: String
     @State private var editMobile: String
     @State private var didSyncIdentityDrafts = false
+    /// The person as the boxes were filled. What the person at this screen changed is asked against this copy, never
+    /// against the list as it reads now: a number, an email or "inactive" a colleague saved meanwhile is no change made
+    /// here, so it is not put back. `permissionsBaseline`, `payDraftSeed` and `leaveEntitlementSeed` are the same for the
+    /// toggles, the pay and the leave figures.
+    @State private var openedUser: AppUser
     @State private var showingAdminAccessLockedMessage = false
     /// The message for a locked permission row (`ADMIN_LOCKED_PERMISSION_MESSAGE` for an admin's locked toggles).
     @State private var lockedPermissionMessage = UserRoleTransitionPolicy.adminAccessLockedUntilAccountTypeChanges
@@ -1632,6 +1637,7 @@ struct EditUserView: View {
     init(user: AppUser, suppressAdminAccessToggle: Bool = false) {
         self.user = user
         self.suppressAdminAccessToggle = suppressAdminAccessToggle
+        self._openedUser = State(initialValue: user)
         self._permissions = State(initialValue: user.permissions)
         self._permissionsBaseline = State(initialValue: user.permissions)
         self._isActive = State(initialValue: user.isActive)
@@ -1834,16 +1840,25 @@ struct EditUserView: View {
 
     private var identityDirty: Bool {
         guard canEditIdentityDetails else { return false }
-        let baseline = displayedUser
-        let f = editFirstName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let s = editSurname.trimmingCharacters(in: .whitespacesAndNewlines)
-        let e = editEmail.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let m = editMobile.trimmingCharacters(in: .whitespacesAndNewlines)
-        let origM = baseline.mobileNumber?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return f != baseline.firstName.trimmingCharacters(in: .whitespacesAndNewlines) ||
-            s != baseline.surname.trimmingCharacters(in: .whitespacesAndNewlines) ||
-            e != baseline.email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ||
-            m != origM
+        return identityDraft != UserIdentityDraft(openedUser)
+    }
+
+    /// The four contact boxes as on screen.
+    private var identityDraft: UserIdentityDraft {
+        UserIdentityDraft(firstName: editFirstName, surname: editSurname, email: editEmail, mobile: editMobile)
+    }
+
+    /// The line manager boxes as they stand are what is stored: they were just saved, or just filled again.
+    private func openedTakesLineManagerBoxes() {
+        openedUser.setLineManagerUserIds(Array(selectedLineManagerUserIds).sorted())
+        openedUser.hasNoLineManager = hasNoLineManagerDraft
+    }
+
+    /// The rate (or type) on the boxes was just saved, while the page stays open for something that was not.
+    private func openedTakesPay(_ change: (inout AppUser) -> Void) {
+        var seed = payDraftSeed ?? openedUser
+        change(&seed)
+        payDraftSeed = seed
     }
 
     /// Manager accounts turn Admin Access on through Change user type, not this switch.
@@ -1871,7 +1886,7 @@ struct EditUserView: View {
 
     private var annualLeaveAccessDirty: Bool {
         guard shouldShowAnnualLeaveAccessToggle else { return false }
-        return annualLeaveEnabledDraft != displayedUser.annualLeaveEnabled
+        return annualLeaveEnabledDraft != openedUser.annualLeaveEnabled
     }
 
     private var annualLeaveAllowanceCopy: CanonicalBusinessEngine.CanonicalAnnualLeaveAllowanceCopy {
@@ -1982,8 +1997,7 @@ struct EditUserView: View {
     /// RULEBOOK 1.13.0 §4.4: an admin changed the start date the leave year joined is pro rata from.
     private var employmentStartDateDirty: Bool {
         guard canUseAdminAccountTools else { return false }
-        let stored = (userStore.rosterRow(for: user.id) ?? user).employmentStartDate ?? ""
-        return employmentStartDateDraft != stored
+        return employmentStartDateDraft != (openedUser.employmentStartDate ?? "")
     }
 
     private var employmentStartDateBinding: Binding<Date> {
@@ -2277,24 +2291,24 @@ struct EditUserView: View {
         let dayRateEligible = permissions.operativeMode || permissions.manager || permissions.adminAccess
         let trimmedTradeP = tradePresetRaw.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedTradeC = tradeCustomText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let origTradeP = user.tradeTypePreset?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let origTradeC = user.tradeTypeCustom?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let origTradeP = openedUser.tradeTypePreset?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let origTradeC = openedUser.tradeTypeCustom?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let tradeChanged = dayRateEligible && (trimmedTradeP != origTradeP || trimmedTradeC != origTradeC)
         let billingChanged = canViewTaxIds && taxIdsRead == .ready && (vatDraft.isDirty || utrDraft.isDirty)
-        // RULEBOOK 1.26.1 §8: against the editor's record while `privatePay` is on; the opened row as before while off.
-        let payrollRateDirty = isPayrollRateDirty(versus: payRecord.map { user.withPayFields(of: $0) } ?? user)
+        // RULEBOOK 1.26.1 §8: against the record the pay boxes were filled from.
+        let payrollRateDirty = isPayrollRateDirty(versus: payBaselineUser)
         let operativeProfileChanged = (permissions.operativeMode || permissions.manager || permissions.adminAccess) && (
-            LineManagerRulebook.selectionChanged(selectedLineManagerUserIds, from: user, roster: userStore.unfoldedOrganizationUsers) ||
-            hasNoLineManagerDraft != user.hasNoLineManager ||
+            LineManagerRulebook.selectionChanged(selectedLineManagerUserIds, from: openedUser, roster: userStore.unfoldedOrganizationUsers) ||
+            hasNoLineManagerDraft != openedUser.hasNoLineManager ||
             payrollRateDirty
         )
         let staffDayRateChanged = !permissions.operativeMode && (permissions.manager || permissions.adminAccess)
             && payrollRateDirty
-        let permissionsDirty = !isViewingSuperAdminProfile && permissions != user.permissions
+        let permissionsDirty = !isViewingSuperAdminProfile && permissions != permissionsBaseline
         if canUseAdminAccountTools {
             return identityDirty ||
                 permissionsDirty ||
-                isActive != user.isActive ||
+                isActive != openedUser.isActive ||
                 operativeProfileChanged ||
                 staffDayRateChanged ||
                 tradeChanged ||
@@ -2308,8 +2322,8 @@ struct EditUserView: View {
         }
         if isManagerOperativeOnly && !isViewingSuperAdminProfile && (user.permissions.operativeMode || user.role == .operative) {
             return identityDirty ||
-                permissions.materials != user.permissions.materials ||
-                permissions.siteAudit != user.permissions.siteAudit ||
+                permissions.materials != permissionsBaseline.materials ||
+                permissions.siteAudit != permissionsBaseline.siteAudit ||
                 tradeChanged ||
                 employmentTypeChanged ||
                 annualLeaveAccessDirty ||
@@ -2430,7 +2444,8 @@ struct EditUserView: View {
     /// (`lineManagerSelectedIds`), as the draft starts — so an untouched picker never counts as a change.
     private var lineManagerBaselineRow: [String: Any] {
         var baseline = displayedUser
-        let ids = LineManagerRulebook.selectedIds(for: userStore.rosterRow(for: user.id) ?? user, roster: userStore.unfoldedOrganizationUsers)
+        let ids = LineManagerRulebook.selectedIds(for: openedUser, roster: userStore.unfoldedOrganizationUsers)
+        baseline.hasNoLineManager = openedUser.hasNoLineManager
         baseline.setLineManagerUserIds(Array(ids).sorted())
         if !ids.isEmpty { baseline.hasNoLineManager = false }
         return baseline.lineManagerAccessRow
@@ -2723,6 +2738,12 @@ struct EditUserView: View {
         guard !didSyncIdentityDrafts else { return }
         didSyncIdentityDrafts = true
         let u = userStore.rosterRow(for: user.id) ?? user
+        openedUser = u
+        isActive = u.isActive
+        tradePresetRaw = u.tradeTypePreset ?? ""
+        tradeCustomText = u.tradeTypeCustom ?? ""
+        employmentStartDateDraft = u.employmentStartDate ?? ""
+        if payDraftSeed == nil { dayRateText = Self.formatPayrollRateText(user: u) }
         editFirstName = u.firstName
         editSurname = u.surname
         editEmail = u.email
@@ -3138,7 +3159,10 @@ struct EditUserView: View {
                     permissionsBaseline = fresh.permissions
                     selectedLineManagerUserIds = LineManagerRulebook.selectedIds(for: fresh, roster: userStore.unfoldedOrganizationUsers)
                     selectedAssignedManagerUserId = fresh.assignedManagerUserId
+                    hasNoLineManagerDraft = fresh.hasNoLineManager
+                    openedTakesLineManagerBoxes()
                     isActive = fresh.isActive
+                    openedUser.isActive = fresh.isActive
                 }
                 if permissions.operativeMode {
                     Task { await loadDayRateHistory() }
@@ -3796,7 +3820,7 @@ struct EditUserView: View {
         let after = await userStore.refreshPayFromPayProfile(of: before)
         // A switch change since this read began starts a newer read; this one is dropped.
         guard !Task.isCancelled, payLoadGate.finish(generation: started) else { return }
-        let seed = payDraftSeed ?? before
+        let seed = payDraftSeed ?? openedUser
         payRecord = SecuritySwitchContext.privatePay || after.otherCompanyPay != nil ? after : nil
         payDraftSeed = after
         dayRateText = PayEditorLoadGate.reseeded(
@@ -3838,11 +3862,10 @@ struct EditUserView: View {
         return .constant("")
     }
 
-    /// The save baseline (RULEBOOK 1.26.1 §8): the stored person with the pay fields of the editor's record — the same
-    /// record the drafts started from. Without a record (switch off) the stored person, exactly as before.
+    /// The save baseline (RULEBOOK 1.26.1 §8): the stored person with the pay fields of the record the pay boxes were
+    /// filled from (`payDraftSeed`), so a rate or type a colleague saved meanwhile is no change made here.
     private var payBaselineUser: AppUser {
-        let stored = userStore.rosterRow(for: user.id) ?? user
-        return payRecord.map { stored.withPayFields(of: $0) } ?? stored
+        displayedUser.withPayFields(of: payDraftSeed ?? openedUser)
     }
 
     /// `payRateRequiredError` for the person as this save will leave them: the draft employment type and the rate on
@@ -3862,7 +3885,7 @@ struct EditUserView: View {
             employmentType: employmentTypeDraft,
             payBasis: stored.basis,
             amount: amount,
-            opened: payDraftSeed ?? user,
+            opened: payDraftSeed ?? openedUser,
             openOrganizationId: firebaseBackend.currentOrganization?.firestoreDocumentId,
             typeChosen: employmentTypeChanged || !subject.employmentTypeNotChosenHere
         )
@@ -4176,6 +4199,7 @@ struct EditUserView: View {
                 isUpdatingActiveStatus = false
                 if ok {
                     isActive = newValue
+                    openedUser.isActive = newValue
                     activeStatusMessage = newValue ? "✅ User reactivated." : "✅ User deactivated."
                     dismiss()
                 } else {
@@ -4542,11 +4566,11 @@ struct EditUserView: View {
         if employmentStartDateDirty { fields.append("employmentStartDate") }
         guard canEditPermissionsMatrix else { return fields }
         if !isViewingSuperAdminProfile {
+            let edited = UserPermissionsDraftMerge.applyingEdits(from: permissionsBaseline, to: permissions, onto: subjectUser.permissions)
             if canUseAdminAccountTools {
-                let edited = UserPermissionsDraftMerge.applyingEdits(from: permissionsBaseline, to: permissions, onto: subjectUser.permissions)
                 fields += UserPermissionsDraftMerge.changedFields(from: subjectUser.permissions, to: edited)
             } else if isManagerOperativeOnly {
-                fields += ["materials", "siteAudit"].filter { permissions.flag($0) != subjectUser.permissions.flag($0) }
+                fields += ["materials", "siteAudit"].filter { edited.flag($0) != subjectUser.permissions.flag($0) }
             }
         }
         if tradePresetChanged { fields.append("tradeTypePreset") }
@@ -4568,7 +4592,9 @@ struct EditUserView: View {
         await MainActor.run { isUpdating = true }
 
         // RULEBOOK 1.26.1 §8 (`CanonicalBusinessEngine.payEditorStartingValues`): the baseline is the editor's record.
+        // `subjectUser` is the person as stored now; what was changed here is asked against `opened`.
         let subjectUser = payBaselineUser
+        let opened = openedUser
         // The person's own `operatives` row (`personDedupeKey`): a ghost's empty email never picks another
         // no-email row, so its rate history is never filed under someone else's row (RULEBOOK 1.34.0).
         let linkedOpId = operativeStore.operativeRow(for: subjectUser)?.id
@@ -4576,11 +4602,11 @@ struct EditUserView: View {
         let dayRateEligible = permissions.operativeMode || permissions.manager || permissions.adminAccess
         let trimmedP = tradePresetRaw.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedC = tradeCustomText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let origP = subjectUser.tradeTypePreset?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let origC = subjectUser.tradeTypeCustom?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let origP = opened.tradeTypePreset?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let origC = opened.tradeTypeCustom?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let tradeDirty = dayRateEligible && (trimmedP != origP || trimmedC != origC)
         if canEditPermissionsMatrix && tradeDirty, let tradeError = CanonicalBusinessEngine.editUserTradeError(
-            before: (subjectUser.tradeTypePreset, subjectUser.tradeTypeCustom),
+            before: (opened.tradeTypePreset, opened.tradeTypeCustom),
             after: (tradePresetRaw, tradeCustomText)
         ) {
             await MainActor.run {
@@ -4598,7 +4624,7 @@ struct EditUserView: View {
             employmentTypeEffectiveAt: employmentTypeEffectiveAt
         )
         let emailChanged = canEditIdentityDetails && identityDirty && !isGhostProfile
-            && StaffEmailIdentity.emailKey(editEmail) != StaffEmailIdentity.emailKey(displayedUser.email)
+            && StaffEmailIdentity.emailKey(editEmail) != StaffEmailIdentity.emailKey(opened.email)
         // RULEBOOK 1.187.0 §11 (92): somebody of another company keeps the email of their own company.
         if let refusal = await userStore.otherCompanyEditRefusal(of: subjectUser, changedFields: changedAccountFields + (emailChanged ? ["email"] : [])) {
             await MainActor.run {
@@ -4660,11 +4686,11 @@ struct EditUserView: View {
                     linkedOperativeUUID: linkedOpId
                 )
             } else if isManagerOperativeOnly && (subjectUser.permissions.operativeMode || subjectUser.role == .operative),
-                      (permissions.materials != subjectUser.permissions.materials || permissions.siteAudit != subjectUser.permissions.siteAudit) {
+                      (editedPermissions.materials != subjectUser.permissions.materials || editedPermissions.siteAudit != subjectUser.permissions.siteAudit) {
                 didPersistPermissions = true
                 var merged = subjectUser.permissions
-                merged.materials = permissions.materials
-                merged.siteAudit = permissions.siteAudit
+                merged.materials = editedPermissions.materials
+                merged.siteAudit = editedPermissions.siteAudit
                 merged.skills = false
                 permissionsSuccess = await userStore.updateUserPermissions(
                     userId: user.id,
@@ -4691,16 +4717,18 @@ struct EditUserView: View {
         }
 
         var activeSuccess = true
-        if (canUseAdminAccountTools || canManageThisOperative) && !isViewingSuperAdminProfile && isActive != subjectUser.isActive {
+        let activeChanged = isActive != opened.isActive
+        if (canUseAdminAccountTools || canManageThisOperative) && !isViewingSuperAdminProfile && activeChanged {
             activeSuccess = await userStore.updateUserActiveStatus(for: subjectUser, isActive: isActive)
+            if activeSuccess { openedUser.isActive = isActive }
         }
 
         var operativeDetailsSuccess = true
         // Both sides read through `lineManagerSelectedIds`, so an untouched picker never rewrites the stored ids.
         let managerAssignmentChanged = LineManagerRulebook.selectionChanged(
-            selectedLineManagerUserIds, from: subjectUser, roster: userStore.unfoldedOrganizationUsers
+            selectedLineManagerUserIds, from: opened, roster: userStore.unfoldedOrganizationUsers
         )
-        let hasNoLineManagerChanged = hasNoLineManagerDraft != subjectUser.hasNoLineManager
+        let hasNoLineManagerChanged = hasNoLineManagerDraft != opened.hasNoLineManager
         // A text that cannot be read is refused before this point (`payRateTypedMessage`); it never becomes "no rate".
         let operativeDayRateChanged = typedDayRate(dayRateText).error == nil && isPayrollRateDirty(versus: subjectUser)
         let operativeProfileChanged =
@@ -4741,6 +4769,10 @@ struct EditUserView: View {
                 // RULEBOOK 1.33.0 §11: an actor who may not change the line manager writes no line-manager keys.
                 mayChangeLineManager: mayChangeLineManager && (managerAssignmentChanged || hasNoLineManagerChanged)
             )
+            if operativeDetailsSuccess {
+                openedTakesLineManagerBoxes()
+                if operativeDayRateChanged, permissions.operativeMode { openedTakesPay { UserStore.applyRate(parsedDayRate, to: &$0) } }
+            }
         }
 
         var managerDayRateSuccess = true
@@ -4754,6 +4786,7 @@ struct EditUserView: View {
                 dayRate: parsed,
                 effectiveAt: effective
             )
+            if managerDayRateSuccess { openedTakesPay { UserStore.applyRate(parsed, to: &$0) } }
         }
 
         // The profile was saved, but the copy onto the person's own Operatives row failed: shown, never silent.
@@ -4767,6 +4800,10 @@ struct EditUserView: View {
                 operativeStore: operativeStore
             )
             if tradeSuccess { rowCopyFailure = userStore.lastLinkedRowCopyError }
+            if tradeSuccess {
+                openedUser.tradeTypePreset = trimmedP
+                openedUser.tradeTypeCustom = trimmedC
+            }
         }
 
         var employmentTypeSuccess = true
@@ -4776,6 +4813,10 @@ struct EditUserView: View {
                 employmentType: employmentTypeDraft,
                 effectiveAt: employmentTypeEffectiveAt
             )
+            if employmentTypeSuccess {
+                openedTakesPay { $0.employmentType = employmentTypeDraft }
+                employmentTypeChosen = false
+            }
         }
 
         var employmentStartSuccess = true
@@ -4784,11 +4825,13 @@ struct EditUserView: View {
                 userId: user.id,
                 dayKey: employmentStartDateDraft.isEmpty ? nil : employmentStartDateDraft
             )
+            if employmentStartSuccess { openedUser.employmentStartDate = employmentStartDateDraft }
         }
 
         var annualLeaveEnabledSuccess = true
         if canEditPermissionsMatrix && annualLeaveAccessDirty {
             annualLeaveEnabledSuccess = await userStore.updateUserAnnualLeaveEnabled(userId: user.id, enabled: annualLeaveEnabledDraft)
+            if annualLeaveEnabledSuccess { openedUser.annualLeaveEnabled = annualLeaveEnabledDraft }
         }
 
         var annualLeaveSuccess = true
@@ -4872,19 +4915,21 @@ struct EditUserView: View {
         var identitySuccess = true
         if canEditIdentityDetails && identityDirty {
             userStore.lastLinkedRowCopyError = nil
+            // The boxes changed here over the person as stored now: a box left alone keeps what a colleague saved.
+            let typed = identityDraft
+            let contact = typed.applied(since: UserIdentityDraft(opened), onto: UserIdentityDraft(displayedUser))
             identitySuccess = await userStore.updateUserIdentityProfile(
                 userId: user.id,
-                firstName: editFirstName,
-                surname: editSurname,
-                email: editEmail,
-                mobileNumber: editMobile.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    ? nil
-                    : editMobile.trimmingCharacters(in: .whitespacesAndNewlines),
-                activeHere: activeSuccess && isActive != subjectUser.isActive ? isActive : nil,
+                firstName: contact.firstName,
+                surname: contact.surname,
+                email: contact.email,
+                mobileNumber: contact.mobile.isEmpty ? nil : contact.mobile,
+                activeHere: activeSuccess && activeChanged ? isActive : nil,
                 emailChecked: emailChanged,
                 operativeStore: operativeStore
             )
             if identitySuccess, let failure = userStore.lastLinkedRowCopyError { rowCopyFailure = failure }
+            if identitySuccess { typed.fill(&openedUser) }
         }
 
         if didPersistPermissions && permissionsSuccess {
@@ -4930,7 +4975,7 @@ struct EditUserView: View {
 
     /// RULEBOOK 1.181.0 §4.2 `typedMoney`: the typed rate, or the stored one while the field still shows it.
     private func typedDayRate(_ input: String) -> RulebookTypedMoney {
-        CanonicalBusinessEngine.typedMoney(input, stored: UserStore.storedPay(of: payDraftSeed ?? user).amount)
+        CanonicalBusinessEngine.typedMoney(input, stored: UserStore.storedPay(of: payDraftSeed ?? openedUser).amount)
     }
 
     private func parseDayRate(_ input: String) -> Double? {
