@@ -96,6 +96,23 @@ extension CanonicalBusinessEngine {
         return RulebookOwnLeaveRowAction(rawValue: raw) ?? .none
     }
 
+    /// RULEBOOK 1.198.0 §9 (owner 26 Dec) `ownLeaveSlotChangeAllowed(record, { selfBooks, viewer })`: whether a person may
+    /// change the day part of their own leave. A request that still waits, always; approved leave only for somebody who may
+    /// book their own in the open company; approved leave stored under an older id of theirs only for an admin here. Nil
+    /// when the packed script does not have the rule yet.
+    nonisolated static func ownLeaveSlotChangeAllowed(
+        status: String,
+        userId: String?,
+        operativeId: String?,
+        selfBooks: Bool,
+        viewer: [String: Any]
+    ) -> Bool? {
+        var record: [String: Any] = ["status": status]
+        if let userId { record["userId"] = userId }
+        if let operativeId { record["operativeId"] = operativeId }
+        return callJSON("ownLeaveSlotChangeAllowed", arguments: [record, ["selfBooks": selfBooks, "viewer": viewer]]) as? Bool
+    }
+
     /// RULEBOOK 1.160.0 §9 (owner 23 Dec) `leavePhoneLists`: the person's own records in "Upcoming leave" (earliest first)
     /// and "Your requests" (newest first), one row per record, never joined because their days run on. Nil when the
     /// script did not answer.

@@ -97,4 +97,28 @@ final class Audit3LeaveWarningsTests: XCTestCase {
         XCTAssertTrue(view.contains("approveWarning(warning, onRefused: { refreshMessage = Self.notSavedMessage })"))
         XCTAssertTrue(try source("Core/WarningResolutionStore.swift").contains("Task { @MainActor in onRefused?() }"))
     }
+
+    // MARK: Changing the day part of one's own leave (RULEBOOK 1.198.0)
+
+    func testAHalfDayOpensTheEditorOnlyWhereTheRulebookAllowsIt() throws {
+        let view = try source("Views/HolidayView.swift")
+        XCTAssertEqual(view.components(separatedBy: "halfDayBookingEditor = b\n").count - 1, 1)
+        XCTAssertTrue(view.contains("if maySlotChange(b) {\n                    halfDayBookingEditor = b"))
+        let allowed = { (status: String, storedUnder: String, selfBooks: Bool, isAdmin: Bool) in
+            CanonicalBusinessEngine.ownLeaveSlotChangeAllowed(
+                status: status, userId: storedUnder, operativeId: nil, selfBooks: selfBooks,
+                viewer: ["id": "TEST-u", "role": [
+                    "isSuperAdmin": false, "isAdmin": isAdmin, "isManager": false, "isOperativeMode": !isAdmin,
+                ]]
+            )
+        }
+        guard allowed("pending", "TEST-u", false, false) != nil else {
+            throw XCTSkip("the packed script is older than 1.198.0")
+        }
+        XCTAssertEqual(allowed("pending", "TEST-u", false, false), true, "a request still waiting: everybody")
+        XCTAssertEqual(allowed("approved", "TEST-u", false, false), false, "approved: only who may book their own here")
+        XCTAssertEqual(allowed("approved", "TEST-u", true, false), true)
+        XCTAssertEqual(allowed("approved", "TEST-invite", true, false), false, "stored under an old invitation id")
+        XCTAssertEqual(allowed("approved", "TEST-invite", false, true), true, "an admin here may")
+    }
 }

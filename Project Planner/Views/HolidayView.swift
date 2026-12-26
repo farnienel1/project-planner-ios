@@ -1710,7 +1710,12 @@ struct HolidayView: View {
                 bankHolidayAlertTitle = "Already booked"
                 bankHolidayTooltip = "This day already has annual leave on it."
             case .approvedHalf(let b), .pendingHalf(let b):
-                halfDayBookingEditor = b
+                if maySlotChange(b) {
+                    halfDayBookingEditor = b
+                } else {
+                    bankHolidayAlertTitle = "Already booked"
+                    bankHolidayTooltip = "This day already has annual leave on it."
+                }
             case .none:
                 let sod = calendar.startOfDay(for: day)
                 if selectedDates.contains(sod) {
@@ -2260,6 +2265,19 @@ struct HolidayView: View {
             selfBooks: canShowSelfServeBookedAnnualLeave,
             todayDayKey: OrganizationRulebookContext.dayKey(Date())
         )
+    }
+
+    /// `ownLeaveSlotChangeAllowed`: an approved half day the person may not change says it is booked, as a full day does. A
+    /// script without the rule (before 1.198.0) opens the editor as before.
+    private func maySlotChange(_ booking: HolidayBooking) -> Bool {
+        guard let viewer = userStore.displayUser else { return true }
+        return CanonicalBusinessEngine.ownLeaveSlotChangeAllowed(
+            status: booking.status.rawValue,
+            userId: booking.userId,
+            operativeId: booking.operativeIdRaw,
+            selfBooks: canShowSelfServeBookedAnnualLeave,
+            viewer: RulebookPeople.person(viewer)
+        ) ?? true
     }
 
     private func leaveRowAction(for booking: HolidayBooking) -> (() -> Void)? {
