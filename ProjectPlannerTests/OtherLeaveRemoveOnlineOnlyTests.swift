@@ -118,8 +118,9 @@ final class OtherLeaveRemoveOnlineOnlyTests: XCTestCase {
         let service = try source("Core/NotificationService.swift")
         let start = try XCTUnwrap(service.range(of: "func notifyAnnualLeaveCancelledByManager("))
         let body = service[start.lowerBound...]
-            .prefix(upTo: try XCTUnwrap(service.range(of: "func notifyAnnualLeaveCancellationRefused(")).lowerBound)
+            .prefix(upTo: try XCTUnwrap(service.range(of: "private func annualLeaveDateText(bookingId")).lowerBound)
         XCTAssertTrue(body.contains("holidayCancelledByManagerNotice"))
+        XCTAssertTrue(body.contains("holidayDecisionNotice"), "an accepted cancellation too")
         XCTAssertFalse(body.contains("AppEmailClient"))
         XCTAssertFalse(try source("Core/AppEmailClient.swift").contains("leave_cancelled"))
     }

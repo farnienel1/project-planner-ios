@@ -273,7 +273,7 @@ final class Audit3NoticeTests: XCTestCase {
 
     /// Each page that answers one; leave a manager takes away unasked keeps its own notice.
     func testEveryPageAnswersARequestToCancelInTheSameWords() throws {
-        for (page, removals) in [("TasksDetailView", 0), ("HolidayView", 0), ("OperativeAnnualLeaveViews", 1)] {
+        for (page, removals) in [("TasksDetailView", 0), ("HolidayView", 0), ("OperativeAnnualLeaveViews", 2)] {
             let text = try source("Views/\(page).swift")
             for accepted in ["true", "false"] {
                 XCTAssertEqual(text.components(separatedBy: "booking: request, accepted: \(accepted), decidedByName:").count - 1, 1, page)
