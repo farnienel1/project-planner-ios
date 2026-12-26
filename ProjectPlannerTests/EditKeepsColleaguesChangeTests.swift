@@ -55,6 +55,57 @@ final class EditKeepsColleaguesChangeTests: XCTestCase {
         XCTAssertEqual(saved.notes, "TEST-colleague")
     }
 
+    /// Opened 08:00 to 12:00; this phone does not know yet that a colleague saved 10:00 to 16:00. The finish alone would
+    /// make 10:00 to 14:00, which nobody chose: slot, start, finish and break are sent together, and only those.
+    func testOneChangedEndSendsTheWholeHours() throws {
+        let hours: Set<String> = ["timeSlot", "workStartTime", "workEndTime", "isBreakRemoved"]
+        for changed in hours {
+            XCTAssertEqual(BookingWritePatch.labourWriteFields([changed]), hours, changed)
+            XCTAssertEqual(BookingWritePatch.managerWriteFields([changed, "date"]), hours.union(["date"]), changed)
+        }
+        XCTAssertEqual(BookingWritePatch.labourWriteFields(["notes", "projectId"]), ["notes", "projectId"])
+        XCTAssertEqual(BookingWritePatch.managerWriteFields(["date"]), ["date"])
+        XCTAssertTrue(BookingWritePatch.managerWriteFields(["locationType"]).isSuperset(of: ["locationId", "customLocationName"]))
+
+        let opened = try manager()
+        var edited = opened
+        edited.workEndTime = "14:00"
+        let sent = BookingWritePatch.patch(
+            BookingWritePatch.managerValues(edited, deletesClearedFields: true),
+            fields: BookingWritePatch.managerWriteFields(BookingWritePatch.changedManagerFields(from: opened, to: edited))
+        )
+        XCTAssertEqual(sent["workStartTime"] as? String, "08:00")
+        XCTAssertEqual(sent["workEndTime"] as? String, "14:00")
+        XCTAssertNil(sent["date"])
+
+        let source = try String(
+            contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+                .appendingPathComponent("Project Planner/FirebaseBackend.swift"), encoding: .utf8
+        )
+        XCTAssertTrue(source.contains("var fields = BookingWritePatch.labourWriteFields(changedFields)"))
+        XCTAssertTrue(source.contains("fields: BookingWritePatch.managerWriteFields(changedFields).union([\"jobCollection\"])"))
+    }
+
+    /// A change kept through a sign-out: a colleague changed the other end meanwhile, so it is not sent over that.
+    func testAKeptChangeOfOneEndIsNotSentOverAColleaguesOtherEnd() throws {
+        let previous = try manager()
+        var edited = previous
+        edited.workEndTime = "14:00"
+        let payload = OfflineSaveManagerSiteBookingPayload(
+            booking: edited, changedFields: ["workEndTime"], previousBooking: previous
+        )
+        func answer(_ live: ManagerSiteBooking) -> String? {
+            OfflineSyncCoordinator.keptManagerDecision(
+                payload, live: BookingWritePatch.managerValues(live, deletesClearedFields: false), tombstoned: false
+            )
+        }
+        XCTAssertEqual(answer(previous), "send")
+        XCTAssertEqual(answer(edited), "alreadySaved")
+        var colleague = previous
+        colleague.workStartTime = "10:00"
+        XCTAssertEqual(answer(colleague), "refuseChanged")
+    }
+
     /// A colleague changed the hours; this person moved the booking to another job (Daily Overview).
     func testAMoveKeepsTheColleaguesHours() throws {
         let opened = try labour()

@@ -82,7 +82,7 @@ enum BookingWritePatch {
         // `edited` is at organisation midnight; so is the copy it is compared with, or the day would count as changed.
         var opened = opened
         opened.date = BookingDay.organizationMidnight(for: opened.date)
-        let changed = withGroups(["BOOKING_SLOT_WRITE_GROUP"], changedLabourFields(from: opened, to: edited))
+        let changed = labourWriteFields(changedLabourFields(from: opened, to: edited))
         var merged = live
         if changed.contains("operativeId") {
             merged.operativeId = edited.operativeId
@@ -171,10 +171,7 @@ enum BookingWritePatch {
         guard !changedManagerFields(from: opened, to: live).isEmpty else { return edited }
         var opened = opened
         opened.date = BookingDay.organizationMidnight(for: opened.date)
-        let changed = withGroups(
-            ["BOOKING_SLOT_WRITE_GROUP", "MANAGER_SITE_BOOKING_LOCATION_WRITE_GROUP"],
-            changedManagerFields(from: opened, to: edited)
-        )
+        let changed = managerWriteFields(changedManagerFields(from: opened, to: edited))
         var merged = live
         if changed.contains("userId") { merged.userId = edited.userId }
         if changed.contains("date") { merged.date = edited.date }
@@ -195,6 +192,17 @@ enum BookingWritePatch {
     }
 
     // MARK: Helpers
+
+    /// What an edit of a labour booking sends for `changed`. One of slot, start, finish and break changed: all four go
+    /// (RULEBOOK §1), so two people changing different ends at the same time never make hours nobody chose.
+    static func labourWriteFields(_ changed: Set<String>) -> Set<String> {
+        withGroups(["BOOKING_SLOT_WRITE_GROUP"], changed)
+    }
+
+    /// `labourWriteFields` for a manager schedule booking; its place goes with its id or name too.
+    static func managerWriteFields(_ changed: Set<String>) -> Set<String> {
+        withGroups(["BOOKING_SLOT_WRITE_GROUP", "MANAGER_SITE_BOOKING_LOCATION_WRITE_GROUP"], changed)
+    }
 
     /// `fields` with every rulebook write group they touch: the slot with its times and break, the place with its name.
     private static func withGroups(_ groups: [String], _ fields: Set<String>) -> Set<String> {

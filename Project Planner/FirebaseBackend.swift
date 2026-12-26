@@ -8669,11 +8669,7 @@ class FirebaseBackend: ObservableObject {
         let uid = currentUser?.uid
 
         if let changedFields {
-            var fields = changedFields
-            if let slotGroup = CanonicalBusinessEngine.constant("BOOKING_SLOT_WRITE_GROUP", as: [String].self),
-               !fields.isDisjoint(with: slotGroup) {
-                fields.formUnion(slotGroup)
-            }
+            var fields = BookingWritePatch.labourWriteFields(changedFields)
             // RULEBOOK 1.11.0: `jobCollection` rides on every edit (`BOOKING_JOB_WRITE_GROUP`); unchanged it writes nothing.
             fields.insert("jobCollection")
             let next = BookingWritePatch.patch(
@@ -9363,7 +9359,7 @@ class FirebaseBackend: ObservableObject {
             // RULEBOOK 1.11.0: `jobCollection` goes with the location group.
             let patch = BookingWritePatch.patch(
                 BookingWritePatch.managerValues(booking, deletesClearedFields: true),
-                fields: changedFields.union(["jobCollection"])
+                fields: BookingWritePatch.managerWriteFields(changedFields).union(["jobCollection"])
             )
             guard !patch.isEmpty else { return }
             // RULEBOOK 1.9.0 §1, §2: an edit is `managerSiteBookingUpdateWriteFields` against the stored copy — only

@@ -277,7 +277,8 @@ extension OfflineSyncCoordinator {
     /// `keptChangeDecision` for a labour booking. The server's copy is read by the same reader as every booking, so a
     /// slot or status stored in another spelling is not somebody's change.
     static func keptLabourDecision(_ payload: OfflineSaveBookingPayload, live: [String: Any]?, tombstoned: Bool) -> String? {
-        guard let changed = payload.changedFields.map({ Set($0) }) else {
+        // The hours are asked about as they are sent: slot, start, finish and break together.
+        guard let changed = payload.changedFields.map({ BookingWritePatch.labourWriteFields(Set($0)) }) else {
             // A new booking: only whether it is there already counts.
             let found: [String: Any]? = live == nil ? nil : [:]
             return CanonicalBusinessEngine.keptChangeDecision(
@@ -308,7 +309,8 @@ extension OfflineSyncCoordinator {
     static func keptManagerDecision(
         _ payload: OfflineSaveManagerSiteBookingPayload, live: [String: Any]?, tombstoned: Bool
     ) -> String? {
-        guard let changed = payload.changedFields.map({ Set($0) }) else {
+        // The hours are asked about as they are sent: slot, start, finish and break together.
+        guard let changed = payload.changedFields.map({ BookingWritePatch.labourWriteFields(Set($0)) }) else {
             // A new booking: only whether it is there already counts.
             let found: [String: Any]? = live == nil ? nil : [:]
             return CanonicalBusinessEngine.keptChangeDecision(
