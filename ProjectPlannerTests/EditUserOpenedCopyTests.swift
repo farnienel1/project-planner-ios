@@ -74,7 +74,7 @@ final class EditUserOpenedCopyTests: XCTestCase {
             .appendingPathComponent("Project Planner/Views/ManageUsersView.swift")
         let source = try String(contentsOf: file, encoding: .utf8)
         func body(_ start: String) throws -> String {
-            try XCTUnwrap(AddUserSavedDataGuardTests.declaration(startingAt: start, in: source), start)
+            String(try XCTUnwrap(AddUserSavedDataGuardTests.declaration(startingAt: start, in: source), start))
         }
         let seed = try body("private func syncEditUserDraftsFromStore() {")
         for line in ["openedUser = u", "isActive = u.isActive", "tradePresetRaw = u.tradeTypePreset", "employmentStartDateDraft = u.employmentStartDate"] {
