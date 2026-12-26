@@ -1792,7 +1792,7 @@ struct AddUserView: View {
                     guard !formerToLink.isEmpty else { return }
                     let write = FormerPersonLink.writeFields(
                         personId: newUserId, formerPeople: formerToLink, people: formerLinkPeople,
-                        actorUserId: firebaseBackend.currentUser?.uid ?? ""
+                        actorUserId: LocalLayoutPreferences.signedInUserId ?? ""
                     )
                     if let write {
                         if await firebaseBackend.linkFormerPeople(write, to: newUserId) { return }
