@@ -3622,19 +3622,23 @@ class UserStore: ObservableObject {
             previousMobile: previousMobile,
             // The signed-in person's profile here can be this company's membership, which does not say their own company.
             homeOrganizationId: actor == .selfSave ? firebaseBackend.sharedUserOrganizationId : nil,
-            io: LinkedRowCopyIO(
-                emailClaims: { org, emails in await firebaseBackend.linkedRowEmailClaims(organizationId: org, emails: emails) },
-                storedRow: { org, rowId in try await firebaseBackend.storedOperativeRow(organizationId: org, rowId: rowId) },
-                write: { org, rowId, write in
-                    try await firebaseBackend.applyLinkedOperativeRowWrite(organizationId: org, rowId: rowId, write: write)
-                },
-                emailsGivenHere: { org, userId in await firebaseBackend.emailsGivenHere(organizationId: org, userId: userId) }
-            )
+            io: Self.linkedRowIO(firebaseBackend)
         )
         if let message = result.message(actor: actor, name: saved.fullName) {
             lastLinkedRowCopyError = message
             print("🔥🔥🔥 DEBUG: linked operatives row copy for \(saved.id): \(result)")
         }
+    }
+
+    private static func linkedRowIO(_ firebaseBackend: FirebaseBackend) -> LinkedRowCopyIO {
+        LinkedRowCopyIO(
+            emailClaims: { org, emails in await firebaseBackend.linkedRowEmailClaims(organizationId: org, emails: emails) },
+            storedRow: { org, rowId in try await firebaseBackend.storedOperativeRow(organizationId: org, rowId: rowId) },
+            write: { org, rowId, write in
+                try await firebaseBackend.applyLinkedOperativeRowWrite(organizationId: org, rowId: rowId, write: write)
+            },
+            emailsGivenHere: { org, userId in await firebaseBackend.emailsGivenHere(organizationId: org, userId: userId) }
+        )
     }
 
     /// Who saved a profile: the person (My Profile, or their own Edit User) or staff.
@@ -3670,42 +3674,15 @@ class UserStore: ObservableObject {
         let signedIn: String? = actor == .selfSave
             ? (signedInEmail ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             : nil
-        // Web passes the previous email on a staff save only (Edit User); My Profile passes none.
-        let previous: String? = actor == .staff ? previousEmail : nil
         let home = [homeOrganizationId, saved.storedOrganizationId].compactMap { $0 }.first { !$0.isEmpty }
-        let staffSavesVisitor = actor == .staff && OtherCompanyPay.isVisitor(home: home, organizationId: organizationId)
-        var onEntries: [String?] = []
-        if staffSavesVisitor {
-            onEntries = await io.emailsGivenHere(organizationId, saved.id)
-            onEntries += LinkedRosterRowContext.emailsOnLinkedRows(rows, userId: saved.id)
-        }
-        let claims = await io.emailClaims(
-            organizationId,
-            LinkedRosterRowContext.claimEmails([signedIn, saved.email, previous] + onEntries)
-        )
         var profile = LinkedRosterRowContext.profileDocument(saved)
         if actor == .selfSave, OtherCompanyPay.isVisitor(home: home, organizationId: organizationId),
            LinkedRosterRowContext.tookOffTheirNumber(saved, previousMobile: previousMobile) {
             profile = LinkedRosterRowContext.signedInHere(saved, organizationId: organizationId)
         }
-        var users = roster
-            .filter { $0.id.caseInsensitiveCompare(saved.id) != .orderedSame }
-            .map(LinkedRosterRowContext.profileDocument)
-        var asked = profile
-        if staffSavesVisitor, var data = asked["data"] as? [String: Any] {
-            data["organizationId"] = organizationId
-            asked["data"] = data
-        }
-        users.append(asked)
-        let answer = CanonicalBusinessEngine.linkedRosterRowFor(
-            organizationId: organizationId,
-            user: asked,
-            rows: rows,
-            users: users,
-            emailClaims: claims,
-            actor: actor,
-            signedInEmail: signedIn,
-            previousEmail: previous
+        let answer = await linkedRowAnswer(
+            organizationId: organizationId, saved: saved, profile: profile, home: home, roster: roster, rows: rows,
+            previousEmail: previousEmail, actor: actor, signedInEmail: signedIn, io: io
         )
         let rowId: String
         switch answer {
@@ -3731,6 +3708,72 @@ class UserStore: ObservableObject {
         } catch {
             return .failed(error.localizedDescription)
         }
+    }
+
+    /// Which row is the person's (`linkedRosterRowFor`), with the claims it is asked with: the lookup of every copy of a
+    /// saved profile. `profile` is what is known of them, `home` the company their account names.
+    static func linkedRowAnswer(
+        organizationId: String,
+        saved: AppUser,
+        profile: [String: Any],
+        home: String?,
+        roster: [AppUser],
+        rows: [[String: Any]],
+        previousEmail: String?,
+        actor: RulebookLinkedRosterRowActor,
+        signedInEmail: String?,
+        io: LinkedRowCopyIO
+    ) async -> RulebookLinkedRosterRowAnswer {
+        // Web passes the previous email on a staff save only (Edit User); My Profile passes none.
+        let previous: String? = actor == .staff ? previousEmail : nil
+        let staffSavesVisitor = actor == .staff && OtherCompanyPay.isVisitor(home: home, organizationId: organizationId)
+        var onEntries: [String?] = []
+        if staffSavesVisitor {
+            onEntries = await io.emailsGivenHere(organizationId, saved.id)
+            onEntries += LinkedRosterRowContext.emailsOnLinkedRows(rows, userId: saved.id)
+        }
+        let claims = await io.emailClaims(
+            organizationId,
+            LinkedRosterRowContext.claimEmails([signedInEmail, saved.email, previous] + onEntries)
+        )
+        var users = roster
+            .filter { $0.id.caseInsensitiveCompare(saved.id) != .orderedSame }
+            .map(LinkedRosterRowContext.profileDocument)
+        var asked = profile
+        if staffSavesVisitor, var data = asked["data"] as? [String: Any] {
+            data["organizationId"] = organizationId
+            asked["data"] = data
+        }
+        users.append(asked)
+        return CanonicalBusinessEngine.linkedRosterRowFor(
+            organizationId: organizationId,
+            user: asked,
+            rows: rows,
+            users: users,
+            emailClaims: claims,
+            actor: actor,
+            signedInEmail: signedInEmail,
+            previousEmail: previous
+        )
+    }
+
+    /// The entry a saved trade goes onto. 1.195.0 §11: of somebody of another company the one a saved name or mobile goes
+    /// onto, so one linked to them, or on an email this company gave them, too; of everybody else as before.
+    static func tradeTargetOperativeRow(
+        for user: AppUser,
+        organizationId: String,
+        roster: [AppUser],
+        in rows: [Operative],
+        io: LinkedRowCopyIO
+    ) async -> Operative? {
+        guard OtherCompanyPay.isVisitor(user, organizationId: organizationId) else { return syncTargetOperativeRow(for: user, in: rows) }
+        let answer = await linkedRowAnswer(
+            organizationId: organizationId, saved: user, profile: LinkedRosterRowContext.profileDocument(user),
+            home: user.storedOrganizationId, roster: roster, rows: LinkedRosterRowContext.rowDocuments(rows),
+            previousEmail: nil, actor: .staff, signedInEmail: nil, io: io
+        )
+        guard case .row(let id) = answer else { return nil }
+        return rows.first { $0.documentId == id }
     }
 
     /// My Profile's phone save, as web My Profile: one update of the person's own users document, then — only when it
@@ -4950,13 +4993,22 @@ class UserStore: ObservableObject {
         }
     }
 
+    private func tradeRow(of user: AppUser, operativeStore: OperativeStore) async -> Operative? {
+        guard let firebaseBackend, let orgId = firebaseBackend.currentOrganization?.firestoreDocumentId else {
+            return Self.syncTargetOperativeRow(for: user, in: operativeStore.operatives)
+        }
+        return await Self.tradeTargetOperativeRow(
+            for: user, organizationId: orgId, roster: unfoldedOrganizationUsers, in: operativeStore.operatives, io: Self.linkedRowIO(firebaseBackend)
+        )
+    }
+
     /// Nil when the copy succeeded or had nothing to write, else what to show (RULEBOOK 1.159.0 §11
     /// `profileSaveStepFailedText`): the profile itself is saved.
     private func syncStaffTradeFromUserToRoster(user: AppUser, operativeStore: OperativeStore) async -> String? {
         let email = user.email.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
         guard !email.isEmpty else { return nil }
         if user.permissions.operativeMode || user.role == .operative,
-           var op = Self.syncTargetOperativeRow(for: user, in: operativeStore.operatives) {
+           var op = await tradeRow(of: user, operativeStore: operativeStore) {
             guard op.tradeTypePreset != user.tradeTypePreset || op.tradeTypeCustom != user.tradeTypeCustom else { return nil }
             op.tradeTypePreset = user.tradeTypePreset
             op.tradeTypeCustom = user.tradeTypeCustom

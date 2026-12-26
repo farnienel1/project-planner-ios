@@ -505,6 +505,35 @@ final class MyProfilePhoneLinkedRowTests: XCTestCase {
         XCTAssertEqual(colleague.claimEmailsAsked, [["jo@example.test", "old@example.test"]])
     }
 
+    /// A save that changes only the trade of somebody of another company finds their entry as a saved name or mobile does.
+    func testATradeAloneFindsTheRowThisCompanyGaveSomebodyOfAnotherCompany() async throws {
+        var given = Operative(firstName: "TEST-Jo", lastName: "Nel", email: "given@example.test", startDate: Date(timeIntervalSince1970: 0))
+        given.firestoreDocumentId = "TEST-ROW-GIVEN"
+        let fake = FakeFirestore()
+        fake.givenHere = ["given@example.test"]
+        fake.claims = ["given@example.test": "uid-jo"]
+        func target(_ user: AppUser) async -> String? {
+            await UserStore.tradeTargetOperativeRow(for: user, organizationId: org, roster: [user], in: [given], io: fake.io)?.documentId
+        }
+        let visitor = person(mobile: "07700 900111", storedOrg: "home-org")
+        XCTAssertNil(UserStore.syncTargetOperativeRow(for: visitor, in: [given]), "not on their account's email")
+        let found = await target(visitor)
+        XCTAssertEqual(found, "TEST-ROW-GIVEN")
+        XCTAssertEqual(fake.claimEmailsAsked, [["jo@example.test", "given@example.test"]])
+
+        fake.claims = ["given@example.test": "uid-other"]
+        let anothers = await target(visitor)
+        XCTAssertNil(anothers, "a row this company gave somebody else is left alone")
+        let member = await target(person(mobile: "07700 900111"))
+        XCTAssertNil(member, "everybody of this company as before")
+        XCTAssertEqual(fake.askedWhatIsGiven, 2, "and nothing more is read for them")
+
+        let store = try source("Project Planner/Core/UserStore.swift")
+        let copy = try XCTUnwrap(AddUserSavedDataGuardTests.declaration(startingAt: "private func syncStaffTradeFromUserToRoster(", in: store))
+        XCTAssertTrue(copy.contains("await tradeRow(of: user, operativeStore: operativeStore)"))
+        XCTAssertFalse(copy.contains("syncTargetOperativeRow("))
+    }
+
     func testAGoneRowIsNeverCreatedAndAFailedWriteIsShown() async {
         let gone = FakeFirestore()
         let result = await copy(person(), rows: [rowDoc("R-jo", email: "jo@example.test")], actor: .selfSave, fake: gone)
