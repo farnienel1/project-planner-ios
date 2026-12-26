@@ -596,7 +596,7 @@ final class FeedbackCenterTests: XCTestCase {
         ("Views/DailyOverviewView.swift", "let result = await managerScheduleStore.saveBooking(updated, openedAs: booking)", "Feedback.play(result, success: .bookingEdited)", 100),
         ("Views/MyScheduleView.swift", "let result = await managerScheduleStore.saveBooking(updated, openedAs: booking)", "Feedback.play(result, success: .bookingEdited)", 100),
         ("Views/MyScheduleView.swift", "let result = await bookingStore.updateBooking(updated, openedAs: booking)", "Feedback.play(result, success: .bookingEdited)", 200),
-        ("Views/SubcontractorBookingEditSheet.swift", "let result = await subcontractorStore.saveBooking(updated)", "Feedback.play(result, success: .bookingEdited)", 200),
+        ("Views/SubcontractorBookingEditSheet.swift", "let result = await subcontractorStore.saveBooking(updated, openedAs: booking)", "Feedback.play(result, success: .bookingEdited)", 200),
         // bookingDeleted
         ("Views/ProjectDetailView.swift", "labourDeleteRefusalMessage = message\n                }", "Feedback.play(bookingStore.deleteOutcome(of: booking), success: .bookingDeleted)", 120),
         ("Views/MyScheduleView.swift", "labourDeleteRefusalMessage = message\n                }", "Feedback.play(bookingStore.deleteOutcome(of: booking), success: .bookingDeleted)", 120),

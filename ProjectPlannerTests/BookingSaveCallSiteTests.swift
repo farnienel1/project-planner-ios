@@ -51,6 +51,10 @@ final class BookingSaveCallSiteTests: XCTestCase {
         let write = try function("func saveSubcontractorBooking(", in: source("FirebaseBackend.swift"))
         XCTAssertTrue(write.contains("if writesHours {"))
         XCTAssertTrue(write.contains("if let operativeNames {"))
+        // The firm, job, day and status only when the edit changed them.
+        XCTAssertTrue(save.contains("editedFrom: loaded,"))
+        XCTAssertTrue(write.contains("if base?.storedProjectId != booking.storedProjectId { next[\"projectId\"]"))
+        XCTAssertTrue(write.contains("if base?.status != booking.status { next[\"status\"]"))
     }
 
     /// RULEBOOK 1.160.0 §4.3: the save can only tell untouched wheels from the times they opened on.

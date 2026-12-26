@@ -212,7 +212,7 @@ struct SubcontractorBookingEditSheet: View {
         updated.updatedAt = Date()
         Feedback.prepare()
         Task {
-            let result = await subcontractorStore.saveBooking(updated)
+            let result = await subcontractorStore.saveBooking(updated, openedAs: booking)
             await MainActor.run {
                 isSaving = false
                 Feedback.play(result, success: .bookingEdited)

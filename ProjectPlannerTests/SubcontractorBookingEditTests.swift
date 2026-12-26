@@ -79,6 +79,48 @@ final class SubcontractorBookingEditTests: XCTestCase {
         XCTAssertTrue(saved.isBreakRemoved, "as a new sub contractor booking")
     }
 
+    // MARK: A colleague's change while the sheet was open
+
+    /// Before, the sheet was compared with the booking as the phone held it at Save, and the job, day and status it had
+    /// opened with were always sent: a booking a colleague had moved or cancelled meanwhile was put back.
+    func testOnlyWhatTheSheetChangedIsLaidOnTheBookingNow() throws {
+        let kept = UUID(), added = UUID()
+        var opened = try booking(.customHours, start: "08:00", end: "12:00")
+        opened.bookedContactIds = [kept]
+        var live = opened
+        live.projectId = UUID()
+        live.date = opened.date.addingTimeInterval(86_400)
+        live.status = .cancelled
+        live.bookedContactIds = [kept, added]
+
+        var hours = opened
+        hours.workEndTime = "14:00"
+        let savedHours = hours.editLaid(over: live, openedAs: opened)
+        XCTAssertEqual(savedHours.workEndTime, "14:00")
+        XCTAssertEqual(savedHours.projectId, live.projectId)
+        XCTAssertEqual(savedHours.date, live.date)
+        XCTAssertEqual(savedHours.status, .cancelled)
+        XCTAssertEqual(savedHours.bookedContactIds, [kept, added])
+
+        live.workEndTime = "15:00"
+        var people = opened
+        people.bookedContactIds = []
+        let savedPeople = people.editLaid(over: live, openedAs: opened)
+        XCTAssertEqual(savedPeople.bookedContactIds, [])
+        XCTAssertTrue(savedPeople.hasSameHours(as: live), "the colleague's hours stay")
+    }
+
+    func testNothingArrivedMeanwhileSavesTheSheetAsItIs() throws {
+        let opened = try booking(.customHours, start: "08:00", end: "12:00")
+        var edited = opened
+        edited.workEndTime = "14:00"
+        edited.bookedContactIds = [UUID()]
+        edited.updatedAt = Date()
+        XCTAssertEqual(edited.editLaid(over: opened, openedAs: opened), edited)
+        XCTAssertEqual(edited.editLaid(over: nil, openedAs: opened), edited, "no longer on this phone: the server decides")
+        XCTAssertEqual(edited.editLaid(over: opened, openedAs: nil), edited, "a new booking is saved as it is")
+    }
+
     // MARK: People (`subcontractorBookingPeopleWriteFields`)
 
     private let firm = [(id: "A", name: "Ann"), (id: "B", name: "Bob")]

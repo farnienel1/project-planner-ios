@@ -147,9 +147,11 @@ class SubcontractorStore: ObservableObject {
     /// Point 33: waits at most `waitSeconds`. A new booking the server has not confirmed by then stays with Firestore, which
     /// sends it (Pending sync, as a labour booking); a change to a booking says there was no answer and can be saved again.
     /// `onLateAnswer` gets the answer that comes after the wait (nil: saved).
+    /// `openedAs`: the booking Edit booking opened with; only what was changed from it is saved (`editLaid`).
     @discardableResult
     func saveBooking(
         _ booking: SubcontractorBooking,
+        openedAs opened: SubcontractorBooking? = nil,
         waitSeconds: Double = FirestoreWriteAck.defaultTimeoutSeconds,
         onLateAnswer: (@MainActor (Error?) -> Void)? = nil
     ) async -> BookingSaveResult {
@@ -158,6 +160,8 @@ class SubcontractorStore: ObservableObject {
             errorMessage = "Organization is not loaded yet. Please try again."
             return .refused("Organization is not loaded yet. Please try again.")
         }
+        let loaded = bookings.first { $0.id == booking.id }
+        let booking = booking.editLaid(over: loaded, openedAs: opened)
         // RULEBOOK 1.10.0 §2, §16: `canWriteBooking` — admins, or a manager of the booking's job.
         if let refusal = JobAccessContext.bookingWriteRefusal(collection: "subcontractorBookings", projectId: booking.storedProjectId) {
             errorMessage = refusal
@@ -166,7 +170,6 @@ class SubcontractorStore: ObservableObject {
         let firm = subcontractors.first { $0.id == booking.subcontractorId }
         let isEdit = booking.firestoreDocumentId != nil
         // RULEBOOK 1.160.0 §4.3 (`hoursChanged` false): hours left as this phone loaded them are not written.
-        let loaded = bookings.first { $0.id == booking.id }
         let writesHours = !isEdit || loaded?.hasSameHours(as: booking) != true
         do {
             // RULEBOOK 1.160.0 §1 (owner 23 Dec): the same people picked → neither the ids nor the names are written, so
@@ -198,6 +201,7 @@ class SubcontractorStore: ObservableObject {
                     try await firebaseBackend.saveSubcontractorBooking(
                         booking,
                         organizationId: orgId,
+                        editedFrom: loaded,
                         operativeNames: operativeNames,
                         writesHours: writesHours
                     )

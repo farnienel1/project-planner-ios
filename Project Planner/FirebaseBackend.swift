@@ -11696,10 +11696,12 @@ extension FirebaseBackend {
     /// `bookedBy` is never rewritten and a booking deleted elsewhere is never re-created. Ids are the stored ids.
     /// `operativeNames` are the names written with the booking's contact ids (nil: the people were not changed, neither
     /// list is written; `subcontractorBookingPeopleWriteFields`). `writesHours` false (an
-    /// edit whose hours were not changed, RULEBOOK 1.160.0 §4.3) leaves out the slot, times and break.
+    /// edit whose hours were not changed, RULEBOOK 1.160.0 §4.3) leaves out the slot, times and break. `editedFrom`: the
+    /// booking an edit started from; the firm, job, day and status are sent only when they differ from it.
     func saveSubcontractorBooking(
         _ booking: SubcontractorBooking,
         organizationId: String,
+        editedFrom base: SubcontractorBooking? = nil,
         operativeNames: [String]? = nil,
         writesHours: Bool = true
     ) async throws {
@@ -11745,12 +11747,11 @@ extension FirebaseBackend {
                 userInfo: [NSLocalizedDescriptionKey: CanonicalBusinessEngine.bookingReplayRefusedMessage]
             )
         }
-        var next: [String: Any] = [
-            "subcontractorId": booking.storedSubcontractorId,
-            "projectId": booking.storedProjectId,
-            "date": Timestamp(date: booking.date),
-            "status": booking.status.rawValue
-        ]
+        var next: [String: Any] = [:]
+        if base?.storedSubcontractorId != booking.storedSubcontractorId { next["subcontractorId"] = booking.storedSubcontractorId }
+        if base?.storedProjectId != booking.storedProjectId { next["projectId"] = booking.storedProjectId }
+        if base?.date != booking.date { next["date"] = Timestamp(date: booking.date) }
+        if base?.status != booking.status { next["status"] = booking.status.rawValue }
         if writesHours {
             next["timeSlot"] = booking.timeSlot.rawValue
             next["workStartTime"] = nonEmpty(booking.workStartTime).map { $0 as Any } ?? FieldValue.delete()
