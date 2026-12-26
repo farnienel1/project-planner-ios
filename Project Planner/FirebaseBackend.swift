@@ -5488,10 +5488,33 @@ class FirebaseBackend: ObservableObject {
         return false
     }
 
-    /// `rosterPeople` over the parsed documents. Swift only carries the other document's manager-list
-    /// placement and readable trade onto the kept one. Falls back to `collapsedRosterUser` when the
+    /// `rosterPeople` over the parsed documents (`rosterPeopleFold`). Falls back to `collapsedRosterUser` when the
     /// script did not answer, so the roster is never empty for that reason.
     static func foldRosterBySameEmail(_ users: [AppUser]) -> (users: [AppUser], aliases: [String: String]) {
+        if let folded = rosterPeopleFold(users) { return folded }
+        var byKey: [String: AppUser] = [:]
+        var order: [String] = []
+        for user in users {
+            let emailKey = user.email.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+            let key = emailKey.isEmpty ? "id:\(user.id)" : emailKey
+            if let existing = byKey[key] {
+                byKey[key] = collapsedRosterUser(existing, user)
+            } else {
+                byKey[key] = user
+                order.append(key)
+            }
+        }
+        let kept = order.compactMap { byKey[$0] }
+        var aliases: [String: String] = [:]
+        for person in kept {
+            for folded in person.sameEmailUserIds { aliases[folded] = person.id }
+        }
+        return (kept, aliases)
+    }
+
+    /// `rosterPeople` over the given accounts: the one kept for each email, with the other accounts' ids on it. Swift
+    /// only carries the other document's readable trade onto the kept one. Nil when the script did not answer.
+    static func rosterPeopleFold(_ users: [AppUser]) -> (users: [AppUser], aliases: [String: String])? {
         let documents: [[String: Any]] = users.map { user in
             [
                 "id": user.id,
@@ -5507,26 +5530,7 @@ class FirebaseBackend: ObservableObject {
                 "sameEmailUserIds": user.sameEmailUserIds
             ]
         }
-        guard let result = CanonicalBusinessEngine.rosterPeople(documents) else {
-            var byKey: [String: AppUser] = [:]
-            var order: [String] = []
-            for user in users {
-                let emailKey = user.email.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-                let key = emailKey.isEmpty ? "id:\(user.id)" : emailKey
-                if let existing = byKey[key] {
-                    byKey[key] = collapsedRosterUser(existing, user)
-                } else {
-                    byKey[key] = user
-                    order.append(key)
-                }
-            }
-            let kept = order.compactMap { byKey[$0] }
-            var aliases: [String: String] = [:]
-            for person in kept {
-                for folded in person.sameEmailUserIds { aliases[folded] = person.id }
-            }
-            return (kept, aliases)
-        }
+        guard let result = CanonicalBusinessEngine.rosterPeople(documents) else { return nil }
         var byId: [String: AppUser] = [:]
         for user in users where byId[user.id] == nil { byId[user.id] = user }
         var kept: [AppUser] = []
