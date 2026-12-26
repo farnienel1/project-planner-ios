@@ -100,4 +100,27 @@ final class OtherLeaveRemoveOnlineOnlyTests: XCTestCase {
             XCTAssertLessThan(refused.lowerBound, notice.lowerBound)
         }
     }
+
+    /// Removed from the Approved list: the person hears it too, once it is removed. The notice alone, no email.
+    func testTheApprovedListTellsThePerson() throws {
+        let team = try source("Views/OperativeAnnualLeaveViews.swift")
+        let list = team[try XCTUnwrap(team.range(of: "struct OperativeAnnualLeaveApprovedListView")).lowerBound...]
+            .prefix(upTo: try XCTUnwrap(team.range(of: "struct OperativeAnnualLeaveRequestsListView")).lowerBound)
+        let removed = try XCTUnwrap(list.range(of: "let result = await holidayStore.deleteBooking(booking)"))
+        let refused = try XCTUnwrap(list.range(of: "if case .refused(let message) = result {"))
+        let notice = try XCTUnwrap(list.range(of: "notifyAnnualLeaveCancelledByManager("))
+        XCTAssertLessThan(removed.lowerBound, refused.lowerBound)
+        XCTAssertLessThan(refused.lowerBound, notice.lowerBound)
+        XCTAssertTrue(list[notice.lowerBound...].contains("sendsEmail: false"))
+        XCTAssertEqual(occurrences(of: "sendsEmail: false", in: team), 1, "the other ways in stay as they are")
+    }
+
+    /// Changed leave is told in a row of its own (`changedAtMs`); booked leave keeps the id it always had.
+    func testAChangeSaysWhenItWasMade() throws {
+        let team = try source("Views/OperativeAnnualLeaveViews.swift")
+        XCTAssertEqual(occurrences(of: "notifyAnnualLeaveBookingConfirmation(", in: team), 2)
+        XCTAssertEqual(occurrences(of: "booking: booking, changedAt: Date())", in: team), 1)
+        let service = try source("Core/NotificationService.swift")
+        XCTAssertTrue(service.contains("if let changedAt { input[\"changedAtMs\"] = "))
+    }
 }

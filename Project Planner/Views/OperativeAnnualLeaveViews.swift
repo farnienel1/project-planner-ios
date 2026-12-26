@@ -241,6 +241,7 @@ private struct OperativeAnnualLeaveApprovedListView: View {
     @EnvironmentObject var holidayStore: HolidayStore
     @EnvironmentObject var userStore: UserStore
     @EnvironmentObject var operativeStore: OperativeStore
+    @EnvironmentObject var notificationService: NotificationService
     @EnvironmentObject private var smartCache: SmartCacheService
     @State private var bookingPendingRemoval: HolidayBooking?
     @State private var leaveRemovalError: String?
@@ -348,7 +349,20 @@ private struct OperativeAnnualLeaveApprovedListView: View {
                                 let result = await holidayStore.deleteBooking(booking)
                                 // Owner decision 5: removing leave plays "removed".
                                 Feedback.play(result, success: .leaveRemoved)
-                                if case .refused(let message) = result { leaveRemovalError = message }
+                                if case .refused(let message) = result {
+                                    leaveRemovalError = message
+                                    return
+                                }
+                                // RULEBOOK §13 `holiday_cancelled_by_manager`: the person hears it, as when their
+                                // calendar is used. The notice only, no email. A ghost has no inbox (the rule).
+                                if let ownerId = booking.userId ?? personFor(booking: booking)?.userId {
+                                    await notificationService.notifyAnnualLeaveCancelledByManager(
+                                        userId: ownerId,
+                                        booking: booking,
+                                        managerName: userStore.currentUser?.fullName ?? userStore.currentUser?.email ?? "Manager",
+                                        sendsEmail: false
+                                    )
+                                }
                             }
                         },
                         onNo: { bookingPendingRemoval = nil }
@@ -1638,7 +1652,7 @@ struct OperativeAnnualLeaveCalendarView: View {
             try await holidayStore.saveBooking(booking)
             // RULEBOOK 1.34.0 §11: a ghost has no inbox (`ghostLeaveBooking.notify` is false).
             if leaveProfileUser?.isGhost != true, let ownerId = booking.userId ?? person.userId {
-                await notificationService.notifyAnnualLeaveBookingConfirmation(userId: ownerId, booking: booking)
+                await notificationService.notifyAnnualLeaveBookingConfirmation(userId: ownerId, booking: booking, changedAt: Date())
             }
             selectedDay = nil
             successMessage = "Annual leave booking updated."

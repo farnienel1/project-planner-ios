@@ -1326,18 +1326,20 @@ class NotificationService: ObservableObject {
         await saveNotification(notification)
     }
 
-    /// In-app notice and email when a line manager deletes or cancels someone's annual leave.
+    /// In-app notice and email when a line manager deletes or cancels someone's annual leave. `sendsEmail` false: the
+    /// notice alone (as the website).
     func notifyAnnualLeaveCancelledByManager(
         userId: String,
         booking: HolidayBooking,
-        managerName: String
+        managerName: String,
+        sendsEmail: Bool = true
     ) async {
         guard let targetId = holidayDecisionTarget(userId) else { return }
         // RULEBOOK 1.152.0 §13 `holidayCancelledByManagerNotice`: a blank name reads "Manager" (owner 21 Dec, P410).
         var input = leaveNoticeInput(booking, recipientUserId: targetId)
         input["managerName"] = managerName
         await saveLeaveNotice(CanonicalBusinessEngine.leaveChangedNotice("holidayCancelledByManagerNotice", input: input))
-        await sendLeaveCancelledEmail(to: [targetId, userId], booking: booking)
+        if sendsEmail { await sendLeaveCancelledEmail(to: [targetId, userId], booking: booking) }
     }
 
     /// The answer to somebody's request to cancel their leave: the rulebook's words, type and row id, as on the website
@@ -1396,11 +1398,14 @@ class NotificationService: ObservableObject {
     /// Sent when a manager/admin books approved annual leave on behalf of a team member, or changes its slot.
     /// RULEBOOK 1.152.0 §13 `holidayBookedForYouNotice`: the words, the company's days, and the row's id. The signed-in
     /// person's name, else their email, else "Your manager" (owner 21 Dec, P410).
-    func notifyAnnualLeaveBookingConfirmation(userId: String, booking: HolidayBooking) async {
+    /// `changedAt`: when leave that stands already was changed. That notice is a row of its own (`changedAtMs`): under
+    /// the id of the booking's own notice, which is there, it is dropped.
+    func notifyAnnualLeaveBookingConfirmation(userId: String, booking: HolidayBooking, changedAt: Date? = nil) async {
         // `holidayDecisionRecipients`: the person whose leave was booked, unless they booked it themselves.
         guard let targetId = holidayDecisionTarget(userId) else { return }
         var input = leaveNoticeInput(booking, recipientUserId: targetId)
         input["bookedBy"] = userStore?.currentUser.map { Self.noticeActor($0) } ?? NSNull()
+        if let changedAt { input["changedAtMs"] = (changedAt.timeIntervalSince1970 * 1000).rounded() }
         await saveLeaveNotice(CanonicalBusinessEngine.leaveChangedNotice("holidayBookedForYouNotice", input: input))
     }
 
