@@ -403,10 +403,11 @@ private struct OperativeAnnualLeaveRequestsListView: View {
         )
     }
 
-    /// D6: pending requests and cancellation asks this viewer may decide (`leaveApproverIds`; admins see all).
+    /// D6: pending requests and cancellation asks this viewer may decide (`leaveApproverIds`; admins see all), as Home and
+    /// Tasks count them: also one of somebody made inactive, who is not on the Team list.
     private var pendingRequests: [HolidayBooking] {
         AnnualLeaveApproval.decidableRequests(
-            holidayStore.pendingRequests.filter { personFor(booking: $0) != nil },
+            holidayStore.pendingRequests,
             viewer: approvalViewer,
             users: userStore.organizationUsers,
             operatives: operativeStore.allOperatives
@@ -447,7 +448,9 @@ private struct OperativeAnnualLeaveRequestsListView: View {
                 ForEach(pendingRequests) { request in
                     HolidayRequestRowView(
                         request: request,
-                        requesterName: personFor(booking: request)?.displayName ?? "Unknown",
+                        requesterName: personFor(booking: request)?.displayName ?? AnnualLeavePersonBuilder.recordedName(
+                            for: request, users: userStore.organizationUsers, operatives: operativeStore.allOperatives
+                        ) ?? "Unknown",
                         conflictingApprovedOperatives: [],
                         canApprove: true,
                         isDeciding: holidayStore.isDeciding(request),
@@ -1833,6 +1836,14 @@ enum AnnualLeavePersonBuilder {
             guard !key.isEmpty, seen.insert(key).inserted else { return nil }
             return built.rows[id]
         }
+    }
+
+    /// The name of the person a record belongs to, on the Team list or not (somebody made inactive).
+    static func recordedName(for booking: HolidayBooking, users: [AppUser], operatives: [Operative]) -> String? {
+        let rows = candidateRows(users: users, operatives: operatives).rows
+        if let userId = booking.userId, let row = rows[userId] { return row.displayName }
+        guard let operativeId = booking.operativeId else { return nil }
+        return rows.values.first { $0.operativeId == operativeId }?.displayName
     }
 
     /// One candidate per users document, then each catalogue `operatives` row with no account (a row on an account's
