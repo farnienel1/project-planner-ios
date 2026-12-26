@@ -95,4 +95,26 @@ extension SiteAudit {
             .filter { audits.indices.contains($0) }
             .map { audits[$0] }
     }
+
+    /// Rulebook §29 `siteAuditListOrder(audits, timeZone)` (owner, 26 Dec): the newest audit date first, by its day in the
+    /// company's time zone; on the same day the one made last first. When the script did not answer: the one made last first.
+    static func inListOrder(
+        _ audits: [SiteAudit],
+        timeZone: String = OrganizationRulebookContext.timeZoneIdentifier
+    ) -> [SiteAudit] {
+        func ms(_ date: Date) -> Double { (date.timeIntervalSince1970 * 1000).rounded() }
+        let rows: [[String: Any]] = audits.enumerated().map { index, audit in
+            [
+                "index": index,
+                "id": WorkDocumentKeys.storedId(for: audit.id),
+                "dateMs": ms(audit.date),
+                "createdAtMs": ms(audit.createdAt),
+            ]
+        }
+        let answer = CanonicalBusinessEngine.callJSON("siteAuditListOrder", arguments: [rows, timeZone]) as? [[String: Any]] ?? []
+        let ordered = answer.compactMap { ($0["index"] as? NSNumber)?.intValue }
+            .filter { audits.indices.contains($0) }
+            .map { audits[$0] }
+        return ordered.count == audits.count ? ordered : audits.sorted { $0.createdAt > $1.createdAt }
+    }
 }

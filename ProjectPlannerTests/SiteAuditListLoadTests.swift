@@ -75,4 +75,34 @@ final class SiteAuditListLoadTests: XCTestCase {
         XCTAssertEqual(audit(), audit())
         XCTAssertNotEqual(audit(), audit(title: "Roof"))
     }
+
+    /// A job's audits by the audit date, on the same day the one made last first (`siteAuditListOrder`, needs rulebook
+    /// 1.198.0). "Last submitted" does not follow the list: it is the audit made last.
+    func testAJobsAuditsStandByTheAuditDate() throws {
+        func at(_ text: String) -> Date { ISO8601DateFormatter().date(from: text)! }
+        func dated(_ title: String, _ date: String, made: String) -> SiteAudit {
+            SiteAudit(
+                id: UUID(), projectId: UUID(), projectJobNumber: "J1", projectName: "Site", type: .general, customTitle: title,
+                authorName: "Author", date: at(date), items: [], createdAt: at(made), createdByUserId: "u1", visibleToOperatives: true
+            )
+        }
+        let audits = [
+            dated("made last, for an old day", "2026-12-01T00:00:00Z", made: "2026-12-20T09:00:00Z"),
+            dated("midday", "2026-12-10T12:00:00Z", made: "2026-12-10T12:00:00Z"),
+            dated("midnight, made later", "2026-12-10T00:00:00Z", made: "2026-12-11T08:00:00Z"),
+            dated("late in the evening", "2026-12-09T23:30:00Z", made: "2026-12-12T08:00:00Z"),
+        ]
+        XCTAssertEqual(
+            SiteAudit.inListOrder(audits, timeZone: "Europe/London").map(\.customTitle),
+            ["midnight, made later", "midday", "late in the evening", "made last, for an old day"]
+        )
+        XCTAssertEqual(SiteAudit.inListOrder(audits, timeZone: "Europe/Paris").first?.customTitle, "late in the evening")
+        XCTAssertEqual(SiteAudit.inListOrder([]), [])
+
+        let app = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Project Planner")
+        let backend = try String(contentsOf: app.appendingPathComponent("FirebaseBackend.swift"), encoding: .utf8)
+        XCTAssertTrue(backend.contains("return SiteAudit.inListOrder(audits)"))
+        let list = try String(contentsOf: app.appendingPathComponent("Views/SiteAudit/SiteAuditRevampViews.swift"), encoding: .utf8)
+        XCTAssertTrue(list.contains("audits.max(by: { $0.createdAt < $1.createdAt })"))
+    }
 }

@@ -11344,7 +11344,7 @@ extension FirebaseBackend {
             if projectId != nil, snapshot.isEmpty, snapshot.metadata.isFromCache { throw ServerReadTimeoutError.timedOut }
             audits += snapshot.documents.compactMap { Self.siteAudit(documentId: $0.documentID, data: $0.data()) }
         }
-        return audits.sorted { $0.createdAt > $1.createdAt }
+        return SiteAudit.inListOrder(audits)
     }
 
     /// RULEBOOK 1.8.0 §1: one audit through `parseSiteAuditDocument` (non-UUID ids, unknown types and items
