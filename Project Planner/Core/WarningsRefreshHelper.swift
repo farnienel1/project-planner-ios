@@ -580,6 +580,11 @@ enum WarningsRefreshHelper {
             firebaseBackend: firebaseBackend
         )
         if Task.isCancelled { return false }
+        // Jobs tomorrow and the cut-off on: an order saved from now on, by anybody, runs the scan again.
+        if !tomorrowIds.isEmpty, let organization = firebaseBackend.currentOrganization,
+           OrgMaterialCutOff.resolve(stored: organization.settings.materialCutOff, organizationLoaded: true)?.materialOrderCutOff == true {
+            firebaseBackend.startSentOrdersListener(organizationId: organization.firestoreDocumentId)
+        }
 
         // Pre-window to the detection horizon before WarningsService snapshot work.
         let liveBookings = bookingStore.bookings.filter {

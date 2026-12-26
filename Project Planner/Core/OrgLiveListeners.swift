@@ -522,6 +522,24 @@ extension FirebaseBackend {
             NotificationCenter.default.post(name: .liveWarningInputsDidChange, object: nil)
         }
     }
+
+    /// `materialSendRecords` (RULEBOOK §5 "Material order not placed"): the warnings scan reads the lines and orders fresh
+    /// each time; this listener only asks for a rescan when an order is saved, here or by somebody else. From the start of
+    /// the company's day on, so it holds a day's orders and not all of them.
+    func startSentOrdersListener(organizationId: String) {
+        let startOfToday = OrganizationRulebookContext.calendar.startOfDay(for: Date())
+        listenOrganizationQuery(
+            key: "sentOrdersToday",
+            organizationId: organizationId,
+            query: { organization in
+                organization.collection("materialSendRecords")
+                    .whereField("sentAt", isGreaterThanOrEqualTo: Timestamp(date: startOfToday))
+            }
+        ) { rows, fromCache in
+            guard !fromCache, !rows.isEmpty else { return }
+            NotificationCenter.default.post(name: .liveWarningInputsDidChange, object: nil)
+        }
+    }
 }
 
 /// RULEBOOK 1.9.0 §1: where iOS holds the listener for every `LIVE_COLLECTIONS` row with `listen: true`
@@ -551,7 +569,7 @@ nonisolated enum IOSLiveListenerCoverage {
         "acceptedBookingClashes": "WarningResolutionStore acceptedClashListener",
         "dismissedWarnings": "FirebaseBackend.startDismissedWarningsListener",
         "materials": "FirebaseBackend materials listener (per job)",
-        "materialSendRecords": "FirebaseBackend.listenMaterialSendRecords (order history open)",
+        "materialSendRecords": "FirebaseBackend.listenMaterialSendRecords (order history open), startSentOrdersListener (today's, for Warnings)",
         "materialCatalogue": "MaterialsCatalogueFlow (listensWhileOpen)",
         "wholesalers": "WholesalersView (listensWhileOpen)",
         "siteAudits": "SiteAuditView job audits (listensWhileOpen)",

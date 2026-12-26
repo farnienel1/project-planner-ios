@@ -60,4 +60,18 @@ final class Audit3LeaveWarningsTests: XCTestCase {
         XCTAssertEqual(try source("Views/MyScheduleView.swift").components(separatedBy: ".onOrganizationDayChange {").count - 1, 2)
         XCTAssertTrue(try source("Views/OrgSitesMapView.swift").contains(".onOrganizationDayChange {"))
     }
+
+    // MARK: An order sent by anybody takes "Material order not placed" away
+
+    func testTheScanListensForOrdersSentToday() throws {
+        let helper = try source("Core/WarningsRefreshHelper.swift")
+        let reads = try XCTUnwrap(helper.range(of: "let materialLoad = await loadMaterialCutOffInputs("))
+        let listens = try XCTUnwrap(helper.range(of: "firebaseBackend.startSentOrdersListener(organizationId:"))
+        XCTAssertLessThan(reads.lowerBound, listens.lowerBound)
+        let listeners = try source("Core/OrgLiveListeners.swift")
+        let start = try XCTUnwrap(listeners.range(of: "func startSentOrdersListener("))
+        let body = listeners[start.upperBound...].prefix(900)
+        XCTAssertTrue(body.contains("isGreaterThanOrEqualTo: Timestamp(date: startOfToday)"))
+        XCTAssertTrue(body.contains("post(name: .liveWarningInputsDidChange"))
+    }
 }
