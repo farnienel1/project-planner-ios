@@ -5168,13 +5168,25 @@ class UserStore: ObservableObject {
         CanonicalBusinessEngine.preferredOperativeRow(rows.filter { OperativeStore.operativeRow(for: user, in: [$0]) != nil })
     }
 
+    /// Whose account the copy after launch puts on their `operatives` row: active operatives of the open company. Never
+    /// somebody whose own company is another one: what a company says of a person is its own (1.195.0 §11), and their row here
+    /// is turned off and on by Deactivate and Reactivate only (`staffRowsActiveWrites`), so it stays as it is.
+    static func usersCopiedOntoTheirRow(_ users: [AppUser], organizationId: String?) -> [AppUser] {
+        users.filter { user in
+            user.permissions.operativeMode && user.isActive && !CanonicalBusinessEngine.ownCompanyIsAnother(
+                organizationId: organizationId, homeOrganizationId: user.storedOrganizationId
+            )
+        }
+    }
+
     /// Keeps roster `Operative.isActive` in sync with active operative app-user accounts so scheduling pickers include them.
     func syncActiveOperativesWithUserAccounts(operativeStore: OperativeStore) async {
         if WarningsRefreshHelper.isHomeWarningsWarmInFlight {
             print("🔥🔥🔥 DEBUG: Skipping operative roster sync — Home warnings warm in flight")
             return
         }
-        for user in organizationUsers where user.permissions.operativeMode && user.isActive {
+        let organizationId = firebaseBackend?.currentOrganization?.firestoreDocumentId
+        for user in Self.usersCopiedOntoTheirRow(organizationUsers, organizationId: organizationId) {
             let em = user.email.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
             // The person's own row only (`operativeRow(for:)`, `personDedupeKey`): an empty email (a ghost, RULEBOOK
             // 1.34.0) never matches the first no-email row, so a ghost's rate, trade and active flag never land on
@@ -5184,9 +5196,7 @@ class UserStore: ObservableObject {
             else { continue }
             var op = operativeStore.operatives[idx]
             var changed = false
-            // 1.191.0 §11: the entries of somebody whose own company is another one are turned off and on by Deactivate and
-            // Reactivate only (`staffRowsActiveWrites`); this list can be older than the change that turned one off.
-            if !op.isActive, !ownCompanyIsAnother(user) {
+            if !op.isActive {
                 op.isActive = true
                 changed = true
             }

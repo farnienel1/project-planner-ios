@@ -137,6 +137,20 @@ final class OpenCompanyActiveTests: XCTestCase {
         XCTAssertFalse(status.contains("setData("), "a membership is never created")
         XCTAssertFalse(status.contains("\"users\""), "the account is not written")
         let sync = try declaration("    func syncActiveOperativesWithUserAccounts(", in: "Core/UserStore.swift")
-        XCTAssertTrue(sync.contains("if !op.isActive, !ownCompanyIsAnother(user) {"))
+        XCTAssertTrue(sync.contains("for user in Self.usersCopiedOntoTheirRow(organizationUsers, organizationId: organizationId) {"))
+        XCTAssertFalse(sync.contains("in organizationUsers "), "nobody else")
+    }
+
+    /// The copy after launch puts the account's trade, pay and status on the person's row here: never the account of
+    /// somebody whose own company is another one.
+    func testTheCopyAfterLaunchLeavesTheRowOfSomebodyOfAnotherCompanyAlone() {
+        let ann = account("TEST-ANN", organizationId: open, isActive: true)
+        let nia = account("TEST-NIA", organizationId: nil, isActive: true)
+        let away = account("TEST-OFF", organizationId: open, isActive: false)
+        var sam = here(account("TEST-SAM", organizationId: other, isActive: true), membership: ["role": "operative", "accountActive": true])
+        sam.tradeTypePreset = "Electrician"
+        XCTAssertTrue(sam.isActive && sam.permissions.operativeMode, "an active operative here")
+        XCTAssertEqual(UserStore.usersCopiedOntoTheirRow([ann, sam, nia, away], organizationId: open).map(\.id), ["TEST-ANN", "TEST-NIA"])
+        XCTAssertEqual(UserStore.usersCopiedOntoTheirRow([sam], organizationId: other).map(\.id), ["TEST-SAM"], "in their own company, as before")
     }
 }
