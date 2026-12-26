@@ -42,6 +42,8 @@ struct CreateProjectView: View {
     }
 
     @State private var isLoading = false
+    /// One id per open form: pressing Create again after a save that failed cannot make a second job.
+    @State private var newJobId = UUID()
     @State private var errorMessage: String?
     @State private var showingCreateClient = false
     @State private var showingCreateJobType = false
@@ -778,6 +780,7 @@ struct CreateProjectView: View {
                 operativeStore: operativeStore
             )
             var project = Project(
+                id: newJobId,
                 jobNumber: projectJobNumber.trimmingCharacters(in: .whitespacesAndNewlines),
                 siteName: projectSiteName.trimmingCharacters(in: .whitespacesAndNewlines),
                 addressLine1: projectAddressLine1.trimmingCharacters(in: .whitespacesAndNewlines),

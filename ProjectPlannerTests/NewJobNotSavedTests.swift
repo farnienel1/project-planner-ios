@@ -34,6 +34,35 @@ final class NewJobNotSavedTests: XCTestCase {
         XCTAssertTrue(store.projects.contains { $0.id == new.id })
     }
 
+    /// Create pressed again on the same open form: the same id, so one job.
+    func testCreateAgainAfterARefusalMakesOneJob() async throws {
+        let store = ProjectStore()
+        var sent: [UUID] = []
+        store.workWriteTestSeam = { work, _ in
+            sent.append(work.id)
+            return sent.count == 1 ? "Not saved: TEST-reason" : nil
+        }
+        let new = job()
+        do {
+            try await store.addProject(new)
+            XCTFail("a project the server refused was taken as saved")
+        } catch is RecordEditRefusedError {}
+        try await store.addProject(new)
+        try await store.addProject(new)
+        XCTAssertEqual(sent, [new.id, new.id, new.id])
+        XCTAssertEqual(store.projects.filter { $0.id == new.id }.count, 1)
+    }
+
+    func testBothFormsKeepOneIdWhileTheyAreOpen() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Project Planner/Views")
+        for form in ["CreateProjectView.swift", "CreateSmallWorksView.swift"] {
+            let text = try String(contentsOf: root.appendingPathComponent(form), encoding: .utf8)
+            XCTAssertTrue(text.contains("@State private var newJobId = UUID()"), form)
+            XCTAssertTrue(text.contains("id: newJobId,"), form)
+        }
+    }
+
     /// The company did not load (here: there is none at all): nothing was sent.
     func testANewJobWithoutTheCompanyIsNotTakenAsSaved() async throws {
         let store = ProjectStore()

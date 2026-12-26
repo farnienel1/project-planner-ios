@@ -1025,7 +1025,7 @@ class ProjectStore: ObservableObject {
         print("🔥🔥🔥 DEBUG: Current projects count before adding: \(projects.count)")
         
         // Add to local array first
-        projects.append(project)
+        listNewJob(project)
         pendingCreateIds.insert(project.id)
         defer { pendingCreateIds.remove(project.id) }
         print("🔥🔥🔥 DEBUG: Current projects count after adding: \(projects.count)")
@@ -1061,9 +1061,14 @@ class ProjectStore: ObservableObject {
     
     static let companyNotLoadedMessage = "Not saved: your company has not loaded yet. Please try again."
 
+    /// Create pressed again on the same open form sends the same id (`newJobId`): one row and one document, never two.
+    private func listNewJob(_ job: Project) {
+        projects.removeAll { $0.id == job.id }
+        projects.append(job)
+    }
+
     /// A new job the server does not have is not a job: it goes off the list and out of the local copy, nobody is told
-    /// about it, and the form stays open with the reason (web `ProjectForm`). It is never sent later on its own, so
-    /// pressing Create again cannot make it twice.
+    /// about it, and the form stays open with the reason (web `ProjectForm`). It is never sent later on its own.
     private func undoUnsavedCreate(_ job: Project, refusal: String) async -> RecordEditRefusedError {
         projects.removeAll { $0.id == job.id }
         try? await persistenceService.saveProjectData(projects: projects, clients: clients)
@@ -1077,7 +1082,7 @@ class ProjectStore: ObservableObject {
         print("🔥🔥🔥 DEBUG: Current projects count before adding: \(projects.count)")
         
         // Add to local array first
-        projects.append(smallWork)
+        listNewJob(smallWork)
         pendingCreateIds.insert(smallWork.id)
         defer { pendingCreateIds.remove(smallWork.id) }
         print("🔥🔥🔥 DEBUG: Current projects count after adding: \(projects.count)")
