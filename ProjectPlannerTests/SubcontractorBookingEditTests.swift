@@ -30,6 +30,40 @@ final class SubcontractorBookingEditTests: XCTestCase {
         )
     }
 
+    // MARK: A refusal that comes after the wait
+
+    /// A new booking the server refuses after the wait leaves the list (`onSettledAfterTimeout`). A change to a booking
+    /// waits with `BoundedWait.TimedOut`, whose late refusal never reaches that: its row stays as the server has it.
+    func testALateRefusalNeverTakesAnEditedBookingOffTheList() async throws {
+        final class Server { var answers = false; var answered = false; var heard = false }
+        let waits: [(error: Error, takesTheRowOff: Bool)] = [
+            (BoundedWait.TimedOut(seconds: 0), false), (FirestoreWriteAck.TimedOut(), true)
+        ]
+        for wait in waits {
+            let server = Server()
+            do {
+                try await FirestoreWriteAck.run(
+                    timeoutSeconds: 0, timeoutError: wait.error, onSettledAfterTimeout: { _ in server.heard = true }
+                ) {
+                    while !server.answers { try await Task.sleep(nanoseconds: 5_000_000) }
+                    server.answered = true
+                    throw NSError(domain: "FIRFirestoreErrorDomain", code: 7)
+                }
+                XCTFail("the wait ended without an answer")
+            } catch {}
+            server.answers = true
+            for _ in 0..<400 where !server.answered { try await Task.sleep(nanoseconds: 5_000_000) }
+            try await Task.sleep(nanoseconds: 50_000_000)
+            XCTAssertTrue(server.answered)
+            XCTAssertEqual(server.heard, wait.takesTheRowOff)
+        }
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let store = try String(
+            contentsOf: root.appendingPathComponent("Project Planner/Core/SubcontractorStore.swift"), encoding: .utf8
+        )
+        XCTAssertTrue(store.contains("timeoutError: isEdit ? BoundedWait.TimedOut(seconds: waitSeconds) : FirestoreWriteAck.TimedOut()"))
+    }
+
     // MARK: Hours
 
     /// Fault 5 (owner 24 Dec): an AM or PM booking opened on the whole day; it opens on its own half, as the website's
