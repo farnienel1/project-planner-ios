@@ -80,6 +80,9 @@ enum MaterialOfflineService {
         // Only a request with an id is retried: without one the function cannot tell a retry from a new send.
         let canRetry = MaterialRequestEmailPayload.requestIdValue(request.requestId) != nil
         var lastError: Error?
+        // A try that was not confirmed may have sent it, and the function answers the next try with "still sending" for some
+        // minutes: nothing but a send that went says more than the first answer did.
+        var mayHaveGone = false
         var refused: [String] = []
         let outcome: MaterialRequestSendRetry.Outcome
         do {
@@ -88,10 +91,11 @@ enum MaterialOfflineService {
                     refused = try await firebaseBackend.sendMaterialRequest(request, organizationId: organizationId)
                 } catch {
                     lastError = error
+                    if MaterialRequestSendRetry.isTimeout(error) { mayHaveGone = true }
                     throw error
                 }
             }
-        } catch where MaterialRequestSendRetry.isTimeout(error) && canRetry {
+        } catch where mayHaveGone && canRetry {
             // Review of #242: a timeout may have sent it — never "connect to the internet".
             throw MaterialSendUnconfirmedError()
         }
@@ -106,12 +110,17 @@ enum MaterialOfflineService {
             }
             return (.syncedImmediately, refused)
         case .queue:
-            // Not queued any more (online only). "Still sending" keeps its own message; anything else is a
-            // connection problem the person retries when back online.
-            if let lastError, (lastError as? MaterialRequestEmailError) == .stillSending { throw lastError }
-            if let lastError, MaterialRequestSendRetry.isTimeout(lastError), canRetry { throw MaterialSendUnconfirmedError() }
-            throw OnlineOnlyActionError(actionId: UnlistedOfflineAction.sendMaterialRequest.rawValue)
+            // Not queued any more (online only). After a try that was not confirmed: the words that say so. "Still sending"
+            // on a first try keeps its own message; anything else is a connection problem the person retries when back online.
+            throw notSentError(lastError, mayHaveGone: mayHaveGone && canRetry)
         }
+    }
+
+    /// What is said when the tries of one press ended without a send. `mayHaveGone`: one of them was not confirmed.
+    static func notSentError(_ lastError: Error?, mayHaveGone: Bool) -> Error {
+        if mayHaveGone { return MaterialSendUnconfirmedError() }
+        if let lastError, (lastError as? MaterialRequestEmailError) == .stillSending { return lastError }
+        return OnlineOnlyActionError(actionId: UnlistedOfflineAction.sendMaterialRequest.rawValue)
     }
 
     /// Shown only when the wholesaler email did not go. A permission failure after a successful send is not this path.
