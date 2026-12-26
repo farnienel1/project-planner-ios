@@ -168,6 +168,9 @@ final class SiteAuditOfflineStore: ObservableObject {
     /// What to say of a change that was saved without the items a colleague took off meanwhile (`siteAuditDroppedItemsText`).
     @Published private(set) var droppedItemsText: [UUID: String] = [:]
 
+    /// Why a change that left the queue was not saved (`removeRefusedChange`), for the page that follows it.
+    @Published private(set) var refusedText: [UUID: String] = [:]
+
     /// Audits being queued again right now (their photos are being written). A sync pass that finishes meanwhile
     /// leaves the old copy (and its folder) in place; the new copy replaces it a moment later.
     private var enqueuingAuditIds: Set<UUID> = []
@@ -255,6 +258,22 @@ final class SiteAuditOfflineStore: ObservableObject {
         persistIndex()
     }
 
+    /// A change to a saved audit that can never be saved is final, as every refused change (RULEBOOK §2): it leaves the queue
+    /// and is said once, in the same "Change not saved" message. False: another failure, or a newer copy waits.
+    func removeRefusedChange(_ record: PendingSiteAuditRecord, error: Error) -> Bool {
+        guard record.opened != nil, let reason = SiteAuditEditSave.finalRefusal(error),
+              !enqueuingAuditIds.contains(record.id),
+              Self.shouldRemoveAfterSync(
+                  currentRevision: pending.first(where: { $0.id == record.id }).map(\.revision), syncedRevision: record.revision
+              ) else { return false }
+        let title = record.audit.customTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let name = title.isEmpty ? "Site audit, \(record.audit.projectName)" : title
+        refusedText[record.id] = reason
+        remove(id: record.id)
+        OfflineOutboxStore.shared.lastRefusalMessage = "\(name): \(reason)"
+        return true
+    }
+
     private func recordFailure(id: UUID, message: String, countsAsAttempt: Bool) {
         guard let index = pending.firstIndex(where: { $0.id == id }) else { return }
         if countsAsAttempt {
@@ -279,6 +298,7 @@ final class SiteAuditOfflineStore: ObservableObject {
         defer { enqueuingAuditIds.remove(audit.id) }
         let queued = Self.carryingUploadedPhotoURLs(into: audit, from: pending.first { $0.id == audit.id }?.audit)
         droppedItemsText[audit.id] = nil
+        refusedText[audit.id] = nil
         let revision = UUID()
         // Each copy writes its photos into its own sub-folder, so a copy that fails half way never leaves files
         // mixed with an older copy's, and its own files are removed.
@@ -400,6 +420,7 @@ final class SiteAuditOfflineStore: ObservableObject {
         )
         pending = []
         droppedItemsText = [:]
+        refusedText = [:]
         UserDefaults.standard.removeObject(forKey: indexKey)
         objectWillChange.send()
     }
@@ -485,6 +506,7 @@ final class SiteAuditOfflineStore: ObservableObject {
                     }
                 }
             } catch {
+                if removeRefusedChange(record, error: error) { continue }
                 recordFailure(id: record.id, message: error.localizedDescription, countsAsAttempt: countsAsAttempt)
                 print("🔥🔥🔥 DEBUG: [SiteAuditOffline] Sync failed for \(record.id): \(error.localizedDescription)")
             }

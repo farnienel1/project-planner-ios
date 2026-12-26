@@ -34,7 +34,7 @@ enum PayInputsLoad {
             return (history, .loaded)
         } catch {
             NSLog("PAY_HISTORY_LOAD_FAILED org=%@ %@", orgId, error.localizedDescription)
-            return (nil, .failed(historyFailedMessage))
+            return (nil, .failed(FigureDates.message(historyFailedMessage, error)))
         }
     }
 
@@ -82,9 +82,10 @@ enum PayInputsLoad {
 
     /// One of the company's bookings or managers' days has a day no calendar has.
     static func bookingDatesUnread(organizationId: String?) -> Bool {
-        StoredDateReads.hasUnread("bookings", organizationId: organizationId)
-            || StoredDateReads.hasUnread("managerSiteBookings", organizationId: organizationId)
+        bookingLists.contains { StoredDateReads.hasUnread($0, organizationId: organizationId) }
     }
+
+    static let bookingLists = ["bookings", "managerSiteBookings"]
 
     /// Asks the stores for the period's bookings when the download does not reach `periodStart` (nil = the whole
     /// archive), or — on a retry — when the last read failed. Plumbing only.
@@ -222,7 +223,10 @@ enum PayInputsLoad {
         ) else {
             return "The rulebook did not answer. Try again."
         }
-        return ready.ready ? nil : (ready.message ?? "Loading bookings…")
+        guard !ready.ready else { return nil }
+        let message = ready.message ?? "Loading bookings…"
+        guard bookings.failed else { return message }
+        return StoredDateReads.adding(to: message, bookingLists, organizationId: organization?.firestoreDocumentId)
     }
 }
 
@@ -230,7 +234,12 @@ enum PayInputsLoad {
 /// operatives list. When a read failed (offline) or the operatives load stopped without finishing, the screen says so
 /// with Retry — never "Checking…" for ever. Screen state only; the rule is still `signedTimesheetBookingChanges`.
 enum SignedTimesheetCheckAvailability {
-    static let unavailableMessage = "Can't check the bookings on this timesheet right now — you may be offline. Check your connection and tap Retry."
+    static var unavailableMessage: String {
+        StoredDateReads.adding(
+            to: "Can't check the bookings on this timesheet right now — you may be offline. Check your connection and tap Retry.",
+            PayInputsLoad.bookingLists, organizationId: OrganizationRulebookContext.organizationId
+        )
+    }
     static let checkingMessage = "Checking the bookings on this timesheet…"
 
     /// The operatives list will not finish on its own: not loading and never finished for this organisation, or its

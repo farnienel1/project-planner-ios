@@ -18,9 +18,11 @@ final class FigureDatesTests: XCTestCase {
     }
 
     override func tearDown() {
-        for collection in ["bookings", "managerSiteBookings", "holidayBookings", "subcontractorBookings"] {
+        for collection in ["bookings", "managerSiteBookings", "holidayBookings", "subcontractorBookings", "operativeDayRateHistory"] {
             StoredDateReads.note(collection, organizationId: organizationId, records: [])
         }
+        StoredDateReads.operativeNames = [:]
+        RulebookRosterSnapshot.update([])
         SecuritySwitchContext.reset()
         super.tearDown()
     }
@@ -51,7 +53,7 @@ final class FigureDatesTests: XCTestCase {
         let bad: (id: String, data: [String: Any]) = ("R2", ["userId": "al", "dayRate": 250, "effectiveAt": nanoseconds])
         XCTAssertEqual(try FirebaseBackend.payRateHistory(fromDocuments: [good]).allEntries.count, 1)
         XCTAssertThrowsError(try FirebaseBackend.payRateHistory(fromDocuments: [good, bad])) { error in
-            XCTAssertEqual(error.localizedDescription, "A stored date could not be read.")
+            XCTAssertEqual(error.localizedDescription, "A stored date could not be read (pay rate).", "nobody listed has that id")
         }
         let change = try XCTUnwrap(CanonicalBusinessEngine.payRateChangeWrites(
             userId: "al", operativeId: nil, previous: (200, "day"), next: (250, "day"), historyRowIds: nil,
@@ -70,6 +72,63 @@ final class FigureDatesTests: XCTestCase {
         StoredDateReads.note("bookings", organizationId: organizationId, records: [["date": stored]])
         XCTAssertFalse(PayInputsLoad.bookingDatesUnread(organizationId: organizationId))
         XCTAssertFalse(PayInputsLoad.bookingDatesUnread(organizationId: nil))
+    }
+
+    // MARK: Whose record it is
+
+    func testTheRecordsPersonAndDayAreSaid() {
+        var al = person("al", "Al")
+        al.formerUserIds = ["OLD-AL"]
+        RulebookRosterSnapshot.update([al])
+        StoredDateReads.operativeNames = ["op-1": "Jo Bell"]
+        func text(_ collection: String, _ data: [String: Any]) -> String { UnreadDateRecord(collection, data: data).text }
+
+        let rate: [String: Any] = ["userId": "old-al", "effectiveAt": nanoseconds, "effectiveDayKey": "2026-01-05"]
+        XCTAssertEqual(text("operativeDayRateHistory", rate), "pay rate of Al Lee, 5 Jan 2026")
+        XCTAssertEqual(text("bookings", ["operativeId": "OP-1", "date": nanoseconds]), "booking of Jo Bell", "a booking knows no other day")
+        XCTAssertEqual(text("managerSiteBookings", ["userId": "al", "date": nanoseconds]), "manager's day of Al Lee")
+        XCTAssertEqual(text("holidayBookings", ["userId": "al", "startDate": stored, "endDate": nanoseconds]), "annual leave of Al Lee, 27 Dec 2026")
+        XCTAssertEqual(text("settings", ["userId": "al", "weekStart": 1e20, "weekStartKey": "2026-12-27"]), "timesheet of Al Lee, 27 Dec 2026")
+        XCTAssertEqual(text("expenseItems", ["personUserId": "al", "date": nanoseconds]), "expense of Al Lee")
+        XCTAssertEqual(text("bookings", ["operativeId": "OP-2", "date": nanoseconds]), "booking", "no name is made up")
+        XCTAssertEqual(text("operativeDayRateHistory", ["userId": "al", "effectiveDayKey": "12026-01-05"]), "pay rate of Al Lee")
+
+        let found = FigureDates.unread("bookings", [
+            ["operativeId": "OP-2", "date": nanoseconds], ["operativeId": "OP-1", "date": stored], ["operativeId": "OP-1", "date": nanoseconds],
+        ])
+        XCTAssertEqual(FigureDates.unreadText(found), "A stored date could not be read (booking of Jo Bell and 1 more).")
+        XCTAssertEqual(FigureDates.message("Not loaded.", FigureDates.unreadError(found)), "Not loaded. \(FigureDates.unreadText(found))")
+        XCTAssertEqual(FigureDates.message("Not loaded.", NSError(domain: "TEST-network", code: 14)), "Not loaded.")
+    }
+
+    /// What stops is as before; the message says whose booking it is, and only while it is so.
+    func testSigningSaysWhoseBookingItIs() {
+        RulebookRosterSnapshot.update([person("al", "Al")])
+        let organization = Organization(firestoreDocumentId: organizationId, name: "TEST-Company")
+        func message(failed: Bool) -> String? {
+            PayInputsLoad.blockMessage(state: .loaded, organization: organization, bookings: (loaded: !failed, failed: failed))
+        }
+        let before = message(failed: true)
+        XCTAssertNotNil(before)
+        StoredDateReads.note("bookings", organizationId: organizationId, records: [["operativeId": "al", "date": nanoseconds]])
+        XCTAssertEqual(message(failed: true), "\(before ?? "") A stored date could not be read (booking of Al Lee).")
+        XCTAssertNil(message(failed: false))
+        XCTAssertEqual(StoredDateReads.adding(to: "x", ["holidayBookings"], organizationId: organizationId), "x", "only the lists it needs")
+        XCTAssertEqual(StoredDateReads.adding(to: "x", ["bookings"], organizationId: "TEST-ORG-OTHER"), "x")
+        StoredDateReads.note("bookings", organizationId: organizationId, records: [["operativeId": "al", "date": stored]])
+        XCTAssertEqual(message(failed: true), before)
+    }
+
+    func testARateReadIsNotedForTheSaveItRefuses() {
+        RulebookRosterSnapshot.update([person("al", "Al")])
+        let bad: (id: String, data: [String: Any]) = ("R2", ["userId": "al", "dayRate": 250, "effectiveAt": nanoseconds])
+        XCTAssertThrowsError(try FirebaseBackend.payRateHistory(fromDocuments: [bad], organizationId: organizationId))
+        XCTAssertEqual(
+            StoredDateReads.adding(to: "Not saved.", ["operativeDayRateHistory"], organizationId: organizationId),
+            "Not saved. A stored date could not be read (pay rate of Al Lee)."
+        )
+        XCTAssertNoThrow(try FirebaseBackend.payRateHistory(fromDocuments: [], organizationId: organizationId))
+        XCTAssertEqual(StoredDateReads.adding(to: "Not saved.", ["operativeDayRateHistory"], organizationId: organizationId), "Not saved.")
     }
 
     func testAChangeOfEmploymentTypeWithoutItsDayStopsThatPersonsPay() {
@@ -99,6 +158,7 @@ final class FigureDatesTests: XCTestCase {
             ReportReads.Person(name: "Jo Lee", userIds: ["jo"]), ReportReads.Person(name: "Al Lee", userIds: ["al"]),
         ]) { userId in userId == "al" ? [sheet] : [] }
         XCTAssertEqual(read.failedNames, ["Al Lee"])
+        XCTAssertEqual(read.unreadDates.map(\.collection), ["settings"])
         XCTAssertEqual(
             try XCTUnwrap(ReportReads.check(timesheetsFailedNames: read.failedNames)).message,
             "Could not load timesheets for Al Lee, so this report cannot be built yet. Try again."

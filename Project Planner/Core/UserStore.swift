@@ -24,6 +24,7 @@ class UserStore: ObservableObject {
             refreshJobAccessContext()
             // RULEBOOK §8: the signed-in person's own pay profile (`currentUserWithPay`, `OwnPayOverlay.swift`).
             scheduleOwnPayOverlay()
+            readRosterPayAgainAtNewLevel(oldValue)
         }
     }
     /// When set, tab visibility and `can*` helpers use a simulated role. Identity and Firestore still use `currentUser`.
@@ -283,6 +284,16 @@ class UserStore: ObservableObject {
             guard generation == self.privatePayOverlayGeneration else { return }
             self.schedulePrivatePayOverlay(attempt: attempt + 1)
         }
+    }
+
+    /// Whose pay is read follows the signed-in person's level and toggles (`payProfileReadPlan`). In a company that is not
+    /// their own those can answer after the people list (`OtherCompanyPay.reader`): the people's pay is then read again, and
+    /// is loading until it answers. In their own company their row on the people list brings the change (`organizationUsers`).
+    private func readRosterPayAgainAtNewLevel(_ before: AppUser?) {
+        guard let before, let now = currentUser, before.id == now.id, firebaseBackend?.deviceSessionProfile?.id == now.id,
+              OtherCompanyPay.levelChanged(from: before, to: now) else { return }
+        rosterPayProfileCache = nil
+        schedulePrivatePayOverlay()
     }
 
     /// RULEBOOK 1.189.0 §8 `payKeptInCompanyProfile`, while `privatePay` is off: the people whose own company is another one
@@ -4487,7 +4498,11 @@ class UserStore: ObservableObject {
         ) else {
             return ([], "Couldn't save the rate: the pay rules did not load. Try again.")
         }
-        return (result.rows, result.refusal)
+        // Not read because of a day no calendar has: say whose rate it is.
+        let refusal = result.refusal.map {
+            historyIds == nil ? StoredDateReads.adding(to: $0, ["operativeDayRateHistory"], organizationId: organizationId) : $0
+        }
+        return (result.rows, refusal)
     }
     
     /// Persists trade type on the user document and mirrors it to linked operative or manager roster rows (matched by email).

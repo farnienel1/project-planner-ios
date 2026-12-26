@@ -65,14 +65,34 @@ nonisolated enum FigureDates {
         return value
     }
 
+    /// The collection's records with such a day, as far as each knows whose it is and when.
+    static func unread(_ collection: String, _ records: [[String: Any]]) -> [UnreadDateRecord] {
+        records.filter { CanonicalBusinessEngine.recordDatesOffCalendar(collection, data: $0) }
+            .map { UnreadDateRecord(collection, data: $0) }
+    }
+
     /// Any of a collection's records.
     static func anyUnread(_ collection: String, _ records: [[String: Any]]) -> Bool {
         records.contains { CanonicalBusinessEngine.recordDatesOffCalendar(collection, data: $0) }
     }
 
-    /// The failed read a screen or a report is told of.
-    static var unreadError: NSError {
-        NSError(domain: errorDomain, code: 0, userInfo: [NSLocalizedDescriptionKey: CanonicalBusinessEngine.storedDateUnreadMessage])
+    /// The failed read a screen or a report is told of, with whose record it is.
+    @MainActor static func unreadError(_ records: [UnreadDateRecord]) -> NSError {
+        NSError(domain: errorDomain, code: 0, userInfo: [NSLocalizedDescriptionKey: unreadText(records)])
+    }
+
+    /// "A stored date could not be read (booking of Al Lee)." The first record somebody is known for, and how many more.
+    @MainActor static func unreadText(_ records: [UnreadDateRecord]) -> String {
+        let message = CanonicalBusinessEngine.storedDateUnreadMessage
+        guard let shown = records.first(where: { $0.personName != nil }) ?? records.first else { return message }
+        let more = records.count > 1 ? " and \(records.count - 1) more" : ""
+        let base = message.hasSuffix(".") ? String(message.dropLast()) : message
+        return "\(base) (\(shown.text)\(more))."
+    }
+
+    /// A screen's own words for a read that failed, with whose record it is when that is why.
+    static func message(_ message: String, _ error: Error) -> String {
+        isUnreadError(error) ? "\(message) \(error.localizedDescription)" : message
     }
 
     static func isUnreadError(_ error: Error) -> Bool { (error as NSError).domain == errorDomain }
@@ -80,11 +100,57 @@ nonisolated enum FigureDates {
     private static let errorDomain = "FigureDates"
 }
 
-/// The company's lists (bookings, managers' days, sub contractor bookings, annual leave) whose last whole read held a day no
-/// calendar has. The lists show the others; no pay is worked out from them (`PayInputsLoad.periodBookings`, `ReportReads`).
+/// One stored record with a day no calendar has: which kind, whose, and the day it is of where another field of it knows one.
+nonisolated struct UnreadDateRecord: Equatable, Sendable {
+    let collection: String
+    /// The ids the record names its person by.
+    let personIds: [String]
+    let dayKey: String?
+
+    init(_ collection: String, data: [String: Any]) {
+        self.collection = collection
+        personIds = ["personUserId", "userId", "operativeId"].compactMap { data[$0] as? String }.filter { !$0.isEmpty }
+        let written = ["effectiveDayKey", "weekStartKey"].compactMap { data[$0] as? String }
+            .first { OrganizationRulebookContext.date(fromDayKey: $0).map(OrganizationRulebookContext.dayKey) == $0 }
+        let other = ["weekStart", "startDate", "endDate", "weekEnd"].compactMap { data[$0] as? Timestamp }.first
+        dayKey = written ?? other.map { OrganizationRulebookContext.dayKey($0.dateValue()) }
+    }
+
+    /// The person of the open company it names, by any id of theirs, else the operative row.
+    @MainActor var personName: String? {
+        for id in personIds.map({ $0.lowercased() }) {
+            let user = RulebookRosterSnapshot.users.first { user in
+                ([user.id] + user.formerUserIds + user.sameEmailUserIds).contains { $0.lowercased() == id }
+            }
+            let name = (user?.fullName ?? StoredDateReads.operativeNames[id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !name.isEmpty { return name }
+        }
+        return nil
+    }
+
+    @MainActor var text: String {
+        var text = Self.kinds[collection] ?? "record"
+        if let personName { text += " of \(personName)" }
+        if let dayKey, let day = OrganizationRulebookContext.date(fromDayKey: dayKey) {
+            text += ", \(AnnualLeaveNoticeText.abbreviatedDay(day))"
+        }
+        return text
+    }
+
+    private static let kinds = [
+        "bookings": "booking", "managerSiteBookings": "manager's day", "subcontractorBookings": "sub contractor booking",
+        "holidayBookings": "annual leave", "operativeDayRateHistory": "pay rate", "settings": "timesheet",
+        "priceWorkItems": "price work item", "expenseItems": "expense",
+    ]
+}
+
+/// The company's lists (bookings, managers' days, sub contractor bookings, annual leave, pay rates, claims) whose last
+/// whole read held a day no calendar has. The lists show the others; no pay is worked out from them (`PayInputsLoad.periodBookings`, `ReportReads`).
 @MainActor
 enum StoredDateReads {
-    private static var unread: Set<String> = []
+    private static var unread: [String: [UnreadDateRecord]] = [:]
+    /// The names on the operatives list, by document id in lower case (`OperativeStore`): a booking may name only that row.
+    static var operativeNames: [String: String] = [:]
 
     private static func key(_ collection: String, _ organizationId: String) -> String {
         "\(normalizedOrganizationId(organizationId).lowercased())|\(collection)"
@@ -92,15 +158,19 @@ enum StoredDateReads {
 
     /// Every record of one whole read of the collection.
     static func note(_ collection: String, organizationId: String, records: [[String: Any]]) {
-        if FigureDates.anyUnread(collection, records) {
-            unread.insert(key(collection, organizationId))
-        } else {
-            unread.remove(key(collection, organizationId))
-        }
+        let found = FigureDates.unread(collection, records)
+        unread[key(collection, organizationId)] = found.isEmpty ? nil : found
     }
 
     static func hasUnread(_ collection: String, organizationId: String?) -> Bool {
         guard let organizationId else { return false }
-        return unread.contains(key(collection, organizationId))
+        return unread[key(collection, organizationId)] != nil
+    }
+
+    /// `message`, and whose record it is when one of these lists was not read because of such a day.
+    static func adding(to message: String, _ collections: [String], organizationId: String?, also more: [UnreadDateRecord] = []) -> String {
+        guard let organizationId else { return message }
+        let records = collections.flatMap { unread[key($0, organizationId)] ?? [] } + more
+        return records.isEmpty ? message : "\(message) \(FigureDates.unreadText(records))"
     }
 }

@@ -595,7 +595,7 @@ struct PayeClaimsRangeView: View {
                     let sheets = try await firebaseBackend.loadTimesheetClaimSheets(userId: subjectId)
                     timesheetRows = CanonicalBusinessEngine.timesheetClaimRows(sheets: sheets, kind: kind, start: range.start, end: range.end)
                 } catch {
-                    loadError = "Their timesheets could not be read."
+                    loadError = FigureDates.message("Their timesheets could not be read.", error)
                 }
             }
             return

@@ -118,6 +118,17 @@ final class KeptChangesTests: XCTestCase {
         XCTAssertEqual(keptTestIds(shared), ["TEST-shared-b"])
     }
 
+    /// The next person on a shared phone may have an account that names no company.
+    func testTheOwnCompanyOfOnePersonIsNotTheNextOnes() {
+        for keep in [true, false] {
+            let backend = backend()
+            backend.sharedUserOrganizationId = "TEST-home"
+            backend.clearDeviceQueuesOnSignOut(draftsOfUserId: "TEST-nobody", keepDrafts: keep)
+            XCTAssertNil(backend.sharedUserOrganizationId)
+            XCTAssertNil(backend.deviceSessionProfile)
+        }
+    }
+
     /// Firebase ends the session while the account is being deleted, so their changes were put aside and the sign-out that
     /// follows knows nobody.
     func testADeletedAccountLeavesNothingWaiting() async throws {

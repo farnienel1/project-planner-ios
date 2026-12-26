@@ -283,7 +283,11 @@ struct PayrunSnapshotView: View {
             timesheetsFailedNames: timesheets.failedNames, payrunRecordsFailed: records == nil
         )
         guard let (overtimeRecords, claimRecords) = records, check?.ready == true else {
-            loadError = check?.message ?? "The snapshot could not be loaded."
+            loadError = StoredDateReads.adding(
+                to: check?.message ?? "The snapshot could not be loaded.",
+                PayInputsLoad.bookingLists + PayeClaimKind.allCases.map(\.collection),
+                organizationId: organizationId, also: timesheets.unreadDates
+            )
             return
         }
         let sheetRows = backend.payrunSnapshotSheets(timesheets.documents)

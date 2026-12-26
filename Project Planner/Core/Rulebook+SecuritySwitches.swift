@@ -308,7 +308,10 @@ extension FirebaseBackend {
     /// platform owner flag). Nil before the roster names them.
     var payViewerRow: [String: Any]? {
         guard let uid = currentUser?.uid,
-              let me = RulebookRosterSnapshot.users.first(where: { $0.id == uid }) else { return nil }
+              let listed = RulebookRosterSnapshot.users.first(where: { $0.id == uid }) else { return nil }
+        let me = OtherCompanyPay.reader(
+            listed: listed, session: deviceSessionProfile, organizationId: currentOrganization?.firestoreDocumentId ?? ""
+        )
         var row = me.payAccessSubject
         row["isPlatformOwner"] = CanonicalBusinessEngine.isPlatformOwnerEmail(me.email)
         return row

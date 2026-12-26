@@ -1140,7 +1140,11 @@ struct WeeklyReportView: View {
             clashApprovalsFailed: !clashApprovalsRead
         )
         guard check?.ready == true else {
-            message = check?.message ?? TimesheetPayrollSummary.calculationFailedMessage
+            message = StoredDateReads.adding(
+                to: check?.message ?? TimesheetPayrollSummary.calculationFailedMessage,
+                PayInputsLoad.bookingLists + ["subcontractorBookings", "holidayBookings", "operativeDayRateHistory"],
+                organizationId: organizationId, also: read.unreadDates
+            )
             readsFailed = true
             return nil
         }

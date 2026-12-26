@@ -58,6 +58,46 @@ final class LeaveDecisionSaveTests: XCTestCase {
         XCTAssertEqual(LeaveDecisionSave.seen(booking), ["startDayKey": "2026-12-07", "endDayKey": "2026-12-07", "timeSlot": "FULL DAY"])
     }
 
+    /// The server saved the decision and its answer was lost: the request is looked up, and only their own decision found on
+    /// it counts as saved.
+    func testALostAnswerIsLookedUp() async throws {
+        func decide(sent: Bool, _ error: NSError, found copy: ServerCopy) async -> (saved: Bool, looks: Int) {
+            var looks = 0
+            do {
+                try await LeaveDecisionSave.answered(
+                    write: { attempt in
+                        attempt.value = sent
+                        throw error
+                    },
+                    look: {
+                        looks += 1
+                        return copy
+                    },
+                    isMade: { copy in self.state(.approve, copy.state == .found ? copy.fields : nil, sentBefore: true) == .made }
+                )
+                return (true, looks)
+            } catch {
+                return (false, looks)
+            }
+        }
+        let lost = NSError(domain: "TEST-network", code: 14)
+        let mine = ServerCopy(state: .found, fields: try document("approved", ["approvedByUserId": "TEST-ME"]))
+        let saved = await decide(sent: true, lost, found: mine)
+        XCTAssertTrue(saved.saved)
+        XCTAssertEqual(saved.looks, 1)
+
+        let waiting = await decide(sent: true, lost, found: ServerCopy(state: .found, fields: try document("pending")))
+        XCTAssertFalse(waiting.saved)
+        let unknown = await decide(sent: true, lost, found: ServerCopy(state: .unreached))
+        XCTAssertFalse(unknown.saved, "nothing is claimed that nobody saw")
+        let neverSent = await decide(sent: false, lost, found: mine)
+        XCTAssertFalse(neverSent.saved)
+        XCTAssertEqual(neverSent.looks, 0)
+        let refused = await decide(sent: true, NSError(domain: LeaveDecisionSave.refusalDomain, code: 409), found: mine)
+        XCTAssertFalse(refused.saved, "somebody else was first")
+        XCTAssertEqual(refused.looks, 0)
+    }
+
     /// Online only: offline nothing is written or kept for later, and the request stays as it was.
     func testOfflineADecisionIsRefused() async throws {
         XCTAssertFalse(OfflinePolicy.isEnabled(.annualLeaveApproval, isOnline: false))
