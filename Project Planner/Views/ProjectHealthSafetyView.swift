@@ -23,6 +23,27 @@ private enum HSOperativeTab: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+/// Signing a talk and reminding about it, apart from the screen so it can be tested.
+@MainActor
+enum ToolboxTalkSigning {
+    /// The rows one signature signs: every row of the person on this talk still to sign, whichever of their ids it is under
+    /// (web `signToolboxTalk`); a row already signed keeps its signature. Their first row when none is left to sign.
+    static func rowsToSign(_ signatures: [HSToolboxSignature], issueId: String, myIdKeys: Set<String>) -> [Int] {
+        let own = signatures.indices.filter {
+            signatures[$0].issueId == issueId && myIdKeys.contains(ProjectHealthSafetyViewModel.idKey(signatures[$0].userId))
+        }
+        let unsigned = own.filter { signatures[$0].status != .signed }
+        return unsigned.isEmpty ? Array(own.prefix(1)) : unsigned
+    }
+
+    /// What "Remind pending" says when it has ended; nil when it was not saved (`errorMessage` says why). Point 150: only
+    /// the sender's own row left is nobody to remind.
+    static func reminderMessage(reminded: Int, told: Int, saved: Bool) -> String? {
+        if reminded == 0 || (saved && told == 0) { return "No pending recipients to remind." }
+        return saved ? "Toolbox Reminder Sent." : nil
+    }
+}
+
 @MainActor
 private final class ProjectHealthSafetyViewModel: ObservableObject {
     /// The job's health & safety as stored. `data.talks` holds only talks issued or uploaded on this job.
@@ -276,7 +297,7 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
         var signatures = data.signatures
         let now = Date()
         // Point 94: somebody on the talk under two logins signs once, and every row of theirs is signed.
-        var rows = Self.rowsToSign(signatures, issueId: issueId, myIdKeys: keys)
+        var rows = ToolboxTalkSigning.rowsToSign(signatures, issueId: issueId, myIdKeys: keys)
         for idx in rows {
             signatures[idx].readConfirmed = readConfirmed
             signatures[idx].status = .signed
@@ -322,14 +343,6 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
         recalculateIssueStatuses()
         await saveChange(.issueStatuses, firebaseBackend: firebaseBackend, userStore: userStore)
         return true
-    }
-
-    /// The rows one signature signs: every row of the person on this talk still to sign, whichever of their ids it is under
-    /// (web `signToolboxTalk`); a row already signed keeps its signature. Their first row when none is left to sign.
-    static func rowsToSign(_ signatures: [HSToolboxSignature], issueId: String, myIdKeys: Set<String>) -> [Int] {
-        let own = signatures.indices.filter { signatures[$0].issueId == issueId && myIdKeys.contains(idKey(signatures[$0].userId)) }
-        let unsigned = own.filter { signatures[$0].status != .signed }
-        return unsigned.isEmpty ? Array(own.prefix(1)) : unsigned
     }
 
     static let offlineSignRefusedMessage = "Connect to the internet to sign. Your signature was not saved."
@@ -455,13 +468,6 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
             try? await firebaseBackend.saveNotification(notification, organizationId: orgId, actorUserId: senderUid)
         }
         return (pending.count, reminder.notices.count, true)
-    }
-
-    /// What "Remind pending" says when it has ended; nil when it was not saved (`errorMessage` says why). Point 150: only
-    /// the sender's own row left is nobody to remind.
-    static func reminderMessage(reminded: Int, told: Int, saved: Bool) -> String? {
-        if reminded == 0 || (saved && told == 0) { return "No pending recipients to remind." }
-        return saved ? "Toolbox Reminder Sent." : nil
     }
 
     /// Returns whether the removal was saved.
@@ -1232,7 +1238,7 @@ struct ProjectHealthSafetyView: View {
                     let reminder = await vm.sendReminder(issueId: issue.id, firebaseBackend: firebaseBackend, userStore: userStore)
                     let reminded = reminder.reminded
                     await MainActor.run {
-                        if let message = ProjectHealthSafetyViewModel.reminderMessage(
+                        if let message = ToolboxTalkSigning.reminderMessage(
                             reminded: reminded, told: reminder.told, saved: reminder.saved
                         ) {
                             reminderSuccessMessage = message

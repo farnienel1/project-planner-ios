@@ -42,7 +42,7 @@ final class ToolboxTalksToSignTests: XCTestCase {
             )
         }
         func ids(_ issueId: String, _ keys: Set<String>) -> [String] {
-            ProjectHealthSafetyViewModel.rowsToSign(stored, issueId: issueId, myIdKeys: keys).map { stored[$0].id }
+            ToolboxTalkSigning.rowsToSign(stored, issueId: issueId, myIdKeys: keys).map { stored[$0].id }
         }
         XCTAssertEqual(ids("I2", ["ann", "ann-old"]), ["B1", "B2"])
         XCTAssertEqual(ids("I1", ["ann", "ann-old"]), ["A1"], "A2 keeps its signature")
@@ -54,7 +54,7 @@ final class ToolboxTalksToSignTests: XCTestCase {
     @MainActor
     func testTheReminderSaysWhenNobodyWasLeft() {
         func words(_ reminded: Int, _ told: Int, _ saved: Bool) -> String? {
-            ProjectHealthSafetyViewModel.reminderMessage(reminded: reminded, told: told, saved: saved)
+            ToolboxTalkSigning.reminderMessage(reminded: reminded, told: told, saved: saved)
         }
         XCTAssertEqual(words(0, 0, false), "No pending recipients to remind.")
         XCTAssertEqual(words(1, 0, true), "No pending recipients to remind.")
