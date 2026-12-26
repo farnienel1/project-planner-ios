@@ -3515,18 +3515,18 @@ struct MyTimesheetView: View {
         guard let currentUser = userStore.displayUser,
               TimesheetApprovalPolicy.isTimesheetFullyApproved(draft: draft, user: currentUser),
               CanonicalBusinessEngine.signedTimesheetActions(bookingChange).mayGenerateInvoice,
-              bookingCheckReady else { return nil }
+              bookingCheckReady, !snapshotNeedsRebuild else { return nil }
         return { beginInvoiceGeneration(for: currentUser) }
     }
 
-    /// RULEBOOK 1.181.0 §8 (P765) `timesheetGenerateButton`: the line under a grey "Generate Timesheet". When the button can
-    /// be pressed is not decided here.
+    /// RULEBOOK 1.181.0 §8 (P765) `timesheetGenerateButton`: the line under a grey "Generate Timesheet".
     private func generateButtonReason(for person: AppUser, signedOff: Bool) -> String? {
         CanonicalBusinessEngine.timesheetGenerateButtonReason(
             signed: draft.operativeSignedAt != nil,
             lineManagerSigns: TimesheetApprovalPolicy.requiresLineManagerCounterSign(for: person),
             signedOff: signedOff,
             loadingText: bookingCheckReady ? nil : SignedTimesheetCheckAvailability.checkingMessage,
+            beingRebuilt: snapshotNeedsRebuild,
             change: bookingChange
         )
     }
@@ -4127,10 +4127,17 @@ struct MyTimesheetView: View {
                     }
                     .accessibilityIdentifier("timesheets.generateInvoice")
                     .buttonStyle(.plain)
-                    .disabled(isGeneratingInvoice || !bookingCheckReady)
-                    .opacity(bookingCheckReady ? 1 : 0.5)
+                    .disabled(isGeneratingInvoice || !bookingCheckReady || snapshotNeedsRebuild)
+                    .opacity(bookingCheckReady && !snapshotNeedsRebuild ? 1 : 0.5)
 
-                    if !bookingCheckReady && !bookingCheckUnavailable {
+                    if snapshotNeedsRebuild {
+                        // As on the website: grey while the signed copy that was saved empty waits for its rebuild.
+                        Text(generateButtonReason(for: currentUser, signedOff: true) ?? "")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .center)
+                            .accessibilityIdentifier("timesheets.generateInvoice.rebuilding")
+                    } else if !bookingCheckReady && !bookingCheckUnavailable {
                         HStack(spacing: 8) {
                             ProgressView()
                             Text(generateButtonReason(for: currentUser, signedOff: true) ?? SignedTimesheetCheckAvailability.checkingMessage)
@@ -4533,6 +4540,7 @@ struct MyTimesheetView: View {
     /// RULEBOOK 1.43.0 §8 `timesheetOwnerCanAddExtras(sheet, { selfSigned: timesheetSelfSigned })`: whether the person
     /// may still add price work or expenses (not once their line manager has signed).
     private var extrasPermission: RulebookTimesheetExtrasPermission {
+        if let exported = TimesheetOwnerChange.exportedLock(draft) { return exported }
         let selfSigned = userStore.displayUser.map { !TimesheetApprovalPolicy.requiresLineManagerCounterSign(for: $0) } ?? false
         return CanonicalBusinessEngine.timesheetOwnerCanAddExtras(
             managerSignedAt: draft.managerSignedAt,
@@ -5069,6 +5077,7 @@ struct MyTimesheetView: View {
     /// RULEBOOK 1.45.0 §8 `canEditTimesheetEntry(sheet, { viewerIsOwner, selfSigned })`: the owner edits or deletes a
     /// price work or expense entry only while they may add one (never once the line manager has signed).
     private var entryEditPermission: RulebookTimesheetExtrasPermission {
+        if let exported = TimesheetOwnerChange.exportedLock(draft) { return exported }
         let selfSigned = userStore.displayUser.map { !TimesheetApprovalPolicy.requiresLineManagerCounterSign(for: $0) } ?? false
         return CanonicalBusinessEngine.canEditTimesheetEntry(
             managerSignedAt: draft.managerSignedAt,

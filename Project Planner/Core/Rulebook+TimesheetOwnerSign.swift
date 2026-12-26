@@ -362,6 +362,17 @@ enum TimesheetOwnerChange {
         return CanonicalBusinessEngine.timesheetEntryChangeWarning(sheet: sheet(draft), selfSigned: selfSigned)
     }
 
+    /// Point 53: an exported sheet takes no price work or expense any more. The save refuses it with this sentence
+    /// (`timesheetSavePlan`, `TIMESHEET_EXPORTED_EXTRAS_MESSAGE`), so the page says it before a form opens. The same test as
+    /// the save's, `timesheetSignaturesFrozen`; nil when not exported.
+    static func exportedLock(_ draft: TimesheetDraft) -> RulebookTimesheetExtrasPermission? {
+        guard let exportedAt = draft.exportedAt else { return nil }
+        var sheet: [String: Any] = ["exportedAt": exportedAt.timeIntervalSince1970 * 1000]
+        if let generatedAt = draft.invoiceGeneratedAt { sheet["invoiceGeneratedAt"] = generatedAt.timeIntervalSince1970 * 1000 }
+        guard CanonicalBusinessEngine.callJSON("timesheetSignaturesFrozen", arguments: [sheet]) as? Bool ?? true else { return nil }
+        return RulebookTimesheetExtrasPermission(allowed: false, message: CanonicalBusinessEngine.timesheetExportedExtrasMessage)
+    }
+
     /// The draft with the signature fields named in `keys` (as stored) blank. Nothing else on it changes.
     static func clearing(_ keys: Set<String>, in draft: TimesheetDraft) -> TimesheetDraft {
         var out = draft

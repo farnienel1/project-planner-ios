@@ -348,6 +348,17 @@ extension CanonicalBusinessEngine {
         (callJSON("mergeJobTypeCatalogues", arguments: [stored, recovered]) as? [Any])?.compactMap { $0 as? String }
     }
 
+    /// Point 132: why a job type deleted now would be back the next time the list loads (`mergeJobTypeCatalogues` puts back
+    /// the standard names and the names on jobs, `onJobs`); nil when it would stay deleted.
+    nonisolated static func jobTypeStays(_ name: String, onJobs: [String]) -> JobTypeStays? {
+        func putBack(_ recovered: [String]) -> Bool {
+            (mergeJobTypeCatalogues(stored: [], recovered: recovered) ?? [])
+                .contains { $0.caseInsensitiveCompare(name) == .orderedSame }
+        }
+        if putBack([]) { return .standard }
+        return putBack(onJobs) ? .onAJob : nil
+    }
+
     /// RULEBOOK 1.175.0 `jobTypeNameRefusal(typed, shown)`: why the typed name cannot be added to the list shown, or nil.
     nonisolated static func jobTypeNameRefusal(_ typed: String, shown: [String]) -> String? {
         callJSON("jobTypeNameRefusal", arguments: [typed, shown]) as? String
@@ -728,5 +739,20 @@ extension CanonicalBusinessEngine {
         ]
         guard let rows = callJSON("warningResolutionMigrationWrites", arguments: [input]) as? [Any] else { return nil }
         return rows.compactMap { CanonicalWarningResolutionWrite($0) }
+    }
+}
+
+/// Why a job type cannot be deleted for good (`CanonicalBusinessEngine.jobTypeStays`).
+nonisolated enum JobTypeStays: Equatable, Sendable {
+    case standard
+    case onAJob
+
+    var message: String {
+        switch self {
+        case .standard:
+            return "This is a standard job type. It always stays in the list."
+        case .onAJob:
+            return "A project or small works job still has this job type. Give that job another job type first, then delete this one."
+        }
     }
 }

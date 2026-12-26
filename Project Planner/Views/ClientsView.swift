@@ -11,10 +11,14 @@ struct ClientsView: View {
     @EnvironmentObject var projectStore: ProjectStore
     @EnvironmentObject var notificationService: NotificationService
     @EnvironmentObject var userStore: UserStore
+    @EnvironmentObject private var smartCache: SmartCacheService
     @Environment(\.dismiss) private var dismiss
     @State private var showingCreateClient = false
     @State private var selectedClient: Client? = nil
     @State private var showingClientDetails = false
+
+    /// RULEBOOK §2 `clients.save`: online only, so its buttons are grey with no signal.
+    private var canSave: Bool { OfflinePolicy.isEnabled(.saveClient, isOnline: smartCache.isOnline) }
     
     var body: some View {
         NavigationView {
@@ -42,7 +46,13 @@ struct ClientsView: View {
                             }
                             .accessibilityIdentifier("clients.createClient")
                             .ppProminentCapsule()
+                            .disabled(!canSave)
+                            .opacity(canSave ? 1 : 0.5)
                             .padding(.top, 4)
+
+                            if !canSave {
+                                OnlineOnlyNotice(action: .saveClient, isOnline: smartCache.isOnline)
+                            }
                         }
                         .padding(20)
                         .frame(maxWidth: .infinity)
@@ -52,6 +62,11 @@ struct ClientsView: View {
                         // List of clients in card style
                         ScrollView {
                             VStack(spacing: 10) {
+                                if !canSave {
+                                    OnlineOnlyNotice(action: .saveClient, isOnline: smartCache.isOnline)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .padding(.bottom, 8)
+                                }
                                 PPGroupLabel(text: "Clients")
                                     .padding(.top, -8)
                                 // Owner 23 Dec: the clients list is in name order, ignoring capitals.
@@ -92,7 +107,8 @@ struct ClientsView: View {
                         showingCreateClient = true
                     }
                         .fontWeight(.semibold)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(.white.opacity(canSave ? 1 : 0.5))
+                        .disabled(!canSave)
                         .accessibilityIdentifier("clients.newClient")
                 }
             }
@@ -209,8 +225,15 @@ struct ClientDetailsView: View {
     @EnvironmentObject var bookingStore: BookingStore
     @EnvironmentObject var managerScheduleStore: ManagerScheduleStore
     @EnvironmentObject var taskStore: ProjectTaskStore
+    @EnvironmentObject private var smartCache: SmartCacheService
     @Environment(\.dismiss) private var dismiss
     @State private var showingEditClient = false
+
+    /// RULEBOOK §2 `clients.save`: online only, so its buttons are grey with no signal.
+    private var canSave: Bool { OfflinePolicy.isEnabled(.saveClient, isOnline: smartCache.isOnline) }
+
+    /// The client as it is now in the list, so the page shows an edit at once; the one tapped while the list has none.
+    private var shown: Client { projectStore.clients.first(where: { $0.id == client.id }) ?? client }
     
     private var clientProjects: [Project] {
         WorkAccess.visibleWorks(
@@ -228,15 +251,19 @@ struct ClientDetailsView: View {
         NavigationView {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
+                    if !canSave {
+                        OnlineOnlyNotice(action: .saveClient, isOnline: smartCache.isOnline)
+                    }
+
                     // Client Info Card
                     VStack(alignment: .leading, spacing: 16) {
                         HStack {
                             VStack(alignment: .leading, spacing: 8) {
-                                Text(client.name)
+                                Text(shown.name)
                                     .font(.largeTitle)
                                     .fontWeight(.bold)
                                 
-                                if let email = client.email, !email.isEmpty {
+                                if let email = shown.email, !email.isEmpty {
                                     HStack(spacing: 8) {
                                         Image(systemName: "envelope.fill")
                                             .foregroundColor(.blue)
@@ -245,7 +272,7 @@ struct ClientDetailsView: View {
                                     }
                                 }
                                 
-                                if let phone = client.phone, !phone.isEmpty {
+                                if let phone = shown.phone, !phone.isEmpty {
                                     HStack(spacing: 8) {
                                         Image(systemName: "phone.fill")
                                             .foregroundColor(.green)
@@ -254,7 +281,7 @@ struct ClientDetailsView: View {
                                     }
                                 }
                                 
-                                if let address = client.address, !address.isEmpty {
+                                if let address = shown.address, !address.isEmpty {
                                     HStack(alignment: .top, spacing: 8) {
                                         Image(systemName: "location.fill")
                                             .foregroundColor(.orange)
@@ -273,7 +300,7 @@ struct ClientDetailsView: View {
                     // Projects Section
                     if !clientProjects.isEmpty {
                         VStack(alignment: .leading, spacing: 12) {
-                            Text("Projects (\(clientProjects.count))")
+                            Text("Projects and small works (\(clientProjects.count))")
                                 .font(.system(.title3, design: .rounded))
                                 .fontWeight(.bold)
                             
@@ -303,7 +330,8 @@ struct ClientDetailsView: View {
                         showingEditClient = true
                     }
                         .fontWeight(.semibold)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(.white.opacity(canSave ? 1 : 0.5))
+                        .disabled(!canSave)
                         .accessibilityIdentifier("clientDetails.edit")
                 }
             }
@@ -323,5 +351,6 @@ struct ClientDetailsView: View {
 #Preview {
     ClientsView()
         .environmentObject(ProjectStore())
+        .environmentObject(SmartCacheService())
 }
 

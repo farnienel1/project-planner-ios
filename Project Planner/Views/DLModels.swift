@@ -495,6 +495,8 @@ struct DLGroup: Identifiable {
 struct DLDeadlineEdit {
     let from: DLDeadline?
     let to: DLDeadline
+    /// Point 33: told once how the save went (why it was refused, nil when saved), for the form that stays open on it.
+    var answered: ((String?) -> Void)? = nil
 }
 
 /// The timeline of the tab and filters on screen (`deadlineList` `timeline`).
@@ -738,7 +740,8 @@ final class DLStore: ObservableObject {
     }
 
     /// `opened`: the copy the Edit form was opened on. The list may have refreshed since with somebody else's change.
-    func upsert(_ item: DLDeadline, opened: DLDeadline? = nil) {
+    /// `answered` is called once, after the save (`DLDeadlineEdit.answered`).
+    func upsert(_ item: DLDeadline, opened: DLDeadline? = nil, answered: ((String?) -> Void)? = nil) {
         var before: DLDeadline?
         if let i = items.firstIndex(where: { $0.id == item.id }) {
             before = items[i]
@@ -746,15 +749,19 @@ final class DLStore: ObservableObject {
         } else {
             items.insert(item, at: 0)
         }
-        notifyChange(from: opened ?? before, to: item)
+        notifyChange(from: opened ?? before, to: item, answered: answered)
     }
 
     func replaceAll(_ newItems: [DLDeadline]) {
         items = newItems
     }
 
-    private func notifyChange(from before: DLDeadline?, to after: DLDeadline) {
-        onItemsChanged?(items, DLDeadlineEdit(from: before, to: after))
+    private func notifyChange(from before: DLDeadline?, to after: DLDeadline, answered: ((String?) -> Void)? = nil) {
+        guard let onItemsChanged else {
+            answered?(nil)
+            return
+        }
+        onItemsChanged(items, DLDeadlineEdit(from: before, to: after, answered: answered))
     }
 }
 

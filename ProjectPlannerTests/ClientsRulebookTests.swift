@@ -192,6 +192,24 @@ final class ClientsRulebookTests: XCTestCase {
         XCTAssertTrue(screen.contains("EditClientView(client: projectStore.clients.first(where: { $0.id == client.id }) ?? client)"))
     }
 
+    /// Point 128: the details page follows the list after an edit, its heading names both kinds of job, and the buttons that
+    /// need a signal are off without one (`clients.save`, `clients.delete`).
+    func testClientDetailsFollowAnEditAndTheButtonsAreOffWithNoSignal() throws {
+        let screen = try source("Views/ClientsView.swift")
+        let details = try XCTUnwrap(screen.components(separatedBy: "struct ClientDetailsView: View {").last)
+        for text in ["Text(shown.name)", "= shown.email", "= shown.phone", "= shown.address", "Projects and small works ("] {
+            XCTAssertTrue(details.contains(text), text)
+        }
+        XCTAssertFalse(OfflinePolicy.isEnabled(.saveClient, isOnline: false))
+        XCTAssertFalse(OfflinePolicy.isEnabled(.deleteClient, isOnline: false))
+        XCTAssertTrue(OfflinePolicy.isEnabled(.saveClient, isOnline: true))
+        XCTAssertEqual(screen.components(separatedBy: ".disabled(!canSave)").count, 4, "Create Client, New Client and Edit")
+        for form in ["Views/CreateClientView.swift", "Views/EditClientView.swift"] {
+            XCTAssertTrue(try source(form).contains(".disabled(!isFormValid || isLoading || !canSave)"), form)
+        }
+        XCTAssertTrue(try source("Views/EditClientView.swift").contains(".disabled(!canDelete)"))
+    }
+
     // MARK: New client, and a variation's job name
 
     /// `clientCreateDocument`: the same eight fields the iPhone stored before, an empty box as ''.
