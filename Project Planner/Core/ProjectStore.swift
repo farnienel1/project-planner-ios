@@ -1554,6 +1554,11 @@ class ProjectStore: ObservableObject {
         }
     }
     
+    /// Why this job type would be back after a delete; nil when it can be deleted.
+    func jobTypeStays(_ jobType: String) -> JobTypeStays? {
+        CanonicalBusinessEngine.jobTypeStays(jobType, onJobs: Array(jobTypesRecoveredFromWorks(projects)))
+    }
+
     func removeJobType(_ jobType: String) {
         jobTypes.remove(jobType)
         Task {

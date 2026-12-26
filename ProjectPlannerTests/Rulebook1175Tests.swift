@@ -30,6 +30,17 @@ final class Rulebook1175Tests: XCTestCase {
         XCTAssertTrue(try source("Views/JobTypesManagementView.swift").contains("jobTypeNameRefusal(jobTypeName, shown: Array(projectStore.jobTypes))"))
     }
 
+    /// Point 132: a standard job type, and one a job still has, would be back the next time the list loads.
+    func testAJobTypeThatWouldComeBackIsNotDeletedAndSaysWhy() throws {
+        XCTAssertEqual(CanonicalBusinessEngine.jobTypeStays("CAT A", onJobs: []), .standard)
+        XCTAssertEqual(CanonicalBusinessEngine.jobTypeStays("Decarbonisation", onJobs: ["Decarbonisation"]), .standard)
+        XCTAssertEqual(CanonicalBusinessEngine.jobTypeStays("TEST-Fit out", onJobs: ["CAT A", "test-fit out"]), .onAJob)
+        XCTAssertNil(CanonicalBusinessEngine.jobTypeStays("TEST-Fit out", onJobs: ["CAT A"]), "it stays deleted")
+        let screen = try source("Views/JobTypesManagementView.swift")
+        XCTAssertFalse(screen.contains(".onDelete"), "never without the question")
+        XCTAssertEqual(screen.components(separatedBy: "projectStore.removeJobType(").count, 2)
+    }
+
     private func request(_ id: String, _ status: String, _ start: String, _ end: String, seconds: Int?) throws -> OvertimeRequestRecord {
         var data: [String: Any] = ["userId": "jo", "status": status, "rangeStart": start, "rangeEnd": end, "lines": [[String: Any]]()]
         if let seconds { data["createdAt"] = ["seconds": seconds, "nanoseconds": 0] }
