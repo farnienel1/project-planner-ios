@@ -321,4 +321,14 @@ final class Rulebook1500UploadTests: XCTestCase {
         XCTAssertFalse(editor.contains("uploadWaitSeconds"))
         XCTAssertTrue(editor.contains("if let sent = sentCertificates[fileURL] {"))
     }
+
+    /// The timesheet PDF and a company logo picked as a file had no watch: on a dead line they waited for minutes.
+    func testTheTimesheetPDFAndTheLogoFileAreStallWatched() throws {
+        let backend = try source("Project Planner/FirebaseBackend.swift")
+        for name in ["uploadTimesheetExportPDF", "putStorageData"] {
+            let body = try functionBody(name, in: backend)
+            XCTAssertTrue(body.contains("putStallWatched("), name)
+            XCTAssertFalse(body.contains(".putData("), name)
+        }
+    }
 }

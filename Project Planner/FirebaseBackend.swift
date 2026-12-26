@@ -3635,17 +3635,7 @@ class FirebaseBackend: ObservableObject {
         metadata.contentType = try StorageUploadPolicy.checkedUploadContentType(
             storagePath: path, data: data, declaredContentType: "application/pdf"
         )
-        let _ = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<StorageMetadata, Error>) in
-            storageRef.putData(data, metadata: metadata) { metadata, error in
-                if let error {
-                    continuation.resume(throwing: error)
-                } else if let metadata {
-                    continuation.resume(returning: metadata)
-                } else {
-                    continuation.resume(throwing: NSError(domain: "StorageReference", code: -1, userInfo: [NSLocalizedDescriptionKey: "Unknown error"]))
-                }
-            }
-        }
+        try await putStallWatched(storageRef: storageRef, data: data, metadata: metadata)
         return try await storageRef.downloadURL().absoluteString
     }
 
@@ -3675,17 +3665,7 @@ class FirebaseBackend: ObservableObject {
         metadata.contentType = try StorageUploadPolicy.checkedUploadContentType(
             storagePath: path, data: data, declaredContentType: contentType
         )
-        let _ = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<StorageMetadata, Error>) in
-            storageRef.putData(data, metadata: metadata) { metadata, error in
-                if let error {
-                    continuation.resume(throwing: error)
-                } else if let metadata {
-                    continuation.resume(returning: metadata)
-                } else {
-                    continuation.resume(throwing: NSError(domain: "StorageReference", code: -1, userInfo: [NSLocalizedDescriptionKey: "Unknown error"]))
-                }
-            }
-        }
+        try await putStallWatched(storageRef: storageRef, data: data, metadata: metadata)
         return try await storageRef.downloadURL().absoluteString
     }
     #else
