@@ -16,6 +16,24 @@ extension CanonicalBusinessEngine {
         callJSON("siteAuditReportInput", arguments: [args]) as? [String: Any]
     }
 
+    /// `siteAuditPhotoAnswer({ status, drawable }) === 'never'` (RULEBOOK 1.187.0): the photo cannot load however often it
+    /// is asked for (the file is missing, too large, or no picture). `status`: nil when no answer came. False, so the
+    /// person is asked to try again, when the script did not answer.
+    nonisolated static func siteAuditPhotoNeverLoads(status: Int?, drawable: Bool? = nil) -> Bool {
+        var input: [String: Any] = ["status": status.map { $0 as Any } ?? NSNull()]
+        if let drawable { input["drawable"] = drawable }
+        return callJSON("siteAuditPhotoAnswer", arguments: [input]) as? String == "never"
+    }
+
+    /// `siteAuditPdfPhotosNotice({ photos, photosNotDrawn, photosUnreadable, device: 'phone' })` (RULEBOOK 1.187.0): what the
+    /// share button says when some photos are grey boxes in the PDF. Nil when every photo is in it.
+    nonisolated static func siteAuditPdfPhotosNotice(photos: Int, notDrawn: Int, neverLoad: Int) -> String? {
+        let input: [String: Any] = [
+            "photos": photos, "photosNotDrawn": notDrawn, "photosUnreadable": neverLoad, "device": "phone",
+        ]
+        return callJSON("siteAuditPdfPhotosNotice", arguments: [input]) as? String
+    }
+
     /// `siteAuditReportTextLines(layout)`: each page's text, in drawing order (the shared fixture compares these).
     nonisolated static func siteAuditReportTextLines(_ layout: [String: Any]) -> [[String]]? {
         callJSON("siteAuditReportTextLines", arguments: [layout]) as? [[String]]

@@ -275,13 +275,16 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
         let keys: Set<String> = myIdKeys.isEmpty ? Set([Self.idKey(userId)]) : myIdKeys
         var signatures = data.signatures
         let now = Date()
-        let idx = signatures.firstIndex(where: { $0.issueId == issueId && keys.contains(Self.idKey($0.userId)) })
-        if let idx {
+        // Point 94: somebody on the talk under two logins signs once, and every row of theirs is signed.
+        var rows = Self.rowsToSign(signatures, issueId: issueId, myIdKeys: keys)
+        for idx in rows {
             signatures[idx].readConfirmed = readConfirmed
             signatures[idx].status = .signed
             signatures[idx].signatureImageBase64 = signatureImageBase64
             signatures[idx].signedAt = now
-        } else {
+        }
+        if rows.isEmpty {
+            rows = [0]
             signatures.insert(
                 HSToolboxSignature(
                     id: UUID().uuidString,
@@ -296,7 +299,8 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
                 at: 0
             )
         }
-        let signature = signatures[idx ?? 0]
+        let signature = signatures[rows[0]]
+        let others = rows.dropFirst().map { signatures[$0] }
         // RULEBOOK 1.8.0 §1: the signature is its own per-signer write (`healthSafetySignatureWriteFields`), so a
         // colleague signing at the same moment is never overwritten; only the issue statuses are saved as a list, over
         // the talks as they are stored now.
@@ -305,11 +309,11 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
             return false
         }
         if !isOnline {
-            return queueOfflineSignature(signature, signatures: signatures, organizationId: orgId,
+            return queueOfflineSignature(signature, also: others, signatures: signatures, organizationId: orgId,
                                          firebaseBackend: firebaseBackend, userStore: userStore)
         }
         do {
-            try await firebaseBackend.saveHealthSafetySignature(signature, project: project, organizationId: orgId)
+            try await firebaseBackend.saveHealthSafetySignature(signature, also: others, project: project, organizationId: orgId)
         } catch {
             errorMessage = "Your signature was not saved. \(error.localizedDescription) Try again."
             return false
@@ -320,6 +324,14 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
         return true
     }
 
+    /// The rows one signature signs: every row of the person on this talk still to sign, whichever of their ids it is under
+    /// (web `signToolboxTalk`); a row already signed keeps its signature. Their first row when none is left to sign.
+    static func rowsToSign(_ signatures: [HSToolboxSignature], issueId: String, myIdKeys: Set<String>) -> [Int] {
+        let own = signatures.indices.filter { signatures[$0].issueId == issueId && myIdKeys.contains(idKey(signatures[$0].userId)) }
+        let unsigned = own.filter { signatures[$0].status != .signed }
+        return unsigned.isEmpty ? Array(own.prefix(1)) : unsigned
+    }
+
     static let offlineSignRefusedMessage = "Connect to the internet to sign. Your signature was not saved."
     static let pendingSyncLabel = "Signed — will sync when online"
 
@@ -328,23 +340,27 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
     /// statuses are saved once the server confirms the signature.
     private func queueOfflineSignature(
         _ signature: HSToolboxSignature,
+        also others: [HSToolboxSignature],
         signatures: [HSToolboxSignature],
         organizationId orgId: String,
         firebaseBackend: FirebaseBackend,
         userStore: UserStore
     ) -> Bool {
-        let entry = PendingToolboxSignature(organizationId: orgId, jobId: project.documentId, signature: signature, queuedAt: Date())
-        // Stored before the write is queued, so a confirmation can never arrive before the entry exists.
-        PendingToolboxSignatureStore.shared.add(entry)
+        let entries = ([signature] + others).map {
+            PendingToolboxSignature(organizationId: orgId, jobId: project.documentId, signature: $0, queuedAt: Date())
+        }
+        let keys = Set(entries.map(\.key))
+        // Stored before the write is queued, so a confirmation can never arrive before the entries exist.
+        for entry in entries { PendingToolboxSignatureStore.shared.add(entry) }
         do {
-            try firebaseBackend.queueHealthSafetySignature(signature, project: project, organizationId: orgId) { [weak self] error in
+            try firebaseBackend.queueHealthSafetySignature(signature, also: others, project: project, organizationId: orgId) { [weak self] error in
                 guard let self else {
                     // The screen has closed: the next open reconciles the entry with the server copy.
-                    if error == nil { PendingToolboxSignatureStore.shared.remove(keys: [entry.key]) }
+                    if error == nil { PendingToolboxSignatureStore.shared.remove(keys: keys) }
                     return
                 }
-                PendingToolboxSignatureStore.shared.remove(keys: [entry.key])
-                self.pendingSyncSignatureKeys.remove(entry.key)
+                PendingToolboxSignatureStore.shared.remove(keys: keys)
+                self.pendingSyncSignatureKeys.subtract(keys)
                 if let error {
                     self.errorMessage = "Your signature made offline was not saved. \(error.localizedDescription) Please sign again."
                     Task { await self.load(firebaseBackend: firebaseBackend, userStore: userStore) }
@@ -353,12 +369,12 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
                 }
             }
         } catch {
-            PendingToolboxSignatureStore.shared.remove(keys: [entry.key])
+            PendingToolboxSignatureStore.shared.remove(keys: keys)
             errorMessage = "Your signature was not saved. \(error.localizedDescription) Try again."
             return false
         }
         lastOrganizationId = orgId
-        pendingSyncSignatureKeys.insert(entry.key)
+        pendingSyncSignatureKeys.formUnion(keys)
         data.signatures = signatures
         recalculateIssueStatuses()
         return true
@@ -369,11 +385,11 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
         id.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     }
 
-    /// `reminded`: the people still to sign (0: nothing written). `saved`: the reminder was stored; only then is anyone
-    /// told. RULEBOOK 1.152.0 §39 `toolboxTalkReminder`: the stamp never touches a person's signature, so somebody who
+    /// `reminded`: the people still to sign (0: nothing written). `told`: how many of them get a notice, never the sender.
+    /// `saved`: the reminder was stored; only then is anyone told. RULEBOOK 1.152.0 §39 `toolboxTalkReminder`: the stamp never touches a person's signature, so somebody who
     /// signed since this screen loaded stays signed.
-    func sendReminder(issueId: String, firebaseBackend: FirebaseBackend, userStore: UserStore) async -> (reminded: Int, saved: Bool) {
-        guard let issue = data.issues.first(where: { $0.id == issueId }) else { return (0, false) }
+    func sendReminder(issueId: String, firebaseBackend: FirebaseBackend, userStore: UserStore) async -> (reminded: Int, told: Int, saved: Bool) {
+        guard let issue = data.issues.first(where: { $0.id == issueId }) else { return (0, 0, false) }
         let now = Date()
         // RULEBOOK §13 catalog `hs_toolbox_reminder`: never the signed-in sender; each row stamped with `actorUserId`.
         let senderUid = Auth.auth().currentUser?.uid
@@ -403,19 +419,19 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
             now: now
         ) else {
             errorMessage = CanonicalWriteUnavailableError(function: "toolboxTalkReminder").localizedDescription
-            return (0, false)
+            return (0, 0, false)
         }
         let pending = reminder.pendingUserIds
-        guard !pending.isEmpty else { return (0, false) }
+        guard !pending.isEmpty else { return (0, 0, false) }
         guard let orgId = organizationId(firebaseBackend: firebaseBackend, userStore: userStore) else {
             errorMessage = "Cannot save without organization."
-            return (pending.count, false)
+            return (pending.count, 0, false)
         }
         do {
             try await firebaseBackend.saveToolboxReminder(reminder, project: project, organizationId: orgId)
         } catch {
             errorMessage = "The reminder was not sent. \(error.localizedDescription) Try again."
-            return (pending.count, false)
+            return (pending.count, 0, false)
         }
         for idx in data.signatures.indices where data.signatures[idx].issueId == issueId
             && data.signatures[idx].status == .pending && pending.contains(data.signatures[idx].userId) {
@@ -438,7 +454,14 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
             )
             try? await firebaseBackend.saveNotification(notification, organizationId: orgId, actorUserId: senderUid)
         }
-        return (pending.count, true)
+        return (pending.count, reminder.notices.count, true)
+    }
+
+    /// What "Remind pending" says when it has ended; nil when it was not saved (`errorMessage` says why). Point 150: only
+    /// the sender's own row left is nobody to remind.
+    static func reminderMessage(reminded: Int, told: Int, saved: Bool) -> String? {
+        if reminded == 0 || (saved && told == 0) { return "No pending recipients to remind." }
+        return saved ? "Toolbox Reminder Sent." : nil
     }
 
     /// Returns whether the removal was saved.
@@ -1209,10 +1232,10 @@ struct ProjectHealthSafetyView: View {
                     let reminder = await vm.sendReminder(issueId: issue.id, firebaseBackend: firebaseBackend, userStore: userStore)
                     let reminded = reminder.reminded
                     await MainActor.run {
-                        if reminded == 0 {
-                            reminderSuccessMessage = "No pending recipients to remind."
-                        } else if reminder.saved {
-                            reminderSuccessMessage = "Toolbox Reminder Sent."
+                        if let message = ProjectHealthSafetyViewModel.reminderMessage(
+                            reminded: reminded, told: reminder.told, saved: reminder.saved
+                        ) {
+                            reminderSuccessMessage = message
                         }
                         if reminded > 0 { Feedback.saved(reminder.saved) }
                     }
@@ -3507,7 +3530,7 @@ private struct HSRamsUploadSheet: View {
 
                     HSUploadDropZone(
                         title: selectedFileName ?? "Upload RAMS document",
-                        subtitle: selectedFileName == nil ? "PDF or Word up to 10 MB" : "Ready to publish",
+                        subtitle: selectedFileName == nil ? "PDF or photo up to 10 MB" : "Ready to publish",
                         isFilled: selectedFileName != nil
                     ) { showFileImporter = true }
 
@@ -3601,7 +3624,7 @@ private struct HSOtherDocumentUploadSheet: View {
 
                     HSUploadDropZone(
                         title: selectedFileName ?? "Upload document",
-                        subtitle: selectedFileName == nil ? "PDF, Word or image up to 10 MB" : "Ready to save",
+                        subtitle: selectedFileName == nil ? "PDF or photo up to 10 MB" : "Ready to save",
                         isFilled: selectedFileName != nil
                     ) { showFileImporter = true }
 

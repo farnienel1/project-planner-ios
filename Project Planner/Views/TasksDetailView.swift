@@ -170,22 +170,13 @@ struct TasksDetailView: View {
     private var tabCounts: [TaskTab: Int] { TaskRulebook.tabCounts(filteredScopeTasks) }
 
     private var displayedTasks: [ProjectTask] {
-        var list = filteredScopeTasks.filter { TaskRulebook.tabs(for: $0).contains(tab) }
-        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if !q.isEmpty {
-            list = list.filter { task in
-                if task.title.lowercased().contains(q) { return true }
-                if (task.details ?? "").lowercased().contains(q) { return true }
-                if let project = projectStore.projects.first(where: { $0.id == task.projectId }) {
-                    if project.jobNumber.lowercased().contains(q) { return true }
-                    if project.siteName.lowercased().contains(q) { return true }
-                }
-                if let sw = projectStore.smallWorks.first(where: { $0.id == task.projectId }) {
-                    if sw.jobNumber.lowercased().contains(q) { return true }
-                    if sw.siteName.lowercased().contains(q) { return true }
-                }
-                return false
-            }
+        let list = TaskViewingRulebook.search(
+            filteredScopeTasks.filter { TaskRulebook.tabs(for: $0).contains(tab) },
+            query: searchText,
+            index: TaskPersonIndex.current(operativeStore: operativeStore, userStore: userStore)
+        ) { task in
+            projectStore.projects.first(where: { $0.id == task.projectId })
+                ?? projectStore.smallWorks.first(where: { $0.id == task.projectId })
         }
         // RULEBOOK 1.91.0 §34 `sortTasks`: overdue first (the 1.89.0 tab order) or by due date.
         return TaskViewingRulebook.sort(list, sort: sortChoice, tab: tab)

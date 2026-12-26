@@ -261,6 +261,29 @@ enum TaskViewingRulebook {
         return tasks.filter { ids.contains($0.id.uuidString.lowercased()) }
     }
 
+    /// `taskSearch(rows, query)`: the tasks the search box keeps, in the given order, by the title, the details, the job's
+    /// number and site name, and the names shown on the task (point 118, as web). `job` gives a task's job.
+    static func search(_ tasks: [ProjectTask], query: String, index: TaskPersonIndex, job: (ProjectTask) -> Project?) -> [ProjectTask] {
+        guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !tasks.isEmpty else { return tasks }
+        let rows = tasks.map { task -> [String: Any] in
+            let found = job(task)
+            let names = TaskPeopleRulebook.assigneeNames(
+                managerIds: task.allAssignedManagerIds, operativeIds: task.allAssignedOperativeIds, index: index
+            )
+            return [
+                "id": task.id.uuidString,
+                "title": task.title,
+                "details": task.details ?? "",
+                "jobNumber": found?.jobNumber ?? "",
+                "siteName": found?.siteName ?? "",
+                "assigneeNames": names.map(\.name),
+            ]
+        }
+        guard let kept = CanonicalBusinessEngine.callJSON("taskSearch", arguments: [rows, query]) as? [[String: Any]] else { return tasks }
+        let ids = Set(kept.compactMap { $0["id"] as? String })
+        return tasks.filter { ids.contains($0.id.uuidString) }
+    }
+
     /// `sortTasks(tasks, sort, tab, nowMs, timeZone)`. Overdue first is the 1.89.0 tab order (`TaskRulebook.sorted`).
     static func sort(_ tasks: [ProjectTask], sort: TaskSortChoice, tab: TaskTab, now: Date = Date()) -> [ProjectTask] {
         guard tasks.count > 1 else { return tasks }

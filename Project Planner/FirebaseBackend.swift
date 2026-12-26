@@ -1135,7 +1135,7 @@ class FirebaseBackend: ObservableObject {
 
     func clearDeviceQueuesOnSignOut(draftsOfUserId: String?, keepDrafts: Bool) {
         OfflineOutboxStore.shared.clearAll()
-        SiteAuditOfflineStore.shared.clearAll()
+        SiteAuditOfflineStore.shared.clearAll(keepPersonalAudits: keepDrafts, ofUserId: draftsOfUserId)
         // Site audit drafts (and their photos) kept on the phone: the next account never sees them. Saves still
         // running are refused from here on, so none comes back.
         SiteAuditDraftStore.shared.signedOut(userId: draftsOfUserId, keepDrafts: keepDrafts)
@@ -11017,19 +11017,24 @@ extension FirebaseBackend {
         ]
     }
 
-    func loadSiteAudits(organizationId: String, projectId: UUID? = nil, createdByUserId: String? = nil) async throws -> [SiteAudit] {
+    /// `createdByUserIds`: only the audits written under one of these ids (one person can have several).
+    func loadSiteAudits(organizationId: String, projectId: UUID? = nil, createdByUserIds: [String]? = nil) async throws -> [SiteAudit] {
         var query: Query = db.collection("organizations").document(organizationId)
             .collection("siteAudits")
 
         if let projectId {
             query = query.whereField("projectId", in: JobKeys.queryValues(for: projectId))
         }
-        if let createdByUserId {
-            query = query.whereField("createdByUserId", isEqualTo: createdByUserId)
-        }
+        // Firestore takes at most 30 values in one `in`.
+        let queries: [Query] = createdByUserIds.map { ids in
+            ids.chunked(into: 30).map { query.whereField("createdByUserId", in: $0) }
+        } ?? [query]
 
-        let snapshot = try await query.getDocuments()
-        let audits = snapshot.documents.compactMap { Self.siteAudit(documentId: $0.documentID, data: $0.data()) }
+        var audits: [SiteAudit] = []
+        for query in queries {
+            let snapshot = try await query.getDocuments()
+            audits += snapshot.documents.compactMap { Self.siteAudit(documentId: $0.documentID, data: $0.data()) }
+        }
         return audits.sorted { $0.createdAt > $1.createdAt }
     }
 
@@ -13177,23 +13182,15 @@ extension FirebaseBackend {
     /// RULEBOOK 1.8.0 §1: one person signing one issue — `healthSafetySignatureWriteFields`, a
     /// field-path update of `signatureRecords.{key}` plus an `arrayUnion` of the row onto `signatures` (older builds
     /// read the array), in one `update`. Two signers write different keys, so neither signature is lost.
-    func saveHealthSafetySignature(_ signature: HSToolboxSignature, project: Project, organizationId: String) async throws {
+    /// `others`: the same person's rows under their other logins, signed in the same `update` (point 94, as web).
+    func saveHealthSafetySignature(
+        _ signature: HSToolboxSignature, also others: [HSToolboxSignature] = [], project: Project, organizationId: String
+    ) async throws {
         let resolved = await resolveOrganizationIdForFirebaseWrites(preferredFallback: organizationId)
             ?? normalizedOrganizationId(organizationId)
         let orgId = try await ensureReadableOrganization(resolved)
-        guard let write = CanonicalBusinessEngine.healthSafetySignatureWriteFields(
-            issueId: signature.issueId,
-            userId: signature.userId,
-            signatureId: signature.id,
-            status: signature.status.rawValue,
-            readConfirmed: signature.readConfirmed,
-            signatureImageBase64: signature.signatureImageBase64,
-            signedAt: signature.signedAt,
-            reminderSentAt: signature.reminderSentAt
-        ) else {
-            throw CanonicalWriteUnavailableError(function: "healthSafetySignatureWriteFields")
-        }
-        let update = Self.healthSafetySignatureUpdate(write, userId: currentUser?.uid)
+        let writes = try ([signature] + others).map { try Self.healthSafetySignatureWrite($0) }
+        let update = Self.healthSafetySignatureUpdate(writes, userId: currentUser?.uid)
         let ref = hsStateDocumentRef(organizationId: orgId, project: project)
         do {
             try await ref.updateData(update)
@@ -13201,11 +13198,14 @@ extension FirebaseBackend {
             let nsError = error as NSError
             guard nsError.domain == "FIRFirestoreErrorDomain", nsError.code == 5 else { throw error }
             // Missing document: create it with the signer's entry as a nested map (never a dotted key).
-            let row = (ScriptFirestoreValue.native(write.value) as? [String: Any]) ?? write.value
-            let arrayRow = (ScriptFirestoreValue.native(write.arrayRow) as? [String: Any]) ?? write.arrayRow
+            var rows: [String: Any] = [:]
+            for write in writes {
+                rows[write.fieldPath[1]] = (ScriptFirestoreValue.native(write.value) as? [String: Any]) ?? write.value
+            }
+            let arrayRows = writes.map { (ScriptFirestoreValue.native($0.arrayRow) as? [String: Any]) ?? $0.arrayRow }
             try await ref.setData(WriteMetadata.stamped([
-                write.fieldPath[0]: [write.fieldPath[1]: row],
-                "signatures": FieldValue.arrayUnion([arrayRow]),
+                writes[0].fieldPath[0]: rows,
+                "signatures": FieldValue.arrayUnion(arrayRows),
             ], userId: currentUser?.uid), merge: true)
         }
     }
@@ -13249,6 +13249,7 @@ extension FirebaseBackend {
     /// `.signToolboxTalk`). The health & safety document already exists for an issued talk, so the update applies.
     func queueHealthSafetySignature(
         _ signature: HSToolboxSignature,
+        also others: [HSToolboxSignature] = [],
         project: Project,
         organizationId: String,
         completion: @escaping @MainActor (Error?) -> Void
@@ -13257,6 +13258,14 @@ extension FirebaseBackend {
         guard !orgId.isEmpty else {
             throw NSError(domain: "FirebaseBackend", code: 400, userInfo: [NSLocalizedDescriptionKey: "Organization ID is missing."])
         }
+        let writes = try ([signature] + others).map { try Self.healthSafetySignatureWrite($0) }
+        let update = Self.healthSafetySignatureUpdate(writes, userId: currentUser?.uid)
+        hsStateDocumentRef(organizationId: orgId, project: project).updateData(update) { error in
+            Task { @MainActor in completion(error) }
+        }
+    }
+
+    private static func healthSafetySignatureWrite(_ signature: HSToolboxSignature) throws -> CanonicalHealthSafetySignatureWrite {
         guard let write = CanonicalBusinessEngine.healthSafetySignatureWriteFields(
             issueId: signature.issueId,
             userId: signature.userId,
@@ -13269,15 +13278,12 @@ extension FirebaseBackend {
         ) else {
             throw CanonicalWriteUnavailableError(function: "healthSafetySignatureWriteFields")
         }
-        let update = Self.healthSafetySignatureUpdate(write, userId: currentUser?.uid)
-        hsStateDocumentRef(organizationId: orgId, project: project).updateData(update) { error in
-            Task { @MainActor in completion(error) }
-        }
+        return write
     }
 
-    /// The `updateData` map for a signature write: the entry at its field path, the array row unioned, metadata.
+    /// The `updateData` map for one person's signature: each entry at its field path, the array rows unioned, metadata.
     /// Instants the script passed through as epoch ms are written as Timestamps.
-    nonisolated static func healthSafetySignatureUpdate(_ write: CanonicalHealthSafetySignatureWrite, userId: String?) -> [AnyHashable: Any] {
+    nonisolated static func healthSafetySignatureUpdate(_ writes: [CanonicalHealthSafetySignatureWrite], userId: String?) -> [AnyHashable: Any] {
         func native(_ row: [String: Any]) -> [String: Any] {
             var out = row
             for key in ["signedAt", "reminderSentAt"] {
@@ -13285,10 +13291,8 @@ extension FirebaseBackend {
             }
             return out
         }
-        var update: [AnyHashable: Any] = [
-            FieldPath(write.fieldPath): native(write.value),
-            "signatures": FieldValue.arrayUnion([native(write.arrayRow)]),
-        ]
+        var update: [AnyHashable: Any] = ["signatures": FieldValue.arrayUnion(writes.map { native($0.arrayRow) })]
+        for write in writes { update[FieldPath(write.fieldPath)] = native(write.value) }
         for (key, value) in WriteMetadata.fields(userId: userId) { update[key] = value }
         return update
     }
@@ -13656,7 +13660,7 @@ extension FirebaseBackend {
             // `deadlineAssignedProjectIds`: the nested map and older literal `projects.{KEY}` fields, ids compared
             // without case. Keys are upper case (`deadlineProjectKey`); a UUID key is the job's in-app id.
             let keys = CanonicalBusinessEngine.deadlineAssignedProjectIds(data, personIds: personIds) ?? []
-            // RULEBOOK §21: with `enforcedReads` on, an operative's job reads name these jobs too (`jobDocumentIds`).
+            // RULEBOOK §21: an operative's job reads name these jobs too (`jobDocumentIds`).
             // Not when another company was opened while this was loading: its jobs are not the open company's.
             if organizationIdsMatch(currentOrganization?.firestoreDocumentId ?? "", orgId) {
                 JobAccessContext.updateOperativeJobIds(deadlineJobIds: keys)
@@ -13665,8 +13669,7 @@ extension FirebaseBackend {
                 let stored = CanonicalBusinessEngine.deadlineAssignedProjectIds(data, personIds: personIds, jobIds: jobIds) ?? []
                 let named = Set(stored.map { WorkDocumentKeys.inAppId(for: $0) })
                 // Then a UUID key naming a job not loaded yet counts too: its document is only read from now on.
-                return SecuritySwitchContext.switches(organizationId: orgId).enforcedReads
-                    ? named.union(keys.compactMap { UUID(uuidString: $0) }) : named
+                return named.union(keys.compactMap { UUID(uuidString: $0) })
             }
             return Set(keys.map { UUID(uuidString: $0) ?? WorkDocumentKeys.inAppId(for: $0) })
         } catch {

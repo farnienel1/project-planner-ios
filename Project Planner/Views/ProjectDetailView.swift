@@ -2789,13 +2789,7 @@ struct ProjectDetailView: View {
             tasks = tasks.filter { TaskRulebook.tabs(for: $0).contains(.overdue) }
         }
         
-        if !projectTasksSearchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            let q = projectTasksSearchText.lowercased()
-            tasks = tasks.filter {
-                $0.title.lowercased().contains(q)
-                    || ($0.details ?? "").lowercased().contains(q)
-            }
-        }
+        tasks = TaskViewingRulebook.search(tasks, query: projectTasksSearchText, index: taskPersonIndex) { _ in project }
         
         // RULEBOOK 1.91.0 §34 `sortTasks`: overdue first (the 1.89.0 tab order) or by due date.
         let tab: TaskTab
@@ -4638,14 +4632,27 @@ private struct AddProjectTaskView: View {
         return operativeStore.operativeRow(for: user)?.id
     }
 
+    /// "Myself": `newTaskAssignees`, else the row found as before (an inactive one, or one not on their email).
+    private var ownAssigneeRow: (kind: TaskPersonKind, id: UUID)? {
+        if let own = TaskPeopleRulebook.ownRow(
+            email: userStore.currentUser?.email, managers: operativeStore.allManagers, operatives: operativeStore.allOperatives
+        ) { return own }
+        if let id = managerIdForCurrentUserEmail() { return (kind: .manager, id: id) }
+        if let id = operativeIdForCurrentUserEmail() { return (kind: .operative, id: id) }
+        return nil
+    }
+
     private func mergedAssignmentSets() -> (managers: Set<UUID>, operatives: Set<UUID>) {
         var mgr = Set<UUID>()
         var op = Set<UUID>()
         if includeManagers { mgr.formUnion(selectedManagers) }
         if includeOperatives { op.formUnion(selectedOperatives) }
-        if includeSelf {
-            if let id = managerIdForCurrentUserEmail() { mgr.insert(id) }
-            if let id = operativeIdForCurrentUserEmail() { op.insert(id) }
+        // Point 98: somebody on both the Managers and the Operatives list is stored once.
+        if includeSelf, let own = ownAssigneeRow {
+            return TaskPeopleRulebook.adding(
+                own, managers: mgr, operatives: op,
+                index: TaskPersonIndex.current(operativeStore: operativeStore, userStore: userStore)
+            )
         }
         return (mgr, op)
     }

@@ -181,7 +181,8 @@ class SmartCacheService: ObservableObject {
                 self?.refreshOutboxCounts()
             }
         // A site audit saved offline also counts and starts the retry timer.
-        siteAuditCancellable = SiteAuditOfflineStore.shared.$pending
+        siteAuditCancellable = SiteAuditOfflineStore.shared.$pending.map { _ in () }
+            .merge(with: SiteAuditOfflineStore.shared.$pendingPersonal.map { _ in () })
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 self?.refreshOutboxCounts()

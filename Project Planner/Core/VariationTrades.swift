@@ -47,4 +47,14 @@ enum VariationTrades {
         extras.sort { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
         return standard + extras
     }
+
+    /// Point 58: the trades typed on a variation (`typed`) that go onto the company's list when it is saved: those on one of
+    /// its saved labour lines and not offered already.
+    static func toSave(typed: [String], lineTrades: [String], custom: [String]) -> [String] {
+        func has(_ list: [String], _ trade: String) -> Bool {
+            list.contains { $0.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare(trade) == .orderedSame }
+        }
+        let offered = mergedPickerOptions(custom: custom)
+        return typed.filter { has(lineTrades, $0) && !has(offered, $0) }
+    }
 }

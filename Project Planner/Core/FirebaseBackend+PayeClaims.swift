@@ -6,7 +6,8 @@
 //  the iOS counterpart of web `lib/payeClaims/payeClaimsData.ts`. Every rule is in the packed script
 //  (`Rulebook+PayeClaims.swift`): documents are read through the rulebook readers, writes are the rulebook's write fields
 //  plus `createdAt` / `generatedAt` and the write metadata, and Storage paths are the rulebook's
-//  (`payeClaimEvidencePath`, `personalSiteAuditImagePath`). Online only (no offline queue).
+//  (`payeClaimEvidencePath`, `personalSiteAuditImagePath`). Online only, except a new personal site audit, which waits on
+//  the phone when there is no signal (`SiteAuditOfflineStore`).
 //
 
 import Foundation
@@ -549,9 +550,13 @@ extension FirebaseBackend {
 
     /// Uploads one personal audit photo (JPEG) into the owner's folder (`personalSiteAuditImagePath`); returns its path.
     /// `createdAtMs` / `index`: the audit's submit time and the photo's place (`siteAuditPhotoObjectPath`, final review
-    /// of #389 / #262), so no two photos of one audit ever share a name.
-    func uploadPersonalSiteAuditPhoto(auditId: String, jpegData: Data, createdAtMs: Int64, index: Int) async throws -> String {
-        guard let orgId = payeClaimsOrganizationId, let uid = payeClaimsUid,
+    /// of #389 / #262), so no two photos of one audit ever share a name. `kept`: an audit that waited on this phone, sent
+    /// only as the person who made it and to the company it was made in, whichever is open now.
+    func uploadPersonalSiteAuditPhoto(
+        auditId: String, jpegData: Data, createdAtMs: Int64, index: Int, kept: PendingPersonalSiteAudit? = nil
+    ) async throws -> String {
+        guard let orgId = kept?.organizationId ?? payeClaimsOrganizationId, let uid = payeClaimsUid,
+              kept == nil || kept?.ownerUserId == uid,
               let path = CanonicalBusinessEngine.siteAuditPhotoObjectPath(
                 kind: "personal",
                 organizationId: orgId,
@@ -563,7 +568,13 @@ extension FirebaseBackend {
               ) else {
             throw PayeClaimRefused(message: "You must be signed in to upload photos.")
         }
-        try await putPayeClaimData(jpegData, path: path, contentType: "image/jpeg")
+        do {
+            try await putPayeClaimData(jpegData, path: path, contentType: "image/jpeg")
+        } catch {
+            // Refused because an earlier try already put this photo there (its name is the audit's own): it has gone.
+            guard kept != nil,
+                  await Self.existingDownloadURLAfterRefusal(error, storageRef: storage.reference().child(path)) != nil else { throw error }
+        }
         return path
     }
 
@@ -600,6 +611,50 @@ extension FirebaseBackend {
         fields["createdAt"] = FieldValue.serverTimestamp()
         let collection = CanonicalBusinessEngine.payeClaimText("PERSONAL_SITE_AUDITS_COLLECTION", fallback: "personalSiteAudits")
         try await org.collection(collection).document(auditId).setData(WriteMetadata.stamped(fields, userId: uid))
+    }
+
+    /// Whether an audit that waited is already saved (web `personalSiteAuditSavedOnServer`): asked with the owner's query,
+    /// never a plain get, which the rules may refuse for an audit that does not exist yet. Throws when the server did not
+    /// answer.
+    func personalSiteAuditSavedOnServer(_ audit: PendingPersonalSiteAudit) async throws -> Bool {
+        let collection = CanonicalBusinessEngine.payeClaimText("PERSONAL_SITE_AUDITS_COLLECTION", fallback: "personalSiteAudits")
+        let snapshot = try await db.collection("organizations").document(audit.organizationId).collection(collection)
+            .whereField("ownerUserId", isEqualTo: audit.ownerUserId)
+            .order(by: FieldPath.documentID())
+            .start(at: [audit.id.uuidString])
+            .limit(to: 1)
+            .getDocuments(source: .server)
+        return snapshot.documents.contains { $0.documentID == audit.id.uuidString }
+    }
+
+    /// Saves a personal audit that waited on this phone, once: as the person who made it, in the company it was made in, with
+    /// the time it was made. One an earlier try already saved is left as it is on the server.
+    func saveKeptPersonalSiteAudit(_ audit: PendingPersonalSiteAudit) async throws {
+        guard payeClaimsUid == audit.ownerUserId else {
+            throw PayeClaimRefused(message: "Sign in as the person who made this audit, then retry.")
+        }
+        do {
+            if try await personalSiteAuditSavedOnServer(audit) { return }
+        } catch {
+            // As web (§26): a refused check is never a failed save. No answer is: the audit waits for the next try.
+            let nsError = error as NSError
+            guard nsError.domain == "FIRFirestoreErrorDomain", nsError.code == 7 else { throw error }
+        }
+        if let message = CanonicalBusinessEngine.personalSiteAuditValidationError(
+            draft: audit.draft, organizationId: audit.organizationId, ownerUserId: audit.ownerUserId
+        ) {
+            throw PayeClaimRefused(message: message)
+        }
+        guard var fields = CanonicalBusinessEngine.personalSiteAuditWriteFields(
+            ownerUserId: audit.ownerUserId, draft: audit.draft, organizationId: audit.organizationId
+        ) else {
+            throw PayeClaimRefused(message: "This audit cannot be saved.")
+        }
+        fields["createdAt"] = Timestamp(date: Date(timeIntervalSince1970: Double(audit.createdAtMs) / 1000))
+        let collection = CanonicalBusinessEngine.payeClaimText("PERSONAL_SITE_AUDITS_COLLECTION", fallback: "personalSiteAudits")
+        try await db.collection("organizations").document(audit.organizationId).collection(collection)
+            .document(audit.id.uuidString)
+            .setData(WriteMetadata.stamped(fields, userId: audit.ownerUserId))
     }
 
     /// Attach a personal site audit: upload its frozen PDF copy into the claim folder and return the evidence entry

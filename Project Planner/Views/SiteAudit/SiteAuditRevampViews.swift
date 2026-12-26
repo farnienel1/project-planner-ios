@@ -241,6 +241,8 @@ struct SiteAuditDetailsStepView: View {
     @Binding var selectedProject: Project?
     @Binding var customTitle: String
     @Binding var authorName: String
+    /// A saved audit is being changed: its author is shown and cannot be typed over (point 71).
+    var authorLocked = false
     @Binding var selectedDate: Date
     @Binding var operativeAccessVisibleToOperatives: Bool
     let lockProjectSelection: Bool
@@ -270,6 +272,7 @@ struct SiteAuditDetailsStepView: View {
                             TextField("Author", text: $authorName)
                                 .accessibilityIdentifier("siteAuditDetailsStep.author")
                                 .font(.body)
+                                .disabled(authorLocked)
                         }
                         divider
                         detailFieldRow(

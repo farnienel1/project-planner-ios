@@ -1781,23 +1781,8 @@ struct VariationEditorSheet: View {
         let known = (extraTrades + VariationTrades.mergedPickerOptions(custom: store.customTrades))
             .contains { $0.caseInsensitiveCompare(name) == .orderedSame }
         if !known {
+            // Point 58, as web: it goes onto the company's list when the variation is saved (`saveTypedTrades`).
             extraTrades.insert(name, at: 0)
-            if !store.customTrades.contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) {
-                store.customTrades.append(name)
-            }
-            if let orgId = firebaseBackend.currentOrganization?.firestoreDocumentId {
-                // The trade is used on this line either way; only the saved pick-list entry can fail, and then
-                // the editor says so (owner 25 Nov: no silent failed saves).
-                Task {
-                    do {
-                        try await firebaseBackend.addCustomVariationTrade(name, organizationId: orgId)
-                        Feedback.saved(true)
-                    } catch {
-                        errorMessage = "“\(name)” was not saved to your trade list. \(error.localizedDescription) It is still used on this line."
-                        Feedback.saved(false)
-                    }
-                }
-            }
         }
         customTradeDraft = ""
         customTradeOpen = false
@@ -2196,8 +2181,28 @@ struct VariationEditorSheet: View {
             Feedback.saved(false)
             return
         }
+        if let tradeError = await saveTypedTrades(orgId: orgId, lineTrades: savedLabour.map(\.trade)) {
+            errorMessage = tradeError
+            isSaving = false
+            Feedback.saved(false)
+            return
+        }
         dismiss()
         Feedback.saved(true)
+    }
+
+    /// Adds the trades typed on this variation to the company's list (`variationTradesWriteFields`), once the variation is
+    /// saved. The variation keeps them either way; when one is not added the editor says so and Save tries it again.
+    private func saveTypedTrades(orgId: String, lineTrades: [String]) async -> String? {
+        for trade in VariationTrades.toSave(typed: extraTrades, lineTrades: lineTrades, custom: store.customTrades) {
+            do {
+                try await firebaseBackend.addCustomVariationTrade(trade, organizationId: orgId)
+                store.customTrades.append(trade)
+            } catch {
+                return "The variation was saved. “\(trade)” was not added to your trade list. \(error.localizedDescription)"
+            }
+        }
+        return nil
     }
 
     /// Uploads files queued on this variation, then links them (RULEBOOK 1.52.0 §24

@@ -266,4 +266,36 @@ final class TaskPeopleFoldTests: XCTestCase {
         XCTAssertEqual(choices.count, 2)
         XCTAssertTrue(choices.allSatisfy { $0.count == 1 })
     }
+
+    /// Point 98: somebody on both the Managers and the Operatives list is stored once on a task they make, by their
+    /// managers row; one of their rows chosen in the picker already counts as them.
+    func testTheMakerOfATaskIsStoredOnce() throws {
+        let boss = manager("mgr-pat", email: "Pat@site.com", first: "Pat", last: "Lee")
+        let index = index(managers: [boss], operatives: [patRow], users: ghostRoster)
+        let own = try XCTUnwrap(TaskPeopleRulebook.ownRow(email: " pat@site.com", managers: [boss], operatives: [patRow]))
+        XCTAssertEqual(own.kind, .manager)
+        XCTAssertEqual(own.id, boss.id)
+        let alone = TaskPeopleRulebook.adding(own, managers: [], operatives: [], index: index)
+        XCTAssertEqual(alone.managers, [boss.id])
+        XCTAssertTrue(alone.operatives.isEmpty)
+        let chosen = TaskPeopleRulebook.adding(own, managers: [], operatives: [patRow.id], index: index)
+        XCTAssertTrue(chosen.managers.isEmpty)
+        XCTAssertEqual(chosen.operatives, [patRow.id])
+        XCTAssertEqual(TaskPeopleRulebook.ownRow(email: "pat@site.com", managers: [], operatives: [patRow])?.kind, .operative)
+        XCTAssertNil(TaskPeopleRulebook.ownRow(email: "", managers: [boss], operatives: [patRow]))
+    }
+
+    /// Point 118: the search also finds a task by the names on it.
+    func testSearchLooksAtPeople() {
+        let index = index(operatives: [patRow, ghostRow], users: ghostRoster)
+        let paint = ProjectTask(projectId: UUID(), title: "Paint", createdBy: "TEST", assignedOperativeIds: [patRow.id])
+        let fix = ProjectTask(projectId: UUID(), title: "Fix", details: "South wall", createdBy: "TEST", assignedOperativeIds: [ghostRow.id])
+        func found(_ query: String) -> [String] {
+            TaskViewingRulebook.search([paint, fix], query: query, index: index) { _ in nil }.map(\.title)
+        }
+        XCTAssertEqual(found("pat "), ["Paint"])
+        XCTAssertEqual(found("SOUTH"), ["Fix"])
+        XCTAssertEqual(found("  "), ["Paint", "Fix"])
+        XCTAssertEqual(found("nobody"), [])
+    }
 }
