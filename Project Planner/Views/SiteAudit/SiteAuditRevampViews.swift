@@ -19,6 +19,18 @@ struct SiteAuditListLoad: Equatable {
 
     var isLoaded: Bool { organizationId != nil }
 
+    enum Page: Equatable {
+        case loading
+        /// Not read yet, for want of a signal or because the read failed: the page does not say there are none.
+        case notLoaded
+        case loaded
+    }
+
+    func page(isLoading: Bool) -> Page {
+        if isLoaded { return .loaded }
+        return isLoading ? .loading : .notLoaded
+    }
+
     /// A read starts. Another company's audits do not stay on screen.
     mutating func begin(organizationId: String) {
         if let loadedFor = self.organizationId, loadedFor != organizationId { self = SiteAuditListLoad() }
@@ -34,7 +46,7 @@ struct SiteAuditProjectListView: View {
     let project: Project
     @Binding var audits: [SiteAudit]
     @Binding var selectedTypeTab: String
-    let isLoading: Bool
+    let page: SiteAuditListLoad.Page
     let onSelect: (SiteAudit) -> Void
     let onCreate: () -> Void
     var showsCreateButton = true
@@ -81,7 +93,7 @@ struct SiteAuditProjectListView: View {
         return "Last submitted \(rel) by \(latest.authorName)"
     }
 
-    /// Title-only navy header shown while the list loads, so the page doesn't jump when it arrives.
+    /// Title-only navy header shown until the list is read, so the page doesn't jump when it arrives.
     private var loadingNavyHeader: some View {
         PPNavyPageTitle(
             eyebrow: "This project",
@@ -97,12 +109,26 @@ struct SiteAuditProjectListView: View {
 
     var body: some View {
         Group {
-            if isLoading {
+            if page == .loading {
                 VStack(spacing: 0) {
                     loadingNavyHeader
                     ProgressView("Loading site audits...")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .ppContentSheet()
+                }
+            } else if page == .notLoaded {
+                VStack(spacing: 0) {
+                    loadingNavyHeader
+                    VStack(spacing: 12) {
+                        PPIconTile(symbol: "wifi.exclamationmark", family: .system, size: 56, lifted: true)
+                        Text("Couldn't load")
+                            .font(.system(.title3, design: .rounded).weight(.bold))
+                            .foregroundStyle(.primary)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("siteAuditProjectList.notLoaded")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .ppContentSheet()
                 }
             } else {
                 ScrollView {

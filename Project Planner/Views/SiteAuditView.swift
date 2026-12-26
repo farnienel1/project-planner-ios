@@ -741,7 +741,7 @@ struct SiteAuditProjectAuditsView: View {
 
     @State private var list = SiteAuditListLoad()
     @State private var selectedTypeTab = "All"
-    @State private var isLoading = false
+    @State private var isLoading = true
     @State private var selectedAudit: SiteAudit?
     @State private var showingCreate = false
 
@@ -755,7 +755,7 @@ struct SiteAuditProjectAuditsView: View {
                 project: project,
                 audits: .constant(visibleAudits),
                 selectedTypeTab: $selectedTypeTab,
-                isLoading: isLoading && !list.isLoaded,
+                page: list.page(isLoading: isLoading),
                 onSelect: { selectedAudit = $0 },
                 onCreate: { showingCreate = true },
                 // Site audit allowed AND a job the person sees (`visibleJobs`), as web `siteAuditJobAllowed`.
@@ -778,6 +778,9 @@ struct SiteAuditProjectAuditsView: View {
                               query: { $0.collection("siteAudits").whereField("projectId", in: JobKeys.queryValues(for: project.id)) }) {
                 await loadAudits()
             }
+            .onChange(of: smartCache.isOnline) { _, online in
+                if online { Task { await loadAudits() } }
+            }
             .sheet(isPresented: $showingCreate, onDismiss: {
                 Task { await loadAudits() }
             }) {
@@ -799,15 +802,13 @@ struct SiteAuditProjectAuditsView: View {
     }
 
     private func loadAudits() async {
-        guard smartCache.isOnline else {
-            await MainActor.run {
-                list = SiteAuditListLoad()
-                isLoading = false
-            }
-            return
-        }
         guard let orgId = firebaseBackend.currentOrganization?.firestoreDocumentId else { return }
         list.begin(organizationId: orgId)
+        // Without a signal the audits already read stay; they are read again when the signal is back.
+        guard smartCache.isOnline else {
+            isLoading = false
+            return
+        }
         isLoading = true
         defer { isLoading = false }
         do {
@@ -832,7 +833,7 @@ struct SiteAuditProjectHubView: View {
 
     @State private var list = SiteAuditListLoad()
     @State private var selectedTypeTab = "All"
-    @State private var isLoading = false
+    @State private var isLoading = true
     @State private var selectedAudit: SiteAudit?
     @State private var showingCreate = false
 
@@ -845,7 +846,7 @@ struct SiteAuditProjectHubView: View {
             project: project,
             audits: .constant(visibleAudits),
             selectedTypeTab: $selectedTypeTab,
-            isLoading: isLoading && !list.isLoaded,
+            page: list.page(isLoading: isLoading),
             onSelect: { selectedAudit = $0 },
             onCreate: { showingCreate = true },
             // Same test as the hub's New site audit and the job's Site Audit tile (`canViewSiteAudit`).
@@ -859,6 +860,9 @@ struct SiteAuditProjectHubView: View {
                           firebaseBackend: firebaseBackend,
                           query: { $0.collection("siteAudits").whereField("projectId", in: JobKeys.queryValues(for: project.id)) }) {
             await loadAudits()
+        }
+        .onChange(of: smartCache.isOnline) { _, online in
+            if online { Task { await loadAudits() } }
         }
         .sheet(isPresented: $showingCreate, onDismiss: {
             Task { await loadAudits() }
@@ -880,15 +884,13 @@ struct SiteAuditProjectHubView: View {
     }
 
     private func loadAudits() async {
-        guard smartCache.isOnline else {
-            await MainActor.run {
-                list = SiteAuditListLoad()
-                isLoading = false
-            }
-            return
-        }
         guard let orgId = firebaseBackend.currentOrganization?.firestoreDocumentId else { return }
         list.begin(organizationId: orgId)
+        // Without a signal the audits already read stay; they are read again when the signal is back.
+        guard smartCache.isOnline else {
+            isLoading = false
+            return
+        }
         isLoading = true
         defer { isLoading = false }
         do {

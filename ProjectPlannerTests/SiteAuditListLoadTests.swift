@@ -41,4 +41,23 @@ final class SiteAuditListLoadTests: XCTestCase {
         XCTAssertFalse(list.isLoaded)
         XCTAssertTrue(list.audits.isEmpty)
     }
+
+    /// "No site audits" is said only when the audits were read; without a signal a page not read yet says so.
+    func testAPageThatWasNotReadDoesNotSayThereAreNone() {
+        var list = SiteAuditListLoad()
+        XCTAssertEqual(list.page(isLoading: true), .loading)
+        XCTAssertEqual(list.page(isLoading: false), .notLoaded)
+        list.loaded([], organizationId: "org1")
+        XCTAssertEqual(list.page(isLoading: false), .loaded)
+        XCTAssertEqual(list.page(isLoading: true), .loaded)
+    }
+
+    /// Losing the signal keeps what was read: a page asks to load again with the same company and nothing goes.
+    func testLosingTheSignalKeepsTheAudits() {
+        var list = SiteAuditListLoad()
+        list.loaded([audit()], organizationId: "org1")
+        list.begin(organizationId: "org1")
+        XCTAssertEqual(list.page(isLoading: false), .loaded)
+        XCTAssertEqual(list.audits.count, 1)
+    }
 }

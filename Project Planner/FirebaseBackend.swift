@@ -11377,6 +11377,8 @@ extension FirebaseBackend {
         var audits: [SiteAudit] = []
         for query in queries {
             let snapshot = try await query.getDocuments()
+            // Nothing in this phone's own copy is not "this job has no audits" (as `getDocumentsPreferringServer`).
+            if projectId != nil, snapshot.isEmpty, snapshot.metadata.isFromCache { throw ServerReadTimeoutError.timedOut }
             audits += snapshot.documents.compactMap { Self.siteAudit(documentId: $0.documentID, data: $0.data()) }
         }
         return audits.sorted { $0.createdAt > $1.createdAt }
