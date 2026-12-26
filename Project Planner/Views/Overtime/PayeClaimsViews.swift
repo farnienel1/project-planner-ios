@@ -92,7 +92,9 @@ struct PayeClaimsSectionView: View {
         OvertimeScreenScaffold(title: kind.sectionTitle) {
             if let subject, PayeClaimPeople.canView(subject: subject, userStore: userStore) {
                 if selfEmployed {
-                    Text("\(OvertimeScreenSupport.name(subject)) is self-employed: these are the entries on their timesheets, read-only.")
+                    Text(subject.selfEmployedSentence(
+                        name: OvertimeScreenSupport.name(subject), "these are the entries on their timesheets, read-only."
+                    ))
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }

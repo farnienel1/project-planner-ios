@@ -13,6 +13,7 @@ struct OrganisationInvoicingSettingsView: View {
 
     @State private var draft: OrganizationInvoicingSettings = .default
     @State private var baseline: OrganizationInvoicingSettings = .default
+    @State private var secondReminder = KeptSecondReminder()
     @State private var isSaving = false
     @State private var errorMessage: String?
     @State private var didLoad = false
@@ -210,21 +211,13 @@ struct OrganisationInvoicingSettingsView: View {
         }
         .onAppear {
             guard !didLoad else { return }
-            draft = firebaseBackend.currentOrganization?.settings.invoicing ?? .default
-            ensureTwoDateRanges()
-            draft.refreshRecurringSummaryFromDays()
-            adoptTimesheetRowsFromScript()
-            baseline = draft
+            show(firebaseBackend.currentOrganization?.settings.invoicing ?? .default)
             didLoad = true
         }
         .onChange(of: firebaseBackend.currentOrganization?.settings.invoicing) { _, server in
             // §4: keep an unsaved draft; follow the server only while nothing has been changed here.
-            guard didLoad, !isSaving, draft == baseline, let server else { return }
-            draft = server
-            ensureTwoDateRanges()
-            draft.refreshRecurringSummaryFromDays()
-            adoptTimesheetRowsFromScript()
-            baseline = draft
+            guard didLoad, OpenedSettings.takesNewer(draft: draft, opened: baseline, saving: isSaving), let server else { return }
+            show(server)
         }
         .onChange(of: savedPayePayday) { _, saved in
             // The live payday now equals the unsaved pick (this Save, or another device): nothing left to save.
@@ -241,6 +234,7 @@ struct OrganisationInvoicingSettingsView: View {
                 draft.paymentDateMode = .specificDates
                 ensureTwoDateRanges()
             }
+            secondReminder.modeChanged(&draft)
             adoptTimesheetRowsFromScript()
         }
         .onChange(of: draft.recurringRunStartDay) { _, _ in
@@ -521,6 +515,16 @@ struct OrganisationInvoicingSettingsView: View {
 
     /// Point 108 (26 Dec): a second run saved with no days is shown as not set, so the strip under it says how many days are
     /// not covered, as on the website. It used to be filled in as the 16th to the 31st.
+    /// The settings as the page shows them, as its draft and as its opened value together.
+    private func show(_ settings: OrganizationInvoicingSettings) {
+        draft = settings
+        secondReminder = KeptSecondReminder()
+        ensureTwoDateRanges()
+        draft.refreshRecurringSummaryFromDays()
+        adoptTimesheetRowsFromScript()
+        baseline = draft
+    }
+
     private func ensureTwoDateRanges() {
         guard draft.paymentRunMode == .dateRanges else { return }
         if draft.paymentRunDateRanges.count >= 2 {
@@ -1050,9 +1054,10 @@ struct OrganisationInvoicingSettingsView: View {
 
         do {
             let pickedPayday = paydayPick
-            try await firebaseBackend.updateOrganizationInvoicingSettings(draft, payePayday: pickedPayday)
+            try await firebaseBackend.updateOrganizationInvoicingSettings(draft, payePayday: pickedPayday, opened: baseline)
             await notificationService.refreshTimesheetSubmissionReminders()
-            baseline = draft
+            // What now stands, with what a colleague changed meanwhile (`settingsWithMyChanges`).
+            show(firebaseBackend.currentOrganization?.settings.invoicing ?? draft)
             // Owner bug 23 Nov: the pick is cleared only once the organisation reads back that payday
             // (`payePayday`); otherwise it stays on screen with an error, never silently back to "Not set".
             let after = Self.payePaydayPickAfterSave(picked: pickedPayday, readBack: savedPayePayday)

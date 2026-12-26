@@ -279,6 +279,7 @@ struct PayrunSnapshotView: View {
         guard backend.currentOrganization?.firestoreDocumentId == organizationId else { return }
         let check = ReportReads.check(
             bookingsFailed: bookingsFailed, settingsFailed: !settingsRead, operativesFailed: operativesFailed,
+            payFailedNames: ReportReads.employmentTypeUnreadNames(userStore.organizationUsers),
             timesheetsFailedNames: timesheets.failedNames, payrunRecordsFailed: records == nil
         )
         guard let (overtimeRecords, claimRecords) = records, check?.ready == true else {

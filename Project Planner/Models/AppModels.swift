@@ -526,6 +526,10 @@ struct AppUser: Identifiable, Codable, Hashable {
     /// record) is laid over the line-manager fields (`OrgLineManagerOverlay`), with the users document's own under it.
     /// Not written or encoded.
     var orgLineManagerOverlay: OrgLineManagerMark? = nil
+    /// RULEBOOK 1.189.0 §8: set while the pay fields show what the open company pays somebody whose own company is
+    /// another one (`OtherCompanyPay`), with the account's own under it. Not written; the phone's saved copy keeps the
+    /// account's.
+    var otherCompanyPay: OtherCompanyPayMark? = nil
     /// `users/{uid}.status` as stored (`pending` until sign-up finishes). `unbookedLabourRows` skips pending users (RULEBOOK §5).
     var status: String? = nil
     /// `users/{uid}.payBasis`: `day` or `hourly` (RULEBOOK §8). A rate save writes exactly one basis.
@@ -756,6 +760,7 @@ extension AppUser {
     }
 
     func encode(to encoder: Encoder) throws {
+        if otherCompanyPay != nil { return try withAccountPay.encode(to: encoder) }
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(id, forKey: .id)
         try container.encode(email, forKey: .email)

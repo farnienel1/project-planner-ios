@@ -230,7 +230,9 @@ enum TimesheetTotalsSource {
         subject: AppUser? = nil,
         period: ClosedRange<Date>? = nil
     ) -> RulebookTimesheetTotals? {
-        CanonicalBusinessEngine.timesheetTotals(
+        // RULEBOOK 1.190.0 §1: no figure from a sheet with a day no calendar has.
+        guard draft.datesUnread != true else { return nil }
+        return CanonicalBusinessEngine.timesheetTotals(
             totalsInput(lines: lines, draft: draft, decided: decided, reviewing: reviewing, subject: subject, period: period)
         )
     }

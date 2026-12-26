@@ -217,7 +217,7 @@ final class Rulebook190WriteDisciplineTests: XCTestCase {
         XCTAssertEqual(fields["isUsed"] as? Bool, false)
         XCTAssertEqual((fields["createdAt"] as? Timestamp)?.seconds, 5)
         XCTAssertThrowsError(try InvitationDocument.createFields(from: ["email": ""]))
-        XCTAssertEqual(InvitationDocument.usedFields(usedAt: created)["isUsed"] as? Bool, true)
+        XCTAssertEqual(CanonicalBusinessEngine.invitationUsedWriteFields(usedAt: created)?["isUsed"] as? Bool, true)
         let tax = CanonicalBusinessEngine.taxIdsDocumentFields(utrNumber: " 123 ", vatNumber: "", updatedByUserId: "TEST-uid")
         XCTAssertEqual(tax?["utrNumber"] as? String, "123")
         XCTAssertEqual(tax?["vatNumber"] as? String, "")

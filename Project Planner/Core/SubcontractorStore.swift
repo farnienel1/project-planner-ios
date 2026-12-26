@@ -68,6 +68,7 @@ class SubcontractorStore: ObservableObject {
             plan: firebaseBackend.bookingReadSources(organizationId: organizationId, collection: "subcontractorBookings", startingOn: nil)
         ) { [weak self] rows, fromCache in
             guard let self else { return }
+            StoredDateReads.note("subcontractorBookings", organizationId: organizationId, records: rows.map(\.data))
             let incoming = FirebaseBackend.subcontractorBookings(fromDocuments: rows)
             guard let next = LiveSnapshotMerge.apply(existing: self.bookings, incoming: incoming, fromCache: fromCache, rowCount: LiveSnapshotMerge.readableRowCount(rows), collection: "subcontractorBookings"),
                   next != self.bookings else { return }

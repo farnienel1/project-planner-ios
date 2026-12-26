@@ -64,6 +64,8 @@ class UserStore: ObservableObject {
     /// True while the roster's last answer came from this phone's cache with no last good server overlay of the same
     /// people (offline): those people are failed, and their pay is read again when online.
     private(set) var rosterPayFromCache = false
+    /// RULEBOOK 1.189.0 §8: the people whose own company is another one, and whose pay here is not known (yet).
+    private(set) var visitorPay = VisitorPayReadiness()
     /// Bumped whenever roster pay is laid over again or the pay readiness changes, so screens that keep their own rows
     /// (User Timesheets, the Payrun Snapshot) rebuild them from the current pay (review of #240).
     @Published private(set) var payOverlayVersion = 0
@@ -213,8 +215,9 @@ class UserStore: ObservableObject {
 
     /// RULEBOOK 1.26.0 §8: while `privatePay` is on for the open organisation, every roster row's pay is read from the
     /// pay profiles this viewer may see (`CanonicalBusinessEngine.payProfileReadPlan` + `overlayPayProfile`), so
-    /// timesheets, invoices, the weekly report and people lists keep showing pay after the strip. While it is off this
-    /// does nothing: the users documents are shown as stored.
+    /// timesheets, invoices, the weekly report and people lists keep showing pay after the strip. While it is off only the
+    /// people whose own company is another one are read (`scheduleVisitorPay`): the users documents of everybody else are
+    /// shown as stored.
     func schedulePrivatePayOverlay(attempt: Int = 0) {
         guard !publishingPrivatePayOverlay else { return }
         privatePayOverlayGeneration &+= 1
@@ -227,15 +230,18 @@ class UserStore: ObservableObject {
             rosterPayFailedIds = []
             rosterPayFromCache = false
             if !SecuritySwitchContext.privatePay || organizationUsers.isEmpty {
-                rosterPayProfileCache = nil
                 rosterPayLaid = [:]
+                scheduleVisitorPay(attempt: attempt)
             }
             publishPayOverlayReadiness()
             return
         }
         let generation = privatePayOverlayGeneration
         // Always from the raw rows: pay this store laid over earlier is taken off again first (review of #240).
-        let raw = Self.rosterRawRows(organizationUsers, laid: rosterPayLaid)
+        let account = Self.rosterRawRows(organizationUsers, laid: rosterPayLaid)
+        // 1.189.0 `organizationPayPerson`: never the pay of another company.
+        let raw = OtherCompanyPay.withoutAccountPay(account, organizationId: orgId)
+        let visitorIds = Set(raw.filter { $0.otherCompanyPay != nil }.map { $0.id.lowercased() })
         let key = Self.rosterPaySubjectsKey(raw, organizationId: orgId, viewerId: currentUser?.id)
         let scope = Self.rosterPayScopeKey(organizationId: orgId, viewerId: currentUser?.id)
         // Same people as the last good overlay: lay it over now and stay ready while the refresh runs. Other people:
@@ -243,7 +249,9 @@ class UserStore: ObservableObject {
         let applied = Self.rosterPayAfterSnapshot(raw, cache: rosterPayProfileCache, key: key, scope: scope)
         rosterPayOverlayLoad = applied.load
         rosterPayFailedIds = applied.failedIds
-        publishRosterPayRows(applied.users, raw: raw)
+        visitorPay.failedIds = []
+        visitorPay.waitingIds = visitorIds.subtracting(applied.load == .ready ? rosterPayProfileCache?.coveredIds ?? [] : [])
+        publishRosterPayRows(applied.users, raw: account)
         publishPayOverlayReadiness()
         rosterPayReadInFlight = true
         Task { @MainActor [weak self] in
@@ -258,7 +266,11 @@ class UserStore: ObservableObject {
             // A reused last good server overlay that covers the people is not "from the cache" (review of #240).
             self.rosterPayFromCache = result.fromCache && merged.cache == nil
             self.rosterPayOverlayLoad = Self.rosterPayLoadAfterResult(raw, failedIds: merged.failedIds)
-            self.publishRosterPayRows(merged.users, raw: raw)
+            // Somebody of another company this viewer's plan does not name is "not loaded", never "no rate".
+            let unplanned = result.plannedIds.map { visitorIds.subtracting($0) } ?? []
+            self.rosterPayProfileCache?.coveredIds.subtract(unplanned)
+            self.visitorPay.waitingIds = unplanned
+            self.publishRosterPayRows(merged.users, raw: account)
             self.publishPayOverlayReadiness()
             guard result.failed || result.fromCache else { return }
             // Reported, never "no profile": the people affected wait; read again a few times (and on foreground).
@@ -273,8 +285,57 @@ class UserStore: ObservableObject {
         }
     }
 
+    /// RULEBOOK 1.189.0 §8 `payKeptInCompanyProfile`, while `privatePay` is off: the people whose own company is another one
+    /// lose that company's pay at once and get this company's pay profile when it has been read. Nobody else's row is
+    /// touched, and with no such person on the roster nothing is read.
+    private func scheduleVisitorPay(attempt: Int) {
+        let orgId = firebaseBackend?.currentOrganization?.firestoreDocumentId ?? ""
+        let marked = organizationUsers.contains { $0.otherCompanyPay != nil }
+        let account = marked ? organizationUsers.map(\.withAccountPay) : organizationUsers
+        let visitors = account.filter { OtherCompanyPay.isVisitor($0, organizationId: orgId) }
+        guard !SecuritySwitchContext.privatePay, let firebaseBackend, !visitors.isEmpty else {
+            rosterPayProfileCache = nil
+            visitorPay = VisitorPayReadiness()
+            if marked { publishRosterPayRows(account, raw: account) }
+            return
+        }
+        let generation = privatePayOverlayGeneration
+        let scope = Self.visitorPayScopeKey(organizationId: orgId, viewerId: currentUser?.id)
+        let key = Self.rosterPaySubjectsKey(visitors, organizationId: orgId, viewerId: currentUser?.id)
+        if rosterPayProfileCache?.scope != scope { rosterPayProfileCache = nil }
+        showVisitorPay(account, visitors: visitors, organizationId: orgId)
+        Task { @MainActor [weak self] in
+            let read = await firebaseBackend.readVisitorPay(visitors, roster: account, organizationId: orgId)
+            guard let self, generation == self.privatePayOverlayGeneration else { return }
+            self.rosterPayProfileCache = OtherCompanyPay.cache(
+                after: read, held: self.rosterPayProfileCache, visitors: visitors, key: key, scope: scope
+            )
+            self.showVisitorPay(account, visitors: visitors, organizationId: orgId)
+            self.publishPayOverlayReadiness()
+            guard !read.failedIds.isEmpty || !read.unreachedIds.isEmpty else { return }
+            NSLog("PAY_PROFILE_VISITOR_READ_FAILED org=%@ people=%ld attempt=%ld", orgId, read.failedIds.count + read.unreachedIds.count, attempt)
+            guard attempt < 3 else { return }
+            try? await Task.sleep(nanoseconds: Self.payOverlayRetryDelayNanoseconds)
+            guard generation == self.privatePayOverlayGeneration else { return }
+            self.schedulePrivatePayOverlay(attempt: attempt + 1)
+        }
+    }
+
+    /// The rows with what this company pays each visitor, as far as it was read.
+    private func showVisitorPay(_ account: [AppUser], visitors: [AppUser], organizationId: String) {
+        let ids = Set(visitors.map { $0.id.lowercased() })
+        let failed = ids.intersection(rosterPayProfileCache?.failedIds ?? [])
+        visitorPay.failedIds = failed
+        visitorPay.waitingIds = ids.subtracting(rosterPayProfileCache?.coveredIds ?? []).subtracting(failed)
+        let stripped = OtherCompanyPay.withoutAccountPay(account, organizationId: organizationId)
+        publishRosterPayRows(OtherCompanyPay.layingProfiles(stripped, profiles: rosterPayProfileCache?.profiles ?? [:]), raw: account)
+    }
+
     /// Shows `shown` (the raw rows with pay laid over) and remembers what was laid over.
-    private func publishRosterPayRows(_ shown: [AppUser], raw: [AppUser]) {
+    private func publishRosterPayRows(_ rows: [AppUser], raw: [AppUser]) {
+        let shown = OtherCompanyPay.marked(
+            rows, waitingIds: visitorPay.waitingIds, failedIds: visitorPay.failedIds.union(rosterPayFailedIds)
+        )
         rosterPayLaid = Self.rosterPayLaidMap(raw: raw, shown: shown)
         guard shown != organizationUsers else { return }
         publishingPrivatePayOverlay = true
@@ -299,7 +360,10 @@ class UserStore: ObservableObject {
     /// The app came back to the foreground: a failed roster overlay is tried again.
     func retryRosterPayOverlayIfFailed() {
         let stuckLoading = rosterPayOverlayLoad == .loading && !rosterPayReadInFlight
-        guard SecuritySwitchContext.privatePay, !rosterPayFailedIds.isEmpty || rosterPayFromCache || stuckLoading else { return }
+        let failed = SecuritySwitchContext.privatePay
+            ? !rosterPayFailedIds.isEmpty || rosterPayFromCache || stuckLoading
+            : !visitorPay.failedIds.isEmpty
+        guard failed else { return }
         schedulePrivatePayOverlay()
     }
 
@@ -570,7 +634,7 @@ class UserStore: ObservableObject {
     /// The open organisation is known: the own read and a roster overlay left loading with no organisation start now.
     private func organizationDidLoadForPay() {
         scheduleOwnPayOverlay()
-        if SecuritySwitchContext.privatePay, rosterPayOverlayLoad == .loading, !rosterPayReadInFlight {
+        if SecuritySwitchContext.privatePay ? rosterPayOverlayLoad == .loading && !rosterPayReadInFlight : !organizationUsers.isEmpty {
             schedulePrivatePayOverlay()
         }
     }
@@ -1652,6 +1716,7 @@ class UserStore: ObservableObject {
         rosterPayLaid = [:]
         rosterPayFailedIds = []
         rosterPayFromCache = false
+        visitorPay = VisitorPayReadiness()
         currentUser = nil
         roleTestingPreset = nil
         errorMessage = nil
@@ -2005,34 +2070,34 @@ class UserStore: ObservableObject {
         }
     }
 
-    /// Saves UTR and VAT number to users/{uid}/private/taxIds. Blank clears. `read`: the two numbers as the screen read
-    /// them, so a change that waits on this phone can tell whether they changed meanwhile (`keptChangeDecision`).
-    func updateUserBillingProfile(
-        userId: String, vatNumber: String?, utrNumber: String?, read: (utrNumber: String, vatNumber: String)? = nil
-    ) async -> Bool {
-        guard canViewSensitiveProfile(of: userId) else { return false }
+    /// Saves UTR and VAT number to users/{uid}/private/taxIds. Blank clears. RULEBOOK 1.190.0 §12: only a number that was
+    /// typed or removed is sent; the other one stays as stored. The numbers as they then stand, or nil when nothing was saved.
+    func updateUserBillingProfile(userId: String, vat: SensitiveFieldDraft, utr: SensitiveFieldDraft) async -> CanonicalBusinessEngine.CanonicalSensitiveProfile? {
+        guard canViewSensitiveProfile(of: userId) else { return nil }
+        let (vatNumber, utrNumber) = (vat.valueToSave, utr.valueToSave)
         #if DEBUG
         if UITestingMode.shouldSkipNetworkBootstrap {
             guard let write = CanonicalBusinessEngine.sensitiveProfileWriteFields(
                 utrNumber: utrNumber,
                 vatNumber: vatNumber,
                 updatedByUserId: displayUser?.id ?? ""
-            ), write.ok, let fields = write.fields else { return false }
-            uiTestSensitiveProfiles[userId] = CanonicalBusinessEngine.resolveSensitiveProfile(
-                privateDoc: ["utrNumber": fields.utrNumber, "vatNumber": fields.vatNumber],
-                legacyUser: nil
-            )
-            return true
+            ), write.ok, let fields = write.fields else { return nil }
+            let kept = CanonicalBusinessEngine.CanonicalSensitiveProfile(utrNumber: fields.utrNumber, vatNumber: fields.vatNumber, source: "private")
+            uiTestSensitiveProfiles[userId] = kept
+            return kept
         }
         #endif
-        guard let firebaseBackend = firebaseBackend else { return false }
+        guard let firebaseBackend = firebaseBackend else { return nil }
         if smartCache?.isOnline == false {
-            return queueOwnBillingProfile(
-                userId: userId, vatNumber: vatNumber, utrNumber: utrNumber, read: read, firebaseBackend: firebaseBackend
-            )
+            // Without a connection the stored numbers cannot be read: the whole document is kept, as this page read it.
+            guard queueOwnBillingProfile(
+                userId: userId, vatNumber: vatNumber, utrNumber: utrNumber,
+                read: (utrNumber: utr.saved, vatNumber: vat.saved), firebaseBackend: firebaseBackend
+            ) else { return nil }
+            return .init(utrNumber: utrNumber, vatNumber: vatNumber, source: "private")
         }
         do {
-            try await firebaseBackend.saveSensitiveProfile(userId: userId, utrNumber: utrNumber, vatNumber: vatNumber)
+            let saved = try await firebaseBackend.saveSensitiveProfile(userId: userId, utrNumber: utr.changedValue, vatNumber: vat.changedValue)
             if let index = rosterIndex(for: userId) {
                 organizationUsers[index].vatNumber = nil
                 organizationUsers[index].utrNumber = nil
@@ -2041,10 +2106,10 @@ class UserStore: ObservableObject {
                 currentUser?.vatNumber = nil
                 currentUser?.utrNumber = nil
             }
-            return true
+            return saved
         } catch {
             errorMessage = "Could not save billing details: \(error.localizedDescription)"
-            return false
+            return nil
         }
     }
 
@@ -3308,7 +3373,9 @@ class UserStore: ObservableObject {
             actor: actor,
             signedInEmail: Auth.auth().currentUser?.email,
             // Before `platformConfig/app` has answered, as if `privatePay` were on: no pay key is written.
-            privatePay: SecuritySwitchContext.privatePay || !SecuritySwitchContext.hasRead,
+            // 1.189.0: nor for somebody whose own company is another one.
+            privatePay: SecuritySwitchContext.privatePay || !SecuritySwitchContext.hasRead
+                || OtherCompanyPay.isVisitor(saved, organizationId: organizationId),
             activeHere: activeHere,
             io: LinkedRowCopyIO(
                 emailClaims: { org, emails in await firebaseBackend.linkedRowEmailClaims(organizationId: org, emails: emails) },
@@ -4079,6 +4146,12 @@ class UserStore: ObservableObject {
         updated.employmentType = EmploymentType.fromCanonical(change.employmentType)
         updated.employmentTypeTransitionFrom = change.employmentTypeTransitionFrom.map { EmploymentType.fromCanonical($0) }
         updated.employmentTypeEffectiveAt = change.employmentTypeEffectiveAt
+        // 1.189.0: of somebody whose own company is another one the type is this company's, and Timesheets on or off is on
+        // their account, which stays as it is.
+        guard user.otherCompanyPay == nil else {
+            updated.otherCompanyPay?.typeNotChosen = false
+            return updated
+        }
         updated.timesheetsEnabled = updated.employmentType(on: Date()) == .selfEmployed
         return updated
     }
@@ -4097,6 +4170,11 @@ class UserStore: ObservableObject {
         // pay editor's record (the pay profile while `privatePay` is on; the users document as stored while it is off).
         var updated = await payEditorRecord(for: storedRow)
         let opened = updated
+        // 1.189.0: this company's pay for them could not be read, so nothing is saved over it.
+        if let refusal = OtherCompanyPay.saveRefusal(opened) {
+            errorMessage = refusal
+            return false
+        }
         guard let index = rosterIndex(for: userId) else { return false }
         guard mayChangeEmploymentAndLeaveFields(of: updated) else { return false }
         // RULEBOOK §8: employment type is pay, so it follows `canChangePersonPay`.
@@ -4131,11 +4209,7 @@ class UserStore: ObservableObject {
             } else {
                 return false
             }
-            // 1.184.0 (P811): the roster keeps the rate it had for somebody of another company.
-            organizationUsers[index] = Self.rosterCopy(
-                saved: updated, opened: opened, listed: organizationUsers[index],
-                organizationId: firebaseBackend.currentOrganization?.firestoreDocumentId
-            )
+            organizationUsers[index] = Self.rosterCopy(saved: updated, opened: opened, listed: organizationUsers[index])
             if var cu = currentUser, cu.id == userId {
                 cu.employmentType = updated.employmentType
                 cu.employmentTypeTransitionFrom = updated.employmentTypeTransitionFrom
@@ -4203,6 +4277,10 @@ class UserStore: ObservableObject {
                 guard dayRateChanged || lineManagerChanged else { return true }
                 guard canChangePay(of: original) else {
                     errorMessage = Self.payChangeRefusedMessage
+                    return false
+                }
+                if dayRateChanged, let refusal = OtherCompanyPay.saveRefusal(original) {
+                    errorMessage = refusal
                     return false
                 }
                 // RULEBOOK 1.88.0 §8, §11 `orgLineManagerEditTarget`: in the person's home company the line manager is
@@ -4282,17 +4360,14 @@ class UserStore: ObservableObject {
                     // Mirror (web writes the same one). Never read over users/{uid}; best effort.
                     let mirrored = Self.storedPay(of: updatedUser)
                     try? await firebaseBackend.saveOperativeProfileMetadataFallback(
-                        organizationId: updatedUser.organizationId,
+                        // The row of somebody of another company names that company; their pay here is never put there.
+                        organizationId: updatedUser.otherCompanyPay == nil ? updatedUser.organizationId : openOrganizationId,
                         userId: updatedUser.id,
                         assignedManagerUserId: updatedUser.assignedManagerUserId,
                         dayRate: mirrored.amount,
                         payBasis: mirrored.basis
                     )
-                    // 1.184.0 (P811): the roster keeps the rate it had for somebody of another company.
-                    organizationUsers[index] = Self.rosterCopy(
-                        saved: updatedUser, opened: original, listed: organizationUsers[index],
-                        organizationId: openOrganizationId
-                    )
+                    organizationUsers[index] = Self.rosterCopy(saved: updatedUser, opened: original, listed: organizationUsers[index])
                     if let operativeStore {
                         await syncActiveOperativesWithUserAccounts(operativeStore: operativeStore)
                     }
@@ -4315,7 +4390,11 @@ class UserStore: ObservableObject {
     /// `canChangePersonPay` for the signed-in account, from its real document (as the security rules see it,
     /// not role testing). `subject` nil is an operative catalogue row with no account.
     func canChangePay(of subject: AppUser?) -> Bool {
-        canChangePay(subjectUserId: subject?.id, subjectIsOperative: subject?.isPaySubjectOperative ?? true)
+        canChangePay(
+            subjectUserId: subject?.id,
+            subjectIsOperative: subject?.isPaySubjectOperative ?? true,
+            otherCompanyPerson: subject.map { ownCompanyIsAnother($0) } ?? false
+        )
     }
 
     /// `canChangePersonPay` for a person Add User is about to create (no id yet; web passes `''`).
@@ -4323,7 +4402,7 @@ class UserStore: ObservableObject {
         canChangePay(subjectUserId: "", subjectIsOperative: isOperative)
     }
 
-    private func canChangePay(subjectUserId: String?, subjectIsOperative: Bool) -> Bool {
+    private func canChangePay(subjectUserId: String?, subjectIsOperative: Bool, otherCompanyPerson: Bool = false) -> Bool {
         guard let writer = currentUser else { return false }
         return CanonicalBusinessEngine.canChangePersonPay(
             writerUserId: Auth.auth().currentUser?.uid ?? writer.id,
@@ -4334,7 +4413,8 @@ class UserStore: ObservableObject {
             writerHasOperativesAccess: writer.permissions.operatives,
             writerIsOperativeMode: writer.permissions.operativeMode,
             subjectUserId: subjectUserId,
-            subjectIsOperative: subjectIsOperative
+            subjectIsOperative: subjectIsOperative,
+            otherCompanyPerson: otherCompanyPerson
         )
     }
 
@@ -4531,6 +4611,10 @@ class UserStore: ObservableObject {
             errorMessage = Self.payChangeRefusedMessage
             return false
         }
+        if let refusal = OtherCompanyPay.saveRefusal(row) {
+            errorMessage = refusal
+            return false
+        }
         Self.applyStoredPay(to: &updatedUser, basis: previousPay.basis, amount: dayRate)
 
         var historyRows: [CanonicalBusinessEngine.CanonicalPayRateHistoryWrite] = []
@@ -4560,7 +4644,8 @@ class UserStore: ObservableObject {
             )
             // Mirror (web writes the same one). Never read over users/{uid}; best effort.
             try? await firebaseBackend.saveOperativeProfileMetadataFallback(
-                organizationId: updatedUser.organizationId,
+                organizationId: updatedUser.otherCompanyPay == nil
+                    ? updatedUser.organizationId : firebaseBackend.currentOrganization?.firestoreDocumentId ?? "",
                 userId: updatedUser.id,
                 assignedManagerUserId: updatedUser.assignedManagerUserId,
                 dayRate: dayRate,

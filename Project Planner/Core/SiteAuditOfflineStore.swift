@@ -51,6 +51,9 @@ struct PendingSiteAuditRecord: Codable, Identifiable {
     var revision: UUID? = nil
     /// The last upload or save error, shown after "Submit & generate PDF" ("Not uploaded yet …").
     var lastError: String? = nil
+    /// For a change to a saved audit: the audit as the form opened it, so only what was changed is written. Nil for a new
+    /// audit and on records saved before this field, which are written whole.
+    var opened: SiteAudit? = nil
 }
 
 /// Point 64: a personal site audit (RULEBOOK §26, seen by its owner only) made with no signal. It waits here with its photos
@@ -162,6 +165,9 @@ final class SiteAuditOfflineStore: ObservableObject {
     /// Published so "Submit & generate PDF" can show "Uploading photos…" while its audit is claimed.
     @Published private(set) var claimedAuditIds: Set<UUID> = []
 
+    /// What to say of a change that was saved without the items a colleague took off meanwhile (`siteAuditDroppedItemsText`).
+    @Published private(set) var droppedItemsText: [UUID: String] = [:]
+
     /// Audits being queued again right now (their photos are being written). A sync pass that finishes meanwhile
     /// leaves the old copy (and its folder) in place; the new copy replaces it a moment later.
     private var enqueuingAuditIds: Set<UUID> = []
@@ -265,12 +271,14 @@ final class SiteAuditOfflineStore: ObservableObject {
     func enqueue(
         audit: SiteAudit,
         organizationId: String,
-        draftItems: [SiteAuditDraftItem]
+        draftItems: [SiteAuditDraftItem],
+        opened: SiteAudit? = nil
     ) async throws {
         let startEpoch = signOutEpoch
         enqueuingAuditIds.insert(audit.id)
         defer { enqueuingAuditIds.remove(audit.id) }
         let queued = Self.carryingUploadedPhotoURLs(into: audit, from: pending.first { $0.id == audit.id }?.audit)
+        droppedItemsText[audit.id] = nil
         let revision = UUID()
         // Each copy writes its photos into its own sub-folder, so a copy that fails half way never leaves files
         // mixed with an older copy's, and its own files are removed.
@@ -306,7 +314,8 @@ final class SiteAuditOfflineStore: ObservableObject {
                 localImageNames: imageNames,
                 createdAt: Date(),
                 attemptCount: 0,
-                revision: revision
+                revision: revision,
+                opened: opened
             )
         )
         persistIndex()
@@ -390,6 +399,7 @@ final class SiteAuditOfflineStore: ObservableObject {
                 .appendingPathComponent(folderName, isDirectory: true)
         )
         pending = []
+        droppedItemsText = [:]
         UserDefaults.standard.removeObject(forKey: indexKey)
         objectWillChange.send()
     }
@@ -452,7 +462,10 @@ final class SiteAuditOfflineStore: ObservableObject {
                 var audit = record.audit
                 audit.items = items
                 if SiteAuditUploadStop.shared.stopped(since: stopGeneration) { throw SiteAuditUploadsStopped() }
-                try await firebaseBackend.saveSiteAudit(audit, organizationId: record.organizationId)
+                let dropped = try await firebaseBackend.saveSiteAudit(
+                    audit, organizationId: record.organizationId, opened: record.opened
+                )
+                droppedItemsText[record.id] = dropped
                 // A copy queued while this pass ran (an edit) stays queued for the next pass.
                 if !enqueuingAuditIds.contains(record.id), Self.shouldRemoveAfterSync(
                     currentRevision: pending.first(where: { $0.id == record.id }).map(\.revision),

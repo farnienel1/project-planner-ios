@@ -2081,6 +2081,12 @@ struct HolidayView: View {
             } else {
                 let result = await holidayStore.approveBooking(request, approvedByUserId: uid)
                 Feedback.play(result, success: .leaveApproved)
+                // Not saved (somebody else was first, or no answer): nobody is told of a decision.
+                if case .refused(let message) = result {
+                    errorMessage = message
+                    showError = true
+                    return
+                }
             }
             let approverName = userStore.currentUser?.fullName ?? userStore.currentUser?.email ?? "Admin"
             await notifyDecision(to: request, approved: true, decidedByName: approverName)
@@ -2135,6 +2141,11 @@ struct HolidayView: View {
         Task {
             let result = await holidayStore.rejectBooking(request, rejectedByUserId: uid, reason: reason)
             Feedback.play(result, success: .leaveDeclined)
+            if case .refused(let message) = result {
+                errorMessage = message
+                showError = true
+                return
+            }
             let approverName = userStore.currentUser?.fullName ?? userStore.currentUser?.email ?? "Admin"
             await notifyDecision(to: request, approved: false, decidedByName: approverName, reason: reason)
             await notifyPeerLineManagers(
@@ -2152,6 +2163,8 @@ struct HolidayView: View {
         Task {
             guard await holidayStore.refuseCancellation(request) else {
                 Feedback.play(.actionRefused)
+                errorMessage = holidayStore.errorMessage ?? HolidayStore.notSavedMessage
+                showError = true
                 return
             }
             Feedback.play(FeedbackDecision.leaveEvent(pendingSync: holidayStore.isPendingSync(request), success: .leaveDeclined))

@@ -310,29 +310,39 @@ struct ManageUsersView: View {
     ///
     /// 25 Nov (owner: a ghost with a day rate was listed): while `privatePay` is on the rate is on the person's pay
     /// profile, laid over the roster only once it has been read. Nobody is listed until the roster overlay is ready and
-    /// their own read did not fail, so a stripped users document is never read as "no rate" (as web).
+    /// their own read did not fail, so a stripped users document is never read as "no rate" (as web). 1.189.0: somebody
+    /// whose own company is another one is listed only once their pay here was read, with `privatePay` on or off.
     private var usersMissingPayRate: [AppUser] {
         let privatePay = SecuritySwitchContext.privatePay
         if privatePay && userStore.rosterPayOverlayLoad != .ready { return [] }
-        let failed = privatePay ? userStore.rosterPayFailedIds : []
+        let failed = (privatePay ? userStore.rosterPayFailedIds : [])
+            .union(userStore.visitorPay.failedIds).union(userStore.visitorPay.waitingIds)
         let organizationId = firebaseBackend.currentOrganization?.firestoreDocumentId ?? ""
         return PayRateRequiredRulebook.usersMissingPayRate(
             rosterListed(userStore.organizationUsers, segment: .active),
             organizationId: organizationId,
             privatePay: privatePay,
-            payProfiles: userStore.rosterPayProfiles(organizationId: organizationId)
+            payProfiles: userStore.rosterPayProfiles(organizationId: organizationId),
+            otherCompanyPayRead: true
         )
             .filter { person in
                 !([person.id] + person.formerUserIds).contains { failed.contains($0.lowercased()) }
             }
     }
 
+    /// "1 self-employed person needs a pay rate"; not "self-employed" once somebody whose type is not set is listed.
+    private var usersMissingPayRateTitle: String {
+        let missing = usersMissingPayRate
+        let kind = missing.contains(where: \.employmentTypeNotChosenHere) ? "" : "self-employed "
+        return missing.count == 1
+            ? "1 \(kind)person needs a pay rate"
+            : "\(missing.count) \(kind)people need a pay rate"
+    }
+
     private var usersMissingPayRateNotice: some View {
         VStack(alignment: .leading, spacing: 6) {
             Label(
-                usersMissingPayRate.count == 1
-                    ? "1 self-employed person needs a pay rate"
-                    : "\(usersMissingPayRate.count) self-employed people need a pay rate",
+                usersMissingPayRateTitle,
                 systemImage: "banknote"
             )
             .font(.subheadline.weight(.semibold))
@@ -1203,82 +1213,12 @@ struct ManageUserRowView: View {
         rowEmailFeedback = nil
 
         Task {
-            let db = Firestore.firestore()
             do {
                 // AGENTS rule 2: the invitation is for the open organisation (never `user.organizationId`, the person's
                 // home company), so `sendEmail` finds it in the organisation it is sent from.
                 let openOrgId = try userStore.requireOpenOrganizationId()
-                // RULEBOOK 1.181.0 §11 (P694) `pickOpenInvitation`: the open invitation goes out again, so the link in the first
-                // email keeps working; nothing is written or closed. With none, a new one as below.
-                if let openInvitationId = try await InvitationDocument.openInvitationId(
-                    organizationId: openOrgId, email: user.email, userStore: userStore
-                ) {
-                    let emailProblem = await userStore.sendSignUpEmailWithVerification(
-                        email: user.email,
-                        firstName: user.firstName,
-                        surname: user.surname,
-                        invitationId: openInvitationId,
-                        organizationId: openOrgId
-                    )
-                    showSignUpEmailResult(problem: emailProblem, closedNote: nil)
-                    return
-                }
-                // A brand new invitation, created FIRST; only then are the earlier links closed, skipping the new one
-                // (RULEBOOK 1.31.1 §16: the queries name `organizationId` + `email`, + `invitedBy` for an operatives
-                // manager), so a refused create leaves the old link working.
-                // RULEBOOK 1.12.0 §11 `invitationIsOperativeOnly` (mass-assignment review of #263): the invitation actually
-                // written is checked (`checkedCreateFields`) against the inviter's level in THIS organisation
-                // (`organizationLevelFor`); when that level cannot be read nothing is written and the old link keeps working.
-                let inviterIsAdmin = try await userStore.requireInviterIsAdmin(organizationId: openOrgId)
-                let resend = try await InvitationDocument.resend(create: {
-                    // RULEBOOK 1.31.1 §16 `invitationSentByCaller`: the sign-in email (else uid), never blank.
-                    let sender = try InvitationDocument.signedInSenderField()
-                    let invitationId = UUID().uuidString
-                    var invitationData: [String: Any] = [
-                        "email": user.email,
-                        "organizationId": openOrgId,
-                        "invitedBy": sender,
-                        "firstName": user.firstName,
-                        "surname": user.surname,
-                        "permissions": [
-                            "adminAccess": user.permissions.adminAccess,
-                            "manager": user.permissions.manager,
-                            "operatives": user.permissions.operatives,
-                            "skills": false,
-                            "qualifications": user.permissions.qualifications,
-                            "materials": user.permissions.materials,
-                            "projects": user.permissions.projects,
-                            "smallWorks": user.permissions.smallWorks,
-                            "operativeMode": user.permissions.operativeMode,
-                            "weeklyReports": user.permissions.weeklyReports,
-                            "dailyOverview": user.permissions.dailyOverview,
-                            "subContractors": user.permissions.subContractors,
-                            "siteAudit": user.permissions.siteAudit,
-                            "wholesalersOrderHistory": user.permissions.wholesalersOrderHistory
-                        ],
-                        "createdAt": Timestamp(date: Date()),
-                        "isUsed": false
-                    ]
-                    if let mobileNumber = user.mobileNumber {
-                        invitationData["mobileNumber"] = mobileNumber
-                    }
-                    invitationData["employmentType"] = user.employmentType.rawValue
-                    // RULEBOOK 1.9.0 §11: created once with `invitationCreateFields`.
-                    // RULEBOOK 1.23.1 §11 `CanonicalBusinessEngine` `userMissingLevel`: never an invite without a user level.
-                    try RulebookRosterLists.requireInviteLevel(invitationData)
-                    try await db.collection("invitations").document(invitationId).setData(InvitationDocument.checkedCreateFields(from: invitationData, inviterIsAdmin: inviterIsAdmin))
-                    return invitationId
-                }, closeEarlier: { newInvitationId in
-                    await InvitationDocument.closeEarlierInvitations(
-                        organizationId: openOrgId,
-                        email: user.email,
-                        excluding: newInvitationId,
-                        userStore: userStore
-                    )
-                })
-                let invitationId = resend.invitationId
-                let closedNote = InvitationDocument.closeSummary(resend.closed)
-
+                // RULEBOOK 1.190.0 §11: the open invitation again; a new one only when there is none and none can be open.
+                let invitationId = try await ResendInvitation.invitationId(for: user, organizationId: openOrgId, userStore: userStore)
                 let emailProblem = await userStore.sendSignUpEmailWithVerification(
                     email: user.email,
                     firstName: user.firstName,
@@ -1286,25 +1226,23 @@ struct ManageUserRowView: View {
                     invitationId: invitationId,
                     organizationId: openOrgId
                 )
-                showSignUpEmailResult(problem: emailProblem, closedNote: closedNote)
+                showSignUpEmailResult(problem: emailProblem)
             } catch {
                 await MainActor.run {
                     isSendingSignUpEmail = false
-                    rowEmailFeedback = "❌ Error: \(error.localizedDescription)"
+                    rowEmailFeedback = ResendInvitation.failureText(error)
                     Feedback.saved(false)
                 }
             }
         }
     }
 
-    /// `closedNote` names the earlier links a new invitation closed; nil when the open one was sent again.
-    private func showSignUpEmailResult(problem: String?, closedNote: String?) {
+    private func showSignUpEmailResult(problem: String?) {
         isSendingSignUpEmail = false
         if let problem {
             rowEmailFeedback = "❌ The sign-up email was not sent: \(problem). Please try again."
         } else {
-            rowEmailFeedback = (["✅ Sign-up email with verification code sent successfully to \(user.email)"] + [closedNote].compactMap { $0 })
-                .joined(separator: "\n")
+            rowEmailFeedback = "✅ Sign-up email with verification code sent successfully to \(user.email)"
         }
         Feedback.saved(problem == nil)
     }
@@ -1678,6 +1616,8 @@ struct EditUserView: View {
     /// RULEBOOK 1.40.0 (review r306 #2): the employment type from the person's pay record.
     @StateObject private var leaveEmploymentModel = AnnualLeaveEmploymentModel()
     @State private var employmentTypeDraft: EmploymentType
+    /// Somebody chose a type in the menu: for a person with none here ("Not set"), Self-employed is a change too.
+    @State private var employmentTypeChosen = false
     @State private var showingEmploymentTypeConfirmation = false
     @State private var employmentTypeConfirmationAccepted = false
     @State private var showingEmploymentTypeEffectiveDatePicker = false
@@ -2300,7 +2240,15 @@ struct EditUserView: View {
     }
 
     private var employmentTypeChanged: Bool {
-        employmentTypeDraft != payBaselineUser.employmentType
+        let stored = payBaselineUser
+        return employmentTypeDraft != stored.employmentType || (employmentTypeChosen && stored.employmentTypeNotChosenHere)
+    }
+
+    /// The type as the row shows it: the choice made here, else what this company stores ("Not set" for somebody whose own
+    /// company is another one and nobody chose one here).
+    private var employmentTypeRowValue: String {
+        let stored = payBaselineUser
+        return employmentTypeChanged || stored.otherCompanyPay == nil ? employmentTypeDraft.title : stored.employmentTypeTitle()
     }
 
     private var shouldConfirmEmploymentTypeChange: Bool {
@@ -2311,7 +2259,8 @@ struct EditUserView: View {
     }
 
     private var employmentTransitionSummary: String {
-        CanonicalBusinessEngine.employmentEffectiveLabel(
+        if displayedUser.employmentTypeNotChosenHere { return CanonicalBusinessEngine.employmentTypeNotSetLabel }
+        return CanonicalBusinessEngine.employmentEffectiveLabel(
             employmentType: displayedUser.employmentType.rawValue,
             transitionFrom: displayedUser.employmentTypeTransitionFrom?.rawValue,
             effectiveAt: displayedUser.employmentTypeEffectiveAt
@@ -2792,6 +2741,7 @@ struct EditUserView: View {
         remainingLeaveText = remaining
         baselineRemainingText = remaining
         employmentTypeDraft = u.employmentType
+        employmentTypeChosen = false
         vatDraft.reset(saved: vatDraft.saved)
         utrDraft.reset(saved: utrDraft.saved)
         hasNoLineManagerDraft = u.hasNoLineManager
@@ -3440,6 +3390,7 @@ struct EditUserView: View {
                             ForEach(EmploymentType.allCases) { type in
                                 Button(type.title) {
                                     employmentTypeDraft = type
+                                    employmentTypeChosen = true
                                     employmentTypeConfirmationAccepted = false
                                     payRateFieldError = nil
                                 }
@@ -3451,7 +3402,7 @@ struct EditUserView: View {
                                 iconBackground: ManageUserProfilePalette.chipBlueBg,
                                 iconForeground: ManageUserProfilePalette.chipBlueFg,
                                 label: "Employment type",
-                                value: employmentTypeDraft.title
+                                value: employmentTypeRowValue
                             )
                         }
                         .accessibilityIdentifier("editUser.briefcaseFill")
@@ -3462,7 +3413,7 @@ struct EditUserView: View {
                             iconBackground: ManageUserProfilePalette.chipBlueBg,
                             iconForeground: ManageUserProfilePalette.chipBlueFg,
                             label: "Employment type",
-                            value: employmentTypeDraft.title
+                            value: employmentTypeRowValue
                         )
                     }
                     if !isGhostProfile {
@@ -3490,7 +3441,7 @@ struct EditUserView: View {
                 }
                 if userStore.canViewPay(of: displayedUser, context: .profile), let payChangedElsewhere {
                     // RULEBOOK 1.184.0 §8 (P811): their rate is another company's, so it is not shown; this says where it
-                    // is changed.
+                    // is changed. 1.189.0: or that their pay here could not be read, so none is shown or saved.
                     ManageUserDetailStaticRow(
                         iconName: "sterlingsign",
                         iconBackground: ManageUserProfilePalette.chipCoralBg,
@@ -3850,7 +3801,7 @@ struct EditUserView: View {
         // A switch change since this read began starts a newer read; this one is dropped.
         guard !Task.isCancelled, payLoadGate.finish(generation: started) else { return }
         let seed = payDraftSeed ?? before
-        payRecord = SecuritySwitchContext.privatePay || payChangedElsewhere != nil ? after : nil
+        payRecord = SecuritySwitchContext.privatePay || after.otherCompanyPay != nil ? after : nil
         payDraftSeed = after
         dayRateText = PayEditorLoadGate.reseeded(
             draft: dayRateText,
@@ -3864,15 +3815,21 @@ struct EditUserView: View {
         )
     }
 
-    /// True while `privatePay` is on and the editor's starting record has not been read yet.
+    /// True while `privatePay` is on and the editor's starting record has not been read yet; for somebody whose own
+    /// company is another one also with it off (`payKeptInCompanyProfile`).
     private var payRecordLoading: Bool {
-        payLoadGate.isLoading(privatePay: SecuritySwitchContext.privatePay)
+        payLoadGate.isLoading(privatePay: OtherCompanyPay.keptInProfile(
+            displayedUser, organizationId: firebaseBackend.currentOrganization?.firestoreDocumentId
+        ))
     }
 
     /// RULEBOOK 1.184.0 §8, §11 (P811): "Change this in Sam's own company.", shown in place of the rate, or nil when the
-    /// rate is set here.
+    /// rate is set here. 1.189.0: `PAY_NOT_READ_MESSAGE` when this company's pay for somebody of another company could not be
+    /// read.
     private var payChangedElsewhere: String? {
-        userStore.payChangedElsewhereText(for: displayedUser)
+        if let elsewhere = userStore.payChangedElsewhereText(for: displayedUser) { return elsewhere }
+        guard let read = payRecord?.otherCompanyPay?.read, read != .known else { return nil }
+        return CanonicalBusinessEngine.payNotReadMessage
     }
 
     /// The rate field. Empty while the starting record is read for somebody of another company: the list of people can
@@ -3910,7 +3867,8 @@ struct EditUserView: View {
             payBasis: stored.basis,
             amount: amount,
             opened: payDraftSeed ?? user,
-            openOrganizationId: firebaseBackend.currentOrganization?.firestoreDocumentId
+            openOrganizationId: firebaseBackend.currentOrganization?.firestoreDocumentId,
+            typeChosen: employmentTypeChanged || !subject.employmentTypeNotChosenHere
         )
     }
 
@@ -4907,17 +4865,11 @@ struct EditUserView: View {
 
         var billingSuccess = true
         if canViewTaxIds && taxIdsRead == .ready && (vatDraft.isDirty || utrDraft.isDirty) {
-            let vat = vatDraft.valueToSave
-            let utr = utrDraft.valueToSave
-            billingSuccess = await userStore.updateUserBillingProfile(
-                userId: user.id,
-                vatNumber: vat,
-                utrNumber: utr,
-                read: (utrNumber: utrDraft.saved, vatNumber: vatDraft.saved)
-            )
-            if billingSuccess {
-                vatDraft.reset(saved: vat)
-                utrDraft.reset(saved: utr)
+            let saved = await userStore.updateUserBillingProfile(userId: user.id, vat: vatDraft, utr: utrDraft)
+            billingSuccess = saved != nil
+            if let saved {
+                vatDraft.reset(saved: saved.vatNumber)
+                utrDraft.reset(saved: saved.utrNumber)
             }
         }
 
@@ -5032,102 +4984,24 @@ struct EditUserView: View {
     }
     
     private func createNewInvitation() async {
-        let db = Firestore.firestore()
         do {
             // AGENTS rule 2: the invitation is for the open organisation (never `user.organizationId`, the person's
             // home company), so `sendEmail` finds it in the organisation it is sent from.
             let openOrgId = try userStore.requireOpenOrganizationId()
-            // RULEBOOK 1.181.0 §11 (P694) `pickOpenInvitation`: the open invitation goes out again, so the link in the first
-            // email keeps working; nothing is written or closed. With none, a new one as below.
-            if let openInvitationId = try await InvitationDocument.openInvitationId(
-                organizationId: openOrgId, email: user.email, userStore: userStore
-            ) {
-                let emailProblem = await userStore.resendInvitationEmail(
-                    email: user.email,
-                    firstName: user.firstName,
-                    surname: user.surname,
-                    invitationId: openInvitationId,
-                    organizationId: openOrgId
-                )
-                resendEmailMessage = emailProblem.map { "❌ The email was not sent: \($0). Please try again." }
-                    ?? "✅ Verification email sent successfully to \(user.email)"
-                isResendingEmail = false
-                Feedback.saved(refusal: emailProblem)
-                return
-            }
-            // A brand new invitation, created FIRST; only then are the earlier links closed, skipping the new one
-            // (RULEBOOK 1.31.1 §16: the queries name `organizationId` + `email`, + `invitedBy` for an operatives
-            // manager), so a refused create leaves the old link working.
-            // RULEBOOK 1.12.0 §11 `invitationIsOperativeOnly` (mass-assignment review of #263): the invitation actually
-            // written is checked (`checkedCreateFields`) against the inviter's level in THIS organisation
-            // (`organizationLevelFor`); when that level cannot be read nothing is written and the old link keeps working.
-            let inviterIsAdmin = try await userStore.requireInviterIsAdmin(organizationId: openOrgId)
-            let resend = try await InvitationDocument.resend(create: {
-                // RULEBOOK 1.31.1 §16 `invitationSentByCaller`: the sign-in email (else uid), never blank.
-                let sender = try InvitationDocument.signedInSenderField()
-                let invitationId = UUID().uuidString
-                var invitationData: [String: Any] = [
-                    "email": user.email,
-                    "organizationId": openOrgId,
-                    "invitedBy": sender,
-                    "firstName": user.firstName,
-                    "surname": user.surname,
-                    "permissions": [
-                        "adminAccess": permissions.adminAccess,
-                        "manager": permissions.manager,
-                        "operatives": permissions.operatives,
-                        "skills": false,
-                        "qualifications": permissions.qualifications,
-                        "materials": permissions.materials,
-                        "projects": permissions.projects,
-                        "smallWorks": permissions.smallWorks,
-                        "operativeMode": permissions.operativeMode,
-                        "weeklyReports": permissions.weeklyReports,
-                        "dailyOverview": permissions.dailyOverview,
-                        "subContractors": permissions.subContractors,
-                        "siteAudit": permissions.siteAudit,
-                        "wholesalersOrderHistory": permissions.wholesalersOrderHistory
-                    ],
-                    "createdAt": Timestamp(date: Date()),
-                    "isUsed": false
-                ]
-                if let mobileNumber = user.mobileNumber {
-                    invitationData["mobileNumber"] = mobileNumber
-                }
-                invitationData["employmentType"] = user.employmentType.rawValue
-                // RULEBOOK 1.9.0 §11: created once with `invitationCreateFields`.
-                // RULEBOOK 1.23.1 §11 `CanonicalBusinessEngine` `userMissingLevel`: never an invite without a user level.
-                try RulebookRosterLists.requireInviteLevel(invitationData)
-                try await db.collection("invitations").document(invitationId).setData(InvitationDocument.checkedCreateFields(from: invitationData, inviterIsAdmin: inviterIsAdmin))
-                return invitationId
-            }, closeEarlier: { newInvitationId in
-                await InvitationDocument.closeEarlierInvitations(
-                    organizationId: openOrgId,
-                    email: user.email,
-                    excluding: newInvitationId,
-                    userStore: userStore
-                )
-            })
-            let closedNote = InvitationDocument.closeSummary(resend.closed)
-
+            // RULEBOOK 1.190.0 §11: the open invitation again; a new one only when there is none and none can be open.
+            let invitationId = try await ResendInvitation.invitationId(for: user, organizationId: openOrgId, userStore: userStore)
             let emailProblem = await userStore.resendInvitationEmail(
                 email: user.email,
                 firstName: user.firstName,
                 surname: user.surname,
-                invitationId: resend.invitationId,
+                invitationId: invitationId,
                 organizationId: openOrgId
             )
-
-            await MainActor.run {
-                if let emailProblem {
-                    resendEmailMessage = "❌ The invitation was created but the email was not sent: \(emailProblem). Please try again.\n\(closedNote)"
-                } else {
-                    resendEmailMessage = "✅ Verification email sent successfully to \(user.email)\n\(closedNote)"
-                }
-                isResendingEmail = false
-                Feedback.saved(refusal: emailProblem)
-            }
-        } catch let error as InvitationReadError {
+            resendEmailMessage = emailProblem.map { "❌ The email was not sent: \($0). Please try again." }
+                ?? "✅ Verification email sent successfully to \(user.email)"
+            isResendingEmail = false
+            Feedback.saved(refusal: emailProblem)
+        } catch let error where error is InvitationReadError || error is ResendInvitation.Refused {
             resendEmailMessage = "❌ \(error.localizedDescription)"
             isResendingEmail = false
             Feedback.saved(false)
@@ -5147,82 +5021,12 @@ struct EditUserView: View {
         signUpEmailMessage = nil
 
         Task {
-            let db = Firestore.firestore()
             do {
                 // AGENTS rule 2: the invitation is for the open organisation (never `user.organizationId`, the person's
                 // home company), so `sendEmail` finds it in the organisation it is sent from.
                 let openOrgId = try userStore.requireOpenOrganizationId()
-                // RULEBOOK 1.181.0 §11 (P694) `pickOpenInvitation`: the open invitation goes out again, so the link in the first
-                // email keeps working; nothing is written or closed. With none, a new one as below.
-                if let openInvitationId = try await InvitationDocument.openInvitationId(
-                    organizationId: openOrgId, email: user.email, userStore: userStore
-                ) {
-                    let emailProblem = await userStore.sendSignUpEmailWithVerification(
-                        email: user.email,
-                        firstName: user.firstName,
-                        surname: user.surname,
-                        invitationId: openInvitationId,
-                        organizationId: openOrgId
-                    )
-                    showSignUpEmailResult(problem: emailProblem, closedNote: nil)
-                    return
-                }
-                // A brand new invitation, created FIRST; only then are the earlier links closed, skipping the new one
-                // (RULEBOOK 1.31.1 §16: the queries name `organizationId` + `email`, + `invitedBy` for an operatives
-                // manager), so a refused create leaves the old link working.
-                // RULEBOOK 1.12.0 §11 `invitationIsOperativeOnly` (mass-assignment review of #263): the invitation actually
-                // written is checked (`checkedCreateFields`) against the inviter's level in THIS organisation
-                // (`organizationLevelFor`); when that level cannot be read nothing is written and the old link keeps working.
-                let inviterIsAdmin = try await userStore.requireInviterIsAdmin(organizationId: openOrgId)
-                let resend = try await InvitationDocument.resend(create: {
-                    // RULEBOOK 1.31.1 §16 `invitationSentByCaller`: the sign-in email (else uid), never blank.
-                    let sender = try InvitationDocument.signedInSenderField()
-                    let invitationId = UUID().uuidString
-                    var invitationData: [String: Any] = [
-                        "email": user.email,
-                        "organizationId": openOrgId,
-                        "invitedBy": sender,
-                        "firstName": user.firstName,
-                        "surname": user.surname,
-                        "permissions": [
-                            "adminAccess": user.permissions.adminAccess,
-                            "manager": user.permissions.manager,
-                            "operatives": user.permissions.operatives,
-                            "skills": false,
-                            "qualifications": user.permissions.qualifications,
-                            "materials": user.permissions.materials,
-                            "projects": user.permissions.projects,
-                            "smallWorks": user.permissions.smallWorks,
-                            "operativeMode": user.permissions.operativeMode,
-                            "weeklyReports": user.permissions.weeklyReports,
-                            "dailyOverview": user.permissions.dailyOverview,
-                            "subContractors": user.permissions.subContractors,
-                            "siteAudit": user.permissions.siteAudit,
-                            "wholesalersOrderHistory": user.permissions.wholesalersOrderHistory
-                        ],
-                        "createdAt": Timestamp(date: Date()),
-                        "isUsed": false
-                    ]
-                    if let mobileNumber = user.mobileNumber {
-                        invitationData["mobileNumber"] = mobileNumber
-                    }
-                    invitationData["employmentType"] = user.employmentType.rawValue
-                    // RULEBOOK 1.9.0 §11: created once with `invitationCreateFields`.
-                    // RULEBOOK 1.23.1 §11 `CanonicalBusinessEngine` `userMissingLevel`: never an invite without a user level.
-                    try RulebookRosterLists.requireInviteLevel(invitationData)
-                    try await db.collection("invitations").document(invitationId).setData(InvitationDocument.checkedCreateFields(from: invitationData, inviterIsAdmin: inviterIsAdmin))
-                    return invitationId
-                }, closeEarlier: { newInvitationId in
-                    await InvitationDocument.closeEarlierInvitations(
-                        organizationId: openOrgId,
-                        email: user.email,
-                        excluding: newInvitationId,
-                        userStore: userStore
-                    )
-                })
-                let invitationId = resend.invitationId
-                let closedNote = InvitationDocument.closeSummary(resend.closed)
-
+                // RULEBOOK 1.190.0 §11: the open invitation again; a new one only when there is none and none can be open.
+                let invitationId = try await ResendInvitation.invitationId(for: user, organizationId: openOrgId, userStore: userStore)
                 let emailProblem = await userStore.sendSignUpEmailWithVerification(
                     email: user.email,
                     firstName: user.firstName,
@@ -5230,29 +5034,27 @@ struct EditUserView: View {
                     invitationId: invitationId,
                     organizationId: openOrgId
                 )
-                showSignUpEmailResult(problem: emailProblem, closedNote: closedNote)
+                showSignUpEmailResult(problem: emailProblem)
             } catch {
                 await MainActor.run {
                     isSendingSignUpEmail = false
                     isResendingEmail = false
-                    signUpEmailMessage = "❌ Error: \(error.localizedDescription)"
-                    resendEmailMessage = "❌ Error: \(error.localizedDescription)"
+                    signUpEmailMessage = ResendInvitation.failureText(error)
+                    resendEmailMessage = ResendInvitation.failureText(error)
                     Feedback.saved(false)
                 }
             }
         }
     }
 
-    /// `closedNote` names the earlier links a new invitation closed; nil when the open one was sent again.
-    private func showSignUpEmailResult(problem: String?, closedNote: String?) {
+    private func showSignUpEmailResult(problem: String?) {
         isSendingSignUpEmail = false
         isResendingEmail = false
         let text: String
         if let problem {
             text = "❌ The sign-up email was not sent: \(problem). Please try again."
         } else {
-            text = (["✅ Sign-up email with verification code sent successfully to \(user.email)"] + [closedNote].compactMap { $0 })
-                .joined(separator: "\n")
+            text = "✅ Sign-up email with verification code sent successfully to \(user.email)"
         }
         signUpEmailMessage = text
         resendEmailMessage = text

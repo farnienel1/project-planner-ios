@@ -58,25 +58,12 @@ struct TasksDetailView: View {
     /// account, `bookingIdsForAccount`): organisation day, one calendar month ahead, already expired included — the
     /// rows the Home badge counts (`qualificationExpiryCount`). It used to be a 30-day device-calendar window that
     /// dropped expired qualifications and found the operative by email.
-    private var qualificationExpiryBannerItems: [(id: String, title: String, subtitle: String)] {
+    private var qualificationExpiryBannerItems: [(id: String, title: String, text: String)] {
         guard userStore.isOperativeMode(), let me = userStore.currentUser else { return [] }
         let ids = labourBookingIds(for: me, operatives: operativeStore.allOperatives)
         let mine = operativeStore.allOperatives.filter { ids.contains($0.id) }
-        guard !mine.isEmpty,
-              let rows = CanonicalBusinessEngine.qualificationExpiryRows(operatives: mine.map(\.rulebookQualificationRow))
-        else { return [] }
-        return rows.sorted { $0.dayKey < $1.dayKey }.map { row in
-            let days = row.daysUntilExpiry
-            let subtitle: String
-            if days < 0 {
-                subtitle = "Expired \(-days) day\(days == -1 ? "" : "s") ago. Tell your manager when you have renewed it."
-            } else if days == 0 {
-                subtitle = "Renew today — tell your manager when complete."
-            } else {
-                subtitle = "\(days) day\(days == 1 ? "" : "s") remaining. Tell your manager when you have renewed it."
-            }
-            return (id: row.id, title: "\(row.title): \(row.qualificationName)", subtitle: subtitle)
-        }
+        guard !mine.isEmpty else { return [] }
+        return CanonicalBusinessEngine.ownQualificationReminders(operatives: mine.map(\.rulebookQualificationRow))
     }
 
     private var viewerRole: CanonicalBusinessEngine.CanonicalStaffAccountRole? {
@@ -489,7 +476,7 @@ struct TasksDetailView: View {
                         Text(item.title)
                             .font(.body.weight(.semibold))
                             .foregroundStyle(.primary)
-                        Text(item.subtitle)
+                        Text(item.text)
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -569,6 +556,11 @@ struct TasksDetailView: View {
             }
             let result = await holidayStore.approveBooking(request, approvedByUserId: uid)
             Feedback.play(result, success: .leaveApproved)
+            // Not saved (somebody else was first, or no answer): nobody is told of a decision.
+            if case .refused(let message) = result {
+                leaveRemovalError = message
+                return
+            }
             await notifyDecision(to: request, approved: true, decidedByName: name)
             await notificationService.loadNotifications()
         }
@@ -581,6 +573,7 @@ struct TasksDetailView: View {
                 // Refuse the cancellation: the leave stays approved (`holidayDecisionRecipients` is told).
                 guard await holidayStore.refuseCancellation(request) else {
                     Feedback.play(.actionRefused)
+                    leaveRemovalError = holidayStore.errorMessage ?? HolidayStore.notSavedMessage
                     return
                 }
                 Feedback.play(FeedbackDecision.leaveEvent(pendingSync: holidayStore.isPendingSync(request), success: .leaveDeclined))
@@ -597,6 +590,10 @@ struct TasksDetailView: View {
             }
             let result = await holidayStore.rejectBooking(request, rejectedByUserId: uid)
             Feedback.play(result, success: .leaveDeclined)
+            if case .refused(let message) = result {
+                leaveRemovalError = message
+                return
+            }
             let name = userStore.currentUser?.fullName ?? userStore.currentUser?.email ?? "Manager"
             await notifyDecision(to: request, approved: false, decidedByName: name)
             await notificationService.loadNotifications()

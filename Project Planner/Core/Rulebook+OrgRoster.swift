@@ -64,6 +64,22 @@ extension CanonicalBusinessEngine {
 }
 
 extension AppUser {
+    /// 1.191.0 §11 (points 89 and 90): the signed-in person in a company that is not their own is Super Admin only as its creator
+    /// (`isOrganizationSuperAdmin`), and an admin there otherwise. The mark they came with stays in their own company and
+    /// while it is not known who made this one.
+    func withSuperAdminOfOpenCompany(organizationId: String, homeOrganizationId: String?, creatorUserId: String?) -> AppUser {
+        let creator = creatorUserId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !creator.isEmpty,
+              CanonicalBusinessEngine.ownCompanyIsAnother(organizationId: organizationId, homeOrganizationId: homeOrganizationId),
+              let made = CanonicalBusinessEngine.isOrganizationSuperAdmin(
+                  viewerId: id, viewerIsSuperAdmin: false, viewerOrganizationId: homeOrganizationId,
+                  organizationId: organizationId, creatorUserId: creator
+              ) else { return self }
+        var user = self
+        user.isSuperAdmin = made && (role == .admin || permissions.adminAccess)
+        return user
+    }
+
     /// This person shown at `level` in the open organisation (`organizationLevelFor`). Only the in-memory roster row
     /// changes; their users document (another company's) is never rewritten from it.
     func atOrganizationLevel(_ level: RulebookOrgRosterLevel) -> AppUser {

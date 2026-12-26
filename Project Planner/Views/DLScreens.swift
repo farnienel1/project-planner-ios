@@ -966,10 +966,13 @@ struct DLEditDeadlineScreen: View {
         return offered.isEmpty ? tradeOptions : offered
     }
 
+    /// RULEBOOK 1.190.0 §23: the people offered, after those on this deadline who no longer are (`deadlineFormKept`), so an
+    /// edit never drops somebody unseen.
+    private var formPeople: [DLPerson] { (existing?.keptOnForm(people: people, audits: siteAudits).people ?? []) + people }
     private var livePeople: [DLPerson] { people.filter(\.isLive) }
     private var extraPeople: [DLPerson] {
         let q = extraSearch.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return people.filter { person in
+        return formPeople.filter { person in
             guard !person.isLive else { return false }
             if q.isEmpty { return true }
             return person.name.lowercased().contains(q) || person.subtitle.lowercased().contains(q)
@@ -1188,7 +1191,7 @@ struct DLEditDeadlineScreen: View {
                         .hsGutter()
                     peopleList(livePeople)
                 }
-                if !people.filter({ !$0.isLive }).isEmpty {
+                if !formPeople.filter({ !$0.isLive }).isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Add extra people")
                             .font(.system(size: 11.5, weight: .bold))
@@ -1289,7 +1292,7 @@ struct DLEditDeadlineScreen: View {
                     showingAuditPicker = true
                 } label: {
                     DLFieldRow(icon: "clipboard.fill", tint: PPColor.brand, label: "Site audit") {
-                        Text(selectedAudit?.title ?? "None — tap to attach one")
+                        Text(selectedAuditTitle ?? "None — tap to attach one")
                             .font(.system(size: 14.5, weight: .semibold))
                             .foregroundStyle(HS.ink)
                             .hsNoClip(2)
@@ -1333,6 +1336,14 @@ struct DLEditDeadlineScreen: View {
         siteAudits.first(where: { $0.id == selectedAuditId })
     }
 
+    /// The title of the site audit chosen, also of one on this deadline that is not in the list any more (`deadlineFormKept`).
+    private var selectedAuditTitle: String? {
+        guard let selectedAuditId else { return nil }
+        if let selectedAudit { return selectedAudit.title }
+        guard let existing, existing.siteAuditId == selectedAuditId else { return nil }
+        return existing.keptOnForm(people: people, audits: siteAudits).auditTitle
+    }
+
     private func hydrateFromExisting() {
         guard let e = existing else { return }
         title = e.title
@@ -1344,7 +1355,10 @@ struct DLEditDeadlineScreen: View {
         if let stored = e.due { due = stored }
         hasStart = e.start != nil
         start = e.start ?? Date()
-        selectedPersonIds = Set(e.assigneeUserIds)
+        // An id stored in other letters is the person offered (§1: ids compare without case).
+        selectedPersonIds = Set(e.assigneeUserIds.map { id in
+            people.first { $0.id.caseInsensitiveCompare(id) == .orderedSame }?.id ?? id
+        })
         isCritical = e.isCritical
         reminder = e.reminderDaysBefore != nil
         detail = e.detail ?? ""
@@ -1375,11 +1389,11 @@ struct DLEditDeadlineScreen: View {
         d.contextKind = contextKind
         d.projectId = projectId ?? d.projectId
         if d.createdByUserId.isEmpty { d.createdByUserId = createdByUserId }
-        let chosen = people.filter { selectedPersonIds.contains($0.id) }
+        let chosen = formPeople.filter { selectedPersonIds.contains($0.id) }
         d.assigneeUserIds = chosen.map(\.id)
         d.assignees = chosen.map(\.name)
         d.siteAuditId = selectedAuditId
-        d.siteAuditTitle = selectedAudit?.title
+        d.siteAuditTitle = selectedAudit?.title ?? (selectedAuditId == nil ? nil : existing?.siteAuditTitle)
         if let pickedFileName {
             d.fileName = pickedFileName
         }
@@ -1391,7 +1405,8 @@ struct DLEditDeadlineScreen: View {
                 history.insert(DLChange(at: Date(), author: authorName, kind: .assigned(to: chosen.map(\.name).joined(separator: ", "))), at: 0)
             }
             d.history = history
-        } else if let existing, Set(existing.assigneeUserIds) != selectedPersonIds, !chosen.isEmpty {
+        } else if let existing, Set(existing.assigneeUserIds.map { $0.lowercased() }) != Set(selectedPersonIds.map { $0.lowercased() }),
+                  !chosen.isEmpty {
             d.history.insert(DLChange(at: Date(), author: authorName, kind: .assigned(to: chosen.map(\.name).joined(separator: ", "))), at: 0)
         }
         if let audit = selectedAudit, existing?.siteAuditId != selectedAuditId {

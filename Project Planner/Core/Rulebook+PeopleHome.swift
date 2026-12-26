@@ -267,6 +267,25 @@ extension CanonicalBusinessEngine {
     }
 }
 
+extension CanonicalBusinessEngine {
+    /// RULEBOOK 1.190.0 §34 `ownQualificationReminders`: "Qualification reminders" above a person's own tasks, the earliest
+    /// expiry day first, by name on one day. `operatives` holds only the person's own rows. Empty when the script did not answer.
+    nonisolated static func ownQualificationReminders(
+        operatives: [[String: Any]],
+        reference: Date = Date(),
+        timeZone: String = OrganizationRulebookContext.timeZoneIdentifier
+    ) -> [(id: String, title: String, text: String)] {
+        let rows = objectRows(
+            function: "ownQualificationReminders",
+            payload: ["referenceIso": isoString(from: reference), "timeZone": timeZone, "operatives": operatives]
+        ) ?? []
+        return rows.compactMap { row in
+            guard let id = row["id"] as? String, let title = row["title"] as? String, let text = row["text"] as? String else { return nil }
+            return (id, title, text)
+        }
+    }
+}
+
 // MARK: - Tasks and deadlines (§23)
 
 extension CanonicalBusinessEngine {

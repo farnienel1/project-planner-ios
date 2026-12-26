@@ -43,6 +43,12 @@ nonisolated enum RecordWritePlan {
     }
 }
 
+/// An edit the rulebook refuses because of what is stored now; `message` is its sentence. Nothing was written.
+nonisolated struct RecordEditRefusedError: LocalizedError, Sendable {
+    let message: String
+    var errorDescription: String? { message }
+}
+
 /// An edit whose document no longer exists on the server. Final: never retried, never turned into a create.
 nonisolated struct RecordDeletedElsewhereError: LocalizedError, Sendable {
     /// `EDIT_OF_MISSING_DOCUMENT_MESSAGE`.

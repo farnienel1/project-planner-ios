@@ -467,7 +467,7 @@ nonisolated enum JobAccessContext {
     /// job-linked manager site bookings (`refreshOperativeJobIds`).
     nonisolated(unsafe) private static var readJobIds: [String] = []
     /// What `readJobIds` adds, each as last loaded for the open organisation.
-    nonisolated(unsafe) private static var managerSiteJobIds: [String] = []
+    nonisolated(unsafe) private static var managerSiteDays: [[String: String]] = []
     nonisolated(unsafe) private static var loadedTasks: [ProjectTask] = []
     nonisolated(unsafe) private static var deadlineJobIds: [String] = []
 
@@ -613,11 +613,9 @@ nonisolated enum JobAccessContext {
         refreshOperativeJobIds()
     }
 
-    /// Manager site bookings on screen: the job of each one on a project or a small work.
+    /// Manager site bookings on screen: `jobReadIds` takes the job of each one on a project or a small work.
     @MainActor static func updateOperativeJobIds(managerBookings: [ManagerSiteBooking]) {
-        managerSiteJobIds = managerBookings
-            .filter { $0.locationType == .project || $0.locationType == .smallWork }
-            .compactMap(\.storedLocationId)
+        managerSiteDays = managerBookings.map { ["locationType": $0.locationType.rawValue, "locationId": $0.storedLocationId ?? ""] }
         refreshOperativeJobIds()
     }
 
@@ -641,12 +639,12 @@ nonisolated enum JobAccessContext {
         sortedUnique(operativeJobIds + readJobIds)
     }
 
-    /// Works out `readJobIds` as web `replanOperativeJobs`: `operativeJobIds(viewer, context)` over tasks and
-    /// deadlines, plus manager site bookings. Only ever adds to the jobs of their labour bookings. Staff read whole
-    /// collections (`readsEveryBooking`), so nothing is worked out for them.
+    /// RULEBOOK 1.190.0 §17 `jobReadIds(viewer, context)`: the jobs of their own labour bookings, whatever the status, of their
+    /// days as a manager, and of their tasks and deadlines. Empty for staff, who read whole collections. Only ever adds to the
+    /// jobs of their labour bookings, which are asked for before the profile is known.
     @MainActor static func refreshOperativeJobIds() {
-        var ids = operativeJobIds
-        if let viewer = readViewer, !CanonicalBusinessEngine.readsEveryBooking(viewer) {
+        var ids: [String] = []
+        if let viewer = readViewer {
             var context = WorksListContextBuilder.context(
                 operatives: [],
                 bookings: [],
@@ -655,7 +653,9 @@ nonisolated enum JobAccessContext {
                 deadlineJobIds: deadlineJobIds
             )
             context.operatives = operativeRows.map { ["id": $0.id, "email": $0.email ?? ""] }
-            ids += CanonicalBusinessEngine.operativeJobIds(viewer: viewer, context: context) + managerSiteJobIds
+            context.bookings = operativeJobIds.map { ["projectId": $0] }
+            context.managerSiteBookings = managerSiteDays
+            ids = CanonicalBusinessEngine.jobReadIds(viewer: viewer, context: context)
         }
         let before = jobDocumentIds(enforced: false)
         readJobIds = sortedUnique(ids)
@@ -816,7 +816,7 @@ nonisolated enum JobAccessContext {
         visibleJobIds = []
         operativeJobIds = []
         readJobIds = []
-        managerSiteJobIds = []
+        managerSiteDays = []
         loadedTasks = []
         deadlineJobIds = []
     }

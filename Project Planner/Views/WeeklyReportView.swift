@@ -1134,7 +1134,7 @@ struct WeeklyReportView: View {
             subcontractorsFailed: lists.subcontractorsFailed,
             leaveFailed: lists.leaveFailed,
             bankHolidaysFailed: lists.bankHolidaysFailed,
-            payFailedNames: unreadNames,
+            payFailedNames: unreadNames + ReportReads.employmentTypeUnreadNames(users),
             timesheetsFailedNames: read.failedNames,
             payRateHistoryFailed: !payRateHistoryRead,
             clashApprovalsFailed: !clashApprovalsRead

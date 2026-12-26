@@ -257,15 +257,15 @@ class AppSettingsStore: ObservableObject {
         settings.notifications = cutOff.applied(to: settings.notifications)
     }
     
-    /// Saves exactly `options` (`scheduleOptionsWriteFields` in the backend). Nothing is merged with the
-    /// previous list, so removing a custom item removes it.
-    func updateMyScheduleOptions(_ options: MyScheduleOptions) async {
+    /// Saves what was changed from `opened`, the options as the page opened them (RULEBOOK 1.190.0 §1): removing a custom
+    /// item removes it, and one a colleague added meanwhile stays.
+    func updateMyScheduleOptions(_ options: MyScheduleOptions, opened: MyScheduleOptions) async {
         let previousOptions = settings.myScheduleOptions
         settings.myScheduleOptions = options
 
         if let backend = firebaseBackend {
             do {
-                try await backend.updateOrganizationMyScheduleOptions(options)
+                try await backend.updateOrganizationMyScheduleOptions(options, opened: opened)
                 if let saved = backend.currentOrganization?.settings.myScheduleOptions {
                     settings.myScheduleOptions = saved
                 }

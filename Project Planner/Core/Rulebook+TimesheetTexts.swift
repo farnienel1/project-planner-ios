@@ -83,7 +83,7 @@ extension CanonicalBusinessEngine {
     }
 }
 
-/// One inbox row of `timesheetSignedNotices`.
+/// One inbox row of `timesheetSignedNotices` or `timesheetDeclinedEntryNotices`.
 nonisolated struct RulebookTimesheetSignedNotice: Equatable, Sendable {
     var id: String
     var type: String
@@ -99,7 +99,17 @@ extension CanonicalBusinessEngine {
     /// RULEBOOK 1.181.0 §13 (P671) `timesheetSignedNotices(input)` (`TimesheetSignatureNotices.signedNotices`), in order.
     /// Empty when the script did not answer.
     nonisolated static func timesheetSignedNotices(_ input: [String: Any]) -> [RulebookTimesheetSignedNotice] {
-        let rows = callJSON("timesheetSignedNotices", arguments: [input]) as? [[String: Any]] ?? []
+        timesheetNoticeRows("timesheetSignedNotices", input)
+    }
+
+    /// RULEBOOK 1.190.0 §13 `timesheetDeclinedEntryNotices(input)` (`TimesheetSignatureNotices.declinedEntryNotices`). Empty
+    /// when there is nobody to tell, or the script did not answer.
+    nonisolated static func timesheetDeclinedEntryNotices(_ input: [String: Any]) -> [RulebookTimesheetSignedNotice] {
+        timesheetNoticeRows("timesheetDeclinedEntryNotices", input)
+    }
+
+    nonisolated private static func timesheetNoticeRows(_ function: String, _ input: [String: Any]) -> [RulebookTimesheetSignedNotice] {
+        let rows = callJSON(function, arguments: [input]) as? [[String: Any]] ?? []
         return rows.compactMap { row in
             guard let id = row["id"] as? String, let type = row["type"] as? String, let userId = row["userId"] as? String else { return nil }
             return RulebookTimesheetSignedNotice(

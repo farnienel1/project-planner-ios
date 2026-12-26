@@ -174,4 +174,26 @@ final class VariationLogicTests: XCTestCase {
         XCTAssertEqual(VariationTrades.toSave(typed: typed, lineTrades: [], custom: []), [])
         XCTAssertEqual(VariationTrades.toSave(typed: ["welder"], lineTrades: ["welder"], custom: []), [], "already offered")
     }
+
+    // MARK: RULEBOOK 1.190.0 §22 (owner 26 Dec)
+
+    func testLabourHoursShowTwoDecimalsAtMost() {
+        XCTAssertEqual([7.25, 7.5, 8, 7.96].map(CanonicalBusinessEngine.variationHoursText), ["7.25", "7.5", "8", "7.96"])
+    }
+
+    func testAnEmptiedQuantityOnAnOldLineIsNotOne() {
+        XCTAssertEqual(CanonicalBusinessEngine.variationMaterialQuantityTyped(" ", notANumber: nil), "1")
+        XCTAssertEqual(CanonicalBusinessEngine.variationMaterialQuantityTyped("2,5", notANumber: "1-"), "2.5")
+        let emptied = CanonicalBusinessEngine.variationMaterialQuantityTyped("", notANumber: "1-")
+        XCTAssertEqual(CanonicalBusinessEngine.variationMaterialQuantityError(emptied), "Enter the quantity as a number of at least 0.001.")
+    }
+
+    func testEachSuggestedMaterialIsThereOnceWithItsUnit() {
+        let found = CanonicalBusinessEngine.variationMaterialSuggestions(typed: "cable", catalogue: [
+            ["name": "Cable 2.5mm", "defaultUnit": "Length"], ["name": "Cable 2.5mm", "defaultUnit": "Box"],
+            ["name": "Cable clips", "defaultUnit": "Box"], ["name": "Cable tie", "defaultUnit": "Number"], ["name": "Pipe"],
+        ])
+        XCTAssertEqual(found.map(\.name), ["Cable 2.5mm", "Cable clips", "Cable tie"])
+        XCTAssertEqual(found.map(\.unit), ["m", "box", "no"])
+    }
 }

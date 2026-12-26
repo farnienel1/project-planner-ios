@@ -34,8 +34,14 @@ enum ReportReads {
         return CanonicalBusinessEngine.callJSON("weeklyReportPersonName", arguments: [row, NSNull()]) as? String ?? user.email
     }
 
-    /// Every document of `people` once, and the names of the people whose timesheets could not all be read. A person
-    /// with no timesheet is a complete read of nothing.
+    /// Who has a stored change of employment type whose day is on no calendar (`employmentTypeChangeUnread`, RULEBOOK
+    /// 1.190.0 §1): their pay cannot be worked out.
+    static func employmentTypeUnreadNames(_ users: [AppUser]) -> [String] {
+        users.filter { CanonicalBusinessEngine.employmentTypeChangeUnread($0) }.map { personName($0) }
+    }
+
+    /// Every document of `people` once, and the names of the people whose timesheets could not all be read: a sheet with a
+    /// day no calendar has counts as not read (1.190.0). A person with no timesheet is a complete read of nothing.
     static func timesheets(
         of people: [Person],
         read: (String) async throws -> [StoredReportDocument]
@@ -49,6 +55,7 @@ enum ReportReads {
                 do {
                     let rows = try await read(userId)
                     for row in rows where seenDocuments.insert(row.id).inserted { documents.append(row) }
+                    if FigureDates.anyUnread("settings", rows.map(\.data)) { failedIds.insert(userId) }
                 } catch {
                     failedIds.insert(userId)
                     NSLog("REPORT_TIMESHEETS_READ_FAILED user=%@ %@", userId, error.localizedDescription)
@@ -63,7 +70,10 @@ enum ReportReads {
     /// its own older copy. A read that failed is made again first and waited for, which is also what Retry does.
     @MainActor
     static func bookingsFailed(bookingStore: BookingStore, managerScheduleStore: ManagerScheduleStore) async -> Bool {
-        func failed() -> Bool { bookingStore.lastLoadFailed || managerScheduleStore.lastLoadFailed }
+        func failed() -> Bool {
+            bookingStore.lastLoadFailed || managerScheduleStore.lastLoadFailed
+                || PayInputsLoad.bookingDatesUnread(organizationId: bookingStore.finishedLoadOrganizationId)
+        }
         guard failed() else { return false }
         await PayInputsLoad.reloadBookings(bookingStore: bookingStore, managerScheduleStore: managerScheduleStore)
         return failed()
@@ -167,6 +177,7 @@ enum ReportReads {
         CompanyList(
             isLoaded: {
                 organizationIdsMatch(subcontractorStore.serverReadOrganizationId, firebaseBackend.currentOrganization?.firestoreDocumentId)
+                    && !StoredDateReads.hasUnread("subcontractorBookings", organizationId: firebaseBackend.currentOrganization?.firestoreDocumentId)
             },
             isLoading: { subcontractorStore.isLoading },
             load: { await subcontractorStore.loadData() }
@@ -179,6 +190,7 @@ enum ReportReads {
         CompanyList(
             isLoaded: {
                 organizationIdsMatch(holidayStore.serverReadOrganizationId, firebaseBackend.currentOrganization?.firestoreDocumentId)
+                    && !StoredDateReads.hasUnread("holidayBookings", organizationId: firebaseBackend.currentOrganization?.firestoreDocumentId)
             },
             isLoading: { holidayStore.isLoading },
             load: { await holidayStore.loadData() }

@@ -1,3 +1,4 @@
+import FirebaseFirestore
 import XCTest
 @testable import Project_Planner
 
@@ -89,6 +90,26 @@ final class PersonTimesheetLookupTests: XCTestCase {
         // Before: only `userId == U1`. Everything that read showed is still there.
         let before = documents.filter { $0.documentId.hasPrefix("timesheet_") && ($0.data["userId"] as? String) == "U1" }
         for entry in before { XCTAssertTrue(kept.contains(entry.documentId), "\(entry.documentId) dropped") }
+    }
+
+    /// RULEBOOK 1.190.0 §8 (`ownTimesheetPerPeriod`, owner 26 Dec).
+    func testAnEmptySheetNeverHidesTheSignedOneUnderAnotherId() {
+        let signed: [String: Any] = [
+            "operativeSignedAt": Timestamp(seconds: 1_790_000_000, nanoseconds: 0), "operativeSignedByName": "TEST-Pat",
+        ]
+        func opened(_ sheets: (id: String, stored: [String: Any])...) -> [String: String] {
+            PersonTimesheetLookup.otherIdSheets(sheets.map {
+                PersonTimesheetLookup.OwnSheet(
+                    period: "2026-09-16|2026-09-30", sheetUserId: $0.id, weekStart: Date(timeIntervalSince1970: 1_789_500_000), stored: $0.stored
+                )
+            }, ownId: "TEST-NEW")
+        }
+        let empty: [String: Any] = ["managerNote": "", "expenseEntries": [Any](), "__documentId": "x"]
+        XCTAssertEqual(opened(("TEST-NEW", empty), ("TEST-OLD", signed)), ["2026-09-16|2026-09-30": "TEST-OLD"])
+        XCTAssertEqual(opened(("TEST-NEW", ["managerNote": "A note"]), ("TEST-OLD", signed)), [:], "their own one has something on it")
+        XCTAssertEqual(opened(("TEST-NEW", empty), ("TEST-OLD", ["managerNote": "A note"])), [:], "the other one is not signed")
+        XCTAssertEqual(opened(("TEST-OLD", empty)), ["2026-09-16|2026-09-30": "TEST-OLD"])
+        XCTAssertEqual(opened(("TEST-NEW", empty)), [:])
     }
 
     func testAliasIdsAreAskedInChunksOfTen() {

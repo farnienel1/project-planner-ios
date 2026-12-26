@@ -1583,7 +1583,7 @@ struct SiteAuditCreateFlowView: View {
                 )
             }
             do {
-                try await SiteAuditOfflineStore.shared.enqueue(audit: audit, organizationId: orgId, draftItems: drafts)
+                try await SiteAuditOfflineStore.shared.enqueue(audit: audit, organizationId: orgId, draftItems: drafts, opened: existingAudit)
             } catch {
                 pdfTask.cancel()
                 isSubmitting = false
@@ -1697,6 +1697,12 @@ private struct SiteAuditSubmitSuccessView: View {
                                 .foregroundStyle(SiteAuditColors.danger)
                                 .multilineTextAlignment(.center)
                                 .accessibilityIdentifier("siteAuditSubmitSuccess.lastError")
+                        }
+                        if uploadState.isSaved, let auditId, let dropped = queue.droppedItemsText[auditId] {
+                            Text(dropped)
+                                .font(.footnote)
+                                .foregroundStyle(SiteAuditColors.textSecondary)
+                                .multilineTextAlignment(.center)
                         }
                         if let detail = uploadState.detailText {
                             Text(detail)

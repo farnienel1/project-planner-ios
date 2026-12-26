@@ -35,6 +35,13 @@ extension CanonicalBusinessEngine {
         constant("TYPED_MONEY_UNCLEAR_MESSAGE", as: String.self) ?? "Type the amount like 1250, 1,250 or 1,250.50."
     }
 
+    /// `timesheetReviewAmountTyped(typed)` (RULEBOOK 1.190.0 §8): what the line manager typed in the ⚙ box. `error` is
+    /// what to show, with nothing saved; an empty box has one too. The older reading when the script did not answer.
+    nonisolated static func timesheetReviewAmountTyped(_ typed: String) -> RulebookTypedMoney {
+        guard let answer = callJSON("timesheetReviewAmountTyped", arguments: [typed]) as? [String: Any] else { return typedMoney(typed) }
+        return RulebookTypedMoney(amount: (answer["amount"] as? NSNumber)?.doubleValue, error: answer["error"] as? String)
+    }
+
     /// `moneyFieldValue(typed, stored)`: `stored` is the amount the field was opened with (nil on a new form).
     nonisolated static func moneyFieldValue(_ typed: String, stored: Double?) -> RulebookMoneyValue {
         guard let stored, stored.isFinite else { return .typed(typed) }

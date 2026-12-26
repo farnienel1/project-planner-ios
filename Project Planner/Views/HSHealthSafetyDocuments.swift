@@ -281,7 +281,7 @@ struct HSOtherDocumentDetailView: View {
                     VStack(alignment: .leading, spacing: 10) {
                         HSSectionHeader(title: "Form details")
                         detailRow("Trade", document.trade ?? "General")
-                        detailRow("Category", document.category.replacingOccurrences(of: "_", with: " ").capitalized)
+                        detailRow("Category", CanonicalBusinessEngine.healthSafetyCategoryText(document.category))
                         detailRow("Uploaded", document.uploadedAt.organisationText(time: .shortened))
                         detailRow("Issuable to client", document.issuableToClient ? "Yes" : "No")
                         if let fileName = document.fileName, !fileName.isEmpty {

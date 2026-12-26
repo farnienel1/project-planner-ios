@@ -626,7 +626,7 @@ extension FirebaseBackend {
             userDocument: sharedUserData,
             membership: membershipSnap.exists ? membershipSnap.data() : nil,
             creatorUserId: creatorUserId
-        )
+        ).withSuperAdminOfOpenCompany(organizationId: orgId, homeOrganizationId: sharedUserOrganizationId, creatorUserId: creatorUserId)
         // RULEBOOK 1.88.0 §8, §11 `organizationLineManagerFields` (the `withOrganizationLineManager` rule with the
         // home company `sharedUserOrganizationId`): the line manager here is this company's own record for the
         // signed-in person (`memberLineManagers/{uid}`) when it holds one, else NONE here (empty fields; the home
@@ -723,6 +723,7 @@ extension FirebaseBackend {
                 membership: nil,
                 creatorUserId: creator
             ).carryingLegalAcceptance(from: user)
+                .withSuperAdminOfOpenCompany(organizationId: sessionOrg, homeOrganizationId: shared, creatorUserId: creator)
             // RULEBOOK 1.88.0 §8, §11: nor the home company's line manager — this company's record, else none here.
             let lineManagerRecord = await readMemberLineManagerRecord(userId: user.id, organizationId: sessionOrg)
             if let fields = CanonicalBusinessEngine.organizationLineManagerFields(

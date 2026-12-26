@@ -159,6 +159,12 @@ extension FirebaseBackend {
                     Task { @MainActor in onError(error) }
                     return
                 }
+                // RULEBOOK 1.190.0 §1: the screen adds these up and reports them, so one whose day is on no calendar is
+                // said, never left out.
+                guard !FigureDates.anyUnread("bookings", (snapshot?.documents ?? []).map { $0.data() }) else {
+                    Task { @MainActor in onError(FigureDates.unreadError) }
+                    return
+                }
                 let payload: [[String: Any]] = (snapshot?.documents ?? []).map {
                     ["id": $0.documentID, "data": FirebaseBackend.firestoreJSON($0.data())]
                 }
@@ -182,6 +188,10 @@ extension FirebaseBackend {
                         box.parts[key] = []
                         emit()
                     }
+                    return
+                }
+                guard !FigureDates.anyUnread("managerSiteBookings", (snapshot?.documents ?? []).map { $0.data() }) else {
+                    Task { @MainActor in onError(FigureDates.unreadError) }
                     return
                 }
                 let payload: [[String: Any]] = (snapshot?.documents ?? []).map {

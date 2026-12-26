@@ -254,6 +254,40 @@ enum PersonTimesheetLookup {
         return ids.first { $0 == storedUserId }
     }
 
+    /// One stored sheet of the person, for `otherIdSheets`: the pay run it belongs to and the id it is filed under.
+    struct OwnSheet {
+        let period: String
+        let sheetUserId: String
+        let weekStart: Date
+        /// The document as stored.
+        let stored: [String: Any]
+    }
+
+    /// RULEBOOK 1.190.0 §8 (`ownTimesheetPerPeriod`, owner 26 Dec): the pay runs whose sheet is opened under another id of
+    /// theirs, and that id: when there is none under their own, or that one is empty and another is signed.
+    static func otherIdSheets(_ sheets: [OwnSheet], ownId: String) -> [String: String] {
+        guard sheets.contains(where: { $0.sheetUserId != ownId }) else { return [:] }
+        let rows = sheets.map { sheet -> [String: Any] in
+            [
+                "userId": sheet.sheetUserId,
+                "weekStart": sheet.weekStart.timeIntervalSince1970 * 1000,
+                "startDayKey": sheet.period,
+                "endDayKey": "",
+                "sheet": FirebaseBackend.firestoreJSON(sheet.stored.filter { !$0.key.hasPrefix("__") && $0.key != "weeklyReportOverride" }),
+            ]
+        }
+        var listed: [String: String] = [:]
+        if let answer = CanonicalBusinessEngine.callJSON("ownTimesheetPerPeriod", arguments: [rows, ownId]) as? [[String: Any]] {
+            for row in answer {
+                if let period = row["startDayKey"] as? String, let id = row["userId"] as? String { listed[period] = id }
+            }
+        } else {
+            // The script did not answer: their own sheet wherever there is one, as before 1.190.0.
+            for sheet in sheets where listed[sheet.period] != ownId { listed[sheet.period] = sheet.sheetUserId }
+        }
+        return listed.filter { $0.value != ownId }
+    }
+
     /// Who an exported sheet is listed under (web `exportedSheetOwnerResolver`).
     struct ExportedOwner {
         let user: AppUser

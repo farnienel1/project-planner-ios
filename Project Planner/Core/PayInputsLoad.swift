@@ -69,7 +69,8 @@ enum PayInputsLoad {
         from periodStart: Date?
     ) -> (loaded: Bool, failed: Bool) {
         guard let orgId = firebaseBackend.currentOrganization?.firestoreDocumentId else { return (false, false) }
-        let failed = bookingStore.lastLoadFailed || managerScheduleStore.lastLoadFailed
+        // RULEBOOK 1.190.0 §1: a booking whose day is on no calendar could be in the period or not: not read.
+        let failed = bookingStore.lastLoadFailed || managerScheduleStore.lastLoadFailed || bookingDatesUnread(organizationId: orgId)
         let finished = !bookingStore.isLoading
             && !managerScheduleStore.isLoading
             && bookingStore.finishedLoadOrganizationId == orgId
@@ -77,6 +78,12 @@ enum PayInputsLoad {
         let covered = bookingStore.serverCoverage?.covers(organizationId: orgId, from: periodStart) == true
             && managerScheduleStore.serverCoverage?.covers(organizationId: orgId, from: periodStart) == true
         return (finished && covered && !failed, finished && failed)
+    }
+
+    /// One of the company's bookings or managers' days has a day no calendar has.
+    static func bookingDatesUnread(organizationId: String?) -> Bool {
+        StoredDateReads.hasUnread("bookings", organizationId: organizationId)
+            || StoredDateReads.hasUnread("managerSiteBookings", organizationId: organizationId)
     }
 
     /// Asks the stores for the period's bookings when the download does not reach `periodStart` (nil = the whole
@@ -94,7 +101,10 @@ enum PayInputsLoad {
         } else {
             reload = firebaseBackend.noteScheduleNeedsFullHistory()
         }
-        if retryFailed && (bookingStore.lastLoadFailed || managerScheduleStore.lastLoadFailed) { reload = true }
+        let organizationId = firebaseBackend.currentOrganization?.firestoreDocumentId
+        if retryFailed, bookingStore.lastLoadFailed || managerScheduleStore.lastLoadFailed || bookingDatesUnread(organizationId: organizationId) {
+            reload = true
+        }
         // No server-answered read covers the period yet (the last one came from cache or a narrower window): read again.
         if let orgId = firebaseBackend.currentOrganization?.firestoreDocumentId,
            !bookingStore.isLoading, !managerScheduleStore.isLoading,
@@ -316,6 +326,15 @@ enum TimesheetExportMessages {
         return "Rebuilt on \(formatter.string(from: date)) — may differ from the original export."
     }
 
+    /// RULEBOOK 1.190.0 §8 `timesheetExportSkipLines`: the people whose timesheet was no longer signed, or no longer there,
+    /// when it was read to be exported. One line per reason; none is left out in silence.
+    static func skipLines(notSigned: [String], missing: [String]) -> [String] {
+        let rows = notSigned.map { ["name": $0, "reason": "notSigned"] } + missing.map { ["name": $0, "reason": "missing"] }
+        guard !rows.isEmpty else { return [] }
+        return CanonicalBusinessEngine.callJSON("timesheetExportSkipLines", arguments: [rows]) as? [String]
+            ?? ["Not exported (\((notSigned + missing).joined(separator: ", ")))."]
+    }
+
     /// RULEBOOK 1.142.0 §8 `timesheetExportSummaryMessage`: what was exported, what was sent, what could not be sent and
     /// why — never "Export failed" once anything was stamped. Owner 21 Dec ("keep all 7", choice 5): when one pay run's
     /// email fails the message names that run and lists the runs that were sent. While every email went, the message is
@@ -329,7 +348,8 @@ enum TimesheetExportMessages {
         backupSkipped: [String],
         skipped: [String],
         stampError: String?,
-        emailRuns: [TimesheetExportEmailRun] = []
+        emailRuns: [TimesheetExportEmailRun] = [],
+        taxNumbersUnread: [String] = []
     ) -> String {
         let runs = emailRuns.contains { !$0.sent } ? emailRuns : []
         let runRows: [[String: Any]] = runs.map { run in
@@ -345,6 +365,7 @@ enum TimesheetExportMessages {
             "skipped": skipped,
             "stampError": RulebookJSON.orNull(stampError),
             "emailRuns": runRows,
+            "taxNumbersUnread": taxNumbersUnread,
         ]
         if let message = CanonicalBusinessEngine.callJSON("timesheetExportSummaryMessage", arguments: [input]) as? String {
             return message

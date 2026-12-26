@@ -6,6 +6,22 @@ import XCTest
 /// and uploading. Before, each wrote whole lists from the phone's copy, so a talk, person, document or
 /// signature another device had added since was lost. Expected values checked in node against the packed script.
 final class HealthSafetyListSaveTests: XCTestCase {
+    /// RULEBOOK 1.190.0 `healthSafetyDocumentSearch`, `healthSafetyCategoryText`: both lists search as on the website.
+    func testTheDocumentSearchAndTheCategoryWords() {
+        func rams(_ id: String, _ title: String, _ trade: String, _ file: String?) -> HSRamsDocument {
+            HSRamsDocument(id: id, title: title, trade: trade, version: 1, status: "current", uploadedAt: Date(), fileURL: nil, fileName: file, reviewDate: nil, attachedDocTitles: [])
+        }
+        let list = [rams("1", "Roof works", "Roofer", "roof.pdf"), rams("2", "Wiring", "Electrician", nil), rams("3", "Lifting", "Rigger", "ROOF-lift.pdf")]
+        XCTAssertEqual(list.matching(" roof ").map(\.id), ["1", "3"], "title and file name, any case, in the list's order")
+        XCTAssertEqual(list.matching("electric").map(\.id), ["2"])
+        XCTAssertEqual(list.matching("  ").map(\.id), ["1", "2", "3"])
+        let permit = HSOtherDocument(id: "9", title: "Permit", trade: nil, category: "site_wide", uploadedAt: Date(), fileURL: nil, fileName: nil, issuableToClient: false)
+        XCTAssertEqual([permit].matching("site_w").map(\.id), ["9"])
+        XCTAssertTrue([permit].matching("roof").isEmpty)
+        XCTAssertEqual(CanonicalBusinessEngine.healthSafetyCategoryText("site_wide"), "Site Wide")
+        XCTAssertEqual(CanonicalBusinessEngine.healthSafetyCategoryText("trade"), "Trade")
+    }
+
     private let uploadedAt = Timestamp(seconds: 1_799_000_000, nanoseconds: 997_123_000)
 
     /// The job as another device left it: Ann has signed I0, and talk I1 has just been sent to Cy.

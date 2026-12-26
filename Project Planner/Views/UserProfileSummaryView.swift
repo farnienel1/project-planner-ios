@@ -308,11 +308,12 @@ struct UserProfileSummaryView: View {
         if payVisible(person) {
             // Review of #269 item 5: while `privatePay` is on the users document may hold an old rate (or none), so
             // nothing is shown until the pay record (`payEditorRecord`) has loaded for this person.
-            let record: AppUser? = SecuritySwitchContext.privatePay
+            // 1.189.0: nor, with it off, for somebody whose own company is another one.
+            let record: AppUser? = SecuritySwitchContext.privatePay || person.otherCompanyPay != nil
                 ? payRecord.flatMap { $0.id == person.id ? $0 : nil }
                 : (payRecord ?? person)
             if let record {
-                rows.append(DetailRow(icon: "briefcase.fill", label: "Employment", value: record.employmentType.title))
+                rows.append(DetailRow(icon: "briefcase.fill", label: "Employment", value: record.employmentTypeTitle()))
                 if let elsewhere = userStore.payChangedElsewhereText(for: person) {
                     // RULEBOOK 1.184.0 §8 (P811): their rate is another company's, so it is not shown.
                     rows.append(DetailRow(icon: "sterlingsign.circle.fill", label: "Pay rate", value: elsewhere))

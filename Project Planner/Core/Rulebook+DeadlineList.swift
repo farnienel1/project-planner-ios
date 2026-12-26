@@ -193,3 +193,27 @@ extension CanonicalBusinessEngine {
         }
     }
 }
+
+extension DLDeadline {
+    /// RULEBOOK 1.190.0 §23 `deadlineFormKept`: what this deadline holds that its form has no row for: the people on it who are
+    /// no longer offered (deactivated, or gone), by the name stored with them, and the title of its site audit when that is not
+    /// in the list (nil when it is, or when there is none). An edit keeps them until somebody takes them off.
+    func keptOnForm(people: [DLPerson], audits: [DLSiteAuditRef]) -> (people: [DLPerson], auditTitle: String?) {
+        guard !assigneeUserIds.isEmpty || siteAuditId != nil else { return ([], nil) }
+        let input: [String: Any] = [
+            "item": [
+                "assigneeUserIds": assigneeUserIds, "assignees": assignees,
+                "siteAuditId": RulebookJSON.orNull(siteAuditId?.uuidString), "siteAuditTitle": RulebookJSON.orNull(siteAuditTitle),
+            ],
+            "people": people.map { ["id": $0.id] },
+            "audits": audits.map { ["id": $0.id.uuidString] },
+        ]
+        guard let answer = CanonicalBusinessEngine.callJSON("deadlineFormKept", arguments: [input]) as? [String: Any] else { return ([], nil) }
+        let rows = (answer["people"] as? [[String: Any]] ?? []).compactMap { row -> DLPerson? in
+            guard let id = row["id"] as? String else { return nil }
+            return DLPerson(id: id, name: row["name"] as? String ?? "", subtitle: row["subtitle"] as? String ?? "", isLive: false)
+        }
+        let title = (answer["audit"] as? [String: Any]).map { ($0["title"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Attached site audit" }
+        return (rows, title)
+    }
+}

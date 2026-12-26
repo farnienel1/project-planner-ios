@@ -481,6 +481,11 @@ private struct OperativeAnnualLeaveRequestsListView: View {
             } else {
                 let result = await holidayStore.approveBooking(request, approvedByUserId: uid)
                 Feedback.play(result, success: .leaveApproved)
+                // Not saved (somebody else was first, or no answer): nobody is told of a decision.
+                if case .refused(let message) = result {
+                    leaveRemovalError = message
+                    return
+                }
             }
             let approverName = userStore.currentUser?.fullName ?? userStore.currentUser?.email ?? "Admin"
             await notifyDecision(to: request, approved: true, decidedByName: approverName)
@@ -504,6 +509,7 @@ private struct OperativeAnnualLeaveRequestsListView: View {
             Task {
                 guard await holidayStore.refuseCancellation(request) else {
                     Feedback.play(.actionRefused)
+                    leaveRemovalError = holidayStore.errorMessage ?? HolidayStore.notSavedMessage
                     return
                 }
                 Feedback.play(FeedbackDecision.leaveEvent(pendingSync: holidayStore.isPendingSync(request), success: .leaveDeclined))
@@ -530,6 +536,10 @@ private struct OperativeAnnualLeaveRequestsListView: View {
         Task {
             let result = await holidayStore.rejectBooking(request, rejectedByUserId: uid)
             Feedback.play(result, success: .leaveDeclined)
+            if case .refused(let message) = result {
+                leaveRemovalError = message
+                return
+            }
             let approverName = userStore.currentUser?.fullName ?? userStore.currentUser?.email ?? "Admin"
             await notifyDecision(to: request, approved: false, decidedByName: approverName)
             await notifyAnnualLeavePeerManagers(
@@ -1691,6 +1701,11 @@ struct OperativeAnnualLeaveCalendarView: View {
         defer { isSaving = false }
         let result = await holidayStore.approveBooking(booking, approvedByUserId: uid)
         Feedback.play(result, success: .leaveApproved)
+        if case .refused(let message) = result {
+            errorMessage = message
+            showError = true
+            return
+        }
         let approverName = userStore.currentUser?.fullName ?? userStore.currentUser?.email ?? "Admin"
         await notifyDecision(to: booking, approved: true, decidedByName: approverName)
         await notifyAnnualLeavePeerManagers(
@@ -1716,6 +1731,11 @@ struct OperativeAnnualLeaveCalendarView: View {
         defer { isSaving = false }
         let result = await holidayStore.rejectBooking(booking, rejectedByUserId: uid)
         Feedback.play(result, success: .leaveDeclined)
+        if case .refused(let message) = result {
+            errorMessage = message
+            showError = true
+            return
+        }
         let approverName = userStore.currentUser?.fullName ?? userStore.currentUser?.email ?? "Admin"
         await notifyDecision(to: booking, approved: false, decidedByName: approverName)
         await notifyAnnualLeavePeerManagers(

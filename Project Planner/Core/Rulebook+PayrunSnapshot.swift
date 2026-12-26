@@ -200,6 +200,8 @@ enum PayrunSnapshotPeople {
         row["firstName"] = user.firstName
         row["surname"] = user.surname
         for (key, value) in user.overtimeEmploymentPayload { row[key] = value }
+        // RULEBOOK 1.189.0 §8: nobody chose a type here for somebody whose own company is another one ("Not set").
+        if user.employmentTypeNotChosenHere { row["employmentTypeNotChosen"] = true }
         return row
     }
 

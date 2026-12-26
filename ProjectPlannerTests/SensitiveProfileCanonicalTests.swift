@@ -78,6 +78,29 @@ final class SensitiveProfileCanonicalTests: XCTestCase {
         XCTAssertEqual(tooLong.error, "too_long")
     }
 
+    /// RULEBOOK 1.190.0 §12: Ann types the VAT number while Bo has just saved the UTR. Hers wrote the UTR back as her page had read it.
+    func testOnlyTheNumberTypedIsSent() throws {
+        var vat = SensitiveFieldDraft(), utr = SensitiveFieldDraft()
+        vat.reset(saved: "")
+        utr.reset(saved: "1111111111")
+        vat.typed = "GB2"
+        XCTAssertNil(utr.changedValue, "not touched")
+        func saving(over stored: [String: Any]?, legacy: [String: Any]? = nil) throws -> [String: String] {
+            let write = try XCTUnwrap(TaxIdsSave.fields(
+                privateDoc: stored, legacyUser: legacy, utrNumber: utr.changedValue, vatNumber: vat.changedValue, updatedByUserId: "a1"
+            ))
+            XCTAssertTrue(write.ok)
+            return write.fields
+        }
+        XCTAssertEqual(try saving(over: ["utrNumber": "2222222222", "vatNumber": ""]), ["utrNumber": "2222222222", "vatNumber": "GB2", "updatedByUserId": "a1"])
+        XCTAssertEqual(try saving(over: nil, legacy: ["utrNumber": "3333333333"])["utrNumber"], "3333333333", "still on the users document")
+        // Removed is a change: it is taken off.
+        utr.removed = true
+        XCTAssertEqual(try saving(over: ["utrNumber": "2222222222"])["utrNumber"], "")
+        vat.typed = String(repeating: "9", count: 21)
+        XCTAssertEqual(TaxIdsSave.fields(privateDoc: nil, legacyUser: nil, utrNumber: nil, vatNumber: vat.changedValue, updatedByUserId: "a1")?.ok, false)
+    }
+
     func testConstantsAndPath() {
         XCTAssertEqual(Engine.sensitiveProfileDocId, "taxIds")
         XCTAssertEqual(Engine.sensitiveHeldByAdminCopy, "Held by admin")

@@ -401,23 +401,24 @@ struct VariationEditorSheet: View {
         let query = materialComposer.name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return [] }
         if !catalogue.isEmpty {
+            // The kept search finds the best ones in a long list; the rule (1.190.0) then says what is offered of them.
             let hits = CanonicalBusinessEngine.rankMaterialRecords(
                 query: query,
                 records: catalogueRecords,
                 limit: 80,
                 cacheIdentity: catalogueSearchGeneration
             ) ?? []
-            return hits.compactMap { hit in
-                catalogue.indices.contains(hit.index) ? catalogue[hit.index] : nil
+            let found = hits.compactMap { hit -> [String: Any]? in
+                guard catalogue.indices.contains(hit.index), catalogueRecords.indices.contains(hit.index) else { return nil }
+                let record = catalogueRecords[hit.index]
+                return [
+                    "name": record.name, "brand": record.brand, "productCode": record.productCode, "category": record.category,
+                    "size": record.size, "length": record.length, "defaultUnit": catalogue[hit.index].defaultUnit.rawValue,
+                ]
             }
-            .map { ($0.name, Self.formUnit(for: $0.defaultUnit)) }
+            return CanonicalBusinessEngine.variationMaterialSuggestions(typed: query, catalogue: found)
         }
-        let names = materialNames.map { name in
-            (name: name, unit: "no")
-        }
-        return CanonicalBusinessEngine.rankedItems(names, query: query, limit: 80) { row in
-            CanonicalBusinessEngine.CanonicalMaterialRecord(name: row.name)
-        }
+        return CanonicalBusinessEngine.variationMaterialSuggestions(typed: query, catalogue: materialNames.map { ["name": $0] })
     }
 
     var body: some View {
@@ -1731,8 +1732,9 @@ struct VariationEditorSheet: View {
     private func commitMaterial() {
         let name = materialComposer.name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return }
-        let quantity = materialComposer.quantity.trimmingCharacters(in: .whitespacesAndNewlines)
-        let amount = quantity.isEmpty ? "1" : quantity
+        // The stored text of an old line being edited whose quantity is no number ("1-").
+        let notANumber = materials.first { $0.id == materialComposer.editId }.flatMap { $0.quantityValue == nil ? $0.storedText : nil }
+        let amount = CanonicalBusinessEngine.variationMaterialQuantityTyped(materialComposer.quantity, notANumber: notANumber)
         // RULEBOOK 1.52.0 §22 `variationMaterialQuantityError`: a number of at least 0.001 (three decimals).
         if let refusal = CanonicalBusinessEngine.variationMaterialQuantityError(amount) {
             errorMessage = refusal
@@ -1824,16 +1826,8 @@ struct VariationEditorSheet: View {
         CanonicalBusinessEngine.installMaterialSearchRecords(catalogueRecords, cacheIdentity: catalogueSearchGeneration)
     }
 
-    private static func formUnit(for unit: MaterialUnit) -> String {
-        switch unit {
-        case .box: return "box"
-        case .length: return "m"
-        default: return "no"
-        }
-    }
-
     private func formatHours(_ value: Double) -> String {
-        abs(value - value.rounded()) < 0.05 ? String(format: "%.0f", value) : String(format: "%.1f", value)
+        CanonicalBusinessEngine.variationHoursText(value)
     }
 
     @MainActor

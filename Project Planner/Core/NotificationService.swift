@@ -1518,6 +1518,25 @@ class NotificationService: ObservableObject {
             payChanged: payChanged,
             roster: recipientRoster
         )
+        await saveTimesheetNotices(notices, organizationId: organizationId)
+    }
+
+    /// RULEBOOK 1.190.0 §13 `timesheetDeclinedEntryNotices`, once the person's own change is saved. The id is the same
+    /// however often a sheet is saved, so nobody is told twice.
+    func notifyDeclinedEntries(person: AppUser, before: TimesheetDraft, after: TimesheetDraft, weekStart: Date, organizationId: String) async {
+        // Another company opened meanwhile: its people are not this timesheet's.
+        guard let organization = firebaseBackend?.currentOrganization,
+              organizationIdsMatch(organization.firestoreDocumentId, organizationId) else { return }
+        await saveTimesheetNotices(
+            TimesheetSignatureNotices.declinedEntryNotices(
+                subject: person, before: before, after: after, weekStart: weekStart,
+                currency: OrganizationRulebookContext.currencyCode, roster: recipientRoster
+            ),
+            organizationId: organizationId
+        )
+    }
+
+    private func saveTimesheetNotices(_ notices: [RulebookTimesheetSignedNotice], organizationId: String) async {
         for notice in notices {
             guard let id = UUID(uuidString: notice.id),
                   let type = AppNotification.NotificationType(rawValue: notice.type) else { continue }

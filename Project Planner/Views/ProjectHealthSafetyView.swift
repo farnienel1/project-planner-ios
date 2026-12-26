@@ -964,27 +964,9 @@ struct ProjectHealthSafetyView: View {
             : vm.libraryOrder.sorted(talks, id: { $0.id })
     }
 
-    private var filteredRamsDocuments: [HSRamsDocument] {
-        let search = ramsSearchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !search.isEmpty else { return vm.data.ramsDocuments }
-        return vm.data.ramsDocuments.filter { doc in
-            doc.title.localizedCaseInsensitiveContains(search)
-                || doc.trade.localizedCaseInsensitiveContains(search)
-                || doc.shownStatus.text.localizedCaseInsensitiveContains(search)
-                || (doc.fileName ?? "").localizedCaseInsensitiveContains(search)
-        }
-    }
+    private var filteredRamsDocuments: [HSRamsDocument] { vm.data.ramsDocuments.matching(ramsSearchText) }
 
-    private var filteredOtherDocuments: [HSOtherDocument] {
-        let search = otherSearchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !search.isEmpty else { return vm.data.otherDocuments }
-        return vm.data.otherDocuments.filter { doc in
-            doc.title.localizedCaseInsensitiveContains(search)
-                || (doc.trade ?? "").localizedCaseInsensitiveContains(search)
-                || doc.category.localizedCaseInsensitiveContains(search)
-                || (doc.fileName ?? "").localizedCaseInsensitiveContains(search)
-        }
-    }
+    private var filteredOtherDocuments: [HSOtherDocument] { vm.data.otherDocuments.matching(otherSearchText) }
 
     private func hsUploadedOnLabel(_ date: Date) -> String {
         "Uploaded \(date.organisationText())"
@@ -2056,7 +2038,7 @@ struct ProjectHealthSafetyView: View {
                                         .font(HSFont.cardTitle)
                                         .foregroundStyle(HS.ink)
                                         .hsNoClip(2)
-                                    Text((doc.trade ?? "General") + " · " + doc.category.replacingOccurrences(of: "_", with: " ").capitalized)
+                                    Text((doc.trade ?? "General") + " · " + CanonicalBusinessEngine.healthSafetyCategoryText(doc.category))
                                         .font(HSFont.meta)
                                         .foregroundStyle(HS.slate)
                                         .hsNoClip(1)

@@ -230,29 +230,32 @@ final class Rulebook1184Tests: XCTestCase {
 
     // MARK: 7. A rate at another company
 
-    /// Sam's own company is TEST-B, where he has £250 a day. His page here was opened without it: saving his phone number
-    /// leaves the roster's pay as it was, and a rate set here is kept.
+    /// Sam's own company is TEST-B, where he has £250 a day; here he has £180. 1.189.0: his page opened while his pay here
+    /// could not be read, so saving his phone number leaves the roster's pay as it was. Once it was read, what was saved
+    /// is what the roster holds.
     func testTheRosterKeepsThePayItHad() {
-        var listed = user("U-SAM", "Sam")
-        listed.storedOrganizationId = "TEST-B"
-        listed.dayRate = 250
-        var opened = listed
-        opened.dayRate = nil
+        var account = user("U-SAM", "Sam")
+        account.storedOrganizationId = "TEST-B"
+        account.dayRate = 250
+        let listed = account.payShown(with: ["payBasis": "day", "dayRate": 180], privatePay: false, organizationId: open)
+        var opened = account.payShown(with: nil, privatePay: false, organizationId: open)
+        opened.otherCompanyPay?.read = .failed
         var saved = opened
         saved.mobileNumber = "07000 000000"
 
-        let kept = UserStore.rosterCopy(saved: saved, opened: opened, listed: listed, organizationId: open)
-        XCTAssertEqual(kept.dayRate, 250)
+        let kept = UserStore.rosterCopy(saved: saved, opened: opened, listed: listed)
+        XCTAssertEqual(kept.dayRate, 180)
         XCTAssertEqual(kept.mobileNumber, "07000 000000")
 
-        saved.dayRate = 180
-        XCTAssertEqual(UserStore.rosterCopy(saved: saved, opened: opened, listed: listed, organizationId: open).dayRate, 180)
+        opened.otherCompanyPay?.read = .known
+        XCTAssertNil(UserStore.rosterCopy(saved: saved, opened: opened, listed: listed).dayRate, "read: he has no rate here")
 
-        saved.dayRate = nil
-        XCTAssertNil(
-            UserStore.rosterCopy(saved: saved, opened: opened, listed: listed, organizationId: "TEST-B").dayRate,
-            "somebody of the open company is what was saved"
-        )
+        var own = user("U-OWN", "Olive")
+        own.storedOrganizationId = open
+        own.dayRate = 250
+        var cleared = own
+        cleared.dayRate = nil
+        XCTAssertNil(UserStore.rosterCopy(saved: cleared, opened: own, listed: own).dayRate, "somebody of the open company is what was saved")
     }
 
     /// Manage Users says who has no rate here: a rate at another company is none, unless it can only be changed there.
