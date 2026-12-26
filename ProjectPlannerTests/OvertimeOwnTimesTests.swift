@@ -151,4 +151,19 @@ final class OvertimeOwnTimesTests: XCTestCase {
         XCTAssertFalse(text.contains("06:15–20:00"), text)
         XCTAssertTrue(text.contains("10.13h"), text)
     }
+
+    // MARK: Generate while the range is still running (owner, 26 Dec: "Add the warning")
+
+    func testTheWarningBeforeAReportOfAPeriodStillRunning() throws {
+        let running = try XCTUnwrap(CanonicalBusinessEngine.overtimeReportEarlyWarning(rangeEnd: "2026-11-25", todayKey: "2026-11-24"))
+        XCTAssertEqual(running.title, "This period hasn't ended yet")
+        XCTAssertEqual(running.message, "It runs to Wed 25 Nov. Overtime worked or changed after now won't be in this report.")
+        XCTAssertEqual(running.confirm, "Generate anyway")
+        XCTAssertEqual(running.cancel, "Cancel")
+        XCTAssertEqual(
+            CanonicalBusinessEngine.overtimeReportEarlyWarning(rangeEnd: "2026-11-25", todayKey: "2026-11-25"), running,
+            "the last day is not over"
+        )
+        XCTAssertNil(CanonicalBusinessEngine.overtimeReportEarlyWarning(rangeEnd: "2026-11-25", todayKey: "2026-11-26"))
+    }
 }

@@ -511,6 +511,14 @@ nonisolated struct OvertimeReportRows: Codable, Hashable, Sendable {
     var outOfDateNote: String
 }
 
+/// `OvertimeReportEarlyWarning` (1.194.2 §25): the words of the question before a report of a range still running.
+nonisolated struct OvertimeReportEarlyWarning: Codable, Hashable, Sendable {
+    var title: String
+    var message: String
+    var confirm: String
+    var cancel: String
+}
+
 /// 1.33.0 `OvertimeChoice`: the person's or the decider's ✓ ✕ ⚙ on one line (`overtimeChoiceAfter`). `mark` is
 /// `none` | `tick` | `cross`; `edit` holds the cog's start, finish and rate (nil rate = the organisation's).
 nonisolated struct OvertimeChoice: Codable, Hashable, Sendable {
@@ -1481,6 +1489,15 @@ extension CanonicalBusinessEngine {
         ]
         if let organization { options["organization"] = organization }
         return RulebookJSON.decode(OvertimeReportRows.self, from: callJSON("overtimeReportRows", arguments: [snapshot, options]))
+    }
+
+    /// `overtimeReportEarlyWarning({ rangeEnd, todayKey })` (1.194.2): asked before Generate while the range has not ended,
+    /// its last day included; nil once it has. `todayKey` is the organisation's day.
+    nonisolated static func overtimeReportEarlyWarning(rangeEnd: String, todayKey: String) -> OvertimeReportEarlyWarning? {
+        RulebookJSON.decode(
+            OvertimeReportEarlyWarning.self,
+            from: callJSON("overtimeReportEarlyWarning", arguments: [["rangeEnd": rangeEnd, "todayKey": todayKey]])
+        )
     }
 
     /// `reportGeneratedText({ generatedAtMs, nowMs, timeZone, generatedBy, userId, userName, generatedByName })`:
