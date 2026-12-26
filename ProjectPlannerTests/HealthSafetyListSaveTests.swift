@@ -174,4 +174,28 @@ final class HealthSafetyListSaveTests: XCTestCase {
         XCTAssertTrue(try body("saveChange").contains("if case .issueStatuses = change { return false }"))
         XCTAssertFalse(screen.contains("saveHealthSafetyData("))
     }
+
+    /// RULEBOOK 1.198.0 §1 `HEALTH_SAFETY_PAGE_FULL_MESSAGE`: a refusal because the job's document would be over 1 MiB is
+    /// said in plain words, alone; every other refusal keeps its own.
+    func testAFullPageIsSaidInPlainWords() throws {
+        func refused(_ code: Int, _ message: String, domain: String = FirestoreErrorDomain) -> NSError {
+            NSError(domain: domain, code: code, userInfo: [NSLocalizedDescriptionKey: message])
+        }
+        let invalid = FirestoreErrorCode.invalidArgument.rawValue
+        let tooBig = "Document 'organizations/org' cannot be written because its size (1,048,900 bytes) exceeds the maximum allowed size of 1,048,576 bytes."
+        XCTAssertEqual(
+            HealthSafetyPageFull.text(for: refused(invalid, tooBig)),
+            "This job's Health & Safety page is full. Nothing was saved. Please contact support."
+        )
+        XCTAssertNil(HealthSafetyPageFull.text(for: refused(invalid, "Unsupported field value")))
+        XCTAssertNil(HealthSafetyPageFull.text(for: refused(FirestoreErrorCode.permissionDenied.rawValue, "Missing or insufficient permissions.")))
+        XCTAssertNil(HealthSafetyPageFull.text(for: refused(invalid, tooBig, domain: "Other")))
+
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let screen = try String(
+            contentsOf: root.appendingPathComponent("Project Planner/Views/ProjectHealthSafetyView.swift"), encoding: .utf8
+        )
+        // Signing (three ways it can fail), a reminder, a talk or RAMS sent, and every other change.
+        XCTAssertEqual(screen.components(separatedBy: "HealthSafetyPageFull.text(for: error)").count - 1, 6)
+    }
 }

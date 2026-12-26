@@ -7,6 +7,19 @@ import Foundation
 // §1 (1.184.0, P709): what an upload stores is `newRamsDocument`, `newOtherHealthSafetyDocument` or
 // `newCompanyToolboxTalk`. An upload saves the document only: nobody is asked to sign (§39, P710).
 
+/// RULEBOOK §1 (1.198.0): a save refused because the job's Health & Safety document would be over Firestore's 1 MiB.
+nonisolated enum HealthSafetyPageFull {
+    /// `HEALTH_SAFETY_PAGE_FULL_MESSAGE` when `error` is that refusal (invalid argument, and its message names the bytes),
+    /// else nil. Shown alone: nothing was saved, and trying again gives the same answer.
+    static func text(for error: Error) -> String? {
+        let error = error as NSError
+        guard error.domain == "FIRFirestoreErrorDomain", error.code == 3,
+              error.localizedDescription.range(of: "\\bbytes\\b", options: .regularExpression) != nil else { return nil }
+        return CanonicalBusinessEngine.constant("HEALTH_SAFETY_PAGE_FULL_MESSAGE", as: String.self)
+            ?? "This job's Health & Safety page is full. Nothing was saved. Please contact support."
+    }
+}
+
 /// One new upload on a job's Health & Safety page. Its `id` is made once a press, so a save tried again stores it once.
 nonisolated struct HealthSafetyUpload: Sendable {
     nonisolated enum Kind: Sendable {

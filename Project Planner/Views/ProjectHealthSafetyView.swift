@@ -339,7 +339,7 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
         do {
             try await firebaseBackend.saveHealthSafetySignature(signature, also: others, project: project, organizationId: orgId)
         } catch {
-            errorMessage = "Your signature was not saved. \(error.localizedDescription) Try again."
+            errorMessage = HealthSafetyPageFull.text(for: error) ?? "Your signature was not saved. \(error.localizedDescription) Try again."
             return false
         }
         data.signatures = signatures
@@ -378,7 +378,8 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
                 PendingToolboxSignatureStore.shared.remove(keys: keys)
                 self.pendingSyncSignatureKeys.subtract(keys)
                 if let error {
-                    self.errorMessage = "Your signature made offline was not saved. \(error.localizedDescription) Please sign again."
+                    self.errorMessage = HealthSafetyPageFull.text(for: error)
+                        ?? "Your signature made offline was not saved. \(error.localizedDescription) Please sign again."
                     Task { await self.load(firebaseBackend: firebaseBackend, userStore: userStore) }
                 } else {
                     Task { await self.saveChange(.issueStatuses, firebaseBackend: firebaseBackend, userStore: userStore) }
@@ -386,7 +387,7 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
             }
         } catch {
             PendingToolboxSignatureStore.shared.remove(keys: keys)
-            errorMessage = "Your signature was not saved. \(error.localizedDescription) Try again."
+            errorMessage = HealthSafetyPageFull.text(for: error) ?? "Your signature was not saved. \(error.localizedDescription) Try again."
             return false
         }
         lastOrganizationId = orgId
@@ -446,7 +447,7 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
         do {
             try await firebaseBackend.saveToolboxReminder(reminder, project: project, organizationId: orgId)
         } catch {
-            errorMessage = "The reminder was not sent. \(error.localizedDescription) Try again."
+            errorMessage = HealthSafetyPageFull.text(for: error) ?? "The reminder was not sent. \(error.localizedDescription) Try again."
             return (pending.count, 0, false)
         }
         for idx in data.signatures.indices where data.signatures[idx].issueId == issueId
@@ -608,9 +609,9 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
             return result.saved || !result.notices.isEmpty ? ToolboxChangeSave(saved: true, notices: result.notices) : nil
         } catch {
             onEnd(error)
-            let reason = error.localizedDescription
+            let reason = HealthSafetyPageFull.text(for: error) ?? "Your change was not saved. \(error.localizedDescription) Try again."
             await load(firebaseBackend: firebaseBackend, userStore: userStore)
-            errorMessage = "Your change was not saved. \(reason) Try again."
+            errorMessage = reason
             return ToolboxChangeSave(saved: false)
         }
     }
@@ -854,9 +855,9 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
             // This one only ever follows a signature that is stored: "not saved" would send the person back to sign again.
             // The next signature on the job works every status out again.
             if case .issueStatuses = change { return false }
-            let reason = error.localizedDescription
+            let reason = HealthSafetyPageFull.text(for: error) ?? "Your change was not saved. \(error.localizedDescription) Try again."
             await load(firebaseBackend: firebaseBackend, userStore: userStore)
-            errorMessage = "Your change was not saved. \(reason) Try again."
+            errorMessage = reason
             return false
         }
         return true
