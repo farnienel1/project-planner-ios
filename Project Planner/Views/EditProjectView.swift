@@ -431,6 +431,7 @@ struct EditProjectView: View {
                 Spacer()
                 DatePicker("", selection: $projectStartDate, displayedComponents: .date)
                     .closesCalendarOnDayPick(projectStartDate)
+                    .environment(\.timeZone, OrganizationRulebookContext.timeZone)
                     .accessibilityIdentifier("editProject.datePicker")
                     .labelsHidden()
             }
@@ -444,6 +445,7 @@ struct EditProjectView: View {
                 Spacer()
                 DatePicker("", selection: $projectEndDate, displayedComponents: .date)
                     .closesCalendarOnDayPick(projectEndDate)
+                    .environment(\.timeZone, OrganizationRulebookContext.timeZone)
                     .accessibilityIdentifier("editProject.datePicker2")
                     .labelsHidden()
             }
@@ -455,7 +457,7 @@ struct EditProjectView: View {
     }
 
     private var durationBanner: some View {
-        let comps = Calendar.current.dateComponents([.month, .day], from: projectStartDate, to: projectEndDate)
+        let comps = OrganizationRulebookContext.calendar.dateComponents([.month, .day], from: projectStartDate, to: projectEndDate)
         let months = comps.month ?? 0
         let days = comps.day ?? 0
         return HStack(spacing: 8) {
@@ -753,8 +755,8 @@ struct EditProjectView: View {
             townCity: form.townCity,
             postcode: form.postcode,
             client: client,
-            startDate: form.startDate,
-            endDate: form.endDate,
+            startDate: savedDay(form.startDate, opened: project.startDate),
+            endDate: savedDay(form.endDate, opened: project.endDate),
             jobType: jobType,
             customJobType: form.worksType.isEmpty ? nil : form.worksType,
             manager: project.manager,
@@ -776,6 +778,12 @@ struct EditProjectView: View {
         // The stored `manager` label (a name web wrote) is kept as read, never rewritten or removed by an edit.
         job.managerName = project.managerName
         return job
+    }
+
+    /// The day left as it was stays exactly as stored (nothing is written); another day is the company's midnight.
+    static func savedDay(_ picked: Date, opened: Date) -> Date {
+        let calendar = OrganizationRulebookContext.calendar
+        return calendar.isDate(picked, inSameDayAs: opened) ? opened : calendar.startOfDay(for: picked)
     }
 
     private func hydrateManagersIfNeeded() {

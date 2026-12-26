@@ -23,8 +23,9 @@ struct CreateSmallWorksView: View {
     @State private var projectAddressLine2 = ""
     @State private var projectTownCity = ""
     @State private var projectPostcode = ""
-    @State private var projectStartDate = Date()
-    @State private var projectEndDate = Calendar.current.date(byAdding: .day, value: 7, to: Date()) ?? Date()
+    /// The company's days, whatever time zone the phone is in (guardrail 2); saved as the company's midnight, as the website.
+    @State private var projectStartDate = BookingDay.organizationToday()
+    @State private var projectEndDate = BookingDay.organizationToday(plus: 7)
     @State private var projectDescription = ""
     @State private var selectedClient: Client?
     @State private var selectedManagers: [Manager] = []
@@ -87,7 +88,7 @@ struct CreateSmallWorksView: View {
     }
 
     private var durationSummary: String {
-        let days = Calendar.current.dateComponents([.day], from: projectStartDate, to: projectEndDate).day ?? 0
+        let days = OrganizationRulebookContext.calendar.dateComponents([.day], from: projectStartDate, to: projectEndDate).day ?? 0
         return "\(max(0, days)) days"
     }
 
@@ -496,6 +497,12 @@ struct CreateSmallWorksView: View {
         .clipShape(RoundedRectangle(cornerRadius: PPMetrics.cardRadius, style: .continuous))
     }
 
+    private static var companyDayStyle: Date.FormatStyle {
+        var style = Date.FormatStyle.dateTime.weekday(.abbreviated).day().month(.abbreviated).year()
+        style.timeZone = OrganizationRulebookContext.timeZone
+        return style
+    }
+
     private func dateRow(icon: String, iconBg: Color, iconTint: Color, label: String, date: Binding<Date>) -> some View {
         HStack(spacing: 12) {
             RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -506,13 +513,14 @@ struct CreateSmallWorksView: View {
                 Text(label)
                     .font(.system(size: 11))
                     .foregroundStyle(ProjectWorksRevampColors.muted)
-                Text(date.wrappedValue, format: .dateTime.weekday(.abbreviated).day().month(.abbreviated).year())
+                Text(date.wrappedValue, format: Self.companyDayStyle)
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(ProjectWorksRevampColors.ink)
             }
             Spacer()
             DatePicker("", selection: date, displayedComponents: .date)
                 .closesCalendarOnDayPick(date.wrappedValue)
+                .environment(\.timeZone, OrganizationRulebookContext.timeZone)
                 .accessibilityIdentifier("createSmallWorks.dateRow")
                 .labelsHidden()
             Image(systemName: "chevron.right")
@@ -773,8 +781,8 @@ struct CreateSmallWorksView: View {
             townCity: projectTownCity.trimmingCharacters(in: .whitespacesAndNewlines),
             postcode: UKPostcodeText.display(projectPostcode),
             client: client,
-            startDate: projectStartDate,
-            endDate: projectEndDate,
+            startDate: OrganizationRulebookContext.calendar.startOfDay(for: projectStartDate),
+            endDate: OrganizationRulebookContext.calendar.startOfDay(for: projectEndDate),
             jobType: .smallWorks,
             customJobType: selectedJobType.isEmpty ? nil : selectedJobType,
             manager: .custom,
