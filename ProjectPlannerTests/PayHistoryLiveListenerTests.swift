@@ -58,4 +58,28 @@ final class PayHistoryLiveListenerTests: XCTestCase {
         let several = try XCTUnwrap(screens.range(of: "struct ListensWhileOpenQueriesModifier"))
         XCTAssertTrue(screens[several.upperBound...].contains("passesServerConfirmation: true"))
     }
+
+    /// The timesheet pages: somebody whose line manager changes is refused, or no longer asked for, while their sheet is
+    /// open. The rates that were read stay, for the same company and the same person signed in (web `watchWholeDayRateHistory`).
+    func testRatesReadForAnOpenSheetStayWhenTheLineManagerChanges() {
+        var read = PayHistoryRead()
+        read.answered("user|U1", rows: [(id: "H1", data: [:]), (id: "H2", data: [:])], fromCache: false, scope: "ORG|ME")
+        read.answered("user|ME", rows: [], fromCache: false, scope: "ORG|ME")
+        XCTAssertEqual(read.held("user|U1", scope: "ORG|ME")?.map(\.id), ["H1", "H2"])
+        XCTAssertEqual(read.noLongerAsked(keys: ["user|ME"], scope: "ORG|ME").map(\.id), ["H1", "H2"])
+        XCTAssertTrue(read.noLongerAsked(keys: ["user|ME", "user|U1"], scope: "ORG|ME").isEmpty)
+        XCTAssertNil(read.held("user|NEVER-READ", scope: "ORG|ME"))
+
+        // Without a signal the phone's own copy may be only some of the rows; the server's next answer counts.
+        read.answered("user|U1", rows: [], fromCache: true, scope: "ORG|ME")
+        XCTAssertEqual(read.held("user|U1", scope: "ORG|ME")?.count, 2)
+        read.answered("user|U1", rows: [(id: "H3", data: [:])], fromCache: false, scope: "ORG|ME")
+        XCTAssertEqual(read.held("user|U1", scope: "ORG|ME")?.map(\.id), ["H3"])
+
+        // Another company, or somebody else signed in: nothing of it is theirs.
+        XCTAssertNil(read.held("user|U1", scope: "ORG|SOMEBODY"))
+        XCTAssertTrue(read.noLongerAsked(keys: [], scope: "OTHER|ME").isEmpty)
+        read.answered("user|ME", rows: [], fromCache: false, scope: "OTHER|ME")
+        XCTAssertNil(read.held("user|U1", scope: "ORG|ME"))
+    }
 }

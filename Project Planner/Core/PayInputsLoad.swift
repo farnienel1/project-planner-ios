@@ -18,6 +18,35 @@ enum PayInputsLoadState: Equatable {
     case failed(String)
 }
 
+/// What each person's query of the pay-rate history last answered, for one company and one person signed in (`scope`), as
+/// web `watchWholeDayRateHistory`. Somebody whose line manager changes is no longer asked for, or is refused, while their
+/// sheet is still open: they keep the rates that were read. Without them every day of that sheet would show their present
+/// rate.
+nonisolated struct PayHistoryRead {
+    typealias Row = (id: String, data: [String: Any])
+    private var scope = ""
+    private var byQuery: [String: [Row]] = [:]
+
+    /// This phone's own copy may be only some of the rows: it never replaces what the server gave.
+    mutating func answered(_ key: String, rows: [Row], fromCache: Bool, scope: String) {
+        if self.scope != scope {
+            self.scope = scope
+            byQuery = [:]
+        }
+        if fromCache, byQuery[key] != nil { return }
+        byQuery[key] = rows
+    }
+
+    func held(_ key: String, scope: String) -> [Row]? {
+        self.scope == scope ? byQuery[key] : nil
+    }
+
+    func noLongerAsked(keys: [String], scope: String) -> [Row] {
+        guard self.scope == scope else { return [] }
+        return byQuery.filter { !keys.contains($0.key) }.sorted { $0.key < $1.key }.flatMap(\.value)
+    }
+}
+
 @MainActor
 enum PayInputsLoad {
     static let historyFailedMessage = "Pay history could not be loaded, so pay cannot be worked out. Check your connection and tap Retry."
@@ -30,7 +59,7 @@ enum PayInputsLoad {
             return (nil, .failed(organisationNotLoadedMessage))
         }
         do {
-            let history = try await firebaseBackend.loadOperativeDayRateHistory(organizationId: orgId)
+            let history = try await firebaseBackend.loadOperativeDayRateHistory(organizationId: orgId, keepsRead: true)
             return (history, .loaded)
         } catch {
             NSLog("PAY_HISTORY_LOAD_FAILED org=%@ %@", orgId, error.localizedDescription)

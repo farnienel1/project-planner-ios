@@ -168,6 +168,8 @@ class FirebaseBackend: ObservableObject {
         // (`JobAccessContext.viewerPending`), never the whole company.
         didSet { JobAccessContext.updateSignedIn(currentUser != nil) }
     }
+    /// The pay-rate history the timesheet pages have read (`loadOperativeDayRateHistory`, `keepsRead`).
+    private var payHistoryRead = PayHistoryRead()
     @Published var isLoading = false
     @Published var errorMessage: String?
     /// Why the last Add User invitation email was not sent (nil when it was): the invitation itself is created, so
@@ -10170,8 +10172,11 @@ class FirebaseBackend: ObservableObject {
     }
 
     /// `complete` (reports, RULEBOOK 1.150.0 §7, web `readOperativeDayRateHistory`): from the server, and every query must
-    /// answer — part of the history is thrown as a failure, never used as the whole.
-    func loadOperativeDayRateHistory(organizationId: String, complete: Bool = false) async throws -> OperativeDayRateHistoryCollection {
+    /// answer — part of the history is thrown as a failure, never used as the whole. `keepsRead` (the timesheet pages): see
+    /// `PayHistoryRead`.
+    func loadOperativeDayRateHistory(
+        organizationId: String, complete: Bool = false, keepsRead: Bool = false
+    ) async throws -> OperativeDayRateHistoryCollection {
         let orgRef = db.collection("organizations").document(organizationId)
         let collection = orgRef.collection("operativeDayRateHistory")
         let source: FirestoreSource = complete ? .server : .default
@@ -10190,26 +10195,42 @@ class FirebaseBackend: ObservableObject {
                     userInfo: [NSLocalizedDescriptionKey: "Pay-rate history not read: the signed-in person is not on the roster yet."]
                 )
             }
-            let queries: [Query] = ids.map { collection.whereField("userId", isEqualTo: $0) }
-                + operativeIds.map { Self.catalogueRateHistoryQuery(operativeId: $0)(orgRef) }
+            let queries: [(key: String, query: Query)] = ids.map { (key: "user|\($0)", query: collection.whereField("userId", isEqualTo: $0)) }
+                + operativeIds.map { (key: "row|\($0)", query: Self.catalogueRateHistoryQuery(operativeId: $0)(orgRef)) }
+            let scope = "\(organizationId)|\(currentUser?.uid ?? "")"
             var rows: [(id: String, data: [String: Any])] = []
             var seen = Set<String>()
             var firstError: Error?
             var failures = 0
-            for query in queries {
+            for (key, query) in queries {
                 do {
                     let snapshot = try await query.getDocuments(source: source)
+                    if keepsRead {
+                        payHistoryRead.answered(
+                            key, rows: snapshot.documents.map { (id: $0.documentID, data: $0.data()) },
+                            fromCache: snapshot.metadata.isFromCache, scope: scope
+                        )
+                    }
                     for doc in snapshot.documents where seen.insert(doc.documentID).inserted {
                         rows.append((id: doc.documentID, data: doc.data()))
                     }
                 } catch {
                     if complete { throw error }
+                    if keepsRead, let held = payHistoryRead.held(key, scope: scope) {
+                        for row in held where seen.insert(row.id).inserted { rows.append(row) }
+                        continue
+                    }
                     failures += 1
                     firstError = firstError ?? error
                     logAndReportError("⚠️ [PayHistory] one rate history query refused or failed: \(error.localizedDescription)")
                 }
             }
             if !queries.isEmpty, failures == queries.count, let firstError { throw firstError }
+            if keepsRead {
+                for row in payHistoryRead.noLongerAsked(keys: queries.map(\.key), scope: scope) where seen.insert(row.id).inserted {
+                    rows.append(row)
+                }
+            }
             return try Self.payRateHistory(fromDocuments: rows, organizationId: organizationId)
         }
     }
