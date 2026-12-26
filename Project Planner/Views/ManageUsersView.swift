@@ -4891,7 +4891,8 @@ struct EditUserView: View {
             billingSuccess = await userStore.updateUserBillingProfile(
                 userId: user.id,
                 vatNumber: vat,
-                utrNumber: utr
+                utrNumber: utr,
+                read: (utrNumber: utrDraft.saved, vatNumber: vatDraft.saved)
             )
             if billingSuccess {
                 vatDraft.reset(saved: vat)

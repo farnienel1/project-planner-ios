@@ -2015,8 +2015,11 @@ class UserStore: ObservableObject {
         }
     }
 
-    /// Saves UTR and VAT number to users/{uid}/private/taxIds. Blank clears.
-    func updateUserBillingProfile(userId: String, vatNumber: String?, utrNumber: String?) async -> Bool {
+    /// Saves UTR and VAT number to users/{uid}/private/taxIds. Blank clears. `read`: the two numbers as the screen read
+    /// them, so a change that waits on this phone can tell whether they changed meanwhile (`keptChangeDecision`).
+    func updateUserBillingProfile(
+        userId: String, vatNumber: String?, utrNumber: String?, read: (utrNumber: String, vatNumber: String)? = nil
+    ) async -> Bool {
         guard canViewSensitiveProfile(of: userId) else { return false }
         #if DEBUG
         if UITestingMode.shouldSkipNetworkBootstrap {
@@ -2034,7 +2037,9 @@ class UserStore: ObservableObject {
         #endif
         guard let firebaseBackend = firebaseBackend else { return false }
         if smartCache?.isOnline == false {
-            return queueOwnBillingProfile(userId: userId, vatNumber: vatNumber, utrNumber: utrNumber, firebaseBackend: firebaseBackend)
+            return queueOwnBillingProfile(
+                userId: userId, vatNumber: vatNumber, utrNumber: utrNumber, read: read, firebaseBackend: firebaseBackend
+            )
         }
         do {
             try await firebaseBackend.saveSensitiveProfile(userId: userId, utrNumber: utrNumber, vatNumber: vatNumber)
@@ -2063,6 +2068,7 @@ class UserStore: ObservableObject {
         userId: String,
         vatNumber: String?,
         utrNumber: String?,
+        read: (utrNumber: String, vatNumber: String)?,
         firebaseBackend: FirebaseBackend
     ) -> Bool {
         guard let signedIn = firebaseBackend.currentUser?.uid, signedIn == userId else {
@@ -2098,7 +2104,8 @@ class UserStore: ObservableObject {
             documentPath: path,
             replacesDocument: true,
             stampsWriteMetadata: false,
-            entityId: Self.billingOutboxEntityId(userId: signedIn)
+            entityId: Self.billingOutboxEntityId(userId: signedIn),
+            before: read.map { ["utrNumber": .string($0.utrNumber), "vatNumber": .string($0.vatNumber)] }
         )
         return true
     }

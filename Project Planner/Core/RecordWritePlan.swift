@@ -131,3 +131,32 @@ struct ProjectStoreChangeSet {
         }
     }
 }
+
+/// The edits of one job that are being saved, oldest first, and the last copy of it the company's data is known to have.
+/// Two edits can be on their way at once: a refused one gives way to the other, or to the stored copy when none is left.
+struct JobEditsUnderway {
+    private(set) var stored: Project
+    private(set) var waiting: [Project] = []
+
+    init(stored: Project) {
+        self.stored = stored
+    }
+
+    /// `row` is the job on the list now: a copy nobody here is saving came from the company's data. It is only put back
+    /// after a refusal. What a save compares with stays the copy the person opened: compared with this one, it would write
+    /// fields the person did not touch over somebody else's newer ones.
+    mutating func start(_ edit: Project, over row: Project) {
+        if !waiting.contains(row) { stored = row }
+        waiting.append(edit)
+    }
+
+    /// `edit` was answered. Returns the copy to show in its place when it was refused, nil when it was stored.
+    mutating func settle(_ edit: Project, reachedTheServer: Bool) -> Project? {
+        if let index = waiting.firstIndex(of: edit) { waiting.remove(at: index) }
+        guard !reachedTheServer else {
+            stored = edit
+            return nil
+        }
+        return waiting.last ?? stored
+    }
+}

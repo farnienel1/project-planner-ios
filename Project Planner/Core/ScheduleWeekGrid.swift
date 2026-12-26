@@ -197,19 +197,13 @@ enum ScheduleWeekGrid {
     }
 
     /// RULEBOOK 1.127.0 §21 (`scheduleQuickAddTarget`, `answer`): a manager or admin who is also on the Operatives list
-    /// is a labour booking on Quick Add, as in Schedule booking and on the website, so two apps never file one person
-    /// twice. Everybody else is returned as they are.
-    static func filed(
-        _ person: ScheduleWeekPerson,
-        by answer: RulebookQuickAddTarget?,
-        operatives: [Operative]
-    ) -> ScheduleWeekPerson {
-        guard answer?.collection == "bookings", !person.savesAsOperativeBooking, person.bookable else { return person }
-        let rows = operatives.filter { $0.isActive && person.operativeIds.contains($0.id) }
-        guard let row = StaffEmailIdentity.preferredOperative(rows, paidHours: { _ in 0 }) else { return person }
+    /// is a labour booking on Quick Add, as in Schedule booking and on the website, under the id the rulebook names, so
+    /// two apps never file one person twice. Everybody else is returned as they are.
+    static func filed(_ person: ScheduleWeekPerson, by answer: RulebookQuickAddTarget?) -> ScheduleWeekPerson {
+        guard let answer, answer.collection == "bookings", !person.savesAsOperativeBooking, person.bookable else { return person }
         var filed = person
         filed.savesAsOperativeBooking = true
-        filed.saveOperativeId = row.id
+        filed.saveOperativeId = Booking.internalOperativeId(for: answer.personId)
         return filed
     }
 

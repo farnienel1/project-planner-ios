@@ -174,6 +174,7 @@ class AppSettingsStore: ObservableObject {
             }
         } catch {
             errorMessage = "Failed to sync notification preferences: \(error.localizedDescription)"
+            await backend.readStoredNotificationSwitchesFromCache(userId: userId)
         }
     }
     
@@ -214,9 +215,11 @@ class AppSettingsStore: ObservableObject {
                     userId: userId,
                     fields: patch.mapValues { OfflineFieldValue.bool($0) },
                     organizationId: backend.resolvedOrganizationIdForOfflineWrites() ?? "",
-                    // A switch that was flipped had the other value.
-                    before: patch.mapValues { OfflineFieldValue.bool(!$0) }
+                    before: Self.switchesBefore(
+                        patch, stored: backend.storedNotificationSwitches.flatMap { $0.userId == userId ? $0.stored : nil }
+                    )
                 )
+                backend.noteNotificationSwitchesWritten(changedKeys, userId: userId)
             } else {
                 errorMessage = "Failed to sync notification preferences."
             }
@@ -230,6 +233,22 @@ class AppSettingsStore: ObservableObject {
             }
         }
         await saveSettingsLocallyOnly()
+    }
+
+    /// What the phone had of the switches in `patch` (`notificationPreferences.{key}`) before the change: the stored
+    /// value, and null for one that was never stored, whatever the screen shows for it. Not read yet: a switch that was
+    /// flipped had the other value.
+    static func switchesBefore(_ patch: [String: Bool], stored: [String: Any]?) -> [String: OfflineFieldValue] {
+        var before: [String: OfflineFieldValue] = [:]
+        for (path, value) in patch {
+            guard let stored else {
+                before[path] = .bool(!value)
+                continue
+            }
+            let key = path.split(separator: ".").last.map(String.init) ?? path
+            before[path] = (stored[key] as? Bool).map { OfflineFieldValue.bool($0) } ?? .null
+        }
+        return before
     }
 
     /// `settings.materialCutOff` wins over the signed-in user's notification copy.

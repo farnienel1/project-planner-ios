@@ -518,6 +518,20 @@ nonisolated struct BookingWheelTimesOnScreen: Equatable, Sendable {
     let startMinute: Int
     let endHour: Int
     let endMinute: Int
+
+    /// A slot chip was picked: what the wheels show then (nil: they stay as they are) and the times kept behind Custom.
+    /// `named` holds a named slot's own times.
+    static func afterPicking(
+        _ slot: TimeSlot,
+        from current: TimeSlot,
+        onScreen: BookingWheelTimesOnScreen,
+        kept: BookingWheelTimesOnScreen?,
+        named: BookingWheelTimesOnScreen
+    ) -> (shown: BookingWheelTimesOnScreen?, kept: BookingWheelTimesOnScreen?) {
+        let nowKept = current == .customHours ? onScreen : kept
+        guard slot == .customHours else { return (shown: named, kept: nowKept) }
+        return (shown: current == .customHours ? nil : nowKept, kept: nowKept)
+    }
 }
 
 struct OperativeCustomHoursSheet: View {
@@ -1361,21 +1375,21 @@ struct OperativeCustomHoursSheet: View {
         let onScreen = BookingWheelTimesOnScreen(
             startHour: startHour, startMinute: startMinute, endHour: endHour, endMinute: endMinute
         )
-        let wasCustom = currentSlot == .customHours
-        if wasCustom { keptCustomTimes = onScreen }
-        pickedSlot = slot
-        let shown: BookingWheelTimesOnScreen
-        if slot == .customHours {
-            guard !wasCustom, let kept = keptCustomTimes else { return }
-            shown = kept
-        } else {
+        var named = onScreen
+        if slot != .customHours {
             let times = namedSlotTimes(slot)
             let start = BookingHMTimePickerSupport.clampToQuarterHour(times.start, fallbackHour: 8, fallbackMinute: 0)
             let end = BookingHMTimePickerSupport.clampToQuarterHour(times.end, fallbackHour: 16, fallbackMinute: 30)
-            shown = BookingWheelTimesOnScreen(
+            named = BookingWheelTimesOnScreen(
                 startHour: start.hour, startMinute: start.minute, endHour: end.hour, endMinute: end.minute
             )
         }
+        let picked = BookingWheelTimesOnScreen.afterPicking(
+            slot, from: currentSlot, onScreen: onScreen, kept: keptCustomTimes, named: named
+        )
+        keptCustomTimes = picked.kept
+        pickedSlot = slot
+        guard let shown = picked.shown else { return }
         startHour = shown.startHour
         startMinute = shown.startMinute
         endHour = shown.endHour

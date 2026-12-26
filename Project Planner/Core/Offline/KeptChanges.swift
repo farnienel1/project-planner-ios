@@ -336,8 +336,9 @@ extension OfflineSyncCoordinator {
     static func keptPartialUpdateDecision(
         _ payload: OfflinePartialUpdatePayload, operation: OfflineOutboxEntry.Operation, live: [String: Any]?
     ) -> String? {
-        // A server time is written by the server: it is never the same twice.
-        let fields = payload.fields.filter { $0.value != .serverTimestamp }
+        // Who saved it and when are stamps of the save, not what the person changed: a server time is never the same
+        // twice, and the phone never had the other.
+        let fields = payload.fields.filter { $0.value != .serverTimestamp && $0.key != "updatedByUserId" }
         var after: [String: Any] = [:]
         var liveFields: [String: Any] = [:]
         for (path, value) in fields {

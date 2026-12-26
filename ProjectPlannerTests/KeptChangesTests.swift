@@ -72,6 +72,169 @@ final class KeptChangesTests: XCTestCase {
         XCTAssertTrue(store.kept.isEmpty)
     }
 
+    // MARK: The sign-outs themselves
+
+    /// The phone's own queue with one change of TEST-a and one another account left in it; both are taken away again.
+    private func sharedQueueOfTwo() -> OfflineOutboxStore {
+        let shared = OfflineOutboxStore.shared
+        shared.clearAll()
+        queueLeave(shared, id: "TEST-shared-a", userId: "TEST-a", organizationId: "test-org")
+        queueLeave(shared, id: "TEST-shared-b", userId: "TEST-b", organizationId: "test-org")
+        addTeardownBlock {
+            await MainActor.run {
+                OfflineOutboxStore.shared.signedOutByPerson(userId: "TEST-a")
+                OfflineOutboxStore.shared.signedOutByPerson(userId: "TEST-b")
+            }
+        }
+        return shared
+    }
+
+    private func keptTestIds(_ store: OfflineOutboxStore) -> Set<String> {
+        Set(store.kept.map(\.entityId).filter { $0.hasPrefix("TEST-shared-") })
+    }
+
+    private func backend() -> FirebaseBackend {
+        let backend = FirebaseBackend()
+        Self.retained.append(backend)
+        return backend
+    }
+
+    func testTheAppsSignOutKeepsAndCountsTheirOwnAndLeavesAnotherAccounts() throws {
+        let shared = sharedQueueOfTwo()
+        let backend = backend()
+        backend.clearDeviceQueuesOnSignOut(draftsOfUserId: "TEST-a", keepDrafts: true)
+        XCTAssertEqual(backend.keptChangesAtLastSignOut, 1, "only their own is counted on the sign-in page")
+        XCTAssertTrue(shared.entries.isEmpty)
+        XCTAssertEqual(keptTestIds(shared), ["TEST-shared-a", "TEST-shared-b"])
+        XCTAssertNotNil(try XCTUnwrap(shared.kept.first { $0.entityId == "TEST-shared-a" }).keptSinceMs, "the 30 days run")
+    }
+
+    func testAChosenSignOutRemovesTheirOwnAndLeavesAnotherAccounts() {
+        let shared = sharedQueueOfTwo()
+        let backend = backend()
+        backend.clearDeviceQueuesOnSignOut(draftsOfUserId: "TEST-a", keepDrafts: false)
+        XCTAssertEqual(backend.keptChangesAtLastSignOut, 0)
+        XCTAssertTrue(shared.entries.isEmpty)
+        XCTAssertEqual(keptTestIds(shared), ["TEST-shared-b"])
+    }
+
+    /// Firebase ends the session while the account is being deleted, so their changes were put aside and the sign-out that
+    /// follows knows nobody.
+    func testADeletedAccountLeavesNothingWaiting() async throws {
+        let shared = sharedQueueOfTwo()
+        let backend = backend()
+        shared.signedOutByApp(userId: "TEST-a")
+        await DeleteMyAccountView.clearThisPhone(of: "TEST-a")
+        backend.clearDeviceQueuesOnSignOut(draftsOfUserId: nil, keepDrafts: false)
+        XCTAssertTrue(shared.entries.isEmpty)
+        XCTAssertEqual(keptTestIds(shared), ["TEST-shared-b"], "another account's stay for them")
+        XCTAssertEqual(backend.keptChangesAtLastSignOut, 0)
+
+        // The session was still there: their changes were still in the queue.
+        queueLeave(shared, id: "TEST-shared-a", userId: "TEST-a", organizationId: "test-org")
+        await DeleteMyAccountView.clearThisPhone(of: "TEST-a")
+        XCTAssertTrue(shared.entries.isEmpty)
+        XCTAssertEqual(keptTestIds(shared), ["TEST-shared-b"])
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Project Planner/Views/DeleteMyAccountView.swift")
+        XCTAssertTrue(try String(contentsOf: root, encoding: .utf8).contains("await Self.clearThisPhone(of: uid)"))
+    }
+
+    /// Firebase may have dropped the account before the app signs out: the last one signed in on this phone is used.
+    func testTheLastSignedInAccountIsKnownWithoutFirebase() throws {
+        let key = "cached_organizationOwnerUserId"
+        let before = UserDefaults.standard.string(forKey: key)
+        defer { UserDefaults.standard.set(before, forKey: key) }
+        let backend = backend()
+        UserDefaults.standard.set(" TEST-a ", forKey: key)
+        XCTAssertEqual(backend.lastSignedInUserId, "TEST-a")
+        UserDefaults.standard.removeObject(forKey: key)
+        XCTAssertNil(backend.lastSignedInUserId)
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Project Planner")
+        let source = try String(contentsOf: root.appendingPathComponent("FirebaseBackend.swift"), encoding: .utf8)
+        XCTAssertTrue(source.contains("auth.currentUser?.uid ?? (keepDrafts ? lastSignedInUserId : nil)"))
+        let question = try String(contentsOf: root.appendingPathComponent("Views/SignOutConfirmation.swift"), encoding: .utf8)
+        XCTAssertTrue(question.contains("if PendingSyncCount.sendable > 0 {"), "Sync now only with something it can send")
+    }
+
+    /// A queue saved by the version before this one has none of the new fields.
+    func testAnOlderQueueIsStillRead() throws {
+        let store = store()
+        store.enqueueOwnNotificationToggles(
+            userId: "TEST-a", fields: ["notificationPreferences.materials": .bool(false)], organizationId: "test-org"
+        )
+        let saved = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(store.entries)) as? [[String: Any]])
+        let row = try XCTUnwrap(saved.first)
+        XCTAssertNil(row["keptSinceMs"])
+        XCTAssertNil(row["keptThroughSignOut"])
+        let payload = try XCTUnwrap(Data(base64Encoded: try XCTUnwrap(row["payload"] as? String)))
+        let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: payload) as? [String: Any])
+        XCTAssertNil(fields["before"])
+
+        let read = try JSONDecoder().decode([OfflineOutboxEntry].self, from: JSONSerialization.data(withJSONObject: saved))
+        XCTAssertEqual(read.map(\.entityId), ["notifications_TEST-a"])
+        XCTAssertNil(read.first?.keptSinceMs)
+        XCTAssertNil(read.first?.keptThroughSignOut)
+        let old = try JSONDecoder().decode(OfflinePartialUpdatePayload.self, from: payload)
+        XCTAssertNil(old.before)
+        // What the phone had is not known, so it is never written over the server's.
+        XCTAssertEqual(
+            OfflineSyncCoordinator.keptPartialUpdateDecision(
+                old, operation: .saveOwnNotificationToggles, live: ["notificationPreferences": ["materials": true]]
+            ),
+            "refuseChanged"
+        )
+    }
+
+    // MARK: Tax numbers and switches
+
+    func testKeptTaxNumbersAreSentOverWhatThePhoneHadOnly() throws {
+        let store = store()
+        func queue(_ utr: String, before: String) {
+            store.enqueueOwnProfileFields(
+                userId: "TEST-a",
+                fields: [
+                    "utrNumber": .string(utr), "vatNumber": .string(""), "updatedByUserId": .string("TEST-a"),
+                    "updatedAt": .serverTimestamp,
+                ],
+                organizationId: "test-org", documentPath: "users/TEST-a/private/taxIds", replacesDocument: true,
+                stampsWriteMetadata: false, entityId: UserStore.billingOutboxEntityId(userId: "TEST-a"),
+                before: ["utrNumber": .string(before), "vatNumber": .string("")]
+            )
+        }
+        queue("222", before: "111")
+        queue("333", before: "222")
+        XCTAssertEqual(store.entries.count, 1)
+        let payload = try JSONDecoder().decode(
+            OfflinePartialUpdatePayload.self, from: try XCTUnwrap(store.entries.first).payload
+        )
+        XCTAssertEqual(payload.before?["utrNumber"], .string("111"), "the first change keeps what was stored")
+        func decision(_ live: [String: Any]?) -> String? {
+            OfflineSyncCoordinator.keptPartialUpdateDecision(payload, operation: .saveOwnProfileFields, live: live)
+        }
+        XCTAssertEqual(decision(["utrNumber": "111", "vatNumber": "", "updatedByUserId": "TEST-admin"]), "send")
+        XCTAssertEqual(decision(["utrNumber": "444", "vatNumber": "", "updatedByUserId": "TEST-a"]), "refuseChanged")
+        XCTAssertEqual(decision(["utrNumber": "333", "vatNumber": "", "updatedByUserId": "TEST-admin"]), "alreadySaved")
+        XCTAssertEqual(decision(nil), "send", "none stored yet")
+    }
+
+    func testASwitchNeverStoredStaysMissingInWhatThePhoneHad() {
+        let path = "notificationPreferences.materials"
+        XCTAssertEqual(AppSettingsStore.switchesBefore([path: false], stored: [:]), [path: .null])
+        XCTAssertEqual(AppSettingsStore.switchesBefore([path: false], stored: ["materials": true]), [path: .bool(true)])
+        XCTAssertEqual(AppSettingsStore.switchesBefore([path: false], stored: nil), [path: .bool(true)])
+        let toggle = OfflinePartialUpdatePayload(
+            documentPath: "users/TEST-a", fields: [path: .bool(false)], isCreate: false, userId: "TEST-a",
+            before: AppSettingsStore.switchesBefore([path: false], stored: [:])
+        )
+        func decision(_ live: [String: Any]) -> String? {
+            OfflineSyncCoordinator.keptPartialUpdateDecision(toggle, operation: .saveOwnNotificationToggles, live: live)
+        }
+        XCTAssertEqual(decision(["firstName": "TEST"]), "send", "still never stored")
+        XCTAssertEqual(decision(["notificationPreferences": ["materials": true]]), "refuseChanged", "set on another device since")
+    }
+
     func testTheWordsUnderTheReason() {
         XCTAssertNil(CanonicalBusinessEngine.waitingChangesKeptText(count: 0))
         XCTAssertEqual(

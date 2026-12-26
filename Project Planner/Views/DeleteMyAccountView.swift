@@ -220,7 +220,7 @@ struct DeleteMyAccountView: View {
                     firebaseBackend.clearLocalOrganizationCache()
                 },
                 clearPersistence: { uid in
-                    await PersistenceService().clearUserData(for: uid)
+                    await Self.clearThisPhone(of: uid)
                 },
                 signOut: {
                     AppSignOut.perform(firebaseBackend: firebaseBackend, userStore: userStore)
@@ -243,6 +243,13 @@ struct DeleteMyAccountView: View {
             }
             Feedback.saved(refusal: result.failureMessage)
         }
+    }
+
+    /// What this phone still holds of a deleted account. Firebase may have ended the session before the sign-out below:
+    /// then their waiting changes were put aside for them (`signedOutByApp`), and the sign-out no longer knows whose.
+    static func clearThisPhone(of userId: String) async {
+        OfflineOutboxStore.shared.signedOutByPerson(userId: userId)
+        await PersistenceService().clearUserData(for: userId)
     }
 
     /// After an ambiguous delete response. A nil user, or reload / token refresh failing with

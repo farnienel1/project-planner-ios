@@ -1712,8 +1712,7 @@ struct ProjectDetailView: View {
                     organizationId: firebaseBackend.currentOrganization?.firestoreDocumentId,
                     users: userStore.organizationUsers,
                     operatives: operativeStore.allOperatives
-                ),
-                operatives: operativeStore.allOperatives
+                )
             )
             let target = ScheduleWeekGrid.saveTarget(for: person, jobType: project.isSmallWorksDocument ? .smallWorks : .catA)
             guard schedulingTapAction(.emptyDay(saveTarget: target)) == .quickAdd else { return }
@@ -1818,10 +1817,14 @@ struct ProjectDetailView: View {
         case .operativeBookings(let operativeId):
             // A catalogue row, else the operative-level account itself (booked under its users id, web #262), when
             // the rulebook counts that id as the account's (`bookingIdsForAccount`).
-            let accountRow = request.person.saveUserId
-                .flatMap { id in userStore.organizationUsers.first { $0.id == id } }
-                .flatMap { user in AccountLabourBooking.bookingOperative(for: user, operatives: operativeStore.allOperatives) }
-                .flatMap { row in row.id == operativeId ? row : nil }
+            let accounts: [AppUser?] = [
+                request.person.saveUserId.flatMap { id in userStore.organizationUsers.first { $0.id == id } },
+                AccountLabourBooking.account(forOperativeId: operativeId, users: userStore.organizationUsers),
+            ]
+            let accountRow: Operative? = accounts
+                .compactMap { $0 }
+                .compactMap { AccountLabourBooking.bookingOperative(for: $0, operatives: operativeStore.allOperatives) }
+                .first { $0.id == operativeId }
             guard let operative = operativeStore.allOperatives.first(where: { $0.id == operativeId }) ?? accountRow else {
                 Feedback.play(.actionRefused)
                 return "No operative profile is linked to this person."
@@ -3482,9 +3485,8 @@ private struct ProjectVisibilitySettingsView: View {
             project.hiddenOperativeUserIds.remove(user.id)
         }
         Task {
-            await projectStore.updateProject(project, editedFrom: opened)
-            // Local result: `updateProject` does not report a failed write.
-            Feedback.saved(true)
+            let saved = await projectStore.updateProject(project, editedFrom: opened)
+            Feedback.saved(saved)
         }
     }
 }

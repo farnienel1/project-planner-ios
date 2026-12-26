@@ -289,6 +289,9 @@ class FirebaseBackend: ObservableObject {
     var isRecoveringOrganizationLink = false
     /// How many of this person's waiting changes the last sign-out the app made kept on this phone.
     private(set) var keptChangesAtLastSignOut = 0
+    /// The signed-in person's notification switches as they are stored, read raw: one never stored is not in it (the
+    /// screen shows the default). Nil until they were read.
+    private(set) var storedNotificationSwitches: (userId: String, stored: [String: Any])?
     /// De-duplicates `organizationDidLoad` broadcasts for the same org within a short window.
     private var lastOrganizationDidLoadBroadcastOrgId: String?
     private var lastOrganizationDidLoadBroadcastAt: Date?
@@ -776,6 +779,10 @@ class FirebaseBackend: ObservableObject {
                     NotificationCenter.default.post(name: .userDidSignIn, object: user.email)
                 } else {
                     print("Firebase user signed out.")
+                    if !OfflineOutboxStore.shared.entries.isEmpty {
+                        // Firebase ended the session itself, with nobody asked: kept as at any sign-out the app makes.
+                        self.keptChangesAtLastSignOut = OfflineOutboxStore.shared.signedOutByApp(userId: self.lastSignedInUserId ?? "")
+                    }
                     self.stopOrganizationDocumentListener()
                     self.organizationHasFirestoreMyScheduleOptions = false
                     self.currentOrganization = nil
@@ -1108,8 +1115,10 @@ class FirebaseBackend: ObservableObject {
         // Site audit drafts: a sign-out the person chose was warned (`SignOutConfirmation`) and removes their drafts;
         // a forced one keeps them (only they ever list them), so an audit they submitted that had not uploaded yet is
         // offered again when they sign back in.
-        let signedOutUserId = auth.currentUser?.uid
         let keepDrafts = reason != .userRequested
+        // Firebase may have dropped the account already when the app signs somebody out: then it is the last one that was
+        // signed in on this phone, so what waits stays theirs, is counted and its 30 days start.
+        let signedOutUserId = auth.currentUser?.uid ?? (keepDrafts ? lastSignedInUserId : nil)
         if reason == .userRequested {
             // Still signed in: stop audits uploading and delete the photos they already uploaded (as web).
             await SiteAuditOfflineStore.shared.stopUploadsAndDiscardPhotosForChosenSignOut(firebaseBackend: self)
@@ -1448,6 +1457,13 @@ class FirebaseBackend: ObservableObject {
             organization.name,
             cachedOrganizationName(matching: organization.firestoreDocumentId)
         ]) ?? parsed
+    }
+
+    /// The account that last signed in on this phone (`prepareRememberedOrganizationOwner`); nil when none is known.
+    var lastSignedInUserId: String? {
+        let id = UserDefaults.standard.string(forKey: organizationOwnerUserIdKey)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return id.isEmpty ? nil : id
     }
 
     /// Clears `cached_organizationId` only when a different account is about to use this device.
@@ -6103,6 +6119,7 @@ class FirebaseBackend: ObservableObject {
     /// Loads per-user notification preferences from `users/{userId}.notificationPreferences`.
     func loadUserNotificationPreferences(userId: String) async throws -> NotificationSettings? {
         let doc = try await db.collection("users").document(userId).getDocument(source: .server)
+        noteStoredNotificationSwitches(of: doc, userId: userId)
         guard doc.exists, let data = doc.data(),
               let raw = data["notificationPreferences"] as? [String: Any] else {
             return nil
@@ -6126,6 +6143,27 @@ class FirebaseBackend: ObservableObject {
             }
         }
         try await db.collection("users").document(userId).updateData(data)
+        noteNotificationSwitchesWritten(keys, userId: userId)
+    }
+
+    /// No signal: the switches as this phone last read them.
+    func readStoredNotificationSwitchesFromCache(userId: String) async {
+        guard storedNotificationSwitches?.userId != userId,
+              let doc = try? await db.collection("users").document(userId).getDocument(source: .cache) else { return }
+        noteStoredNotificationSwitches(of: doc, userId: userId)
+    }
+
+    private func noteStoredNotificationSwitches(of doc: DocumentSnapshot, userId: String) {
+        guard doc.exists, let data = doc.data() else { return }
+        storedNotificationSwitches = (userId: userId, stored: data["notificationPreferences"] as? [String: Any] ?? [:])
+    }
+
+    /// Switches this phone saved or queued are what the next change of them starts from.
+    func noteNotificationSwitchesWritten(_ keys: [String: Bool], userId: String) {
+        guard let known = storedNotificationSwitches, known.userId == userId else { return }
+        var stored = known.stored
+        for (key, value) in keys { stored[key] = value }
+        storedNotificationSwitches = (userId: userId, stored: stored)
     }
 
     private func notificationSettingsFromFirestore(_ data: [String: Any]) -> NotificationSettings {

@@ -1051,7 +1051,8 @@ final class OfflineOutboxStore: ObservableObject {
         documentPath: String? = nil,
         replacesDocument: Bool = false,
         stampsWriteMetadata: Bool = true,
-        entityId: String? = nil
+        entityId: String? = nil,
+        before: [String: OfflineFieldValue]? = nil
     ) {
         enqueuePartialUpdate(
             operation: .saveOwnProfileFields,
@@ -1061,7 +1062,8 @@ final class OfflineOutboxStore: ObservableObject {
             userId: userId,
             organizationId: organizationId,
             entityId: entityId ?? "profile_\(userId)",
-            stampsWriteMetadata: stampsWriteMetadata
+            stampsWriteMetadata: stampsWriteMetadata,
+            before: before
         )
     }
 

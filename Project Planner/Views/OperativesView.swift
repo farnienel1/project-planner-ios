@@ -72,6 +72,11 @@ struct OperativesView: View {
             guard !fields.isEmpty else { return pickerCases }
             return pickerCases.filter { fields.contains($0.rawValue) }
         }()
+
+        /// A filter typed on another tab that Pending does not offer leaves everybody in there (`peopleFilter`, `pending`).
+        static func filters(_ type: FilterType, typed: String, on segment: UserRosterSegment) -> Bool {
+            !typed.isEmpty && (segment != .pending || pendingCases.contains(type))
+        }
     }
     
     var body: some View {
@@ -234,7 +239,7 @@ struct OperativesView: View {
     }
 
     private func operativeUserPassesTextFilter(_ user: AppUser) -> Bool {
-        guard !filterText.isEmpty else { return true }
+        guard FilterType.filters(selectedFilterType, typed: filterText, on: rosterSegment) else { return true }
         switch selectedFilterType {
         case .firstName:
             return user.firstName.localizedCaseInsensitiveContains(filterText)

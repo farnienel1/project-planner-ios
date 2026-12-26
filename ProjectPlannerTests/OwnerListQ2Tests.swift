@@ -82,6 +82,129 @@ final class OwnerListQ2Tests: XCTestCase {
         XCTAssertTrue(try source("Views/OrgSitesMapView.swift").contains("The pin was not saved. Try again."))
     }
 
+    /// No company is open here, so the save is refused. The job stands as it was: the next try has the pin to write again,
+    /// and the job is still one without a place.
+    func testARefusedPinPutsTheJobBackAsItWas() async {
+        let store = ProjectStore()
+        let stood = job("C510", "TEST-No address", address: "", client: "TEST-Acme")
+        let other = job("C511", "TEST-Other", address: "1 High Street", client: "TEST-Acme")
+        store.projects = [stood, other]
+        var pinned = stood
+        pinned.latitude = 53.79
+        pinned.longitude = -1.54
+        pinned.usesMapPinForLocation = true
+        for _ in 1...2 {
+            let saved = await store.updateProject(pinned, editedFrom: stood)
+            XCTAssertFalse(saved, "Refused the second time too, never \"saved\"")
+            XCTAssertEqual(store.projects, [stood, other])
+        }
+        XCTAssertNil(store.projects.first?.latitude)
+    }
+
+    /// The saves of one test, answered when the test says so.
+    @MainActor
+    private final class Saves {
+        var asked: [(previous: Project?, answer: CheckedContinuation<String?, Never>)] = []
+
+        func wait(for count: Int) async throws {
+            for _ in 0..<400 where asked.count < count { try await Task.sleep(nanoseconds: 5_000_000) }
+            guard asked.count >= count else { throw URLError(.timedOut) }
+        }
+    }
+
+    /// Two edits of one job on their way at once, the second made on top of the first, answered in `order` (0 the first).
+    /// Returns what the list shows after each answer, and what each edit was told.
+    private func twoEdits(
+        order: [Int], refused: Set<Int>
+    ) async throws -> (shown: [String], saved: [Bool]) {
+        let store = ProjectStore()
+        let saves = Saves()
+        store.workWriteTestSeam = { _, previous in
+            await withCheckedContinuation { saves.asked.append((previous: previous, answer: $0)) }
+        }
+        let stood = job("C512", "TEST-Two edits", address: "", client: "TEST-Acme")
+        var pinned = stood
+        pinned.latitude = 53.79
+        pinned.longitude = -1.54
+        pinned.usesMapPinForLocation = true
+        var renamed = pinned
+        renamed.siteName = "TEST-Two edits, renamed"
+        let first = pinned, second = renamed
+        store.projects = [stood]
+        let one = Task { await store.updateProject(first, editedFrom: stood) }
+        try await saves.wait(for: 1)
+        let two = Task { await store.updateProject(second, editedFrom: first) }
+        try await saves.wait(for: 2)
+
+        var shown: [String] = []
+        for index in order {
+            saves.asked[index].answer.resume(returning: refused.contains(index) ? "TEST-Refused" : nil)
+            _ = await (index == 0 ? one : two).value
+            let row = store.projects.first
+            shown.append(row == stood ? "stored" : row == first ? "first" : row == second ? "second" : "other")
+        }
+        XCTAssertEqual(saves.asked[1].previous, first, "Compared with the copy it was opened on")
+        return (shown: shown, saved: [await one.value, await two.value])
+    }
+
+    func testTwoEditsOfOneJobBothRefusedPutTheStoredJobBack() async throws {
+        let inOrder = try await twoEdits(order: [0, 1], refused: [0, 1])
+        XCTAssertEqual(inOrder.shown, ["second", "stored"])
+        XCTAssertEqual(inOrder.saved, [false, false])
+        let turned = try await twoEdits(order: [1, 0], refused: [0, 1])
+        XCTAssertEqual(turned.shown, ["first", "stored"], "The first is still on its way")
+    }
+
+    func testTheFirstEditRefusedAndTheSecondStoredShowsTheSecond() async throws {
+        let inOrder = try await twoEdits(order: [0, 1], refused: [0])
+        XCTAssertEqual(inOrder.shown, ["second", "second"])
+        XCTAssertEqual(inOrder.saved, [false, true])
+        let turned = try await twoEdits(order: [1, 0], refused: [0])
+        XCTAssertEqual(turned.shown, ["second", "second"])
+        let secondRefused = try await twoEdits(order: [0, 1], refused: [1])
+        XCTAssertEqual(secondRefused.shown, ["second", "first"], "Back to the first, which is stored")
+    }
+
+    /// The first edit is still on its way, another phone changes the job, and the second edit was opened before that: only
+    /// what the person changed is written, never the older name.
+    func testAnEditOpenedBeforeSomebodyElsesChangeIsComparedWithWhatWasOpened() async throws {
+        let store = ProjectStore()
+        let saves = Saves()
+        store.workWriteTestSeam = { _, previous in
+            await withCheckedContinuation { saves.asked.append((previous: previous, answer: $0)) }
+        }
+        let opened = job("C513", "TEST-Old name", address: "", client: "TEST-Acme")
+        var pinned = opened
+        pinned.latitude = 53.79
+        pinned.longitude = -1.54
+        pinned.usesMapPinForLocation = true
+        var elsewhere = opened
+        elsewhere.siteName = "TEST-New name"
+        var noted = opened
+        noted.notes = "TEST-Note"
+        let first = pinned, second = noted
+        store.projects = [opened]
+        let one = Task { await store.updateProject(first, editedFrom: opened) }
+        try await saves.wait(for: 1)
+        store.projects = [elsewhere]
+        let two = Task { await store.updateProject(second, editedFrom: opened) }
+        try await saves.wait(for: 2)
+        XCTAssertEqual(saves.asked[1].previous, opened)
+        saves.asked[1].answer.resume(returning: "TEST-Refused")
+        _ = await two.value
+        XCTAssertEqual(store.projects, [first], "The first is still on its way")
+        saves.asked[0].answer.resume(returning: "TEST-Refused")
+        _ = await one.value
+        XCTAssertEqual(store.projects, [elsewhere], "Back to the newest stored copy")
+    }
+
+    func testARefusedVisibleToSwitchDoesNotSaySaved() throws {
+        XCTAssertTrue(
+            try source("Views/ProjectDetailView.swift")
+                .contains("let saved = await projectStore.updateProject(project, editedFrom: opened)\n            Feedback.saved(saved)")
+        )
+    }
+
     // MARK: 52. A qualification
 
     func testAQualificationThatWasNotSavedSaysSoAndLeavesTheList() async throws {
@@ -104,6 +227,38 @@ final class OwnerListQ2Tests: XCTestCase {
         XCTAssertEqual(OperativeDayBookingChoice.openedByCustom(morning, kept: custom), custom)
         XCTAssertEqual(OperativeDayBookingChoice.openedByCustom(morning, kept: nil), morning)
         XCTAssertEqual(OperativeDayBookingChoice.openedByCustom(custom, kept: morning), custom)
+    }
+
+    /// The edit sheet's chips (`selectSlot` does what `afterPicking` answers).
+    func testTheEditSheetPutsTheTypedTimesBackUnderCustom() throws {
+        func times(_ start: Int, _ end: Int) -> BookingWheelTimesOnScreen {
+            BookingWheelTimesOnScreen(startHour: start, startMinute: 15, endHour: end, endMinute: 45)
+        }
+        let typed = times(9, 14)
+        let morning = times(8, 12)
+        let toMorning = BookingWheelTimesOnScreen.afterPicking(.morning, from: .customHours, onScreen: typed, kept: nil, named: morning)
+        XCTAssertEqual(toMorning.shown, morning)
+        XCTAssertEqual(toMorning.kept, typed)
+        let fullDay = times(8, 16)
+        let toFullDay = BookingWheelTimesOnScreen.afterPicking(
+            .fullDay, from: .morning, onScreen: morning, kept: toMorning.kept, named: fullDay
+        )
+        XCTAssertEqual(toFullDay.kept, typed, "Another chip keeps them too")
+        let back = BookingWheelTimesOnScreen.afterPicking(
+            .customHours, from: .fullDay, onScreen: fullDay, kept: toFullDay.kept, named: fullDay
+        )
+        XCTAssertEqual(back.shown, typed)
+        let again = BookingWheelTimesOnScreen.afterPicking(.customHours, from: .customHours, onScreen: typed, kept: nil, named: typed)
+        XCTAssertNil(again.shown, "Custom on Custom leaves the wheels alone")
+        let neverTyped = BookingWheelTimesOnScreen.afterPicking(.customHours, from: .fullDay, onScreen: fullDay, kept: nil, named: fullDay)
+        XCTAssertNil(neverTyped.shown)
+
+        let sheet = try source("Views/BookingHoursEditSheet.swift")
+        let start = try XCTUnwrap(sheet.range(of: "private func selectSlot(_ slot: TimeSlot) {"))
+        let end = try XCTUnwrap(sheet.range(of: "private func syncSlotWithTimes()", range: start.upperBound..<sheet.endIndex))
+        let body = sheet[start.upperBound..<end.lowerBound]
+        XCTAssertTrue(body.contains("BookingWheelTimesOnScreen.afterPicking("))
+        XCTAssertTrue(body.contains("keptCustomTimes = picked.kept"))
     }
 
     // MARK: 59. Leave off on Add User
@@ -132,16 +287,33 @@ final class OwnerListQ2Tests: XCTestCase {
             id: manager.id, name: "TEST", role: .manager, operativeIds: [listed.id], userIds: [manager.id],
             subcontractorId: nil, savesAsOperativeBooking: false, saveOperativeId: nil, saveUserId: manager.id
         )
-        let labour = RulebookQuickAddTarget(collection: "bookings", personId: manager.id, locationType: nil)
-        let ownDiary = RulebookQuickAddTarget(collection: "managerSiteBookings", personId: manager.id, locationType: "project")
+        // As the week grid asks: the ids of the row, the account and every Operatives row.
+        func answer(_ user: AppUser, _ rows: [Operative]) -> RulebookQuickAddTarget? {
+            CanonicalBusinessEngine.scheduleQuickAddTarget(
+                personIds: rows.map { Booking.operativeMatchKey(for: $0.id) } + [user.id],
+                smallWorks: false, organizationId: org, users: [user], operatives: rows
+            )
+        }
+        func target(_ user: AppUser, _ rows: [Operative]) -> ScheduleQuickAddSave? {
+            ScheduleWeekGrid.saveTarget(for: ScheduleWeekGrid.filed(person, by: answer(user, rows)), jobType: .catA)
+        }
+        var known = manager
+        known.storedOrganizationId = org
 
-        let filed = ScheduleWeekGrid.filed(person, by: labour, operatives: [listed])
-        XCTAssertEqual(ScheduleWeekGrid.saveTarget(for: filed, jobType: .catA), .operativeBookings(operativeId: listed.id))
-        XCTAssertEqual(ScheduleWeekGrid.filed(person, by: ownDiary, operatives: [listed]), person)
-        XCTAssertEqual(ScheduleWeekGrid.filed(person, by: nil, operatives: [listed]), person)
-        XCTAssertEqual(ScheduleWeekGrid.filed(person, by: labour, operatives: [row(for: manager, isActive: false)]), person)
+        // The rulebook names the account; the phone never picks one of the rows itself.
+        let loginId = Booking.internalOperativeId(for: manager.id)
+        XCTAssertEqual(answer(known, [listed])?.personId, manager.id)
+        XCTAssertEqual(target(known, [listed]), .operativeBookings(operativeId: loginId))
+        XCTAssertEqual(target(known, [row(for: manager), listed]), .operativeBookings(operativeId: loginId))
+        // An account not known to be of this company: the row itself.
+        XCTAssertEqual(target(manager, [listed]), .operativeBookings(operativeId: listed.id))
+
+        // Off the list, or not on it: their own diary, as before.
+        XCTAssertEqual(answer(known, [row(for: manager, isActive: false)])?.collection, "managerSiteBookings")
+        XCTAssertEqual(target(known, []), .managerSiteBookings(userId: manager.id, locationType: .project))
+        XCTAssertEqual(ScheduleWeekGrid.filed(person, by: nil), person)
         person.bookable = false
-        XCTAssertEqual(ScheduleWeekGrid.filed(person, by: labour, operatives: [listed]), person)
+        XCTAssertEqual(ScheduleWeekGrid.filed(person, by: answer(known, [listed])), person)
     }
 
     // MARK: 79. Reminders by level
@@ -175,6 +347,19 @@ final class OwnerListQ2Tests: XCTestCase {
         let screen = try source("Views/DailyOverviewView.swift")
         XCTAssertTrue(screen.contains("if mayName, !day.unbookedNames.isEmpty"))
         XCTAssertTrue(screen.contains("if mayName, !day.leaveCoverRows.isEmpty"))
+    }
+
+    func testAListNobodyHasReadYetCountsAsLoadingAndEveryFinishedReadEndsIt() throws {
+        XCTAssertTrue(DailyOverviewView.stillLoading(false, finishedFor: nil), "Not started")
+        XCTAssertTrue(DailyOverviewView.stillLoading(true, finishedFor: org), "Read again")
+        // An empty list, a refused read and a phone without a signal all finish for the company.
+        XCTAssertFalse(DailyOverviewView.stillLoading(false, finishedFor: org))
+        XCTAssertNil(BookingStore().finishedLoadOrganizationId)
+        XCTAssertNil(ManagerScheduleStore().finishedLoadOrganizationId)
+        XCTAssertTrue(
+            try source("Views/DailyOverviewView.swift")
+                .contains(".onChange(of: unreadBookingListsOrganizationId, initial: true) { _, _ in startUnreadBookingLists() }")
+        )
     }
 
     // MARK: 99. The organisation's clock
@@ -220,6 +405,17 @@ final class OwnerListQ2Tests: XCTestCase {
     func testPendingOffersOnlyTheFiltersThatDoSomethingThere() {
         XCTAssertEqual(OperativesView.FilterType.pendingCases, [.firstName, .surname, .email])
         XCTAssertTrue(OperativesView.FilterType.pickerCases.contains(.dayRate))
+    }
+
+    /// `peopleFilter({ pending: true })`: typed on Active, these three leave everybody in on Pending.
+    func testAFilterPendingDoesNotOfferHidesNobodyThere() {
+        for type in [OperativesView.FilterType.dayRate, .startDate, .qualifications] {
+            XCTAssertFalse(OperativesView.FilterType.filters(type, typed: "150", on: .pending), type.rawValue)
+            XCTAssertTrue(OperativesView.FilterType.filters(type, typed: "150", on: .active), type.rawValue)
+            XCTAssertTrue(OperativesView.FilterType.filters(type, typed: "150", on: .inactive), type.rawValue)
+        }
+        XCTAssertTrue(OperativesView.FilterType.filters(.surname, typed: "Per", on: .pending))
+        XCTAssertFalse(OperativesView.FilterType.filters(.surname, typed: "", on: .active))
     }
 
     // MARK: 117. Book yourself in

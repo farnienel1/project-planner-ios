@@ -168,15 +168,49 @@ struct DailyOverviewView: View {
     }
 
     /// RULEBOOK §6 `dailyOverviewMayPublish`: unbooked is "in neither booking list", so nobody is named or counted while a
-    /// list is still loading and still empty; the website shows "…" meanwhile.
+    /// list is still loading and still empty; the website shows "…" meanwhile. A list whose first read has not started
+    /// counts as loading (`startUnreadBookingLists`); a refused read and a phone without a signal end it too.
     private var mayNameUnbooked: Bool {
-        guard bookingStore.isLoading || managerScheduleStore.isLoading else { return true }
+        #if DEBUG
+        if UITestingMode.shouldSkipNetworkBootstrap { return true }
+        #endif
+        let bookingsLoading = Self.stillLoading(bookingStore.isLoading, finishedFor: bookingStore.finishedLoadOrganizationId)
+        let managerLoading = Self.stillLoading(
+            managerScheduleStore.isLoading, finishedFor: managerScheduleStore.finishedLoadOrganizationId
+        )
+        guard bookingsLoading || managerLoading else { return true }
         return CanonicalBusinessEngine.dailyOverviewMayPublish(
-            bookingsLoading: bookingStore.isLoading,
+            bookingsLoading: bookingsLoading,
             bookingCount: bookingStore.bookings.count,
-            managerLoading: managerScheduleStore.isLoading,
+            managerLoading: managerLoading,
             managerBookingCount: managerScheduleStore.managerSiteBookings.count
         ) ?? true
+    }
+
+    /// Until a read of the list has finished, stored or refused, it is not known to be empty.
+    static func stillLoading(_ isLoading: Bool, finishedFor organizationId: String?) -> Bool {
+        isLoading || organizationId == nil
+    }
+
+    /// The open company while a booking list has not been read and nothing is reading it (nil otherwise).
+    private var unreadBookingListsOrganizationId: String? {
+        #if DEBUG
+        if UITestingMode.shouldSkipNetworkBootstrap { return nil }
+        #endif
+        let bookingsUnread = !bookingStore.isLoading && bookingStore.finishedLoadOrganizationId == nil
+        let managerUnread = !managerScheduleStore.isLoading && managerScheduleStore.finishedLoadOrganizationId == nil
+        guard bookingsUnread || managerUnread else { return nil }
+        return firebaseBackend.currentOrganization?.firestoreDocumentId
+    }
+
+    /// Reads a list nobody has started reading, so "…" always ends (a read that ran before the company was known
+    /// finished for none).
+    private func startUnreadBookingLists() {
+        guard unreadBookingListsOrganizationId != nil else { return }
+        if !bookingStore.isLoading, bookingStore.finishedLoadOrganizationId == nil { bookingStore.loadData() }
+        if !managerScheduleStore.isLoading, managerScheduleStore.finishedLoadOrganizationId == nil {
+            managerScheduleStore.loadData(force: true)
+        }
     }
 
     /// The stored documents behind the rows (edit sheets and "Pending sync"), by the ids the rows carry.
@@ -1011,6 +1045,7 @@ struct DailyOverviewView: View {
             }
         }
         .onAppear { coverOverviewDay() }
+        .onChange(of: unreadBookingListsOrganizationId, initial: true) { _, _ in startUnreadBookingLists() }
         .onChange(of: selectedCalendarDay) { _, _ in coverOverviewDay() }
         .onChange(of: displayDate) { _, _ in coverOverviewDay() }
         .sheet(isPresented: $showingPastBookings) {
