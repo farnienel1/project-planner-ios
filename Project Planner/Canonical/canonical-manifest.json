@@ -1,8 +1,8 @@
 {
-  "rulebookVersion": "1.201.1",
-  "rulebookSha256": "e0d7335b3167051f5e64f652624ffc6d6adac9b4f25809b828a38a6a47812b63",
-  "bundleSha256": "913f55c5517b110c0e1a2c879ddc21de9bdca8f8e4255175825b5fec59aa1bde",
-  "crossPlatformContractSha256": "71ff4e6924183859b48ed732e6c40c8ec8a69abb3db961158f9fee9d1d27089b",
+  "rulebookVersion": "1.202.0",
+  "rulebookSha256": "257600fa54acde78d26df93c1da234b427a0ad8258d90753061721c12a44a67c",
+  "bundleSha256": "cba65835ceec8068f9a3dd20af4a1b3994b10ca334e55a87b037206f57b04496",
+  "crossPlatformContractSha256": "da74410491c63e912abf3ef9257834a3faa9516d2726227faf73c48777addf3a",
   "dataParityFixtureSha256": "c2db4a64c22f36ddda48453c0d26da28fc802df9c8c93c0d876e8097a9eb176f",
   "exports": [
     "ACCOUNT_DELETE_WITH_COMPANY_MESSAGE",
@@ -3077,6 +3077,8 @@
     "splitCsvRecords",
     "stableManagerId",
     "staffAccountRoleOf",
+    "staffEntriesNeeded",
+    "staffEntryCreateDocument",
     "staffRowsActiveWrites",
     "staffTradeComplete",
     "staffTradeLabel",

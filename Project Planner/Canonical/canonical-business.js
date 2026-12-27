@@ -3093,6 +3093,8 @@ var ProjectPlannerCanonical = (() => {
     splitCsvRecords: () => splitCsvRecords,
     stableManagerId: () => stableManagerId,
     staffAccountRoleOf: () => staffAccountRoleOf,
+    staffEntriesNeeded: () => staffEntriesNeeded,
+    staffEntryCreateDocument: () => staffEntryCreateDocument,
     staffRowsActiveWrites: () => staffRowsActiveWrites,
     staffTradeComplete: () => staffTradeComplete,
     staffTradeLabel: () => staffTradeLabel,
@@ -4022,8 +4024,8 @@ var ProjectPlannerCanonical = (() => {
     if (typeof value === "number") {
       return Number.isFinite(value) && value >= 0 && value <= 24 * 60 ? Math.round(value) : null;
     }
-    const text107 = String(value ?? "").trim();
-    const match = /^(\d{1,2}):(\d{2})$/.exec(text107);
+    const text108 = String(value ?? "").trim();
+    const match = /^(\d{1,2}):(\d{2})$/.exec(text108);
     if (!match) return null;
     const hours3 = Number(match[1]);
     const minutes = Number(match[2]);
@@ -5825,8 +5827,8 @@ var ProjectPlannerCanonical = (() => {
   function jobsByIdAnyCase(rows5) {
     const out = /* @__PURE__ */ new Map();
     for (const [id2, value] of rows5) {
-      const text107 = String(id2 ?? "").trim();
-      if (text107) for (const key11 of [text107.toUpperCase(), text107.toLowerCase()]) out.set(key11, value);
+      const text108 = String(id2 ?? "").trim();
+      if (text108) for (const key11 of [text108.toUpperCase(), text108.toLowerCase()]) out.set(key11, value);
     }
     for (const [id2, value] of rows5) out.set(id2, value);
     return out;
@@ -8426,14 +8428,14 @@ var ProjectPlannerCanonical = (() => {
   function phoneText(value) {
     return (value ?? "").toLowerCase().normalize("NFC");
   }
-  function phoneTextHolds(text107, part) {
-    for (let at4 = text107.indexOf(part); at4 !== -1; at4 = text107.indexOf(part, at4 + 1)) {
-      if (!ACCENT.test(text107.slice(at4 + part.length))) return true;
+  function phoneTextHolds(text108, part) {
+    for (let at4 = text108.indexOf(part); at4 !== -1; at4 = text108.indexOf(part, at4 + 1)) {
+      if (!ACCENT.test(text108.slice(at4 + part.length))) return true;
     }
     return false;
   }
-  function phoneTextStarts(text107, part) {
-    return text107.startsWith(part) && !ACCENT.test(text107.slice(part.length));
+  function phoneTextStarts(text108, part) {
+    return text108.startsWith(part) && !ACCENT.test(text108.slice(part.length));
   }
 
   // lib/canonical/scheduleOptions.ts
@@ -9571,15 +9573,15 @@ var ProjectPlannerCanonical = (() => {
   }
   var COVERAGE_CLOCK_RE = /^\d{1,2}:\d{2}$/;
   function clockMinutesOf(value) {
-    const text107 = coverageClock(value);
-    if (!text107) return null;
-    const [h4, m] = text107.split(":").map(Number);
+    const text108 = coverageClock(value);
+    if (!text108) return null;
+    const [h4, m] = text108.split(":").map(Number);
     return h4 * 60 + m;
   }
   function coverageClock(value) {
-    const text107 = typeof value === "string" ? value.trim() : "";
-    if (!COVERAGE_CLOCK_RE.test(text107)) return null;
-    const [h4, m] = text107.split(":").map(Number);
+    const text108 = typeof value === "string" ? value.trim() : "";
+    if (!COVERAGE_CLOCK_RE.test(text108)) return null;
+    const [h4, m] = text108.split(":").map(Number);
     return h4 >= 0 && h4 < 24 && m >= 0 && m < 60 ? `${String(h4).padStart(2, "0")}:${String(m).padStart(2, "0")}` : null;
   }
   function parseWeekendCoverage(value, includeWeekends) {
@@ -9948,8 +9950,8 @@ var ProjectPlannerCanonical = (() => {
     const total = plainHoursText(input.paidHours ?? Math.max(0, clock7 * n - brk));
     return roundHundredths(brk) > 0 ? `${multiplied} \u2212 ${plainHoursText(brk)} break = ${total}` : `${multiplied} = ${total}`;
   }
-  function parseMultipliedHoursText(text107) {
-    const match = /(\d+(?:\.\d+)?)h × (\d+(?:\.\d+)?)(?: − (\d+(?:\.\d+)?)h break)? = \d+(?:\.\d+)?h/.exec(String(text107 ?? ""));
+  function parseMultipliedHoursText(text108) {
+    const match = /(\d+(?:\.\d+)?)h × (\d+(?:\.\d+)?)(?: − (\d+(?:\.\d+)?)h break)? = \d+(?:\.\d+)?h/.exec(String(text108 ?? ""));
     if (!match) return null;
     const clockHours = Number(match[1]);
     const multiplier = Number(match[2]);
@@ -10026,9 +10028,9 @@ var ProjectPlannerCanonical = (() => {
     });
   }
   function timesheetLineClockText(details) {
-    const text107 = String(details ?? "").trim();
-    const cut = text107.indexOf(" \xB7 OT ");
-    return cut >= 0 ? text107.slice(0, cut).trim() : text107;
+    const text108 = String(details ?? "").trim();
+    const cut = text108.indexOf(" \xB7 OT ");
+    return cut >= 0 ? text108.slice(0, cut).trim() : text108;
   }
   function result(segments, outsideMultiplier) {
     let total = 0;
@@ -11280,8 +11282,8 @@ var ProjectPlannerCanonical = (() => {
   }
   function formatHours(hours3) {
     const rounded = Math.round(hours3 * 4) / 4;
-    const text107 = Number.isInteger(rounded) ? String(rounded) : String(rounded).replace(/0+$/, "");
-    return `${text107} hour${rounded === 1 ? "" : "s"}`;
+    const text108 = Number.isInteger(rounded) ? String(rounded) : String(rounded).replace(/0+$/, "");
+    return `${text108} hour${rounded === 1 ? "" : "s"}`;
   }
   function joinRanges(intervals) {
     const labels = intervals.map(rangeLabel);
@@ -12907,9 +12909,9 @@ var ProjectPlannerCanonical = (() => {
     return "apply";
   }
   function offlineDeleteRefusalDecision(code) {
-    const text107 = errorCodeText(code);
-    if (text107 === "not-found" || text107 === "5") return "alreadyGone";
-    if (text107 === "permission-denied" || text107 === "7") return "refusePermission";
+    const text108 = errorCodeText(code);
+    if (text108 === "not-found" || text108 === "5") return "alreadyGone";
+    if (text108 === "permission-denied" || text108 === "7") return "refusePermission";
     return "retry";
   }
   function bookingDeleteSignedTimesheetWarning(dayKey, sheets) {
@@ -16103,21 +16105,21 @@ Replace the booking anyway?`,
   var PLAIN = /^(\d+(\.\d{0,2})?|\.\d{1,2})$/;
   var WITH_THOUSANDS = /^[1-9]\d{0,2}(,\d{3})+(\.\d{0,2})?$/;
   var SYMBOLS = [...new Set(CURRENCY_OPTIONS.map((row4) => row4.symbol))].sort((a, b) => b.length - a.length);
-  function withoutSymbol(text107) {
-    const typed = text107.toLowerCase();
+  function withoutSymbol(text108) {
+    const typed = text108.toLowerCase();
     const front = SYMBOLS.find((row4) => typed.startsWith(row4.toLowerCase()));
-    if (front) return text107.slice(front.length).trim();
+    if (front) return text108.slice(front.length).trim();
     const end = SYMBOLS.find((row4) => typed.endsWith(row4.toLowerCase()));
-    return end ? text107.slice(0, -end.length).trim() : text107;
+    return end ? text108.slice(0, -end.length).trim() : text108;
   }
   function moneyFieldValue(typed, stored) {
     return typeof stored === "number" && typed.trim() === String(stored) ? stored : typed;
   }
   function typedMoney(typed) {
     if (typeof typed === "number") return Number.isFinite(typed) && typed >= 0 ? { amount: typed, error: null } : { amount: null, error: TYPED_MONEY_UNCLEAR_MESSAGE };
-    const text107 = typeof typed === "string" ? typed.trim() : "";
-    if (!text107) return { amount: null, error: null };
-    const digits = withoutSymbol(text107);
+    const text108 = typeof typed === "string" ? typed.trim() : "";
+    if (!text108) return { amount: null, error: null };
+    const digits = withoutSymbol(text108);
     if (!PLAIN.test(digits) && !WITH_THOUSANDS.test(digits)) return { amount: null, error: TYPED_MONEY_UNCLEAR_MESSAGE };
     const amount = Number(digits.replace(/,/g, ""));
     return Number.isFinite(amount) ? { amount, error: null } : { amount: null, error: TYPED_MONEY_UNCLEAR_MESSAGE };
@@ -16242,8 +16244,8 @@ Replace the booking anyway?`,
     const operatives = Math.trunc(documentNumber(crew?.operatives) ?? 1);
     const hours3 = documentNumber(crew?.hours) ?? 0;
     const each = documentNumber(crew?.hoursEach) ?? hours3;
-    const text107 = variationHoursText;
-    return operatives > 1 ? `${operatives} \xD7 ${text107(each)}h = ${text107(hours3)}h` : `${text107(hours3)}h`;
+    const text108 = variationHoursText;
+    return operatives > 1 ? `${operatives} \xD7 ${text108(each)}h = ${text108(hours3)}h` : `${text108(hours3)}h`;
   }
   var OPEN_LINE_WORDS = {
     labour: "labour line",
@@ -19732,12 +19734,12 @@ Replace the booking anyway?`,
     3204031479,
     3329325298
   ]);
-  function utf8Bytes2(text107) {
+  function utf8Bytes2(text108) {
     const out = [];
-    for (let i = 0; i < text107.length; i += 1) {
-      let code = text107.charCodeAt(i);
+    for (let i = 0; i < text108.length; i += 1) {
+      let code = text108.charCodeAt(i);
       if (code >= 55296 && code <= 57343) {
-        const next = i + 1 < text107.length ? text107.charCodeAt(i + 1) : 0;
+        const next = i + 1 < text108.length ? text108.charCodeAt(i + 1) : 0;
         if (code <= 56319 && next >= 56320 && next <= 57343) {
           code = 65536 + (code - 55296 << 10) + (next - 56320);
           i += 1;
@@ -19812,8 +19814,8 @@ Replace the booking anyway?`,
     for (let i = 0; i < 8; i += 1) out.push(h4[i] >>> 24 & 255, h4[i] >>> 16 & 255, h4[i] >>> 8 & 255, h4[i] & 255);
     return out;
   }
-  function sha256Hex(text107) {
-    return sha256Bytes(utf8Bytes2(String(text107 ?? ""))).map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  function sha256Hex(text108) {
+    return sha256Bytes(utf8Bytes2(String(text108 ?? ""))).map((byte) => byte.toString(16).padStart(2, "0")).join("");
   }
 
   // lib/canonical/bookingLeaveNotices.ts
@@ -20173,9 +20175,9 @@ Replace the booking anyway?`,
     return UK_POSTCODE_WHOLE.test(postcodeLookalikesToX(value).replace(/\s+/g, ""));
   }
   function formatPostcodeForDisplay(value) {
-    const text107 = postcodeLookalikesToX(String(value ?? "")).trim();
-    if (!text107) return "";
-    return isUkPostcode(text107) ? formatUkPostcode(text107) : text107;
+    const text108 = postcodeLookalikesToX(String(value ?? "")).trim();
+    if (!text108) return "";
+    return isUkPostcode(text108) ? formatUkPostcode(text108) : text108;
   }
   function formatPostcodeForSave(value) {
     return formatPostcodeForDisplay(value);
@@ -20184,8 +20186,8 @@ Replace the booking anyway?`,
     return postcodeLookalikesToX(value).toUpperCase();
   }
   var UK_POSTCODE_IN_TEXT = /(^|[^A-Za-z0-9×✕✖⨯хХ])([A-Za-z×✕✖⨯хХ]{1,2}\d[A-Za-z\d×✕✖⨯хХ]?\s*\d[A-Za-z×✕✖⨯хХ]{2})(?=$|[^A-Za-z0-9×✕✖⨯хХ])/g;
-  function tidyUkPostcodesInText(text107) {
-    return text107.replace(UK_POSTCODE_IN_TEXT, (_m, before, code) => `${before}${formatUkPostcode(code)}`);
+  function tidyUkPostcodesInText(text108) {
+    return text108.replace(UK_POSTCODE_IN_TEXT, (_m, before, code) => `${before}${formatUkPostcode(code)}`);
   }
   var UNMAPPABLE = ["site location not available", "n/a", "tbc", "tba"];
   function scheduleBookingClientLine(project) {
@@ -22921,8 +22923,8 @@ Replace the booking anyway?`,
     return Math.round(value * 1e4) / 1e4;
   }
   function basisOf(value) {
-    const text107 = String(value ?? "").trim().toLowerCase();
-    return text107 === "hourly" || text107 === "hour" ? "hourly" : "day";
+    const text108 = String(value ?? "").trim().toLowerCase();
+    return text108 === "hourly" || text108 === "hour" ? "hourly" : "day";
   }
   var PAYROLL_LINE_EDIT_TIMES_MESSAGE = "Enter a start and a finish time that are different.";
   function clockMinutes(value) {
@@ -24240,15 +24242,15 @@ Replace the booking anyway?`,
       deepLinkUserId: subjectId,
       deepLinkWeekStartMs: dateFromDayKeyInZone(input.periodStartDayKey, zoneOrLondon(input.timeZone)).getTime()
     };
-    const text107 = timesheetSignedNoticeText(input);
+    const text108 = timesheetSignedNoticeText(input);
     const actionSummary = timesheetPeerSummaryText(input);
     const actorName = input.signedByName ?? "";
     return [
       ...timesheetSignedRecipients(input.subject, input.signer, input.roster).map((userId) => ({
         id: notificationDocumentId(key11),
         type: TIMESHEET_SIGNED_NOTICE_TYPE,
-        title: text107.title,
-        message: text107.message,
+        title: text108.title,
+        message: text108.message,
         userId,
         ...sheet
       })),
@@ -24959,8 +24961,8 @@ Replace the booking anyway?`,
     return typeof value === "string" ? value.trim().toLowerCase() : "";
   }
   function dayKeyText(value) {
-    const text107 = typeof value === "string" ? value.trim() : "";
-    return DAY_KEY7.test(text107) ? text107 : null;
+    const text108 = typeof value === "string" ? value.trim() : "";
+    return DAY_KEY7.test(text108) ? text108 : null;
   }
   function compareText(a, b) {
     if (a === b) return 0;
@@ -25088,8 +25090,8 @@ Replace the booking anyway?`,
   function personDayItems(input) {
     const managerIdByKey = /* @__PURE__ */ new Map();
     for (const id2 of input?.managerIds || []) {
-      const text107 = idText3(id2);
-      if (text107) managerIdByKey.set(text107.toLowerCase(), text107);
+      const text108 = idText3(id2);
+      if (text108) managerIdByKey.set(text108.toLowerCase(), text108);
     }
     const people = input?.people || { accounts: [], operatives: [] };
     const managerIdByEmail = /* @__PURE__ */ new Map();
@@ -25192,9 +25194,9 @@ Replace the booking anyway?`,
     return [idText3(bookingAId), idText3(bookingBId)].sort(compareText).join("|");
   }
   function comparableKey(key11) {
-    const text107 = normalizeDocumentId(key11);
-    const parts3 = text107.split("|");
-    return parts3.length === 2 && parts3[0] && parts3[1] ? [...parts3].sort(compareText).join("|") : text107;
+    const text108 = normalizeDocumentId(key11);
+    const parts3 = text108.split("|");
+    return parts3.length === 2 && parts3[0] && parts3[1] ? [...parts3].sort(compareText).join("|") : text108;
   }
   function isClashAccepted(bookingAId, bookingBId, accepted) {
     const a = idKey5(bookingAId);
@@ -27142,8 +27144,8 @@ Replace the booking anyway?`,
   // lib/canonical/rulebookStamp.ts
   function rulebookStamp() {
     return {
-      version: true ? "1.201.1" : "",
-      sha256: true ? "e0d7335b3167051f5e64f652624ffc6d6adac9b4f25809b828a38a6a47812b63" : ""
+      version: true ? "1.202.0" : "",
+      sha256: true ? "257600fa54acde78d26df93c1da234b427a0ad8258d90753061721c12a44a67c" : ""
     };
   }
   function rulebookVersionLabel(version) {
@@ -27794,13 +27796,13 @@ Replace the booking anyway?`,
     if (startsWith(bytes, [208, 207, 17, 224, 161, 177, 26, 225])) return "application/x-ole-storage";
     if (startsWith(bytes, [66, 77])) return "image/bmp";
     if (startsWith(bytes, [73, 73, 42, 0]) || startsWith(bytes, [77, 77, 0, 42])) return "image/tiff";
-    const text107 = ascii(bytes, 0, bytes.length);
-    const lead = text107.replace(/^(\uFEFF|\xEF\xBB\xBF)/, "").trimStart().toLowerCase();
+    const text108 = ascii(bytes, 0, bytes.length);
+    const lead = text108.replace(/^(\uFEFF|\xEF\xBB\xBF)/, "").trimStart().toLowerCase();
     if (lead.startsWith("<")) {
       return lead.includes("<svg") ? "image/svg+xml" : "text/html";
     }
-    const pdfAt = text107.indexOf("%PDF-");
-    if (pdfAt >= 0 && !text107.slice(0, pdfAt).includes("<")) return "application/pdf";
+    const pdfAt = text108.indexOf("%PDF-");
+    if (pdfAt >= 0 && !text108.slice(0, pdfAt).includes("<")) return "application/pdf";
     if (!bytes.includes(0)) {
       if (lead.includes("<svg")) return "image/svg+xml";
       if (lead.includes("<html") || lead.includes("<script")) return "text/html";
@@ -28468,7 +28470,7 @@ Replace the booking anyway?`,
     const words2 = typed.split(/\s+/).filter(Boolean);
     return (input?.people ?? []).filter((person) => {
       const texts = [person.firstName, person.surname, person.email, person.mobileNumber].map(phoneText);
-      return words2.every((word) => texts.some((text107) => phoneTextHolds(text107, word)));
+      return words2.every((word) => texts.some((text108) => phoneTextHolds(text108, word)));
     }).map((person) => ({ person, rank: typed ? searchRank(person, typed) : 0, name: personSignatureName(person) })).sort((a, b) => a.rank - b.rank || a.name.localeCompare(b.name, void 0, { sensitivity: "accent" })).map((row4) => row4.person);
   }
   var FILTER_LABELS = {
@@ -28497,8 +28499,8 @@ Replace the booking anyway?`,
       pendingFields: filterFields(["firstName", "surname", "email", "mobileNumber"], "Enter search term")
     }
   };
-  function typedPence(text107) {
-    const plain2 = text107.replace(/[£$€,\s]/g, "");
+  function typedPence(text108) {
+    const plain2 = text108.replace(/[£$€,\s]/g, "");
     return /^\d+(\.\d*)?$|^\.\d+$/.test(plain2) ? Math.round(Number(plain2) * 100) : null;
   }
   function peopleFilter(input) {
@@ -28520,8 +28522,8 @@ Replace the booking anyway?`,
     }
     return people.filter((person) => holds(person[field]));
   }
-  function peopleFilterLine(field, text107) {
-    return text107 ? `Filter: ${FILTER_LABELS[field]} - ${text107}` : null;
+  function peopleFilterLine(field, text108) {
+    return text108 ? `Filter: ${FILTER_LABELS[field]} - ${text108}` : null;
   }
 
   // lib/canonical/jobRecordIds.ts
@@ -30241,10 +30243,10 @@ Replace the booking anyway?`,
   var WEEKEND_TIME_SLOTS = ["CUSTOM"];
   function isoWeekdayOf(day2, timeZone) {
     if (typeof day2 === "number") return day2;
-    const text107 = String(day2 || "").trim().toLowerCase();
-    if (text107 === "saturday") return 6;
-    if (text107 === "sunday") return 7;
-    if (/^\d{4}-\d{2}-\d{2}$/.test(text107)) return isoWeekdayOfDayKey(text107, zoneOrLondon(timeZone));
+    const text108 = String(day2 || "").trim().toLowerCase();
+    if (text108 === "saturday") return 6;
+    if (text108 === "sunday") return 7;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(text108)) return isoWeekdayOfDayKey(text108, zoneOrLondon(timeZone));
     return 0;
   }
   function isWeekendDayKey(dayKey, timeZone) {
@@ -30637,8 +30639,8 @@ Replace the booking anyway?`,
         return "Full day";
     }
   }
-  function spoken(text107) {
-    return text107.replace(/–/g, " to ").replace(/ − /g, " less ").replace(/×(\d+(?:\.\d+)?)/g, "$1 times").replace(/(\d+(?:\.\d+)?)h\b/g, (_, n) => `${n} ${n === "1" ? "hour" : "hours"}`);
+  function spoken(text108) {
+    return text108.replace(/–/g, " to ").replace(/ − /g, " less ").replace(/×(\d+(?:\.\d+)?)/g, "$1 times").replace(/(\d+(?:\.\d+)?)h\b/g, (_, n) => `${n} ${n === "1" ? "hour" : "hours"}`);
   }
   function row2(kind, label, details, hours3) {
     const value = h2(hours3);
@@ -30805,8 +30807,8 @@ Replace the booking anyway?`,
     return round5(brk) > 0 ? `${h3(clock7)} OT \xD7 ${round5(n)} \u2212 ${h3(brk)} break = ${total}` : `${h3(clock7)} OT \xD7 ${round5(n)} = ${total}`;
   }
   function overtimeIncludedText(input) {
-    const text107 = overtimeTotalText(input);
-    return text107 ? `incl. ${text107}` : "";
+    const text108 = overtimeTotalText(input);
+    return text108 ? `incl. ${text108}` : "";
   }
   function dayOvertimeIncludedText(results) {
     const parts3 = (results ?? []).map((result2) => payrollMultipliedHours(result2)).filter((part) => part !== null);
@@ -34730,7 +34732,7 @@ Replace the booking anyway?`,
         size,
         lineHeight,
         width: round6(nameW),
-        lines: lines.map((text107, index) => ({ text: text107, baseline: round6(firstCentre + index * lineHeight + capHalf) }))
+        lines: lines.map((text108, index) => ({ text: text108, baseline: round6(firstCentre + index * lineHeight + capHalf) }))
       },
       nameRest
     };
@@ -34748,9 +34750,9 @@ Replace the booking anyway?`,
   var SQUARE = { width: 1280, height: 1280 };
   var PANORAMA = { width: 4e3, height: 600 };
   var AT = Date.UTC(2026, 10, 17, 9, 30);
-  var repeat = (text107, length) => {
+  var repeat = (text108, length) => {
     let out = "";
-    while (out.length < length) out += text107;
+    while (out.length < length) out += text108;
     return out.slice(0, length);
   };
   var SITE_AUDIT_REPORT_FIXTURE_INPUTS = [
@@ -34981,7 +34983,7 @@ Replace the booking anyway?`,
   var EXTRA_LATIN = { \u0142: "l", \u0141: "L", \u0111: "d", \u0110: "D", \u0127: "h", \u0126: "H", \u0131: "i", \u00F8: "\xF8", \u00D8: "\xD8" };
   function siteAuditReportText(value, drawsAllLetters = false) {
     const table = widthTable(false);
-    const drawable = (text107) => text107.length > 0 && Array.from(text107).every((c) => table.has(c.codePointAt(0) ?? 0));
+    const drawable = (text108) => text108.length > 0 && Array.from(text108).every((c) => table.has(c.codePointAt(0) ?? 0));
     const typed = String(value ?? "").normalize("NFC").replace(/\r\n?/g, "\n").replace(/\t/g, " ");
     const source = drawsAllLetters ? typed.replace(/\p{Cs}/gu, "") : typed;
     let out = "";
@@ -35029,16 +35031,16 @@ Replace the booking anyway?`,
     return out;
   }
   function siteAuditReportFitLine(value, size, maxWidth, bold = false, drawsAllLetters = false) {
-    const text107 = siteAuditReportText(value, drawsAllLetters).replace(/\n/g, " ");
-    if (siteAuditReportTextWidth(text107, size, bold) <= maxWidth + 0.01) return text107;
-    const chars = siteAuditGraphemes(text107);
+    const text108 = siteAuditReportText(value, drawsAllLetters).replace(/\n/g, " ");
+    if (siteAuditReportTextWidth(text108, size, bold) <= maxWidth + 0.01) return text108;
+    const chars = siteAuditGraphemes(text108);
     while (chars.length > 0 && siteAuditReportTextWidth(chars.join("") + "\u2026", size, bold) > maxWidth + 0.01) chars.pop();
     return chars.join("").trimEnd() + "\u2026";
   }
-  function siteAuditReportTextWidth(text107, size, bold = false) {
+  function siteAuditReportTextWidth(text108, size, bold = false) {
     const table = widthTable(bold);
     let units = 0;
-    for (const ch of Array.from(text107)) units += table.get(ch.codePointAt(0) ?? 0) ?? otherLetterWidth(ch, bold);
+    for (const ch of Array.from(text108)) units += table.get(ch.codePointAt(0) ?? 0) ?? otherLetterWidth(ch, bold);
     return units * size / 1e3;
   }
   var moreRegularWidths = null;
@@ -35052,10 +35054,10 @@ Replace the booking anyway?`,
     return /^[\p{L}\p{N}]$/u.test(ch) && !(code >= 11904 && code <= 55295) && code < 63744 ? 700 : 1e3;
   }
   function wrapSiteAuditReportText(value, size, maxWidth, bold = false, drawsAllLetters = false) {
-    const text107 = siteAuditReportText(value, drawsAllLetters);
+    const text108 = siteAuditReportText(value, drawsAllLetters);
     const fits = (line) => siteAuditReportTextWidth(line, size, bold) <= maxWidth + 0.01;
     const lines = [];
-    for (const paragraph of text107.split("\n")) {
+    for (const paragraph of text108.split("\n")) {
       const words2 = paragraph.split(" ");
       let line = "";
       for (const word of words2) {
@@ -35162,9 +35164,9 @@ Replace the booking anyway?`,
     });
     return top + lines.length * lineHeight;
   }
-  function flowLine(b, text107, x, size, lineHeight, bold, color) {
+  function flowLine(b, text108, x, size, lineHeight, bold, color) {
     if (b.y + lineHeight > BODY_BOTTOM) b.newPage();
-    textOps(b.ops, [text107], x, b.y, size, lineHeight, bold, color);
+    textOps(b.ops, [text108], x, b.y, size, lineHeight, bold, color);
     b.y += lineHeight;
   }
   var SITE_AUDIT_REPORT_LOGO_PADDING = 6;
@@ -35204,10 +35206,10 @@ Replace the booking anyway?`,
     const headerTextW = contentW;
     const subtitle = `${jobNumber} \xB7 ${str(input.siteAddress) || str(audit.projectName)}`;
     const leftLines = [];
-    wrap(type, 22, headerTextW, true).forEach((text107, i) => leftLines.push({ text: text107, size: 22, lh: 26, bold: true, color: C.white, gap: i === 0 ? 2 : 0 }));
-    wrap(subtitle, 12, headerTextW).forEach((text107, i) => leftLines.push({ text: text107, size: 12, lh: 15, bold: false, color: C.whiteSoft, gap: i === 0 ? 4 : 0 }));
+    wrap(type, 22, headerTextW, true).forEach((text108, i) => leftLines.push({ text: text108, size: 22, lh: 26, bold: true, color: C.white, gap: i === 0 ? 2 : 0 }));
+    wrap(subtitle, 12, headerTextW).forEach((text108, i) => leftLines.push({ text: text108, size: 12, lh: 15, bold: false, color: C.whiteSoft, gap: i === 0 ? 4 : 0 }));
     if (str(audit.customTitle)) {
-      wrap(str(audit.customTitle), 10.5, headerTextW).forEach((text107) => leftLines.push({ text: text107, size: 10.5, lh: 13, bold: false, color: C.whiteSoft, gap: 0 }));
+      wrap(str(audit.customTitle), 10.5, headerTextW).forEach((text108) => leftLines.push({ text: text108, size: 10.5, lh: 13, bold: false, color: C.whiteSoft, gap: 0 }));
     }
     const linesTop = 24 + brand.height + 10;
     const leftHeight = linesTop + leftLines.reduce((sum, line) => sum + line.gap + line.lh, 0) + 20;
@@ -40411,10 +40413,10 @@ Replace the booking anyway?`,
     if (!isPlainMap(perms)) return false;
     return truthy(get(perms, kind, get(m, kind, false)));
   }
-  function utf8Bytes3(text107) {
+  function utf8Bytes3(text108) {
     let bytes = 0;
-    for (let i = 0; i < text107.length; i += 1) {
-      const code = text107.charCodeAt(i);
+    for (let i = 0; i < text108.length; i += 1) {
+      const code = text108.charCodeAt(i);
       if (code < 128) bytes += 1;
       else if (code < 2048) bytes += 2;
       else if (code >= 55296 && code <= 56319) {
@@ -45074,15 +45076,15 @@ Replace the booking anyway?`,
   };
   function clientErrorMessageKey(message) {
     if (typeof message !== "string") return CLIENT_ERROR_OTHER_MESSAGE_KEY;
-    const text107 = message.trim();
-    for (const [key11, known2] of Object.entries(CLIENT_ERROR_KNOWN_MESSAGES)) if (known2 === text107) return key11;
+    const text108 = message.trim();
+    for (const [key11, known2] of Object.entries(CLIENT_ERROR_KNOWN_MESSAGES)) if (known2 === text108) return key11;
     return CLIENT_ERROR_OTHER_MESSAGE_KEY;
   }
-  function redactClientErrorTokens(text107) {
-    return text107.replace(/[A-Za-z0-9]{16,}/g, "*");
+  function redactClientErrorTokens(text108) {
+    return text108.replace(/[A-Za-z0-9]{16,}/g, "*");
   }
-  function cap(text107, max) {
-    return text107.length <= max ? text107 : text107.slice(0, max);
+  function cap(text108, max) {
+    return text108.length <= max ? text108 : text108.slice(0, max);
   }
   function clientErrorKind(name, code) {
     const t = typeof name === "string" ? name.trim() : "";
@@ -45209,18 +45211,18 @@ Replace the booking anyway?`,
   }
   function parseClientErrorDocument(id2, data) {
     const d = data || {};
-    const text107 = (key11) => typeof d[key11] === "string" ? d[key11] : "";
+    const text108 = (key11) => typeof d[key11] === "string" ? d[key11] : "";
     return {
       id: id2,
-      platform: text107("platform"),
-      source: text107("source"),
-      kind: text107("kind"),
-      where: text107("where"),
-      route: text107("route"),
-      build: text107("build"),
-      messageKey: text107("messageKey") || CLIENT_ERROR_OTHER_MESSAGE_KEY,
-      messageHash: text107("messageHash"),
-      organizationId: text107("organizationId"),
+      platform: text108("platform"),
+      source: text108("source"),
+      kind: text108("kind"),
+      where: text108("where"),
+      route: text108("route"),
+      build: text108("build"),
+      messageKey: text108("messageKey") || CLIENT_ERROR_OTHER_MESSAGE_KEY,
+      messageHash: text108("messageHash"),
+      organizationId: text108("organizationId"),
       createdAtMs: instantMs8(d.createdAt)
     };
   }
@@ -47381,8 +47383,8 @@ ${lines.map((line) => `\u2022 ${line}`).join("\n")}`] : [];
       const multiplied = payrollMultipliedHours(priced);
       if (multiplied && multiplied.clockHours > 0.05) {
         const standard = Math.max(0, priced.totalPaidHours - multiplied.paidHours);
-        const text107 = standard > 5e-3 ? `${formatOverviewHours(standard)}h + ${multiplied.text}` : multiplied.text;
-        return `${range} \xB7 ${text107}`;
+        const text108 = standard > 5e-3 ? `${formatOverviewHours(standard)}h + ${multiplied.text}` : multiplied.text;
+        return `${range} \xB7 ${text108}`;
       }
       return booking.isBreakRemoved === true && unpaidBreakAppliesOnDay(policy, dayKey, timeZone) ? `${range} \xB7 break removed` : range;
     }
@@ -48765,8 +48767,8 @@ ${lines.map((line) => `\u2022 ${line}`).join("\n")}`] : [];
     return placement.kind === "postcodeNotFound" || placement.kind === "lookupFailed" || placement.kind === "noPostcode" || placement.kind === "noAddress";
   }
   var COORDINATE_TEXT = /^\s*\(?\s*(-?\d{1,2}(?:\.\d+)?)\s*[,\s]\s*(-?\d{1,3}(?:\.\d+)?)\s*\)?\s*$/;
-  function coordinatesFromAddressText(text107) {
-    const match = COORDINATE_TEXT.exec(String(text107 ?? ""));
+  function coordinatesFromAddressText(text108) {
+    const match = COORDINATE_TEXT.exec(String(text108 ?? ""));
     if (!match) return null;
     const latitude = Number(match[1]);
     const longitude = Number(match[2]);
@@ -48805,8 +48807,8 @@ ${lines.map((line) => `\u2022 ${line}`).join("\n")}`] : [];
     });
     if (stored) return { kind: "stored", coordinates: stored };
     const input = siteAddressInput(site);
-    for (const text107 of [site.siteAddress, site.addressLine1, formatSiteAddress(input)]) {
-      const fromText = coordinatesFromAddressText(text107);
+    for (const text108 of [site.siteAddress, site.addressLine1, formatSiteAddress(input)]) {
+      const fromText = coordinatesFromAddressText(text108);
       if (fromText) return { kind: "addressCoordinates", coordinates: fromText };
     }
     const postcode = siteMapPostcode(site);
@@ -50554,8 +50556,8 @@ ${lines.map((line) => `\u2022 ${line}`).join("\n")}`] : [];
     }
     return out;
   }
-  var plainText = (text107) => ({ text: text107, strong: false });
-  var strongText = (text107) => ({ text: text107, strong: true });
+  var plainText = (text108) => ({ text: text108, strong: false });
+  var strongText = (text108) => ({ text: text108, strong: true });
   function card(kind, title, severity, sentence2, rest = {}) {
     return {
       kind,
@@ -51916,12 +51918,12 @@ Add: ${secondBookingTimeLabel(request)}?`
     return late.waitingForLineManager ? "late-extras-waiting" : "stamped";
   }
   function timesheetPaymentRunStamp(startDayKey, endDayKey) {
-    const text107 = (dayKey) => {
+    const text108 = (dayKey) => {
       const day2 = calendarDayOfDayKey(dayKey);
       if (!day2) return "";
       return `${String(day2.d).padStart(2, "0")}.${String(day2.m).padStart(2, "0")}.${String(day2.y).slice(-2)}`;
     };
-    const [start, end] = [text107(startDayKey), text107(endDayKey)];
+    const [start, end] = [text108(startDayKey), text108(endDayKey)];
     return start && end ? `${start} ${end}` : "";
   }
   var TIMESHEET_EXPORT_FILE_NAME_MAX = 200;
@@ -51966,10 +51968,10 @@ Add: ${secondBookingTimeLabel(request)}?`
   var TIMESHEET_EXPORT_EMAIL_RETRY_MAX_WAIT_MS = 12e4;
   var TIMESHEET_EXPORT_EMAIL_RETRY_DEFAULT_WAIT_MS = 5e3;
   function retryAfterMs(header2, nowMs2) {
-    const text107 = (header2 ?? "").trim();
-    if (!text107) return null;
-    if (/^\d+(\.\d+)?$/.test(text107)) return Math.max(0, Math.round(Number(text107) * 1e3));
-    const at4 = Date.parse(text107);
+    const text108 = (header2 ?? "").trim();
+    if (!text108) return null;
+    if (/^\d+(\.\d+)?$/.test(text108)) return Math.max(0, Math.round(Number(text108) * 1e3));
+    const at4 = Date.parse(text108);
     if (Number.isNaN(at4)) return null;
     return Math.max(0, at4 - nowMs2);
   }
@@ -53490,7 +53492,7 @@ Add: ${secondBookingTimeLabel(request)}?`
   }
   var LEAVE_SLOT_WORDS = { "FULL DAY": "Full day", AM: "AM", PM: "PM" };
   function leavePersonRow(record27, timeZone, nonWorking) {
-    const { status, text: text107, tone } = leaveRowStatus(record27);
+    const { status, text: text108, tone } = leaveRowStatus(record27);
     const spanText = leaveSpanText(record27);
     const end = leaveLastDayKey(record27);
     const days = leaveDaysInRange(record27, { startDayKey: record27.startDayKey, endDayKey: end }, timeZone, nonWorking);
@@ -53501,7 +53503,7 @@ Add: ${secondBookingTimeLabel(request)}?`
       days,
       slotText: LEAVE_SLOT_WORDS[normalizeHolidayTimeSlot(record27.timeSlot)],
       status,
-      statusText: text107,
+      statusText: text108,
       tone
     };
   }
@@ -54404,8 +54406,8 @@ Add: ${secondBookingTimeLabel(request)}?`
     };
   }
   function sameValue(field, a, b) {
-    const text107 = (value) => JSON.stringify(field === "people" && Array.isArray(value) ? [...value].sort() : value ?? null);
-    return text107(a) === text107(b);
+    const text108 = (value) => JSON.stringify(field === "people" && Array.isArray(value) ? [...value].sort() : value ?? null);
+    return text108(a) === text108(b);
   }
   var DEADLINE_FORM_DELETED_MESSAGE = "This deadline was deleted on another device, so your changes cannot be saved. Copy anything you need, then close this.";
   function changedMessage(both) {
@@ -69149,14 +69151,14 @@ Add: ${secondBookingTimeLabel(request)}?`
     const pages = [];
     let ops = [];
     let top = 0;
-    const text107 = (value, x, baseline, size, bold, color) => {
+    const text108 = (value, x, baseline, size, bold, color) => {
       if (value) ops.push({ kind: "text", x, baseline, size, bold, color, text: value });
     };
     const box = (x, y, w, h4, fill, stroke) => ops.push({ kind: "rect", x, y, w, h: h4, fill, ...stroke ? { stroke } : {} });
     const line = (x1, y1, x2, y2) => ops.push({ kind: "line", x1, y1, x2, y2, color: COLORS.line, width: 0.6 });
     const wordmark = (baseline, size) => {
-      text107("PROJECT", MARGIN2, baseline, size, true, COLORS.white);
-      text107("PLANNER", MARGIN2 + siteAuditReportTextWidth("PROJECT ", size, true), baseline, size, true, COLORS.cyan);
+      text108("PROJECT", MARGIN2, baseline, size, true, COLORS.white);
+      text108("PLANNER", MARGIN2 + siteAuditReportTextWidth("PROJECT ", size, true), baseline, size, true, COLORS.cyan);
     };
     const newPage = () => {
       ops = [];
@@ -69164,7 +69166,7 @@ Add: ${secondBookingTimeLabel(request)}?`
     };
     const footer = () => {
       box(MARGIN2, TOOLBOX_TALK_PDF_PAGE.height - 33, WIDTH, 1, COLORS.line);
-      text107(
+      text108(
         siteAuditReportFitLine(`Generated by Project Planner \xB7 ${reference} \xB7 v${version}`, 9.5, WIDTH, false, allLetters),
         MARGIN2,
         TOOLBOX_TALK_PDF_PAGE.height - 16,
@@ -69185,7 +69187,7 @@ Add: ${secondBookingTimeLabel(request)}?`
     };
     const sectionTitle = (title2) => {
       ensure(28);
-      text107(title2, MARGIN2, top + 11, 11, true, COLORS.cyan);
+      text108(title2, MARGIN2, top + 11, 11, true, COLORS.cyan);
       top += 16;
       box(MARGIN2, top, WIDTH, 2, COLORS.line);
       top += 10;
@@ -69194,14 +69196,14 @@ Add: ${secondBookingTimeLabel(request)}?`
     box(0, 0, TOOLBOX_TALK_PDF_PAGE.width, 92, COLORS.navy);
     box(0, 92, TOOLBOX_TALK_PDF_PAGE.width, 4, COLORS.amber);
     wordmark(44, 13);
-    text107("TOOLBOX TALK", MARGIN2, 64, 11, false, COLORS.headerMuted);
+    text108("TOOLBOX TALK", MARGIN2, 64, 11, false, COLORS.headerMuted);
     const refX = TOOLBOX_TALK_PDF_PAGE.width - 160;
-    text107("REF", refX, 38, 10, true, COLORS.refMuted);
-    text107(siteAuditReportFitLine(reference, 16, 134, true, allLetters), refX, 58, 16, true, COLORS.white);
+    text108("REF", refX, 38, 10, true, COLORS.refMuted);
+    text108(siteAuditReportFitLine(reference, 16, 134, true, allLetters), refX, 58, 16, true, COLORS.white);
     top = 114;
     for (const row4 of wrap(talk.title, 22, WIDTH, true)) {
       ensure(26);
-      text107(row4, MARGIN2, top + 22, 22, true, COLORS.ink);
+      text108(row4, MARGIN2, top + 22, 22, true, COLORS.ink);
       top += 26;
     }
     top += 8;
@@ -69227,7 +69229,7 @@ Add: ${secondBookingTimeLabel(request)}?`
       }
       pillH = Math.max(pillH, 18 + (rows5.length - 1) * 13);
       box(pillX, top, width, 18 + (rows5.length - 1) * 13, fill);
-      rows5.forEach((row4, index) => text107(row4, pillX + 10, top + 13 + index * 13, 10.5, true, color));
+      rows5.forEach((row4, index) => text108(row4, pillX + 10, top + 13 + index * 13, 10.5, true, color));
       pillX += width + 8;
     }
     top += pillH + 16;
@@ -69244,14 +69246,14 @@ Add: ${secondBookingTimeLabel(request)}?`
     cards.forEach(([label], index) => {
       const x = MARGIN2 + index * (cardW + 12);
       box(x, top, cardW, cardH, COLORS.card, COLORS.line);
-      text107(label, x + 10, top + 24, 9, true, COLORS.label);
-      cardRows[index].forEach((row4, at4) => text107(row4, x + 10, top + 44 + at4 * 15, 12, true, COLORS.ink));
+      text108(label, x + 10, top + 24, 9, true, COLORS.label);
+      cardRows[index].forEach((row4, at4) => text108(row4, x + 10, top + 44 + at4 * 15, 12, true, COLORS.ink));
     });
     top += cardH + 16;
     sectionTitle("PURPOSE");
     for (const row4 of wrap((talk.purpose ?? "").trim() || "-", 12.5, WIDTH)) {
       ensure(16);
-      text107(row4, MARGIN2, top + 12, 12.5, false, COLORS.body);
+      text108(row4, MARGIN2, top + 12, 12.5, false, COLORS.body);
       top += 16;
     }
     top += 8;
@@ -69262,7 +69264,7 @@ Add: ${secondBookingTimeLabel(request)}?`
       rows5.forEach((row4, index) => {
         ensure(index === 0 && rows5.length * 15 + 4 <= BOTTOM - 52 ? rows5.length * 15 + 4 : 19);
         if (index === 0) ops.push({ kind: "circle", cx: MARGIN2 + 4, cy: top + 8, r: 3.5, fill: COLORS.cyan });
-        text107(row4, MARGIN2 + 16, top + 12, 12, false, COLORS.body);
+        text108(row4, MARGIN2 + 16, top + 12, 12, false, COLORS.body);
         top += 15;
       });
       top += 6;
@@ -69272,14 +69274,14 @@ Add: ${secondBookingTimeLabel(request)}?`
     ensure(40);
     box(MARGIN2, top, WIDTH, 34, COLORS.card);
     box(MARGIN2, top, 3, 34, COLORS.amber);
-    text107("Master RAMS  \xB7  Relevant legislation  \xB7  Permit to Work (where applicable)", MARGIN2 + 12, top + 22, 11, false, COLORS.slate);
+    text108("Master RAMS  \xB7  Relevant legislation  \xB7  Permit to Work (where applicable)", MARGIN2 + 12, top + 22, 11, false, COLORS.slate);
     top += 48;
     const columns = [0.26, 0.2, 0.34, 0.2].map((share) => WIDTH * share);
     const [nameX, tradeX, signatureX, dateX] = [0, 1, 2, 3].map((index) => MARGIN2 + columns.slice(0, index).reduce((sum, width) => sum + width, 0));
     const tableHeader = () => {
       box(MARGIN2, top, WIDTH, ROW, COLORS.navy);
       const headings = [["NAME", nameX], ["TRADE", tradeX], ["SIGNATURE", signatureX], ["DATE & TIME", dateX]];
-      for (const [heading, x] of headings) text107(heading, x + 8, top + 21, 8.5, true, COLORS.white);
+      for (const [heading, x] of headings) text108(heading, x + 8, top + 21, 8.5, true, COLORS.white);
       top += ROW;
     };
     const usersById = new Map((input.users ?? []).map((user) => [normalizeDocumentId(user.id), user]));
@@ -69297,7 +69299,7 @@ Add: ${secondBookingTimeLabel(request)}?`
     const lineCount = (index) => Math.max(1, cells[index]?.name.length ?? 1, cells[index]?.trade.length ?? 1, cells[index]?.when.length ?? 1);
     const rowHeight = (lines) => ROW + (Math.min(lines, ROW_MAX_LINES) - 1) * ROW_LINE;
     ensure(20 + ROW + rowHeight(lineCount(0)));
-    text107("ATTENDEE SIGN-OFF", MARGIN2, top + 12, 11, true, COLORS.ink);
+    text108("ATTENDEE SIGN-OFF", MARGIN2, top + 12, 11, true, COLORS.ink);
     top += 20;
     tableHeader();
     for (let index = 0; index < Math.max(signatures2.length, 2); index += 1) {
@@ -69318,7 +69320,7 @@ Add: ${secondBookingTimeLabel(request)}?`
           const cell2 = (all, x, baseline, size, bold, color) => {
             const lines = all.slice(from, from + ROW_MAX_LINES);
             const first = top + baseline + (shown - lines.length) * ROW_LINE / 2;
-            lines.forEach((value, at4) => text107(value, x, first + at4 * ROW_LINE, size, bold, color));
+            lines.forEach((value, at4) => text108(value, x, first + at4 * ROW_LINE, size, bold, color));
           };
           cell2(cells[index].name, nameX + 8, 21, 10, true, COLORS.ink);
           cell2(cells[index].trade, tradeX + 8, 21, 10, false, COLORS.slate);
@@ -69337,7 +69339,7 @@ Add: ${secondBookingTimeLabel(request)}?`
     }
     const signedCount = signatures2.filter((signature) => signature.status === "signed").length;
     ensure(20);
-    text107(`${signedCount} of ${Math.max(signatures2.length, 1)} operatives signed.`, MARGIN2, top + 14, 10.5, true, COLORS.slate);
+    text108(`${signedCount} of ${Math.max(signatures2.length, 1)} operatives signed.`, MARGIN2, top + 14, 10.5, true, COLORS.slate);
     footer();
     const title = siteAuditReportText(talk.title, allLetters).replace(/\n/g, " ");
     return { page: { ...TOOLBOX_TALK_PDF_PAGE }, info: { title, author: "Project Planner", subject: `Toolbox talk ${reference}` }, pages };
@@ -69565,8 +69567,8 @@ Add: ${secondBookingTimeLabel(request)}?`
   var record26 = (value) => value && typeof value === "object" && !Array.isArray(value) ? value : {};
   var ownCompanyOf = (person) => person.homeOrganizationId || person.organizationId;
   function companyKey(value) {
-    const text107 = (typeof value === "string" ? value : documentOrganizationId(value) ?? "").trim();
-    return (/(?:^|\/)organizations\/([^/]+)$/.exec(text107)?.[1] ?? text107).toLowerCase();
+    const text108 = (typeof value === "string" ? value : documentOrganizationId(value) ?? "").trim();
+    return (/(?:^|\/)organizations\/([^/]+)$/.exec(text108)?.[1] ?? text108).toLowerCase();
   }
   function manageableOperative(person, organizationId) {
     const row4 = record26(person);
@@ -69588,6 +69590,68 @@ Add: ${secondBookingTimeLabel(request)}?`
     const edits = visiting && !isSuperAdminHere({ organizationId, creatorUserId: options?.creatorUserId, person: target }) && // The mark of a Super Admin elsewhere does not count here (1.191.0).
     memberNameWriterManagesOperative({ writer: manager, subject: { ...target, isSuperAdmin: false } }) && (isElsewhere(target) || manageableOperative(target, organizationId));
     return { visiting, editsName: edits, editsQualifications: edits };
+  }
+
+  // lib/canonical/staffEntries.ts
+  var text107 = (value) => typeof value === "string" ? value.trim() : "";
+  var LEVEL_ORDER = { admin: 0, manager: 1, operative: 2 };
+  function staffEntriesNeeded(input) {
+    const lists = {
+      operatives: (input?.operatives ?? []).filter((row4) => row4 && text107(row4.id)),
+      managers: (input?.managers ?? []).filter((row4) => row4 && text107(row4.id))
+    };
+    const roster = (input?.roster ?? []).filter((row4) => row4 && text107(row4.id));
+    const { keys } = taskPersonKeys({ ...lists, roster });
+    const personOf = (id2) => keys[text107(id2).toLowerCase()] ?? `id:${text107(id2).toLowerCase()}`;
+    const candidates = taskAssigneeCandidates({ ...lists, roster });
+    const offered = new Set([...candidates.managerIds, ...candidates.operativeIds].map(personOf));
+    const giver = operativeRowGiver(input?.emailClaims, roster);
+    const peopleOn2 = (list5) => new Set(lists[list5].flatMap((row4) => [row4.id, giver(row4)].filter((id2) => text107(id2)).map(personOf)));
+    const listed = { operatives: peopleOn2("operatives"), managers: peopleOn2("managers") };
+    const accounts = /* @__PURE__ */ new Map();
+    for (const row4 of roster) {
+      if (!text107(row4.email) || isGhostUser(row4) || isAnonymisedDeletedProfile(row4) || rosterSegment(row4) !== "active") continue;
+      const person = personOf(row4.id);
+      const account = { id: text107(row4.id), level: permissionLevelOf(row4) };
+      const known2 = accounts.get(person);
+      const order = known2 ? LEVEL_ORDER[account.level] - LEVEL_ORDER[known2.level] || account.id.localeCompare(known2.id) : -1;
+      if (order < 0) accounts.set(person, account);
+    }
+    const needed = [];
+    for (const [person, account] of accounts) {
+      const list5 = account.level === "operative" ? "operatives" : "managers";
+      if (!offered.has(person) && !listed[list5].has(person)) needed.push({ list: list5, userId: account.id });
+    }
+    return needed;
+  }
+  function staffEntryCreateDocument(input) {
+    const organizationId = text107(input?.organizationId);
+    const row4 = qualificationRowCreateDocument({ ...input, organizationId });
+    if (!row4.ok) return { ok: false, errors: row4.errors };
+    if (input.list === "operatives") return { ok: true, documentId: row4.documentId, set: row4.set, timestampFields: [...row4.timestampFields] };
+    const { firstName: firstName2, lastName, email, isActive, phone, tradeTypePreset, tradeTypeCustom, createdAt, updatedAt } = row4.set;
+    const documentId3 = derivedDocumentId(`staffEntry|managers|${organizationId.toLowerCase()}|${row4.documentId.toLowerCase()}`);
+    return {
+      ok: true,
+      documentId: documentId3,
+      set: {
+        id: documentId3,
+        firstName: firstName2,
+        lastName,
+        email,
+        mobileNumber: phone,
+        department: "",
+        isActive,
+        notes: "",
+        tradeTypePreset,
+        tradeTypeCustom,
+        organizationId,
+        linkedUserId: row4.documentId,
+        createdAt,
+        updatedAt
+      },
+      timestampFields: ["createdAt", "updatedAt"]
+    };
   }
   return __toCommonJS(bundleEntry_exports);
 })();
