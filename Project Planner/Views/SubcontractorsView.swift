@@ -187,10 +187,10 @@ struct SubcontractorsView: View {
     private var emptyState: some View {
         VStack(spacing: 12) {
             PPIconTile(symbol: "person.2.badge.gearshape.fill", family: .trade, size: PPMetrics.quickActionIcon, lifted: true)
-            Text("No sub contractors yet")
+            Text(ListNotRead.title("No sub contractors yet", list: "sub contractors", notRead: subcontractorStore.listNotRead, hidden: !subcontractorStore.subcontractors.isEmpty))
                 .font(.system(.title3, design: .rounded))
                 .fontWeight(.semibold)
-            Text("Add your first sub contractor to start booking them to projects and small works.")
+            Text(ListNotRead.message("Add your first sub contractor to start booking them to projects and small works.", notRead: subcontractorStore.listNotRead, hidden: !subcontractorStore.subcontractors.isEmpty))
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)

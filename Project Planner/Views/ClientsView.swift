@@ -31,12 +31,12 @@ struct ClientsView: View {
                         VStack(spacing: 16) {
                             PPIconTile(symbol: "person.2.fill", family: .people, size: PPMetrics.quickActionIcon, lifted: true)
 
-                            Text("No Clients Added Yet")
+                            Text(ListNotRead.title("No Clients Added Yet", list: "clients", notRead: projectStore.clientsNotRead))
                                 .font(.system(.title2, design: .rounded))
                                 .fontWeight(.bold)
                                 .multilineTextAlignment(.center)
 
-                            Text("Add clients to your organisation. Clients are the companies or individuals you work for.")
+                            Text(ListNotRead.message("Add clients to your organisation. Clients are the companies or individuals you work for.", notRead: projectStore.clientsNotRead))
                                 .font(.body)
                                 .foregroundStyle(.secondary)
                                 .multilineTextAlignment(.center)

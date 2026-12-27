@@ -615,7 +615,8 @@ struct MaterialsSendListSheet: View {
 
     private func loadWholesalers() async {
         guard let organizationId = firebaseBackend.currentOrganization?.firestoreDocumentId else { return }
-        wholesalers = (try? await firebaseBackend.loadWholesalers(organizationId: organizationId)) ?? []
+        // A read that failed leaves the list as it was.
+        if let read = try? await firebaseBackend.loadWholesalers(organizationId: organizationId) { wholesalers = read }
     }
 
     private func beginSend(type: MaterialOrderRequest.RequestType) {

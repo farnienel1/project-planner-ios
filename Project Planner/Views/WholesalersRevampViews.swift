@@ -45,6 +45,8 @@ struct WholesalersListContent: View {
     @State private var searchText = ""
     @State private var showingAdd = false
     @State private var sendRecords: [MaterialSendRecord] = []
+    /// The last read failed: an empty list says so, never "No wholesalers yet".
+    @State private var listNotRead = false
 
     private var filtered: [Wholesaler] { Wholesaler.shown(wholesalers, query: searchText) }
 
@@ -137,8 +139,10 @@ struct WholesalersListContent: View {
         guard let organizationId = firebaseBackend.currentOrganization?.firestoreDocumentId else { return }
         do {
             wholesalers = try await firebaseBackend.loadWholesalers(organizationId: organizationId)
+            listNotRead = false
             await reloadSendRecords()
         } catch {
+            listNotRead = true
             logAndReportError("Error loading wholesalers: \(error.localizedDescription)")
         }
     }
@@ -207,10 +211,10 @@ struct WholesalersListContent: View {
     private var emptyState: some View {
         VStack(spacing: 14) {
             PPIconTile(symbol: "building.2.fill", family: .people, size: PPMetrics.quickActionIcon, lifted: true)
-            Text("No wholesalers yet")
+            Text(ListNotRead.title("No wholesalers yet", list: "wholesalers", notRead: listNotRead, hidden: !wholesalers.isEmpty))
                 .font(.system(.title3, design: .rounded))
                 .fontWeight(.bold)
-            Text("Add your first wholesaler to send material orders and quote requests from your projects.")
+            Text(ListNotRead.message("Add your first wholesaler to send material orders and quote requests from your projects.", notRead: listNotRead, hidden: !wholesalers.isEmpty))
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)

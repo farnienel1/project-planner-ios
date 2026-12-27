@@ -41,6 +41,8 @@ class ProjectStore: ObservableObject {
     @Published var isOffline: Bool = false
     /// True when the latest Firebase read was empty/failed and the list is coming from memory or disk.
     @Published var lastWorkLoadUnreliable: Bool = false
+    /// The last read of the clients failed: an empty list says so, never "No Clients Added Yet".
+    @Published private(set) var clientsNotRead = false
     
     private let persistenceService: PersistenceService
     private var firebaseBackend: FirebaseBackend?
@@ -416,6 +418,7 @@ class ProjectStore: ObservableObject {
                             let firebaseClients = try await withTimeout(seconds: 10) {
                                 try await firebaseBackend.loadClients(organizationId: organizationId)
                             }
+                            clientsNotRead = false
                             if firebaseClients.isEmpty {
                                 // Avoid wiping in-memory clients on transient empty reads.
                                 let inferred = extractClientsFromProjects(merged)
@@ -433,6 +436,7 @@ class ProjectStore: ObservableObject {
                         } catch {
                             print("🔥🔥🔥 DEBUG: Error loading clients from Firebase, extracting from projects: \(error.localizedDescription)")
                             // Fallback: extract clients from all loaded work items
+                            clientsNotRead = true
                             let inferred = extractClientsFromProjects(merged)
                             self.clients = inferred.isEmpty ? existingClientsBeforeLoad : inferred
                         }
@@ -894,6 +898,7 @@ class ProjectStore: ObservableObject {
         projects = []
         smallWorksDocuments = []
         clients = []
+        clientsNotRead = false
         jobTypes = []
         errorMessage = nil
     }

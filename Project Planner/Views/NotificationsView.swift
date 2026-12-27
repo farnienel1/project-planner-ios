@@ -21,11 +21,11 @@ struct NotificationsView: View {
                             notificationsNavyBand
                             VStack(spacing: 14) {
                                 PPIconTile(symbol: "bell.slash", family: .system, size: PPMetrics.quickActionIcon, lifted: true)
-                                Text("No Notifications")
+                                Text(ListNotRead.title("No Notifications", list: "notifications", notRead: notificationService.inboxNotRead))
                                     .font(.system(.title3, design: .rounded))
                                     .fontWeight(.semibold)
                                     .foregroundStyle(.primary)
-                                Text("You're all caught up!")
+                                Text(ListNotRead.message("You're all caught up!", notRead: notificationService.inboxNotRead))
                                     .font(.subheadline)
                                     .foregroundStyle(.secondary)
                             }

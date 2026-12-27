@@ -59,6 +59,8 @@ class NotificationService: ObservableObject {
     private static let outdatedDeadlineRowsKey = "NotificationService.outdatedDeadlineRowsV1"
     /// True once the inbox has loaded this session; the app-icon number follows the unread count only then (RULEBOOK 1.79.0).
     private(set) var hasLoadedNotificationsThisSession = false
+    /// The last read of the inbox failed: an empty one says so, never "You're all caught up!".
+    @Published private(set) var inboxNotRead = false
 
     /// Test hook only (unit tests): marks the inbox as loaded this session.
     func markInboxLoadedForTesting() { hasLoadedNotificationsThisSession = true }
@@ -2003,6 +2005,7 @@ class NotificationService: ObservableObject {
         inboxUsesUnorderedQuery = false
         didPrimeNotificationStream = false
         hasLoadedNotificationsThisSession = false
+        inboxNotRead = false
         notifications = []
         unreadCount = 0
         removeOwnAlerts()
@@ -2092,6 +2095,7 @@ class NotificationService: ObservableObject {
             self.notifications = listed
             // Only a fetch that answered counts as loaded (review of #285): a failed fetch never sets the icon to 0.
             if fetched != nil { self.hasLoadedNotificationsThisSession = true }
+            self.inboxNotRead = fetched == nil
             self.setUnreadCount(from: self.notifications)
             // Catch-up path: if app was closed/backgrounded and new notifications arrived,
             // alert once for notifications newer than the last processed timestamp.
@@ -2346,6 +2350,7 @@ class NotificationService: ObservableObject {
                     self.notifications = listed
                     // Set first: the icon follows the unread count only once the inbox has loaded (RULEBOOK 1.79.0).
                     self.hasLoadedNotificationsThisSession = true
+                    self.inboxNotRead = false
                     self.setUnreadCount(from: listed)
                     if !self.didPrimeNotificationStream {
                         if let cutoff = self.lastProcessedNotificationAt {

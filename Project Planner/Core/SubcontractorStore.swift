@@ -9,6 +9,8 @@ class SubcontractorStore: ObservableObject {
     @Published var bookings: [SubcontractorBooking] = []
     @Published var isLoading = false
     @Published var errorMessage: String?
+    /// The last read of the firms failed: an empty list says so, never "No sub contractors yet".
+    @Published private(set) var listNotRead = false
     /// The organisation whose sub contractor bookings the server answered in the last `loadData`; nil when that read failed or
     /// this phone's own copy answered it. The Weekly report waits for it (RULEBOOK 1.176.0 §7).
     private(set) var serverReadOrganizationId: String?
@@ -87,6 +89,7 @@ class SubcontractorStore: ObservableObject {
         discardEpoch += 1
         isLoading = false
         errorMessage = nil
+        listNotRead = false
         subcontractors = []
         bookings = []
         serverReadOrganizationId = nil
@@ -119,12 +122,14 @@ class SubcontractorStore: ObservableObject {
                 copy.contacts = firm.contacts.filter { seen.insert($0.id).inserted }
                 return copy
             }
+            listNotRead = false
             bookings = firmBookings.bookings
             serverReadOrganizationId = firmBookings.fromServer ? orgId : nil
             print("🔥🔥🔥 DEBUG: SubcontractorStore.loadData finished — \(subcontractors.count) firms, \(bookings.count) bookings")
         } catch {
             guard epoch == discardEpoch else { return }
             serverReadOrganizationId = nil
+            listNotRead = true
             errorMessage = error.localizedDescription
             print("🔥🔥🔥 DEBUG: SubcontractorStore.loadData failed: \(error.localizedDescription)")
         }
