@@ -1246,6 +1246,7 @@ struct BookLabourFlowView: View {
             },
             onCancel: { goBack() }
         )
+        .withSaving(isSaving)
     }
 
     @ViewBuilder
@@ -1283,6 +1284,7 @@ struct BookLabourFlowView: View {
                     },
                     onCancel: { goBack() }
                 )
+                .withSaving(isSaving)
             } else {
                 Text("No operative profile for this user.")
                     .foregroundStyle(ProjectWorksRevampColors.muted)

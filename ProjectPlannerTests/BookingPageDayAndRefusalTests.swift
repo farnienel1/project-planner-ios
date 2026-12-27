@@ -133,6 +133,23 @@ final class BookingPageDayAndRefusalTests: XCTestCase {
         XCTAssertEqual(route, .projectList(smallWorks: true))
     }
 
+    /// Custom hours: a second press while the first save was running met this phone's own new booking, closed the page as
+    /// "there already", and a refusal after that was said to nobody. Cancel only goes back a step; the page stays to say it.
+    func testSaveOnCustomHoursWaitsForTheSaveThatIsRunning() throws {
+        let labour = try source("Views/BookLabourFlowView.swift")
+        for (start, end) in [
+            ("private func pickCustomManagerHoursView(", "private func pickCustomOperativeHoursView("),
+            ("private func pickCustomOperativeHoursView(", "private func pickSlotOperativeView("),
+        ] {
+            XCTAssertTrue(try part(from: start, to: end, in: labour).contains(".withSaving(isSaving)"), start)
+        }
+        let sheet = try source("Views/BookingHoursEditSheet.swift")
+        XCTAssertTrue(sheet.contains("isEnabled: !isSaving,\n                    isBusy: isSaving,\n                    accessibilityIdentifier: \"operativeCustomHours.save\""))
+        let top = try part(from: "Button(saveTitleOverride ?? \"Save\") { validateAndSave() }", to: "\"operativeCustomHours.saveTop\"", in: sheet)
+        XCTAssertTrue(top.contains(".disabled(isSaving)"))
+        XCTAssertTrue(sheet.contains("var isSaving: Bool = false\n"), "every other use is as before")
+    }
+
     /// Several people: every refusal is said, only the refused stay picked, and the page closes when there is none. A
     /// booking kept on this phone (Pending sync) is not a refusal.
     func testBookLabourStaysOpenWhenSomebodyIsRefused() throws {

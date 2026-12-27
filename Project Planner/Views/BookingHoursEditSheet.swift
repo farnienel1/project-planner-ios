@@ -594,6 +594,8 @@ struct OperativeCustomHoursSheet: View {
     var onSaveNamedSlot: ((_ slot: TimeSlot, _ isBreakRemoved: Bool, _ otMultiplier: Double?) -> Void)? = nil
     /// Point 168: "Move to another job" on Daily Overview's Edit booking (`withJobMove`). Nil elsewhere.
     var jobMove: BookingJobMoveCard? = nil
+    /// The page's own save is running (`withSaving`): Save waits for its answer. False where Save closes the sheet.
+    var isSaving: Bool = false
     /// The slot chip picked on screen; nil until one is tapped (the stored slot then shows).
     @State private var pickedSlot: TimeSlot? = nil
     /// The times under Custom when another chip was picked, put back when Custom is picked again (RULEBOOK §4.3: picking a
@@ -996,7 +998,8 @@ struct OperativeCustomHoursSheet: View {
                 }
                 PPBottomActionBar(
                     title: saveButtonTitle,
-                    isEnabled: true,
+                    isEnabled: !isSaving,
+                    isBusy: isSaving,
                     accessibilityIdentifier: "operativeCustomHours.save",
                     action: { validateAndSave() }
                 )
@@ -1046,6 +1049,8 @@ struct OperativeCustomHoursSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button(saveTitleOverride ?? "Save") { validateAndSave() }
                         .buttonStyle(PPOnNavyPillButtonStyle())
+                        .disabled(isSaving)
+                        .opacity(isSaving ? 0.5 : 1)
                         .accessibilityIdentifier("operativeCustomHours.saveTop")
                 }
             }
@@ -1313,6 +1318,13 @@ struct OperativeCustomHoursSheet: View {
     func withJobMove(_ card: BookingJobMoveCard) -> Self {
         var copy = self
         copy.jobMove = card
+        return copy
+    }
+
+    /// A page that stays open under this sheet's Save until the answer is there (Book labour).
+    func withSaving(_ saving: Bool) -> Self {
+        var copy = self
+        copy.isSaving = saving
         return copy
     }
 
