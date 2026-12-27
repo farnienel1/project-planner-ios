@@ -191,7 +191,7 @@ struct PersonOvertimeTarget: Equatable {
 @MainActor
 final class PersonOvertimeReads: ObservableObject {
     /// How long a saved report waits for its reads before the page says it could not be checked (web `READ_WAIT_MS`).
-    private static let waitSeconds: Double = 10
+    private static let waitSeconds = 10
 
     @Published private(set) var bookings: [OvertimeBookingInput] = [] { didSet { checked = [:] } }
     @Published private(set) var reviews: [OvertimeReviewRecord] = [] { didSet { checked = [:] } }
@@ -249,8 +249,14 @@ final class PersonOvertimeReads: ObservableObject {
             waited = false
             if next != nil {
                 wait = Task { [weak self] in
-                    try? await Task.sleep(nanoseconds: UInt64(Self.waitSeconds * 1_000_000_000))
-                    if !Task.isCancelled { self?.waited = true }
+                    // Every second, because an answer about the company that changes nothing on the page
+                    // (`companyReads`) does not draw the page again by itself.
+                    for _ in 0..<Self.waitSeconds {
+                        try? await Task.sleep(nanoseconds: 1_000_000_000)
+                        guard !Task.isCancelled else { return }
+                        self?.objectWillChange.send()
+                    }
+                    self?.waited = true
                 }
             }
         }
@@ -1318,14 +1324,15 @@ struct OvertimeLinesView: View {
             .foregroundStyle(.white)
     }
 
-    /// Said only once everything has answered; beside an error nobody can say.
+    /// That there is none is said only once everything has answered; after the wait what is missing is said, and beside
+    /// an error nothing.
     @ViewBuilder
     private func emptyNote(_ target: PersonOvertimeTarget) -> some View {
         if live.loadError == nil {
-            let nothing = live.reads(for: target, company: companyReads).emptyMeansNoOvertime
-            Text(nothing
+            let reads = live.reads(for: target, company: companyReads)
+            Text(reads.emptyMeansNoOvertime
                 ? CanonicalBusinessEngine.overtimeText("OVERTIME_NO_LINES_MESSAGE", fallback: "There is no overtime in this range.")
-                : "Loading…")
+                : reads.stillReading ? "Loading…" : "Some overtime data could not be loaded.")
                 .foregroundStyle(.secondary)
         }
     }

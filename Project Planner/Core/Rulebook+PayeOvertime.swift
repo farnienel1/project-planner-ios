@@ -651,6 +651,9 @@ nonisolated struct OvertimeReportReads: Equatable, Sendable {
         )
     }
 
+    /// Something may still answer.
+    var stillReading: Bool { all.contains(.reading) }
+
     /// A page without a line may say that there is no overtime: the bookings, requests and reviews have answered, and the
     /// ids they were asked under are not still on their way.
     var emptyMeansNoOvertime: Bool {
