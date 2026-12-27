@@ -72,7 +72,6 @@ final class RulebookBypassGuardTests: XCTestCase {
             "Views/DLModels.swift": 1,
             "Views/HolidayView.swift": 2,
             "Views/InvoicingView.swift": 2,
-            "Views/ManageUsersView.swift": 2,
             "Views/OperativeAnnualLeaveViews.swift": 1,
             "Views/OrganisationWorkingHoursView.swift": 2,
             "Views/ProjectsView.swift": 1,

@@ -1339,19 +1339,19 @@ private struct EditUserDialogModifier: ViewModifier {
             } message: {
                 Text("You are changing employment type to \(employmentTypeDraft.title). This affects timesheet access and day-rate handling.")
             }
-            .alert("PAYE day rate", isPresented: $showingPayeDayRateWarning) {
+            .alert("PAYE rate", isPresented: $showingPayeDayRateWarning) {
                 Button("OK", role: .cancel) {
                     pendingPayeDayRateText = nil
                 }
                     .accessibilityIdentifier("editUserDialogModifier.ok2")
             } message: {
-                Text("This user is currently set as PAYE. If you add a day rate, then their rate will appear on the weekly report, as well as their timesheet.")
+                Text("This user is currently set as PAYE. If you add a rate, it will appear on the weekly report and on their timesheet.")
             }
             .sheet(isPresented: $showingEmploymentTypeEffectiveDatePicker) {
                 employmentTypeEffectiveDateSheet
             }
             .confirmationDialog(
-                "Day rate change",
+                "Rate change",
                 isPresented: $showingDayRateEffectiveChoice,
                 titleVisibility: .visible
             ) {
@@ -1366,7 +1366,7 @@ private struct EditUserDialogModifier: ViewModifier {
                 Button("Cancel", role: .cancel) {}
                     .accessibilityIdentifier("editUserDialogModifier.cancel4")
             } message: {
-                Text("When the day rate is changed, the weekly report and invoicing (invoicing will be available in a future update) use the new rate from the working day you choose. If you want the new rate to apply from tomorrow, choose Tomorrow.")
+                Text("When the rate is changed, the weekly report and invoicing use the new rate from the working day you choose. If you want the new rate to apply from tomorrow, choose Tomorrow.")
             }
             .sheet(isPresented: $showingQualificationsEditor, onDismiss: { operativeForQualificationsEditor = nil }) {
                 qualificationsEditorSheet
@@ -1471,6 +1471,8 @@ private struct EditUserDialogModifier: ViewModifier {
                         displayedComponents: .date
                     )
                     .closesCalendarOnDayPick(employmentTypeEffectiveDate)
+                    .environment(\.calendar, OrganizationRulebookContext.calendar)
+                    .environment(\.timeZone, OrganizationRulebookContext.timeZone)
                     .accessibilityIdentifier("editUserDialogModifier.selectTheDateThisUserStarts")
                     Button("Use this date") {
                         let selected = london.startOfDay(for: employmentTypeEffectiveDate)
@@ -3715,7 +3717,7 @@ struct EditUserView: View {
 
     private var dayRateHistoryChromeBlock: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Previous day rates")
+            Text("Previous rates")
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(ManageUserProfilePalette.textSecondary)
                 .padding(.horizontal, 14)
@@ -3726,7 +3728,7 @@ struct EditUserView: View {
                         .font(.system(size: 11))
                         .foregroundStyle(ManageUserProfilePalette.textSecondary)
                     Spacer()
-                    Text(entry.dayRate.map { "\(localeCurrencySymbol())\(String(format: "%.2f", $0))" } ?? "Not set")
+                    Text(entry.dayRate.map { "\(localeCurrencySymbol())\(String(format: "%.2f", $0))\(entry.payBasis == "hourly" ? "/hr" : "/day")" } ?? "Not set")
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(ManageUserProfilePalette.textPrimary)
                 }
@@ -3828,12 +3830,14 @@ struct EditUserView: View {
         return LastActiveText.format(t)
     }
 
+    /// RULEBOOK §8: a rate or type starts at midnight of the day in the organisation's zone, never the phone's. On a phone
+    /// east of the company its own midnight is still the company's day before.
     private func calendarStartOfDay(_ date: Date) -> Date {
-        Calendar.current.startOfDay(for: date)
+        CanonicalBusinessEngine.businessCalendar.startOfDay(for: date)
     }
 
     private func calendarStartOfTomorrow() -> Date {
-        let cal = Calendar.current
+        let cal = CanonicalBusinessEngine.businessCalendar
         let tomorrow = cal.date(byAdding: .day, value: 1, to: Date()) ?? Date()
         return cal.startOfDay(for: tomorrow)
     }

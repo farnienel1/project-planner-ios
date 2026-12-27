@@ -4923,7 +4923,7 @@ class UserStore: ObservableObject {
         } catch {
             errorMessage = Self.isPermissionDenied(error)
                 ? Self.payChangeRefusedMessage
-                : "Failed to update day rate: \(error.localizedDescription)"
+                : "Failed to update the rate: \(error.localizedDescription)"
             print("🔥🔥🔥 DEBUG: Error updating staff day rate: \(error)")
             return false
         }
