@@ -472,6 +472,7 @@ struct MaterialItemRow: View {
 
     private var timeString: String {
         let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_GB")
         formatter.timeZone = OrganizationRulebookContext.timeZone
         formatter.dateFormat = "HH:mm"
         return formatter.string(from: material.addedAt)

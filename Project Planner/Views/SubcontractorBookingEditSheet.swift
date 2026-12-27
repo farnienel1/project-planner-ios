@@ -137,16 +137,9 @@ struct SubcontractorBookingEditSheet: View {
         .bookingNotSavedAlert($saveRefusalMessage)
     }
 
-    @ViewBuilder
-    private func bookedOperativesSection(subcontractor: Subcontractor) -> some View {
+    private func contactRows(_ contacts: [SubcontractorContact]) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Operatives on site")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.primary)
-            Text("Select who from \(subcontractor.name) is booked. Leave none selected for firm-wide attendance.")
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-            ForEach(subcontractor.contacts) { contact in
+            ForEach(contacts) { contact in
                 Button {
                     if selectedContactIds.contains(contact.id) {
                         selectedContactIds.remove(contact.id)
@@ -177,6 +170,27 @@ struct SubcontractorBookingEditSheet: View {
                 .accessibilityIdentifier("subcontractorBookingEdit.row.\(contact.id).bookedOperativesSection")
                 .accessibilityAddTraits(selectedContactIds.contains(contact.id) ? .isSelected : [])
                 .buttonStyle(.plain)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func bookedOperativesSection(subcontractor: Subcontractor) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Operatives on site")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.primary)
+            Text("Select who from \(subcontractor.name) is booked. Leave none selected for firm-wide attendance.")
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+            // More than three people scroll in their own space, so the hours and Save stay on a small screen.
+            if subcontractor.contacts.count > 3 {
+                ScrollView {
+                    contactRows(subcontractor.contacts)
+                }
+                .frame(height: 210)
+            } else {
+                contactRows(subcontractor.contacts)
             }
         }
         .padding(16)

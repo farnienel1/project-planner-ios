@@ -2766,12 +2766,12 @@ fileprivate struct ManagerSelfBookingEntryView: View {
                         .stroke(ProjectWorksRevampColors.border, lineWidth: 0.5)
                 )
                 .onChange(of: startTime) { _, newValue in
-                    selectedSlot = .customHours
+                    leavePresetWhenTimesDiffer()
                     let rounded = BookingHMTimePickerSupport.roundDateToQuarterHour(newValue)
                     if rounded != newValue { startTime = rounded }
                 }
                 .onChange(of: endTime) { _, newValue in
-                    selectedSlot = .customHours
+                    leavePresetWhenTimesDiffer()
                     let rounded = BookingHMTimePickerSupport.roundDateToQuarterHour(newValue)
                     if rounded != newValue { endTime = rounded }
                 }
@@ -2882,6 +2882,16 @@ fileprivate struct ManagerSelfBookingEntryView: View {
         )
     }
 
+    /// Times that are the preset's own keep it chosen: tapping FULL DAY sets both times itself.
+    private func leavePresetWhenTimesDiffer() {
+        guard selectedSlot != .customHours else { return }
+        let preset = Self.defaultTimes(for: selectedSlot, day: day, policy: policy)
+        if minutesFromMidnight(startTime) != minutesFromMidnight(preset.start)
+            || minutesFromMidnight(endTime) != minutesFromMidnight(preset.end) {
+            selectedSlot = .customHours
+        }
+    }
+
     private func validateAndSave() {
         errorMessage = nil
         guard endTime > startTime else {
@@ -2896,11 +2906,11 @@ fileprivate struct ManagerSelfBookingEntryView: View {
         dismiss()
     }
 
+    /// Always "07:00". A `DateFormatter` without a fixed locale writes "7:00 am" on a phone whose 24-hour setting differs
+    /// from its region's, and a stored time like that is read as no time at all (a plain full day).
     private func hhmm(_ date: Date) -> String {
-        let fmt = DateFormatter()
-        fmt.dateFormat = "HH:mm"
-        fmt.timeZone = OrganizationRulebookContext.timeZone
-        return fmt.string(from: date)
+        let minutes = minutesFromMidnight(date)
+        return BookingHMTimePickerSupport.format(hour: minutes / 60, minute: minutes % 60)
     }
 
     private func minutesFromMidnight(_ date: Date) -> Int {

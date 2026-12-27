@@ -10084,7 +10084,8 @@ private struct TimesheetMoneyEntrySheet: View {
             entry.jobNumber = jobNumber.trimmingCharacters(in: .whitespacesAndNewlines)
             entry.agreedManagerName = managerName.isEmpty ? "Manager" : managerName
             entry.startDate = date
-            entry.endDate = includeEndDate ? endDate : nil
+            // The date on show is the one saved: untouched, the picker shows the start date.
+            entry.endDate = includeEndDate ? (endDate ?? date) : nil
             entry.amount = amount
             entry.evidence = evidence
             // The stored row changes with this save: its old fingerprint no longer describes it.
@@ -10319,6 +10320,8 @@ private struct ManagerTimesheetSignOffView: View {
     var rateMissingNote: String? = nil
     let onApprove: (Data) -> Void
     @State private var signatureImageData: Data?
+    /// One signature a sheet: a second tap while it closes does nothing.
+    @State private var submitting = false
 
     var body: some View {
         ScrollView {
@@ -10339,7 +10342,8 @@ private struct ManagerTimesheetSignOffView: View {
                     .frame(height: 140)
 
                 Button {
-                    guard let signatureImageData else { return }
+                    guard !submitting, let signatureImageData else { return }
+                    submitting = true
                     onApprove(signatureImageData)
                     dismiss()
                 } label: {
@@ -10352,7 +10356,7 @@ private struct ManagerTimesheetSignOffView: View {
                 }
                 .accessibilityIdentifier("timesheets.signOffFinalise")
                 .buttonStyle(.plain)
-                .disabled(signatureImageData == nil)
+                .disabled(signatureImageData == nil || submitting)
                 .opacity(signatureImageData == nil ? 0.5 : 1)
                 // RULEBOOK §2: timesheet signing is online only.
                 .onlineOnly(isOnline: smartCache.isOnline)
