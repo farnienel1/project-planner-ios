@@ -2575,6 +2575,8 @@ private struct MyTimesheetsHubView: View {
     /// The pay run of the timesheet opened from Pending: it keeps its row there until the person is back on this list, whatever
     /// becomes of the sheet meanwhile. Without the row its page would close, with what was typed on it.
     @State private var openPendingRun: WeekRange?
+    /// Whether that page itself is on the screen (not one opened from it, or another tab).
+    @State private var isPendingPageShown = false
 
     /// The other id `week`'s sheet is filed under, else nil (the period screen then uses the person's own id).
     private func sheetUserIdIfAlias(for week: WeekRange) -> String? {
@@ -2600,6 +2602,12 @@ private struct MyTimesheetsHubView: View {
 
     private var pastWeeks: [WeekRange] {
         TimesheetPayrollPolicy.pastRuns(listed: listedRuns, current: currentWeek)
+    }
+
+    /// Back on this list: it is on the screen and the page is gone. A swipe back that is let go half-way shows the list for a
+    /// moment with the page still there, and changes nothing.
+    private func forgetOpenPendingRunWhenBack() {
+        if isOnScreen && !isPendingPageShown { openPendingRun = nil }
     }
 
     private var pendingWeeks: [WeekRange] {
@@ -2841,7 +2849,15 @@ private struct MyTimesheetsHubView: View {
                                         .environmentObject(projectStore)
                                         .environmentObject(managerScheduleStore)
                                         .environmentObject(notificationService)
-                                        .onAppear { openPendingRun = week }
+                                        .onAppear {
+                                            openPendingRun = week
+                                            isPendingPageShown = true
+                                        }
+                                        .onDisappear {
+                                            guard week == openPendingRun else { return }
+                                            isPendingPageShown = false
+                                            forgetOpenPendingRunWhenBack()
+                                        }
                                 }
                             }
                         }
@@ -2900,7 +2916,7 @@ private struct MyTimesheetsHubView: View {
         .onDisappear { isOnScreen = false }
         .onAppear {
             isOnScreen = true
-            openPendingRun = nil
+            forgetOpenPendingRunWhenBack()
             signatureSavesSeen += 1
             if let userId = userStore.displayUser?.id {
                 refreshPastWeeksFromLocalCache(userId: userId)

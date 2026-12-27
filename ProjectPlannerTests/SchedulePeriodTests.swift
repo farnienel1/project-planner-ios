@@ -313,8 +313,14 @@ final class SchedulePeriodTests: XCTestCase {
         XCTAssertEqual(load.components(separatedBy: "aliasSheetIds = ").count, 2)
 
         XCTAssertTrue(hub.contains("destination().onAppear { isOnScreen = false }"))
-        assertInOrder(["if week == openPendingRun { return true }", "ForEach(pending, id: \\.self)", ".onAppear { openPendingRun = week }",
-                       "openPendingRun = nil"], in: hub)
+        // The row goes once the list is on the screen and the page is gone: a swipe back let go half-way is the first alone.
+        assertInOrder([
+            "if isOnScreen && !isPendingPageShown { openPendingRun = nil }", "if week == openPendingRun { return true }",
+            "ForEach(pending, id: \\.self)", "openPendingRun = week", "isPendingPageShown = true",
+            "guard week == openPendingRun else { return }", "isPendingPageShown = false", "forgetOpenPendingRunWhenBack()",
+            "isOnScreen = true", "forgetOpenPendingRunWhenBack()",
+        ], in: hub)
+        XCTAssertEqual(hub.components(separatedBy: "openPendingRun = nil").count, 2)
     }
 
     /// The setting was changed after the notice was sent: no sheet is stored for its first day, and the run that opens begins on
