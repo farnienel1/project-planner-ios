@@ -3409,6 +3409,7 @@ struct EditUserView: View {
                                 .clipShape(Circle())
                                 .overlay(Circle().stroke(Color.white, lineWidth: 2.5))
                         }
+                        .accessibilityLabel("Change profile photo")
                         .accessibilityIdentifier("editUser.cameraFill")
                         .buttonStyle(.plain)
                         .disabled(isUploadingProfilePhoto)

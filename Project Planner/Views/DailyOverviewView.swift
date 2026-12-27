@@ -412,6 +412,7 @@ struct DailyOverviewView: View {
             Button(action: { shiftOverviewDay(-1) }) {
                 Image(systemName: "chevron.left")
             }
+            .accessibilityLabel("Previous day")
             .accessibilityIdentifier("dailyOverview.back")
             .buttonStyle(PPOnNavyCircleButtonStyle())
             Button(action: { showingPastBookings = true }) {
@@ -440,6 +441,7 @@ struct DailyOverviewView: View {
             Button(action: { shiftOverviewDay(1) }) {
                 Image(systemName: "chevron.right")
             }
+            .accessibilityLabel("Next day")
             .accessibilityIdentifier("dailyOverview.chevronRight")
             .buttonStyle(PPOnNavyCircleButtonStyle())
         }

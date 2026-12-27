@@ -503,6 +503,7 @@ struct OrganisationWarningsSettingsView: View {
                                 .background(Color.red.opacity(0.12))
                                 .clipShape(Circle())
                         }
+                        .accessibilityLabel("Remove \(user.fullName.isEmpty ? user.email : user.fullName)")
                         .accessibilityIdentifier("organisationWarningsSettings.row.\(user.id).close")
                         .buttonStyle(.plain)
                     }
@@ -715,6 +716,7 @@ struct OrganisationWarningsSettingsView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color(.separator), lineWidth: 0.5))
         }
+        .accessibilityLabel(systemName == "minus" ? "One day fewer" : "One day more")
         .accessibilityIdentifier("organisationWarningsSettings.step")
         .buttonStyle(.plain)
     }

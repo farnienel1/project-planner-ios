@@ -80,6 +80,7 @@ struct SubcontractorsView: View {
                         Image(systemName: "plus")
                     }
                         .buttonStyle(PPOnNavyCircleButtonStyle(size: 36))
+                        .accessibilityLabel("Add sub contractor")
                         .accessibilityIdentifier("subcontractors.add")
                 }
             }
@@ -422,6 +423,7 @@ private struct SubcontractorFirmDetailView: View {
                         Image(systemName: "pencil")
                     }
                         .buttonStyle(PPOnNavyCircleButtonStyle(size: 36))
+                        .accessibilityLabel("Edit sub contractor")
                         .accessibilityIdentifier("subcontractorFirmDetail.edit")
                 }
             }
@@ -816,6 +818,7 @@ private struct SubcontractorFirmEditorView: View {
                             Image(systemName: "xmark.circle.fill")
                                 .foregroundStyle(.secondary)
                         }
+                            .accessibilityLabel("Remove \(contact.name)")
                             .accessibilityIdentifier("subcontractorFirmEditor.row.\(contact.id).clear")
                     }
                     .padding(.horizontal, 12)

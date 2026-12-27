@@ -121,6 +121,7 @@ struct AdminHomeOverviewCustomizeSheet: View {
                                         .font(.system(size: 26))
                                         .foregroundStyle(draftMetricIds.count >= 3 ? Color.secondary.opacity(0.35) : PPColor.brand)
                                 }
+                                .accessibilityLabel("Add \(metric.catalogTitle)")
                                 .accessibilityIdentifier("adminHomeOverviewCustomize.row.\(metric.id).plusCircleFill")
                                 .buttonStyle(.plain)
                                 .disabled(draftMetricIds.count >= 3)

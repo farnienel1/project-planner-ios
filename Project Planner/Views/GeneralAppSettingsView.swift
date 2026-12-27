@@ -96,6 +96,7 @@ struct MyScheduleGeneralOptionsView: View {
                                         .font(.subheadline)
                                         .foregroundStyle(PPColor.danger)
                                 }
+                                .accessibilityLabel("Delete \(item)")
                                 .accessibilityIdentifier("myScheduleGeneralOptions.row.\(index).delete")
                                 .buttonStyle(.plain)
                             }
@@ -150,6 +151,7 @@ struct MyScheduleGeneralOptionsView: View {
                     Image(systemName: "plus")
                 }
                     .buttonStyle(PPOnNavyCircleButtonStyle(size: 36))
+                    .accessibilityLabel("Add custom item")
                     .accessibilityIdentifier("myScheduleGeneralOptions.add")
             }
         }

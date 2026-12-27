@@ -590,6 +590,7 @@ struct CreateSmallWorksView: View {
                     .font(.system(size: 14, weight: .medium))
                     .foregroundStyle(ProjectWorksRevampColors.muted)
             }
+                .accessibilityLabel("Choose client")
                 .accessibilityIdentifier("createSmallWorks.createClient")
         }
         .padding(.vertical, 10)
@@ -628,6 +629,7 @@ struct CreateSmallWorksView: View {
                         .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(ProjectWorksRevampColors.muted)
                 }
+                    .accessibilityLabel("Choose job type")
                     .accessibilityIdentifier("createSmallWorks.manageJobTypes")
             }
         }

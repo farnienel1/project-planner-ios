@@ -2441,6 +2441,7 @@ struct SiteAuditDetailView: View {
                         .frame(height: 160)
                         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                     }
+                    .accessibilityLabel("Open photo")
                     .accessibilityIdentifier("siteAuditDetail.itemCard")
                     .buttonStyle(.plain)
                     .fileReportContextMenu(photoReportTarget(url), presented: $reportTarget)

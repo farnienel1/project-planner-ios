@@ -105,6 +105,7 @@ struct InAppRemoteDocumentViewer: View {
                         } label: {
                             Image(systemName: "square.and.arrow.up")
                         }
+                            .accessibilityLabel("Share")
                             .accessibilityIdentifier("inAppRemoteDocumentViewer.squareAndArrowUp")
                     }
                 }

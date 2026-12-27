@@ -126,6 +126,7 @@ struct SettingsView: View {
                     Image(systemName: "chevron.left")
                 }
                 .buttonStyle(PPOnNavyCircleButtonStyle(size: 36))
+                .accessibilityLabel("Back")
                 .accessibilityIdentifier("settings.back")
             }
         }

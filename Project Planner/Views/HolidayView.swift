@@ -947,6 +947,7 @@ struct HolidayView: View {
                     } label: {
                         Image(systemName: "chevron.left").frame(width: 36, height: 36)
                     }
+                    .accessibilityLabel("Previous month")
                     .accessibilityIdentifier("leave.back2")
                     .buttonStyle(.plain)
                     Spacer()
@@ -959,6 +960,7 @@ struct HolidayView: View {
                     } label: {
                         Image(systemName: "chevron.right").frame(width: 36, height: 36)
                     }
+                    .accessibilityLabel("Next month")
                     .accessibilityIdentifier("leave.chevronRight")
                     .buttonStyle(.plain)
                 }
@@ -1643,6 +1645,7 @@ struct HolidayView: View {
                     .font(.title3)
                     .frame(width: 44, height: 44)
             }
+                .accessibilityLabel("Previous month")
                 .accessibilityIdentifier("leave.back3")
             Spacer()
             Text(monthYearString(displayedMonth))
@@ -1658,6 +1661,7 @@ struct HolidayView: View {
                     .font(.title3)
                     .frame(width: 44, height: 44)
             }
+                .accessibilityLabel("Next month")
                 .accessibilityIdentifier("leave.chevronRight2")
         }
         .foregroundStyle(HolidayChrome.accent)
@@ -2601,6 +2605,7 @@ struct HolidayRequestRowView: View {
                         Image(systemName: "exclamationmark.triangle.fill")
                             .foregroundColor(.orange)
                     }
+                        .accessibilityLabel("Annual leave overlap")
                         .accessibilityIdentifier("holidayRequestRow.exclamationmarkTriangleFill")
                 }
             }

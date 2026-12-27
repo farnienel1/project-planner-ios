@@ -2464,6 +2464,7 @@ private struct HSIssueTalkSheet: View {
                                                 .foregroundStyle(HS.red)
                                                 .font(.system(size: 17, weight: .bold))
                                         }
+                                        .accessibilityLabel("Remove \(user.fullName)")
                                         .accessibilityIdentifier("hsIssueTalk.row.\(user.id).clear")
                                         .buttonStyle(.plain)
                                     }
@@ -2778,6 +2779,7 @@ private struct HSScheduledTalkDetailView: View {
                             Image(systemName: "xmark.circle.fill")
                                 .foregroundStyle(.red)
                         }
+                        .accessibilityLabel("Remove \(user?.fullName ?? user?.email ?? CanonicalBusinessEngine.noticePersonUnknownName)")
                         .accessibilityIdentifier("hsScheduledTalkDetail.row.\(userId).clear")
                         .buttonStyle(.plain)
                     }

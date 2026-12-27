@@ -1279,11 +1279,13 @@ struct OperativeAnnualLeaveCalendarView: View {
     private var monthNavigator: some View {
         HStack {
             Button { shiftMonth(-1) } label: { Image(systemName: "chevron.left") }
+                .accessibilityLabel("Previous month")
                 .accessibilityIdentifier("operativeAnnualLeaveCalendar.back")
             Spacer()
             Text(monthYearString(displayedMonth)).font(.headline)
             Spacer()
             Button { shiftMonth(1) } label: { Image(systemName: "chevron.right") }
+                .accessibilityLabel("Next month")
                 .accessibilityIdentifier("operativeAnnualLeaveCalendar.chevronRight")
         }
         .foregroundStyle(HolidayChrome.accent)

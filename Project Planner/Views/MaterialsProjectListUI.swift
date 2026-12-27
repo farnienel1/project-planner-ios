@@ -17,6 +17,7 @@ struct MaterialsWeekNavigator: View {
                     Image(systemName: "chevron.left")
                 }
                 .buttonStyle(PPOnNavyCircleButtonStyle(size: 36))
+                .accessibilityLabel("Previous week")
                 .accessibilityIdentifier("materialsWeekNavigator.back")
                 Spacer(minLength: 4)
                 VStack(spacing: 2) {
@@ -36,6 +37,7 @@ struct MaterialsWeekNavigator: View {
                     Image(systemName: "chevron.right")
                 }
                 .buttonStyle(PPOnNavyCircleButtonStyle(size: 36))
+                .accessibilityLabel("Next week")
                 .accessibilityIdentifier("materialsWeekNavigator.chevronRight")
             }
         }

@@ -140,6 +140,7 @@ struct DLDeadlinesScreen: View {
                     Image(systemName: mode == .list ? "chart.bar.doc.horizontal" : "list.bullet")
                 }
                     .buttonStyle(PPOnNavyCircleButtonStyle(size: 36))
+                    .accessibilityLabel(mode == .list ? "Show timeline" : "Show list")
                     .accessibilityIdentifier("dlDeadlinesScreen.chartBarDocHorizontal")
                 if canManage {
                     Button {
@@ -148,6 +149,7 @@ struct DLDeadlinesScreen: View {
                         Image(systemName: "plus")
                     }
                         .buttonStyle(PPOnNavyCircleButtonStyle(size: 36))
+                        .accessibilityLabel("Add deadline")
                         .accessibilityIdentifier("dlDeadlinesScreen.add")
                 }
             }

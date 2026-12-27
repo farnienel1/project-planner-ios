@@ -113,6 +113,7 @@ struct WholesalersListContent: View {
                     Image(systemName: "plus")
                 }
                 .buttonStyle(PPOnNavyCircleButtonStyle(size: 36))
+                .accessibilityLabel("Add wholesaler")
                 .accessibilityIdentifier("wholesalersListContent.add")
             }
         }
@@ -387,6 +388,7 @@ struct WholesalerDetailView: View {
                     Image(systemName: "square.and.pencil")
                 }
                 .buttonStyle(PPOnNavyCircleButtonStyle(size: 36))
+                .accessibilityLabel("Edit wholesaler")
                 .accessibilityIdentifier("wholesalerDetail.edit")
             }
         }
@@ -564,6 +566,7 @@ struct WholesalerDetailView: View {
                                     .background(PPColor.brand.opacity(0.12))
                                     .clipShape(Circle())
                             }
+                            .accessibilityLabel("Email \(contact.name)")
                             .accessibilityIdentifier("wholesalerDetail.row.\(contact.id).envelopeFill")
                             .disabled(contact.email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         }
@@ -608,6 +611,7 @@ struct WholesalerDetailView: View {
                             Image(systemName: "doc.on.doc")
                                 .foregroundStyle(WholesalersTheme.inkMut)
                         }
+                            .accessibilityLabel("Copy account number")
                             .accessibilityIdentifier("wholesalerDetail.docOnDoc")
                     }
                     .padding(.vertical, 13)
@@ -1244,6 +1248,7 @@ struct WholesalerEditorSheet: View {
                     Image(systemName: "ellipsis")
                         .frame(width: 30, height: 30)
                 }
+                    .accessibilityLabel("Contact options")
                     .accessibilityIdentifier("wholesalerEditor.remove")
             }
         }

@@ -347,6 +347,7 @@ fileprivate struct MyScheduleBookingStripeRow: View {
                                 .frame(width: 32, height: 32)
                                 .contentShape(Rectangle())
                         }
+                        .accessibilityLabel("Delete booking")
                         .accessibilityIdentifier("myScheduleBookingStripe.delete")
                         .buttonStyle(.plain)
                     }
@@ -374,6 +375,7 @@ fileprivate struct MyScheduleDayNavigatorCard: View {
             Button(action: onPrev) {
                 Image(systemName: "chevron.left")
             }
+            .accessibilityLabel("Previous day")
             .accessibilityIdentifier("myScheduleDayNavigatorCard.back")
             .buttonStyle(PPOnNavyCircleButtonStyle())
             Button(action: onSelectDay) {
@@ -402,6 +404,7 @@ fileprivate struct MyScheduleDayNavigatorCard: View {
             Button(action: onNext) {
                 Image(systemName: "chevron.right")
             }
+            .accessibilityLabel("Next day")
             .accessibilityIdentifier("myScheduleDayNavigatorCard.chevronRight")
             .buttonStyle(PPOnNavyCircleButtonStyle())
         }
@@ -3238,6 +3241,7 @@ struct OperativeScheduleContentView: View {
             Button(action: { moveWeek(-1) }) {
                 Image(systemName: "chevron.left")
             }
+            .accessibilityLabel("Previous week")
             .accessibilityIdentifier("operativeScheduleContent.back")
             .buttonStyle(PPOnNavyCircleButtonStyle())
             VStack(alignment: .leading, spacing: 2) {
@@ -3256,6 +3260,7 @@ struct OperativeScheduleContentView: View {
             Button(action: { moveWeek(1) }) {
                 Image(systemName: "chevron.right")
             }
+            .accessibilityLabel("Next week")
             .accessibilityIdentifier("operativeScheduleContent.chevronRight")
             .buttonStyle(PPOnNavyCircleButtonStyle())
         }

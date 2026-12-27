@@ -252,6 +252,8 @@ struct MaterialsSendListSheet: View {
                                 Image(systemName: isSelected ? "checkmark.square.fill" : "square")
                                     .foregroundStyle(isSelected ? MaterialsOrderingTheme.primary : MaterialsOrderingTheme.disabled)
                             }
+                            .accessibilityLabel(item.material)
+                            .accessibilityAddTraits(isSelected ? .isSelected : [])
                             .accessibilityIdentifier("materialsSendList.row.\(item.id).checkmarkSquareFill")
                             .buttonStyle(.plain)
                             VStack(alignment: .leading, spacing: 4) {
@@ -402,6 +404,7 @@ struct MaterialsSendListSheet: View {
                     Button { oneOffRecipients.removeAll { $0.id == recipient.id } } label: {
                         Image(systemName: "xmark")
                     }
+                        .accessibilityLabel("Remove \(recipient.name.isEmpty ? recipient.email : recipient.name)")
                         .accessibilityIdentifier("materialsSendList.row.\(recipient.id).close")
                 }
                 .padding(12)

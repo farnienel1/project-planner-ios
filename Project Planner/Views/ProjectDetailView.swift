@@ -207,6 +207,7 @@ struct ProjectDetailView: View {
                     Image(systemName: "chevron.left")
                 }
                 .buttonStyle(PPOnNavyCircleButtonStyle(size: 36))
+                .accessibilityLabel("Back")
                 .accessibilityIdentifier("projectDetail.back")
             }
             if canEditCurrentWorkItem {
@@ -3131,6 +3132,7 @@ struct ProjectDetailView: View {
                         .background(ProjectMyTasksPalette.blue)
                         .clipShape(Circle())
                 }
+                .accessibilityLabel("Add task")
                 .accessibilityIdentifier("projectDetail.add")
                 .buttonStyle(.plain)
             }
@@ -4004,6 +4006,7 @@ private struct TaskPeoplePickerSheet: View {
                     .font(.system(size: 14))
                     .foregroundStyle(NewTaskScreenPalette.placeholder)
             }
+            .accessibilityLabel("Remove \(label)")
             .accessibilityIdentifier("taskPeoplePicker.clear")
             .buttonStyle(.plain)
         }
@@ -4030,6 +4033,7 @@ private struct TaskPeoplePickerSheet: View {
                     Image(systemName: "xmark.circle.fill")
                         .foregroundStyle(NewTaskScreenPalette.placeholder)
                 }
+                .accessibilityLabel("Clear search")
                 .accessibilityIdentifier("taskPeoplePicker.clear2")
                 .buttonStyle(.plain)
             }
@@ -4514,6 +4518,7 @@ struct AddProjectTaskView: View {
                             .font(.system(size: 18))
                             .foregroundStyle(NewTaskScreenPalette.placeholder.opacity(0.85))
                     }
+                    .accessibilityLabel("Remove checklist item")
                     .accessibilityIdentifier("addProjectTask.minusCircleFill")
                     .buttonStyle(.plain)
                 }
@@ -4927,6 +4932,7 @@ struct AddProjectTaskView: View {
                                 .foregroundStyle(.white)
                                 .shadow(radius: 2)
                         }
+                        .accessibilityLabel("Remove photo")
                         .accessibilityIdentifier("addProjectTask.row.\(index).clear")
                         .padding(4)
                     }
@@ -5409,6 +5415,7 @@ private struct EditProjectTaskView: View {
                                     Image(systemName: "xmark.circle.fill")
                                         .foregroundColor(.red)
                                 }
+                                    .accessibilityLabel("Remove \(person.label)")
                                     .accessibilityIdentifier("editProjectTask.row.\(person.id).clear")
                             }
                         }
@@ -5456,6 +5463,7 @@ private struct EditProjectTaskView: View {
                                     Image(systemName: "xmark.circle.fill")
                                         .foregroundColor(.red)
                                 }
+                                    .accessibilityLabel("Remove \(person.label)")
                                     .accessibilityIdentifier("editProjectTask.row.\(person.id).clear")
                             }
                         }
@@ -6065,6 +6073,7 @@ struct TaskCompletionPopupView: View {
                                         .clipShape(Circle())
                                         .overlay(Circle().stroke(Color.white, lineWidth: 2))
                                 }
+                                .accessibilityLabel("Remove photo")
                                 .accessibilityIdentifier("taskCompletionPopup.row.\(captured.id).close")
                                 .offset(x: 5, y: -5)
                             }
@@ -6810,6 +6819,7 @@ struct CompletedTaskDetailView: View {
                             .clipShape(Circle())
                             .overlay(Circle().stroke(ProjectWorksRevampColors.searchBorder, lineWidth: 0.5))
                     }
+                        .accessibilityLabel("Back")
                         .accessibilityIdentifier("completedTaskDetail.back")
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
@@ -7304,6 +7314,7 @@ struct CompletedTaskDetailView: View {
                                     .frame(maxWidth: .infinity)
                                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                             }
+                            .accessibilityLabel("Open proof photo")
                             .accessibilityIdentifier("completedTaskDetail.completionImage")
                             .buttonStyle(.plain)
                             .fileReportContextMenu(completionReportTarget(url), presented: $reportTarget)

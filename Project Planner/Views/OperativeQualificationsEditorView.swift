@@ -230,6 +230,7 @@ struct OperativeQualificationsEditorView: View {
                 Image(systemName: "line.3.horizontal.decrease.circle")
             }
                 .tint(.white)
+                .accessibilityLabel("Filter")
                 .accessibilityIdentifier("operativeQualificationsEditor.filter")
         }
         if isMyQualifications {

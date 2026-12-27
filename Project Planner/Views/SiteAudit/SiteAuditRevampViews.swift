@@ -694,6 +694,7 @@ struct SiteAuditDraftItemCard: View {
                                 .background(SiteAuditColors.dangerTint)
                                 .clipShape(Circle())
                         }
+                        .accessibilityLabel("Delete \(item.title.isEmpty ? "Untitled item" : item.title)")
                         .accessibilityIdentifier("siteAuditDraftItemCard.delete")
                         .buttonStyle(.plain)
                     }

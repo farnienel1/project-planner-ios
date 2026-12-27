@@ -104,6 +104,7 @@ struct OperativesView: View {
                         Image(systemName: "chevron.left")
                     }
                         .buttonStyle(PPOnNavyCircleButtonStyle(size: 36))
+                        .accessibilityLabel("Back")
                         .accessibilityIdentifier("operatives.gobacktoprevioustab")
                 }
                 ToolbarItemGroup(placement: .topBarTrailing) {
@@ -129,6 +130,7 @@ struct OperativesView: View {
                         Image(systemName: "line.3.horizontal.decrease.circle")
                     }
                         .buttonStyle(PPOnNavyCircleButtonStyle(size: 36))
+                        .accessibilityLabel("Filter")
                         .accessibilityIdentifier("operatives.filter")
                 }
             }

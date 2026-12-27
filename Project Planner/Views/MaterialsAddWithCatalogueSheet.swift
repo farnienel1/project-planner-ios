@@ -352,6 +352,7 @@ struct MaterialsAddWithCatalogueSheet: View {
                             .background(MaterialsOrderingTheme.primaryTint)
                             .clipShape(Circle())
                     }
+                        .accessibilityLabel("Edit details for this line")
                         .accessibilityIdentifier("materialsAddWithCatalogue.settings")
                     Button {
                         selectedCatalogue = nil
@@ -367,6 +368,7 @@ struct MaterialsAddWithCatalogueSheet: View {
                             .background(MaterialsOrderingTheme.pageBackground)
                             .clipShape(Circle())
                     }
+                        .accessibilityLabel("Remove \(item.name)")
                         .accessibilityIdentifier("materialsAddWithCatalogue.close")
                 }
             }

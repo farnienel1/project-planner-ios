@@ -593,6 +593,7 @@ struct CreateProjectView: View {
                     .font(.system(size: 14, weight: .medium))
                     .foregroundStyle(ProjectWorksRevampColors.muted)
             }
+                .accessibilityLabel("Choose client")
                 .accessibilityIdentifier("createProject.createClient")
         }
         .padding(.vertical, 10)
@@ -631,6 +632,7 @@ struct CreateProjectView: View {
                         .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(ProjectWorksRevampColors.muted)
                 }
+                    .accessibilityLabel("Choose job type")
                     .accessibilityIdentifier("createProject.manageJobTypes")
             }
         }

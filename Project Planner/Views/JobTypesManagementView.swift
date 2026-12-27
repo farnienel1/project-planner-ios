@@ -101,6 +101,7 @@ struct JobTypesManagementView: View {
                         Image(systemName: "xmark")
                     }
                     .buttonStyle(PPOnNavyCircleButtonStyle(size: 36))
+                    .accessibilityLabel("Close")
                     .accessibilityIdentifier("jobTypesManagement.close")
                 }
 

@@ -509,6 +509,7 @@ struct EditProjectView: View {
                 Image(systemName: "chevron.down")
                     .foregroundStyle(ProjectWorksRevampColors.muted)
             }
+                .accessibilityLabel("Choose client")
                 .accessibilityIdentifier("editProject.createClient")
         }
         .padding(.vertical, 12)
@@ -541,6 +542,7 @@ struct EditProjectView: View {
                 Image(systemName: "chevron.down")
                     .foregroundStyle(ProjectWorksRevampColors.muted)
             }
+                .accessibilityLabel("Choose job type")
                 .accessibilityIdentifier("editProject.manageJobTypes")
         }
         .padding(.vertical, 12)

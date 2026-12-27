@@ -83,6 +83,7 @@ struct QualificationsManagementView: View {
                         Image(systemName: "xmark")
                     }
                         .buttonStyle(PPOnNavyCircleButtonStyle(size: 36))
+                        .accessibilityLabel("Close")
                         .accessibilityIdentifier("qualificationsManagement.close")
                 }
 

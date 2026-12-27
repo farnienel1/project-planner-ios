@@ -35,6 +35,7 @@ struct CustomSecureField: View {
                 Image(systemName: isSecure ? "eye.slash" : "eye")
                     .foregroundColor(.gray)
             }
+                .accessibilityLabel(isSecure ? "Show password" : "Hide password")
                 .accessibilityIdentifier("customSecureField.\(AccessibilityID.token(title))3")
         }
     }

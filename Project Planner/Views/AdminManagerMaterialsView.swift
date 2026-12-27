@@ -149,6 +149,7 @@ struct AdminManagerMaterialsView: View {
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(MaterialsOrderingTheme.success)
             }
+            .accessibilityLabel("Send materials")
             .accessibilityIdentifier("adminManagerMaterials.paperplaneFill")
             .buttonStyle(.bordered)
             .buttonBorderShape(.circle)
