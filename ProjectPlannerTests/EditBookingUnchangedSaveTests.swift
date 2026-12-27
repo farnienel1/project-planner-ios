@@ -172,6 +172,8 @@ final class EditBookingUnchangedSaveTests: XCTestCase {
     /// RULEBOOK §37 `bookingWheelTimes`: the wheels draw the nearest quarter hour and a wheel nobody touched keeps the
     /// stored time. 07:40 opened on 08:00 and 18:10 on 16:30, so changing one of them, or the rate, rewrote the other.
     func testATimeOffTheQuarterHourIsKeptAndDrawnOnTheNearestOne() throws {
+        // The 07:20 day below is the fallback policy; an organisation left open by another test overrules it.
+        OrganizationRulebookContext.update(from: nil)
         let monday = try day("2026-11-02")
         let policy = OrgPayrollTimePolicy.default
         func opened(_ start: String?, _ end: String?) -> [String] {

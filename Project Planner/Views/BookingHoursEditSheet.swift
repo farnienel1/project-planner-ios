@@ -2371,8 +2371,8 @@ enum ScheduleBookingEditSave {
     }
 
     /// RULEBOOK 1.160.0 §4.3 (owner 23 Dec) `editSlotSave`: the hours a Save on the start and finish wheels writes. Times
-    /// left as the sheet opened them are the booking's own slot, sent with its stored times: the wheels hold quarter hours
-    /// only, so a stored 07:40–16:10 opens on 08:00–16:30, which must not be written. Any other times are Custom.
+    /// left as the sheet opened them are the booking's own slot, sent with its stored times (a slot with no chip opens on
+    /// the day's default times, which must not be written). Any other times are Custom.
     private static func hoursOnWheels(
         _ stored: RulebookEditSlotStored,
         start: String,
@@ -2591,9 +2591,8 @@ enum ScheduleBookingEditSave {
         return OperativeCustomHoursSheet.openingTimes(policy: policy, referenceDay: referenceDay, initialChoice: initialChoice)
     }
 
-    /// Whether a save that kept the stored slot and times still asks about leave on that day, as it did when the times on
-    /// the wheels were written: something was changed (the break, the rate) and the wheels showed other times than the
-    /// stored ones. A save with nothing changed asks nothing.
+    /// Whether a save of custom hours asks about leave on that day: only when a start or a finish other than the stored one
+    /// is saved. A change of the break or the rate alone, or nothing changed, asks nothing.
     static func asksAboutLeave(
         _ booking: Booking, saved: Booking, start: String, end: String
     ) -> Bool {
