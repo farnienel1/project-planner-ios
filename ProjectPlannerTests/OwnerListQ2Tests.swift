@@ -101,6 +101,33 @@ final class OwnerListQ2Tests: XCTestCase {
         XCTAssertNil(store.projects.first?.latitude)
     }
 
+    /// The Edit job form closed as saved when the answer was no and no reason stood in the store: a job deleted on another
+    /// device while it was open, or no company to save it in.
+    func testAnEditThatWasNotSavedSaysWhy() async throws {
+        let store = ProjectStore()
+        let opened = job("C510", "TEST-Opened", address: "1 High Street", client: "TEST-Acme")
+        var renamed = opened
+        renamed.siteName = "TEST-Renamed"
+        store.projects = []
+        let gone = await store.updateProject(renamed, editedFrom: opened)
+        XCTAssertFalse(gone)
+        XCTAssertNil(store.errorMessage)
+        XCTAssertEqual(store.editNotSavedMessage(renamed), RecordDeletedElsewhereError.message)
+
+        store.projects = [opened]
+        store.workWriteTestSeam = { _, _ in ProjectStore.companyNotLoadedMessage }
+        let refused = await store.updateProject(renamed, editedFrom: opened)
+        XCTAssertFalse(refused)
+        XCTAssertEqual(store.editNotSavedMessage(renamed), ProjectStore.companyNotLoadedMessage)
+        store.errorMessage = "Not saved: TEST-reason"
+        XCTAssertEqual(store.editNotSavedMessage(renamed), "Not saved: TEST-reason")
+
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let form = try String(contentsOf: root.appendingPathComponent("Project Planner/Views/EditProjectView.swift"), encoding: .utf8)
+        XCTAssertTrue(form.contains("let saved = await projectStore.updateProject(updatedProject, editedFrom: opened)"))
+        XCTAssertTrue(form.contains("if saved {\n                    dismiss()\n                } else {\n                    errorMessage = projectStore.editNotSavedMessage(updatedProject)"))
+    }
+
     /// The saves of one test, answered when the test says so.
     @MainActor
     private final class Saves {

@@ -720,16 +720,16 @@ struct EditProjectView: View {
             )
             updatedProject.updatedAt = Date()
             projectStore.errorMessage = nil
-            await projectStore.updateProject(updatedProject, editedFrom: opened)
+            let saved = await projectStore.updateProject(updatedProject, editedFrom: opened)
             await MainActor.run {
                 isLoading = false
                 // A failed cloud save is shown, never closed over silently (launch data audit #10).
-                if let failure = projectStore.errorMessage {
-                    errorMessage = failure
-                } else {
+                if saved {
                     dismiss()
+                } else {
+                    errorMessage = projectStore.editNotSavedMessage(updatedProject)
                 }
-                Feedback.saved(refusal: projectStore.errorMessage)
+                Feedback.saved(saved)
             }
         }
     }

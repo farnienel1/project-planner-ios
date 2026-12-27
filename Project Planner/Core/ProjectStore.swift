@@ -1208,6 +1208,15 @@ class ProjectStore: ObservableObject {
         return false
     }
 
+    /// Why `updateProject` answered no, for the person who pressed Save: the reason that was given, else the job is no longer
+    /// on the list (deleted on another device), else no company was open to save it in.
+    func editNotSavedMessage(_ project: Project) -> String {
+        if let errorMessage { return errorMessage }
+        let sameRecord: (Project) -> Bool = { $0.id == project.id && $0.sourceCollection == project.sourceCollection }
+        return projects.contains(where: sameRecord) || smallWorksDocuments.contains(where: sameRecord)
+            ? Self.companyNotLoadedMessage : RecordDeletedElsewhereError.message
+    }
+
     private func startEdit(_ edit: Project, over row: Project) {
         var underway = editsUnderway[Self.jobKey(edit)] ?? JobEditsUnderway(stored: row)
         underway.start(edit, over: row)
