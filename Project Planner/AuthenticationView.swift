@@ -33,7 +33,7 @@ struct AuthenticationView: View {
     @State private var password = ""
     @State private var showingForgotPassword = false
     @State private var showPassword = false
-    /// The field with the keyboard. Plain state: the fields are UIKit ones, which `@FocusState` never reaches.
+    /// The field with the keyboard. Plain state: the fields are UIKit ones, which SwiftUI's own focus state never reaches.
     @State private var focusedField: Field?
     /// The app's root ignores the safe area (Project_PlannerApp), so the logo is pushed below the status bar /
     /// Dynamic Island by this much, measured as Home does (`StatusBarOverlap`). UI only.
