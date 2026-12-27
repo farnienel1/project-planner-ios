@@ -823,6 +823,7 @@ struct ProjectDetailRowView: View {
 
     private var dateRangeDisplay: String {
         let f = DateFormatter()
+        f.timeZone = OrganizationRulebookContext.timeZone
         f.dateFormat = "d MMM yyyy"
         return "\(f.string(from: project.startDate)) – \(f.string(from: project.endDate))"
     }

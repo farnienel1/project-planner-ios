@@ -265,7 +265,7 @@ struct MaterialsSendListSheet: View {
                                 HStack(spacing: 6) {
                                     MaterialsStatusPill(status: item.status)
                                     if let sentAt = item.lastSentAt {
-                                        Text(sentAt.formatted(date: .abbreviated, time: .shortened))
+                                        Text(sentAt.organizationText(date: .abbreviated, time: .shortened))
                                             .font(.system(size: 10))
                                             .foregroundStyle(MaterialsOrderingTheme.muted)
                                     }

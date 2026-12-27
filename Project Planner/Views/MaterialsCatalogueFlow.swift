@@ -757,7 +757,7 @@ private struct MaterialCatalogueDetailView: View {
                     specRow(label: "Order unit", value: item.orderUnitSummary)
                     specRow(label: "Size", value: item.sizeDisplay.isEmpty ? "—" : item.sizeDisplay)
                     specRow(label: "Category", value: item.category ?? "—")
-                    specRow(label: "Added", value: "\(item.createdAt.formatted(date: .abbreviated, time: .omitted)) by \(item.createdByName)")
+                    specRow(label: "Added", value: "\(item.createdAt.organizationText(date: .abbreviated, time: .omitted)) by \(item.createdByName)")
 
                     Button(role: .destructive) { showingDeleteConfirm = true } label: {
                         Label("Remove from catalogue", systemImage: "trash")

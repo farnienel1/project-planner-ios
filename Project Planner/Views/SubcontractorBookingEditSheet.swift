@@ -130,7 +130,7 @@ struct SubcontractorBookingEditSheet: View {
             OperativeCustomHoursSheet(
                 policy: payrollTimePolicy,
                 title: "Edit booking",
-                subtitle: booking.date.formatted(date: .abbreviated, time: .omitted),
+                subtitle: booking.date.organizationText(date: .abbreviated, time: .omitted),
                 headerName: subName,
                 headerInitials: PlannerUIInitials.from(subName),
                 allowsOtMultiplierOverride: false,

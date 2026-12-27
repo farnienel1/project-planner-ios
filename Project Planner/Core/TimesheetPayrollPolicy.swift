@@ -22,8 +22,7 @@ struct WeekRange: Hashable {
         let normalized = cal.startOfDay(for: start)
         let weekStart = normalized.startOfISOWeek ?? normalized
         let end = cal.date(byAdding: .day, value: 6, to: weekStart) ?? weekStart
-        let title = "\(weekStart.formatted(date: .abbreviated, time: .omitted)) - \(end.formatted(date: .abbreviated, time: .omitted))"
-        return WeekRange(start: weekStart, end: end, title: title)
+        return titled(start: weekStart, end: end, calendar: cal)
     }
 
     func offset(byWeeks weeks: Int) -> WeekRange {
@@ -35,7 +34,9 @@ struct WeekRange: Hashable {
     static func titled(start: Date, end: Date, calendar: Calendar = .current) -> WeekRange {
         let s = calendar.startOfDay(for: start)
         let e = calendar.startOfDay(for: end)
-        let title = "\(s.formatted(date: .abbreviated, time: .omitted)) - \(e.formatted(date: .abbreviated, time: .omitted))"
+        // `s` and `e` are midnights of `calendar`, so they are written in its zone (the company's, for every pay run).
+        let style = Date.FormatStyle(date: .abbreviated, time: .omitted, timeZone: calendar.timeZone)
+        let title = "\(s.formatted(style)) - \(e.formatted(style))"
         return WeekRange(start: s, end: e, title: title)
     }
 

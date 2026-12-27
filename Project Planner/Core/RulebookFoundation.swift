@@ -102,6 +102,23 @@ nonisolated enum OrganizationRulebookContext {
     }
 }
 
+/// A date in the company's time zone (RULEBOOK §1: one business time zone per organisation). A booking, a day of leave
+/// or a timesheet day is stored as midnight there, and `formatted(date:time:)` or `.dateTime` on their own write it in the
+/// phone's zone: a phone west of the company showed the day before. The words stay the phone's own language.
+/// `RulebookBypassGuardTests` refuses the zoneless ones.
+extension Date {
+    nonisolated func organizationText(date dateStyle: Date.FormatStyle.DateStyle, time timeStyle: Date.FormatStyle.TimeStyle) -> String {
+        formatted(Date.FormatStyle(date: dateStyle, time: timeStyle, timeZone: OrganizationRulebookContext.timeZone))
+    }
+}
+
+extension Date.FormatStyle {
+    /// `.dateTime` in the company's time zone, for a chosen set of parts: `.organization.weekday(.abbreviated).day()`.
+    nonisolated static var organization: Date.FormatStyle {
+        Date.FormatStyle(timeZone: OrganizationRulebookContext.timeZone)
+    }
+}
+
 /// `formatMoney(amount, currency)` (§4.2). Every organisation money figure goes through this.
 nonisolated enum OrgMoney {
     static func format(_ amount: Double, currencyCode: String? = nil, decimals: Int = 2) -> String {

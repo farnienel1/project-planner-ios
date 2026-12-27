@@ -2005,12 +2005,7 @@ struct ProjectDetailView: View {
             .clipShape(Circle())
     }
 
-    private static let bookingEditDateFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.timeZone = OrganizationRulebookContext.timeZone
-        f.dateFormat = "EEE d MMM"
-        return f
-    }()
+    private static var bookingEditDateFormatter: DateFormatter { OrganizationWeekSupport.formatter("EEE d MMM") }
 
     private func bookingEditSubtitle(date: Date) -> String {
         "\(Self.bookingEditDateFormatter.string(from: date)) · \(project.jobNumber) \(project.siteName)"
@@ -7289,7 +7284,7 @@ struct CompletedTaskDetailView: View {
                         .font(.system(size: 13))
                 }
                 if let at = displayTask.completedAt {
-                    Text(at.formatted(date: .abbreviated, time: .shortened))
+                    Text(at.organizationText(date: .abbreviated, time: .shortened))
                         .font(.system(size: 12))
                         .foregroundStyle(CompleteTaskUXPalette.muted)
                 }
@@ -7330,9 +7325,9 @@ struct CompletedTaskDetailView: View {
 
     private var activityCard: some View {
         VStack(alignment: .leading, spacing: 12) {
-            activityRow(initials: Self.initials(from: displayTask.createdBy), gradient: [CompleteTaskUXPalette.blue, CompleteTaskUXPalette.blueLight], title: "\(displayTask.createdBy) created this task", subtitle: displayTask.createdAt.formatted(date: .abbreviated, time: .shortened))
+            activityRow(initials: Self.initials(from: displayTask.createdBy), gradient: [CompleteTaskUXPalette.blue, CompleteTaskUXPalette.blueLight], title: "\(displayTask.createdBy) created this task", subtitle: displayTask.createdAt.organizationText(date: .abbreviated, time: .shortened))
             if displayTask.updatedAt > displayTask.createdAt.addingTimeInterval(60) {
-                activityRow(initials: "•", gradient: [CompleteTaskUXPalette.muted, CompleteTaskUXPalette.muted], title: "Task updated", subtitle: displayTask.updatedAt.formatted(date: .abbreviated, time: .shortened))
+                activityRow(initials: "•", gradient: [CompleteTaskUXPalette.muted, CompleteTaskUXPalette.muted], title: "Task updated", subtitle: displayTask.updatedAt.organizationText(date: .abbreviated, time: .shortened))
             }
         }
         .padding(14)

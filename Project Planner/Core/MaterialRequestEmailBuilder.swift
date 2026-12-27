@@ -300,6 +300,7 @@ enum MaterialRequestEmailBuilder {
     private static func formattedSentDate(_ date: Date) -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_GB")
+        formatter.timeZone = OrganizationRulebookContext.timeZone
         formatter.dateFormat = "EEEE, d MMMM yyyy 'at' HH:mm"
         return formatter.string(from: date)
     }

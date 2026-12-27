@@ -158,7 +158,7 @@ struct NotificationRowView: View {
                     .buttonStyle(.plain)
                 }
 
-                Text(notification.createdAt.formatted(date: .abbreviated, time: .shortened))
+                Text(notification.createdAt.organizationText(date: .abbreviated, time: .shortened))
                     .font(.caption.weight(.medium))
                     .monospacedDigit()
                     .foregroundStyle(.tertiary)

@@ -822,7 +822,7 @@ struct OperativeAnnualLeaveCalendarView: View {
                 .accessibilityIdentifier("operativeAnnualLeaveCalendar.bookLeave")
         } message: {
             if let day = selectedDay {
-                Text("Book \(bookSlot.rawValue) annual leave for \(person.displayName) on \(day.formatted(date: .abbreviated, time: .omitted))?")
+                Text("Book \(bookSlot.rawValue) annual leave for \(person.displayName) on \(day.organizationText(date: .abbreviated, time: .omitted))?")
             }
         }
         .alert("Confirm annual leave booking change", isPresented: $showChangeConfirm) {
@@ -834,7 +834,7 @@ struct OperativeAnnualLeaveCalendarView: View {
                 .accessibilityIdentifier("operativeAnnualLeaveCalendar.saveChange")
         } message: {
             if let booking = approvedBooking(on: selectedDay) {
-                Text("Change booking on \(booking.startDate.formatted(date: .abbreviated, time: .omitted)) to \(changeSlot.rawValue)?")
+                Text("Change booking on \(booking.startDate.organizationText(date: .abbreviated, time: .omitted)) to \(changeSlot.rawValue)?")
             }
         }
         .alert("Error", isPresented: $showError) {
@@ -904,7 +904,7 @@ struct OperativeAnnualLeaveCalendarView: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Book annual leave for \(person.displayName)")
                 .font(.subheadline.weight(.semibold))
-            Text(day.formatted(date: .abbreviated, time: .omitted))
+            Text(day.organizationText(date: .abbreviated, time: .omitted))
                 .font(.caption)
                 .foregroundStyle(HolidayChrome.muted)
             slotPicker(selection: $bookSlot)
@@ -939,7 +939,7 @@ struct OperativeAnnualLeaveCalendarView: View {
             Text("Change approved booking")
                 .font(.subheadline.weight(.semibold))
             if let booking = approvedBooking(on: day) {
-                Text("\(day.formatted(date: .abbreviated, time: .omitted)) · currently \(booking.timeSlot.rawValue)")
+                Text("\(day.organizationText(date: .abbreviated, time: .omitted)) · currently \(booking.timeSlot.rawValue)")
                     .font(.caption)
                     .foregroundStyle(HolidayChrome.muted)
             }
@@ -995,7 +995,7 @@ struct OperativeAnnualLeaveCalendarView: View {
             Text("Pending request")
                 .font(.subheadline.weight(.semibold))
             if let booking = pendingBooking(on: day) {
-                Text("\(day.formatted(date: .abbreviated, time: .omitted)) · \(booking.timeSlot.rawValue)")
+                Text("\(day.organizationText(date: .abbreviated, time: .omitted)) · \(booking.timeSlot.rawValue)")
                     .font(.caption)
                     .foregroundStyle(HolidayChrome.muted)
             }
@@ -1486,7 +1486,7 @@ struct OperativeAnnualLeaveCalendarView: View {
     }
 
     private func personDayAccessibility(date: Date, kind: DayKind, blockReason: AnnualLeaveDayBlockReason?, isSelected: Bool) -> String {
-        let spoken = date.formatted(date: .long, time: .omitted)
+        let spoken = date.organizationText(date: .long, time: .omitted)
         if isSelected { return "\(spoken), selected" }
         if let blockReason {
             switch blockReason {
@@ -1544,6 +1544,7 @@ struct OperativeAnnualLeaveCalendarView: View {
 
     private func monthYearString(_ date: Date) -> String {
         let f = DateFormatter()
+        f.timeZone = calendar.timeZone
         f.dateFormat = "MMMM yyyy"
         return f.string(from: date)
     }

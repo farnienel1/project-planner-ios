@@ -223,6 +223,7 @@ struct OperativesView: View {
             return operative.email.localizedCaseInsensitiveContains(filterText)
         case .startDate:
             let formatter = DateFormatter()
+            formatter.timeZone = OrganizationRulebookContext.timeZone
             formatter.dateStyle = .medium
             return formatter.string(from: operative.startDate).localizedCaseInsensitiveContains(filterText)
         case .skills:
@@ -250,6 +251,7 @@ struct OperativesView: View {
         case .startDate:
             if let op = operativeStore.operativeRow(for: user) {
                 let formatter = DateFormatter()
+                formatter.timeZone = OrganizationRulebookContext.timeZone
                 formatter.dateStyle = .medium
                 return formatter.string(from: op.startDate).localizedCaseInsensitiveContains(filterText)
             }
@@ -818,6 +820,7 @@ struct OperativeDetailRowView: View {
                                         .foregroundColor(.secondary)
                                 } else if let endDate = lookup?.date {
                                     Text("Expires: \(endDate, style: .date)")
+                                        .environment(\.timeZone, OrganizationRulebookContext.timeZone)
                                         .font(.caption2)
                                         .foregroundColor(.orange)
                                 }
@@ -941,6 +944,7 @@ struct EditOperativeView: View {
                             .keyboardType(.phonePad)
                         DatePicker("Start Date", selection: $startDate, displayedComponents: .date)
                             .closesCalendarOnDayPick(startDate)
+                            .environment(\.timeZone, OrganizationRulebookContext.timeZone)
                             .accessibilityIdentifier("editOperative.startDate")
                         Toggle("Active", isOn: $isActive)
                             .accessibilityIdentifier("editOperative.active")
@@ -960,6 +964,7 @@ struct EditOperativeView: View {
                                     
                                     if qualification.hasEndDate, let endDate = qualification.endDate {
                                         Text("Expires: \(endDate, style: .date)")
+                                            .environment(\.timeZone, OrganizationRulebookContext.timeZone)
                                             .font(.caption)
                                             .foregroundColor(.orange)
                                     } else {

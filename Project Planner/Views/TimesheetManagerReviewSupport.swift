@@ -642,7 +642,7 @@ struct TimesheetPayrollLineEditHoursSheet: View {
             // RULEBOOK 1.19.0: the working hours in effect on the line's day (was today's).
             referenceDay: row.date,
             title: "Edit Hours",
-            subtitle: "\(row.date.formatted(date: .abbreviated, time: .omitted)) · \(row.jobNumber) \(row.projectName)",
+            subtitle: "\(row.date.organizationText(date: .abbreviated, time: .omitted)) · \(row.jobNumber) \(row.projectName)",
             allowsOtMultiplierOverride: row.isOvertimeLine,
             showsBreakControls: !row.isOvertimeLine,
             showsBreakdown: true,

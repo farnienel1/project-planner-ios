@@ -65,7 +65,7 @@ struct AnnualLeaveAdjustmentsCard: View {
     }
 
     private func caption(for row: AnnualLeaveAdjustmentRecord) -> String {
-        let date = row.createdAtMs.map { Date(timeIntervalSince1970: $0 / 1000).formatted(date: .abbreviated, time: .omitted) } ?? "Saving…"
+        let date = row.createdAtMs.map { Date(timeIntervalSince1970: $0 / 1000).organizationText(date: .abbreviated, time: .omitted) } ?? "Saving…"
         guard showAuthor else { return date }
         return "\(date) · by \(CanonicalBusinessEngine.annualLeaveAdjustmentAuthorName(createdBy: row.createdBy, roster: roster))"
     }

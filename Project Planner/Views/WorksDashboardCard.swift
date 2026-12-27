@@ -471,6 +471,7 @@ struct WorksDashboardCard: View {
 
     private var dateRangeDisplay: String {
         let formatter = DateFormatter()
+        formatter.timeZone = OrganizationRulebookContext.timeZone
         formatter.dateFormat = "d MMM yyyy"
         return "\(formatter.string(from: project.startDate)) – \(formatter.string(from: project.endDate))"
     }

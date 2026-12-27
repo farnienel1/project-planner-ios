@@ -3735,7 +3735,7 @@ struct MyTimesheetView: View {
                         )
                         HStack(alignment: .top) {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(row.date.formatted(date: .abbreviated, time: .omitted))
+                                Text(row.date.organizationText(date: .abbreviated, time: .omitted))
                                     .font(.subheadline.weight(.bold))
                                     .strikethrough(removed)
                                 // RULEBOOK 1.70.0 `timesheetLineDisplay`: the line's title and its own times (display only).
@@ -4092,7 +4092,7 @@ struct MyTimesheetView: View {
                 } else if let signedAt = draft.operativeSignedAt {
                     VStack(spacing: 8) {
                         personSignature(draft)
-                        Text("Signed by \(draft.operativeSignedByName ?? "Operative") on \(signedAt.formatted(date: .abbreviated, time: .shortened))")
+                        Text("Signed by \(draft.operativeSignedByName ?? "Operative") on \(signedAt.organizationText(date: .abbreviated, time: .shortened))")
                             .font(.footnote.weight(.semibold))
                             .foregroundStyle(.green)
                             .frame(maxWidth: .infinity, alignment: .center)
@@ -4121,7 +4121,7 @@ struct MyTimesheetView: View {
                                         .stroke(Color(.separator), lineWidth: 0.8)
                                 )
                         }
-                        Text("Manager: \(draft.managerSignedByName ?? "Line manager") · \(managerSignedAt.formatted(date: .abbreviated, time: .shortened))")
+                        Text("Manager: \(draft.managerSignedByName ?? "Line manager") · \(managerSignedAt.organizationText(date: .abbreviated, time: .shortened))")
                             .font(.footnote.weight(.semibold))
                             .foregroundStyle(.green)
                             .frame(maxWidth: .infinity, alignment: .center)
@@ -4233,7 +4233,7 @@ struct MyTimesheetView: View {
                         // RULEBOOK §2: timesheet signing is online only.
                         .onlineOnly(isOnline: smartCache.isOnline)
                     } else {
-                        Text("Signed on \(draft.operativeSignedAt?.formatted(date: .abbreviated, time: .shortened) ?? "")")
+                        Text("Signed on \(draft.operativeSignedAt?.organizationText(date: .abbreviated, time: .shortened) ?? "")")
                             .font(.footnote)
                             .foregroundStyle(.green)
                     }
@@ -8221,7 +8221,7 @@ private struct OperativeTimesheetReviewView: View {
                     managerExtraRow(
                         title: entry.title,
                         subtitle: Self.extraSubtitle(
-                            "\(entry.date.formatted(date: .abbreviated, time: .omitted)) · \(entry.jobNumber)",
+                            "\(entry.date.organizationText(date: .abbreviated, time: .omitted)) · \(entry.jobNumber)",
                             evidenceCount: entry.evidence.count
                         ),
                         amount: entry.amount,
@@ -8255,7 +8255,7 @@ private struct OperativeTimesheetReviewView: View {
                     managerExtraRow(
                         title: row.title,
                         subtitle: Self.extraSubtitle(
-                            "Agreed with: \(row.agreedManagerName) · \(row.startDate.formatted(date: .abbreviated, time: .omitted)) · \(CanonicalBusinessEngine.priceWorkJobNumberText(row.jobNumber))",
+                            "Agreed with: \(row.agreedManagerName) · \(row.startDate.organizationText(date: .abbreviated, time: .omitted)) · \(CanonicalBusinessEngine.priceWorkJobNumberText(row.jobNumber))",
                             evidenceCount: row.evidence.count
                         ),
                         amount: row.amount,
@@ -8327,8 +8327,8 @@ private struct OperativeTimesheetReviewView: View {
         // A later row sharing an earlier row's id is never decided (✓ ✕ ⚙ act by id, so they would decide the first).
         let reviewable = actionable && canReviewLateExtra(item)
         let subtitle = item.isPriceWork
-            ? "Price work · Agreed with: \(item.agreedManagerName) · \(item.date.formatted(date: .abbreviated, time: .omitted)) · \(CanonicalBusinessEngine.priceWorkJobNumberText(item.jobNumber))"
-            : "Expense · \(item.date.formatted(date: .abbreviated, time: .omitted)) · \(item.jobNumber.isEmpty ? "—" : item.jobNumber)"
+            ? "Price work · Agreed with: \(item.agreedManagerName) · \(item.date.organizationText(date: .abbreviated, time: .omitted)) · \(CanonicalBusinessEngine.priceWorkJobNumberText(item.jobNumber))"
+            : "Expense · \(item.date.organizationText(date: .abbreviated, time: .omitted)) · \(item.jobNumber.isEmpty ? "—" : item.jobNumber)"
         HStack(alignment: .top, spacing: 10) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(item.title)
@@ -8678,7 +8678,7 @@ private struct OperativeTimesheetReviewView: View {
     private var operativeSignatureBlock: some View {
         if TimesheetApprovalPolicy.operativeHasSigned(draft), let signedAt = draft.operativeSignedAt {
             signatureImageView(base64: draft.operativeSignatureImageBase64)
-            Text("Operative: \(draft.operativeSignedByName ?? (operative.fullName.isEmpty ? operative.email : operative.fullName)) · \(signedAt.formatted(date: .abbreviated, time: .shortened))")
+            Text("Operative: \(draft.operativeSignedByName ?? (operative.fullName.isEmpty ? operative.email : operative.fullName)) · \(signedAt.organizationText(date: .abbreviated, time: .shortened))")
                 .font(.footnote)
                 .foregroundStyle(.green)
         } else {
@@ -8692,7 +8692,7 @@ private struct OperativeTimesheetReviewView: View {
     private var managerSignatureBlock: some View {
         if let managerSignedAt = draft.managerSignedAt {
             signatureImageView(base64: draft.managerSignatureImageBase64)
-            Text("Manager approved: \(draft.managerSignedByName ?? "Manager") · \(managerSignedAt.formatted(date: .abbreviated, time: .shortened))")
+            Text("Manager approved: \(draft.managerSignedByName ?? "Manager") · \(managerSignedAt.organizationText(date: .abbreviated, time: .shortened))")
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(.green)
         } else {
@@ -8748,7 +8748,7 @@ private struct OperativeTimesheetReviewView: View {
 
         HStack(alignment: .top, spacing: 10) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(row.date.formatted(date: .abbreviated, time: .omitted))
+                Text(row.date.organizationText(date: .abbreviated, time: .omitted))
                     .font(.subheadline.weight(.semibold))
                     .strikethrough(removed)
                 // RULEBOOK 1.70.0 `timesheetLineDisplay`: the line's title and its own times (display only).
@@ -11361,7 +11361,7 @@ enum InvoicePDFBuilder {
     static func makeDocument(for context: Context) -> TimesheetDocument? {
         let lines: [[String: Any]] = context.lineItems.map { item in
             [
-                "date": CanonicalBusinessEngine.timesheetDocumentDayText(item.date) ?? item.date.formatted(date: .abbreviated, time: .omitted),
+                "date": CanonicalBusinessEngine.timesheetDocumentDayText(item.date) ?? item.date.organizationText(date: .abbreviated, time: .omitted),
                 "jobNumber": item.jobNumber,
                 "projectName": item.projectName,
                 "details": details(of: item),
@@ -11833,6 +11833,7 @@ private enum TimesheetExportHelper {
     static func paymentRunDateStamp(for week: WeekRange) -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = OrganizationRulebookContext.timeZone
         formatter.dateFormat = "dd.MM.yy"
         return "\(formatter.string(from: week.start)) \(formatter.string(from: week.end))"
     }

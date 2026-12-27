@@ -308,11 +308,11 @@ nonisolated enum HSTalkSignatureTimestamp {
     private static let gb = Locale(identifier: "en_GB")
 
     static func dateLine(_ date: Date) -> String {
-        date.formatted(.dateTime.day().month(.abbreviated).year().locale(gb))
+        date.formatted(Date.FormatStyle.organization.day().month(.abbreviated).year().locale(gb))
     }
 
     static func timeLine(_ date: Date) -> String {
-        date.formatted(.dateTime.hour().minute().locale(gb))
+        date.formatted(Date.FormatStyle.organization.hour().minute().locale(gb))
     }
 
     static func combinedLines(_ date: Date) -> String {

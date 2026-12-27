@@ -3724,7 +3724,7 @@ struct EditUserView: View {
                 .padding(.top, 8)
             ForEach(dayRateHistory) { entry in
                 HStack {
-                    Text(entry.effectiveAt.formatted(date: .abbreviated, time: .omitted))
+                    Text(entry.effectiveAt.organizationText(date: .abbreviated, time: .omitted))
                         .font(.system(size: 11))
                         .foregroundStyle(ManageUserProfilePalette.textSecondary)
                     Spacer()

@@ -1324,8 +1324,8 @@ struct HomeView: View {
                             showingMySchedule = true
                         } label: {
                             PPUpNextRowLabel(
-                                weekday: row.sortDate.formatted(.dateTime.weekday(.abbreviated)),
-                                day: row.sortDate.formatted(.dateTime.day()),
+                                weekday: row.sortDate.formatted(Date.FormatStyle.organization.weekday(.abbreviated)),
+                                day: row.sortDate.formatted(Date.FormatStyle.organization.day()),
                                 title: row.title,
                                 time: row.subtitle
                             )
@@ -1856,6 +1856,7 @@ struct ProjectCardFromStore: View {
     
     private func formatDate(_ date: Date) -> String {
         let formatter = DateFormatter()
+        formatter.timeZone = OrganizationRulebookContext.timeZone
         formatter.dateStyle = .medium
         return formatter.string(from: date)
     }
@@ -2148,6 +2149,7 @@ enum HomeDateLine {
     static func text(at date: Date = Date(), timeZone: String = OrganizationRulebookContext.timeZoneIdentifier) -> String {
         CanonicalBusinessEngine.homeHeaderDayLabel(atMs: (date.timeIntervalSince1970 * 1000).rounded(), timeZone: timeZone)
             // The script did not answer: the line as it was (hand-off v1.121.3 step 2).
-            ?? date.formatted(.dateTime.weekday(.wide).day().month(.abbreviated))
+            ?? date.formatted(Date.FormatStyle(timeZone: TimeZone(identifier: timeZone) ?? OrganizationRulebookContext.timeZone)
+                .weekday(.wide).day().month(.abbreviated))
     }
 }

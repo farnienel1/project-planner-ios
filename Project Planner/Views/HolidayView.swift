@@ -581,7 +581,7 @@ struct HolidayView: View {
                         ForEach(selfBookedApprovedHolidayBookings) { booking in
                             HStack(alignment: .center, spacing: 12) {
                                 VStack(alignment: .leading, spacing: 4) {
-                                    Text("\(booking.startDate.formatted(date: .abbreviated, time: .omitted)) – \(booking.endDate.formatted(date: .abbreviated, time: .omitted))")
+                                    Text("\(booking.startDate.organizationText(date: .abbreviated, time: .omitted)) – \(booking.endDate.organizationText(date: .abbreviated, time: .omitted))")
                                         .font(.subheadline.weight(.semibold))
                                         .foregroundStyle(HolidayChrome.ink)
                                     Text(booking.timeSlot.rawValue)
@@ -1077,7 +1077,7 @@ struct HolidayView: View {
     }
 
     private func teamDayLabel(date: Date, leave: [TeamLeaveEntry], block: AnnualLeaveDayBlockReason?) -> String {
-        let spoken = date.formatted(date: .long, time: .omitted)
+        let spoken = date.organizationText(date: .long, time: .omitted)
         if !leave.isEmpty {
             let names = leave.map { $0.pending ? "\($0.name) (pending)" : $0.name }.joined(separator: ", ")
             return "\(spoken), \(names) on leave"
@@ -1770,7 +1770,7 @@ struct HolidayView: View {
     }
 
     private func dayAccessibilityLabel(date: Date, dayKind: CalendarDayKind, blockReason: AnnualLeaveDayBlockReason?, isSelected: Bool) -> String {
-        let spoken = date.formatted(date: .long, time: .omitted)
+        let spoken = date.organizationText(date: .long, time: .omitted)
         if isSelected {
             let slot = selectedDaySlots[date] ?? .fullDay
             return "\(spoken), selected, \(slot.rawValue)"

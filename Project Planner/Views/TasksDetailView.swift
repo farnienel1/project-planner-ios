@@ -1091,7 +1091,7 @@ private struct HolidayApprovalTaskCard: View {
             Text(requesterName)
                 .font(.subheadline)
                 .fontWeight(.semibold)
-            Text("\(request.startDate.formatted(date: .abbreviated, time: .omitted)) – \(request.endDate.formatted(date: .abbreviated, time: .omitted))")
+            Text("\(request.startDate.organizationText(date: .abbreviated, time: .omitted)) – \(request.endDate.organizationText(date: .abbreviated, time: .omitted))")
                 .font(.caption)
                 .foregroundColor(.secondary)
 

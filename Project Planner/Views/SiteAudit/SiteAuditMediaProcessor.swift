@@ -66,6 +66,7 @@ enum SiteAuditMediaProcessor {
     nonisolated static func timestampText(for date: Date) -> String {
         if let text = CanonicalBusinessEngine.siteAuditPhotoStampText(takenAt: date), !text.isEmpty { return text }
         let formatter = DateFormatter()
+        formatter.timeZone = OrganizationRulebookContext.timeZone
         formatter.dateFormat = "dd MMM yyyy HH:mm:ss"
         return formatter.string(from: date)
     }

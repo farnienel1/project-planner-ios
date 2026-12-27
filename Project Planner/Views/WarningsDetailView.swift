@@ -715,7 +715,7 @@ struct WarningsDetailView: View {
         let people = (warning.unbookedLabour?.names ?? []).map(WarningsUI.parseUnbookedPerson)
         let dateText: String = {
             guard let d = warning.occurrenceDate ?? warning.unbookedLabour?.date else { return "" }
-            return d.formatted(.dateTime.day().month(.abbreviated).year())
+            return d.formatted(Date.FormatStyle.organization.day().month(.abbreviated).year())
         }()
         return VStack(alignment: .leading, spacing: 0) {
             HStack {

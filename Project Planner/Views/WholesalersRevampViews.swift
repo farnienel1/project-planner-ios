@@ -936,7 +936,7 @@ struct WholesalerSendHistoryView: View {
                             .background(isQuote ? WholesalersTheme.chipGreenBg : WholesalersTheme.chipBlueBg)
                             .clipShape(Capsule())
                         Spacer()
-                        Text(record.sentAt.formatted(date: .abbreviated, time: .shortened))
+                        Text(record.sentAt.organizationText(date: .abbreviated, time: .shortened))
                             .font(.system(size: 11))
                             .foregroundStyle(WholesalersTheme.inkMut)
                     }

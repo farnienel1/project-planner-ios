@@ -4,7 +4,7 @@ import XCTest
 /// Ratchet against rulebook bypasses (AGENTS.md Rule 0; project-planner-web docs/agent-rules/platform-guardrails.md
 /// §1, §2). Scans every Swift file under `Project Planner/` for patterns that usually mean a screen or store decides
 /// a rule itself — the phone's calendar or zone, a London literal, locale weeks, weekday numbers, role flags, email
-/// equality, raw line-manager ids, a fixed clock hour — and counts them per file.
+/// equality, raw line-manager ids, a fixed clock hour, a date written in the phone's zone — and counts them per file.
 ///
 /// - A count above the baseline, or a file not in the baseline, fails: call the rulebook through
 ///   `CanonicalBusinessEngine` instead (or add the file to `allowList` with a reason a reviewer can challenge).
@@ -29,6 +29,8 @@ final class RulebookBypassGuardTests: XCTestCase {
         ("emailEquality", #"email\.lowercased\(\)(\.trimmingCharacters\([^)]*\))?\s*==|emailKey\([^)]*\)\s*==|normalizedEmail\([^)]*\)\s*=="#),
         ("rawLineManagerIds", #"\.lineManagerUserIds\b|primaryLineManagerUserId|\.assignedManagerUserId\b"#),
         ("hardClockHour", #"component\(\.hour,\s*from:[^)]*\)\s*(>=|<|>|<=)\s*\d+|hour\s*>=\s*\d+\s*&&\s*hour\s*<\s*\d+"#),
+        // A date written in the phone's zone: use `organizationText(date:time:)` or `Date.FormatStyle.organization`.
+        ("zonelessDateText", #"\.formatted\((date:|\.dateTime)"#),
     ]
 
     /// Second calculators deleted in the rulebook-bypass sweep. Each has a rulebook function instead.
@@ -150,6 +152,7 @@ final class RulebookBypassGuardTests: XCTestCase {
             "Views/ManageUsersView.swift": 4,
         ],
         "hardClockHour": [:],
+        "zonelessDateText": [:],
     ]
 
     private func swiftFiles() throws -> [(rel: String, lines: [String])] {

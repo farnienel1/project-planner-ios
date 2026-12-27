@@ -109,7 +109,7 @@ nonisolated enum InvoicingPeriodResolver {
 
     private static func formattedDay(_ date: Date, calendar: Calendar) -> String {
         let day = calendar.component(.day, from: date)
-        let month = date.formatted(.dateTime.month(.abbreviated))
+        let month = date.formatted(Date.FormatStyle(timeZone: calendar.timeZone).month(.abbreviated))
         let year = calendar.component(.year, from: date)
         return "\(day) \(month) \(year)"
     }

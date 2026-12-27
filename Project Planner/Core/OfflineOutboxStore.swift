@@ -166,7 +166,7 @@ struct OfflineOutboxEntry: Identifiable, Codable, Equatable {
         if let lastError, !lastError.isEmpty {
             return lastError
         }
-        return createdAt.formatted(date: .abbreviated, time: .shortened)
+        return createdAt.organizationText(date: .abbreviated, time: .shortened)
     }
 
     init(

@@ -572,7 +572,7 @@ struct MaterialsOrderHistorySheet: View {
                                 .background((isQuote ? PPFamily.plan.top : PPFamily.sites.top).opacity(0.16))
                                 .clipShape(Capsule())
                             Spacer()
-                            Text(record.sentAt.formatted(date: .abbreviated, time: .shortened))
+                            Text(record.sentAt.organizationText(date: .abbreviated, time: .shortened))
                                 .font(.caption.weight(.medium))
                                 .foregroundStyle(.secondary)
                         }
