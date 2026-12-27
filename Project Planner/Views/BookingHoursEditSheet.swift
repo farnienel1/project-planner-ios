@@ -557,7 +557,8 @@ struct OperativeCustomHoursSheet: View {
     var showsBreakdown: Bool
     var showsFooterNote: Bool
     /// Shows "This user is PAYE and is not paid hourly." while keeping the break and overtime controls (a PAYE
-    /// operative's booking still has hours, a break and an overtime rate). Without break controls the line shows too.
+    /// operative's booking still has hours, a break and an overtime rate). Only the caller knows it
+    /// (`bookingPersonIsPayeOnDay`): a sheet without break controls is a sub contractor's or an overtime line's.
     var showsPayeNote: Bool
     var forceSolidBlueTimeline: Bool
     /// When false, content is shown in the parent `NavigationStack` (avoids nested covers).
@@ -1238,7 +1239,7 @@ struct OperativeCustomHoursSheet: View {
                     .foregroundStyle(.secondary)
                     .accessibilityIdentifier("offlinePolicy.onlineOnlyMessage")
             }
-            if !showsBreakControls || showsPayeNote {
+            if showsPayeNote {
                 Label("This user is PAYE and is not paid hourly.", systemImage: "info.circle")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
