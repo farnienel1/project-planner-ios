@@ -404,7 +404,12 @@ struct PayrunSnapshotView: View {
             switch link.kind {
             case "timesheet":
                 let settings = firebaseBackend.currentOrganization?.settings.invoicing ?? .default
-                if link.opensOwnPage {
+                if link.opensOwnPage, let viewer = userStore.displayUser, let run = week(for: link, settings: settings) {
+                    // The stored sheet first, under every id of theirs, as for a notification: never a blank one beside it.
+                    LinkedTimesheetReviewView(
+                        operative: viewer, settings: settings, firstDay: run.start, namedRun: run, opensOwnPage: true
+                    ) { _ in }
+                } else if link.opensOwnPage {
                     MyTimesheetView(settings: settings, week: week(for: link, settings: settings))
                 } else {
                     OperativeTimesheetsView(settings: settings, week: week(for: link, settings: settings), initialReviewUserId: link.personId)

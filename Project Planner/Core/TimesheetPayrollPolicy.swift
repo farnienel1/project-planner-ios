@@ -227,19 +227,20 @@ enum TimesheetPayrollPolicy {
 
     /// `payRunOfFirstDay` with the person's stored sheet, asked under every id in `ids` (`read`: one id, one first day). With no
     /// sheet for the first day of the link the run may begin on another day (the setting was changed): a sheet stored for that
-    /// day is the one that opens, so it is asked for as well.
+    /// day is the one that opens, so it is asked for as well. `ownPage`: `storedSheet`.
     static func payRunOfLink(
         _ firstDay: Date,
         ids: [String],
+        ownPage: Bool = false,
         namedRun: WeekRange? = nil,
         settings: OrganizationInvoicingSettings,
         referenceDate: Date = Date(),
         read: @escaping (String, Date) async throws -> [String: Any]?
     ) async throws -> (run: WeekRange, sheet: TimesheetSheetTarget.StoredSheet?) {
-        let sheet = try await TimesheetSheetTarget.storedSheet(ids: ids) { try await read($0, firstDay) }
+        let sheet = try await TimesheetSheetTarget.storedSheet(ids: ids, ownPage: ownPage) { try await read($0, firstDay) }
         let run = payRunOfFirstDay(firstDay, stored: sheet, namedRun: namedRun, settings: settings, referenceDate: referenceDate)
         guard sheet == nil, run.start != CanonicalBusinessEngine.businessCalendar.startOfDay(for: firstDay),
-              let other = try await TimesheetSheetTarget.storedSheet(ids: ids, read: { try await read($0, run.start) }) else {
+              let other = try await TimesheetSheetTarget.storedSheet(ids: ids, ownPage: ownPage, read: { try await read($0, run.start) }) else {
             return (run, sheet)
         }
         return (payRunOfFirstDay(run.start, stored: other, namedRun: run, settings: settings, referenceDate: referenceDate), other)

@@ -5519,7 +5519,8 @@ private enum TimesheetSignoffDeepLinkGate {
 /// The review page a link opens. RULEBOOK 1.201.0 §4.5 (website `LinkSheetNotice`): a notification carries the first day of
 /// the run only, so the person's stored sheet of that day is asked first which run it is and which id it is filed under.
 /// Until then nothing is shown that could be signed. A failed read is said, with Retry.
-private struct LinkedTimesheetReviewView: View {
+/// Internal, as the Payrun Snapshot opens the viewer's own sheet with it (`opensOwnPage`: `MyTimesheetView`).
+struct LinkedTimesheetReviewView: View {
     @EnvironmentObject var firebaseBackend: FirebaseBackend
     @EnvironmentObject var userStore: UserStore
     let operative: AppUser
@@ -5527,6 +5528,8 @@ private struct LinkedTimesheetReviewView: View {
     let firstDay: Date
     /// The run, when the link names both its days (Payrun Snapshot).
     let namedRun: WeekRange?
+    /// `operative` is the signed-in person: the sheet opens on their own page.
+    var opensOwnPage = false
     /// The run that was found, for the list behind this page.
     let onRun: (WeekRange) -> Void
     @State private var found: (run: WeekRange, sheetUserId: String)?
@@ -5538,10 +5541,12 @@ private struct LinkedTimesheetReviewView: View {
     var body: some View {
         Group {
             if let found {
-                OperativeTimesheetReviewView(
-                    operative: operative, settings: settings, week: found.run,
-                    sheetUserId: found.sheetUserId == operative.id ? nil : found.sheetUserId
-                )
+                let otherId = found.sheetUserId == operative.id ? nil : found.sheetUserId
+                if opensOwnPage {
+                    MyTimesheetView(settings: settings, week: found.run, sheetUserId: otherId)
+                } else {
+                    OperativeTimesheetReviewView(operative: operative, settings: settings, week: found.run, sheetUserId: otherId)
+                }
             } else if readFailed {
                 TimesheetPeriodLoadFailedView {
                     readFailed = false
@@ -5553,7 +5558,7 @@ private struct LinkedTimesheetReviewView: View {
                     .background(Color(.systemGroupedBackground).ignoresSafeArea())
             }
         }
-        .navigationTitle("Review Timesheet")
+        .navigationTitle(opensOwnPage ? "Timesheet" : "Review Timesheet")
         .navigationBarTitleDisplayMode(.inline)
         .task(id: attempt) { await find() }
     }
@@ -5564,7 +5569,9 @@ private struct LinkedTimesheetReviewView: View {
         let ids = UserTimesheetQueueRulebook.withCaseVariants([operative.id] + others.filter { $0 != operative.id })
         do {
             let linked = try await BoundedWait.run(seconds: Self.waitSeconds) {
-                try await TimesheetPayrollPolicy.payRunOfLink(firstDay, ids: ids, namedRun: namedRun, settings: settings) { id, day in
+                try await TimesheetPayrollPolicy.payRunOfLink(
+                    firstDay, ids: ids, ownPage: opensOwnPage, namedRun: namedRun, settings: settings
+                ) { id, day in
                     try await firebaseBackend.loadTimesheetState(organizationId: orgId, userId: id, weekStart: day)
                 }
             }

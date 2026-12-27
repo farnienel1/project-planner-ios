@@ -274,6 +274,19 @@ extension CanonicalBusinessEngine {
         callJSON("weeklyReportFileName", arguments: [["periodStartDayKey": periodStartDayKey, "extension": fileExtension]]) as? String
     }
 
+    /// RULEBOOK 1.201.0 §7 `payRunsOverlapping({ range, invoicing, timeZone })`: the pay runs that touch the days, oldest
+    /// first, each payment run setting for its own time. Nil when the script did not answer.
+    nonisolated static func payRunsOverlapping(
+        _ invoicing: OrganizationInvoicingSettings, startDayKey: String, endDayKey: String
+    ) -> [CanonicalTimesheetPeriod]? {
+        guard let settings = invoicingJSON(invoicing) else { return nil }
+        return RulebookJSON.decode([CanonicalTimesheetPeriod].self, from: callJSON("payRunsOverlapping", arguments: [[
+            "range": ["startDayKey": startDayKey, "endDayKey": endDayKey],
+            "invoicing": settings,
+            "timeZone": OrganizationRulebookContext.timeZoneIdentifier,
+        ] as [String: Any]]))
+    }
+
     // MARK: Sub contractors (Q4c)
 
     /// The Sub Contractors table's People cell, as web `weeklyReportFigures`: `resolveSubcontractorBookingPeople(booking,

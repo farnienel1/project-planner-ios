@@ -998,17 +998,17 @@ struct WeeklyReportView: View {
             }
             do {
                 let (sections, figures) = try buildExportSections()
+                let run = InvoicingPeriodResolver.reportPeriod(invoicing: invoicingSettings, lastDay: reportEndDay)
                 var context = WeeklyReportExportBuilder.Context(
                     organizationName: organizationName,
                     periodStart: reportStartDay,
                     periodEnd: reportEndDay,
-                    invoicingPeriodLabel: invoicingPeriod.currentPeriodLabel,
+                    invoicingPeriodLabel: run.currentPeriodLabel,
                     logoImage: logoImage,
                     sections: sections
                 )
                 // Point 149 (26 Dec): the PDF has the website's layout and words; the Excel file is as it was.
                 context.pdfSections = WeeklyReportExportBuilder.pdfSections(own: sections, figures: figures)
-                let run = invoicingPeriod
                 if run.currentPeriodStart < run.currentPeriodEnd {
                     context.pdfInvoicingPeriod = CanonicalBusinessEngine.paymentRunPeriodText(start: run.currentPeriodStart, end: run.currentPeriodEnd)
                 }

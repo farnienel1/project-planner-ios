@@ -284,6 +284,61 @@ final class PersonTimesheetLookupTests: XCTestCase {
         }
     }
 
+    /// Payrun Snapshot, the viewer's own row: the stored sheet under every id of theirs, and where nothing is written on the one
+    /// under the present login, the signed one under a login from before.
+    func testTheOwnSheetOfTheSnapshotIsNeverABlankOneBesideASignedOne() async throws {
+        let settings = OrganizationInvoicingSettings.default
+        let firstDay = try XCTUnwrap(CanonicalBusinessEngine.date(fromDayKey: "2026-02-01"))
+        let named = WeekRange.titled(start: firstDay, end: try XCTUnwrap(CanonicalBusinessEngine.date(fromDayKey: "2026-02-15")))
+        let signed: [String: Any] = [
+            "operativeSignedAt": Timestamp(seconds: 1_770_000_000, nanoseconds: 0), "operativeSignedByName": "TEST-Pat", "weekEndKey": "2026-02-10",
+        ]
+        let empty: [String: Any] = ["managerNote": "", "expenseEntries": [Any](), "weekEndKey": "2026-02-15", "__documentId": "x"]
+        let noted: [String: Any] = ["managerNote": "A note", "weekEndKey": "2026-02-15"]
+        func open(_ sheets: [String: [String: Any]], failing: [String: Int] = [:], ownPage: Bool = true) async throws -> (run: String, userId: String?, asked: [String]) {
+            var asked: [String] = []
+            let linked = try await TimesheetPayrollPolicy.payRunOfLink(
+                firstDay, ids: ["U1", "INVITE-1", "U1B"], ownPage: ownPage, namedRun: named, settings: settings
+            ) { id, _ in
+                asked.append(id)
+                if let code = failing[id] { throw NSError(domain: "FIRFirestoreErrorDomain", code: code) }
+                return sheets[id]
+            }
+            return (CanonicalBusinessEngine.dayKey(for: linked.run.end), linked.sheet?.userId, asked)
+        }
+
+        let former = try await open(["INVITE-1": signed])
+        XCTAssertEqual(former.userId, "INVITE-1")
+        XCTAssertEqual(former.run, "2026-02-10", "the days it is stored with")
+        let beside = try await open(["U1": empty, "U1B": signed])
+        XCTAssertEqual(beside.userId, "U1B")
+        XCTAssertEqual(beside.run, "2026-02-10")
+        let own = try await open(["U1": noted, "U1B": signed])
+        XCTAssertEqual(own.userId, "U1", "something is written on their own")
+        XCTAssertEqual(own.asked, ["U1"])
+        let unsigned = try await open(["U1": empty, "INVITE-1": noted])
+        XCTAssertEqual(unsigned.userId, "U1", "as My Timesheets lists it")
+        let refused = try await open(["U1": empty, "U1B": signed], failing: ["INVITE-1": 7])
+        XCTAssertEqual(refused.userId, "U1B")
+        let none = try await open([:])
+        XCTAssertNil(none.userId)
+        XCTAssertEqual(none.run, "2026-02-15", "the run the link names")
+        let review = try await open(["U1": empty, "U1B": signed], ownPage: false)
+        XCTAssertEqual(review.userId, "U1", "a notification about somebody else: as before")
+
+        // No answer: Retry, never a page that can be signed.
+        for (sheets, failing) in [([:], ["U1": 14]), (["U1": empty], ["U1B": 14])] as [([String: [String: Any]], [String: Int])] {
+            do {
+                _ = try await open(sheets, failing: failing)
+                XCTFail("\(failing) was read as no sheet")
+            } catch {}
+        }
+
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let snapshot = try String(contentsOf: root.appendingPathComponent("Project Planner/Views/PayrunSnapshotView.swift"), encoding: .utf8)
+        XCTAssertTrue(snapshot.contains("operative: viewer, settings: settings, firstDay: run.start, namedRun: run, opensOwnPage: true"))
+    }
+
     /// Final review of #259 (web `timesheetLookupPlan`): only the queries the viewer may run.
     func testLookupPlanSendsNoQueryTheRulesRefuse() {
         let ids = ["U1", "INVITE-1", "U1B"]

@@ -394,6 +394,34 @@ final class SchedulePeriodTests: XCTestCase {
         XCTAssertEqual(try run("2026-02-01", sheet(nil), named: named), "2026-02-01|2026-02-15")
     }
 
+    /// "Invoicing period" on the Weekly report's PDF and Excel: the run that holds the report's last day, of the setting in use
+    /// then, not the run of today.
+    func testTheWeeklyReportNamesTheRunOfItsLastDay() throws {
+        let settings = try halfMonthsMadeWeeks()
+        func named(_ lastDay: String, _ settings: OrganizationInvoicingSettings) throws -> String {
+            let run = InvoicingPeriodResolver.reportPeriod(invoicing: settings, lastDay: try day(lastDay))
+            return "\(OrganizationRulebookContext.dayKey(run.currentPeriodStart))|\(OrganizationRulebookContext.dayKey(run.currentPeriodEnd))"
+        }
+        XCTAssertEqual(try named("2026-01-20", settings), "2026-01-16|2026-01-31", "a half month of the setting before")
+        XCTAssertEqual(try named("2026-02-18", settings), "2026-02-16|2026-02-22")
+        XCTAssertEqual(try named("2026-06-21", settings), "2026-06-15|2026-06-21")
+
+        // Older data with days on no run: the run the present setting gives for the day.
+        var gaps = OrganizationInvoicingSettings.default
+        gaps.paymentRunMode = .dateRanges
+        gaps.paymentRunDateRanges = [PaymentRunDateRange(startDay: 1, endDay: 7), PaymentRunDateRange(startDay: 15, endDay: 22)]
+        XCTAssertEqual(try named("2026-06-10", gaps), "2026-06-15|2026-06-22")
+
+        let export = try source(
+            "Project Planner/Views/WeeklyReportView.swift", from: "= try buildExportSections()", to: "WeeklyReportExportBuilder.makeExports("
+        )
+        assertInOrder([
+            "let run = InvoicingPeriodResolver.reportPeriod(invoicing: invoicingSettings, lastDay: reportEndDay)",
+            "invoicingPeriodLabel: run.currentPeriodLabel",
+            "context.pdfInvoicingPeriod = CanonicalBusinessEngine.paymentRunPeriodText(start: run.currentPeriodStart, end: run.currentPeriodEnd)",
+        ], in: export)
+    }
+
     /// 1.36: quick select picks organisation-zone days (the days bookings are stored on), not the phone's days.
     func testQuickSelectSkipsWeekends() {
         var selected = Set<Date>()
