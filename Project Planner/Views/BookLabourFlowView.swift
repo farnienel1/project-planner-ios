@@ -2218,13 +2218,19 @@ struct BookLabourFlowView: View {
                         // RULEBOOK §37: a refused booking tells nobody (as Scheduling); one kept for later does.
                         guard result.keepsBooking else { continue }
                     }
-                    await notificationService.notifyBookedUsers(
-                        projectName: project.siteName,
-                        bookedBy: bookedByName,
-                        recipients: [.init(operativeId: op.id, dates: [day], bookingIds: [bookingId])],
-                        projectId: project.id,
-                        catalogue: project.isSmallWorksDocument ? "smallWorks" : "projects"
-                    )
+                    // On its own task, as Scheduling: the notice waits for the server, and without a signal it held up
+                    // the next person's booking and kept Save turning.
+                    let service = notificationService
+                    let bookedDay = day
+                    Task {
+                        await service.notifyBookedUsers(
+                            projectName: project.siteName,
+                            bookedBy: bookedByName,
+                            recipients: [.init(operativeId: op.id, dates: [bookedDay], bookingIds: [bookingId])],
+                            projectId: project.id,
+                            catalogue: project.isSmallWorksDocument ? "smallWorks" : "projects"
+                        )
+                    }
                 } else {
                     if duplicateManagerBooking(
                         userId: person.user.id,
@@ -2408,13 +2414,19 @@ struct BookLabourFlowView: View {
             }
             // RULEBOOK §37: a refused booking tells nobody (as Scheduling); one kept for later does.
             if saveResult.keepsBooking {
-                await notificationService.notifyBookedUsers(
-                    projectName: project.siteName,
-                    bookedBy: userStore.currentUser?.fullName ?? userStore.currentUser?.email ?? "Unknown User",
-                    recipients: [.init(operativeId: operative.id, dates: [day], bookingIds: [bookingId])],
-                    projectId: project.id,
-                    catalogue: project.isSmallWorksDocument ? "smallWorks" : "projects"
-                )
+                // On its own task, as Scheduling: the page never waits for the notice.
+                let service = notificationService
+                let bookedDay = day
+                let bookedByName = userStore.currentUser?.fullName ?? userStore.currentUser?.email ?? "Unknown User"
+                Task {
+                    await service.notifyBookedUsers(
+                        projectName: project.siteName,
+                        bookedBy: bookedByName,
+                        recipients: [.init(operativeId: operative.id, dates: [bookedDay], bookingIds: [bookingId])],
+                        projectId: project.id,
+                        catalogue: project.isSmallWorksDocument ? "smallWorks" : "projects"
+                    )
+                }
             }
             ScheduleChangeNotifier.postBookingStoreDidChange()
             // Refused: said, and the page stays open with what was chosen (as for Replace). Kept on this phone is booked.

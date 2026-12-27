@@ -31,15 +31,34 @@ final class Audit3NoticeTests: XCTestCase {
         let labour = try source("Views/BookLabourFlowView.swift")
         let party = try part(from: "private func commitPartyBookings(", to: "private func saveOperativeBooking(", in: labour)
         let asked = try XCTUnwrap(party.range(of: "guard result.keepsBooking else { continue }"))
-        let told = try XCTUnwrap(party.range(of: "await notificationService.notifyBookedUsers("))
+        let told = try XCTUnwrap(party.range(of: "Task {\n                        await service.notifyBookedUsers(", range: asked.upperBound..<party.endIndex), "on its own task: it never holds up the next person")
         XCTAssertLessThan(asked.lowerBound, told.lowerBound)
         let single = try part(from: "private func saveOperativeBooking(", to: "let finalResult = saveResult", in: labour)
-        XCTAssertTrue(single.contains("if saveResult.keepsBooking {\n                await notificationService.notifyBookedUsers("))
+        let kept = try XCTUnwrap(single.range(of: "if saveResult.keepsBooking {"))
+        XCTAssertNotNil(single.range(of: "Task {\n                    await service.notifyBookedUsers(", range: kept.upperBound..<single.endIndex), "on its own task: Save never waits for it")
+        XCTAssertFalse(labour.contains("await notificationService."), "nothing on this page waits for a notice")
         XCTAssertEqual(labour.components(separatedBy: "notifyBookedUsers(").count - 1, 2, "every notice of this page is asked for above")
 
         let detail = try source("Views/ProjectDetailView.swift")
         XCTAssertTrue(detail.contains("if saveResult.keepsBooking {\n                Task {\n                    await service.notifyBookedUsers("))
         XCTAssertEqual(detail.components(separatedBy: "notifyBookedUsers(").count - 1, 1)
+    }
+
+    /// A notice never holds up what comes after it: the row is Firestore's once written, and the wait for the server ends.
+    func testANoticeIsNeverWaitedForWithoutLimit() async throws {
+        XCTAssertLessThanOrEqual(FirebaseBackend.noticeAckSeconds(online: true), 10)
+        XCTAssertLessThanOrEqual(FirebaseBackend.noticeAckSeconds(online: false), 1)
+        let backend = try source("FirebaseBackend.swift")
+        let save = try part(from: "    func saveNotification(\n        _ notification: AppNotification,", to: "[FIREBASE SAVE NOTIFICATION OK]", in: backend)
+        XCTAssertTrue(save.contains("FirestoreWriteAck.run(timeoutSeconds: Self.noticeAckSeconds("))
+        XCTAssertEqual(save.components(separatedBy: "ref.setData(").count - 1, 1)
+        // What the wait throws when the server stays silent is the error the write takes as "kept".
+        do {
+            try await FirestoreWriteAck.run(timeoutSeconds: 0.05) { try await Task.sleep(nanoseconds: 1_000_000_000) }
+            XCTFail("the wait ends")
+        } catch {
+            XCTAssertTrue(FirestoreWriteAck.isPendingInSDK(error))
+        }
     }
 
     // MARK: 3. The phone's own alerts go with the person and the company

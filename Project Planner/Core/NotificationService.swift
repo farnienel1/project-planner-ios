@@ -1944,7 +1944,8 @@ class NotificationService: ObservableObject {
             try await firebaseBackend.saveNotification(
                 notification,
                 organizationId: organizationId,
-                actorUserId: Auth.auth().currentUser?.uid
+                actorUserId: Auth.auth().currentUser?.uid,
+                waitsForServer: true
             )
             print("🔥🔥🔥 DEBUG: [PUSH DIAGNOSTIC] push_test row \(notification.id.uuidString) written for \(targetId)")
             return "Sent — check your phone in a minute."

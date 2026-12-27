@@ -7906,6 +7906,9 @@ class FirebaseBackend: ObservableObject {
         return uid.isEmpty ? nil : uid
     }
 
+    /// How long one notice waits for the server's answer (`saveNotification`).
+    nonisolated static func noticeAckSeconds(online: Bool) -> Double { online ? 10 : 1 }
+
     /// True when this call created the row; false when it stood already (or nothing was to be written).
     @discardableResult
     func saveNotification(
@@ -7915,7 +7918,9 @@ class FirebaseBackend: ObservableObject {
         onlyIfMissing: Bool = false,
         actorUserId: String? = nil,
         // A row of a scheduled type that is due now: the server's time, never this phone's clock.
-        dueNow: Bool = false
+        dueNow: Bool = false,
+        // Only the test notification says "Sent": a row Firestore still holds then counts as not sent yet.
+        waitsForServer: Bool = false
     ) async throws -> Bool {
         let idKey = notification.id.uuidString
         guard LaunchStartupPolicy.shouldStartInboxWrite(
@@ -7962,7 +7967,15 @@ class FirebaseBackend: ObservableObject {
         }
 
         do {
-            try await ref.setData(data)
+            // Firestore holds the row from here on and sends it when the signal is back, also after the app was closed. The
+            // wait is bounded: without a signal it held up the next person's notice, and any page that waited for it.
+            do {
+                try await FirestoreWriteAck.run(timeoutSeconds: Self.noticeAckSeconds(online: SmartCacheService.lastKnownOnline)) {
+                    try await ref.setData(data)
+                }
+            } catch where !waitsForServer && FirestoreWriteAck.isPendingInSDK(error) {
+                print("🔥🔥🔥 DEBUG: [FIREBASE SAVE NOTIFICATION] kept by Firestore until the server answers, id=\(notification.id.uuidString)")
+            }
         } catch {
             if onlyIfMissing {
                 acceptedMissingNotificationIds.remove(idKey)
