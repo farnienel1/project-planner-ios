@@ -1761,6 +1761,11 @@ struct ManagerScheduleContentView: View {
                 }
                 if !refused.isEmpty {
                     self.bookingEditRefusalMessage = BookLabourRefusals.message(refused, severalPicked: true)
+                    // RULEBOOK 1.199.0 §37: the next press books only the rest.
+                    self.selectedDates = MyScheduleTickedDays.afterSave(
+                        self.selectedDates, asked: normalizedDays,
+                        refused: zip(savedDays, saveResults).filter { !$0.1.keepsBooking }.map { $0.0 }
+                    )
                 }
             }
             }
@@ -2365,6 +2370,14 @@ struct ManagerScheduleContentView: View {
         .buttonBorderShape(.roundedRectangle(radius: PPMetrics.rowCardRadius))
         .tint(PPColor.brand)
         .padding(.top, 4)
+    }
+}
+
+/// The days ticked under "Book more than one day" once some of them were refused: those stay ticked, the others of that
+/// save lose their tick (they are booked, or were left out by the person). A day ticked meanwhile stays.
+enum MyScheduleTickedDays {
+    static func afterSave(_ ticked: Set<Date>, asked: [Date], refused: [Date]) -> Set<Date> {
+        ticked.subtracting(Set(asked).subtracting(refused))
     }
 }
 

@@ -181,6 +181,19 @@ final class BookingPageDayAndRefusalTests: XCTestCase {
         XCTAssertTrue(flow.contains("saves.append(save)\n                        savedDays.append(day)"), "each answer with its day")
     }
 
+    /// Monday saved, Tuesday refused, both still ticked: the next press with other times booked Monday a second time.
+    func testMyScheduleKeepsOnlyTheRefusedDaysTicked() throws {
+        let days = try ["2026-12-28", "2026-12-29", "2026-12-30"].map { try XCTUnwrap(CanonicalBusinessEngine.date(fromDayKey: $0)) }
+        XCTAssertEqual(MyScheduleTickedDays.afterSave(Set(days), asked: days, refused: [days[1]]), [days[1]])
+        XCTAssertEqual(MyScheduleTickedDays.afterSave(Set(days), asked: days, refused: days), Set(days), "nothing saved: as chosen")
+        XCTAssertEqual(
+            MyScheduleTickedDays.afterSave(Set(days), asked: [days[0], days[1]], refused: [days[1]]), [days[1], days[2]], "ticked meanwhile"
+        )
+        XCTAssertEqual(MyScheduleTickedDays.afterSave([], asked: [days[0]], refused: [days[0]]), [], "one day, nothing was ticked")
+        let flow = try part(from: "private func runBookingFlow(", to: "private func shiftSelectedDay(", in: source("Views/MyScheduleView.swift"))
+        XCTAssertTrue(flow.contains("refused: zip(savedDays, saveResults).filter { !$0.1.keepsBooking }.map { $0.0 }"), "a day kept on this phone is booked")
+    }
+
     /// Schedule booking books several people on several days: the refused are named, with their days when only some of
     /// them were refused, and so is who is booked. It said one reason and no name.
     func testScheduleBookingNamesTheRefusedAndTheSaved() throws {
