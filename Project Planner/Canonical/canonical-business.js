@@ -4707,15 +4707,14 @@ var ProjectPlannerCanonical = (() => {
     const zone3 = zoneOrLondon(input.timeZone);
     const todayKey3 = dayKeyInZone(validDay(input.now) ?? /* @__PURE__ */ new Date(), zone3);
     const when = input.effectiveAt === "immediate" ? void 0 : validDay(input.effectiveAt);
-    const wantedKey = when ? dayKeyInZone(when, zone3) : todayKey3;
     const planned = employmentTypeTransition(
       { employmentType: previous, employmentTypeTransitionFrom: input.previousTransitionFrom, employmentTypeEffectiveAt: input.previousEffectiveAt },
       zone3
     );
-    if (planned && planned.before === next && planned.effectiveDayKey >= todayKey3 && wantedKey <= planned.effectiveDayKey) {
+    if (planned && planned.before === next && planned.effectiveDayKey >= todayKey3) {
       return { employmentType: next, employmentTypeTransitionFrom: null, employmentTypeEffectiveAt: null };
     }
-    if (!when || wantedKey <= todayKey3) {
+    if (!when || dayKeyInZone(when, zone3) <= todayKey3) {
       return { employmentType: next, employmentTypeTransitionFrom: previous, employmentTypeEffectiveAt: dateFromDayKeyInZone(todayKey3, zone3) };
     }
     return {
@@ -27044,7 +27043,7 @@ Replace the booking anyway?`,
   function rulebookStamp() {
     return {
       version: true ? "1.201.0" : "",
-      sha256: true ? "2379ce8b24c142916ddec1a906b902130820f3e4563fb77a6c0825b34300ba81" : ""
+      sha256: true ? "0bbf8dbf2041cb2da0e21b91c5f66f6fe73be777c0ef75866107703164d7feb2" : ""
     };
   }
   function rulebookVersionLabel(version) {

@@ -1,8 +1,8 @@
 {
   "rulebookVersion": "1.201.0",
-  "rulebookSha256": "2379ce8b24c142916ddec1a906b902130820f3e4563fb77a6c0825b34300ba81",
-  "bundleSha256": "425029ac329191ed0d827213081bcef17567d89dead9a40434a2c00bb6ec512d",
-  "crossPlatformContractSha256": "37196984f5a928f45c8e213db5aab7621e661570a9f05bd7380b1475a0766ae5",
+  "rulebookSha256": "0bbf8dbf2041cb2da0e21b91c5f66f6fe73be777c0ef75866107703164d7feb2",
+  "bundleSha256": "fefb5486d2be7aac57608c51b9b054de9385266d6f3e2edf133dd5921634cbe9",
+  "crossPlatformContractSha256": "cbe1b9e19b09474b209e922949af318deb790abb4c257aed1d6f84f4ffdfd4b1",
   "dataParityFixtureSha256": "c2db4a64c22f36ddda48453c0d26da28fc802df9c8c93c0d876e8097a9eb176f",
   "exports": [
     "ACCOUNT_DELETE_WITH_COMPANY_MESSAGE",
