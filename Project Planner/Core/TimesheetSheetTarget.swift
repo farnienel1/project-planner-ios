@@ -17,6 +17,40 @@ nonisolated enum TimesheetSheetTarget {
         return sheetUserId
     }
 
+    // MARK: The sheet a link means (RULEBOOK 1.201.0 §4.5)
+
+    /// The stored sheet of a run whose first day alone is known: the id it is filed under and the last day it is stored
+    /// with (nil when it has none).
+    struct StoredSheet: Equatable, Sendable {
+        let userId: String
+        let lastDay: Date?
+    }
+
+    /// The person's stored sheet of the run a link carries the first day of (website `storedSheetOfFirstDay`): the one under
+    /// their own id (`ids[0]`), else the first of their other ids that has one. `read` is the stored sheet of one id for that
+    /// first day (`FirebaseBackend.loadTimesheetState`). Another id the rules refuse is passed over, as in the lists. Any
+    /// other failure is thrown: a sheet that could not be read is never "no sheet".
+    @MainActor static func storedSheet(
+        ids: [String],
+        read: @escaping (String) async throws -> [String: Any]?
+    ) async throws -> StoredSheet? {
+        for (index, id) in ids.enumerated() {
+            do {
+                if let row = try await read(id) { return StoredSheet(userId: id, lastDay: lastDay(of: row)) }
+            } catch {
+                guard index > 0, FirebaseBackend.isPermissionDenied(error) else { throw error }
+            }
+        }
+        return nil
+    }
+
+    /// The day a stored sheet's pay run ends, on the organisation's calendar: its `weekEndKey`, else its `weekEnd`.
+    @MainActor static func lastDay(of data: [String: Any]) -> Date? {
+        let key = (data["weekEndKey"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return (key.isEmpty ? nil : CanonicalBusinessEngine.date(fromDayKey: key))
+            ?? firestoreDate(data["weekEnd"]).flatMap { TimesheetDraftStore.organizationDay($0) }
+    }
+
     // MARK: A sheet stored under an older document id (fault 83, owner 24 Dec)
 
     /// One stored sheet of a person whose document id is not today's `timesheet_{uid}_{start}`.

@@ -179,6 +179,7 @@ struct InvoicingView: View {
                     settings: settings,
                     week: pendingReviewWeek,
                     initialReviewUserId: pendingReviewUserId,
+                    reviewFirstDayOnly: true,
                     initialList: teamListSurface
                 )
                     .environmentObject(firebaseBackend)
@@ -491,7 +492,8 @@ struct InvoicingView: View {
                     OperativeTimesheetsView(
                         settings: settings,
                         week: pendingReviewWeek,
-                        initialReviewUserId: pendingReviewUserId
+                        initialReviewUserId: pendingReviewUserId,
+                        reviewFirstDayOnly: true
                     )
                         .environmentObject(firebaseBackend)
                         .environmentObject(userStore)
@@ -743,11 +745,11 @@ struct InvoicingView: View {
             let storedEnd = pendingReviewUserId.flatMap {
                 TimesheetDraftStore.storedPeriodEnd(userId: $0, weekStart: weekStart)
             }
-            pendingReviewWeek = TimesheetPayrollPolicy.periodMatchingStoredStart(
-                weekStart,
-                storedEnd: storedEnd,
-                settings: settings
-            )
+            // Until the stored sheet is read (`LinkedTimesheetReviewView`): this phone's own copy, else the listed run with
+            // that first day.
+            let listed = TimesheetPayrollPolicy.payRunOfFirstDay(weekStart, stored: nil, settings: settings)
+            let own = TimesheetPayrollPolicy.periodMatchingStoredStart(weekStart, storedEnd: storedEnd, settings: settings)
+            pendingReviewWeek = storedEnd == nil && listed.start == own.start ? listed : own
         }
         switch surface {
         case "mine":
@@ -2561,7 +2563,9 @@ private struct MyTimesheetsHubView: View {
     /// the screen: drawing it under the open timesheet could take that timesheet's row away, and its page with it.
     @State private var isOnScreen = false
     @State private var signatureSavesSeen = 0
-    @State private var pastWeeks: [WeekRange] = []
+    /// RULEBOOK 1.201.0 §4.5: the pay runs to list, newest first, one for each first day (`selectablePayPeriods`, which has
+    /// the person's stored sheets).
+    @State private var listedRuns: [WeekRange] = []
     @State private var isLoadingPastWeeks = false
     /// Guardrail 1: a pay run whose sheet is filed under another id the person goes by (a former invite id, a second
     /// users document on their email) — period identity → that id. The period screen opens and saves that document.
@@ -2584,13 +2588,17 @@ private struct MyTimesheetsHubView: View {
     }
 
     private var currentWeek: WeekRange {
-        TimesheetPayrollPolicy.payPeriodContaining(settings: settings)
+        TimesheetPayrollPolicy.openPayRun(present: TimesheetPayrollPolicy.payPeriodContaining(settings: settings), listed: listedRuns)
+    }
+
+    private var pastWeeks: [WeekRange] {
+        let current = currentWeek
+        return listedRuns.filter { $0.start != current.start || $0.end != current.end }
     }
 
     private var pendingWeeks: [WeekRange] {
         guard let user = userStore.displayUser else { return [] }
-        var weeks: [WeekRange] = [currentWeek]
-        weeks.append(contentsOf: TimesheetPayrollPolicy.previousPayPeriods(count: 24, settings: settings))
+        let weeks: [WeekRange] = [currentWeek] + pastWeeks.prefix(24)
         let countersigned = TimesheetApprovalPolicy.requiresLineManagerCounterSign(for: user)
         return weeks.filter { week in
             let draft = TimesheetDraftStore.load(userId: sheetUserId(for: week, user: user), weekStart: week.start)
@@ -2606,7 +2614,7 @@ private struct MyTimesheetsHubView: View {
     }
 
     /// Point 24 (26 Dec): pay runs before the company was created are not listed (`payRunListStartDayKey`); one with a stored
-    /// sheet always is, because the sheets on this phone and in the cloud are added apart from it.
+    /// sheet always is (`selectablePayPeriods`, `observed`).
     private var listStartDayKey: String? {
         TimesheetPayrollPolicy.payRunListStartDayKey(createdAt: firebaseBackend.currentOrganization?.storedCreatedAt)
     }
@@ -2619,27 +2627,55 @@ private struct MyTimesheetsHubView: View {
             || !draft.managerNote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
+    /// The ids the person's sheets are read under, their own first. `w-timesheet-lookups`: also the person's sheets stored
+    /// without `userId` whose document id names them (`timesheet_{uid}_…`, `timesheetDocumentSubjectId`) — the period screen
+    /// opens those by that same id.
+    /// Guardrail 1 (web My Timesheets): sheets filed under another id the person goes by (`personIdSet` via
+    /// `RulebookPeople.ownerIds`: a former invite id, a second users document on their email) are listed too and
+    /// the period screen opens and saves that document (`aliasSheetIds`, `PersonTimesheetLookup.ownSheetUserId`).
+    /// Review of #259 (N1) and final review: the other ids and the document-id query only when the rules allow
+    /// it — never for an operative, and while privatePay is on for admins only (`PersonTimesheetLookup.lookupPlan`).
+    private func sheetLookup(userId: String) -> (ids: [String], includeDocumentPrefix: Bool) {
+        let viewer = userStore.displayUser
+        let personIds: [String] = viewer.map { RulebookPeople.ownerIds(for: $0, users: userStore.organizationUsers) } ?? []
+        return PersonTimesheetLookup.lookupPlan(
+            ids: [userId] + personIds.filter { $0 != userId },
+            viewerIsOperative: viewer?.rosterListKind == .operatives,
+            viewerIsAdmin: viewer?.isRosterAdmin == true,
+            privatePay: PersonTimesheetLookup.privatePayForLookups(organizationId: organizationId)
+        )
+    }
+
+    /// The runs this phone holds a sheet of the person for, under each of `ids` (their own first), and the other id of a run
+    /// they have no sheet for under their own.
+    private func runsOnThisPhone(ids: [String]) -> (stored: [WeekRange], otherIds: [String: String]) {
+        var stored: [WeekRange] = []
+        var filedUnder: [String: String] = [:]
+        for id in ids {
+            for weekStart in TimesheetDraftStore.discoverStoredWeekStarts(userId: id) {
+                let storedEnd = TimesheetDraftStore.storedPeriodEnd(userId: id, weekStart: weekStart)
+                let week = TimesheetPayrollPolicy.periodMatchingStoredStart(weekStart, storedEnd: storedEnd, settings: settings)
+                stored.append(week)
+                if filedUnder[periodIdentity(week)] == nil { filedUnder[periodIdentity(week)] = id }
+            }
+        }
+        return (stored, filedUnder.filter { $0.value != ids.first })
+    }
+
+    /// RULEBOOK 1.201.0 §4.5: the runs of the payment run settings and of the person's stored sheets, one for each first day.
+    private func runsToList(stored: [WeekRange]) -> [WeekRange] {
+        let runs = TimesheetPayrollPolicy.selectablePayPeriods(
+            settings: settings, observed: stored.compactMap { TimesheetPayrollPolicy.storedRun($0) }, notBeforeDayKey: listStartDayKey
+        )
+        // The script did not answer: the stored sheets are still listed.
+        return runs.isEmpty ? Set(stored).sorted { $0.start > $1.start } : runs
+    }
+
     private func refreshPastWeeksFromLocalCache(userId: String) {
-        let current = currentWeek
-        var byPeriod: [String: WeekRange] = [:]
-        func keep(_ week: WeekRange) {
-            guard week.start != current.start || week.end != current.end else { return }
-            byPeriod[periodIdentity(week)] = week
-        }
-        for weekStart in TimesheetDraftStore.discoverStoredWeekStarts(userId: userId) {
-            let storedEnd = TimesheetDraftStore.storedPeriodEnd(userId: userId, weekStart: weekStart)
-            keep(TimesheetPayrollPolicy.periodMatchingStoredStart(weekStart, storedEnd: storedEnd, settings: settings))
-        }
-        for week in TimesheetPayrollPolicy.selectablePayPeriods(settings: settings, notBeforeDayKey: listStartDayKey) {
-            keep(week)
-        }
-        let sorted = byPeriod.values.sorted { lhs, rhs in
-            if lhs.start != rhs.start { return lhs.start > rhs.start }
-            return lhs.end > rhs.end
-        }
-        if !sorted.isEmpty {
-            pastWeeks = sorted
-        }
+        let onPhone = runsOnThisPhone(ids: sheetLookup(userId: userId).ids)
+        aliasSheetIds.merge(onPhone.otherIds) { read, _ in read }
+        let runs = runsToList(stored: onPhone.stored)
+        if !runs.isEmpty { listedRuns = runs }
     }
 
     private func periodIdentity(_ week: WeekRange) -> String {
@@ -2659,35 +2695,10 @@ private struct MyTimesheetsHubView: View {
         }
         defer { Task { @MainActor in isLoadingPastWeeks = false } }
 
-        let current = currentWeek
-        var byPeriod: [String: WeekRange] = [:]
-        func keep(_ week: WeekRange) {
-            guard week.start != current.start || week.end != current.end else { return }
-            byPeriod[periodIdentity(week)] = week
-        }
-
-        for weekStart in TimesheetDraftStore.discoverStoredWeekStarts(userId: userId) {
-            let storedEnd = TimesheetDraftStore.storedPeriodEnd(userId: userId, weekStart: weekStart)
-            keep(TimesheetPayrollPolicy.periodMatchingStoredStart(weekStart, storedEnd: storedEnd, settings: settings))
-        }
+        var runs: [WeekRange] = []
 
         if let orgId = organizationId {
-            // `w-timesheet-lookups`: also the person's sheets stored without `userId` whose document id names them
-            // (`timesheet_{uid}_…`, `timesheetDocumentSubjectId`) — the period screen opens those by that same id.
-            // Guardrail 1 (web My Timesheets): sheets filed under another id the person goes by (`personIdSet` via
-            // `RulebookPeople.ownerIds`: a former invite id, a second users document on their email) are listed too and
-            // the period screen opens and saves that document (`aliasSheetIds`, `PersonTimesheetLookup.ownSheetUserId`).
-            // Review of #259 (N1) and final review: the other ids and the document-id query only when the rules allow
-            // it — never for an operative, and while privatePay is on for admins only (`PersonTimesheetLookup.lookupPlan`).
-            let viewer = userStore.displayUser
-            let personIds: [String] = viewer.map { RulebookPeople.ownerIds(for: $0, users: userStore.organizationUsers) } ?? []
-            let lookupIds: [String] = [userId] + personIds.filter { $0 != userId }
-            let plan = PersonTimesheetLookup.lookupPlan(
-                ids: lookupIds,
-                viewerIsOperative: viewer?.rosterListKind == .operatives,
-                viewerIsAdmin: viewer?.isRosterAdmin == true,
-                privatePay: PersonTimesheetLookup.privatePayForLookups(organizationId: orgId)
-            )
+            let plan = sheetLookup(userId: userId)
             let began = TimesheetSaveOrder.shared.now
             let rows = await firebaseBackend.listPersonTimesheetStates(
                 organizationId: orgId,
@@ -2724,7 +2735,6 @@ private struct MyTimesheetsHubView: View {
                 ownSheets.append(PersonTimesheetLookup.OwnSheet(
                     period: periodIdentity(week), sheetUserId: sheetId, weekStart: storedStart, stored: row
                 ))
-                keep(week)
             }
             let aliases = PersonTimesheetLookup.otherIdSheets(ownSheets, ownId: userId)
             if changed && !isOnScreen { return }
@@ -2733,13 +2743,13 @@ private struct MyTimesheetsHubView: View {
                 liveQueries = .mine(ids: plan.ids, includeDocumentPrefix: plan.includeDocumentPrefix)
             }
 
-            for week in TimesheetPayrollPolicy.selectablePayPeriods(settings: settings, notBeforeDayKey: listStartDayKey) {
-                keep(week)
-            }
+            // This phone holds every sheet that was read, each with the last day it is stored with.
+            runs = runsToList(stored: runsOnThisPhone(ids: plan.ids).stored)
 
             // Soft-refresh only the most recent periods from cloud (listing is local/policy; avoid 120 network hits).
             // The sheet that changed came with the read above.
-            let recentToRefresh = byPeriod.values.sorted(by: { $0.start > $1.start }).prefix(changed ? 0 : 24)
+            let current = currentWeek
+            let recentToRefresh = runs.filter { $0.start != current.start || $0.end != current.end }.prefix(changed ? 0 : 24)
             for week in recentToRefresh {
                 _ = await TimesheetDraftStore.refreshFromCloud(
                     userId: aliases[periodIdentity(week)] ?? userId,
@@ -2750,11 +2760,7 @@ private struct MyTimesheetsHubView: View {
             }
         }
 
-        let sorted = byPeriod.values.sorted { lhs, rhs in
-            if lhs.start != rhs.start { return lhs.start > rhs.start }
-            return lhs.end > rhs.end
-        }
-        await MainActor.run { pastWeeks = sorted }
+        await MainActor.run { listedRuns = runs }
     }
 
     var body: some View {
@@ -2791,7 +2797,7 @@ private struct MyTimesheetsHubView: View {
                         VStack(alignment: .leading, spacing: 10) {
                             PPGroupLabel(text: "Pending timesheets")
                                 .padding(.bottom, -10)
-                            ForEach(pending, id: \.start) { week in
+                            ForEach(pending, id: \.self) { week in
                                 let changed = mustSignAgain(week)
                                 // RULEBOOK 1.55.0 §8: a revision due on an exported sheet.
                                 let due = revisionDue(for: week)
@@ -5474,6 +5480,70 @@ private enum TimesheetSignoffDeepLinkGate {
     }
 }
 
+/// The review page a link opens. RULEBOOK 1.201.0 §4.5 (website `LinkSheetNotice`): a notification carries the first day of
+/// the run only, so the person's stored sheet of that day is asked first which run it is and which id it is filed under.
+/// Until then nothing is shown that could be signed. A failed read is said, with Retry.
+private struct LinkedTimesheetReviewView: View {
+    @EnvironmentObject var firebaseBackend: FirebaseBackend
+    @EnvironmentObject var userStore: UserStore
+    let operative: AppUser
+    let settings: OrganizationInvoicingSettings
+    let firstDay: Date
+    /// The run, when the link names both its days (Payrun Snapshot).
+    let namedRun: WeekRange?
+    /// The run that was found, for the list behind this page.
+    let onRun: (WeekRange) -> Void
+    @State private var found: (run: WeekRange, sheetUserId: String)?
+    @State private var readFailed = false
+    @State private var attempt = 0
+
+    private static let waitSeconds: Double = 15
+
+    var body: some View {
+        Group {
+            if let found {
+                OperativeTimesheetReviewView(
+                    operative: operative, settings: settings, week: found.run,
+                    sheetUserId: found.sheetUserId == operative.id ? nil : found.sheetUserId
+                )
+            } else if readFailed {
+                TimesheetPeriodLoadFailedView {
+                    readFailed = false
+                    attempt += 1
+                }
+            } else {
+                ProgressView()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color(.systemGroupedBackground).ignoresSafeArea())
+            }
+        }
+        .navigationTitle("Review Timesheet")
+        .navigationBarTitleDisplayMode(.inline)
+        .task(id: attempt) { await find() }
+    }
+
+    private func find() async {
+        guard found == nil, !readFailed, let orgId = firebaseBackend.currentOrganization?.firestoreDocumentId else { return }
+        let others = UserTimesheetQueueRulebook.ids(of: operative, roster: userStore.organizationUsers)
+        let ids = UserTimesheetQueueRulebook.withCaseVariants([operative.id] + others.filter { $0 != operative.id })
+        do {
+            let sheet = try await BoundedWait.run(seconds: Self.waitSeconds) {
+                try await TimesheetSheetTarget.storedSheet(ids: ids) { id in
+                    try await firebaseBackend.loadTimesheetState(organizationId: orgId, userId: id, weekStart: firstDay)
+                }
+            }
+            guard !Task.isCancelled,
+                  organizationIdsMatch(firebaseBackend.currentOrganization?.firestoreDocumentId, orgId) else { return }
+            let run = TimesheetPayrollPolicy.payRunOfFirstDay(firstDay, stored: sheet, namedRun: namedRun, settings: settings)
+            found = (run, sheet?.userId ?? operative.id)
+            onRun(run)
+        } catch {
+            guard !Task.isCancelled else { return }
+            readFailed = true
+        }
+    }
+}
+
 private struct ManagerTimesheetRow: Identifiable, Hashable {
     let id: String
     let user: AppUser
@@ -5496,7 +5566,11 @@ struct OperativeTimesheetsView: View {
     let settings: OrganizationInvoicingSettings
     let week: WeekRange
     let initialReviewUserId: String?
+    /// The link behind this page carries the first day of `week` only (a notification).
+    let reviewFirstDayOnly: Bool
     let initialList: String?
+    /// The run the link's timesheet turned out to be of (`LinkedTimesheetReviewView`).
+    @State private var linkedRun: WeekRange?
     @State private var selectedTab: ManagerTimesheetListTab = .awaiting
     @State private var refreshVersion = 0
     @State private var isExporting = false
@@ -5556,11 +5630,13 @@ struct OperativeTimesheetsView: View {
         settings: OrganizationInvoicingSettings,
         week: WeekRange? = nil,
         initialReviewUserId: String? = nil,
+        reviewFirstDayOnly: Bool = false,
         initialList: String? = nil
     ) {
         self.settings = settings
         self.week = week ?? TimesheetPayrollPolicy.payPeriodContaining(settings: settings)
         self.initialReviewUserId = initialReviewUserId
+        self.reviewFirstDayOnly = reviewFirstDayOnly
         self.initialList = initialList
         if initialList == "signed" {
             _selectedTab = State(initialValue: .signedOff)
@@ -5964,13 +6040,9 @@ struct OperativeTimesheetsView: View {
         }
         .navigationDestination(item: $autoOpenReview) { target in
             if let operative = userStore.organizationUsers.first(where: { $0.id == target.userId }) {
-                let storedEnd = TimesheetDraftStore.storedPeriodEnd(userId: operative.id, weekStart: target.weekStart)
-                let reviewWeek = TimesheetPayrollPolicy.periodMatchingStoredStart(
-                    target.weekStart,
-                    storedEnd: storedEnd,
-                    settings: settings
-                )
-                OperativeTimesheetReviewView(operative: operative, settings: settings, week: reviewWeek)
+                LinkedTimesheetReviewView(
+                    operative: operative, settings: settings, firstDay: target.weekStart, namedRun: reviewFirstDayOnly ? nil : week
+                ) { linkedRun = $0 }
                     .environmentObject(firebaseBackend)
                     .environmentObject(userStore)
                     .environmentObject(bookingStore)
@@ -6095,11 +6167,7 @@ struct OperativeTimesheetsView: View {
     }
 
     private var exportedRunChoices: [WeekRange] {
-        let observed = exportedHistory.compactMap { row -> CanonicalBusinessEngine.CanonicalTimesheetPeriod? in
-            guard let start = CanonicalBusinessEngine.dayKeyInOrganizationZone(row.week.start),
-                  let end = CanonicalBusinessEngine.dayKeyInOrganizationZone(row.week.end) else { return nil }
-            return CanonicalBusinessEngine.CanonicalTimesheetPeriod(startDayKey: start, endDayKey: end)
-        }
+        let observed = exportedHistory.compactMap { TimesheetPayrollPolicy.storedRun($0.week) }
         // Point 24 (26 Dec): from the day the company was created; a run with an exported sheet is always listed.
         let fromDayKey = TimesheetPayrollPolicy.payRunListStartDayKey(
             createdAt: firebaseBackend.currentOrganization?.storedCreatedAt,
@@ -6144,7 +6212,7 @@ struct OperativeTimesheetsView: View {
     /// Home-style navy header: the pay period this list opens on and counts the screen already holds.
     private var userTimesheetsNavyHeader: some View {
         VStack(alignment: .leading, spacing: 0) {
-            PPNavyPageTitle(eyebrow: "Pay period", title: week.title)
+            PPNavyPageTitle(eyebrow: "Pay period", title: (linkedRun ?? week).title)
 
             HStack(alignment: .top, spacing: 12) {
                 // Issue 20 (owner 17 Nov): the same three figures as web's User timesheets tile and the Timesheets
@@ -7257,10 +7325,7 @@ private enum ExportedTimesheetHistoryLoader {
             let end = TimesheetDraftStore.storedPeriodEnd(userId: user.id, weekStart: day)
             return TimesheetPayrollPolicy.periodMatchingStoredStart(day, storedEnd: end, settings: settings)
         }
-        let endKey = (row["weekEndKey"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let storedEnd = (endKey.isEmpty ? nil : CanonicalBusinessEngine.date(fromDayKey: endKey))
-            ?? firestoreDate(row["weekEnd"]).flatMap { TimesheetDraftStore.organizationDay($0) }
-        return TimesheetPayrollPolicy.periodMatchingStoredStart(day, storedEnd: storedEnd, settings: settings)
+        return TimesheetPayrollPolicy.periodMatchingStoredStart(day, storedEnd: TimesheetSheetTarget.lastDay(of: row), settings: settings)
     }
 
 }

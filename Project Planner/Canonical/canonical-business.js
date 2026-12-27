@@ -8831,57 +8831,92 @@ var ProjectPlannerCanonical = (() => {
   }
   function selectableTimesheetPaymentRunPeriods(input) {
     const lookback = input.lookbackCount ?? 120;
-    const seen = /* @__PURE__ */ new Set();
-    const periods = [];
-    const add = (period, source) => {
-      if (!isDayKey(period.startDayKey) || !isDayKey(period.endDayKey)) return;
-      const key11 = timesheetPeriodKey(period);
-      if (seen.has(key11)) return;
-      seen.add(key11);
-      periods.push({ startDayKey: period.startDayKey, endDayKey: period.endDayKey, source });
-    };
+    const timeZone = zoneOf2(input.timeZone);
     let coveredTo = "";
     let lastChange = "";
-    const historical = [];
+    const runs = [];
     const windows = [...input.historicalWindows ?? []].reverse().sort((left, right) => changeDayOf(left).localeCompare(changeDayOf(right)));
     for (const window of windows) {
       const changedOn = changeDayOf(window);
       if (changedOn && changedOn === lastChange) continue;
+      const beganOn = lastChange;
       lastChange = changedOn;
-      const runs = timesheetPaymentRunPeriodsFromWindow({
+      const generated = timesheetPaymentRunPeriodsFromWindow({
         paymentRunMode: window.paymentRunMode,
         ranges: window.ranges,
         recurringRunStartDay: window.recurringRunStartDay,
         recurringRunEndDay: window.recurringRunEndDay,
         referenceDayKey: changedOn && changedOn < input.referenceDayKey ? changedOn : input.referenceDayKey,
         lookbackCount: lookback,
-        timeZone: input.timeZone
+        timeZone
       });
-      if (!changedOn) {
-        historical.push(...runs);
-        continue;
+      const own = changedOn ? generated.filter((run) => run.endDayKey < changedOn && run.endDayKey > coveredTo) : generated;
+      for (const run of own) {
+        runs.push({ ...run, source: "historical", beganOn });
+        if (changedOn && run.endDayKey > coveredTo) coveredTo = run.endDayKey;
       }
-      const own = runs.filter((run) => run.endDayKey < changedOn && run.endDayKey > coveredTo);
-      historical.push(...own);
-      for (const run of own) if (run.endDayKey > coveredTo) coveredTo = run.endDayKey;
     }
-    for (const period of timesheetPaymentRunPeriodsFromWindow({
+    for (const run of timesheetPaymentRunPeriodsFromWindow({
       ...input.current,
       referenceDayKey: input.referenceDayKey,
       lookbackCount: lookback,
-      timeZone: input.timeZone
+      timeZone
     })) {
-      if (period.endDayKey > coveredTo) add(period, "current");
+      if (run.endDayKey > coveredTo) runs.push({ ...run, source: "current", beganOn: lastChange });
     }
-    for (const period of historical) add(period, "historical");
-    for (const period of input.observedPeriods ?? []) {
-      add(period, "observed");
+    const stored = /* @__PURE__ */ new Map();
+    for (const { startDayKey, endDayKey } of input.observedPeriods ?? []) {
+      if (isDayKey(startDayKey) && isDayKey(endDayKey)) stored.set(`${startDayKey}|${endDayKey}`, { startDayKey, endDayKey, source: "observed" });
     }
-    periods.sort((left, right) => {
+    const storedStarts = new Set([...stored.values()].filter((run) => run.endDayKey > run.startDayKey).map((run) => run.startDayKey));
+    const byFirstDay = /* @__PURE__ */ new Map();
+    const giveWay = [];
+    for (const run of runs) {
+      if (!isDayKey(run.startDayKey) || !isDayKey(run.endDayKey)) continue;
+      if (storedStarts.has(run.startDayKey) && !stored.has(timesheetPeriodKey(run))) {
+        giveWay.push(run);
+        continue;
+      }
+      const earlier = byFirstDay.get(run.startDayKey);
+      if (earlier && earlier.endDayKey !== run.endDayKey) giveWay.push(earlier);
+      byFirstDay.set(run.startDayKey, run);
+    }
+    const listed = new Map(stored);
+    for (const { startDayKey, endDayKey, source } of byFirstDay.values()) listed.set(`${startDayKey}|${endDayKey}`, { startDayKey, endDayKey, source });
+    for (const run of byFirstDay.values()) {
+      const key11 = timesheetPeriodKey(run);
+      if (!run.beganOn || run.endDayKey >= run.beganOn || stored.has(key11)) continue;
+      const kept = listed.get(key11);
+      listed.delete(key11);
+      if (kept && firstDayOnNoRun(run, [...listed.values()], timeZone)) listed.set(key11, kept);
+    }
+    for (const run of giveWay) {
+      let startDayKey = firstDayOnNoRun(run, [...listed.values()], timeZone);
+      while (startDayKey) {
+        const from = startDayKey;
+        const nextRun = [...listed.values()].map((row4) => row4.startDayKey).filter((day2) => day2 > from && day2 <= run.endDayKey).sort()[0];
+        const endDayKey = nextRun ? dayKeyAfter(nextRun, -1, timeZone) : run.endDayKey;
+        listed.set(`${from}|${endDayKey}`, { startDayKey: from, endDayKey, source: run.source });
+        startDayKey = firstDayOnNoRun({ startDayKey: from, endDayKey: run.endDayKey }, [...listed.values()], timeZone);
+      }
+    }
+    return [...listed.values()].sort((left, right) => {
       if (left.startDayKey !== right.startDayKey) return right.startDayKey.localeCompare(left.startDayKey);
       return right.endDayKey.localeCompare(left.endDayKey);
     });
-    return periods;
+  }
+  function dayKeyAfter(dayKey, days, timeZone) {
+    return dayKeyInZone(addDaysInZone(dateFromDayKeyInZone(dayKey, timeZone), days, timeZone), timeZone);
+  }
+  function firstDayOnNoRun(run, runs, timeZone) {
+    let day2 = run.startDayKey;
+    while (day2 <= run.endDayKey) {
+      let heldTo = "";
+      for (const row4 of runs) if (row4.startDayKey <= day2 && row4.endDayKey >= day2 && row4.endDayKey > heldTo) heldTo = row4.endDayKey;
+      if (!heldTo) return day2;
+      day2 = dayKeyAfter(heldTo, 1, timeZone);
+    }
+    return "";
   }
   function changeDayOf(window) {
     const dayKey = trimmed2(window.recordedAtDayKey);
@@ -27078,7 +27113,7 @@ Replace the booking anyway?`,
   function rulebookStamp() {
     return {
       version: true ? "1.201.0" : "",
-      sha256: true ? "8ffe93c09021224324e7720c94a62ba1917db0f8e73f890087216885d7b2ef95" : ""
+      sha256: true ? "5d26aa95c26b21ca9c2d5c427de8754d6f9e7fe85dea1a04538c591068450ac0" : ""
     };
   }
   function rulebookVersionLabel(version) {

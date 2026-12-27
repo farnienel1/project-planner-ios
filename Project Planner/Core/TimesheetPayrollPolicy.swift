@@ -160,6 +160,47 @@ enum TimesheetPayrollPolicy {
         }
     }
 
+    /// A run as `selectablePayPeriods` takes a stored one (`observed`).
+    static func storedRun(_ week: WeekRange) -> CanonicalBusinessEngine.CanonicalTimesheetPeriod? {
+        guard let start = CanonicalBusinessEngine.dayKeyInOrganizationZone(week.start),
+              let end = CanonicalBusinessEngine.dayKeyInOrganizationZone(week.end) else { return nil }
+        return CanonicalBusinessEngine.CanonicalTimesheetPeriod(startDayKey: start, endDayKey: end)
+    }
+
+    /// RULEBOOK 1.201.0 §4.5 (website My Timesheets, `openRun`): the current pay run, `present`, unless a stored sheet of
+    /// another run has its first day. The two would be one sheet, so `listed` (`selectablePayPeriods`) holds the stored run
+    /// in its place, and the current one is the listed run that holds today.
+    static func openPayRun(present: WeekRange, listed: [WeekRange], today: Date = Date()) -> WeekRange {
+        let sameStart = listed.filter { $0.start == present.start }
+        guard !sameStart.isEmpty, !sameStart.contains(where: { $0.end == present.end }) else { return present }
+        let day = CanonicalBusinessEngine.businessCalendar.startOfDay(for: today)
+        return listed.first { $0.start <= day && $0.end >= day } ?? present
+    }
+
+    /// RULEBOOK 1.201.0 §4.5 "A first day alone does not say which run" (website `payRunOfFirstDay`): the run a link means
+    /// that carries the first day only. The run of the person's stored sheet (`stored`) first: it may be one of an earlier
+    /// setting. Then the run the link names itself (`namedRun`: Payrun Snapshot), the listed run with that first day, or the
+    /// run of the present setting around the day. A sheet stored without its last day keeps its first day.
+    static func payRunOfFirstDay(
+        _ firstDay: Date,
+        stored: TimesheetSheetTarget.StoredSheet?,
+        namedRun: WeekRange? = nil,
+        settings: OrganizationInvoicingSettings,
+        referenceDate: Date = Date()
+    ) -> WeekRange {
+        let calendar = CanonicalBusinessEngine.businessCalendar
+        let start = calendar.startOfDay(for: firstDay)
+        if let lastDay = stored?.lastDay, calendar.startOfDay(for: lastDay) >= start {
+            return WeekRange.titled(start: start, end: lastDay, calendar: calendar)
+        }
+        if let namedRun { return namedRun }
+        if let listed = selectablePayPeriods(settings: settings, referenceDate: referenceDate).first(where: { $0.start == start }) {
+            return listed
+        }
+        let around = payPeriodContaining(referenceDate: start, settings: settings, calendar: calendar)
+        return stored == nil ? around : WeekRange.titled(start: start, end: around.end, calendar: calendar)
+    }
+
     /// RULEBOOK 1.200.0 §4.5 `paymentRunStepBackDays`: a weekly run of fewer than seven days leaves the day before it on
     /// no run, so the run before is a whole week back. One day when the script did not answer, as before.
     private static func stepBackDays(_ settings: OrganizationInvoicingSettings) -> Int {

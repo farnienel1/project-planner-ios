@@ -238474,11 +238474,6 @@
         },
         {
           "startDayKey": "2026-06-01",
-          "endDayKey": "2026-06-15",
-          "source": "historical"
-        },
-        {
-          "startDayKey": "2026-06-01",
           "endDayKey": "2026-06-07",
           "source": "current"
         },
@@ -238547,6 +238542,652 @@
         {
           "startDayKey": "2026-05-18",
           "endDayKey": "2026-05-22",
+          "source": "current"
+        }
+      ]
+    },
+    {
+      "function": "selectableTimesheetPaymentRunPeriods",
+      "name": "weeks tried for two days in February",
+      "input": {
+        "timeZone": "Europe/London",
+        "current": {
+          "paymentRunMode": "date_ranges",
+          "ranges": [
+            {
+              "startDay": 1,
+              "endDay": 15
+            },
+            {
+              "startDay": 16,
+              "endDay": 31
+            }
+          ]
+        },
+        "historicalWindows": [
+          {
+            "paymentRunMode": "recurring_timeframe",
+            "ranges": [],
+            "recurringRunStartDay": "monday",
+            "recurringRunEndDay": "sunday",
+            "recordedAtDayKey": "2026-02-12"
+          },
+          {
+            "paymentRunMode": "date_ranges",
+            "ranges": [
+              {
+                "startDay": 1,
+                "endDay": 15
+              },
+              {
+                "startDay": 16,
+                "endDay": 31
+              }
+            ],
+            "recurringRunStartDay": "monday",
+            "recurringRunEndDay": "sunday",
+            "recordedAtDayKey": "2026-02-10"
+          }
+        ],
+        "referenceDayKey": "2026-03-20",
+        "lookbackCount": 12
+      },
+      "expected": [
+        {
+          "startDayKey": "2026-03-16",
+          "endDayKey": "2026-03-31",
+          "source": "current"
+        },
+        {
+          "startDayKey": "2026-03-01",
+          "endDayKey": "2026-03-15",
+          "source": "current"
+        },
+        {
+          "startDayKey": "2026-02-16",
+          "endDayKey": "2026-02-28",
+          "source": "current"
+        },
+        {
+          "startDayKey": "2026-02-01",
+          "endDayKey": "2026-02-15",
+          "source": "current"
+        },
+        {
+          "startDayKey": "2026-01-16",
+          "endDayKey": "2026-01-31",
+          "source": "historical"
+        },
+        {
+          "startDayKey": "2026-01-01",
+          "endDayKey": "2026-01-15",
+          "source": "historical"
+        },
+        {
+          "startDayKey": "2025-12-16",
+          "endDayKey": "2025-12-31",
+          "source": "historical"
+        },
+        {
+          "startDayKey": "2025-12-01",
+          "endDayKey": "2025-12-15",
+          "source": "historical"
+        },
+        {
+          "startDayKey": "2025-11-16",
+          "endDayKey": "2025-11-30",
+          "source": "historical"
+        },
+        {
+          "startDayKey": "2025-11-01",
+          "endDayKey": "2025-11-15",
+          "source": "historical"
+        },
+        {
+          "startDayKey": "2025-10-16",
+          "endDayKey": "2025-10-31",
+          "source": "historical"
+        },
+        {
+          "startDayKey": "2025-10-01",
+          "endDayKey": "2025-10-15",
+          "source": "historical"
+        },
+        {
+          "startDayKey": "2025-09-16",
+          "endDayKey": "2025-09-30",
+          "source": "historical"
+        },
+        {
+          "startDayKey": "2025-09-01",
+          "endDayKey": "2025-09-15",
+          "source": "historical"
+        },
+        {
+          "startDayKey": "2025-08-16",
+          "endDayKey": "2025-08-31",
+          "source": "historical"
+        },
+        {
+          "startDayKey": "2025-08-01",
+          "endDayKey": "2025-08-15",
+          "source": "historical"
+        }
+      ]
+    },
+    {
+      "function": "selectableTimesheetPaymentRunPeriods",
+      "name": "weeks tried for two days, one of them stored",
+      "input": {
+        "timeZone": "Europe/London",
+        "current": {
+          "paymentRunMode": "date_ranges",
+          "ranges": [
+            {
+              "startDay": 1,
+              "endDay": 15
+            },
+            {
+              "startDay": 16,
+              "endDay": 31
+            }
+          ]
+        },
+        "historicalWindows": [
+          {
+            "paymentRunMode": "recurring_timeframe",
+            "ranges": [],
+            "recurringRunStartDay": "monday",
+            "recurringRunEndDay": "sunday",
+            "recordedAtDayKey": "2026-02-12"
+          },
+          {
+            "paymentRunMode": "date_ranges",
+            "ranges": [
+              {
+                "startDay": 1,
+                "endDay": 15
+              },
+              {
+                "startDay": 16,
+                "endDay": 31
+              }
+            ],
+            "recurringRunStartDay": "monday",
+            "recurringRunEndDay": "sunday",
+            "recordedAtDayKey": "2026-02-10"
+          }
+        ],
+        "referenceDayKey": "2026-03-20",
+        "lookbackCount": 12,
+        "observedPeriods": [
+          {
+            "startDayKey": "2026-02-02",
+            "endDayKey": "2026-02-08"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "startDayKey": "2026-03-16",
+          "endDayKey": "2026-03-31",
+          "source": "current"
+        },
+        {
+          "startDayKey": "2026-03-01",
+          "endDayKey": "2026-03-15",
+          "source": "current"
+        },
+        {
+          "startDayKey": "2026-02-16",
+          "endDayKey": "2026-02-28",
+          "source": "current"
+        },
+        {
+          "startDayKey": "2026-02-02",
+          "endDayKey": "2026-02-08",
+          "source": "historical"
+        },
+        {
+          "startDayKey": "2026-02-01",
+          "endDayKey": "2026-02-15",
+          "source": "current"
+        },
+        {
+          "startDayKey": "2026-01-16",
+          "endDayKey": "2026-01-31",
+          "source": "historical"
+        },
+        {
+          "startDayKey": "2026-01-01",
+          "endDayKey": "2026-01-15",
+          "source": "historical"
+        },
+        {
+          "startDayKey": "2025-12-16",
+          "endDayKey": "2025-12-31",
+          "source": "historical"
+        },
+        {
+          "startDayKey": "2025-12-01",
+          "endDayKey": "2025-12-15",
+          "source": "historical"
+        },
+        {
+          "startDayKey": "2025-11-16",
+          "endDayKey": "2025-11-30",
+          "source": "historical"
+        },
+        {
+          "startDayKey": "2025-11-01",
+          "endDayKey": "2025-11-15",
+          "source": "historical"
+        },
+        {
+          "startDayKey": "2025-10-16",
+          "endDayKey": "2025-10-31",
+          "source": "historical"
+        },
+        {
+          "startDayKey": "2025-10-01",
+          "endDayKey": "2025-10-15",
+          "source": "historical"
+        },
+        {
+          "startDayKey": "2025-09-16",
+          "endDayKey": "2025-09-30",
+          "source": "historical"
+        },
+        {
+          "startDayKey": "2025-09-01",
+          "endDayKey": "2025-09-15",
+          "source": "historical"
+        },
+        {
+          "startDayKey": "2025-08-16",
+          "endDayKey": "2025-08-31",
+          "source": "historical"
+        },
+        {
+          "startDayKey": "2025-08-01",
+          "endDayKey": "2025-08-15",
+          "source": "historical"
+        }
+      ]
+    },
+    {
+      "function": "selectableTimesheetPaymentRunPeriods",
+      "name": "five days made seven",
+      "input": {
+        "timeZone": "Europe/London",
+        "current": {
+          "paymentRunMode": "recurring_timeframe",
+          "recurringRunStartDay": "monday",
+          "recurringRunEndDay": "sunday"
+        },
+        "historicalWindows": [
+          {
+            "paymentRunMode": "recurring_timeframe",
+            "ranges": [],
+            "recurringRunStartDay": "monday",
+            "recurringRunEndDay": "friday",
+            "recordedAtDayKey": "2026-02-11"
+          }
+        ],
+        "referenceDayKey": "2026-03-04",
+        "lookbackCount": 8
+      },
+      "expected": [
+        {
+          "startDayKey": "2026-03-02",
+          "endDayKey": "2026-03-08",
+          "source": "current"
+        },
+        {
+          "startDayKey": "2026-02-23",
+          "endDayKey": "2026-03-01",
+          "source": "current"
+        },
+        {
+          "startDayKey": "2026-02-16",
+          "endDayKey": "2026-02-22",
+          "source": "current"
+        },
+        {
+          "startDayKey": "2026-02-09",
+          "endDayKey": "2026-02-15",
+          "source": "current"
+        },
+        {
+          "startDayKey": "2026-02-02",
+          "endDayKey": "2026-02-08",
+          "source": "current"
+        },
+        {
+          "startDayKey": "2026-01-26",
+          "endDayKey": "2026-01-30",
+          "source": "historical"
+        },
+        {
+          "startDayKey": "2026-01-19",
+          "endDayKey": "2026-01-23",
+          "source": "historical"
+        },
+        {
+          "startDayKey": "2026-01-12",
+          "endDayKey": "2026-01-16",
+          "source": "historical"
+        },
+        {
+          "startDayKey": "2026-01-05",
+          "endDayKey": "2026-01-09",
+          "source": "historical"
+        },
+        {
+          "startDayKey": "2025-12-29",
+          "endDayKey": "2026-01-02",
+          "source": "historical"
+        },
+        {
+          "startDayKey": "2025-12-22",
+          "endDayKey": "2025-12-26",
+          "source": "historical"
+        },
+        {
+          "startDayKey": "2025-12-15",
+          "endDayKey": "2025-12-19",
+          "source": "historical"
+        }
+      ]
+    },
+    {
+      "function": "selectableTimesheetPaymentRunPeriods",
+      "name": "five days made seven, a sheet stored for the five days",
+      "input": {
+        "timeZone": "Europe/London",
+        "current": {
+          "paymentRunMode": "recurring_timeframe",
+          "recurringRunStartDay": "monday",
+          "recurringRunEndDay": "sunday"
+        },
+        "historicalWindows": [
+          {
+            "paymentRunMode": "recurring_timeframe",
+            "ranges": [],
+            "recurringRunStartDay": "monday",
+            "recurringRunEndDay": "friday",
+            "recordedAtDayKey": "2026-02-11"
+          }
+        ],
+        "referenceDayKey": "2026-03-04",
+        "lookbackCount": 8,
+        "observedPeriods": [
+          {
+            "startDayKey": "2026-02-02",
+            "endDayKey": "2026-02-06"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "startDayKey": "2026-03-02",
+          "endDayKey": "2026-03-08",
+          "source": "current"
+        },
+        {
+          "startDayKey": "2026-02-23",
+          "endDayKey": "2026-03-01",
+          "source": "current"
+        },
+        {
+          "startDayKey": "2026-02-16",
+          "endDayKey": "2026-02-22",
+          "source": "current"
+        },
+        {
+          "startDayKey": "2026-02-09",
+          "endDayKey": "2026-02-15",
+          "source": "current"
+        },
+        {
+          "startDayKey": "2026-02-07",
+          "endDayKey": "2026-02-08",
+          "source": "current"
+        },
+        {
+          "startDayKey": "2026-02-02",
+          "endDayKey": "2026-02-06",
+          "source": "historical"
+        },
+        {
+          "startDayKey": "2026-01-26",
+          "endDayKey": "2026-01-30",
+          "source": "historical"
+        },
+        {
+          "startDayKey": "2026-01-19",
+          "endDayKey": "2026-01-23",
+          "source": "historical"
+        },
+        {
+          "startDayKey": "2026-01-12",
+          "endDayKey": "2026-01-16",
+          "source": "historical"
+        },
+        {
+          "startDayKey": "2026-01-05",
+          "endDayKey": "2026-01-09",
+          "source": "historical"
+        },
+        {
+          "startDayKey": "2025-12-29",
+          "endDayKey": "2026-01-02",
+          "source": "historical"
+        },
+        {
+          "startDayKey": "2025-12-22",
+          "endDayKey": "2025-12-26",
+          "source": "historical"
+        },
+        {
+          "startDayKey": "2025-12-15",
+          "endDayKey": "2025-12-19",
+          "source": "historical"
+        }
+      ]
+    },
+    {
+      "function": "selectableTimesheetPaymentRunPeriods",
+      "name": "1 to 10 made 1 to 15",
+      "input": {
+        "timeZone": "Europe/London",
+        "current": {
+          "paymentRunMode": "date_ranges",
+          "ranges": [
+            {
+              "startDay": 1,
+              "endDay": 15
+            },
+            {
+              "startDay": 16,
+              "endDay": 31
+            }
+          ]
+        },
+        "historicalWindows": [
+          {
+            "paymentRunMode": "date_ranges",
+            "ranges": [
+              {
+                "startDay": 1,
+                "endDay": 10
+              },
+              {
+                "startDay": 11,
+                "endDay": 31
+              }
+            ],
+            "recurringRunStartDay": "monday",
+            "recurringRunEndDay": "sunday",
+            "recordedAtDayKey": "2026-02-12"
+          }
+        ],
+        "referenceDayKey": "2026-02-20",
+        "lookbackCount": 4
+      },
+      "expected": [
+        {
+          "startDayKey": "2026-02-16",
+          "endDayKey": "2026-02-28",
+          "source": "current"
+        },
+        {
+          "startDayKey": "2026-02-01",
+          "endDayKey": "2026-02-15",
+          "source": "current"
+        },
+        {
+          "startDayKey": "2026-01-11",
+          "endDayKey": "2026-01-31",
+          "source": "historical"
+        },
+        {
+          "startDayKey": "2026-01-01",
+          "endDayKey": "2026-01-10",
+          "source": "historical"
+        },
+        {
+          "startDayKey": "2025-12-11",
+          "endDayKey": "2025-12-31",
+          "source": "historical"
+        }
+      ]
+    },
+    {
+      "function": "selectableTimesheetPaymentRunPeriods",
+      "name": "1 to 10 made 1 to 15, a sheet stored for 1 to 10",
+      "input": {
+        "timeZone": "Australia/Sydney",
+        "current": {
+          "paymentRunMode": "date_ranges",
+          "ranges": [
+            {
+              "startDay": 1,
+              "endDay": 15
+            },
+            {
+              "startDay": 16,
+              "endDay": 31
+            }
+          ]
+        },
+        "historicalWindows": [
+          {
+            "paymentRunMode": "date_ranges",
+            "ranges": [
+              {
+                "startDay": 1,
+                "endDay": 10
+              },
+              {
+                "startDay": 11,
+                "endDay": 31
+              }
+            ],
+            "recurringRunStartDay": "monday",
+            "recurringRunEndDay": "sunday",
+            "recordedAtDayKey": "2026-02-12"
+          }
+        ],
+        "referenceDayKey": "2026-02-20",
+        "lookbackCount": 4,
+        "observedPeriods": [
+          {
+            "startDayKey": "2026-02-01",
+            "endDayKey": "2026-02-10"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "startDayKey": "2026-02-16",
+          "endDayKey": "2026-02-28",
+          "source": "current"
+        },
+        {
+          "startDayKey": "2026-02-11",
+          "endDayKey": "2026-02-15",
+          "source": "current"
+        },
+        {
+          "startDayKey": "2026-02-01",
+          "endDayKey": "2026-02-10",
+          "source": "historical"
+        },
+        {
+          "startDayKey": "2026-01-11",
+          "endDayKey": "2026-01-31",
+          "source": "historical"
+        },
+        {
+          "startDayKey": "2026-01-01",
+          "endDayKey": "2026-01-10",
+          "source": "historical"
+        },
+        {
+          "startDayKey": "2025-12-11",
+          "endDayKey": "2025-12-31",
+          "source": "historical"
+        }
+      ]
+    },
+    {
+      "function": "selectableTimesheetPaymentRunPeriods",
+      "name": "a sheet stored without its last day",
+      "input": {
+        "timeZone": "America/New_York",
+        "current": {
+          "paymentRunMode": "date_ranges",
+          "ranges": [
+            {
+              "startDay": 1,
+              "endDay": 15
+            },
+            {
+              "startDay": 16,
+              "endDay": 31
+            }
+          ]
+        },
+        "historicalWindows": [],
+        "referenceDayKey": "2026-02-20",
+        "lookbackCount": 2,
+        "observedPeriods": [
+          {
+            "startDayKey": "2026-02-01",
+            "endDayKey": "2026-02-01"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "startDayKey": "2026-02-16",
+          "endDayKey": "2026-02-28",
+          "source": "current"
+        },
+        {
+          "startDayKey": "2026-02-01",
+          "endDayKey": "2026-02-15",
+          "source": "current"
+        },
+        {
+          "startDayKey": "2026-02-01",
+          "endDayKey": "2026-02-01",
+          "source": "observed"
+        },
+        {
+          "startDayKey": "2026-01-16",
+          "endDayKey": "2026-01-31",
           "source": "current"
         }
       ]

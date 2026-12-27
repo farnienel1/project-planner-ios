@@ -248,6 +248,42 @@ final class PersonTimesheetLookupTests: XCTestCase {
         } catch {}
     }
 
+    /// RULEBOOK 1.201.0 §4.5: the stored sheet of a link with a first day only, under every id of the person. What could not be
+    /// read is never "no sheet"; an id the rules refuse is passed over.
+    func testTheSheetOfALinkIsReadUnderEveryIdOfThePerson() async throws {
+        let ids = ["U1", "INVITE-1", "U1B"]
+        func failure(_ code: Int) -> NSError { NSError(domain: "FIRFirestoreErrorDomain", code: code) }
+        func find(_ sheets: [String: [String: Any]], failing: [String: Int] = [:]) async throws -> TimesheetSheetTarget.StoredSheet? {
+            try await TimesheetSheetTarget.storedSheet(ids: ids) { id in
+                if let code = failing[id] { throw failure(code) }
+                return sheets[id]
+            }
+        }
+        let halfMonth: [String: Any] = ["weekStartKey": "2026-02-01", "weekEndKey": "2026-02-15"]
+        let lastDay = CanonicalBusinessEngine.date(fromDayKey: "2026-02-15")
+        XCTAssertNotNil(lastDay)
+
+        let own = try await find(["U1": halfMonth, "INVITE-1": ["weekEndKey": "2026-02-07"]])
+        XCTAssertEqual(own, TimesheetSheetTarget.StoredSheet(userId: "U1", lastDay: lastDay))
+        let before = try await find(["U1B": halfMonth], failing: ["INVITE-1": 7])
+        XCTAssertEqual(before, TimesheetSheetTarget.StoredSheet(userId: "U1B", lastDay: lastDay), "filed under another login")
+        let none = try await find([:])
+        XCTAssertNil(none)
+
+        // As the website stores the last day: an instant.
+        let instant = try await find(["U1": ["weekEnd": Timestamp(date: try XCTUnwrap(lastDay))]])
+        XCTAssertEqual(instant?.lastDay, lastDay)
+        let noLastDay = try await find(["U1": ["weekStartKey": "2026-02-01"]])
+        XCTAssertEqual(noLastDay, TimesheetSheetTarget.StoredSheet(userId: "U1", lastDay: nil))
+
+        for failing in [["U1": 14], ["U1": 7], ["INVITE-1": 14]] {
+            do {
+                _ = try await find(["U1B": halfMonth], failing: failing)
+                XCTFail("\(failing) was read as no sheet")
+            } catch {}
+        }
+    }
+
     /// Final review of #259 (web `timesheetLookupPlan`): only the queries the viewer may run.
     func testLookupPlanSendsNoQueryTheRulesRefuse() {
         let ids = ["U1", "INVITE-1", "U1B"]

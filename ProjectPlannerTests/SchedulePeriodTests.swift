@@ -147,6 +147,105 @@ final class SchedulePeriodTests: XCTestCase {
         XCTAssertEqual(calendar.component(.day, from: completed.end), 23)
     }
 
+    // MARK: Payment runs after the setting was changed (rulebook 1.201.0 §4.5)
+
+    private typealias StoredRun = CanonicalBusinessEngine.CanonicalTimesheetPeriod
+
+    /// Half months, made weeks from Monday to Sunday on 10 February 2026.
+    private func halfMonthsMadeWeeks() throws -> OrganizationInvoicingSettings {
+        var before = OrganizationInvoicingSettings.default
+        before.paymentRunMode = .dateRanges
+        before.paymentRunDateRanges = [PaymentRunDateRange(startDay: 1, endDay: 15), PaymentRunDateRange(startDay: 16, endDay: 31)]
+        var weeks = before
+        weeks.paymentRunMode = .recurringTimeframe
+        weeks.recurringRunStartDay = .monday
+        weeks.recurringRunEndDay = .sunday
+        weeks.paymentRunHistory = try XCTUnwrap(CanonicalBusinessEngine.paymentRunHistoryAfterChange(
+            previous: before.paymentRunWindow(), next: weeks.paymentRunWindow(), existingHistory: [], recordedAtDayKey: "2026-02-10"
+        ))
+        return weeks
+    }
+
+    private func days(_ run: WeekRange) -> String {
+        "\(OrganizationRulebookContext.dayKey(run.start))|\(OrganizationRulebookContext.dayKey(run.end))"
+    }
+
+    private func day(_ key: String) throws -> Date { try XCTUnwrap(CanonicalBusinessEngine.date(fromDayKey: key)) }
+
+    /// A sheet is filed by its first day: the stored one is listed, never also the week that begins on the same day, and it
+    /// is the current pay run while it holds today.
+    func testAStoredSheetIsListedInPlaceOfTheRunWithItsFirstDay() throws {
+        let settings = try halfMonthsMadeWeeks()
+        let today = try day("2026-02-18")
+        let present = TimesheetPayrollPolicy.payPeriodContaining(referenceDate: today, settings: settings)
+        XCTAssertEqual(days(present), "2026-02-16|2026-02-22")
+
+        let halfMonth = StoredRun(startDayKey: "2026-02-16", endDayKey: "2026-02-28")
+        let listed = TimesheetPayrollPolicy.selectablePayPeriods(settings: settings, observed: [halfMonth], referenceDate: today)
+        XCTAssertEqual(Set(listed.map(\.start)).count, listed.count, "no two runs with one first day")
+        XCTAssertTrue(listed.map { days($0) }.contains("2026-02-16|2026-02-28"))
+        XCTAssertFalse(listed.map { days($0) }.contains("2026-02-16|2026-02-22"))
+        XCTAssertEqual(days(TimesheetPayrollPolicy.openPayRun(present: present, listed: listed, today: today)), "2026-02-16|2026-02-28")
+
+        let without = TimesheetPayrollPolicy.selectablePayPeriods(settings: settings, referenceDate: today)
+        XCTAssertEqual(TimesheetPayrollPolicy.openPayRun(present: present, listed: without, today: today), present)
+        XCTAssertEqual(TimesheetPayrollPolicy.openPayRun(present: present, listed: [], today: today), present, "nothing read yet")
+    }
+
+    /// The stored sheet has ended: the days only the present run held are a run of their own, and that is the current one.
+    func testTheDaysAfterAStoredSheetAreTheCurrentRun() throws {
+        var settings = OrganizationInvoicingSettings.default
+        settings.paymentRunMode = .dateRanges
+        settings.paymentRunDateRanges = [PaymentRunDateRange(startDay: 1, endDay: 15), PaymentRunDateRange(startDay: 16, endDay: 31)]
+        let today = try day("2026-10-12")
+        let present = TimesheetPayrollPolicy.payPeriodContaining(referenceDate: today, settings: settings)
+        let listed = TimesheetPayrollPolicy.selectablePayPeriods(
+            settings: settings, observed: [StoredRun(startDayKey: "2026-10-01", endDayKey: "2026-10-07")], referenceDate: today
+        )
+        XCTAssertEqual(listed.prefix(2).map { days($0) }, ["2026-10-08|2026-10-15", "2026-10-01|2026-10-07"])
+        XCTAssertEqual(days(TimesheetPayrollPolicy.openPayRun(present: present, listed: listed, today: today)), "2026-10-08|2026-10-15")
+    }
+
+    /// My Timesheets hands the stored sheets to the list and adds none itself.
+    func testMyTimesheetsListsTheRunsOfTheRulebookOnly() throws {
+        let view = try String(
+            contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+                .appendingPathComponent("Project Planner/Views/InvoicingView.swift"),
+            encoding: .utf8
+        )
+        let start = try XCTUnwrap(view.range(of: "private struct MyTimesheetsHubView: View {"))
+        let end = try XCTUnwrap(view.range(of: "\nstruct MyTimesheetView: View {", range: start.upperBound..<view.endIndex))
+        let hub = view[start.lowerBound..<end.lowerBound]
+        XCTAssertEqual(hub.components(separatedBy: "selectablePayPeriods(\n").count, 2, "one list")
+        XCTAssertTrue(hub.contains("observed: stored.compactMap"))
+        XCTAssertFalse(hub.contains("previousPayPeriods"), "Pending follows the list")
+    }
+
+    /// A notification carries the first day only. The stored sheet says which run it is; without one the listed run with that
+    /// first day, else the run of the present setting around the day.
+    func testTheRunOfALinkWithAFirstDayOnly() throws {
+        let settings = try halfMonthsMadeWeeks()
+        let today = try day("2026-06-16")
+        func run(_ first: String, _ stored: TimesheetSheetTarget.StoredSheet?, named: WeekRange? = nil) throws -> String {
+            days(TimesheetPayrollPolicy.payRunOfFirstDay(
+                try day(first), stored: stored, namedRun: named, settings: settings, referenceDate: today
+            ))
+        }
+        func sheet(_ last: String?) throws -> TimesheetSheetTarget.StoredSheet {
+            TimesheetSheetTarget.StoredSheet(userId: "U1", lastDay: try last.map { try day($0) })
+        }
+        XCTAssertEqual(try run("2026-02-01", sheet("2026-02-15")), "2026-02-01|2026-02-15", "a half month of the earlier setting")
+        XCTAssertEqual(try run("2026-02-16", sheet("2026-02-28")), "2026-02-16|2026-02-28", "not the listed week of 16 February")
+        XCTAssertEqual(try run("2026-02-16", nil), "2026-02-16|2026-02-22", "the listed week")
+        XCTAssertEqual(try run("2026-01-01", nil), "2026-01-01|2026-01-15", "a listed run of the earlier setting")
+        XCTAssertEqual(try run("2026-02-04", nil), "2026-02-02|2026-02-08", "never a single day")
+        XCTAssertEqual(try run("2026-02-04", sheet(nil)), "2026-02-04|2026-02-08", "stored without its last day")
+        // Payrun Snapshot names both days.
+        let named = WeekRange.titled(start: try day("2026-02-01"), end: try day("2026-02-15"))
+        XCTAssertEqual(try run("2026-02-01", nil, named: named), "2026-02-01|2026-02-15")
+        XCTAssertEqual(try run("2026-02-01", sheet(nil), named: named), "2026-02-01|2026-02-15")
+    }
+
     /// 1.36: quick select picks organisation-zone days (the days bookings are stored on), not the phone's days.
     func testQuickSelectSkipsWeekends() {
         var selected = Set<Date>()

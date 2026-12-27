@@ -169,17 +169,25 @@ final class TimesheetPeriodCanonicalTests: XCTestCase {
             )
         )
         XCTAssertEqual(history.first?.ranges.map(\.endDay), [7, 31])
-        let periods = try XCTUnwrap(
-            CanonicalBusinessEngine.selectableTimesheetPaymentRunPeriods(
-                current: next,
-                historicalWindows: history,
-                observedPeriods: [],
-                referenceDayKey: "2026-10-12",
-                lookbackCount: 6
-            )
+        func runs(stored: [CanonicalBusinessEngine.CanonicalTimesheetPeriod]) throws -> [String] {
+            try XCTUnwrap(
+                CanonicalBusinessEngine.selectableTimesheetPaymentRunPeriods(
+                    current: next,
+                    historicalWindows: history,
+                    observedPeriods: stored,
+                    referenceDayKey: "2026-10-12",
+                    lookbackCount: 6
+                )
+            ).map { "\($0.startDayKey)|\($0.endDayKey)" }
+        }
+        // Rulebook 1.201.0 §4.5: 1 to 7 and 1 to 15 October are one sheet. The stored run stays, with the days after it
+        // beside it; with no stored sheet the run of the new setting.
+        let firstWeek = CanonicalBusinessEngine.CanonicalTimesheetPeriod(startDayKey: "2026-10-01", endDayKey: "2026-10-07")
+        XCTAssertEqual(try runs(stored: [firstWeek]).prefix(3), ["2026-10-08|2026-10-15", "2026-10-01|2026-10-07", "2026-09-08|2026-09-30"])
+        XCTAssertEqual(
+            try runs(stored: []).prefix(3), ["2026-10-01|2026-10-15", "2026-09-08|2026-09-30", "2026-09-01|2026-09-07"],
+            "the runs that had ended before the change stay"
         )
-        XCTAssertTrue(periods.contains { $0.startDayKey == "2026-10-01" && $0.endDayKey == "2026-10-07" })
-        XCTAssertTrue(periods.contains { $0.startDayKey == "2026-10-01" && $0.endDayKey == "2026-10-15" })
 
         var settings = OrganizationInvoicingSettings.default
         settings.paymentRunHistory = history
