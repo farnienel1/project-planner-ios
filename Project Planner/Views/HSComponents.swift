@@ -227,6 +227,7 @@ struct HSNavBar<Trailing: View>: View {
                         .clipShape(Circle())
                         .overlay(Circle().strokeBorder(HS.line, lineWidth: 1))
                 }
+                .accessibilityLabel(backSymbol == "xmark" ? "Close" : "Back")
                 .accessibilityIdentifier("hsNavBar.button")
                 .buttonStyle(.plain)
             }
@@ -867,6 +868,7 @@ struct HSSearchField: View {
                         .font(.system(size: 15))
                         .foregroundStyle(HS.slate2)
                 }
+                .accessibilityLabel("Clear search")
                 .accessibilityIdentifier("hsSearchField.clear")
                 .buttonStyle(.plain)
             }

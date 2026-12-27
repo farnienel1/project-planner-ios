@@ -12,10 +12,11 @@ struct WholesalersView: View {
 
     var presentedAsSheet: Bool = false
     @State private var wholesalers: [Wholesaler] = []
+    @State private var listNotRead = false
 
     var body: some View {
         NavigationStack {
-            WholesalersListContent(presentedAsSheet: presentedAsSheet, wholesalers: $wholesalers)
+            WholesalersListContent(presentedAsSheet: presentedAsSheet, wholesalers: $wholesalers, listNotRead: $listNotRead)
                 .environmentObject(userStore)
                 .environmentObject(firebaseBackend)
         }
@@ -25,13 +26,22 @@ struct WholesalersView: View {
         }
         .listensWhileOpen("wholesalers", key: "wholesalers", firebaseBackend: firebaseBackend,
                           query: { $0.collection("wholesalers") }) { await loadWholesalers() }
+        // The order counts and last orders of the list and of an open wholesaler, read again when anybody sends one. A key of
+        // its own: a job's order history listens under "materialSendRecords".
+        .listensWhileOpen("materialSendRecords", key: "wholesalerOrders", firebaseBackend: firebaseBackend,
+                          query: { $0.collection("materialSendRecords") }) {
+            NotificationCenter.default.post(name: NSNotification.Name("materialSendHistoryDidChange"), object: nil)
+        }
     }
 
     private func loadWholesalers() async {
         guard let organizationId = firebaseBackend.currentOrganization?.firestoreDocumentId else { return }
         do {
-            wholesalers = try await firebaseBackend.loadWholesalers(organizationId: organizationId)
+            let read = try await firebaseBackend.loadWholesalersReportingServer(organizationId: organizationId)
+            wholesalers = read.wholesalers
+            listNotRead = ListNotRead.notRead(rows: read.wholesalers.count, fromServer: read.fromServer)
         } catch {
+            listNotRead = true
             logAndReportError("Error loading wholesalers: \(error.localizedDescription)")
         }
     }

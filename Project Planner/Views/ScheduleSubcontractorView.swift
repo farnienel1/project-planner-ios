@@ -14,11 +14,18 @@ struct ScheduleSubcontractorView: View {
     @State private var useGeneralAttendance = true
     @State private var selectedDates: Set<Date> = []
     @State private var dateTimeSlots: [String: TimeSlot] = [:]
+    /// The start and finish chosen on a Custom day, by `slotKey`; none while the day's own hours stand.
+    @State private var customTimes: [String: SubcontractorCustomTimes] = [:]
     @State private var currentMonth: Date = Date()
     @State private var quickSelectDays: Int? = nil
     @State private var showingDateSelectionAlert = false
     @State private var dateSelectionAlertMessage = ""
     @State private var isSaving = false
+    /// Why days were not booked; the screen stays open on them.
+    @State private var notSavedMessage: String?
+    @State private var notSavedTitle = ""
+    /// Every day is on this phone, but the server has not confirmed them all; the screen closes once it is read.
+    @State private var pendingSyncAlert: ScheduleBookingSaveAlert?
     @State private var searchText = ""
     @State private var selectedTypeFilter = "All Types"
     
@@ -73,6 +80,14 @@ struct ScheduleSubcontractorView: View {
             } message: {
                 Text(dateSelectionAlertMessage)
             }
+            .bookingNotSavedAlert($notSavedMessage, title: notSavedTitle)
+            .alert(item: $pendingSyncAlert) { alert in
+                Alert(
+                    title: Text(alert.title),
+                    message: Text(alert.message),
+                    dismissButton: .default(Text("OK")) { dismiss() }
+                )
+            }
         }
     }
 
@@ -105,7 +120,7 @@ struct ScheduleSubcontractorView: View {
                 subcontractor.name.localizedCaseInsensitiveContains(searchText) ||
                 subcontractor.subcontractorType.localizedCaseInsensitiveContains(searchText)
             }
-            .sorted(by: { $0.name < $1.name })
+            .sorted(by: Subcontractor.byName)
     }
     
     private var subbiesSection: some View {
@@ -150,7 +165,9 @@ struct ScheduleSubcontractorView: View {
                 .padding(.vertical, 1)
             }
             if subcontractorStore.subcontractors.isEmpty {
-                Text("No sub contractors available. Add one first.")
+                Text(subcontractorStore.listNotRead
+                    ? "Couldn\u{2019}t load sub contractors. Check your connection and try again."
+                    : "No sub contractors available. Add one first.")
                     .foregroundStyle(.secondary)
             } else if filteredSubcontractors.isEmpty {
                 Text("No sub contractors match this search/filter.")
@@ -336,6 +353,7 @@ struct ScheduleSubcontractorView: View {
             ScheduleDateSelectionPolicy.quickSelect(count: days, into: &dates)
             selectedDates = dates
             dateTimeSlots.removeAll()
+            customTimes.removeAll()
             for d in dates.sorted() {
                 dateTimeSlots[slotKey(for: d)] = .defaultPickerSlot(on: d)
             }
@@ -367,6 +385,7 @@ struct ScheduleSubcontractorView: View {
                             Button(role: .destructive) {
                                 selectedDates.remove(date)
                                 dateTimeSlots.removeValue(forKey: slotKey(for: date))
+                                customTimes.removeValue(forKey: slotKey(for: date))
                             } label: {
                                 Image(systemName: "xmark.circle.fill")
                                     .font(.title3)
@@ -389,11 +408,63 @@ struct ScheduleSubcontractorView: View {
                         }
                         .accessibilityIdentifier("scheduleSubcontractor.row.\(date).time")
                         .pickerStyle(.segmented)
+                        if (dateTimeSlots[slotKey(for: date)] ?? .defaultPickerSlot(on: date)) == .customHours {
+                            customTimesRow(for: date)
+                        }
                     }
                     .ppBookingCard(padding: 12, radius: 16)
                 }
             }
         }
+    }
+
+    /// Point 48: a Custom day asks for its start and finish, as on the website. It was saved without times.
+    private func customTimesRow(for date: Date) -> some View {
+        let times = shownTimes(for: date)
+        return HStack(spacing: 8) {
+            timeMenu(
+                title: "Start", idLabel: "\(date).start", value: times.start,
+                allowedRange: BookLabourClockWheels.startRange(end: times.end)
+            ) { customTimes[slotKey(for: date)] = SubcontractorCustomTimes(start: $0, end: times.end) }
+            timeMenu(
+                title: "Finish", idLabel: "\(date).finish", value: times.end,
+                allowedRange: BookLabourClockWheels.endRange(start: times.start, end: times.end)
+            ) { customTimes[slotKey(for: date)] = SubcontractorCustomTimes(start: times.start, end: $0) }
+        }
+    }
+
+    private func shownTimes(for date: Date) -> SubcontractorCustomTimes {
+        customTimes[slotKey(for: date)] ?? .opening(on: date, policy: firebaseBackend.payrollPolicy(for: date))
+    }
+
+    private func timeMenu(
+        title: String,
+        idLabel: String,
+        value: Int,
+        allowedRange: ClosedRange<Int>,
+        onPick: @escaping (Int) -> Void
+    ) -> some View {
+        Menu {
+            ForEach(BookLabourClockWheels.offered(in: allowedRange), id: \.self) { minute in
+                Button(ScheduleWeekGrid.clockText(minute)) { onPick(minute) }
+            }
+        } label: {
+            HStack {
+                Text(title)
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 8)
+                Text(ScheduleWeekGrid.clockText(value))
+                    .fontWeight(.semibold)
+                    .monospacedDigit()
+                    .foregroundStyle(.primary)
+            }
+            .font(.subheadline)
+            .padding(10)
+            .background(PPBookingColor.field, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .accessibilityIdentifier("scheduleSubcontractor.row.\(idLabel)")
+        .accessibilityLabel("\(title) \(ScheduleWeekGrid.clockText(value))")
     }
 
     private var bookingSummarySection: some View {
@@ -499,6 +570,7 @@ struct ScheduleSubcontractorView: View {
             selectedContactIds.removeAll()
             selectedDates.removeAll()
             dateTimeSlots.removeAll()
+            customTimes.removeAll()
             quickSelectDays = nil
         } else {
             selectedSubcontractorId = id
@@ -513,6 +585,7 @@ struct ScheduleSubcontractorView: View {
         let today = cal.startOfDay(for: Date())
         selectedDates = [today]
         dateTimeSlots = [slotKey(for: today): .defaultPickerSlot(on: today)]
+        customTimes.removeAll()
         quickSelectDays = nil
         currentMonth = today
     }
@@ -577,6 +650,7 @@ struct ScheduleSubcontractorView: View {
             if isSelected {
                 selectedDates.remove(normalized)
                 dateTimeSlots.removeValue(forKey: slotKey(for: normalized))
+                customTimes.removeValue(forKey: slotKey(for: normalized))
             } else {
                 var next = selectedDates
                 if let message = ScheduleDateSelectionPolicy.toggle(
@@ -636,31 +710,94 @@ struct ScheduleSubcontractorView: View {
         isSaving = true
         Feedback.prepare()
         Task {
-            /// Feedback guide §4: one sound for every day saved.
-            var results: [BookingSaveResult] = []
-            for date in selectedDates {
+            let days = selectedDates.sorted()
+            var bookings: [SubcontractorBooking] = []
+            for date in days {
                 let key = slotKey(for: date)
                 let slot = dateTimeSlots[key] ?? .defaultPickerSlot(on: date)
                 let contactIds: [UUID] = useGeneralAttendance ? [] : Array(selectedContactIds)
-                let booking = SubcontractorBooking(
+                let times = shownTimes(for: date).stored(for: slot)
+                bookings.append(SubcontractorBooking(
                     subcontractorId: selectedSubcontractorId,
                     projectId: project.id,
                     date: date,
                     timeSlot: slot,
+                    workStartTime: times?.start,
+                    workEndTime: times?.end,
                     bookedBy: "Project Planner",
                     bookedContactIds: contactIds
-                )
-                let result = await subcontractorStore.saveBooking(booking)
-                results.append(result)
+                ))
             }
-            let bookedDays = Array(selectedDates)
+            /// Feedback guide §4: one sound for every day saved.
+            let results = await subcontractorStore.saveNewBookings(bookings)
+            let bookedDays = zip(days, results).filter { $1.keepsBooking }.map { $0.0 }
+            let refusal = Self.notSavedMessage(results: results, savedDays: bookedDays)
+            let pending = Self.pendingSyncAlert(results: results)
             let savedResults = results
             await MainActor.run {
                 isSaving = false
-                dismiss()
+                pendingSyncAlert = pending
+                if refusal == nil, pending == nil { dismiss() }
                 Feedback.play(results: savedResults, success: .bookingSaved)
+                if let refusal {
+                    // The days that are saved leave the choice, so a second press never books them again.
+                    selectedDates.subtract(bookedDays)
+                    notSavedTitle = Self.notSavedTitle(refusal)
+                    notSavedMessage = refusal
+                }
                 if savedResults.contains(where: { $0.keepsBooking }) { onBooked?(bookedDays) }
             }
         }
+    }
+
+    /// The notice for days the server has not confirmed yet, in the words of a labour booking; nil when there are none, or
+    /// when a day was refused (`notSavedMessage`).
+    static func pendingSyncAlert(results: [BookingSaveResult]) -> ScheduleBookingSaveAlert? {
+        let outcome = ScheduleBookingSaveOutcome.decide(results: results)
+        guard case .pendingSync(let message) = outcome else { return nil }
+        return ScheduleBookingSaveAlert(outcome: outcome, message: message)
+    }
+
+    /// Point 33: why a day was refused, with the days that are saved named as on the website; nil when every day is saved.
+    /// Point 65: while it is not known whether a day was saved, that alone is said.
+    static func notSavedMessage(results: [BookingSaveResult], savedDays: [Date]) -> String? {
+        let unknown = CanonicalBusinessEngine.subcontractorBookingUnknownMessage
+        if results.contains(.refused(unknown)) { return unknown }
+        switch ScheduleBookingSaveOutcome.decide(results: results) {
+        case .notSaved(let message):
+            return message
+        case .savedWithProblem(let message):
+            return ScheduleBookingSaveOutcome.partlySavedMessage(
+                message, saved: savedDays.sorted().map { ScheduleConflictRow.dayTitle($0) }
+            )
+        case .confirmed, .pendingSync, .nothingToSave:
+            return nil
+        }
+    }
+
+    /// "It is not known yet" is never headed as a failure.
+    static func notSavedTitle(_ message: String) -> String {
+        message == CanonicalBusinessEngine.subcontractorBookingUnknownMessage ? "Schedule subcontractor" : "Booking not saved"
+    }
+}
+
+/// The start and finish of a sub contractor's Custom day on Schedule subcontractor (point 48), in minutes.
+struct SubcontractorCustomTimes: Equatable {
+    var start: Int
+    var end: Int
+
+    /// The day's own hours (`customHoursPrefillForDays`: a Saturday's window, else the standard day), as on the website.
+    static func opening(on date: Date, policy: OrgPayrollTimePolicy) -> SubcontractorCustomTimes {
+        let prefill = CanonicalBusinessEngine.customHoursPrefill(on: [date], fallbackPolicy: policy)
+        let start = ManagerScheduleInterval.parseMinutes(prefill?.start ?? policy.standardDayStart) ?? (7 * 60 + 30)
+        let end = ManagerScheduleInterval.parseMinutes(prefill?.end ?? policy.standardDayEnd) ?? (16 * 60)
+        let kept = BookLabourClockWheels.kept(start: start, end: end)
+        return SubcontractorCustomTimes(start: kept.start, end: kept.end)
+    }
+
+    /// What is stored: the times on a Custom day, none on a Full day, AM or PM.
+    func stored(for slot: TimeSlot) -> ScheduleClockRange? {
+        guard slot == .customHours else { return nil }
+        return ScheduleClockRange(start: ScheduleWeekGrid.clockText(start), end: ScheduleWeekGrid.clockText(end))
     }
 }

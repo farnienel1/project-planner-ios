@@ -81,7 +81,7 @@ struct BookingClashWarningCard: View {
     }
 
     private var dateLabel: String {
-        date.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated))
+        date.formatted(Date.FormatStyle.organization.weekday(.abbreviated).day().month(.abbreviated))
     }
 
     private var placeWord: String { WarningTimelineMath.placeWord(entries.count) }

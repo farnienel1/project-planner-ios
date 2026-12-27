@@ -37,6 +37,41 @@ nonisolated struct RulebookLinkedRosterRowWrite: @unchecked Sendable {
     var isEmpty: Bool { self.set.isEmpty && self.remove.isEmpty }
 }
 
+/// The open company's own Operatives and Managers entries, users documents and email claims, read together (web
+/// `holdStaffHere`): `ownStaffRows` asks all three whose an entry is.
+nonisolated struct CompanyStaffHere {
+    /// `{ collection, id, data }`.
+    var rows: [[String: Any]] = []
+    /// `{ id, data }`.
+    var users: [[String: Any]] = []
+    /// Email (lower case) → users id; nil when the claims could not be read.
+    var emailClaims: [String: String]?
+
+    /// A stored document without its lists and maps: they say nothing about whose it is.
+    static func identity(_ data: [String: Any]) -> [String: Any] {
+        FirebaseBackend.firestoreJSON(data.filter { !($0.value is [Any]) && !($0.value is [String: Any]) }) as? [String: Any] ?? [:]
+    }
+
+    func input(organizationId: String, user: [String: Any]) -> [String: Any] {
+        [
+            "organizationId": organizationId, "user": user, "rows": rows, "users": users,
+            "emailClaims": emailClaims.map { $0 as Any } ?? NSNull(),
+        ]
+    }
+}
+
+/// `staffRowsActiveWrites`: the entries to turn off or on, and the note on the membership here.
+nonisolated struct StaffRowsActiveWrites: Equatable, Sendable {
+    struct Entry: Equatable, Sendable {
+        var collection: String
+        var id: String
+        var isActive: Bool
+    }
+    var entries: [Entry]
+    var membershipSet: [String: [String]]
+    var membershipRemove: [String]
+}
+
 /// The Firestore reads and the write the profile → row copy needs (`UserStore.linkedRowCopy`); tests pass fakes.
 struct LinkedRowCopyIO {
     /// `organizations/{orgId}/userEmails/{email}.userId` per email; nil when none could be read.
@@ -44,6 +79,9 @@ struct LinkedRowCopyIO {
     /// The stored row (JSON values), or nil when it is gone.
     var storedRow: (_ organizationId: String, _ rowId: String) async throws -> [String: Any]?
     var write: (_ organizationId: String, _ rowId: String, _ write: RulebookLinkedRosterRowWrite) async throws -> Void
+    /// The emails this company's own claims give a person; none when they could not be read. Asked only for a save by staff
+    /// of somebody whose own company is another one.
+    var emailsGivenHere: (_ organizationId: String, _ userId: String) async -> [String] = { _, _ in [] }
 }
 
 /// What the profile → row copy did.
@@ -125,10 +163,12 @@ extension CanonicalBusinessEngine {
         return .row(id)
     }
 
-    /// `linkedRosterRowProfileFields({ user, row, actor, privatePay, kind, organizationId, homeOrganizationId, activeHere })`
-    /// for the stored `row`. With the open company and the one the account names, somebody of another company keeps the pay
-    /// and the active flag of their row here, but for `activeHere`: the status this save gave them. Nil when the script did
-    /// not answer. A `null` in `set` (none expected) is returned as `NSNull`; the writer deletes it.
+    /// `linkedRosterRowProfileFields({ user, row, actor, privatePay, kind, organizationId, homeOrganizationId, activeHere,
+    /// previousMobile })` for the stored `row`. With the open company and the one the account names, somebody of another
+    /// company keeps the pay and the active flag of their row here, but for `activeHere`: the status this save gave them.
+    /// Since 1.195.0 their row keeps its phone too when the profile has none, unless it is `previousMobile`: the number the
+    /// profile had before this save. Nil when the script did not answer. A `null` in `set` (none expected) is returned as
+    /// `NSNull`; the writer deletes it.
     nonisolated static func linkedRosterRowProfileFields(
         user: [String: Any],
         row: [String: Any],
@@ -137,7 +177,8 @@ extension CanonicalBusinessEngine {
         kind: String = "operatives",
         organizationId: String? = nil,
         homeOrganizationId: String? = nil,
-        activeHere: Bool? = nil
+        activeHere: Bool? = nil,
+        previousMobile: String? = nil
     ) -> RulebookLinkedRosterRowWrite? {
         let input: [String: Any] = [
             "user": user,
@@ -148,6 +189,7 @@ extension CanonicalBusinessEngine {
             "organizationId": organizationId.map { $0 as Any } ?? NSNull(),
             "homeOrganizationId": homeOrganizationId.map { $0 as Any } ?? NSNull(),
             "activeHere": activeHere.map { $0 as Any } ?? NSNull(),
+            "previousMobile": previousMobile.map { $0 as Any } ?? NSNull(),
         ]
         guard let answer = callJSONUncached("linkedRosterRowProfileFields", arguments: [input]) as? [String: Any] else {
             return nil
@@ -155,6 +197,44 @@ extension CanonicalBusinessEngine {
         return RulebookLinkedRosterRowWrite(
             set: answer["set"] as? [String: Any] ?? [:],
             remove: (answer["remove"] as? [Any])?.compactMap { $0 as? String } ?? []
+        )
+    }
+
+    /// `ownStaffRows({ organizationId, user, rows, users, emailClaims })` (1.191.0 §11): the open company's own Operatives and
+    /// Managers entries that are `user`'s, as `{ collection, id, data }`. None when the script did not answer.
+    nonisolated static func ownStaffRows(organizationId: String, user: [String: Any], staff: CompanyStaffHere) -> [[String: Any]] {
+        guard !staff.rows.isEmpty else { return [] }
+        return callJSONUncached("ownStaffRows", arguments: [staff.input(organizationId: organizationId, user: user)]) as? [[String: Any]] ?? []
+    }
+
+    /// `staffRowsActiveWrites({ organizationId, homeOrganizationId, user, rows, users, emailClaims, membership, isActive, level })`
+    /// (1.191.0 §11): what Deactivate or Reactivate here writes on this company's own entries for somebody whose own company is
+    /// another one, and on their membership here the note of which entries it turned off. Nil when the script did not answer.
+    nonisolated static func staffRowsActiveWrites(
+        organizationId: String,
+        homeOrganizationId: String,
+        user: [String: Any],
+        staff: CompanyStaffHere,
+        membership: [String: Any],
+        isActive: Bool,
+        level: String
+    ) -> StaffRowsActiveWrites? {
+        var input = staff.input(organizationId: organizationId, user: user)
+        input["homeOrganizationId"] = homeOrganizationId
+        input["membership"] = FirebaseBackend.firestoreJSON(membership)
+        input["isActive"] = isActive
+        input["level"] = level
+        guard let answer = callJSONUncached("staffRowsActiveWrites", arguments: [input]) as? [String: Any],
+              let rows = answer["entries"] as? [[String: Any]],
+              let note = answer["membership"] as? [String: Any] else { return nil }
+        return StaffRowsActiveWrites(
+            entries: rows.compactMap { row in
+                guard let collection = row["collection"] as? String, let id = row["id"] as? String,
+                      let isActive = row["isActive"] as? Bool else { return nil }
+                return .init(collection: collection, id: id, isActive: isActive)
+            },
+            membershipSet: note["set"] as? [String: [String]] ?? [:],
+            membershipRemove: note["remove"] as? [String] ?? []
         )
     }
 
@@ -203,6 +283,21 @@ enum LinkedRosterRowContext {
         return document
     }
 
+    /// Whether this save took the profile's number (`previousMobile`) off.
+    static func tookOffTheirNumber(_ saved: AppUser, previousMobile: String?) -> Bool {
+        func text(_ value: String?) -> String { (value ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+        return text(saved.mobileNumber).isEmpty && !text(previousMobile).isEmpty
+    }
+
+    /// The signed-in person in the open company (web `organizationSessionUser`: `organizationId` is the open one), for their
+    /// own row there. Without their account's names, trade and pay: what a company says of a person is its own (1.195.0 §11).
+    static func signedInHere(_ user: AppUser, organizationId: String) -> [String: Any] {
+        ["id": user.id, "data": [
+            "organizationId": organizationId, "email": user.email, "ghost": user.isGhost,
+            "passwordSet": user.passwordSet, "isActive": user.isActive,
+        ] as [String: Any]]
+    }
+
     /// The `operatives` rows as `{ id, data }`: `{ id, email, linkedUserId, isActive }` and, since RULEBOOK 1.161.0,
     /// what `linkedRosterRowFor` picks between several matching rows by (qualifications, expiry dates, certificates,
     /// `updatedAt`), so a save reaches the same row as on web.
@@ -212,6 +307,15 @@ enum LinkedRosterRowContext {
             row.merge(operative.rulebookQualificationOperativeRow) { current, _ in current }
             row["updatedAt"] = CanonicalBusinessEngine.epochMilliseconds(operative.updatedAt)
             return BookingPersonIdContext.operativeDocument(row)
+        }
+    }
+
+    /// The emails on the rows (`rowDocuments`) that are linked to this account.
+    static func emailsOnLinkedRows(_ rows: [[String: Any]], userId: String) -> [String] {
+        rows.compactMap { row in
+            guard let data = row["data"] as? [String: Any], let linked = data["linkedUserId"] as? String,
+                  linked.caseInsensitiveCompare(userId) == .orderedSame else { return nil }
+            return data["email"] as? String
         }
     }
 

@@ -102,7 +102,7 @@ extension UserStore {
                 return (nil, "Could not check whether this email is already in the organisation. Try again.")
             }
             if blocked {
-                return (nil, "A user with the email address '\(email)' already exists in this organization. Each email address can only be used once per organization.")
+                return (nil, InviteEmailCheckFailure.alreadyUsedMessage)
             }
         } catch {
             return (nil, InviteEmailCheckFailure.message(for: error))

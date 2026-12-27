@@ -259,8 +259,9 @@ struct SettingsProfileDetailView: View {
             .task(id: "\(userStore.currentUser?.id ?? "")|\(SecuritySwitchContext.hasRead)|\(SecuritySwitchContext.privatePay)") {
                 guard let me = userStore.currentUser else { return }
                 // RULEBOOK 1.26.0 §8 (`AppUser.payShown`, `CanonicalBusinessEngine` `overlayPayProfile`): the pay profile
-                // only while `privatePay` is on; otherwise the users document as stored.
-                guard SecuritySwitchContext.privatePay else {
+                // only while `privatePay` is on; otherwise the users document as stored. 1.189.0: of somebody whose own
+                // company is another one `currentUserWithPay` holds this company's pay already.
+                guard SecuritySwitchContext.privatePay, userStore.currentUserWithPay?.otherCompanyPay == nil else {
                     payShownUser = nil
                     return
                 }
@@ -347,7 +348,7 @@ struct SettingsProfileDetailView: View {
                     // Employment type today in the organisation zone (`employmentTypeOnDay` through `AppUser.employmentType(on:)`).
                     if let user = profilePayUser {
                         SettingsHubChrome.divider()
-                        profileValueRow("Employment type", user.employmentType(on: Date()).title)
+                        profileValueRow("Employment type", user.employmentTypeTitle(on: Date()))
                     }
                     SettingsHubChrome.divider()
                     profileValueRow("Qualifications", qualificationsText)
@@ -451,12 +452,12 @@ struct SettingsProfileDetailView: View {
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(Color.primary)
                 Spacer()
-                TextField("Add your mobile number", text: $mobileDraft)
+                TextField("Add your mobile number", text: $mobileDraft, prompt: mobilePrompt)
                     .font(.subheadline)
                     .keyboardType(.phonePad)
                     .textContentType(.telephoneNumber)
                     .multilineTextAlignment(.trailing)
-                    .disabled(isSavingMobile)
+                    .disabled(isSavingMobile || userStore.currentUser?.detailsNotReadHere == true)
                     .focused($mobileFocused)
                     .accessibilityLabel("Mobile number")
                     .accessibilityIdentifier("settingsProfileDetail.mobileNumber")
@@ -475,6 +476,13 @@ struct SettingsProfileDetailView: View {
             }
         }
         .padding(.vertical, 12)
+    }
+
+    /// In a company that is not their own the number is that company's: whether it has one, or why it cannot be changed yet
+    /// (`memberDetailText`).
+    private var mobilePrompt: Text? {
+        guard let me = userStore.currentUser, me.otherCompanyDetails != nil else { return nil }
+        return Text(me.detailShown(nil, empty: ""))
     }
 
     /// The draft follows the saved profile while it is not being edited.
@@ -564,24 +572,19 @@ struct SettingsProfileDetailView: View {
     }
 
     private func saveBillingDetails() async {
-        // Both numbers are written, so only over the ones that were read.
+        // Only over the numbers that were read.
         guard let userId = userStore.currentUser?.id, taxIdsRead == .ready else { return }
         await MainActor.run {
             isSavingBillingDetails = true
             billingSaveMessage = nil
         }
-        let vat = vatDraft.valueToSave
-        let utr = utrDraft.valueToSave
-        let ok = await userStore.updateUserBillingProfile(
-            userId: userId,
-            vatNumber: vat,
-            utrNumber: utr
-        )
+        let saved = await userStore.updateUserBillingProfile(userId: userId, vat: vatDraft, utr: utrDraft)
+        let ok = saved != nil
         await MainActor.run {
             isSavingBillingDetails = false
-            if ok {
-                vatDraft.reset(saved: vat)
-                utrDraft.reset(saved: utr)
+            if let saved {
+                vatDraft.reset(saved: saved.vatNumber)
+                utrDraft.reset(saved: saved.utrNumber)
             }
             billingSaveMessage = ok ? "Billing details saved." : (userStore.errorMessage ?? "Could not save billing details.")
             Feedback.saved(ok)
@@ -747,6 +750,7 @@ struct SettingsNotificationsHubView: View {
         if previous.canonicalPreferenceIsOn("timesheetSubmissionReminder") != draft.canonicalPreferenceIsOn("timesheetSubmissionReminder") {
             await notificationService.refreshTimesheetSubmissionReminders()
         }
+        await notificationService.refreshDeadlineAlerts()
         baseline = draft
         Feedback.saved(true)
     }

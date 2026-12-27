@@ -83,7 +83,7 @@ enum MaterialRequestEmailError: LocalizedError, Equatable {
 enum MaterialRequestEmailPayload {
     static let template = "material_request"
     static let functionName = "sendEmail"
-    static let appCheckHeader = "X-Firebase-AppCheck"
+    static var appCheckHeader: String { CanonicalBusinessEngine.appCheckHeader }
     static let requestTimeout: TimeInterval = 20
 
     /// `quote` / `order`, as the function and web send it.
@@ -274,6 +274,21 @@ enum MaterialRequestEmailPayload {
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         formatter.timeZone = TimeZone(identifier: "UTC")
         return formatter.string(from: date)
+    }
+}
+
+extension MaterialSendRecord {
+    /// The record without the addresses the email service refused (`failed`), taken out before it is written: a send record
+    /// is written once, so nobody could put it right later. Addresses are compared as web does (`materialRecipientEmailKey`).
+    func leavingOut(refused: [String]) -> MaterialSendRecord {
+        guard !refused.isEmpty else { return self }
+        func key(_ email: String) -> String {
+            CanonicalBusinessEngine.callJSON("materialRecipientEmailKey", arguments: [email]) as? String ?? email
+        }
+        let keys = Set(refused.map(key))
+        var record = self
+        record.recipients.removeAll { keys.contains(key($0.email)) }
+        return record
     }
 }
 

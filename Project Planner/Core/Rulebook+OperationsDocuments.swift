@@ -317,12 +317,13 @@ extension CanonicalBusinessEngine {
     /// RULEBOOK 1.174.0 §34 `taskEditFields({ stored, opened, next })`: the native fields of an edit of a task two people may
     /// have open. `opened` and `next` are `taskFields` of the task as this person's screen opened it and as they save it;
     /// only what they changed is in `fields`, laid over what is stored now (`NSNull`: they emptied it). `message` tells
-    /// them their PDF replaced a colleague's. Nil when the script did not answer.
+    /// them their PDF replaced a colleague's. `refusal` (1.190.0): they complete a task whose checklist, as stored now, still has
+    /// something to tick; nothing may be written then. Nil when the script did not answer.
     nonisolated static func taskEditFields(
         stored: [String: Any],
         opened: [String: Any],
         next: [String: Any]
-    ) -> (fields: [String: Any], message: String?)? {
+    ) -> (fields: [String: Any], message: String?, refusal: String?)? {
         let input: [String: Any] = [
             "stored": peopleDocumentJSON(stored),
             "opened": peopleDocumentJSON(opened),
@@ -331,7 +332,7 @@ extension CanonicalBusinessEngine {
         guard let answer = callJSON("taskEditFields", arguments: [input]) as? [String: Any],
               let fields = answer["fields"] as? [String: Any],
               let native = ScriptFirestoreValue.native(fields) as? [String: Any] else { return nil }
-        return (native, answer["message"] as? String)
+        return (native, answer["message"] as? String, answer["refusal"] as? String)
     }
 
     // MARK: settings/jobTypes, settings/tradeTypeInventory, operativeProfiles
@@ -345,6 +346,14 @@ extension CanonicalBusinessEngine {
     /// `mergeJobTypeCatalogues(stored, recovered)`: the stored list with recovered names and the restored defaults.
     nonisolated static func mergeJobTypeCatalogues(stored: [String], recovered: [String]) -> [String]? {
         (callJSON("mergeJobTypeCatalogues", arguments: [stored, recovered]) as? [Any])?.compactMap { $0 as? String }
+    }
+
+    /// RULEBOOK 1.197.0 `jobTypeDeleteRefusal(name, onJobs)` (point 132): why a job type is not deleted, because it would only
+    /// come back (a standard one, or one a job has: `onJobs`), as the title and the message to show; nil when it can be.
+    nonisolated static func jobTypeDeleteRefusal(_ name: String, onJobs: [String]) -> (title: String, message: String)? {
+        guard let refusal = callJSON("jobTypeDeleteRefusal", arguments: [name, onJobs]) as? [String: Any],
+              let title = refusal["title"] as? String, let message = refusal["message"] as? String else { return nil }
+        return (title, message)
     }
 
     /// RULEBOOK 1.175.0 `jobTypeNameRefusal(typed, shown)`: why the typed name cannot be added to the list shown, or nil.
@@ -488,12 +497,13 @@ extension CanonicalBusinessEngine {
 
     /// `healthSafetySignatureRemovalWrites(stored, removals)` (1.9.0): removing a recipient (`userId`) or a whole issue
     /// (`userId` nil) removes the matching signatures — field paths `['signatureRecords', key]` to delete and the
-    /// `signatures` array without those rows (nil: do not write the array). `.some(nil)` when nothing matches; nil
-    /// when the script did not answer.
+    /// `signatures` array without those rows (nil: do not write the array). `deletePaths` (1.198.0): their pictures that
+    /// are documents of their own, under `organizations/{orgId}/`, deleted in the same write. `.some(nil)` when nothing
+    /// matches; nil when the script did not answer.
     nonisolated static func healthSafetySignatureRemovalWrites(
         stored: [String: Any]?,
         removals: [(issueId: String, userId: String?)]
-    ) -> (removeFieldPaths: [[String]], signatures: [[String: Any]]?)?? {
+    ) -> (removeFieldPaths: [[String]], signatures: [[String: Any]]?, deletePaths: [String])?? {
         let storedJSON: Any = stored.map { peopleDocumentJSON($0) as Any } ?? NSNull()
         let rows: [[String: Any]] = removals.map { removal in
             var row: [String: Any] = ["issueId": removal.issueId]
@@ -505,7 +515,34 @@ extension CanonicalBusinessEngine {
         guard let result = value as? [String: Any], let paths = result["removeFieldPaths"] as? [Any] else { return nil }
         let fieldPaths = paths.compactMap { ($0 as? [Any])?.compactMap { $0 as? String } }.filter { $0.count == 2 }
         let signatures = result["signatures"] as? [[String: Any]]
-        return .some(.some((removeFieldPaths: fieldPaths, signatures: signatures)))
+        let deletePaths = result["deletePaths"] as? [String] ?? []
+        return .some(.some((removeFieldPaths: fieldPaths, signatures: signatures, deletePaths: deletePaths)))
+    }
+
+    /// `healthSafetySignaturePicture(signature)` (1.198.0): the document under `organizations/{orgId}/` a picture has to be
+    /// loaded from, nil when it is in the record or there is none.
+    nonisolated static func healthSafetySignaturePicturePath(
+        issueId: String, status: String, signatureImageBase64: String?, signatureImageId: String?
+    ) -> String? {
+        let row: [String: Any] = [
+            "issueId": issueId,
+            "status": status,
+            "signatureImageBase64": RulebookJSON.orNull(signatureImageBase64),
+            "signatureImageId": RulebookJSON.orNull(signatureImageId),
+        ]
+        guard let answer = callJSON("healthSafetySignaturePicture", arguments: [row]) as? [String: Any],
+              answer["state"] as? String == "elsewhere" else { return nil }
+        return answer["path"] as? String
+    }
+
+    /// `healthSafetySignatureImageSpec()` (1.198.0): the limits of the picture of a toolbox talk or RAMS signature.
+    nonisolated static func healthSafetySignatureImageSpec() -> HealthSafetySignatureImage.Spec? {
+        guard let answer = callJSON("healthSafetySignatureImageSpec", arguments: []) as? [String: Any],
+              let maxWidth = (answer["maxWidth"] as? NSNumber)?.intValue,
+              let maxHeight = (answer["maxHeight"] as? NSNumber)?.intValue,
+              let levels = (answer["levels"] as? NSNumber)?.intValue,
+              let maxBase64Length = (answer["maxBase64Length"] as? NSNumber)?.intValue else { return nil }
+        return .init(maxWidth: maxWidth, maxHeight: maxHeight, levels: levels, maxBase64Length: maxBase64Length)
     }
 
     /// `healthSafetySignatureWriteFields(input)`. Instants are passed as epoch ms.

@@ -96,6 +96,7 @@ struct MyScheduleGeneralOptionsView: View {
                                         .font(.subheadline)
                                         .foregroundStyle(PPColor.danger)
                                 }
+                                .accessibilityLabel("Delete \(item)")
                                 .accessibilityIdentifier("myScheduleGeneralOptions.row.\(index).delete")
                                 .buttonStyle(.plain)
                             }
@@ -137,7 +138,7 @@ struct MyScheduleGeneralOptionsView: View {
         }
         .onChange(of: appSettings.settings.myScheduleOptions) { _, server in
             // §4: refresh from the server only while the draft is unchanged.
-            guard didLoad, !isSaving, draft == baseline else { return }
+            guard didLoad, OpenedSettings.takesNewer(draft: draft, opened: baseline, saving: isSaving) else { return }
             draft = server
             baseline = server
         }
@@ -150,6 +151,7 @@ struct MyScheduleGeneralOptionsView: View {
                     Image(systemName: "plus")
                 }
                     .buttonStyle(PPOnNavyCircleButtonStyle(size: 36))
+                    .accessibilityLabel("Add custom item")
                     .accessibilityIdentifier("myScheduleGeneralOptions.add")
             }
         }
@@ -205,7 +207,7 @@ struct MyScheduleGeneralOptionsView: View {
         isSaving = true
         defer { isSaving = false }
         appSettings.errorMessage = nil
-        await appSettings.updateMyScheduleOptions(draft)
+        await appSettings.updateMyScheduleOptions(draft, opened: baseline)
         if let message = appSettings.errorMessage, !message.isEmpty {
             saveError = "Schedule options were not saved. \(message)"
             Feedback.saved(false)

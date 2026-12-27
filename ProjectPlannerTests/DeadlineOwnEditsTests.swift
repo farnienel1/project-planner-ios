@@ -10,6 +10,21 @@ final class DeadlineOwnEditsTests: XCTestCase {
         DLDeadline(title: title, due: Date(timeIntervalSince1970: 1_800_000_000), progress: progress)
     }
 
+    /// RULEBOOK 1.190.0 §23 `deadlineFormKept`: somebody deactivated, and a site audit that cannot be found, stay on the deadline.
+    func testAnEditKeepsWhoIsNoLongerOffered() {
+        var item = deadline("Roof")
+        item.assigneeUserIds = ["TEST-ANN", "TEST-GONE"]
+        item.assignees = ["Ann Lee", "Bo Hall"]
+        item.siteAuditId = UUID()
+        item.siteAuditTitle = "TEST-Walk round"
+        let ann = DLPerson(id: "test-ann", name: "Ann Lee", subtitle: "Staff", isLive: false)
+        let kept = item.keptOnForm(people: [ann], audits: [])
+        XCTAssertEqual(kept.people, [DLPerson(id: "TEST-GONE", name: "Bo Hall", subtitle: "Already on this deadline", isLive: false)])
+        XCTAssertEqual(kept.auditTitle, "TEST-Walk round")
+        let nothing = deadline("Roof").keptOnForm(people: [ann], audits: [])
+        XCTAssertTrue(nothing.people.isEmpty && nothing.auditTitle == nil)
+    }
+
     private func rows(_ items: [DLDeadline]) throws -> [[String: Any]] {
         try items.map { try XCTUnwrap(CanonicalBusinessEngine.deadlineItemWriteFields($0.saveDocument), "the script answered") }
     }
@@ -187,7 +202,7 @@ final class DeadlineOwnEditsTests: XCTestCase {
         XCTAssertTrue(screen.contains("ownEdits.newest(of: opened)"))
         XCTAssertTrue(screen.contains("item.changes(since: opened, on: newest)"))
         XCTAssertTrue(screen.contains("store.upsert(item, opened: base)"))
-        XCTAssertTrue(screen.contains("ownEdits.opened(by: edit).map"))
+        XCTAssertTrue(screen.contains("opened: ownEdits.opened(by: edit), next: edit.to).map"))
     }
 }
 

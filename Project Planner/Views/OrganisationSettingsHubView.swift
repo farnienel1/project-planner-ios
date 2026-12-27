@@ -67,11 +67,7 @@ struct OrganisationSettingsHubView: View {
     }
 
     private var roleCountsSubtitle: String {
-        let users = userStore.organizationUsers.filter(\.isActive)
-        let admins = users.filter { $0.isSuperAdmin || $0.permissions.adminAccess }.count
-        let managers = users.filter { !$0.permissions.adminAccess && $0.permissions.manager && !$0.permissions.operativeMode }.count
-        let ops = users.filter(\.permissions.operativeMode).count
-        return "\(admins) admin · \(managers) managers · \(ops) ops"
+        CanonicalBusinessEngine.organisationRoleCountsText(userStore.organizationUsers) ?? ""
     }
 
     private var currencySubtitle: String {

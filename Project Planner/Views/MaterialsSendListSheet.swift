@@ -14,6 +14,8 @@ struct MaterialsSendListSheet: View {
     let project: Project
     let materials: [MaterialItem]
     var materialsDay: Date?
+    /// The lines ticked when the list opens.
+    @Binding var tickedIds: Set<UUID>
     @Binding var isPresented: Bool
 
     @State private var wholesalers: [Wholesaler] = []
@@ -66,6 +68,8 @@ struct MaterialsSendListSheet: View {
         var queuedWhileOnline = false
         /// The request carries a `requestId`, so the function never emails it twice.
         var hasRequestId = true
+        /// Addresses the email service refused while the others went: not counted in `recipientCount`, named on their own.
+        var refused: [String] = []
     }
 
     var body: some View {
@@ -141,7 +145,7 @@ struct MaterialsSendListSheet: View {
             }
             .task {
                 await loadWholesalers()
-                selectedMaterialIds = Set(materials.map(\.id))
+                selectedMaterialIds = Set(materials.map(\.id)).intersection(tickedIds)
             }
             .alert("Multiple wholesalers", isPresented: $showingMultipleWholesalerAlert) {
                 Button("OK", role: .cancel) {}
@@ -203,7 +207,7 @@ struct MaterialsSendListSheet: View {
                             .accessibilityIdentifier("materialsSendList.row.\(material.id).checkmarkSquareFill")
                     }
                 } label: {
-                    Text("\(selectedMaterialIds.count) items")
+                    Text("\(selectedMaterialIds.count) item\(selectedMaterialIds.count == 1 ? "" : "s")")
                         .font(.system(size: 10, weight: .medium))
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2)
@@ -248,6 +252,8 @@ struct MaterialsSendListSheet: View {
                                 Image(systemName: isSelected ? "checkmark.square.fill" : "square")
                                     .foregroundStyle(isSelected ? MaterialsOrderingTheme.primary : MaterialsOrderingTheme.disabled)
                             }
+                            .accessibilityLabel(item.material)
+                            .accessibilityAddTraits(isSelected ? .isSelected : [])
                             .accessibilityIdentifier("materialsSendList.row.\(item.id).checkmarkSquareFill")
                             .buttonStyle(.plain)
                             VStack(alignment: .leading, spacing: 4) {
@@ -261,7 +267,7 @@ struct MaterialsSendListSheet: View {
                                 HStack(spacing: 6) {
                                     MaterialsStatusPill(status: item.status)
                                     if let sentAt = item.lastSentAt {
-                                        Text(sentAt.formatted(date: .abbreviated, time: .shortened))
+                                        Text(sentAt.organizationText(date: .abbreviated, time: .shortened))
                                             .font(.system(size: 10))
                                             .foregroundStyle(MaterialsOrderingTheme.muted)
                                     }
@@ -398,6 +404,7 @@ struct MaterialsSendListSheet: View {
                     Button { oneOffRecipients.removeAll { $0.id == recipient.id } } label: {
                         Image(systemName: "xmark")
                     }
+                        .accessibilityLabel("Remove \(recipient.name.isEmpty ? recipient.email : recipient.name)")
                         .accessibilityIdentifier("materialsSendList.row.\(recipient.id).close")
                 }
                 .padding(12)
@@ -470,7 +477,7 @@ struct MaterialsSendListSheet: View {
             .accessibilityIdentifier("materialsSendList.sendMaterialListInPlainText")
             .tint(MaterialsOrderingTheme.primary)
             HStack {
-                Text("\(selectedMaterialIds.count) items · \(recipientCount) recipients")
+                Text("\(selectedMaterialIds.count) item\(selectedMaterialIds.count == 1 ? "" : "s") · \(recipientCount) recipient\(recipientCount == 1 ? "" : "s")")
                     .font(.system(size: 11))
                     .foregroundStyle(MaterialsOrderingTheme.muted)
                 Spacer()
@@ -611,7 +618,8 @@ struct MaterialsSendListSheet: View {
 
     private func loadWholesalers() async {
         guard let organizationId = firebaseBackend.currentOrganization?.firestoreDocumentId else { return }
-        wholesalers = (try? await firebaseBackend.loadWholesalers(organizationId: organizationId)) ?? []
+        // A read that failed leaves the list as it was.
+        if let read = try? await firebaseBackend.loadWholesalers(organizationId: organizationId) { wholesalers = read }
     }
 
     private func beginSend(type: MaterialOrderRequest.RequestType) {
@@ -740,7 +748,7 @@ struct MaterialsSendListSheet: View {
             }
             let wasOnline = smartCache.isOnline
             do {
-                let result = try await MaterialOfflineService.sendMaterialRequest(
+                let (result, refused) = try await MaterialOfflineService.sendMaterialRequest(
                     request,
                     sendRecord: sendRecord,
                     organizationId: organizationId,
@@ -770,7 +778,8 @@ struct MaterialsSendListSheet: View {
                     sendConfirmation = SendConfirmationState(
                         requestType: type,
                         itemCount: items.count,
-                        recipientCount: contacts.count
+                        recipientCount: sendRecord.leavingOut(refused: refused).recipients.count,
+                        refused: refused
                     )
                     NotificationCenter.default.post(
                         name: NSNotification.Name("materialSendHistoryDidChange"),
@@ -1072,6 +1081,11 @@ struct MaterialsSendConfirmationView: View {
         return "Sent to \(recipients) · \(items)"
     }
 
+    /// The addresses that did not get it (the email service gives no reason), so nobody waits for an answer from them.
+    static func refusedLine(_ confirmation: MaterialsSendListSheet.SendConfirmationState) -> String? {
+        confirmation.refused.isEmpty ? nil : "Not sent to \(confirmation.refused.joined(separator: ", "))"
+    }
+
     /// The warning box under a queued send, so "not sent yet" cannot be missed.
     static func queuedWarning(_ confirmation: MaterialsSendListSheet.SendConfirmationState) -> String? {
         guard confirmation.queuedForSync else { return nil }
@@ -1102,6 +1116,12 @@ struct MaterialsSendConfirmationView: View {
             Text(Self.detail(confirmation))
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
+            if let refused = Self.refusedLine(confirmation) {
+                Text(refused)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.orange)
+                    .accessibilityIdentifier("materialsSendConfirmation.refused")
+            }
             if let warning = Self.queuedWarning(confirmation) {
                 HStack(alignment: .top, spacing: 10) {
                     Image(systemName: "icloud.and.arrow.up")

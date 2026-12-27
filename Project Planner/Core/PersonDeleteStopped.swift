@@ -15,24 +15,20 @@ nonisolated struct PersonDeleteStopped: Equatable, Sendable {
     let title: String
     let message: String
 
-    /// The part of the sentence for each step of `userDeleteWrites` after the account step.
-    private static let leftWords = [
-        "bookings": "their future bookings",
-        "rosterRows": "their row in the Operatives and Managers lists",
-        "invitations": "their invitation",
-    ]
+    /// `userDeleteLeftMessage` (RULEBOOK 1.186.0 §11). `gone`: the account is known to be deleted. `outcome`: `notDone`
+    /// (refused, with `reason`) or `unknown`. While it is not known the person is still listed, so Delete can be pressed
+    /// again and carries on. Nil when nothing is left.
+    static func left(name: String, gone: Bool, steps: [String], outcome: String, reason: String) -> PersonDeleteStopped? {
+        guard let message = CanonicalBusinessEngine.callJSON("userDeleteLeftMessage", arguments: [[
+            "name": name, "gone": gone, "left": steps, "outcome": outcome, "reason": reason, "canPressAgain": !gone,
+        ] as [String: Any]]) as? String else { return nil }
+        return PersonDeleteStopped(title: gone ? "Deleted" : "Delete User", message: message)
+    }
 
     /// The steps from the refused one (`index`) to the end were not written. Nil when they held nothing.
     static func after(name: String, steps: [[String: Any]], refusedAt index: Int, error: Error) -> PersonDeleteStopped? {
-        var left: [String] = []
-        for step in steps.dropFirst(index) where !(step["writes"] as? [Any] ?? []).isEmpty {
-            guard let words = leftWords[step["step"] as? String ?? ""], !left.contains(words) else { continue }
-            left.append(words)
-        }
-        guard !left.isEmpty else { return nil }
-        let what = left.count == 1 ? left[0] : left.dropLast().joined(separator: ", ") + " and " + left[left.count - 1]
-        let check = left.contains(leftWords["bookings"] ?? "") ? " Check the schedule." : ""
-        return PersonDeleteStopped(title: "Deleted", message: "\(name) was deleted, but removing \(what) failed: \(sentence(error))\(check)")
+        let left = steps.dropFirst(index).filter { !($0["writes"] as? [Any] ?? []).isEmpty }.compactMap { $0["step"] as? String }
+        return self.left(name: name, gone: true, steps: left, outcome: "notDone", reason: error.localizedDescription)
     }
 
     static func bookingsLeft(name: String, error: Error) -> PersonDeleteStopped? {

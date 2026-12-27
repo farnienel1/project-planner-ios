@@ -5,6 +5,11 @@ struct JobTypesManagementView: View {
     @EnvironmentObject private var smartCache: SmartCacheService
     @Environment(\.dismiss) private var dismiss
     @State private var showingAddJobType = false
+    /// The job type "Delete" was tapped on, until the question is answered.
+    @State private var jobTypeToDelete: String?
+    /// Why a job type was not deleted.
+    @State private var notDeletedMessage: String?
+    @State private var notDeletedTitle = ""
     
     var body: some View {
         NavigationView {
@@ -66,10 +71,15 @@ struct JobTypesManagementView: View {
                                 }
                                 .padding(.vertical, 6)
                                 .listRowBackground(PPColor.card)
-                                // RULEBOOK §2: job types are organisation settings, online only.
-                                .deleteDisabled(!smartCache.isOnline)
+                                .swipeActions(edge: .trailing) {
+                                    // RULEBOOK §2: job types are organisation settings, online only.
+                                    if smartCache.isOnline {
+                                        Button("Delete") { jobTypeToDelete = jobType }
+                                            .tint(.red)
+                                            .accessibilityIdentifier("jobTypesManagement.delete.\(AccessibilityID.token(jobType))")
+                                    }
+                                }
                             }
-                            .onDelete(perform: deleteJobType)
                         }
                         .listStyle(PlainListStyle())
                         .scrollContentBackground(.hidden)
@@ -91,6 +101,7 @@ struct JobTypesManagementView: View {
                         Image(systemName: "xmark")
                     }
                     .buttonStyle(PPOnNavyCircleButtonStyle(size: 36))
+                    .accessibilityLabel("Close")
                     .accessibilityIdentifier("jobTypesManagement.close")
                 }
 
@@ -108,6 +119,17 @@ struct JobTypesManagementView: View {
                 AddJobTypeView()
                     .environmentObject(projectStore)
             }
+            .alert(
+                "Delete \"\(jobTypeToDelete ?? "")\"?",
+                isPresented: Binding(get: { jobTypeToDelete != nil }, set: { if !$0 { jobTypeToDelete = nil } }),
+                presenting: jobTypeToDelete
+            ) { jobType in
+                Button("Cancel", role: .cancel) {}
+                    .accessibilityIdentifier("jobTypesManagement.cancelDelete")
+                Button("Delete", role: .destructive) { deleteJobType(jobType) }
+                    .accessibilityIdentifier("jobTypesManagement.confirmDelete")
+            }
+            .bookingNotSavedAlert($notDeletedMessage, screenCovered: jobTypeToDelete != nil, title: notDeletedTitle)
         }
     }
 
@@ -131,14 +153,18 @@ struct JobTypesManagementView: View {
         .ppNavyHeader()
     }
 
-    private func deleteJobType(at offsets: IndexSet) {
-        let jobTypesArray = projectStore.jobTypes.sorted()
-        for index in offsets {
-            let jobTypeToDelete = jobTypesArray[index]
-            projectStore.removeJobType(jobTypeToDelete)
+    /// Point 132, after the question as on the website: one that would only come back is not deleted, and the page says why.
+    private func deleteJobType(_ jobType: String) {
+        Task {
+            if let refusal = await projectStore.jobTypeDeleteRefusal(jobType) {
+                notDeletedTitle = refusal.title
+                notDeletedMessage = refusal.message
+            } else {
+                projectStore.removeJobType(jobType)
+                // Local result: removeJobType writes in the background and reports no result here.
+                Feedback.saved(true)
+            }
         }
-        // Local result: removeJobType writes in the background and reports no result here.
-        Feedback.saved(true)
     }
 }
 

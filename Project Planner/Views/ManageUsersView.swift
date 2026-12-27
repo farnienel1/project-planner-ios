@@ -213,7 +213,8 @@ struct ManageUsersView: View {
                         // RULEBOOK 1.181.0 §11 (P483) `deleteUserQuestion`, with what `userDeleteWrites` does to their bookings.
                         Text(CanonicalBusinessEngine.deleteUserQuestionText(
                             firstName: user.firstName, surname: user.surname, email: user.email,
-                            actorManagesOperatives: userStore.actorManagesOperativesOnly
+                            actorManagesOperatives: userStore.actorManagesOperativesOnly,
+                            onlyLeavesThisCompany: userStore.ownCompanyIsAnother(user)
                         ))
                     }
                 }
@@ -310,29 +311,39 @@ struct ManageUsersView: View {
     ///
     /// 25 Nov (owner: a ghost with a day rate was listed): while `privatePay` is on the rate is on the person's pay
     /// profile, laid over the roster only once it has been read. Nobody is listed until the roster overlay is ready and
-    /// their own read did not fail, so a stripped users document is never read as "no rate" (as web).
+    /// their own read did not fail, so a stripped users document is never read as "no rate" (as web). 1.189.0: somebody
+    /// whose own company is another one is listed only once their pay here was read, with `privatePay` on or off.
     private var usersMissingPayRate: [AppUser] {
         let privatePay = SecuritySwitchContext.privatePay
         if privatePay && userStore.rosterPayOverlayLoad != .ready { return [] }
-        let failed = privatePay ? userStore.rosterPayFailedIds : []
+        let failed = (privatePay ? userStore.rosterPayFailedIds : [])
+            .union(userStore.visitorPay.failedIds).union(userStore.visitorPay.waitingIds)
         let organizationId = firebaseBackend.currentOrganization?.firestoreDocumentId ?? ""
         return PayRateRequiredRulebook.usersMissingPayRate(
             rosterListed(userStore.organizationUsers, segment: .active),
             organizationId: organizationId,
             privatePay: privatePay,
-            payProfiles: userStore.rosterPayProfiles(organizationId: organizationId)
+            payProfiles: userStore.rosterPayProfiles(organizationId: organizationId),
+            otherCompanyPayRead: true
         )
             .filter { person in
                 !([person.id] + person.formerUserIds).contains { failed.contains($0.lowercased()) }
             }
     }
 
+    /// "1 self-employed person needs a pay rate"; not "self-employed" once somebody whose type is not set is listed.
+    private var usersMissingPayRateTitle: String {
+        let missing = usersMissingPayRate
+        let kind = missing.contains(where: \.employmentTypeNotChosenHere) ? "" : "self-employed "
+        return missing.count == 1
+            ? "1 \(kind)person needs a pay rate"
+            : "\(missing.count) \(kind)people need a pay rate"
+    }
+
     private var usersMissingPayRateNotice: some View {
         VStack(alignment: .leading, spacing: 6) {
             Label(
-                usersMissingPayRate.count == 1
-                    ? "1 self-employed person needs a pay rate"
-                    : "\(usersMissingPayRate.count) self-employed people need a pay rate",
+                usersMissingPayRateTitle,
                 systemImage: "banknote"
             )
             .font(.subheadline.weight(.semibold))
@@ -1012,8 +1023,9 @@ struct ManageUserRowView: View {
     }
     
     /// Password reset on the row: anyone who has completed signup, except only a super admin may reset another super admin.
+    /// Not for an Operatives manager whose own company is another one: the reset writes an invitation, which the rules refuse.
     private var canShowPasswordResetOnRow: Bool {
-        guard user.passwordSet else { return false }
+        guard user.passwordSet, !userStore.isVisitingOperativesManager else { return false }
         if user.isSuperAdmin {
             return userStore.currentUser?.isSuperAdmin == true
         }
@@ -1109,10 +1121,15 @@ struct ManageUserRowView: View {
         let border: Color?
     }
 
+    static func adminBadgeLabel(_ user: AppUser) -> String {
+        user.isSuperAdmin ? "Super Admin" : "Administrator"
+    }
+
     private var badges: [RowBadge] {
         var items: [RowBadge] = []
         if user.isSuperAdmin || user.permissions.adminAccess {
-            items.append(.init(label: "Administrator", foreground: Color(red: 0xE1 / 255, green: 0x1D / 255, blue: 0x48 / 255), background: Color(red: 0xFD / 255, green: 0xEC / 255, blue: 0xF1 / 255), border: nil))
+            // As on the website: the Super Admin's badge names them so.
+            items.append(.init(label: Self.adminBadgeLabel(user), foreground: Color(red: 0xE1 / 255, green: 0x1D / 255, blue: 0x48 / 255), background: Color(red: 0xFD / 255, green: 0xEC / 255, blue: 0xF1 / 255), border: nil))
         } else if user.permissions.manager {
             items.append(.init(label: "Manager", foreground: ManageUserProfilePalette.listBlue, background: ManageUserProfilePalette.chipBlueBg, border: nil))
         } else if user.permissions.operativeMode {
@@ -1133,7 +1150,7 @@ struct ManageUserRowView: View {
         } else if user.passwordSet && !user.isGhost {
             items.append(.init(label: "Verified", foreground: Color(red: 0x15 / 255, green: 0xA3 / 255, blue: 0x4A / 255), background: Color(red: 0xE9 / 255, green: 0xF9 / 255, blue: 0xEF / 255), border: nil))
         }
-        if showAdminBadge && !items.contains(where: { $0.label == "Administrator" }) {
+        if showAdminBadge && !(user.isSuperAdmin || user.permissions.adminAccess) {
             items.insert(.init(label: "Admin", foreground: Color(red: 0xE1 / 255, green: 0x1D / 255, blue: 0x48 / 255), background: Color(red: 0xFD / 255, green: 0xEC / 255, blue: 0xF1 / 255), border: nil), at: 0)
         }
         return items
@@ -1198,82 +1215,12 @@ struct ManageUserRowView: View {
         rowEmailFeedback = nil
 
         Task {
-            let db = Firestore.firestore()
             do {
                 // AGENTS rule 2: the invitation is for the open organisation (never `user.organizationId`, the person's
                 // home company), so `sendEmail` finds it in the organisation it is sent from.
                 let openOrgId = try userStore.requireOpenOrganizationId()
-                // RULEBOOK 1.181.0 §11 (P694) `pickOpenInvitation`: the open invitation goes out again, so the link in the first
-                // email keeps working; nothing is written or closed. With none, a new one as below.
-                if let openInvitationId = try await InvitationDocument.openInvitationId(
-                    organizationId: openOrgId, email: user.email, userStore: userStore
-                ) {
-                    let emailProblem = await userStore.sendSignUpEmailWithVerification(
-                        email: user.email,
-                        firstName: user.firstName,
-                        surname: user.surname,
-                        invitationId: openInvitationId,
-                        organizationId: openOrgId
-                    )
-                    showSignUpEmailResult(problem: emailProblem, closedNote: nil)
-                    return
-                }
-                // A brand new invitation, created FIRST; only then are the earlier links closed, skipping the new one
-                // (RULEBOOK 1.31.1 §16: the queries name `organizationId` + `email`, + `invitedBy` for an operatives
-                // manager), so a refused create leaves the old link working.
-                // RULEBOOK 1.12.0 §11 `invitationIsOperativeOnly` (mass-assignment review of #263): the invitation actually
-                // written is checked (`checkedCreateFields`) against the inviter's level in THIS organisation
-                // (`organizationLevelFor`); when that level cannot be read nothing is written and the old link keeps working.
-                let inviterIsAdmin = try await userStore.requireInviterIsAdmin(organizationId: openOrgId)
-                let resend = try await InvitationDocument.resend(create: {
-                    // RULEBOOK 1.31.1 §16 `invitationSentByCaller`: the sign-in email (else uid), never blank.
-                    let sender = try InvitationDocument.signedInSenderField()
-                    let invitationId = UUID().uuidString
-                    var invitationData: [String: Any] = [
-                        "email": user.email,
-                        "organizationId": openOrgId,
-                        "invitedBy": sender,
-                        "firstName": user.firstName,
-                        "surname": user.surname,
-                        "permissions": [
-                            "adminAccess": user.permissions.adminAccess,
-                            "manager": user.permissions.manager,
-                            "operatives": user.permissions.operatives,
-                            "skills": false,
-                            "qualifications": user.permissions.qualifications,
-                            "materials": user.permissions.materials,
-                            "projects": user.permissions.projects,
-                            "smallWorks": user.permissions.smallWorks,
-                            "operativeMode": user.permissions.operativeMode,
-                            "weeklyReports": user.permissions.weeklyReports,
-                            "dailyOverview": user.permissions.dailyOverview,
-                            "subContractors": user.permissions.subContractors,
-                            "siteAudit": user.permissions.siteAudit,
-                            "wholesalersOrderHistory": user.permissions.wholesalersOrderHistory
-                        ],
-                        "createdAt": Timestamp(date: Date()),
-                        "isUsed": false
-                    ]
-                    if let mobileNumber = user.mobileNumber {
-                        invitationData["mobileNumber"] = mobileNumber
-                    }
-                    invitationData["employmentType"] = user.employmentType.rawValue
-                    // RULEBOOK 1.9.0 §11: created once with `invitationCreateFields`.
-                    // RULEBOOK 1.23.1 §11 `CanonicalBusinessEngine` `userMissingLevel`: never an invite without a user level.
-                    try RulebookRosterLists.requireInviteLevel(invitationData)
-                    try await db.collection("invitations").document(invitationId).setData(InvitationDocument.checkedCreateFields(from: invitationData, inviterIsAdmin: inviterIsAdmin))
-                    return invitationId
-                }, closeEarlier: { newInvitationId in
-                    await InvitationDocument.closeEarlierInvitations(
-                        organizationId: openOrgId,
-                        email: user.email,
-                        excluding: newInvitationId,
-                        userStore: userStore
-                    )
-                })
-                let invitationId = resend.invitationId
-                let closedNote = InvitationDocument.closeSummary(resend.closed)
-
+                // RULEBOOK 1.190.0 §11: the open invitation again; a new one only when there is none and none can be open.
+                let invitationId = try await ResendInvitation.invitationId(for: user, organizationId: openOrgId, userStore: userStore)
                 let emailProblem = await userStore.sendSignUpEmailWithVerification(
                     email: user.email,
                     firstName: user.firstName,
@@ -1281,25 +1228,23 @@ struct ManageUserRowView: View {
                     invitationId: invitationId,
                     organizationId: openOrgId
                 )
-                showSignUpEmailResult(problem: emailProblem, closedNote: closedNote)
+                showSignUpEmailResult(problem: emailProblem)
             } catch {
                 await MainActor.run {
                     isSendingSignUpEmail = false
-                    rowEmailFeedback = "❌ Error: \(error.localizedDescription)"
+                    rowEmailFeedback = ResendInvitation.failureText(error)
                     Feedback.saved(false)
                 }
             }
         }
     }
 
-    /// `closedNote` names the earlier links a new invitation closed; nil when the open one was sent again.
-    private func showSignUpEmailResult(problem: String?, closedNote: String?) {
+    private func showSignUpEmailResult(problem: String?) {
         isSendingSignUpEmail = false
         if let problem {
             rowEmailFeedback = "❌ The sign-up email was not sent: \(problem). Please try again."
         } else {
-            rowEmailFeedback = (["✅ Sign-up email with verification code sent successfully to \(user.email)"] + [closedNote].compactMap { $0 })
-                .joined(separator: "\n")
+            rowEmailFeedback = "✅ Sign-up email with verification code sent successfully to \(user.email)"
         }
         Feedback.saved(problem == nil)
     }
@@ -1394,21 +1339,21 @@ private struct EditUserDialogModifier: ViewModifier {
                 }
                     .accessibilityIdentifier("editUserDialogModifier.confirmChange")
             } message: {
-                Text("You are changing employment type to \(employmentTypeDraft.title). This affects timesheet access and day-rate handling.")
+                Text("You are changing employment type to \(employmentTypeDraft.title). This affects timesheet access and rate handling.")
             }
-            .alert("PAYE day rate", isPresented: $showingPayeDayRateWarning) {
+            .alert("PAYE rate", isPresented: $showingPayeDayRateWarning) {
                 Button("OK", role: .cancel) {
                     pendingPayeDayRateText = nil
                 }
                     .accessibilityIdentifier("editUserDialogModifier.ok2")
             } message: {
-                Text("This user is currently set as PAYE. If you add a day rate, then their rate will appear on the weekly report, as well as their timesheet.")
+                Text("This user is currently set as PAYE. If you add a rate, it will appear on the weekly report and on their timesheet.")
             }
             .sheet(isPresented: $showingEmploymentTypeEffectiveDatePicker) {
                 employmentTypeEffectiveDateSheet
             }
             .confirmationDialog(
-                "Day rate change",
+                "Rate change",
                 isPresented: $showingDayRateEffectiveChoice,
                 titleVisibility: .visible
             ) {
@@ -1423,7 +1368,7 @@ private struct EditUserDialogModifier: ViewModifier {
                 Button("Cancel", role: .cancel) {}
                     .accessibilityIdentifier("editUserDialogModifier.cancel4")
             } message: {
-                Text("When the day rate is changed, the weekly report and invoicing (invoicing will be available in a future update) use the new rate from the working day you choose. If you want the new rate to apply from tomorrow, choose Tomorrow.")
+                Text("When the rate is changed, the weekly report and invoicing use the new rate from the working day you choose. If you want the new rate to apply from tomorrow, choose Tomorrow.")
             }
             .sheet(isPresented: $showingQualificationsEditor, onDismiss: { operativeForQualificationsEditor = nil }) {
                 qualificationsEditorSheet
@@ -1495,7 +1440,8 @@ private struct EditUserDialogModifier: ViewModifier {
     private var deleteUserAlertMessage: some View {
         Text(CanonicalBusinessEngine.deleteUserQuestionText(
             firstName: user.firstName, surname: user.surname, email: user.email,
-            actorManagesOperatives: userStore.actorManagesOperativesOnly
+            actorManagesOperatives: userStore.actorManagesOperativesOnly,
+            onlyLeavesThisCompany: userStore.ownCompanyIsAnother(user)
         ))
     }
 
@@ -1528,6 +1474,8 @@ private struct EditUserDialogModifier: ViewModifier {
                         displayedComponents: .date
                     )
                     .closesCalendarOnDayPick(employmentTypeEffectiveDate)
+                    .environment(\.calendar, OrganizationRulebookContext.calendar)
+                    .environment(\.timeZone, OrganizationRulebookContext.timeZone)
                     .accessibilityIdentifier("editUserDialogModifier.selectTheDateThisUserStarts")
                     Button("Use this date") {
                         let selected = london.startOfDay(for: employmentTypeEffectiveDate)
@@ -1627,6 +1575,11 @@ struct EditUserView: View {
     @State private var editEmail: String
     @State private var editMobile: String
     @State private var didSyncIdentityDrafts = false
+    /// The person as the boxes were filled. What the person at this screen changed is asked against this copy, never
+    /// against the list as it reads now: a number, an email or "inactive" a colleague saved meanwhile is no change made
+    /// here, so it is not put back. `permissionsBaseline`, `payDraftSeed` and `leaveEntitlementSeed` are the same for the
+    /// toggles, the pay and the leave figures.
+    @State private var openedUser: AppUser
     @State private var showingAdminAccessLockedMessage = false
     /// The message for a locked permission row (`ADMIN_LOCKED_PERMISSION_MESSAGE` for an admin's locked toggles).
     @State private var lockedPermissionMessage = UserRoleTransitionPolicy.adminAccessLockedUntilAccountTypeChanges
@@ -1655,6 +1608,9 @@ struct EditUserView: View {
     @State private var operativeTransitionSiteAudit = true
     @State private var isApplyingUserType = false
     @State private var userTypeChangeMessage: String?
+    /// Somebody whose own company is another one: the switches their membership here holds, as the sheet read them.
+    @State private var userTypeSwitchesHere: [String: Bool]?
+    @State private var userTypeSwitchesUnread = false
     @State private var showingPromoteToAdminConfirmation = false
     @State private var showingDeactivateConfirmation = false
     @State private var annualLeaveDaysText: String
@@ -1673,6 +1629,8 @@ struct EditUserView: View {
     /// RULEBOOK 1.40.0 (review r306 #2): the employment type from the person's pay record.
     @StateObject private var leaveEmploymentModel = AnnualLeaveEmploymentModel()
     @State private var employmentTypeDraft: EmploymentType
+    /// Somebody chose a type in the menu: for a person with none here ("Not set"), Self-employed is a change too.
+    @State private var employmentTypeChosen = false
     @State private var showingEmploymentTypeConfirmation = false
     @State private var employmentTypeConfirmationAccepted = false
     @State private var showingEmploymentTypeEffectiveDatePicker = false
@@ -1681,12 +1639,15 @@ struct EditUserView: View {
     @State private var utrDraft = SensitiveFieldDraft()
     @State private var isLoadingTaxIds = false
     @State private var taxIdsRead = TaxIdsRead.loading
+    /// What was typed when they were invited, filled in and not saved: somebody whose own company is another one, for admins.
+    @State private var invitationHere: InvitationDetails?
     @State private var showingPayeDayRateWarning = false
     @State private var pendingPayeDayRateText: String?
 
     init(user: AppUser, suppressAdminAccessToggle: Bool = false) {
         self.user = user
         self.suppressAdminAccessToggle = suppressAdminAccessToggle
+        self._openedUser = State(initialValue: user)
         self._permissions = State(initialValue: user.permissions)
         self._permissionsBaseline = State(initialValue: user.permissions)
         self._isActive = State(initialValue: user.isActive)
@@ -1721,14 +1682,20 @@ struct EditUserView: View {
     }
     
     private var isManagerOperativeOnly: Bool {
-        userStore.isActingManagerOperativeManagementOnly()
+        userStore.isActingManagerOperativeManagementOnly() && !userStore.isVisitingOperativesManager
     }
     
     private var canEditPermissionsMatrix: Bool {
         // RULEBOOK 1.31.0: the Super Admin edits their own profile (photo, name, contact); their permissions stay
         // locked (the save skips them on a Super Admin profile). Nobody else edits the Super Admin.
         // One test with the profile summary's "Edit profile" button (`UserStore.canOpenEditProfile`).
-        userStore.canOpenEditProfile(displayedUser, opened: user)
+        userStore.canOpenEditProfile(displayedUser, opened: user) && !editsNameAndQualificationsOnly
+    }
+
+    /// The person at the screen is a manager with Operatives whose own company is another one: this page is then the name
+    /// this company uses and the qualifications, which is all the security rules take from them.
+    private var editsNameAndQualificationsOnly: Bool {
+        userStore.canEditNameAndQualifications(displayedUser, opened: user)
     }
 
     /// Super Admin profile: the flag, or the organisation creator when those ids have drifted apart.
@@ -1736,29 +1703,15 @@ struct EditUserView: View {
         user.isSuperAdmin || displayedUser.isSuperAdmin || userStore.isOrganizationCreator(userId: user.id)
     }
 
-    /// Change Super Admin is only on the signed-in Super Admin's own profile.
-    /// Being the organisation creator is not enough once that role has been passed on.
+    /// Change Super Admin is only on the signed-in Super Admin's own profile (`canChangeSuperAdmin`): the company's creator
+    /// too, with no Super Admin mark stored.
     private var canOfferChangeSuperAdmin: Bool {
-        guard let me = userStore.currentUser, me.isSuperAdmin else { return false }
-        return me.id == user.id || me.id == displayedUser.id
+        userStore.canChangeSuperAdmin(on: user) || userStore.canChangeSuperAdmin(on: displayedUser)
     }
 
+    /// RULEBOOK 1.188.0 §11 `superAdminSuccessors`, by name. Only on the signed-in person's own profile.
     private var superAdminTransferCandidates: [AppUser] {
-        userStore.organizationUsers
-            .filter { candidate in
-                candidate.isStoredUserDocument &&
-                candidate.id != user.id &&
-                candidate.id != displayedUser.id &&
-                !candidate.permissions.operativeMode &&
-                (candidate.permissions.adminAccess || candidate.role == .admin) &&
-                candidate.passwordSet &&
-                candidate.isActive
-            }
-            .sorted {
-                let left = $0.fullName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? $0.email : $0.fullName
-                let right = $1.fullName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? $1.email : $1.fullName
-                return left.localizedCaseInsensitiveCompare(right) == .orderedAscending
-            }
+        userStore.superAdminSuccessors.filter { $0.id != user.id && $0.id != displayedUser.id }
     }
 
     private var pendingSuperAdminCandidate: AppUser? {
@@ -1768,9 +1721,8 @@ struct EditUserView: View {
     }
 
     private var pendingSuperAdminConfirmationMessage: String {
-        let name = pendingSuperAdminCandidate?.fullName.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let display = name.isEmpty ? (pendingSuperAdminCandidate?.email ?? "This administrator") : name
-        return "\(display) will become the Super Admin. You will stay an administrator. Other permission toggles stay as they are."
+        guard pendingSuperAdminUserId != nil else { return "" }
+        return CanonicalBusinessEngine.superAdminChangeMessage(pendingSuperAdminCandidate)
     }
 
     private func rosterDisplayName(_ candidate: AppUser) -> String {
@@ -1904,16 +1856,30 @@ struct EditUserView: View {
 
     private var identityDirty: Bool {
         guard canEditIdentityDetails else { return false }
-        let baseline = displayedUser
-        let f = editFirstName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let s = editSurname.trimmingCharacters(in: .whitespacesAndNewlines)
-        let e = editEmail.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let m = editMobile.trimmingCharacters(in: .whitespacesAndNewlines)
-        let origM = baseline.mobileNumber?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return f != baseline.firstName.trimmingCharacters(in: .whitespacesAndNewlines) ||
-            s != baseline.surname.trimmingCharacters(in: .whitespacesAndNewlines) ||
-            e != baseline.email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ||
-            m != origM
+        return identityDraft != UserIdentityDraft(openedUser)
+    }
+
+    private var nameHereDirty: Bool {
+        let opened = UserIdentityDraft(openedUser)
+        return identityDraft.firstName != opened.firstName || identityDraft.surname != opened.surname
+    }
+
+    /// The four contact boxes as on screen.
+    private var identityDraft: UserIdentityDraft {
+        UserIdentityDraft(firstName: editFirstName, surname: editSurname, email: editEmail, mobile: editMobile)
+    }
+
+    /// The line manager boxes as they stand are what is stored: they were just saved, or just filled again.
+    private func openedTakesLineManagerBoxes() {
+        openedUser.setLineManagerUserIds(Array(selectedLineManagerUserIds).sorted())
+        openedUser.hasNoLineManager = hasNoLineManagerDraft
+    }
+
+    /// The rate (or type) on the boxes was just saved, while the page stays open for something that was not.
+    private func openedTakesPay(_ change: (inout AppUser) -> Void) {
+        var seed = payDraftSeed ?? openedUser
+        change(&seed)
+        payDraftSeed = seed
     }
 
     /// Manager accounts turn Admin Access on through Change user type, not this switch.
@@ -1941,7 +1907,7 @@ struct EditUserView: View {
 
     private var annualLeaveAccessDirty: Bool {
         guard shouldShowAnnualLeaveAccessToggle else { return false }
-        return annualLeaveEnabledDraft != displayedUser.annualLeaveEnabled
+        return annualLeaveEnabledDraft != openedUser.annualLeaveEnabled
     }
 
     private var annualLeaveAllowanceCopy: CanonicalBusinessEngine.CanonicalAnnualLeaveAllowanceCopy {
@@ -1958,6 +1924,15 @@ struct EditUserView: View {
         VStack(alignment: .leading, spacing: 8) {
             ManageUserSectionTitle(text: annualLeaveAllowanceCopy.toggleTitle)
             ManageUserCard {
+                if displayedUser.detailsNotReadHere {
+                    // 1.195.0: this company's leave settings for somebody of another company, "…" or "Not loaded".
+                    Text(displayedUser.detailShown(nil, empty: ""))
+                        .font(.caption)
+                        .foregroundStyle(ManageUserProfilePalette.textSecondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(14)
+                        .accessibilityIdentifier("editUser.leaveSettingsNotRead")
+                } else {
                 ManageUserPermissionToggleRow(
                     iconName: "calendar.badge.clock",
                     iconBackground: ManageUserProfilePalette.chipBlueBg,
@@ -1972,13 +1947,14 @@ struct EditUserView: View {
                     .foregroundStyle(ManageUserProfilePalette.textSecondary)
                     .padding(.horizontal, 14)
                     .padding(.bottom, 12)
+                }
             }
         }
     }
 
     private var shouldShowAnnualLeaveEntitlementSection: Bool {
         guard userStore.canEditTargetUserPermissions(displayedUser) else { return false }
-        guard annualLeaveEnabledDraft else { return false }
+        guard annualLeaveEnabledDraft, !displayedUser.detailsNotReadHere else { return false }
         // Every level, as web (17 Nov owner bug: admins and the Super Admin had no allowance fields on iPhone).
         return draftHasUserLevel
     }
@@ -2052,8 +2028,7 @@ struct EditUserView: View {
     /// RULEBOOK 1.13.0 §4.4: an admin changed the start date the leave year joined is pro rata from.
     private var employmentStartDateDirty: Bool {
         guard canUseAdminAccountTools else { return false }
-        let stored = (userStore.rosterRow(for: user.id) ?? user).employmentStartDate ?? ""
-        return employmentStartDateDraft != stored
+        return employmentStartDateDraft != (openedUser.employmentStartDate ?? "")
     }
 
     private var employmentStartDateBinding: Binding<Date> {
@@ -2198,8 +2173,40 @@ struct EditUserView: View {
         return changeUserTypeDraft == .administrator && (currentKind == .manager || currentKind == .operative)
     }
 
+    /// Somebody whose own company is another one, as the user type rules read them: with the switches of this company.
+    private func userTypeSubjectHere(_ stored: AppUser) -> [String: Any]? {
+        userTypeSwitchesHere.map {
+            OrgMembershipSwitches.subject(["role": stored.role.rawValue, "isSuperAdmin": stored.isSuperAdmin], holding: $0)
+        }
+    }
+
+    private static func rulebookLevel(of kind: ManagedAccountKind) -> RulebookPermissionLevel {
+        kind == .administrator ? .admin : kind == .manager ? .manager : .operative
+    }
+
+    /// The sheet of somebody whose own company is another one starts from the switches of their membership here, read as it
+    /// opens. Nothing is saved while that has not been read. Everybody else: nothing to read.
+    private func readUserTypeSwitchesHere() async {
+        guard userStore.userTypeSwitchesNeedReading(userStore.rosterRow(for: user.id) ?? user) else { return }
+        isApplyingUserType = true
+        let read = await userStore.userTypeSwitches(userId: user.id)
+        isApplyingUserType = false
+        userTypeSwitchesUnread = read == .unread
+        userTypeChangeMessage = userTypeSwitchesUnread ? CanonicalBusinessEngine.companyDetailsUnreadMessage : nil
+        if case .here(let held) = read {
+            userTypeSwitchesHere = held
+            applyDraftsForChangeUserTypeSelection()
+        }
+    }
+
     private var changeUserTypeIsNoOp: Bool {
-        let currentKind = UserRoleTransitionPolicy.kind(for: permissions)
+        if userTypeSwitchesUnread { return false }
+        let currentKind = UserRoleTransitionPolicy.kind(for: self.permissions)
+        var permissions = self.permissions
+        if let here = userTypeSubjectHere(userStore.rosterRow(for: user.id) ?? user),
+           let kept = CanonicalBusinessEngine.accountTypePermissions(kind: Self.rulebookLevel(of: currentKind), previous: here) {
+            permissions = permissions.applying(kept)
+        }
         if changeUserTypeDraft != currentKind { return false }
         switch changeUserTypeDraft {
         case .operative:
@@ -2227,7 +2234,7 @@ struct EditUserView: View {
         let stored = userStore.rosterRow(for: user.id) ?? user
         if let kept = CanonicalBusinessEngine.accountTypePermissions(
             kind: level,
-            previous: CanonicalBusinessEngine.permissionSubject(
+            previous: userTypeSubjectHere(stored) ?? CanonicalBusinessEngine.permissionSubject(
                 permissions: stored.permissions,
                 role: stored.role.rawValue,
                 isSuperAdmin: stored.isSuperAdmin
@@ -2306,7 +2313,15 @@ struct EditUserView: View {
     }
 
     private var employmentTypeChanged: Bool {
-        employmentTypeDraft != payBaselineUser.employmentType
+        let stored = payBaselineUser
+        return employmentTypeDraft != stored.employmentType || (employmentTypeChosen && stored.employmentTypeNotChosenHere)
+    }
+
+    /// The type as the row shows it: the choice made here, else what this company stores ("Not set" for somebody whose own
+    /// company is another one and nobody chose one here).
+    private var employmentTypeRowValue: String {
+        let stored = payBaselineUser
+        return employmentTypeChanged || stored.otherCompanyPay == nil ? employmentTypeDraft.title : stored.employmentTypeTitle()
     }
 
     private var shouldConfirmEmploymentTypeChange: Bool {
@@ -2317,7 +2332,8 @@ struct EditUserView: View {
     }
 
     private var employmentTransitionSummary: String {
-        CanonicalBusinessEngine.employmentEffectiveLabel(
+        if displayedUser.employmentTypeNotChosenHere { return CanonicalBusinessEngine.employmentTypeNotSetLabel }
+        return CanonicalBusinessEngine.employmentEffectiveLabel(
             employmentType: displayedUser.employmentType.rawValue,
             transitionFrom: displayedUser.employmentTypeTransitionFrom?.rawValue,
             effectiveAt: displayedUser.employmentTypeEffectiveAt
@@ -2333,29 +2349,31 @@ struct EditUserView: View {
     }
 
     private var hasChanges: Bool {
+        if editsNameAndQualificationsOnly { return nameHereDirty }
         if canUseAdminAccountTools && !isViewingSuperAdminProfile && accountTypeRepair != nil { return true }
         if employmentStartDateDirty { return true }
+        if invitationHere?.unsaved.isEmpty == false { return true }
         let dayRateEligible = permissions.operativeMode || permissions.manager || permissions.adminAccess
         let trimmedTradeP = tradePresetRaw.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedTradeC = tradeCustomText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let origTradeP = user.tradeTypePreset?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let origTradeC = user.tradeTypeCustom?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let origTradeP = openedUser.tradeTypePreset?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let origTradeC = openedUser.tradeTypeCustom?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let tradeChanged = dayRateEligible && (trimmedTradeP != origTradeP || trimmedTradeC != origTradeC)
         let billingChanged = canViewTaxIds && taxIdsRead == .ready && (vatDraft.isDirty || utrDraft.isDirty)
-        // RULEBOOK 1.26.1 §8: against the editor's record while `privatePay` is on; the opened row as before while off.
-        let payrollRateDirty = isPayrollRateDirty(versus: payRecord.map { user.withPayFields(of: $0) } ?? user)
+        // RULEBOOK 1.26.1 §8: against the record the pay boxes were filled from.
+        let payrollRateDirty = isPayrollRateDirty(versus: payBaselineUser)
         let operativeProfileChanged = (permissions.operativeMode || permissions.manager || permissions.adminAccess) && (
-            LineManagerRulebook.selectionChanged(selectedLineManagerUserIds, from: user, roster: userStore.unfoldedOrganizationUsers) ||
-            hasNoLineManagerDraft != user.hasNoLineManager ||
+            LineManagerRulebook.selectionChanged(selectedLineManagerUserIds, from: openedUser, roster: userStore.unfoldedOrganizationUsers) ||
+            hasNoLineManagerDraft != openedUser.hasNoLineManager ||
             payrollRateDirty
         )
         let staffDayRateChanged = !permissions.operativeMode && (permissions.manager || permissions.adminAccess)
             && payrollRateDirty
-        let permissionsDirty = !isViewingSuperAdminProfile && permissions != user.permissions
+        let permissionsDirty = !isViewingSuperAdminProfile && permissions != permissionsBaseline
         if canUseAdminAccountTools {
             return identityDirty ||
                 permissionsDirty ||
-                isActive != user.isActive ||
+                isActive != openedUser.isActive ||
                 operativeProfileChanged ||
                 staffDayRateChanged ||
                 tradeChanged ||
@@ -2369,8 +2387,8 @@ struct EditUserView: View {
         }
         if isManagerOperativeOnly && !isViewingSuperAdminProfile && (user.permissions.operativeMode || user.role == .operative) {
             return identityDirty ||
-                permissions.materials != user.permissions.materials ||
-                permissions.siteAudit != user.permissions.siteAudit ||
+                permissions.materials != permissionsBaseline.materials ||
+                permissions.siteAudit != permissionsBaseline.siteAudit ||
                 tradeChanged ||
                 employmentTypeChanged ||
                 annualLeaveAccessDirty ||
@@ -2380,9 +2398,20 @@ struct EditUserView: View {
         return false
     }
 
-    /// Rulebook `canViewSensitiveProfile` for this subject. False shows "Held by admin" and reads nothing.
+    /// Rulebook `sensitiveProfileBoxesShown` for this subject. False shows "Held by admin" and reads nothing.
     private var canViewTaxIds: Bool {
-        userStore.canViewSensitiveProfile(of: user.id)
+        userStore.sensitiveProfileBoxesShown(
+            of: user.id, homeOrganizationId: displayedUser.storedOrganizationId,
+            organizationId: firebaseBackend.currentOrganization?.firestoreDocumentId
+        )
+    }
+
+    /// RULEBOOK 1.187.0 (91): their own company is another one, so the numbers cannot be read here: no rows at all.
+    private var taxIdRowsLeftOut: Bool {
+        userStore.sensitiveProfileKeptByOwnCompany(
+            of: user.id, homeOrganizationId: displayedUser.storedOrganizationId,
+            organizationId: firebaseBackend.currentOrganization?.firestoreDocumentId
+        )
     }
 
     private func loadTaxIds() async {
@@ -2480,7 +2509,8 @@ struct EditUserView: View {
     /// (`lineManagerSelectedIds`), as the draft starts — so an untouched picker never counts as a change.
     private var lineManagerBaselineRow: [String: Any] {
         var baseline = displayedUser
-        let ids = LineManagerRulebook.selectedIds(for: userStore.rosterRow(for: user.id) ?? user, roster: userStore.unfoldedOrganizationUsers)
+        let ids = LineManagerRulebook.selectedIds(for: openedUser, roster: userStore.unfoldedOrganizationUsers)
+        baseline.hasNoLineManager = openedUser.hasNoLineManager
         baseline.setLineManagerUserIds(Array(ids).sorted())
         if !ids.isEmpty { baseline.hasNoLineManager = false }
         return baseline.lineManagerAccessRow
@@ -2517,7 +2547,7 @@ struct EditUserView: View {
             showingQualificationsEditor: $showingQualificationsEditor,
             operativeForQualificationsEditor: $operativeForQualificationsEditor,
             linkedOperative: linkedOperativeForUser,
-            canEditPermissionsMatrix: canEditPermissionsMatrix,
+            canEditPermissionsMatrix: canEditPermissionsMatrix || editsNameAndQualificationsOnly,
             operativeStore: operativeStore,
             firebaseBackend: firebaseBackend,
             userStore: userStore,
@@ -2529,7 +2559,11 @@ struct EditUserView: View {
             onDelete: deleteUser,
             onDeactivate: toggleActiveStatus,
             onPersistEdits: { dayRateAt, employmentAt in
-                Task { await runPersistUserEdits(dayRateEffectiveAt: dayRateAt, employmentTypeEffectiveAt: employmentAt) }
+                Task {
+                    await PersonSave.$organizationId.withValue(firebaseBackend.currentOrganization?.firestoreDocumentId) {
+                        await runPersistUserEdits(dayRateEffectiveAt: dayRateAt, employmentTypeEffectiveAt: employmentAt)
+                    }
+                }
             },
             onUploadProfilePhoto: { image in
                 Task { await uploadPickedProfilePhoto(image) }
@@ -2599,6 +2633,19 @@ struct EditUserView: View {
                         .padding(.top, 12)
                         .accessibilityIdentifier("editUser.accountTypeOutOfSync")
                 }
+                if invitationHere?.unsaved.isEmpty == false {
+                    // RULEBOOK 1.195.0 §11 `memberDetailsFromInvitation`: Save keeps them.
+                    Label(CanonicalBusinessEngine.memberDetailsFromInvitationMessage, systemImage: "exclamationmark.triangle.fill")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(Color.orange)
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.orange.opacity(0.12))
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .padding(.horizontal, PPMetrics.screenGutter)
+                        .padding(.top, 12)
+                        .accessibilityIdentifier("editUser.detailsFromInvitation")
+                }
                 if payRecordLoading {
                     // RULEBOOK 1.26.1 §8: with `privatePay` on, nothing is edited or saved before the starting record.
                     HStack(spacing: 8) {
@@ -2612,13 +2659,18 @@ struct EditUserView: View {
                     .padding(.top, 12)
                     .accessibilityIdentifier("editUser.payLoading")
                 }
-                editUserFormSections
-                    .disabled(payRecordLoading)
+                if editsNameAndQualificationsOnly {
+                    nameAndQualificationsSections
+                } else {
+                    editUserFormSections
+                        .disabled(payRecordLoading)
+                }
             }
         }
         .onAppear(perform: syncEditUserDraftsFromStore)
         .onAppear(perform: followStoredPermissionsIfDraftUnchanged)
         .task(id: "\(user.id)#\(payLoadGate.generation)") { await refreshPayFromPayProfile() }
+        .task(id: "\(user.id)#\(displayedUser.detailsNotReadHere)") { await takeDetailsHere() }
         // RULEBOOK 1.26.1 §8: a switch change re-reads the `CanonicalBusinessEngine.payEditorStartingValues` record.
         .onReceive(NotificationCenter.default.publisher(for: .securitySwitchesDidChange)) { _ in
             payLoadGate.switchChanged()
@@ -2647,12 +2699,13 @@ struct EditUserView: View {
         if let saveErrorMessage, !saveErrorMessage.isEmpty { return saveErrorMessage }
         if let lineManagerRequiredMessage { return lineManagerRequiredMessage }
         if let payRateFieldError, !payRateFieldError.isEmpty { return payRateFieldError }
-        return nil
+        // The page with the name and the qualifications only shows none of those details and saves none.
+        return editsNameAndQualificationsOnly ? nil : displayedUser.detailsHereError
     }
 
     @ViewBuilder
     private var editUserSaveFooter: some View {
-        if canEditPermissionsMatrix, hasChanges || editUserSaveBlockingMessage != nil {
+        if canEditPermissionsMatrix || editsNameAndQualificationsOnly, hasChanges || editUserSaveBlockingMessage != nil {
             VStack(alignment: .leading, spacing: 8) {
                 if let message = editUserSaveBlockingMessage {
                     Text(message)
@@ -2726,10 +2779,56 @@ struct EditUserView: View {
         .padding(.bottom, 32)
     }
 
+    /// The page for `editsNameAndQualificationsOnly`: the same two rows, each where the whole page has it.
+    private var nameAndQualificationsSections: some View {
+        VStack(spacing: 18) {
+            userInfoHeader
+            VStack(alignment: .leading, spacing: 8) {
+                ManageUserSectionTitle(text: "User details")
+                ManageUserCard {
+                    VStack(spacing: 0) {
+                        ManageUserNameEditRow(firstName: $editFirstName, surname: $editSurname)
+                        nameHereNote
+                    }
+                }
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                ManageUserSectionTitle(text: operativeSetupSectionTitle)
+                ManageUserCard { qualificationsRow }
+            }
+        }
+        .padding(.horizontal, 18)
+        .padding(.bottom, 32)
+    }
+
+    /// Whose name it is, or why it cannot be changed.
+    private var nameHereNote: some View {
+        Text(userStore.canEditName(of: displayedUser)
+             ? "The name \(firebaseBackend.currentOrganization?.name ?? "this company") uses for them. Their other companies keep their own."
+             : CanonicalBusinessEngine.memberNameRefusedMessage)
+            .font(.system(size: 11))
+            .foregroundStyle(ManageUserProfilePalette.textSecondary)
+            .padding(.horizontal, 14)
+            .padding(.bottom, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var qualificationsRow: some View {
+        ManageUserNavigationSubtitleRow(
+            iconName: "graduationcap.fill",
+            iconBackground: ManageUserProfilePalette.chipBlueBg,
+            iconForeground: ManageUserProfilePalette.chipBlueFg,
+            title: "Qualifications",
+            subtitle: openingQualificationsEditor ? "Opening…" : "Manage assigned qualifications",
+            action: { openQualificationsEditor() }
+        )
+        .disabled(openingQualificationsEditor)
+    }
+
     @ViewBuilder
     private var editUserBillingAndTimesheetsSections: some View {
         // RULEBOOK 1.34.0 §8, §11: a ghost has no timesheets and no tax ids.
-        if !isGhostProfile && (canEditPermissionsMatrix || canViewTaxIds) {
+        if !isGhostProfile && !taxIdRowsLeftOut && (canEditPermissionsMatrix || canViewTaxIds) {
             VStack(alignment: .leading, spacing: 8) {
                 ManageUserSectionTitle(text: "Employment & timesheets")
                 billingDetailsCard
@@ -2753,7 +2852,7 @@ struct EditUserView: View {
                 )
         }
         ToolbarItem(placement: .navigationBarTrailing) {
-            if canEditPermissionsMatrix {
+            if canEditPermissionsMatrix || editsNameAndQualificationsOnly {
                 Button("Save") { saveChanges() }
                     .accessibilityIdentifier("editUser.save")
                     .font(.system(size: 13, weight: .semibold))
@@ -2773,6 +2872,12 @@ struct EditUserView: View {
         guard !didSyncIdentityDrafts else { return }
         didSyncIdentityDrafts = true
         let u = userStore.rosterRow(for: user.id) ?? user
+        openedUser = u
+        isActive = u.isActive
+        tradePresetRaw = u.tradeTypePreset ?? ""
+        tradeCustomText = u.tradeTypeCustom ?? ""
+        employmentStartDateDraft = u.employmentStartDate ?? ""
+        if payDraftSeed == nil { dayRateText = Self.formatPayrollRateText(user: u) }
         editFirstName = u.firstName
         editSurname = u.surname
         editEmail = u.email
@@ -2787,6 +2892,7 @@ struct EditUserView: View {
         remainingLeaveText = remaining
         baselineRemainingText = remaining
         employmentTypeDraft = u.employmentType
+        employmentTypeChosen = false
         vatDraft.reset(saved: vatDraft.saved)
         utrDraft.reset(saved: utrDraft.saved)
         hasNoLineManagerDraft = u.hasNoLineManager
@@ -2794,6 +2900,62 @@ struct EditUserView: View {
         // selects that person's one picker option.
         selectedLineManagerUserIds = LineManagerRulebook.selectedIds(for: u, roster: userStore.unfoldedOrganizationUsers)
         selectedAssignedManagerUserId = u.assignedManagerUserId
+    }
+
+    /// 1.195.0 §11: this company's own details of somebody whose own company is another one, once they are read; a box
+    /// changed here stays as typed. Then, for an admin, what was typed when they were invited, for Save to keep.
+    private func takeDetailsHere() async {
+        let now = displayedUser
+        guard now.otherCompanyDetails?.read == .loaded else { return }
+        fillDetails(now.details, over: openedUser.details)
+        openedTakesDetails(now.details)
+        openedUser.otherCompanyDetails = now.otherCompanyDetails
+        guard invitationHere == nil, canUseAdminAccountTools, let found = await userStore.invitationDetails(of: now),
+              !Task.isCancelled, !isUpdating else { return }
+        fillDetails(found.filledIn, over: openedUser.details)
+        invitationHere = found
+    }
+
+    /// Puts `next` in every box that still shows `seed`.
+    private func fillDetails(_ next: PersonDetails, over seed: PersonDetails) {
+        func follow<T: Equatable>(_ draft: inout T, _ value: (PersonDetails) -> T) {
+            draft = PayEditorLoadGate.reseeded(draft: draft, seededWith: value(seed), record: value(next))
+        }
+        follow(&editMobile) { $0.mobileNumber ?? "" }
+        follow(&tradePresetRaw) { $0.tradeTypePreset ?? "" }
+        follow(&tradeCustomText) { $0.tradeTypeCustom ?? "" }
+        follow(&employmentStartDateDraft) { $0.employmentStartDate ?? "" }
+        follow(&annualLeaveEnabledDraft) { $0.annualLeaveEnabled }
+        follow(&annualLeaveDaysText) { EditUserView.formatAnnualLeaveDaysText($0.annualLeaveDaysPerYear) }
+        follow(&annualLeaveStartMonth) { $0.annualLeaveYearStartMonth }
+        follow(&annualLeaveEndMonth) { $0.annualLeaveYearEndMonth }
+        follow(&annualLeaveCarriesOver) { $0.annualLeaveCarriesOver }
+    }
+
+    private func openedTakesDetails(_ details: PersonDetails) {
+        openedUser.details = details
+        leaveEntitlementSeed = AnnualLeaveEntitlementDraft.seeded(from: openedUser, formatDays: EditUserView.formatAnnualLeaveDaysText)
+    }
+
+    /// The details as on the page; what it has no box for is as `base`.
+    private func detailsOnPage(over base: PersonDetails) -> PersonDetails {
+        func text(_ draft: String) -> String? {
+            let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        }
+        var details = base
+        details.mobileNumber = text(editMobile)
+        details.tradeTypePreset = text(tradePresetRaw)
+        details.tradeTypeCustom = text(tradeCustomText)
+        details.employmentStartDate = text(employmentStartDateDraft)
+        details.annualLeaveEnabled = annualLeaveEnabledDraft
+        if annualLeaveDaysText != EditUserView.formatAnnualLeaveDaysText(base.annualLeaveDaysPerYear) {
+            details.annualLeaveDaysPerYear = parsedAnnualLeaveDaysForSave() ?? -1
+        }
+        details.annualLeaveYearStartMonth = annualLeaveStartMonth
+        details.annualLeaveYearEndMonth = annualLeaveEndMonth
+        details.annualLeaveCarriesOver = annualLeaveCarriesOver
+        return details
     }
 
     private var changeUserTypeSheet: some View {
@@ -3084,6 +3246,11 @@ struct EditUserView: View {
     }
 
     private func applyChangeUserType() async {
+        if userTypeSwitchesUnread {
+            // Read again first; the next Apply saves what the sheet shows then.
+            await readUserTypeSwitchesHere()
+            return
+        }
         await MainActor.run {
             isApplyingUserType = true
             userTypeChangeMessage = nil
@@ -3187,7 +3354,10 @@ struct EditUserView: View {
                     permissionsBaseline = fresh.permissions
                     selectedLineManagerUserIds = LineManagerRulebook.selectedIds(for: fresh, roster: userStore.unfoldedOrganizationUsers)
                     selectedAssignedManagerUserId = fresh.assignedManagerUserId
+                    hasNoLineManagerDraft = fresh.hasNoLineManager
+                    openedTakesLineManagerBoxes()
                     isActive = fresh.isActive
+                    openedUser.isActive = fresh.isActive
                 }
                 if permissions.operativeMode {
                     Task { await loadDayRateHistory() }
@@ -3239,6 +3409,7 @@ struct EditUserView: View {
                                 .clipShape(Circle())
                                 .overlay(Circle().stroke(Color.white, lineWidth: 2.5))
                         }
+                        .accessibilityLabel("Change profile photo")
                         .accessibilityIdentifier("editUser.cameraFill")
                         .buttonStyle(.plain)
                         .disabled(isUploadingProfilePhoto)
@@ -3341,16 +3512,7 @@ struct EditUserView: View {
                             .disabled(!userStore.canEditName(of: displayedUser))
                         // RULEBOOK 1.82.0 §11 (`memberNameEditPlan`): the name edited here is always this company's
                         // own name for them (their other companies keep their own).
-                        Group {
-                            Text(userStore.canEditName(of: displayedUser)
-                                 ? "The name \(firebaseBackend.currentOrganization?.name ?? "this company") uses for them. Their other companies keep their own."
-                                 : CanonicalBusinessEngine.memberNameRefusedMessage)
-                                .font(.system(size: 11))
-                                .foregroundStyle(ManageUserProfilePalette.textSecondary)
-                                .padding(.horizontal, 14)
-                                .padding(.bottom, 8)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
+                        nameHereNote
                         if !isGhostProfile {
                         ManageUserCardDivider()
                         ManageUserDetailTextFieldRow(
@@ -3370,12 +3532,13 @@ struct EditUserView: View {
                             iconBackground: ManageUserProfilePalette.chipTealBg,
                             iconForeground: ManageUserProfilePalette.chipTealFg,
                             label: "Mobile number",
-                            placeholder: "Optional",
+                            placeholder: displayedUser.detailShown(nil, empty: "Optional"),
                             text: $editMobile,
                             keyboard: .phonePad,
                             contentType: .telephoneNumber,
                             autocapitalization: .never
                         )
+                        .disabled(displayedUser.detailsNotReadHere)
                         }
                     } else {
                         ManageUserDetailStaticRow(
@@ -3400,10 +3563,7 @@ struct EditUserView: View {
                             iconBackground: ManageUserProfilePalette.chipTealBg,
                             iconForeground: ManageUserProfilePalette.chipTealFg,
                             label: "Mobile number",
-                            value: {
-                                if let mobileNumber = displayedUser.mobileNumber, !mobileNumber.isEmpty { return mobileNumber }
-                                return "—"
-                            }()
+                            value: displayedUser.detailShown(displayedUser.mobileNumber, empty: "—")
                         )
                         }
                     }
@@ -3428,13 +3588,14 @@ struct EditUserView: View {
                     ManageUserCardDivider()
                     // RULEBOOK §8: employment type is pay (`canChangePersonPay`); 1.13.0 `canViewPersonPay` decides
                     // whether it is shown at all. 1.34.0 §11: a ghost is always self-employed — not shown.
-                    if isGhostProfile || !userStore.canViewPay(of: displayedUser, context: .profile) {
+                    if isGhostProfile || !userStore.canViewPay(of: displayedUser, context: .profile, asksCompany: false) {
                         EmptyView()
                     } else if canEditPermissionsMatrix && userStore.canChangePay(of: displayedUser) {
                         Menu {
                             ForEach(EmploymentType.allCases) { type in
                                 Button(type.title) {
                                     employmentTypeDraft = type
+                                    employmentTypeChosen = true
                                     employmentTypeConfirmationAccepted = false
                                     payRateFieldError = nil
                                 }
@@ -3446,7 +3607,7 @@ struct EditUserView: View {
                                 iconBackground: ManageUserProfilePalette.chipBlueBg,
                                 iconForeground: ManageUserProfilePalette.chipBlueFg,
                                 label: "Employment type",
-                                value: employmentTypeDraft.title
+                                value: employmentTypeRowValue
                             )
                         }
                         .accessibilityIdentifier("editUser.briefcaseFill")
@@ -3457,7 +3618,7 @@ struct EditUserView: View {
                             iconBackground: ManageUserProfilePalette.chipBlueBg,
                             iconForeground: ManageUserProfilePalette.chipBlueFg,
                             label: "Employment type",
-                            value: employmentTypeDraft.title
+                            value: employmentTypeRowValue
                         )
                     }
                     if !isGhostProfile {
@@ -3483,9 +3644,9 @@ struct EditUserView: View {
                     lineManagerPickRow
                     ManageUserCardDivider()
                 }
-                if userStore.canViewPay(of: displayedUser, context: .profile), let payChangedElsewhere {
+                if userStore.canViewPay(of: displayedUser, context: .profile, asksCompany: false), let payChangedElsewhere {
                     // RULEBOOK 1.184.0 §8 (P811): their rate is another company's, so it is not shown; this says where it
-                    // is changed.
+                    // is changed. 1.189.0: or that their pay here could not be read, so none is shown or saved.
                     ManageUserDetailStaticRow(
                         iconName: "sterlingsign",
                         iconBackground: ManageUserProfilePalette.chipCoralBg,
@@ -3495,8 +3656,12 @@ struct EditUserView: View {
                     )
                     .accessibilityIdentifier("editUser.payChangedElsewhere")
                     ManageUserCardDivider()
-                } else if userStore.canViewPay(of: displayedUser, context: .profile) {
-                ManageUserDayRateEditRow(dayRateText: payRateFieldText, currencySymbol: localeCurrencySymbol())
+                } else if userStore.canViewPay(of: displayedUser, context: .profile, asksCompany: false) {
+                ManageUserDayRateEditRow(
+                    dayRateText: payRateFieldText,
+                    currencySymbol: localeCurrencySymbol(),
+                    isHourly: payRecordLoading ? nil : UserStore.storedPay(of: payBaselineUser).basis == "hourly"
+                )
                     .onChange(of: dayRateText) { _, newValue in
                         payRateFieldError = nil
                         guard employmentTypeDraft == .paye else { return }
@@ -3520,22 +3685,14 @@ struct EditUserView: View {
                 ManageUserCardDivider()
                 }
                 tradeTypePickSection
-                if userStore.canViewPay(of: displayedUser, context: .profile), (permissions.operativeMode || permissions.manager || permissions.adminAccess) && !dayRateHistory.isEmpty {
+                if userStore.canViewPay(of: displayedUser, context: .profile, asksCompany: false), (permissions.operativeMode || permissions.manager || permissions.adminAccess) && !dayRateHistory.isEmpty {
                     ManageUserCardDivider()
                     dayRateHistoryChromeBlock
                 }
                 if canEditPermissionsMatrix,
                    permissions.operativeMode || permissions.manager || permissions.adminAccess {
                     ManageUserCardDivider()
-                    ManageUserNavigationSubtitleRow(
-                        iconName: "graduationcap.fill",
-                        iconBackground: ManageUserProfilePalette.chipBlueBg,
-                        iconForeground: ManageUserProfilePalette.chipBlueFg,
-                        title: "Qualifications",
-                        subtitle: openingQualificationsEditor ? "Opening…" : "Manage assigned qualifications",
-                        action: { openQualificationsEditor() }
-                    )
-                    .disabled(openingQualificationsEditor)
+                    qualificationsRow
                 }
             }
         }
@@ -3657,6 +3814,11 @@ struct EditUserView: View {
         }
     }
 
+    private var tradeRowValue: String {
+        let trade = StaffTradeType.displayLabel(presetRaw: tradePresetRaw, custom: tradeCustomText)
+        return displayedUser.detailShown(trade == "—" ? nil : trade, empty: trade)
+    }
+
     private var tradeTypePickSection: some View {
         VStack(alignment: .leading, spacing: 0) {
             Menu {
@@ -3675,11 +3837,12 @@ struct EditUserView: View {
                     iconBackground: ManageUserProfilePalette.chipPinkBg,
                     iconForeground: ManageUserProfilePalette.chipPinkFg,
                     label: "Trade type",
-                    value: StaffTradeType.displayLabel(presetRaw: tradePresetRaw, custom: tradeCustomText)
+                    value: tradeRowValue
                 )
             }
             .accessibilityIdentifier("editUser.menu")
             .buttonStyle(.plain)
+            .disabled(displayedUser.detailsNotReadHere)
 
             if tradePresetRaw == StaffTradeType.other.rawValue {
                 TextField("Enter trade name", text: $tradeCustomText)
@@ -3695,18 +3858,18 @@ struct EditUserView: View {
 
     private var dayRateHistoryChromeBlock: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Previous day rates")
+            Text("Previous rates")
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(ManageUserProfilePalette.textSecondary)
                 .padding(.horizontal, 14)
                 .padding(.top, 8)
             ForEach(dayRateHistory) { entry in
                 HStack {
-                    Text(entry.effectiveAt.formatted(date: .abbreviated, time: .omitted))
+                    Text(entry.effectiveAt.organizationText(date: .abbreviated, time: .omitted))
                         .font(.system(size: 11))
                         .foregroundStyle(ManageUserProfilePalette.textSecondary)
                     Spacer()
-                    Text(entry.dayRate.map { "\(localeCurrencySymbol())\(String(format: "%.2f", $0))" } ?? "Not set")
+                    Text(entry.dayRate.map { "\(localeCurrencySymbol())\(String(format: "%.2f", $0))\(entry.payBasis == "hourly" ? "/hr" : "/day")" } ?? "Not set")
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(ManageUserProfilePalette.textPrimary)
                 }
@@ -3733,7 +3896,8 @@ struct EditUserView: View {
     
     /// Whether this screen shows the person's previous rates at all (the gate `loadDayRateHistory` has always used).
     private var showsDayRateHistory: Bool {
-        permissions.operativeMode || permissions.manager || permissions.adminAccess
+        guard !editsNameAndQualificationsOnly else { return false }
+        return permissions.operativeMode || permissions.manager || permissions.adminAccess
     }
 
     /// RULEBOOK 1.36.0 §8: every users id of the person (their own, the stored former and same-email ids).
@@ -3808,12 +3972,14 @@ struct EditUserView: View {
         return LastActiveText.format(t)
     }
 
+    /// RULEBOOK §8: a rate or type starts at midnight of the day in the organisation's zone, never the phone's. On a phone
+    /// east of the company its own midnight is still the company's day before.
     private func calendarStartOfDay(_ date: Date) -> Date {
-        Calendar.current.startOfDay(for: date)
+        CanonicalBusinessEngine.businessCalendar.startOfDay(for: date)
     }
 
     private func calendarStartOfTomorrow() -> Date {
-        let cal = Calendar.current
+        let cal = CanonicalBusinessEngine.businessCalendar
         let tomorrow = cal.date(byAdding: .day, value: 1, to: Date()) ?? Date()
         return cal.startOfDay(for: tomorrow)
     }
@@ -3839,13 +4005,14 @@ struct EditUserView: View {
     /// starting value and every save baseline (`payBaselineUser`). While `privatePay` is on the form and Save wait for it
     /// (`payRecordLoading`), so no save runs on the pre-read value.
     private func refreshPayFromPayProfile() async {
+        guard !editsNameAndQualificationsOnly else { return }
         let started = payLoadGate.generation
         let before = userStore.rosterRow(for: user.id) ?? user
         let after = await userStore.refreshPayFromPayProfile(of: before)
         // A switch change since this read began starts a newer read; this one is dropped.
         guard !Task.isCancelled, payLoadGate.finish(generation: started) else { return }
-        let seed = payDraftSeed ?? before
-        payRecord = SecuritySwitchContext.privatePay || payChangedElsewhere != nil ? after : nil
+        let seed = payDraftSeed ?? openedUser
+        payRecord = SecuritySwitchContext.privatePay || after.otherCompanyPay != nil ? after : nil
         payDraftSeed = after
         dayRateText = PayEditorLoadGate.reseeded(
             draft: dayRateText,
@@ -3859,15 +4026,22 @@ struct EditUserView: View {
         )
     }
 
-    /// True while `privatePay` is on and the editor's starting record has not been read yet.
+    /// True while `privatePay` is on and the editor's starting record has not been read yet; for somebody whose own
+    /// company is another one also with it off (`payKeptInCompanyProfile`).
     private var payRecordLoading: Bool {
-        payLoadGate.isLoading(privatePay: SecuritySwitchContext.privatePay)
+        guard !editsNameAndQualificationsOnly else { return false }
+        return payLoadGate.isLoading(privatePay: OtherCompanyPay.keptInProfile(
+            displayedUser, organizationId: firebaseBackend.currentOrganization?.firestoreDocumentId
+        ))
     }
 
     /// RULEBOOK 1.184.0 §8, §11 (P811): "Change this in Sam's own company.", shown in place of the rate, or nil when the
-    /// rate is set here.
+    /// rate is set here. 1.189.0: `PAY_NOT_READ_MESSAGE` when this company's pay for somebody of another company could not be
+    /// read.
     private var payChangedElsewhere: String? {
-        userStore.payChangedElsewhereText(for: displayedUser)
+        if let elsewhere = userStore.payChangedElsewhereText(for: displayedUser) { return elsewhere }
+        guard let read = payRecord?.otherCompanyPay?.read, read != .known else { return nil }
+        return CanonicalBusinessEngine.payNotReadMessage
     }
 
     /// The rate field. Empty while the starting record is read for somebody of another company: the list of people can
@@ -3880,11 +4054,10 @@ struct EditUserView: View {
         return .constant("")
     }
 
-    /// The save baseline (RULEBOOK 1.26.1 §8): the stored person with the pay fields of the editor's record — the same
-    /// record the drafts started from. Without a record (switch off) the stored person, exactly as before.
+    /// The save baseline (RULEBOOK 1.26.1 §8): the stored person with the pay fields of the record the pay boxes were
+    /// filled from (`payDraftSeed`), so a rate or type a colleague saved meanwhile is no change made here.
     private var payBaselineUser: AppUser {
-        let stored = userStore.rosterRow(for: user.id) ?? user
-        return payRecord.map { stored.withPayFields(of: $0) } ?? stored
+        displayedUser.withPayFields(of: payDraftSeed ?? openedUser)
     }
 
     /// `payRateRequiredError` for the person as this save will leave them: the draft employment type and the rate on
@@ -3894,7 +4067,7 @@ struct EditUserView: View {
         let subject = payBaselineUser
         // The rate field is on the setup card; without it the person could not be given a rate here. 1.184.0: nor is a rate
         // asked for that is changed in another company.
-        guard showOperativeSetupCard, userStore.canViewPay(of: subject, context: .profile), userStore.canChangePay(of: subject),
+        guard showOperativeSetupCard, userStore.canViewPay(of: subject, context: .profile, asksCompany: false), userStore.canChangePay(of: subject),
               payChangedElsewhere == nil else { return nil }
         let stored = UserStore.storedPay(of: subject)
         let amount = isPayrollRateDirty(versus: subject) ? parseDayRate(dayRateText) : stored.amount
@@ -3904,15 +4077,16 @@ struct EditUserView: View {
             employmentType: employmentTypeDraft,
             payBasis: stored.basis,
             amount: amount,
-            opened: payDraftSeed ?? user,
-            openOrganizationId: firebaseBackend.currentOrganization?.firestoreDocumentId
+            opened: payDraftSeed ?? openedUser,
+            openOrganizationId: firebaseBackend.currentOrganization?.firestoreDocumentId,
+            typeChosen: employmentTypeChanged || !subject.employmentTypeNotChosenHere
         )
     }
 
     /// RULEBOOK 1.181.0 §4.2 `typedMoney`: why the rate on the field cannot be read ("1,25"), else nil. Nothing is saved
     /// while there is one. Only where the field is shown.
     private var payRateTypedMessage: String? {
-        guard showOperativeSetupCard, userStore.canViewPay(of: displayedUser, context: .profile) else { return nil }
+        guard showOperativeSetupCard, userStore.canViewPay(of: displayedUser, context: .profile, asksCompany: false) else { return nil }
         return typedDayRate(dayRateText).error
     }
 
@@ -3923,7 +4097,7 @@ struct EditUserView: View {
     }
 
     private func openQualificationsEditor() {
-        guard canEditPermissionsMatrix else { return }
+        guard canEditPermissionsMatrix || editsNameAndQualificationsOnly else { return }
         openingQualificationsEditor = true
         Task {
             let subject = userStore.rosterRow(for: user.id) ?? user
@@ -4019,7 +4193,7 @@ struct EditUserView: View {
                         iconBackground: ManageUserProfilePalette.chipPurpleBg,
                         iconForeground: ManageUserProfilePalette.chipPurpleFg,
                         title: "Change Super Admin",
-                        subtitle: "Pick another administrator to take over.",
+                        subtitle: CanonicalBusinessEngine.superAdminChangeSubtitle,
                         action: {
                             transferSuperAdminMessage = nil
                             pendingSuperAdminUserId = nil
@@ -4088,10 +4262,13 @@ struct EditUserView: View {
                         action: {
                             followStoredPermissionsIfDraftUnchanged()
                             changeUserTypeDraft = storedAccountKind(of: displayedUser)
+                            userTypeSwitchesHere = nil
+                            userTypeSwitchesUnread = false
                             applyDraftsForChangeUserTypeSelection()
                             userTypeChangeMessage = nil
                             showingPromoteToAdminConfirmation = false
                             showingChangeUserType = true
+                            Task { await readUserTypeSwitchesHere() }
                         }
                     )
                     .disabled(!smartCache.isOnline)
@@ -4155,10 +4332,8 @@ struct EditUserView: View {
             let success = await userStore.transferSuperAdmin(to: newOwner.id)
             await MainActor.run {
                 isTransferringSuperAdmin = false
-                let name = newOwner.fullName.trimmingCharacters(in: .whitespacesAndNewlines)
-                let display = name.isEmpty ? newOwner.email : name
                 transferSuperAdminMessage = success
-                    ? "✅ Ownership transferred. \(display) is now Super Admin."
+                    ? "✅ \(CanonicalBusinessEngine.superAdminChangedText(newOwner))"
                     : (userStore.errorMessage ?? "❌ Failed to transfer ownership.")
                 if success { dismiss() }
                 Feedback.saved(success)
@@ -4170,7 +4345,7 @@ struct EditUserView: View {
         NavigationStack {
             Group {
                 if superAdminTransferCandidates.isEmpty {
-                    Text("You need another administrator first.")
+                    Text(CanonicalBusinessEngine.superAdminSuccessorEmpty)
                         .font(.body)
                         .multilineTextAlignment(.center)
                         .foregroundStyle(ManageUserProfilePalette.textSecondary)
@@ -4219,10 +4394,11 @@ struct EditUserView: View {
                 isUpdatingActiveStatus = false
                 if ok {
                     isActive = newValue
+                    openedUser.isActive = newValue
                     activeStatusMessage = newValue ? "✅ User reactivated." : "✅ User deactivated."
                     dismiss()
                 } else {
-                    activeStatusMessage = userStore.errorMessage ?? "❌ Could not update status. Check connection or Firestore rules."
+                    activeStatusMessage = userStore.errorMessage ?? "❌ Could not update the status. Check your connection and try again."
                 }
                 Feedback.saved(ok)
             }
@@ -4474,7 +4650,25 @@ struct EditUserView: View {
         editPermissionRowsView(level: editPermissionLevel == .operative ? .manager : editPermissionLevel)
     }
 
+    /// The save of `editsNameAndQualificationsOnly`: the name this company uses. The qualifications have their own Save.
+    private func saveNameHere() {
+        isUpdating = true
+        Task {
+            // A box left alone keeps what a colleague saved meanwhile.
+            let name = identityDraft.applied(since: UserIdentityDraft(openedUser), onto: UserIdentityDraft(displayedUser))
+            let saved = await userStore.saveNameHere(of: displayedUser, firstName: name.firstName, surname: name.surname)
+            isUpdating = false
+            if saved {
+                dismiss()
+            } else {
+                saveErrorMessage = userStore.errorMessage ?? "Could not save these user changes. Please try again."
+            }
+            Feedback.saved(saved)
+        }
+    }
+
     private func saveChanges() {
+        if editsNameAndQualificationsOnly { return saveNameHere() }
         isUpdating = true
         Task {
             // RULEBOOK 1.33.0 §11: a line manager once set is changed only by an admin (`canChangeLineManager`,
@@ -4568,7 +4762,9 @@ struct EditUserView: View {
                 return
             }
 
-            await runPersistUserEdits(dayRateEffectiveAt: nil, employmentTypeEffectiveAt: nil)
+            await PersonSave.$organizationId.withValue(firebaseBackend.currentOrganization?.firestoreDocumentId) {
+                await runPersistUserEdits(dayRateEffectiveAt: nil, employmentTypeEffectiveAt: nil)
+            }
         }
     }
 
@@ -4585,11 +4781,11 @@ struct EditUserView: View {
         if employmentStartDateDirty { fields.append("employmentStartDate") }
         guard canEditPermissionsMatrix else { return fields }
         if !isViewingSuperAdminProfile {
+            let edited = UserPermissionsDraftMerge.applyingEdits(from: permissionsBaseline, to: permissions, onto: subjectUser.permissions)
             if canUseAdminAccountTools {
-                let edited = UserPermissionsDraftMerge.applyingEdits(from: permissionsBaseline, to: permissions, onto: subjectUser.permissions)
                 fields += UserPermissionsDraftMerge.changedFields(from: subjectUser.permissions, to: edited)
             } else if isManagerOperativeOnly {
-                fields += ["materials", "siteAudit"].filter { permissions.flag($0) != subjectUser.permissions.flag($0) }
+                fields += ["materials", "siteAudit"].filter { edited.flag($0) != subjectUser.permissions.flag($0) }
             }
         }
         if tradePresetChanged { fields.append("tradeTypePreset") }
@@ -4610,8 +4806,24 @@ struct EditUserView: View {
     private func runPersistUserEdits(dayRateEffectiveAt: Date?, employmentTypeEffectiveAt: Date?) async {
         await MainActor.run { isUpdating = true }
 
+        if let opened = invitationHere {
+            // 1.195.0 §11: asked again now. What somebody else set meanwhile stays, for every box not changed here.
+            guard let now = await userStore.invitationDetails(of: displayedUser, again: opened) else {
+                await MainActor.run {
+                    isUpdating = false
+                    saveErrorMessage = CanonicalBusinessEngine.memberDetailsNotLoadedMessage
+                }
+                return
+            }
+            fillDetails(now.filledIn, over: opened.filledIn)
+            openedTakesDetails(now.stored)
+            invitationHere = now
+        }
+
         // RULEBOOK 1.26.1 §8 (`CanonicalBusinessEngine.payEditorStartingValues`): the baseline is the editor's record.
+        // `subjectUser` is the person as stored now; what was changed here is asked against `opened`.
         let subjectUser = payBaselineUser
+        let opened = openedUser
         // The person's own `operatives` row (`personDedupeKey`): a ghost's empty email never picks another
         // no-email row, so its rate history is never filed under someone else's row (RULEBOOK 1.34.0).
         let linkedOpId = operativeStore.operativeRow(for: subjectUser)?.id
@@ -4619,11 +4831,11 @@ struct EditUserView: View {
         let dayRateEligible = permissions.operativeMode || permissions.manager || permissions.adminAccess
         let trimmedP = tradePresetRaw.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedC = tradeCustomText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let origP = subjectUser.tradeTypePreset?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let origC = subjectUser.tradeTypeCustom?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let origP = opened.tradeTypePreset?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let origC = opened.tradeTypeCustom?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let tradeDirty = dayRateEligible && (trimmedP != origP || trimmedC != origC)
         if canEditPermissionsMatrix && tradeDirty, let tradeError = CanonicalBusinessEngine.editUserTradeError(
-            before: (subjectUser.tradeTypePreset, subjectUser.tradeTypeCustom),
+            before: (opened.tradeTypePreset, opened.tradeTypeCustom),
             after: (tradePresetRaw, tradeCustomText)
         ) {
             await MainActor.run {
@@ -4640,7 +4852,31 @@ struct EditUserView: View {
             tradeCustomChanged: tradeDirty && trimmedC != origC,
             employmentTypeEffectiveAt: employmentTypeEffectiveAt
         )
-        if let refusal = await userStore.otherCompanyEditRefusal(of: subjectUser, changedFields: changedAccountFields) {
+        let emailChanged = canEditIdentityDetails && identityDirty && !isGhostProfile
+            && StaffEmailIdentity.emailKey(editEmail) != StaffEmailIdentity.emailKey(opened.email)
+        let mobileChanged = canEditIdentityDetails && identityDraft.mobile != UserIdentityDraft(opened).mobile
+        // RULEBOOK 1.187.0 §11 (92): somebody of another company keeps the email of their own company.
+        if let refusal = await userStore.otherCompanyEditRefusal(of: subjectUser, changedFields: changedAccountFields + (emailChanged ? ["email"] : []) + (mobileChanged ? ["mobileNumber"] : [])) {
+            await MainActor.run {
+                isUpdating = false
+                saveErrorMessage = refusal
+            }
+            return
+        }
+        // RULEBOOK 1.188.0 §9 (136): more than 365 days of leave is refused before anything is written, never cut.
+        if canEditPermissionsMatrix, annualLeaveEntitlementDirty,
+           leaveEntitlementDraft.editedFields(since: leaveEntitlementSeed).contains(AnnualLeaveEntitlementDraft.daysField),
+           let refusal = CanonicalBusinessEngine.personLeaveDaysRefusal(typed: annualLeaveDaysText) {
+            await MainActor.run {
+                isUpdating = false
+                saveErrorMessage = refusal
+            }
+            return
+        }
+        // RULEBOOK 1.186.0 §11 `newEmailRefusal`: within one company an email belongs to one user. Nothing is written then.
+        if emailChanged, let refusal = await userStore.newEmailRefusal(
+            for: displayedUser, firstName: editFirstName, surname: editSurname, email: editEmail
+        ) {
             await MainActor.run {
                 isUpdating = false
                 saveErrorMessage = refusal
@@ -4680,11 +4916,11 @@ struct EditUserView: View {
                     linkedOperativeUUID: linkedOpId
                 )
             } else if isManagerOperativeOnly && (subjectUser.permissions.operativeMode || subjectUser.role == .operative),
-                      (permissions.materials != subjectUser.permissions.materials || permissions.siteAudit != subjectUser.permissions.siteAudit) {
+                      (editedPermissions.materials != subjectUser.permissions.materials || editedPermissions.siteAudit != subjectUser.permissions.siteAudit) {
                 didPersistPermissions = true
                 var merged = subjectUser.permissions
-                merged.materials = permissions.materials
-                merged.siteAudit = permissions.siteAudit
+                merged.materials = editedPermissions.materials
+                merged.siteAudit = editedPermissions.siteAudit
                 merged.skills = false
                 permissionsSuccess = await userStore.updateUserPermissions(
                     userId: user.id,
@@ -4711,16 +4947,18 @@ struct EditUserView: View {
         }
 
         var activeSuccess = true
-        if (canUseAdminAccountTools || canManageThisOperative) && !isViewingSuperAdminProfile && isActive != subjectUser.isActive {
+        let activeChanged = isActive != opened.isActive
+        if (canUseAdminAccountTools || canManageThisOperative) && !isViewingSuperAdminProfile && activeChanged {
             activeSuccess = await userStore.updateUserActiveStatus(for: subjectUser, isActive: isActive)
+            if activeSuccess { openedUser.isActive = isActive }
         }
 
         var operativeDetailsSuccess = true
         // Both sides read through `lineManagerSelectedIds`, so an untouched picker never rewrites the stored ids.
         let managerAssignmentChanged = LineManagerRulebook.selectionChanged(
-            selectedLineManagerUserIds, from: subjectUser, roster: userStore.unfoldedOrganizationUsers
+            selectedLineManagerUserIds, from: opened, roster: userStore.unfoldedOrganizationUsers
         )
-        let hasNoLineManagerChanged = hasNoLineManagerDraft != subjectUser.hasNoLineManager
+        let hasNoLineManagerChanged = hasNoLineManagerDraft != opened.hasNoLineManager
         // A text that cannot be read is refused before this point (`payRateTypedMessage`); it never becomes "no rate".
         let operativeDayRateChanged = typedDayRate(dayRateText).error == nil && isPayrollRateDirty(versus: subjectUser)
         let operativeProfileChanged =
@@ -4761,6 +4999,10 @@ struct EditUserView: View {
                 // RULEBOOK 1.33.0 §11: an actor who may not change the line manager writes no line-manager keys.
                 mayChangeLineManager: mayChangeLineManager && (managerAssignmentChanged || hasNoLineManagerChanged)
             )
+            if operativeDetailsSuccess {
+                openedTakesLineManagerBoxes()
+                if operativeDayRateChanged, permissions.operativeMode { openedTakesPay { UserStore.applyRate(parsedDayRate, to: &$0) } }
+            }
         }
 
         var managerDayRateSuccess = true
@@ -4772,9 +5014,9 @@ struct EditUserView: View {
             managerDayRateSuccess = await userStore.updateManagerDayRate(
                 for: subjectUser,
                 dayRate: parsed,
-                effectiveAt: effective,
-                operativeStore: operativeStore
+                effectiveAt: effective
             )
+            if managerDayRateSuccess { openedTakesPay { UserStore.applyRate(parsed, to: &$0) } }
         }
 
         // The profile was saved, but the copy onto the person's own Operatives row failed: shown, never silent.
@@ -4788,6 +5030,10 @@ struct EditUserView: View {
                 operativeStore: operativeStore
             )
             if tradeSuccess { rowCopyFailure = userStore.lastLinkedRowCopyError }
+            if tradeSuccess {
+                openedUser.tradeTypePreset = trimmedP
+                openedUser.tradeTypeCustom = trimmedC
+            }
         }
 
         var employmentTypeSuccess = true
@@ -4797,6 +5043,10 @@ struct EditUserView: View {
                 employmentType: employmentTypeDraft,
                 effectiveAt: employmentTypeEffectiveAt
             )
+            if employmentTypeSuccess {
+                openedTakesPay { $0.employmentType = employmentTypeDraft }
+                employmentTypeChosen = false
+            }
         }
 
         var employmentStartSuccess = true
@@ -4805,11 +5055,13 @@ struct EditUserView: View {
                 userId: user.id,
                 dayKey: employmentStartDateDraft.isEmpty ? nil : employmentStartDateDraft
             )
+            if employmentStartSuccess { openedUser.employmentStartDate = employmentStartDateDraft }
         }
 
         var annualLeaveEnabledSuccess = true
         if canEditPermissionsMatrix && annualLeaveAccessDirty {
             annualLeaveEnabledSuccess = await userStore.updateUserAnnualLeaveEnabled(userId: user.id, enabled: annualLeaveEnabledDraft)
+            if annualLeaveEnabledSuccess { openedUser.annualLeaveEnabled = annualLeaveEnabledDraft }
         }
 
         var annualLeaveSuccess = true
@@ -4882,34 +5134,42 @@ struct EditUserView: View {
 
         var billingSuccess = true
         if canViewTaxIds && taxIdsRead == .ready && (vatDraft.isDirty || utrDraft.isDirty) {
-            let vat = vatDraft.valueToSave
-            let utr = utrDraft.valueToSave
-            billingSuccess = await userStore.updateUserBillingProfile(
-                userId: user.id,
-                vatNumber: vat,
-                utrNumber: utr
-            )
-            if billingSuccess {
-                vatDraft.reset(saved: vat)
-                utrDraft.reset(saved: utr)
+            let saved = await userStore.updateUserBillingProfile(userId: user.id, vat: vatDraft, utr: utrDraft)
+            billingSuccess = saved != nil
+            if let saved {
+                vatDraft.reset(saved: saved.vatNumber)
+                utrDraft.reset(saved: saved.utrNumber)
             }
         }
 
         var identitySuccess = true
         if canEditIdentityDetails && identityDirty {
             userStore.lastLinkedRowCopyError = nil
+            // The boxes changed here over the person as stored now: a box left alone keeps what a colleague saved.
+            let typed = identityDraft
+            let contact = typed.applied(since: UserIdentityDraft(opened), onto: UserIdentityDraft(displayedUser))
             identitySuccess = await userStore.updateUserIdentityProfile(
                 userId: user.id,
-                firstName: editFirstName,
-                surname: editSurname,
-                email: editEmail,
-                mobileNumber: editMobile.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    ? nil
-                    : editMobile.trimmingCharacters(in: .whitespacesAndNewlines),
-                activeHere: activeSuccess && isActive != subjectUser.isActive ? isActive : nil,
+                firstName: contact.firstName,
+                surname: contact.surname,
+                email: contact.email,
+                mobileNumber: contact.mobile.isEmpty ? nil : contact.mobile,
+                emailChecked: emailChanged,
                 operativeStore: operativeStore
             )
             if identitySuccess, let failure = userStore.lastLinkedRowCopyError { rowCopyFailure = failure }
+            if identitySuccess { typed.fill(&openedUser) }
+        }
+
+        var invitationSuccess = true
+        if let invitation = invitationHere, identitySuccess, tradeSuccess, employmentStartSuccess, annualLeaveEnabledSuccess, annualLeaveSuccess {
+            // What was filled in and has no save of its own above: the same as this company's own setting, or no box here.
+            let left = invitation.left(
+                changedOnPage: detailsOnPage(over: invitation.filledIn).fields(differingFrom: invitation.filledIn),
+                saved: changedAccountFields + (mobileChanged ? ["mobileNumber"] : [])
+            )
+            invitationSuccess = await userStore.saveInvitationDetails(left, userId: user.id)
+            if invitationSuccess { invitationHere = nil }
         }
 
         if didPersistPermissions && permissionsSuccess {
@@ -4925,7 +5185,7 @@ struct EditUserView: View {
             employmentTypeConfirmationAccepted = false
             showingEmploymentTypeEffectiveDatePicker = false
             selfBookOffConfirmationAccepted = false
-            if identitySuccess && permissionsSuccess && activeSuccess && operativeDetailsSuccess && managerDayRateSuccess && tradeSuccess && employmentTypeSuccess && employmentStartSuccess && annualLeaveEnabledSuccess && annualLeaveSuccess && billingSuccess {
+            if identitySuccess && permissionsSuccess && activeSuccess && operativeDetailsSuccess && managerDayRateSuccess && tradeSuccess && employmentTypeSuccess && employmentStartSuccess && annualLeaveEnabledSuccess && annualLeaveSuccess && billingSuccess && invitationSuccess {
                 if let rowCopyFailure {
                     saveErrorMessage = rowCopyFailure
                     Feedback.saved(false)
@@ -4955,7 +5215,7 @@ struct EditUserView: View {
 
     /// RULEBOOK 1.181.0 §4.2 `typedMoney`: the typed rate, or the stored one while the field still shows it.
     private func typedDayRate(_ input: String) -> RulebookTypedMoney {
-        CanonicalBusinessEngine.typedMoney(input, stored: UserStore.storedPay(of: payDraftSeed ?? user).amount)
+        CanonicalBusinessEngine.typedMoney(input, stored: UserStore.storedPay(of: payDraftSeed ?? openedUser).amount)
     }
 
     private func parseDayRate(_ input: String) -> Double? {
@@ -5005,102 +5265,24 @@ struct EditUserView: View {
     }
     
     private func createNewInvitation() async {
-        let db = Firestore.firestore()
         do {
             // AGENTS rule 2: the invitation is for the open organisation (never `user.organizationId`, the person's
             // home company), so `sendEmail` finds it in the organisation it is sent from.
             let openOrgId = try userStore.requireOpenOrganizationId()
-            // RULEBOOK 1.181.0 §11 (P694) `pickOpenInvitation`: the open invitation goes out again, so the link in the first
-            // email keeps working; nothing is written or closed. With none, a new one as below.
-            if let openInvitationId = try await InvitationDocument.openInvitationId(
-                organizationId: openOrgId, email: user.email, userStore: userStore
-            ) {
-                let emailProblem = await userStore.resendInvitationEmail(
-                    email: user.email,
-                    firstName: user.firstName,
-                    surname: user.surname,
-                    invitationId: openInvitationId,
-                    organizationId: openOrgId
-                )
-                resendEmailMessage = emailProblem.map { "❌ The email was not sent: \($0). Please try again." }
-                    ?? "✅ Verification email sent successfully to \(user.email)"
-                isResendingEmail = false
-                Feedback.saved(refusal: emailProblem)
-                return
-            }
-            // A brand new invitation, created FIRST; only then are the earlier links closed, skipping the new one
-            // (RULEBOOK 1.31.1 §16: the queries name `organizationId` + `email`, + `invitedBy` for an operatives
-            // manager), so a refused create leaves the old link working.
-            // RULEBOOK 1.12.0 §11 `invitationIsOperativeOnly` (mass-assignment review of #263): the invitation actually
-            // written is checked (`checkedCreateFields`) against the inviter's level in THIS organisation
-            // (`organizationLevelFor`); when that level cannot be read nothing is written and the old link keeps working.
-            let inviterIsAdmin = try await userStore.requireInviterIsAdmin(organizationId: openOrgId)
-            let resend = try await InvitationDocument.resend(create: {
-                // RULEBOOK 1.31.1 §16 `invitationSentByCaller`: the sign-in email (else uid), never blank.
-                let sender = try InvitationDocument.signedInSenderField()
-                let invitationId = UUID().uuidString
-                var invitationData: [String: Any] = [
-                    "email": user.email,
-                    "organizationId": openOrgId,
-                    "invitedBy": sender,
-                    "firstName": user.firstName,
-                    "surname": user.surname,
-                    "permissions": [
-                        "adminAccess": permissions.adminAccess,
-                        "manager": permissions.manager,
-                        "operatives": permissions.operatives,
-                        "skills": false,
-                        "qualifications": permissions.qualifications,
-                        "materials": permissions.materials,
-                        "projects": permissions.projects,
-                        "smallWorks": permissions.smallWorks,
-                        "operativeMode": permissions.operativeMode,
-                        "weeklyReports": permissions.weeklyReports,
-                        "dailyOverview": permissions.dailyOverview,
-                        "subContractors": permissions.subContractors,
-                        "siteAudit": permissions.siteAudit,
-                        "wholesalersOrderHistory": permissions.wholesalersOrderHistory
-                    ],
-                    "createdAt": Timestamp(date: Date()),
-                    "isUsed": false
-                ]
-                if let mobileNumber = user.mobileNumber {
-                    invitationData["mobileNumber"] = mobileNumber
-                }
-                invitationData["employmentType"] = user.employmentType.rawValue
-                // RULEBOOK 1.9.0 §11: created once with `invitationCreateFields`.
-                // RULEBOOK 1.23.1 §11 `CanonicalBusinessEngine` `userMissingLevel`: never an invite without a user level.
-                try RulebookRosterLists.requireInviteLevel(invitationData)
-                try await db.collection("invitations").document(invitationId).setData(InvitationDocument.checkedCreateFields(from: invitationData, inviterIsAdmin: inviterIsAdmin))
-                return invitationId
-            }, closeEarlier: { newInvitationId in
-                await InvitationDocument.closeEarlierInvitations(
-                    organizationId: openOrgId,
-                    email: user.email,
-                    excluding: newInvitationId,
-                    userStore: userStore
-                )
-            })
-            let closedNote = InvitationDocument.closeSummary(resend.closed)
-
+            // RULEBOOK 1.190.0 §11: the open invitation again; a new one only when there is none and none can be open.
+            let invitationId = try await ResendInvitation.invitationId(for: user, organizationId: openOrgId, userStore: userStore)
             let emailProblem = await userStore.resendInvitationEmail(
                 email: user.email,
                 firstName: user.firstName,
                 surname: user.surname,
-                invitationId: resend.invitationId,
+                invitationId: invitationId,
                 organizationId: openOrgId
             )
-
-            await MainActor.run {
-                if let emailProblem {
-                    resendEmailMessage = "❌ The invitation was created but the email was not sent: \(emailProblem). Please try again.\n\(closedNote)"
-                } else {
-                    resendEmailMessage = "✅ Verification email sent successfully to \(user.email)\n\(closedNote)"
-                }
-                isResendingEmail = false
-                Feedback.saved(refusal: emailProblem)
-            }
-        } catch let error as InvitationReadError {
+            resendEmailMessage = emailProblem.map { "❌ The email was not sent: \($0). Please try again." }
+                ?? "✅ Verification email sent successfully to \(user.email)"
+            isResendingEmail = false
+            Feedback.saved(refusal: emailProblem)
+        } catch let error where error is InvitationReadError || error is ResendInvitation.Refused {
             resendEmailMessage = "❌ \(error.localizedDescription)"
             isResendingEmail = false
             Feedback.saved(false)
@@ -5120,82 +5302,12 @@ struct EditUserView: View {
         signUpEmailMessage = nil
 
         Task {
-            let db = Firestore.firestore()
             do {
                 // AGENTS rule 2: the invitation is for the open organisation (never `user.organizationId`, the person's
                 // home company), so `sendEmail` finds it in the organisation it is sent from.
                 let openOrgId = try userStore.requireOpenOrganizationId()
-                // RULEBOOK 1.181.0 §11 (P694) `pickOpenInvitation`: the open invitation goes out again, so the link in the first
-                // email keeps working; nothing is written or closed. With none, a new one as below.
-                if let openInvitationId = try await InvitationDocument.openInvitationId(
-                    organizationId: openOrgId, email: user.email, userStore: userStore
-                ) {
-                    let emailProblem = await userStore.sendSignUpEmailWithVerification(
-                        email: user.email,
-                        firstName: user.firstName,
-                        surname: user.surname,
-                        invitationId: openInvitationId,
-                        organizationId: openOrgId
-                    )
-                    showSignUpEmailResult(problem: emailProblem, closedNote: nil)
-                    return
-                }
-                // A brand new invitation, created FIRST; only then are the earlier links closed, skipping the new one
-                // (RULEBOOK 1.31.1 §16: the queries name `organizationId` + `email`, + `invitedBy` for an operatives
-                // manager), so a refused create leaves the old link working.
-                // RULEBOOK 1.12.0 §11 `invitationIsOperativeOnly` (mass-assignment review of #263): the invitation actually
-                // written is checked (`checkedCreateFields`) against the inviter's level in THIS organisation
-                // (`organizationLevelFor`); when that level cannot be read nothing is written and the old link keeps working.
-                let inviterIsAdmin = try await userStore.requireInviterIsAdmin(organizationId: openOrgId)
-                let resend = try await InvitationDocument.resend(create: {
-                    // RULEBOOK 1.31.1 §16 `invitationSentByCaller`: the sign-in email (else uid), never blank.
-                    let sender = try InvitationDocument.signedInSenderField()
-                    let invitationId = UUID().uuidString
-                    var invitationData: [String: Any] = [
-                        "email": user.email,
-                        "organizationId": openOrgId,
-                        "invitedBy": sender,
-                        "firstName": user.firstName,
-                        "surname": user.surname,
-                        "permissions": [
-                            "adminAccess": user.permissions.adminAccess,
-                            "manager": user.permissions.manager,
-                            "operatives": user.permissions.operatives,
-                            "skills": false,
-                            "qualifications": user.permissions.qualifications,
-                            "materials": user.permissions.materials,
-                            "projects": user.permissions.projects,
-                            "smallWorks": user.permissions.smallWorks,
-                            "operativeMode": user.permissions.operativeMode,
-                            "weeklyReports": user.permissions.weeklyReports,
-                            "dailyOverview": user.permissions.dailyOverview,
-                            "subContractors": user.permissions.subContractors,
-                            "siteAudit": user.permissions.siteAudit,
-                            "wholesalersOrderHistory": user.permissions.wholesalersOrderHistory
-                        ],
-                        "createdAt": Timestamp(date: Date()),
-                        "isUsed": false
-                    ]
-                    if let mobileNumber = user.mobileNumber {
-                        invitationData["mobileNumber"] = mobileNumber
-                    }
-                    invitationData["employmentType"] = user.employmentType.rawValue
-                    // RULEBOOK 1.9.0 §11: created once with `invitationCreateFields`.
-                    // RULEBOOK 1.23.1 §11 `CanonicalBusinessEngine` `userMissingLevel`: never an invite without a user level.
-                    try RulebookRosterLists.requireInviteLevel(invitationData)
-                    try await db.collection("invitations").document(invitationId).setData(InvitationDocument.checkedCreateFields(from: invitationData, inviterIsAdmin: inviterIsAdmin))
-                    return invitationId
-                }, closeEarlier: { newInvitationId in
-                    await InvitationDocument.closeEarlierInvitations(
-                        organizationId: openOrgId,
-                        email: user.email,
-                        excluding: newInvitationId,
-                        userStore: userStore
-                    )
-                })
-                let invitationId = resend.invitationId
-                let closedNote = InvitationDocument.closeSummary(resend.closed)
-
+                // RULEBOOK 1.190.0 §11: the open invitation again; a new one only when there is none and none can be open.
+                let invitationId = try await ResendInvitation.invitationId(for: user, organizationId: openOrgId, userStore: userStore)
                 let emailProblem = await userStore.sendSignUpEmailWithVerification(
                     email: user.email,
                     firstName: user.firstName,
@@ -5203,29 +5315,27 @@ struct EditUserView: View {
                     invitationId: invitationId,
                     organizationId: openOrgId
                 )
-                showSignUpEmailResult(problem: emailProblem, closedNote: closedNote)
+                showSignUpEmailResult(problem: emailProblem)
             } catch {
                 await MainActor.run {
                     isSendingSignUpEmail = false
                     isResendingEmail = false
-                    signUpEmailMessage = "❌ Error: \(error.localizedDescription)"
-                    resendEmailMessage = "❌ Error: \(error.localizedDescription)"
+                    signUpEmailMessage = ResendInvitation.failureText(error)
+                    resendEmailMessage = ResendInvitation.failureText(error)
                     Feedback.saved(false)
                 }
             }
         }
     }
 
-    /// `closedNote` names the earlier links a new invitation closed; nil when the open one was sent again.
-    private func showSignUpEmailResult(problem: String?, closedNote: String?) {
+    private func showSignUpEmailResult(problem: String?) {
         isSendingSignUpEmail = false
         isResendingEmail = false
         let text: String
         if let problem {
             text = "❌ The sign-up email was not sent: \(problem). Please try again."
         } else {
-            text = (["✅ Sign-up email with verification code sent successfully to \(user.email)"] + [closedNote].compactMap { $0 })
-                .joined(separator: "\n")
+            text = "✅ Sign-up email with verification code sent successfully to \(user.email)"
         }
         signUpEmailMessage = text
         resendEmailMessage = text

@@ -158,6 +158,38 @@ extension CanonicalBusinessEngine {
     }
 }
 
+// MARK: - A sheet whose changes could not be read (RULEBOOK 1.188.0 §7, point 148)
+
+extension CanonicalBusinessEngine {
+    /// The stored user ids of the sheets whose pay run cannot be read (`payrunSnapshotSheetRun` answers null): such a sheet
+    /// keeps its stored sign-off, and its person's row says so. `sheets`: `parsePayrunSnapshotSheet` answers.
+    nonisolated static func payrunSnapshotUnreadPersonIds(
+        sheets: [[String: Any]], organization: [String: Any], todayKey: String
+    ) -> [String] {
+        sheets.compactMap { sheet -> String? in
+            guard let userId = sheet["userId"] as? String, let start = sheet["startDayKey"] as? String else { return nil }
+            let input: [String: Any] = [
+                "sheet": ["startDayKey": start, "endDayKey": sheet["endDayKey"] as? String ?? ""],
+                "invoicing": RulebookJSON.orNull(organization["invoicing"]),
+                "todayKey": todayKey,
+                "timeZone": OrganizationRulebookContext.timeZoneIdentifier,
+            ]
+            return callJSONUncached("payrunSnapshotSheetRun", arguments: [input]) is NSNull ? userId.lowercased() : nil
+        }
+    }
+
+    /// `payrunSnapshotRowHasUnreadSheet` → `PAYRUN_SNAPSHOT_SHEET_UNREAD_NOTE` for that row, else nil.
+    nonisolated static func payrunSnapshotUnreadNote(personId: String, roster: [[String: Any]], unreadPersonIds: [String]) -> String? {
+        guard !unreadPersonIds.isEmpty else { return nil }
+        let input: [String: Any] = ["personId": personId, "roster": roster, "unreadPersonIds": unreadPersonIds]
+        guard callJSON("payrunSnapshotRowHasUnreadSheet", arguments: [input]) as? Bool == true else { return nil }
+        return payrunSnapshotText(
+            "PAYRUN_SNAPSHOT_SHEET_UNREAD_NOTE",
+            fallback: "One timesheet could not be checked for booking changes, so its stored sign-off is shown."
+        )
+    }
+}
+
 /// App rows → the Snapshot's inputs (no rule).
 @MainActor
 enum PayrunSnapshotPeople {
@@ -168,6 +200,8 @@ enum PayrunSnapshotPeople {
         row["firstName"] = user.firstName
         row["surname"] = user.surname
         for (key, value) in user.overtimeEmploymentPayload { row[key] = value }
+        // RULEBOOK 1.189.0 §8: nobody chose a type here for somebody whose own company is another one ("Not set").
+        if user.employmentTypeNotChosenHere { row["employmentTypeNotChosen"] = true }
         return row
     }
 

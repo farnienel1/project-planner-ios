@@ -42,23 +42,13 @@ struct WholesalersListContent: View {
 
     var presentedAsSheet: Bool = false
     @Binding var wholesalers: [Wholesaler]
+    /// The last read failed: an empty list says so, never "No wholesalers yet".
+    @Binding var listNotRead: Bool
     @State private var searchText = ""
     @State private var showingAdd = false
     @State private var sendRecords: [MaterialSendRecord] = []
 
-    private var filtered: [Wholesaler] {
-        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let sorted = wholesalers.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-        guard !q.isEmpty else { return sorted }
-        return sorted.filter { wholesaler in
-            wholesaler.name.localizedCaseInsensitiveContains(q)
-                || (wholesaler.trade?.localizedCaseInsensitiveContains(q) ?? false)
-                || (wholesaler.cityFromAddress?.localizedCaseInsensitiveContains(q) ?? false)
-                || wholesaler.contacts.contains {
-                    $0.name.localizedCaseInsensitiveContains(q) || $0.email.localizedCaseInsensitiveContains(q)
-                }
-        }
-    }
+    private var filtered: [Wholesaler] { Wholesaler.shown(wholesalers, query: searchText) }
 
     private var totalContacts: Int {
         wholesalers.reduce(0) { $0 + $1.contacts.count }
@@ -123,6 +113,7 @@ struct WholesalersListContent: View {
                     Image(systemName: "plus")
                 }
                 .buttonStyle(PPOnNavyCircleButtonStyle(size: 36))
+                .accessibilityLabel("Add wholesaler")
                 .accessibilityIdentifier("wholesalersListContent.add")
             }
         }
@@ -148,9 +139,12 @@ struct WholesalersListContent: View {
     func reload() async {
         guard let organizationId = firebaseBackend.currentOrganization?.firestoreDocumentId else { return }
         do {
-            wholesalers = try await firebaseBackend.loadWholesalers(organizationId: organizationId)
+            let read = try await firebaseBackend.loadWholesalersReportingServer(organizationId: organizationId)
+            wholesalers = read.wholesalers
+            listNotRead = ListNotRead.notRead(rows: read.wholesalers.count, fromServer: read.fromServer)
             await reloadSendRecords()
         } catch {
+            listNotRead = true
             logAndReportError("Error loading wholesalers: \(error.localizedDescription)")
         }
     }
@@ -219,10 +213,10 @@ struct WholesalersListContent: View {
     private var emptyState: some View {
         VStack(spacing: 14) {
             PPIconTile(symbol: "building.2.fill", family: .people, size: PPMetrics.quickActionIcon, lifted: true)
-            Text("No wholesalers yet")
+            Text(ListNotRead.title("No wholesalers yet", list: "wholesalers", notRead: listNotRead, hidden: !wholesalers.isEmpty))
                 .font(.system(.title3, design: .rounded))
                 .fontWeight(.bold)
-            Text("Add your first wholesaler to send material orders and quote requests from your projects.")
+            Text(ListNotRead.message("Add your first wholesaler to send material orders and quote requests from your projects.", notRead: listNotRead, hidden: !wholesalers.isEmpty))
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -394,6 +388,7 @@ struct WholesalerDetailView: View {
                     Image(systemName: "square.and.pencil")
                 }
                 .buttonStyle(PPOnNavyCircleButtonStyle(size: 36))
+                .accessibilityLabel("Edit wholesaler")
                 .accessibilityIdentifier("wholesalerDetail.edit")
             }
         }
@@ -571,6 +566,7 @@ struct WholesalerDetailView: View {
                                     .background(PPColor.brand.opacity(0.12))
                                     .clipShape(Circle())
                             }
+                            .accessibilityLabel("Email \(contact.name)")
                             .accessibilityIdentifier("wholesalerDetail.row.\(contact.id).envelopeFill")
                             .disabled(contact.email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         }
@@ -615,6 +611,7 @@ struct WholesalerDetailView: View {
                             Image(systemName: "doc.on.doc")
                                 .foregroundStyle(WholesalersTheme.inkMut)
                         }
+                            .accessibilityLabel("Copy account number")
                             .accessibilityIdentifier("wholesalerDetail.docOnDoc")
                     }
                     .padding(.vertical, 13)
@@ -948,7 +945,7 @@ struct WholesalerSendHistoryView: View {
                             .background(isQuote ? WholesalersTheme.chipGreenBg : WholesalersTheme.chipBlueBg)
                             .clipShape(Capsule())
                         Spacer()
-                        Text(record.sentAt.formatted(date: .abbreviated, time: .shortened))
+                        Text(record.sentAt.organizationText(date: .abbreviated, time: .shortened))
                             .font(.system(size: 11))
                             .foregroundStyle(WholesalersTheme.inkMut)
                     }
@@ -1047,6 +1044,9 @@ struct WholesalerEditorSheet: View {
     @State private var accountNumber = ""
     @State private var contacts: [WholesalerContact] = []
     @State private var isSaving = false
+    /// Why the save or the delete did not go through; what was typed stays.
+    @State private var saveRefusal: String?
+    @State private var deleteRefusal: String?
     @State private var showingDeleteConfirmation = false
 
     private var isEdit: Bool {
@@ -1150,6 +1150,19 @@ struct WholesalerEditorSheet: View {
             } message: {
                 Text("Are you sure you want to delete \(name)? This cannot be undone.")
             }
+            // As on Edit Client: Save is at the top of the sheet and Delete at the bottom, so a line in it could be out of sight.
+            .alert("Not deleted", isPresented: Binding(get: { deleteRefusal != nil }, set: { if !$0 { deleteRefusal = nil } })) {
+                Button("OK", role: .cancel) { deleteRefusal = nil }
+                    .accessibilityIdentifier("wholesalerEditor.notDeletedOk")
+            } message: {
+                Text(deleteRefusal ?? "")
+            }
+            .alert("Not saved", isPresented: Binding(get: { saveRefusal != nil }, set: { if !$0 { saveRefusal = nil } })) {
+                Button("OK", role: .cancel) { saveRefusal = nil }
+                    .accessibilityIdentifier("wholesalerEditor.notSavedOk")
+            } message: {
+                Text(saveRefusal ?? "")
+            }
         }
     }
 
@@ -1235,6 +1248,7 @@ struct WholesalerEditorSheet: View {
                     Image(systemName: "ellipsis")
                         .frame(width: 30, height: 30)
                 }
+                    .accessibilityLabel("Contact options")
                     .accessibilityIdentifier("wholesalerEditor.remove")
             }
         }
@@ -1290,9 +1304,20 @@ struct WholesalerEditorSheet: View {
         .overlay(Divider(), alignment: .bottom)
     }
 
+    static let notDeletedMessage = "Could not delete this wholesaler. Try again."
+
+    /// The words of a save that failed: the rulebook's own (deleted on another device, no name), else the website's.
+    static func saveRefusal(_ error: Error?) -> String {
+        if let error, error is RecordDeletedElsewhereError || (error as NSError).domain == "WholesalerNotSaved" {
+            return error.localizedDescription
+        }
+        return "Could not save this wholesaler. Try again."
+    }
+
     private func save() async {
         guard canSave else { return }
         isSaving = true
+        saveRefusal = nil
         ensurePrimary()
         let trimmedContacts = contacts.filter {
             !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -1317,7 +1342,11 @@ struct WholesalerEditorSheet: View {
         item.updatedAt = Date()
 
         guard let organizationId = firebaseBackend.currentOrganization?.firestoreDocumentId else {
-            await MainActor.run { isSaving = false }
+            await MainActor.run {
+                isSaving = false
+                saveRefusal = Self.saveRefusal(nil)
+                Feedback.saved(false)
+            }
             return
         }
         do {
@@ -1332,6 +1361,7 @@ struct WholesalerEditorSheet: View {
         } catch {
             await MainActor.run {
                 isSaving = false
+                saveRefusal = Self.saveRefusal(error)
                 Feedback.saved(false)
             }
         }
@@ -1339,7 +1369,11 @@ struct WholesalerEditorSheet: View {
 
     private func deleteWholesaler() async {
         guard case .edit(let w) = mode else { return }
-        guard let organizationId = firebaseBackend.currentOrganization?.firestoreDocumentId else { return }
+        guard let organizationId = firebaseBackend.currentOrganization?.firestoreDocumentId else {
+            deleteRefusal = Self.notDeletedMessage
+            Feedback.saved(false)
+            return
+        }
         do {
             try await firebaseBackend.deleteWholesaler(wholesalerId: w.id, organizationId: organizationId)
             await MainActor.run {
@@ -1350,6 +1384,7 @@ struct WholesalerEditorSheet: View {
             }
         } catch {
             print("Delete wholesaler failed: \(error)")
+            deleteRefusal = Self.notDeletedMessage
             Feedback.saved(false)
         }
     }

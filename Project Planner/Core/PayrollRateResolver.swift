@@ -179,6 +179,29 @@ enum PayrollRateResolver {
         )
     }
 
+    /// Whether a pay change of this company (a rate history row, a cleared rate included) decides the rate on the day, as
+    /// `timesheetPayrollLines` asks it: `payRateOnDay` for the person with a rate of their own answers something else than
+    /// that rate.
+    static func payChangeCoversDay(
+        user: AppUser,
+        operative: Operative?,
+        on day: Date,
+        history: OperativeDayRateHistoryCollection,
+        personOperativeIds: [String]
+    ) -> Bool {
+        var probe = user
+        probe.payBasis = user.canonicalStoredPay.payBasis ?? operative?.payBasis ?? "day"
+        probe.dayRate = 1
+        probe.hourlyRate = 1
+        probe.employmentType = .selfEmployed
+        probe.employmentTypeTransitionFrom = nil
+        probe.employmentTypeEffectiveAt = nil
+        let rate = rateOnDay(
+            user: probe, operative: operative, on: day, history: history, includeEmployment: true, personOperativeIds: personOperativeIds
+        )
+        return rate.map { $0.source != "profile" } ?? false
+    }
+
     private static func resolved(from rate: CanonicalBusinessEngine.CanonicalPayRateOnDay?) -> ResolvedPayrollRate {
         guard let rate else {
             return ResolvedPayrollRate(basis: .dayRate, dayRate: nil, hourlyRate: nil)

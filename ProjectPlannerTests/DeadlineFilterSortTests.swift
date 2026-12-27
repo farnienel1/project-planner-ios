@@ -20,35 +20,75 @@ final class DeadlineFilterSortTests: XCTestCase {
         return d
     }
 
-    private func onFloor(_ item: DLDeadline, _ floor: String) -> Bool {
-        item.floors.contains { $0.caseInsensitiveCompare(floor) == .orderedSame }
+    private func titles(_ store: DLStore) -> [String] {
+        store.groups().flatMap(\.items).map(\.title)
     }
 
     func testLocationMatchesAnyOfSeveralFloors() {
-        let multi = item("Riser", floors: ["1st Floor", "2nd Floor"])
-        for floor in ["1st Floor", "2nd floor"] {
-            XCTAssertTrue(DLFilterSort.matches(multi, trade: "", location: floor, responsibleIds: [],
-                                               criticalOnly: false, onFloor: onFloor))
-        }
-        XCTAssertFalse(DLFilterSort.matches(multi, trade: "", location: "Roof", responsibleIds: [],
-                                            criticalOnly: false, onFloor: onFloor))
-        XCTAssertEqual(DLFilterSort.locationOptions([multi, item("Roof", floors: ["roof", "2nd floor"])]),
-                       ["1st Floor", "2nd Floor", "roof"])
+        let store = DLStore(items: [item("Riser", floors: ["1st Floor", "2nd Floor"]), item("Tiles", floors: ["roof", "2nd floor"])])
+        store.now = base
+        store.locationFilter = "1st floor"
+        XCTAssertEqual(titles(store), ["Riser"])
+        store.locationFilter = "2nd Floor"
+        XCTAssertEqual(titles(store), ["Riser", "Tiles"])
+        XCTAssertEqual(store.locationOptions, ["1st Floor", "2nd Floor", "roof"])
     }
 
     func testTradeResponsibleAndCriticalNarrow() {
-        let a = item("A", trade: "Electrical", ids: ["ABC"], names: ["Dan"], critical: true)
-        let b = item("B", trade: "Plumbing & Gas", ids: ["xyz"], names: ["Sam"])
-        func pass(_ d: DLDeadline, trade: String = "", ids: Set<String> = [], critical: Bool = false) -> Bool {
-            DLFilterSort.matches(d, trade: trade, location: "", responsibleIds: ids, criticalOnly: critical, onFloor: onFloor)
+        let store = DLStore(items: [
+            item("A", trade: "Electrical", ids: ["ABC"], names: ["Dan"], critical: true),
+            item("B", trade: "Plumbing & Gas", ids: ["xyz"], names: ["Sam"]),
+        ])
+        store.now = base
+        XCTAssertEqual(store.responsibleOptions, [DLResponsibleOption(id: "id:abc", name: "Dan"), DLResponsibleOption(id: "id:xyz", name: "Sam")])
+        store.tradeFilter = "Electrical"
+        XCTAssertEqual(titles(store), ["A"])
+        store.clearFilters()
+        store.responsibleFilter = "id:abc"
+        XCTAssertEqual(titles(store), ["A"], "ids compare without case")
+        store.clearFilters()
+        store.criticalOnly = true
+        XCTAssertEqual(titles(store), ["A"])
+        XCTAssertEqual(store.timeline()?.rows.map(\.item.title), ["A"])
+    }
+
+    /// Point 122: a person with two entries is listed once and finds the deadlines of both, a space around the search word
+    /// changes nothing, and capitals do not come before small letters.
+    func testTheFilterReadsAsOnTheWebsite() {
+        let saved = RulebookRosterSnapshot.users
+        defer { RulebookRosterSnapshot.update(saved) }
+        let pat = AppUser(
+            id: "TEST-NEW", email: "pat@test.invalid", organizationId: "TEST-org", role: .operative,
+            firstName: "Pat", surname: "Test", passwordSet: true, sameEmailUserIds: ["TEST-OLD"]
+        )
+        RulebookRosterSnapshot.update([pat])
+        let store = DLStore(items: [
+            item("First", trade: "Zone", floors: ["Zone"], ids: ["TEST-OLD"], names: ["Pat Test"]),
+            item("Second", trade: "attic", floors: ["attic"], ids: ["TEST-NEW"], names: ["Pat Test"]),
+            item("Third"),
+        ])
+        store.now = base
+        XCTAssertEqual(store.responsibleOptions.map(\.name), ["Pat Test"])
+        store.responsibleFilter = store.responsibleOptions.first?.id ?? ""
+        XCTAssertEqual(titles(store), ["First", "Second"])
+        store.clearFilters()
+        store.search = " pat "
+        XCTAssertEqual(titles(store), ["First", "Second"])
+        store.search = "  "
+        XCTAssertFalse(store.isNarrowed)
+        XCTAssertEqual(titles(store).count, 3)
+        XCTAssertEqual(store.trades, ["All trades", "attic", "Zone"])
+        XCTAssertEqual(store.locationOptions, ["attic", "Zone"])
+    }
+
+    /// Point 155: the history says "Moved", as web, with how far.
+    func testHistoryOfAMovedDeadline() {
+        func line(_ days: Double, reason: String = "Weather") -> String {
+            DLChange(at: base, author: "TEST", kind: .rescheduled(from: base, to: base.addingTimeInterval(days * 86_400), reason: reason)).line
         }
-        XCTAssertTrue(pass(a, trade: "Electrical"))
-        XCTAssertFalse(pass(b, trade: "Electrical"))
-        XCTAssertTrue(pass(a, ids: ["id:abc"]), "ids compare without case")
-        XCTAssertFalse(pass(b, ids: ["id:abc"]))
-        XCTAssertTrue(pass(a, critical: true))
-        XCTAssertFalse(pass(b, critical: true))
-        XCTAssertEqual(DLFilterSort.responsibleOptions([b, a, a]).map(\.name), ["Dan", "Sam"])
+        XCTAssertEqual(line(3), "Moved 3 days from 15 Jan → 18 Jan · Weather")
+        XCTAssertEqual(line(-1), "Brought forward 1 day from 15 Jan → 14 Jan · Weather")
+        XCTAssertEqual(DLChange(at: base, author: "TEST", kind: .rescheduled(from: nil, to: base, reason: "Access")).line, "Moved → 15 Jan · Access")
     }
 
     func testSortOrders() {
@@ -119,13 +159,13 @@ final class DeadlineFilterSortTests: XCTestCase {
         XCTAssertEqual(CanonicalBusinessEngine.deadlineCollapseLabel(isShown: false), "Show")
     }
 
-    /// The iPhone's order of sections stays: the most urgent deadline first, then by title.
-    func testSectionOrderByFloorIsUnchanged() {
+    /// The section with the most urgent deadline first, then by title whatever its capitals (point 122, as web).
+    func testSectionOrderByFloor() {
         let store = DLStore(items: [item("A", dayOffset: 40, floors: ["Roof"]), item("B", dayOffset: 41, floors: ["level 2"]),
                                     item("C", dayOffset: 1, floors: ["Risers"]), item("D", dayOffset: 42)])
         store.now = base
         store.grouping = .location
-        XCTAssertEqual(store.groups().map(\.title), ["Risers", "Roof", "Unassigned area", "level 2"])
+        XCTAssertEqual(store.groups().map(\.title), ["Risers", "level 2", "Roof", "Unassigned area"])
     }
 
     func testStoreFilterCountAndClear() {

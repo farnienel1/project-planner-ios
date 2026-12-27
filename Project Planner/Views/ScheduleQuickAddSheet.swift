@@ -171,23 +171,22 @@ struct ScheduleQuickAddSheet: View {
 
     private var customClocks: some View {
         HStack(spacing: 8) {
-            timeMenu(title: "Start", minutes: $customStart, upperBound: max(0, customEnd - 30))
-            timeMenu(title: "End", minutes: $customEnd, lowerBound: customStart + 30)
+            // RULEBOOK §37 (point 100): quarter hours, 00:00 to 23:45, as Book labour. They went in half hours.
+            timeMenu(title: "Start", minutes: $customStart, allowedRange: BookLabourClockWheels.startRange(end: customEnd))
+            timeMenu(title: "End", minutes: $customEnd, allowedRange: BookLabourClockWheels.endRange(start: customStart, end: customEnd))
         }
     }
 
-    private func timeMenu(title: String, minutes: Binding<Int>, lowerBound: Int = 0, upperBound: Int = 24 * 60) -> some View {
+    private func timeMenu(title: String, minutes: Binding<Int>, allowedRange: ClosedRange<Int>) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title.uppercased())
                 .font(.system(size: 9, weight: .medium))
                 .foregroundStyle(ProjectWorksRevampColors.muted)
             Menu {
-                ForEach(Array(stride(from: 0, through: 24 * 60, by: 30)), id: \.self) { minute in
-                    if minute >= lowerBound && minute <= upperBound {
-                        Button(ScheduleWeekGrid.clockText(minute)) {
-                            minutes.wrappedValue = minute
-                            errorMessage = nil
-                        }
+                ForEach(BookLabourClockWheels.offered(in: allowedRange), id: \.self) { minute in
+                    Button(ScheduleWeekGrid.clockText(minute)) {
+                        minutes.wrappedValue = minute
+                        errorMessage = nil
                     }
                 }
             } label: {

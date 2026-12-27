@@ -60,6 +60,21 @@ extension CanonicalBusinessEngine {
     nonisolated static let otherLeaveRemoveCopy: RulebookOtherLeaveRemoveCopy =
         constant("OTHER_LEAVE_REMOVE_COPY", as: RulebookOtherLeaveRemoveCopy.self) ?? .fallback
 
+    /// Point 143 (26 Dec) `leaveRowStatus(record).text`: "Awaiting approval", "Approved", "Declined" or, first, "Cancellation
+    /// pending", the website's words. The same words here when the script did not answer.
+    nonisolated static func leaveRowStatusText(status: HolidayStatus, cancellationRequested: Bool) -> String {
+        let record: [String: Any] = ["status": status.rawValue, "cancellationRequested": cancellationRequested]
+        if let answer = callJSON("leaveRowStatus", arguments: [record]) as? [String: Any], let text = answer["text"] as? String {
+            return text
+        }
+        if cancellationRequested { return "Cancellation pending" }
+        switch status {
+        case .pending: return "Awaiting approval"
+        case .approved: return "Approved"
+        case .rejected: return "Declined"
+        }
+    }
+
     /// RULEBOOK 1.133.0 §9 (P300) `ownLeaveRowAction(record, { selfBooks, todayDayKey })`: a self-booker gets Remove
     /// on any record that is not rejected and has not ended before today (organisation day); anyone else
     /// "Request cancellation" on approved leave with no request yet. `none` when the script did not answer, so a
@@ -79,6 +94,23 @@ extension CanonicalBusinessEngine {
         let options: [String: Any] = ["selfBooks": selfBooks, "todayDayKey": todayDayKey]
         guard let raw = callJSON("ownLeaveRowAction", arguments: [record, options]) as? String else { return .none }
         return RulebookOwnLeaveRowAction(rawValue: raw) ?? .none
+    }
+
+    /// RULEBOOK 1.198.0 §9 (owner 26 Dec) `ownLeaveSlotChangeAllowed(record, { selfBooks, viewer })`: whether a person may
+    /// change the day part of their own leave. A request that still waits, always; approved leave only for somebody who may
+    /// book their own in the open company; approved leave stored under an older id of theirs only for an admin here. Nil
+    /// when the packed script does not have the rule yet.
+    nonisolated static func ownLeaveSlotChangeAllowed(
+        status: String,
+        userId: String?,
+        operativeId: String?,
+        selfBooks: Bool,
+        viewer: [String: Any]
+    ) -> Bool? {
+        var record: [String: Any] = ["status": status]
+        if let userId { record["userId"] = userId }
+        if let operativeId { record["operativeId"] = operativeId }
+        return callJSON("ownLeaveSlotChangeAllowed", arguments: [record, ["selfBooks": selfBooks, "viewer": viewer]]) as? Bool
     }
 
     /// RULEBOOK 1.160.0 §9 (owner 23 Dec) `leavePhoneLists`: the person's own records in "Upcoming leave" (earliest first)

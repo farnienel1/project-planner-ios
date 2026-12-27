@@ -219,4 +219,30 @@ final class WarningsWeakSignalDecisionTests: XCTestCase {
         XCTAssertTrue(after.hasCompletedLiveDetection, "the last good scan is kept")
         XCTAssertEqual(after.allGeneratedWarnings.map(\.resolutionKey), ["today"])
     }
+
+    /// Sign-out empties the list and the count; the next sign-in in the same company starts empty and waits for its own scan.
+    func testSignOutEmptiesTheListAndTheSameCompanyStartsAnew() {
+        let service = WarningsService.shared
+        let organizationId = "TEST-org-sign-out-\(UUID().uuidString)"
+        service.adoptOrganization(organizationId)
+        WarningsDiskCacheStore.save(savedCache(organizationId: organizationId, rows: [todayRow]))
+        WarningsDiskCacheStore.flushPendingWritesForTesting()
+        func show(_ userId: String) -> Bool {
+            service.showSavedWarningsWhileWaiting(
+                signedInUserId: userId, currentOrganizationId: organizationId, settingsLoaded: false, detection: nil, invoicing: nil
+            )
+        }
+        XCTAssertTrue(show("TEST-USER"))
+        XCTAssertEqual(service.activeWarnings.count, 1)
+        service.clearOnSignOut()
+        XCTAssertTrue(service.activeWarnings.isEmpty)
+        XCTAssertTrue(service.allGeneratedWarnings.isEmpty)
+        XCTAssertEqual(service.warningCount, 0)
+        XCTAssertFalse(show("TEST-USER"), "no company is held")
+        service.adoptOrganization(organizationId)
+        XCTAssertFalse(service.hasCompletedLiveDetection)
+        XCTAssertFalse(show("ANOTHER-USER"), "another person never sees it")
+        XCTAssertTrue(service.activeWarnings.isEmpty)
+        service.clearOnSignOut()
+    }
 }

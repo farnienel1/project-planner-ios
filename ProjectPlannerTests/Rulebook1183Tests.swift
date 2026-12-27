@@ -182,7 +182,8 @@ final class Rulebook1183Tests: XCTestCase {
     func testTheOwnTimesheetPageUsesTheRuleAndTheReviewersPageDoesNot() throws {
         let page = try source("Project Planner/Views/InvoicingView.swift")
         XCTAssertEqual(page.components(separatedBy: "OwnManagerDays.bookings(").count, 2)
-        XCTAssertTrue(page.contains("guard let onSheet = ownSheetManagerBookings(live: live) else { return live }"))
+        XCTAssertTrue(page.contains("let onSheet = ownSheetManagerBookings(live: live).map { collectedLines(managerBookings: $0) } ?? live"))
+        XCTAssertTrue(page.contains("onSheet, draft: draft, waitingFor: changeSinceSigned(live: live)?.waitingFor,"), "the sheet shows those lines")
         // A signed sheet is compared with every booking.
         XCTAssertTrue(page.contains("lines: live ?? livePayrollLines"))
         XCTAssertTrue(page.contains("RulebookRosterSnapshot.hasLoaded && ownSheetsReady"))
@@ -205,13 +206,13 @@ final class Rulebook1183Tests: XCTestCase {
         XCTAssertTrue(SiteAuditVisibility.toSave(user: operative, chosen: false, stored: true))
     }
 
-    /// STILL WITH THE OWNER: the rulebook keeps such an audit hidden, this app shows it again as it always did. When the
-    /// owner has chosen the rulebook's answer, `toSave` answers what the rule does.
-    func testAnOperativesOwnHiddenAuditIsShownAgainAsBefore() {
+    /// Point 70: an operative changing their own audit that a manager has hidden keeps it hidden.
+    func testAnOperativesOwnHiddenAuditStaysHidden() {
         XCTAssertEqual(
             CanonicalBusinessEngine.siteAuditVisibilityToSave(user: user().permissionSubject, chosen: true, stored: false), false
         )
-        XCTAssertTrue(SiteAuditVisibility.toSave(user: user(), chosen: false, stored: false))
+        XCTAssertFalse(SiteAuditVisibility.toSave(user: user(), chosen: false, stored: false))
+        XCTAssertFalse(SiteAuditVisibility.toSave(user: user(), chosen: true, stored: false))
     }
 
     /// Asked again when an audit that waited is sent. What was saved as hidden is never shown by it.
@@ -219,7 +220,35 @@ final class Rulebook1183Tests: XCTestCase {
         XCTAssertFalse(SiteAuditVisibility.whenSent(maker: user(manager: true), chosen: false, stored: nil))
         XCTAssertTrue(SiteAuditVisibility.whenSent(maker: user(), chosen: false, stored: nil))
         XCTAssertFalse(SiteAuditVisibility.whenSent(maker: user(), chosen: false, stored: false))
-        XCTAssertTrue(SiteAuditVisibility.whenSent(maker: user(), chosen: true, stored: false))
+        XCTAssertFalse(SiteAuditVisibility.whenSent(maker: user(), chosen: true, stored: false))
+    }
+
+    private func audit(by userId: String, author: String = "TEST Sam", visible: Bool) -> SiteAudit {
+        let at = Date(timeIntervalSince1970: 1)
+        return SiteAudit(
+            id: UUID(), projectId: UUID(), projectJobNumber: "TEST-1", projectName: "TEST-Site", type: .general, customTitle: "",
+            authorName: author, date: at, items: [], createdAt: at, createdByUserId: userId, visibleToOperatives: visible
+        )
+    }
+
+    /// Point 72: an operative sees the hidden audits they wrote under an older login, and nobody else's.
+    func testAnOperativeSeesTheirOwnAuditsUnderEveryLogin() {
+        let own = audit(by: "TEST-sam", visible: false), older = audit(by: "TEST-sam-old", visible: false)
+        let other = audit(by: "TEST-other", visible: false), shown = audit(by: "TEST-other", visible: true)
+        let all = [own, other, older, shown]
+        XCTAssertEqual(
+            SiteAudit.visibleToViewer(all, operativeMode: true, viewerIds: ["TEST-sam", "TEST-sam-old"]).map(\.id),
+            [own.id, older.id, shown.id]
+        )
+        XCTAssertEqual(SiteAudit.visibleToViewer(all, operativeMode: true, viewerIds: []).map(\.id), [shown.id])
+        XCTAssertEqual(SiteAudit.visibleToViewer(all, operativeMode: false, viewerIds: []).map(\.id), all.map(\.id))
+    }
+
+    /// Point 71: changing a saved audit never changes who made it.
+    func testTheAuthorOfASavedAuditNeverChanges() {
+        XCTAssertEqual(SiteAudit.authorNameToSave(typed: "TEST Other", stored: audit(by: "TEST-sam", visible: true)), "TEST Sam")
+        XCTAssertEqual(SiteAudit.authorNameToSave(typed: "TEST Other", stored: audit(by: "TEST-sam", author: "", visible: true)), "")
+        XCTAssertEqual(SiteAudit.authorNameToSave(typed: "TEST Other", stored: nil), "TEST Other")
     }
 
     func testItIsAskedOnlyOfItsMakerWithItsOwnCompanyOpen() {

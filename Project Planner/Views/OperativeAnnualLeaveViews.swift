@@ -241,6 +241,7 @@ private struct OperativeAnnualLeaveApprovedListView: View {
     @EnvironmentObject var holidayStore: HolidayStore
     @EnvironmentObject var userStore: UserStore
     @EnvironmentObject var operativeStore: OperativeStore
+    @EnvironmentObject var notificationService: NotificationService
     @EnvironmentObject private var smartCache: SmartCacheService
     @State private var bookingPendingRemoval: HolidayBooking?
     @State private var leaveRemovalError: String?
@@ -319,6 +320,7 @@ private struct OperativeAnnualLeaveApprovedListView: View {
                             }
                             .accessibilityIdentifier("operativeAnnualLeaveApprovedList.row.\(booking.id).removeAnnualLeaveBooking")
                             .buttonStyle(.plain)
+                            .disabled(holidayStore.isDeciding(booking))
                             .accessibilityLabel("Remove annual leave booking")
                             // RULEBOOK §2 `annual_leave.remove_for_other`: online only.
                             .offlinePolicy(.annualLeaveRemoveForOther, isOnline: smartCache.isOnline, showsMessage: false)
@@ -342,11 +344,24 @@ private struct OperativeAnnualLeaveApprovedListView: View {
                         onYes: {
                             guard let booking = bookingPendingRemoval else { return }
                             bookingPendingRemoval = nil
+                            guard holidayStore.beginDecision(booking) else { return }
                             Task {
                                 let result = await holidayStore.deleteBooking(booking)
                                 // Owner decision 5: removing leave plays "removed".
                                 Feedback.play(result, success: .leaveRemoved)
-                                if case .refused(let message) = result { leaveRemovalError = message }
+                                if case .refused(let message) = result {
+                                    leaveRemovalError = message
+                                    return
+                                }
+                                // RULEBOOK §13 `holiday_cancelled_by_manager`: the person hears it, as when their
+                                // calendar is used. The notice only, no email. A ghost has no inbox (the rule).
+                                if let ownerId = booking.userId ?? personFor(booking: booking)?.userId {
+                                    await notificationService.notifyAnnualLeaveCancelledByManager(
+                                        userId: ownerId,
+                                        booking: booking,
+                                        managerName: userStore.currentUser?.fullName ?? userStore.currentUser?.email ?? "Manager"
+                                    )
+                                }
                             }
                         },
                         onNo: { bookingPendingRemoval = nil }
@@ -387,10 +402,11 @@ private struct OperativeAnnualLeaveRequestsListView: View {
         )
     }
 
-    /// D6: pending requests and cancellation asks this viewer may decide (`leaveApproverIds`; admins see all).
+    /// D6: pending requests and cancellation asks this viewer may decide (`leaveApproverIds`; admins see all), as Home and
+    /// Tasks count them: also one of somebody made inactive, who is not on the Team list.
     private var pendingRequests: [HolidayBooking] {
         AnnualLeaveApproval.decidableRequests(
-            holidayStore.pendingRequests.filter { personFor(booking: $0) != nil },
+            holidayStore.pendingRequests,
             viewer: approvalViewer,
             users: userStore.organizationUsers,
             operatives: operativeStore.allOperatives
@@ -431,9 +447,12 @@ private struct OperativeAnnualLeaveRequestsListView: View {
                 ForEach(pendingRequests) { request in
                     HolidayRequestRowView(
                         request: request,
-                        requesterName: personFor(booking: request)?.displayName ?? "Unknown",
+                        requesterName: personFor(booking: request)?.displayName ?? AnnualLeavePersonBuilder.recordedName(
+                            for: request, users: userStore.organizationUsers, operatives: operativeStore.allOperatives
+                        ) ?? "Unknown",
                         conflictingApprovedOperatives: [],
                         canApprove: true,
+                        isDeciding: holidayStore.isDeciding(request),
                         onApprove: { approve(request) },
                         onDecline: { decline(request) }
                     )
@@ -448,7 +467,7 @@ private struct OperativeAnnualLeaveRequestsListView: View {
     }
 
     private func approve(_ request: HolidayBooking) {
-        guard let uid = firebaseBackend.currentUser?.uid, canDecide(request) else { return }
+        guard let uid = firebaseBackend.currentUser?.uid, canDecide(request), holidayStore.beginDecision(request) else { return }
         Task {
             if request.cancellationRequestedAt != nil {
                 let removed = await holidayStore.deleteBooking(request)
@@ -460,13 +479,12 @@ private struct OperativeAnnualLeaveRequestsListView: View {
                     return
                 }
                 let approverName = userStore.currentUser?.fullName ?? userStore.currentUser?.email ?? "Manager"
-                if let ownerId = request.userId {
-                    await notificationService.notifyAnnualLeaveCancelledByManager(
-                        userId: ownerId,
-                        booking: request,
-                        managerName: approverName
-                    )
-                }
+                await notificationService.notifyAnnualLeaveCancellationAnswered(
+                    requesterUserId: AnnualLeaveApproval.noticeUserId(
+                        for: request, users: userStore.organizationUsers, operatives: operativeStore.allOperatives
+                    ),
+                    booking: request, accepted: true, decidedByName: approverName
+                )
                 await notifyAnnualLeavePeerManagers(
                     request: request,
                     actorUserId: uid,
@@ -481,6 +499,11 @@ private struct OperativeAnnualLeaveRequestsListView: View {
             } else {
                 let result = await holidayStore.approveBooking(request, approvedByUserId: uid)
                 Feedback.play(result, success: .leaveApproved)
+                // Not saved (somebody else was first, or no answer): nobody is told of a decision.
+                if case .refused(let message) = result {
+                    leaveRemovalError = message
+                    return
+                }
             }
             let approverName = userStore.currentUser?.fullName ?? userStore.currentUser?.email ?? "Admin"
             await notifyDecision(to: request, approved: true, decidedByName: approverName)
@@ -497,24 +520,24 @@ private struct OperativeAnnualLeaveRequestsListView: View {
     }
 
     private func decline(_ request: HolidayBooking) {
-        guard let uid = firebaseBackend.currentUser?.uid, canDecide(request) else { return }
+        guard let uid = firebaseBackend.currentUser?.uid, canDecide(request), holidayStore.beginDecision(request) else { return }
         if request.cancellationRequestedAt != nil {
             // Refuse the cancellation (§9): the leave stays approved; the requester is told
             // (`holidayDecisionRecipients`) and the other line managers (`lineManagerPeerRecipients`).
             Task {
                 guard await holidayStore.refuseCancellation(request) else {
                     Feedback.play(.actionRefused)
+                    leaveRemovalError = holidayStore.errorMessage ?? HolidayStore.notSavedMessage
                     return
                 }
                 Feedback.play(FeedbackDecision.leaveEvent(pendingSync: holidayStore.isPendingSync(request), success: .leaveDeclined))
                 let approverName = userStore.currentUser?.fullName ?? userStore.currentUser?.email ?? "Manager"
-                if let ownerId = request.userId {
-                    await notificationService.notifyAnnualLeaveCancellationRefused(
-                        userId: ownerId,
-                        booking: request,
-                        decidedByName: approverName
-                    )
-                }
+                await notificationService.notifyAnnualLeaveCancellationAnswered(
+                    requesterUserId: AnnualLeaveApproval.noticeUserId(
+                        for: request, users: userStore.organizationUsers, operatives: operativeStore.allOperatives
+                    ),
+                    booking: request, accepted: false, decidedByName: approverName
+                )
                 await notifyAnnualLeavePeerManagers(
                     request: request,
                     actorUserId: uid,
@@ -530,6 +553,10 @@ private struct OperativeAnnualLeaveRequestsListView: View {
         Task {
             let result = await holidayStore.rejectBooking(request, rejectedByUserId: uid)
             Feedback.play(result, success: .leaveDeclined)
+            if case .refused(let message) = result {
+                leaveRemovalError = message
+                return
+            }
             let approverName = userStore.currentUser?.fullName ?? userStore.currentUser?.email ?? "Admin"
             await notifyDecision(to: request, approved: false, decidedByName: approverName)
             await notifyAnnualLeavePeerManagers(
@@ -651,26 +678,47 @@ struct OperativeAnnualLeaveCalendarView: View {
         return adjustmentsModel.rows(for: RulebookPeople.ownerIds(for: subject, users: userStore.organizationUsers))
     }
 
-    private func saveAdjustment(days: Double, reason: String, yearKey: String) async throws {
+    private func saveAdjustment(
+        days: Double,
+        reason: String,
+        yearKey: String,
+        onLater: @escaping (AnnualLeaveAdjustmentSave) -> Bool
+    ) async throws -> AnnualLeaveAdjustmentSave {
         guard let subject = leaveProfileUser else {
             throw AnnualLeaveAdjustmentRefused(message: "Only people with an app account can have their leave adjusted.")
         }
         let actorName = signedInViewer.map { $0.fullName.isEmpty ? $0.email : $0.fullName } ?? ""
-        let id = try await firebaseBackend.addAnnualLeaveAdjustment(
+        let notices = notificationService
+        let personName = person.displayName
+        // The admins hear of what was saved, once: they heard already when the answer is a kept one.
+        func tellAdmins(_ save: AnnualLeaveAdjustmentSave) async {
+            guard save.isSaved, !save.kept else { return }
+            await notices.notifyAnnualLeaveAdjusted(
+                personUserId: subject.id,
+                personName: personName,
+                actorName: actorName,
+                days: save.days,
+                reason: save.reason,
+                adjustmentId: save.id
+            )
+        }
+        let save = try await firebaseBackend.addAnnualLeaveAdjustment(
             subject: subject,
             days: days,
             reason: reason,
-            yearKey: yearKey
+            yearKey: yearKey,
+            onLater: { late in
+                Task { await tellAdmins(late) }
+                return onLater(late)
+            }
         )
-        await notificationService.notifyAnnualLeaveAdjusted(
-            personUserId: subject.id,
-            personName: person.displayName,
-            actorName: actorName,
-            days: days,
-            reason: reason,
-            adjustmentId: id
-        )
-        successMessage = "Annual leave adjusted for \(person.displayName)."
+        await tellAdmins(save)
+        return save
+    }
+
+    /// The alert a saved adjustment shows: that it was adjusted, or `annualLeaveAdjustmentSaveMessage`.
+    private func showAdjustmentSaved(_ message: String?) {
+        successMessage = message ?? "Annual leave adjusted for \(person.displayName)."
         showSuccess = true
     }
 
@@ -700,6 +748,12 @@ struct OperativeAnnualLeaveCalendarView: View {
                             .foregroundStyle(AnnualLeavePalette.red)
                             .padding(.horizontal, 16)
                             .accessibilityIdentifier("operativeAnnualLeave.adjustmentsError")
+                    } else if let message = leaveProfileUser?.detailsHereError {
+                        Text(message)
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(AnnualLeavePalette.red)
+                            .padding(.horizontal, 16)
+                            .accessibilityIdentifier("operativeAnnualLeave.detailsError")
                     } else if let summary = annualLeaveSummary {
                         AnnualLeaveBalanceHero(
                             summary: summary,
@@ -711,9 +765,10 @@ struct OperativeAnnualLeaveCalendarView: View {
                                 personName: person.displayName,
                                 remaining: summary.remainingDays,
                                 isOnline: smartCache.isOnline,
-                                onSave: { days, reason in
-                                    try await saveAdjustment(days: days, reason: reason, yearKey: summary.yearKey)
-                                }
+                                onSave: { days, reason, onLater in
+                                    try await saveAdjustment(days: days, reason: reason, yearKey: summary.yearKey, onLater: onLater)
+                                },
+                                onSaved: showAdjustmentSaved
                             )
                         }
                         if canViewAdjustments {
@@ -773,7 +828,7 @@ struct OperativeAnnualLeaveCalendarView: View {
                 .accessibilityIdentifier("operativeAnnualLeaveCalendar.bookLeave")
         } message: {
             if let day = selectedDay {
-                Text("Book \(bookSlot.rawValue) annual leave for \(person.displayName) on \(day.formatted(date: .abbreviated, time: .omitted))?")
+                Text("Book \(bookSlot.rawValue) annual leave for \(person.displayName) on \(day.organizationText(date: .abbreviated, time: .omitted))?")
             }
         }
         .alert("Confirm annual leave booking change", isPresented: $showChangeConfirm) {
@@ -785,7 +840,7 @@ struct OperativeAnnualLeaveCalendarView: View {
                 .accessibilityIdentifier("operativeAnnualLeaveCalendar.saveChange")
         } message: {
             if let booking = approvedBooking(on: selectedDay) {
-                Text("Change booking on \(booking.startDate.formatted(date: .abbreviated, time: .omitted)) to \(changeSlot.rawValue)?")
+                Text("Change booking on \(booking.startDate.organizationText(date: .abbreviated, time: .omitted)) to \(changeSlot.rawValue)?")
             }
         }
         .alert("Error", isPresented: $showError) {
@@ -855,7 +910,7 @@ struct OperativeAnnualLeaveCalendarView: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Book annual leave for \(person.displayName)")
                 .font(.subheadline.weight(.semibold))
-            Text(day.formatted(date: .abbreviated, time: .omitted))
+            Text(day.organizationText(date: .abbreviated, time: .omitted))
                 .font(.caption)
                 .foregroundStyle(HolidayChrome.muted)
             slotPicker(selection: $bookSlot)
@@ -890,7 +945,7 @@ struct OperativeAnnualLeaveCalendarView: View {
             Text("Change approved booking")
                 .font(.subheadline.weight(.semibold))
             if let booking = approvedBooking(on: day) {
-                Text("\(day.formatted(date: .abbreviated, time: .omitted)) · currently \(booking.timeSlot.rawValue)")
+                Text("\(day.organizationText(date: .abbreviated, time: .omitted)) · currently \(booking.timeSlot.rawValue)")
                     .font(.caption)
                     .foregroundStyle(HolidayChrome.muted)
             }
@@ -946,7 +1001,7 @@ struct OperativeAnnualLeaveCalendarView: View {
             Text("Pending request")
                 .font(.subheadline.weight(.semibold))
             if let booking = pendingBooking(on: day) {
-                Text("\(day.formatted(date: .abbreviated, time: .omitted)) · \(booking.timeSlot.rawValue)")
+                Text("\(day.organizationText(date: .abbreviated, time: .omitted)) · \(booking.timeSlot.rawValue)")
                     .font(.caption)
                     .foregroundStyle(HolidayChrome.muted)
             }
@@ -983,6 +1038,7 @@ struct OperativeAnnualLeaveCalendarView: View {
                 .accessibilityIdentifier("operativeAnnualLeaveCalendar.decline")
                 .buttonStyle(.plain)
             }
+            .disabled(pendingBooking(on: day).map { holidayStore.isDeciding($0) } ?? false)
             // RULEBOOK §2: annual leave approval is online only.
             .onlineOnly(isOnline: smartCache.isOnline)
             }
@@ -1223,11 +1279,13 @@ struct OperativeAnnualLeaveCalendarView: View {
     private var monthNavigator: some View {
         HStack {
             Button { shiftMonth(-1) } label: { Image(systemName: "chevron.left") }
+                .accessibilityLabel("Previous month")
                 .accessibilityIdentifier("operativeAnnualLeaveCalendar.back")
             Spacer()
             Text(monthYearString(displayedMonth)).font(.headline)
             Spacer()
             Button { shiftMonth(1) } label: { Image(systemName: "chevron.right") }
+                .accessibilityLabel("Next month")
                 .accessibilityIdentifier("operativeAnnualLeaveCalendar.chevronRight")
         }
         .foregroundStyle(HolidayChrome.accent)
@@ -1436,7 +1494,7 @@ struct OperativeAnnualLeaveCalendarView: View {
     }
 
     private func personDayAccessibility(date: Date, kind: DayKind, blockReason: AnnualLeaveDayBlockReason?, isSelected: Bool) -> String {
-        let spoken = date.formatted(date: .long, time: .omitted)
+        let spoken = date.organizationText(date: .long, time: .omitted)
         if isSelected { return "\(spoken), selected" }
         if let blockReason {
             switch blockReason {
@@ -1494,6 +1552,7 @@ struct OperativeAnnualLeaveCalendarView: View {
 
     private func monthYearString(_ date: Date) -> String {
         let f = DateFormatter()
+        f.timeZone = calendar.timeZone
         f.dateFormat = "MMMM yyyy"
         return f.string(from: date)
     }
@@ -1600,11 +1659,16 @@ struct OperativeAnnualLeaveCalendarView: View {
         isSaving = true
         defer { isSaving = false }
         do {
+            let slotChanged = booking.timeSlot != changeSlot
+            let organizationId = firebaseBackend.currentOrganization?.firestoreDocumentId
             booking.timeSlot = changeSlot
             try await holidayStore.saveBooking(booking)
             // RULEBOOK 1.34.0 §11: a ghost has no inbox (`ghostLeaveBooking.notify` is false).
-            if leaveProfileUser?.isGhost != true, let ownerId = booking.userId ?? person.userId {
-                await notificationService.notifyAnnualLeaveBookingConfirmation(userId: ownerId, booking: booking)
+            if slotChanged, leaveProfileUser?.isGhost != true, let ownerId = booking.userId ?? person.userId, let organizationId {
+                await notificationService.notifyAnnualLeaveSlotChangedWhenSynced(
+                    userId: ownerId, booking: booking, organizationId: organizationId,
+                    pendingSync: holidayStore.isPendingSync(booking)
+                )
             }
             selectedDay = nil
             successMessage = "Annual leave booking updated."
@@ -1664,11 +1728,16 @@ struct OperativeAnnualLeaveCalendarView: View {
     private func approvePending(on day: Date) async {
         guard let booking = pendingBooking(on: day),
               let uid = firebaseBackend.currentUser?.uid,
-              canDecide(booking) else { return }
+              canDecide(booking), holidayStore.beginDecision(booking) else { return }
         isSaving = true
         defer { isSaving = false }
         let result = await holidayStore.approveBooking(booking, approvedByUserId: uid)
         Feedback.play(result, success: .leaveApproved)
+        if case .refused(let message) = result {
+            errorMessage = message
+            showError = true
+            return
+        }
         let approverName = userStore.currentUser?.fullName ?? userStore.currentUser?.email ?? "Admin"
         await notifyDecision(to: booking, approved: true, decidedByName: approverName)
         await notifyAnnualLeavePeerManagers(
@@ -1689,11 +1758,16 @@ struct OperativeAnnualLeaveCalendarView: View {
     private func declinePending(on day: Date) async {
         guard let booking = pendingBooking(on: day),
               let uid = firebaseBackend.currentUser?.uid,
-              canDecide(booking) else { return }
+              canDecide(booking), holidayStore.beginDecision(booking) else { return }
         isSaving = true
         defer { isSaving = false }
         let result = await holidayStore.rejectBooking(booking, rejectedByUserId: uid)
         Feedback.play(result, success: .leaveDeclined)
+        if case .refused(let message) = result {
+            errorMessage = message
+            showError = true
+            return
+        }
         let approverName = userStore.currentUser?.fullName ?? userStore.currentUser?.email ?? "Admin"
         await notifyDecision(to: booking, approved: false, decidedByName: approverName)
         await notifyAnnualLeavePeerManagers(
@@ -1777,6 +1851,14 @@ enum AnnualLeavePersonBuilder {
         }
     }
 
+    /// The name of the person a record belongs to, on the Team list or not (somebody made inactive).
+    static func recordedName(for booking: HolidayBooking, users: [AppUser], operatives: [Operative]) -> String? {
+        let rows = candidateRows(users: users, operatives: operatives).rows
+        if let userId = booking.userId, let row = rows[userId] { return row.displayName }
+        guard let operativeId = booking.operativeId else { return nil }
+        return rows.values.first { $0.operativeId == operativeId }?.displayName
+    }
+
     /// One candidate per users document, then each catalogue `operatives` row with no account (a row on an account's
     /// email or id is that person's). `rows` maps a candidate id to its shaped row. Decides nothing.
     static func candidateRows(users: [AppUser], operatives: [Operative]) -> (candidates: [[String: Any]], rows: [String: AnnualLeavePerson]) {
@@ -1840,7 +1922,13 @@ enum AnnualLeavePersonBuilder {
         return (candidates, rows)
     }
 
-    private static func tradeLabel(for user: AppUser, operative: Operative?) -> String {
+    static func tradeLabel(for user: AppUser, operative: Operative?) -> String {
+        // RULEBOOK 1.144.0 §9 `annualLeaveTeamPersonRow`: with no Operatives row, the trade on the person's own account.
+        if let trade = CanonicalBusinessEngine.annualLeaveTeamTrade(
+            manager: user.permissions.manager,
+            userTrade: (preset: user.tradeTypePreset, custom: user.tradeTypeCustom),
+            operativeTrade: operative.map { (preset: $0.tradeTypePreset, custom: $0.tradeTypeCustom) }
+        ) { return trade }
         if let operative { return operativeTradeLabel(operative) }
         if user.permissions.manager { return "Management" }
         return "General"

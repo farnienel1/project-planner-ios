@@ -43,10 +43,27 @@ final class PayeEditBookingBreakTests: XCTestCase {
         XCTAssertEqual(paye.allowsOtMultiplierOverride, selfEmployed.allowsOtMultiplierOverride)
     }
 
-    func testCallersWithoutBreakControlsKeepTheirOldOpeningState() {
-        // Subcontractor and timesheet overtime-line sheets show no break controls: unchanged, the break opens off.
-        XCTAssertFalse(OperativeCustomHoursSheet.initialBreakIncluded(initialChoice: choice(breakRemoved: false), showsBreakControls: false))
+    func testASheetWithoutBreakControlsOpensOnTheStoredBreak() {
+        // A timesheet's overtime line: Save keeps the stored break, so the hours and the amount shown count it too
+        // (08:00 to 18:30 at the standard working hours: 11.25 hours, not 11.75). A sub contractor's sheet asks for none.
+        XCTAssertTrue(OperativeCustomHoursSheet.initialBreakIncluded(initialChoice: choice(breakRemoved: false), showsBreakControls: false))
+        XCTAssertFalse(OperativeCustomHoursSheet.initialBreakIncluded(initialChoice: choice(breakRemoved: true), showsBreakControls: false))
+        XCTAssertFalse(OperativeCustomHoursSheet.initialBreakIncluded(initialChoice: nil, showsBreakControls: false))
         // A new booking opens with the unpaid break on, as web.
         XCTAssertTrue(OperativeCustomHoursSheet.initialBreakIncluded(initialChoice: nil, showsBreakControls: true))
+    }
+
+    /// Rulebook §"The PAYE note on Edit booking": only for a person who is PAYE on that day. A sheet without break controls
+    /// (a sub contractor's booking, an overtime line of a timesheet) said "This user is PAYE" about everybody.
+    func testThePayeLineShowsOnlyWhereTheCallerSaysSo() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let views = root.appendingPathComponent("Project Planner/Views")
+        let sheet = try String(contentsOf: views.appendingPathComponent("BookingHoursEditSheet.swift"), encoding: .utf8)
+        XCTAssertTrue(sheet.contains("            if showsPayeNote {\n                Label(\"This user is PAYE and is not paid hourly.\""))
+        for name in ["SubcontractorBookingEditSheet.swift", "TimesheetManagerReviewSupport.swift"] {
+            let caller = try String(contentsOf: views.appendingPathComponent(name), encoding: .utf8)
+            XCTAssertTrue(caller.contains("OperativeCustomHoursSheet("), name)
+            XCTAssertFalse(caller.contains("showsPayeNote"), name)
+        }
     }
 }

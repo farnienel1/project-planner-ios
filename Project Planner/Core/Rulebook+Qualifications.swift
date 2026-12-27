@@ -33,6 +33,20 @@ extension CanonicalBusinessEngine {
         dates.mapValues { epochMilliseconds($0) as Any }
     }
 
+    /// `qualificationLibraryDelete`: the mark that takes the place of a ready-made library entry (the whole document), or nil
+    /// `fields` for an entry that is simply deleted. Nil when the script did not answer.
+    nonisolated static func qualificationLibraryMark(id: String, name: String, now: Date) -> (fields: [String: Any]?, id: String)? {
+        let input: [String: Any] = ["documentId": id, "name": name, "nowMs": epochMilliseconds(now)]
+        guard let answer = callJSON("qualificationLibraryDelete", arguments: [input]) as? [String: Any],
+              answer["documentId"] as? String == id else { return nil }
+        guard let write = answer["write"] as? [String: Any] else { return (fields: nil, id: id) }
+        guard var fields = write["set"] as? [String: Any] else { return nil }
+        for field in write["timestampFields"] as? [String] ?? [] {
+            fields[field] = ScriptFirestoreValue.timestamp(ms: fields[field])
+        }
+        return (fields: fields, id: id)
+    }
+
     nonisolated private static let expiryDateMemo = RulebookAnswerMemo<String, RulebookOptionalDate>(limit: 512)
 
     /// `qualificationExpiryDate(dates, qualificationId)`: the expiry of one qualification. Nil = the script did not
@@ -124,8 +138,11 @@ extension CanonicalBusinessEngine {
 extension CanonicalBusinessEngine {
     /// `operativeRowsForPerson({ person, operatives, roster })`: the person's `operatives` rows (placeholder rows left
     /// out). Nil when the script did not answer — the caller shows nothing rather than a guess.
+    /// `emailClaims` (1.199.0): also the rows on an email this company gave them; an older script ignores it.
     @MainActor
-    static func operativeRowsForPerson(person: AppUser, operatives: [Operative], roster: [AppUser]) -> [Operative]? {
+    static func operativeRowsForPerson(
+        person: AppUser, operatives: [Operative], roster: [AppUser], emailClaims: [String: String]? = nil
+    ) -> [Operative]? {
         var users = roster
         if !users.contains(where: { $0.id.caseInsensitiveCompare(person.id) == .orderedSame }) { users.append(person) }
         let rosterRows: [[String: Any]] = users.map { user in
@@ -151,6 +168,7 @@ extension CanonicalBusinessEngine {
             "person": ["id": person.id, "email": person.email],
             "operatives": rows,
             "roster": rosterRows,
+            "emailClaims": emailClaims.map { $0 as Any } ?? NSNull(),
         ]
         guard let answer = callJSON("operativeRowsForPerson", arguments: [input]) as? [[String: Any]] else { return nil }
         let ids = Set(answer.compactMap { $0["id"] as? String })

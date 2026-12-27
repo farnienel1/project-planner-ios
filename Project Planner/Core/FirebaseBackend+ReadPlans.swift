@@ -142,8 +142,8 @@ extension FirebaseBackend {
     // MARK: Plans → Firestore
 
     /// The job reads for `collection` (`projects` / `smallWorks`): `jobQueryPlan(viewer, { documentIds })`, with the
-    /// job ids of an operative's own bookings and, once `enforcedReads` is on, of their tasks, deadlines and manager site
-    /// bookings (`JobAccessContext.jobDocumentIds`). Before the profile is known (or when the script did not answer) the
+    /// job ids of an operative's own bookings, tasks, deadlines and manager site bookings
+    /// (`JobAccessContext.jobDocumentIds`). Before the profile is known (or when the script did not answer) the
     /// whole collection, as before 1.10.0. `signature` names the plan (listener targets re-attach when it changes).
     func jobReadSources(organizationId orgId: String, collection: String) -> (sources: [PlannedReadSource], signature: String) {
         let base = db.collection("organizations").document(orgId).collection(collection)
@@ -510,8 +510,11 @@ extension FirebaseBackend {
                 // server confirming rows last delivered from cache (a network blip), so a store's "server answered"
                 // state (the timesheet bookings gate) comes back without a data change.
                 let pending = snapshot.metadata.hasPendingWrites
-                let serverConfirmsCachedRows = !snapshot.metadata.isFromCache && !pending
-                    && lastDeliveredFromCache.value
+                let serverConfirmsCachedRows = DataParityListenerLedger.serverConfirmsCachedRows(
+                    fromCache: snapshot.metadata.isFromCache,
+                    hasPendingWrites: pending,
+                    lastDeliveredFromCache: lastDeliveredFromCache.value
+                )
                 if !serverConfirmsCachedRows, DataParityListenerLedger.isMetadataOnly(
                     documentChangeCount: snapshot.documentChanges.count,
                     deliveredBefore: delivered.wasDelivered,

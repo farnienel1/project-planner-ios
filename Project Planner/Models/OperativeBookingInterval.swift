@@ -265,4 +265,16 @@ enum BookingClashWindow {
         ) else { return true }
         return !ids.isEmpty
     }
+
+    /// "Book yourself in": the person's own bookings the new one overlaps, on the manager schedule and as an operative
+    /// (RULEBOOK §5 "labour or manager schedule"; web `MyScheduleSelfBookingScreen`).
+    static func ownOverlaps(
+        with probe: ManagerSiteBooking, manager: [ManagerSiteBooking], operative: [Booking], policy: OrgPayrollTimePolicy
+    ) -> (manager: [ManagerSiteBooking], operative: [Booking]) {
+        let request = probe.rulebookClashBooking
+        return (
+            manager.filter { clashes(request: request, existing: [$0.rulebookClashBooking], policy: policy) },
+            operative.filter { clashes(request: request, existing: [$0.rulebookClashBooking], policy: policy) }
+        )
+    }
 }

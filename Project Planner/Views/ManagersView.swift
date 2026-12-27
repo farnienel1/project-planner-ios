@@ -135,6 +135,7 @@ struct ManagersView: View {
                     Image(systemName: "chevron.left")
                 }
                     .buttonStyle(PPOnNavyCircleButtonStyle(size: 36))
+                    .accessibilityLabel("Back")
                     .accessibilityIdentifier("managers.gobacktoprevioustab")
                 PPNavyPageTitle(title: "Managers")
                 Spacer(minLength: 8)
@@ -142,6 +143,7 @@ struct ManagersView: View {
                     Image(systemName: "line.3.horizontal.decrease.circle")
                 }
                     .buttonStyle(PPOnNavyCircleButtonStyle(size: 36))
+                    .accessibilityLabel("Filter")
                     .accessibilityIdentifier("managers.filter")
             }
             

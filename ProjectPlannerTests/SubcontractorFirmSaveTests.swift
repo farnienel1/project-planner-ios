@@ -123,4 +123,15 @@ final class SubcontractorFirmSaveTests: XCTestCase {
         XCTAssertTrue(screen.contains("@State private var newFirmId = UUID()"))
         XCTAssertTrue(screen.contains("existingSubcontractor?.id ?? newFirmId"))
     }
+
+    /// A firm written with a small letter stood after Z on the phone and between the A's on the website.
+    func testFirmsStandByNameWithoutRegardToCapitals() throws {
+        let firms = ["Zeta", "beta", "Alpha", "acme"].map { Subcontractor(name: $0, subcontractorType: "TEST") }
+        XCTAssertEqual(firms.sorted(by: Subcontractor.byName).map(\.name), ["acme", "Alpha", "beta", "Zeta"])
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        for path in ["Core/SubcontractorStore.swift", "Views/ScheduleSubcontractorView.swift", "Views/SubcontractorsView.swift"] {
+            let source = try String(contentsOf: root.appendingPathComponent("Project Planner/\(path)"), encoding: .utf8)
+            XCTAssertTrue(source.contains(".sorted(by: Subcontractor.byName)"), path)
+        }
+    }
 }

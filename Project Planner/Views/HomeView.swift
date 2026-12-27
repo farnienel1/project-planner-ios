@@ -667,9 +667,11 @@ struct HomeView: View {
             // ContentView owns the debounced warning scan so it still runs on other tabs.
         }
         .onChange(of: showingWarningsDetail) { _, isOpen in
-            WarningsRefreshHelper.isWarningsSheetVisible = isOpen
             if isOpen {
-                WarningsRefreshHelper.cancelInFlightRefresh()
+                // Leaves the scan of a change that just arrived running.
+                WarningsRefreshHelper.warningsSheetDidOpen()
+            } else {
+                WarningsRefreshHelper.isWarningsSheetVisible = false
             }
         }
         .onChange(of: weeklyReportLaunch != nil) { _, isOpen in
@@ -1322,8 +1324,8 @@ struct HomeView: View {
                             showingMySchedule = true
                         } label: {
                             PPUpNextRowLabel(
-                                weekday: row.sortDate.formatted(.dateTime.weekday(.abbreviated)),
-                                day: row.sortDate.formatted(.dateTime.day()),
+                                weekday: row.sortDate.formatted(Date.FormatStyle.organization.weekday(.abbreviated)),
+                                day: row.sortDate.formatted(Date.FormatStyle.organization.day()),
                                 title: row.title,
                                 time: row.subtitle
                             )
@@ -1403,6 +1405,7 @@ struct HomeView: View {
     
     private var homeDataRefreshTrigger: HomeDataRefreshTrigger {
         HomeDataRefreshTrigger(
+            dayKey: OrganizationRulebookContext.dayKey(Date()),
             operativeCount: operativeStore.allOperatives.count,
             bookingCount: bookingStore.bookings.count,
             projectCount: projectStore.projects.count,
@@ -1455,8 +1458,7 @@ struct HomeView: View {
 
     private func presentWarningsDetail() {
         showingTasksDetail = false
-        WarningsRefreshHelper.isWarningsSheetVisible = true
-        WarningsRefreshHelper.cancelInFlightRefresh()
+        WarningsRefreshHelper.warningsSheetDidOpen()
         showingWarningsDetail = true
     }
 
@@ -1854,6 +1856,7 @@ struct ProjectCardFromStore: View {
     
     private func formatDate(_ date: Date) -> String {
         let formatter = DateFormatter()
+        formatter.timeZone = OrganizationRulebookContext.timeZone
         formatter.dateStyle = .medium
         return formatter.string(from: date)
     }
@@ -2023,6 +2026,8 @@ struct HomeQuickActionAddSheet: View {
 
 
 private struct HomeDataRefreshTrigger: Equatable {
+    /// The company's day: Home's figures for today and Up Next move on at midnight (`OrganizationDayWatch`).
+    var dayKey: String
     var operativeCount: Int
     var bookingCount: Int
     var projectCount: Int
@@ -2144,6 +2149,7 @@ enum HomeDateLine {
     static func text(at date: Date = Date(), timeZone: String = OrganizationRulebookContext.timeZoneIdentifier) -> String {
         CanonicalBusinessEngine.homeHeaderDayLabel(atMs: (date.timeIntervalSince1970 * 1000).rounded(), timeZone: timeZone)
             // The script did not answer: the line as it was (hand-off v1.121.3 step 2).
-            ?? date.formatted(.dateTime.weekday(.wide).day().month(.abbreviated))
+            ?? date.formatted(Date.FormatStyle(timeZone: TimeZone(identifier: timeZone) ?? OrganizationRulebookContext.timeZone)
+                .weekday(.wide).day().month(.abbreviated))
     }
 }

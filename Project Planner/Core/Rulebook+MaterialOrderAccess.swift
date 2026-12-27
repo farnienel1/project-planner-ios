@@ -226,3 +226,17 @@ extension CanonicalBusinessEngine {
         callJSON("materialStatusLabel", arguments: [raw]) as? String ?? "Draft"
     }
 }
+
+extension CanonicalBusinessEngine {
+    /// `materialDraftSend` (RULEBOOK 1.187.0 §16, point 133): "Draft ready to send" goes to `dayKey`, the nearest day with a
+    /// draft, and ticks that day's drafts only. `lines`: every line of the job. Nil when the script did not answer.
+    nonisolated static func materialDraftSend(
+        lines: [(id: String, dayKey: String, status: String)], selectedDayKey: String
+    ) -> (dayKey: String, lineIds: [String])? {
+        let rows = lines.map { ["id": $0.id, "dayKey": $0.dayKey, "status": $0.status] }
+        let input: [String: Any] = ["lines": rows, "selectedDayKey": selectedDayKey]
+        guard let answer = callJSON("materialDraftSend", arguments: [input]) as? [String: Any],
+              let dayKey = answer["dayKey"] as? String, let lineIds = answer["lineIds"] as? [String] else { return nil }
+        return (dayKey, lineIds)
+    }
+}

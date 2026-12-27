@@ -752,15 +752,16 @@ struct DLFilterSheet: View {
 
     var body: some View {
         let trades = store.trades
+        let trade = store.shownTradeFilter
         let locations = store.locationOptions
         let people = store.responsibleOptions
         NavigationStack {
             Form {
                 Section("Trade") {
-                    Picker("Trade", selection: $store.tradeFilter) {
+                    Picker("Trade", selection: Binding(get: { trade }, set: { store.tradeFilter = $0 })) {
                         ForEach(trades, id: \.self) { Text($0).tag($0) }
                         // A chosen trade no deadline uses any more stays listed, never silently "All trades".
-                        if !trades.contains(store.tradeFilter) { Text(store.tradeFilter).tag(store.tradeFilter) }
+                        if !trades.contains(trade) { Text(trade).tag(trade) }
                     }
                     .accessibilityIdentifier("dlFilter.trade")
                 }

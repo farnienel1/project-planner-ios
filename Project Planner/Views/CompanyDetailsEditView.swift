@@ -179,7 +179,7 @@ struct CompanyDetailsEditView: View {
                                 .padding(.vertical, 11)
                         } else {
                             SettingsHubChrome.divider()
-                            Text("Map default: \(CountryCapitalDirectory.fallbackDescription(for: countryCode))")
+                            Text(CanonicalBusinessEngine.companyMapDefaultText(countryCode))
                                 .font(.footnote)
                                 .foregroundStyle(Color.secondary)
                                 .padding(.vertical, 11)
@@ -572,7 +572,21 @@ struct CompanyDetailsEditView: View {
     
     /// RULEBOOK 1.184.0 §4.1 (P111): where the company's map opens. The whole office address is looked up
     /// (`companyMapCentreQuery`); without one, or when it is not found, the capital of the country (`companyMapCentre`).
+    /// RULEBOOK 1.184.0 §4.1 `companyMapCentreStays`: nil (nothing looked up, nothing written) while the address and the
+    /// country are the ones stored.
     private func resolveMapCenter() async -> CLLocationCoordinate2D? {
+        let details: [String: Any] = [
+            "hasOfficeAddress": hasOfficeAddress,
+            "officeAddressLine1": officeAddressLine1,
+            "officeAddressLine2": officeAddressLine2,
+            "officeCity": officeCity,
+            "officeCounty": officeCounty,
+            "officePostcode": officePostcode,
+            "countryCode": countryCode,
+        ]
+        if CanonicalBusinessEngine.companyMapCentreStays(details: details, stored: firebaseBackend.currentOrganization) == true {
+            return nil
+        }
         var found: CLLocationCoordinate2D?
         if let query = CanonicalBusinessEngine.companyMapCentreQuery(
             hasOfficeAddress: hasOfficeAddress,
@@ -597,6 +611,21 @@ struct CompanyDetailsEditView: View {
         successMessage = nil
         let mapCenter = await resolveMapCenter()
         let regionToSave = CanonicalBusinessEngine.normalizeBankHolidayRegionId(bankHolidayRegionId)
+        // The form as it was opened: what a colleague saved meanwhile stays (`settingsWithMyChanges`).
+        let opened = CompanyDetailsForm(
+            fields: CompanyDetailsForm.Fields(
+                name: baselineName,
+                hasOfficeAddress: baselineHasOffice,
+                documentAbbreviation: baselineAbbreviation,
+                officeAddressLine1: baselineHasOffice ? baselineLine1 : "",
+                officeAddressLine2: baselineHasOffice ? baselineLine2 : "",
+                officeCity: baselineHasOffice ? baselineCity : "",
+                officeCounty: baselineHasOffice ? baselineCounty : "",
+                officePostcode: baselineHasOffice ? baselinePostcode : ""
+            ),
+            countryCode: baselineCountry,
+            bankHolidayRegionId: CanonicalBusinessEngine.normalizeBankHolidayRegionId(baselineRegionId)
+        )
         let regionChanged = bankHolidayRegionId != baselineRegionId || countryCode != baselineCountry
         do {
             try await firebaseBackend.updateOrganizationCompanyDetails(
@@ -611,7 +640,8 @@ struct CompanyDetailsEditView: View {
                 defaultLatitude: mapCenter?.latitude,
                 defaultLongitude: mapCenter?.longitude,
                 documentAbbreviation: documentAbbreviation,
-                bankHolidayRegionId: regionToSave
+                bankHolidayRegionId: regionToSave,
+                opened: opened
             )
             if regionChanged,
                let region = CanonicalBusinessEngine.resolvedBankHolidayRegion(for: firebaseBackend.currentOrganization) {

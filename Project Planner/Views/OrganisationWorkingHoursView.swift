@@ -57,7 +57,7 @@ struct OrganisationWorkingHoursView: View {
     @State private var showingImmediateSaveWarning = false
     @State private var showingScheduleSheet = false
     @State private var showingCancelConfirm = false
-    /// Date-picker value (device calendar, UI only); sent as that `YYYY-MM-DD` organisation day.
+    /// The date picker's value. The picker shows the company's days, and the day it shows is the day that is sent.
     @State private var scheduleEffectiveDate = Self.firstSchedulableDay
     @State private var saveSucceeded = false
     @State private var showingCancelScheduledConfirm = false
@@ -73,10 +73,9 @@ struct OrganisationWorkingHoursView: View {
         self.showsHistory = showsHistory
     }
 
-    /// A scheduled change must start after today (`payrollTimePolicyScheduleDateError`).
+    /// A scheduled change must start after today (`payrollTimePolicyScheduleDateError`), which is the company's today.
     private static var firstSchedulableDay: Date {
-        let today = Calendar.current.startOfDay(for: Date())
-        return Calendar.current.date(byAdding: .day, value: 1, to: today) ?? today
+        BookingDay.organizationToday(plus: 1)
     }
 
     /// `PAYROLL_POLICY_LIMITS` (break 0–120 min, paid and counts-as 1–12 h, multipliers ×1–×3).
@@ -1205,6 +1204,8 @@ struct OrganisationWorkingHoursView: View {
                     displayedComponents: .date
                 )
                     .closesCalendarOnDayPick(scheduleEffectiveDate)
+                    .environment(\.calendar, OrganizationRulebookContext.calendar)
+                    .environment(\.timeZone, OrganizationRulebookContext.timeZone)
                     .accessibilityIdentifier("organisationWorkingHours.effectiveFrom")
                 Section {
                     Text("Bookings before this date keep the current working hours. From this date onward, these draft settings apply.")

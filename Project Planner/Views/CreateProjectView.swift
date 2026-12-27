@@ -23,8 +23,9 @@ struct CreateProjectView: View {
     @State private var projectAddressLine2 = ""
     @State private var projectTownCity = ""
     @State private var projectPostcode = ""
-    @State private var projectStartDate = Date()
-    @State private var projectEndDate = Calendar.current.date(byAdding: .day, value: 30, to: Date()) ?? Date()
+    /// The company's days, whatever time zone the phone is in (guardrail 2); saved as the company's midnight, as the website.
+    @State private var projectStartDate = BookingDay.organizationToday()
+    @State private var projectEndDate = BookingDay.organizationToday(plus: 30)
     @State private var projectWorksType: String = ""
     @State private var projectDescription = ""
     @State private var selectedClient: Client?
@@ -41,6 +42,8 @@ struct CreateProjectView: View {
     }
 
     @State private var isLoading = false
+    /// One id per open form: pressing Create again after a save that failed cannot make a second job.
+    @State private var newJobId = UUID()
     @State private var errorMessage: String?
     @State private var showingCreateClient = false
     @State private var showingCreateJobType = false
@@ -93,7 +96,7 @@ struct CreateProjectView: View {
     }
 
     private var durationSummary: String {
-        let days = Calendar.current.dateComponents([.day], from: projectStartDate, to: projectEndDate).day ?? 0
+        let days = OrganizationRulebookContext.calendar.dateComponents([.day], from: projectStartDate, to: projectEndDate).day ?? 0
         return "\(max(0, days)) days"
     }
 
@@ -499,6 +502,12 @@ struct CreateProjectView: View {
         .clipShape(RoundedRectangle(cornerRadius: PPMetrics.cardRadius, style: .continuous))
     }
 
+    private static var companyDayStyle: Date.FormatStyle {
+        var style = Date.FormatStyle.dateTime.weekday(.abbreviated).day().month(.abbreviated).year()
+        style.timeZone = OrganizationRulebookContext.timeZone
+        return style
+    }
+
     private func dateRow(icon: String, iconBg: Color, iconTint: Color, label: String, date: Binding<Date>) -> some View {
         HStack(spacing: 12) {
             RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -509,13 +518,14 @@ struct CreateProjectView: View {
                 Text(label)
                     .font(.system(size: 11))
                     .foregroundStyle(ProjectWorksRevampColors.muted)
-                Text(date.wrappedValue, format: .dateTime.weekday(.abbreviated).day().month(.abbreviated).year())
+                Text(date.wrappedValue, format: Self.companyDayStyle)
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(ProjectWorksRevampColors.ink)
             }
             Spacer()
             DatePicker("", selection: date, displayedComponents: .date)
                 .closesCalendarOnDayPick(date.wrappedValue)
+                .environment(\.timeZone, OrganizationRulebookContext.timeZone)
                 .accessibilityIdentifier("createProject.dateRow")
                 .labelsHidden()
             Image(systemName: "chevron.right")
@@ -583,6 +593,7 @@ struct CreateProjectView: View {
                     .font(.system(size: 14, weight: .medium))
                     .foregroundStyle(ProjectWorksRevampColors.muted)
             }
+                .accessibilityLabel("Choose client")
                 .accessibilityIdentifier("createProject.createClient")
         }
         .padding(.vertical, 10)
@@ -621,6 +632,7 @@ struct CreateProjectView: View {
                         .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(ProjectWorksRevampColors.muted)
                 }
+                    .accessibilityLabel("Choose job type")
                     .accessibilityIdentifier("createProject.manageJobTypes")
             }
         }
@@ -770,6 +782,7 @@ struct CreateProjectView: View {
                 operativeStore: operativeStore
             )
             var project = Project(
+                id: newJobId,
                 jobNumber: projectJobNumber.trimmingCharacters(in: .whitespacesAndNewlines),
                 siteName: projectSiteName.trimmingCharacters(in: .whitespacesAndNewlines),
                 addressLine1: projectAddressLine1.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -777,8 +790,8 @@ struct CreateProjectView: View {
                 townCity: projectTownCity.trimmingCharacters(in: .whitespacesAndNewlines),
                 postcode: UKPostcodeText.display(projectPostcode),
                 client: client,
-                startDate: projectStartDate,
-                endDate: projectEndDate,
+                startDate: OrganizationRulebookContext.calendar.startOfDay(for: projectStartDate),
+                endDate: OrganizationRulebookContext.calendar.startOfDay(for: projectEndDate),
                 jobType: finalJobType,
                 customJobType: projectWorksType.isEmpty ? nil : projectWorksType,
                 manager: .custom,
@@ -802,7 +815,8 @@ struct CreateProjectView: View {
             } catch {
                 await MainActor.run {
                     isLoading = false
-                    errorMessage = "Failed to save project: \(error.localizedDescription). Please try again."
+                    errorMessage = (error as? RecordEditRefusedError)?.message
+                        ?? "Failed to save project: \(error.localizedDescription). Please try again."
                     Feedback.saved(false)
                 }
             }

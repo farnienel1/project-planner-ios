@@ -3,6 +3,8 @@ import Foundation
 extension Notification.Name {
     /// iOS / in-app notification tap. `userInfo` uses `NotificationDeepLink` keys.
     static let openNotificationDeepLink = Notification.Name("openNotificationDeepLink")
+    /// A tapped push waits in `NotificationDeepLink.waitingTap`.
+    static let notificationTapWaiting = Notification.Name("notificationTapWaiting")
     /// A scheduled timesheet reminder reached notify-at while this app could run.
     static let timesheetSubmissionNoticeFired = Notification.Name("timesheetSubmissionNoticeFired")
 }
@@ -21,6 +23,44 @@ enum NotificationDeepLink {
     /// RULEBOOK 1.16.0 §13: a tap on a push or row from another company waits here while the app switches to that
     /// company (`notificationOrganizationSwitch`), then routes once that organisation has loaded.
     static var pendingAfterOrganizationSwitch: (organizationId: String, userInfo: [String: Any])?
+
+    /// A tapped push, kept until it can be opened. With the app closed the tap comes before the main screen is there, and
+    /// the person on screen is first a stand-in with an admin's rights (`AppUser.isProvisional`): the page opened then
+    /// was another one, or none. `userId`: who was signed in at the tap.
+    static var waitingTap: (userId: String?, userInfo: [String: Any])?
+
+    enum WaitingTapStep: Equatable { case wait, open, drop }
+
+    /// `profileIsProvisional`: nil while no profile is loaded.
+    static func waitingTapStep(
+        tappedBy: String?,
+        signedInUserId: String?,
+        profileIsProvisional: Bool?,
+        openOrganizationId: String?
+    ) -> WaitingTapStep {
+        // Nobody was signed in, or somebody else is by now: nothing opens, as before.
+        guard let tappedBy, tappedBy == signedInUserId else { return .drop }
+        // Which company is open decides whether another one has to be opened first, so that has to be known too.
+        guard profileIsProvisional == false, openOrganizationId?.isEmpty == false else { return .wait }
+        return .open
+    }
+
+    /// The waiting tap once it can be opened, given out once.
+    static func takeWaitingTap(
+        signedInUserId: String?,
+        profileIsProvisional: Bool?,
+        openOrganizationId: String?
+    ) -> [String: Any]? {
+        guard let tap = waitingTap else { return nil }
+        let step = waitingTapStep(
+            tappedBy: tap.userId,
+            signedInUserId: signedInUserId,
+            profileIsProvisional: profileIsProvisional,
+            openOrganizationId: openOrganizationId
+        )
+        if step != .wait { waitingTap = nil }
+        return step == .open ? tap.userInfo : nil
+    }
 
     static func userInfo(for notification: AppNotification) -> [String: Any] {
         let paymentDay = notification.type == .timesheetSubmissionReminder ? notification.dayKey : nil

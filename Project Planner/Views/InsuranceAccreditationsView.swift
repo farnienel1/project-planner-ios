@@ -280,7 +280,7 @@ struct InsuranceAccreditationsView: View {
     private var linksBlock: some View {
         let active = links.filter { $0.state == "active" }
         if !active.isEmpty || linksError != nil {
-            PPGroupLabel(text: "Active share links · \(active.count)").padding(.top, 16)
+            PPGroupLabel(text: CanonicalBusinessEngine.orgComplianceShareLinksHeading(active.count)).padding(.top, 16)
             if let linksError {
                 Text(linksError).font(.footnote).foregroundStyle(.red).padding(.horizontal, 4)
             }

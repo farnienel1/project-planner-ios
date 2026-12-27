@@ -7,7 +7,8 @@
 //  linked to any job, and print on the audit. Rules and shapes are `personalSiteAudits.ts` through
 //  `CanonicalBusinessEngine` (`personalSiteAuditValidationError`, `personalSiteAuditWriteFields`,
 //  `parsePersonalSiteAuditDocument`, `personalSiteAuditsFor`, `personalSiteAuditTitle`, `personalSiteAuditImagePath`,
-//  `personalSiteAuditPdfRows`); these views only show them. Online only.
+//  `personalSiteAuditPdfRows`); these views only show them. A new audit made with no signal waits on the phone
+//  (`SiteAuditOfflineStore`, point 64).
 //
 
 import SwiftUI
@@ -18,7 +19,9 @@ import FirebaseStorage
 struct PersonalSiteAuditsView: View {
     @EnvironmentObject var firebaseBackend: FirebaseBackend
     @EnvironmentObject var userStore: UserStore
+    @EnvironmentObject var smartCache: SmartCacheService
     @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var queue = SiteAuditOfflineStore.shared
 
     @State private var audits: [PersonalSiteAudit] = []
     @State private var loaded = false
@@ -45,11 +48,26 @@ struct PersonalSiteAuditsView: View {
                             .foregroundStyle(.white)
                     }
                     .accessibilityIdentifier("personalSiteAudits.create")
+                    // Made with no signal: listed until they are sent, so nobody makes the same audit twice.
+                    ForEach(waiting) { audit in
+                        let state = uploadState(of: audit)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(audit.title).font(.body.weight(.semibold))
+                            Text(state.statusText).font(.footnote).foregroundStyle(.secondary)
+                            // Why it did not go, as a job's audit says it.
+                            if let error = state.errorText {
+                                Text(error).font(.footnote).foregroundStyle(SiteAuditColors.danger)
+                            }
+                        }
+                        .padding(14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(PPColor.card, in: RoundedRectangle(cornerRadius: PPMetrics.cardRadius, style: .continuous))
+                    }
                     if let loadError {
                         Text(loadError).foregroundStyle(.secondary)
                     } else if !loaded {
                         Text("Loading…").foregroundStyle(.secondary)
-                    } else if audits.isEmpty {
+                    } else if audits.isEmpty && waiting.isEmpty {
                         Text("No personal site audits yet.").foregroundStyle(.secondary)
                     }
                     ForEach(audits) { audit in
@@ -81,6 +99,7 @@ struct PersonalSiteAuditsView: View {
                 PersonalSiteAuditCreateView()
                     .environmentObject(firebaseBackend)
                     .environmentObject(userStore)
+                    .environmentObject(smartCache)
             }
             .sheet(item: $open) { audit in
                 PersonalSiteAuditDetailView(audit: audit)
@@ -102,6 +121,23 @@ struct PersonalSiteAuditsView: View {
             }
         }
         .onDisappear { listener.stop() }
+    }
+
+    /// The person's audits made in the open company that wait for a signal, each listed once.
+    private var waiting: [PendingPersonalSiteAudit] {
+        queue.waitingPersonalToList(organizationId: firebaseBackend.payeClaimsOrganizationId ?? "", listedIds: audits.map(\.id))
+    }
+
+    private func uploadState(of audit: PendingPersonalSiteAudit) -> SiteAuditUploadState {
+        SiteAuditUploadState.resolve(
+            isQueued: true,
+            isUploading: queue.claimedAuditIds.contains(audit.id),
+            isOnline: smartCache.isOnline,
+            attemptCount: audit.attemptCount,
+            // Reopening the app or a new signal always tries again; there is no Retry button here.
+            maxAutoAttempts: .max,
+            lastError: audit.lastError
+        )
     }
 }
 
@@ -222,6 +258,7 @@ private struct PersonalSiteAuditDraftPhoto: Identifiable {
 struct PersonalSiteAuditCreateView: View {
     @EnvironmentObject var firebaseBackend: FirebaseBackend
     @EnvironmentObject var userStore: UserStore
+    @EnvironmentObject var smartCache: SmartCacheService
     @Environment(\.dismiss) private var dismiss
 
     @State private var jobNumber = ""
@@ -423,37 +460,45 @@ struct PersonalSiteAuditCreateView: View {
             return
         }
         do {
+            // RULEBOOK 1.187.0 §22 (165): as a job audit's photo, `SITE_AUDIT_PHOTO_SPEC` with the date and time on it.
+            let takenAt = Date()
+            let photo = SiteAuditMediaProcessor.addTimestampWatermark(to: image, at: takenAt)
             let data = try StorageUploadPolicy.jpegDataFittingUploadLimit(
-                image,
+                photo,
                 maxBytes: StorageUploadPolicy.standardMaxBytes,
-                initialQuality: 0.85,
+                initialQuality: CGFloat(SiteAuditMediaProcessor.stored.quality),
                 encodeFailedMessage: "This photo could not be read.",
                 oversizedMessage: "This photo is too large to upload."
             )
-            items.append(PersonalSiteAuditDraftPhoto(jpeg: data, preview: image, takenAt: Date()))
+            items.append(PersonalSiteAuditDraftPhoto(jpeg: data, preview: photo, takenAt: takenAt))
             error = nil
         } catch {
             self.error = error.localizedDescription
         }
     }
 
-    private func draft(_ rows: [[String: Any]]) -> [String: Any] {
-        [
-            "jobNumber": jobNumber,
-            "jobName": jobName,
-            "type": type,
-            "customTitle": customTitle,
-            "date": OrganizationRulebookContext.dayKey(date),
-            "authorName": authorName,
-            "items": rows,
-        ]
-    }
-
     private func submit() async {
         guard saving == nil else { return }
+        var audit = PendingPersonalSiteAudit(
+            id: UUID(),
+            organizationId: firebaseBackend.payeClaimsOrganizationId ?? "",
+            ownerUserId: firebaseBackend.payeClaimsUid ?? "",
+            jobNumber: jobNumber,
+            jobName: jobName,
+            type: type,
+            customTitle: customTitle,
+            date: OrganizationRulebookContext.dayKey(date),
+            authorName: authorName,
+            items: items.map {
+                PendingPersonalSiteAudit.Item(
+                    id: $0.id, title: $0.title, location: $0.location, comments: $0.comments,
+                    takenAtMs: ($0.takenAt.timeIntervalSince1970 * 1000).rounded()
+                )
+            },
+            createdAtMs: StorageUploadPolicy.unixMillisecondsNow()
+        )
         // The shape check before any upload (`personalSiteAuditValidationError` without the path context), as web does.
-        let shape = draft(items.map { ["id": $0.id, "title": $0.title] })
-        if let message = CanonicalBusinessEngine.personalSiteAuditValidationError(draft: shape, organizationId: nil, ownerUserId: nil) {
+        if let message = CanonicalBusinessEngine.personalSiteAuditValidationError(draft: audit.draft, organizationId: nil, ownerUserId: nil) {
             error = message
             return
         }
@@ -464,31 +509,64 @@ struct PersonalSiteAuditCreateView: View {
             return
         }
         error = nil
-        let auditId = UUID().uuidString
-        let createdAtMs = StorageUploadPolicy.unixMillisecondsNow()
-        var uploaded: [[String: Any]] = []
+        let photos = items.map(\.jpeg)
+        guard smartCache.isOnline else {
+            await keepUntilOnline(audit, photos: photos)
+            return
+        }
+        let auditId = audit.id.uuidString
         do {
-            for (index, item) in items.enumerated() {
-                saving = "Uploading photo \(index + 1) of \(items.count)"
-                let path = try await firebaseBackend.uploadPersonalSiteAuditPhoto(auditId: auditId, jpegData: item.jpeg, createdAtMs: createdAtMs, index: index)
-                uploaded.append([
-                    "id": item.id,
-                    "title": item.title,
-                    "location": item.location,
-                    "comments": item.comments,
-                    "imagePath": path,
-                    "takenAtMs": (item.takenAt.timeIntervalSince1970 * 1000).rounded(),
-                ])
+            for (index, photo) in photos.enumerated() {
+                saving = "Uploading photo \(index + 1) of \(photos.count)"
+                audit.items[index].imagePath = try await firebaseBackend.uploadPersonalSiteAuditPhoto(
+                    auditId: auditId, jpegData: photo, createdAtMs: audit.createdAtMs, index: index
+                )
             }
             saving = "Saving audit"
-            try await firebaseBackend.savePersonalSiteAudit(auditId: auditId, draft: draft(uploaded))
+            try await firebaseBackend.savePersonalSiteAudit(auditId: auditId, draft: audit.draft)
             saving = nil
             dismiss()
             Feedback.saved(true)
         } catch {
-            await firebaseBackend.discardPersonalSiteAuditPhotos(uploaded.compactMap { $0["imagePath"] as? String })
+            // The signal went while it was being sent: it waits too, and the photos that went are not sent again. When the
+            // server did not answer the save itself, it waits under the same id, so there is never a second audit.
+            let unanswered = FirestoreWriteAck.isPendingInSDK(error)
+            if unanswered || OfflineWriteSupport.shouldQueue(error: error, isOnline: smartCache.isOnline) {
+                if unanswered { audit.saveUnanswered = true }
+                await keepUntilOnline(audit, photos: photos)
+                return
+            }
+            await firebaseBackend.discardPersonalSiteAuditPhotos(audit.items.compactMap(\.imagePath), organizationId: audit.organizationId)
             saving = nil
             self.error = error.localizedDescription
+            Feedback.saved(false)
+        }
+    }
+
+    /// Point 64, as web: with no signal the audit waits on this phone with its photos (`site_audit.submit`) and is sent when
+    /// there is one. The form closes as it does after a save.
+    private func keepUntilOnline(_ audit: PendingPersonalSiteAudit, photos: [Data]) async {
+        guard !audit.organizationId.isEmpty, !audit.ownerUserId.isEmpty else {
+            saving = nil
+            error = "You must be signed in to save a site audit."
+            Feedback.saved(false)
+            return
+        }
+        saving = "Saving audit"
+        do {
+            try await SiteAuditOfflineStore.shared.enqueuePersonal(audit, photos: photos)
+            saving = nil
+            dismiss()
+            Feedback.saved(true, pendingSync: true)
+        } catch {
+            saving = nil
+            if audit.saveUnanswered == true {
+                // Its photos went and Firestore sends the save itself: trying again here would make a second audit.
+                dismiss()
+                Feedback.saved(true, pendingSync: true)
+                return
+            }
+            self.error = "Could not keep this audit on the phone: \(error.localizedDescription). Nothing was sent; your work is still here."
             Feedback.saved(false)
         }
     }

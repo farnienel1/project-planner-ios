@@ -156,11 +156,12 @@ enum OfflineSyncCoordinator {
                 break
             }
             if !entry.mayReplay(signedInUserId: signedInUserId) {
-                // Queued by another account on this device: never written as this one (§2, §16).
-                outbox.removeEntry(id: entry.id)
-                postDropped(entry: entry)
+                // Queued by another account on this device: never written as this one (§2, §16). RULEBOOK 1.190.0 §2:
+                // nor removed by them — it is put aside for its owner and leaves this person's screens.
+                outbox.setAsideForItsOwner(id: entry.id)
+                postHidden(entry: entry)
                 failed += 1
-                print("🔥🔥🔥 DEBUG: [OfflineSync] Dropped \(entry.operation.rawValue) queued by another account")
+                print("🔥🔥🔥 DEBUG: [OfflineSync] Put aside \(entry.operation.rawValue) queued by another account")
                 continue
             }
             if reachedAttemptLimit(entry) {
@@ -184,11 +185,31 @@ enum OfflineSyncCoordinator {
                 // any catch below runs.
                 outbox.markInFlight(entityId: entry.entityId)
                 defer { outbox.clearInFlight(entityId: entry.entityId) }
+                if entry.keptThroughSignOut == true {
+                    // RULEBOOK 1.190.0 §2: never over something newer without a word (`keptChangeDecision`).
+                    try await checkKeptChange(entry: entry, firebaseBackend: firebaseBackend)
+                }
                 try await execute(entry: entry, firebaseBackend: firebaseBackend)
                 outbox.removeEntry(id: entry.id)
                 synced += 1
                 // The server confirmed this change: follow-ups that wait for it (leave approver notices) run now.
                 NotificationCenter.default.post(name: .offlineOutboxEntrySynced, object: nil, userInfo: entryInfo(entry))
+            } catch let outcome as KeptChangeOutcome {
+                outbox.removeEntry(id: entry.id)
+                switch outcome {
+                case .alreadySaved:
+                    synced += 1
+                    NotificationCenter.default.post(name: .offlineOutboxEntrySynced, object: nil, userInfo: entryInfo(entry))
+                case .refused(let reason, let live, let liveRead):
+                    // Nothing is written; it goes on "Not synced" and this device drops its copy.
+                    if bookingSaveIsCreate(entry) == true {
+                        await recordSaveRefused(entry: entry, firebaseBackend: firebaseBackend, reason: reason)
+                    } else {
+                        recordNotSynced(entry: entry, reason: reason, live: live, liveRead: liveRead)
+                    }
+                    postDropped(entry: entry)
+                    failed += 1
+                }
             } catch let outcome as OfflineReplaceOutcome {
                 switch outcome {
                 case .resolved:
@@ -233,6 +254,7 @@ enum OfflineSyncCoordinator {
                     // time. Firestore keeps it and delivers it in order, so it leaves the outbox (never sent twice).
                     outbox.removeEntry(id: entry.id)
                     synced += 1
+                    listIfRefusedLater(entry: entry, error: error, firebaseBackend: firebaseBackend)
                     print("🔥🔥🔥 DEBUG: [OfflineSync] \(entry.operation.rawValue) \(entry.entityId) is with Firestore, pending sync")
                     continue
                 }
@@ -257,8 +279,10 @@ enum OfflineSyncCoordinator {
                 if replayIsFinal(error, entry: entry) {
                     // RULEBOOK §2: a refused replay is final (`bookingReplayRefusedIsFinal`). The booking
                     // was deleted (tombstone) or cancelled elsewhere, or the area is online only.
-                    recordEditRefused(entry: entry, error: error)
-                    handleRefused(entry: entry, outbox: outbox)
+                    // Not-found on an edit: it is gone. Permission-denied: the real reason is read first.
+                    let gone = BookingWritePatch.firestoreErrorCode(error) == 5
+                    let said = await recordSaveRefused(entry: entry, firebaseBackend: firebaseBackend, reason: gone ? "missing" : nil)
+                    handleRefused(entry: entry, outbox: outbox, message: said)
                     failed += 1
                     print("🔥🔥🔥 DEBUG: [OfflineSync] Refused for good \(entry.operation.rawValue) \(entry.entityId)")
                     continue
@@ -384,11 +408,19 @@ enum OfflineSyncCoordinator {
                     SDKPendingWrites.shared.whenConfirmed(ticket: FirestoreWriteAck.pendingTicket(error)) {
                         OvertimeReopenNotice.managerSite(before: previous, after: after, organizationId: organizationId, changeId: changeId)
                     }
+                } else if FirestoreWriteAck.isPendingInSDK(error), payload.changedFields == nil {
+                    let created = payload.booking
+                    let organizationId = entry.organizationId
+                    SDKPendingWrites.shared.whenConfirmed(ticket: FirestoreWriteAck.pendingTicket(error)) {
+                        ManagerBookedNotice.saved(created, organizationId: organizationId)
+                    }
                 }
                 throw error
             }
             if payload.changedFields != nil, let previous = payload.previousBooking {
                 OvertimeReopenNotice.managerSite(before: previous, after: payload.booking, organizationId: entry.organizationId, changeId: entry.id.uuidString)
+            } else if payload.changedFields == nil {
+                ManagerBookedNotice.saved(payload.booking, organizationId: entry.organizationId)
             }
 
         case .saveMaterialItem:
@@ -409,16 +441,17 @@ enum OfflineSyncCoordinator {
             if MaterialRequestEmailPayload.requestIdValue(request.requestId) == nil {
                 request.requestId = entry.entityId
             }
+            var refused: [String] = []
             #if DEBUG
             if let seam = replayTestSeam {
                 try await seam.sendMaterialRequest(request, entry.organizationId)
             } else {
-                try await firebaseBackend.sendMaterialRequest(request, organizationId: entry.organizationId)
+                refused = try await firebaseBackend.sendMaterialRequest(request, organizationId: entry.organizationId)
             }
             #else
-            try await firebaseBackend.sendMaterialRequest(request, organizationId: entry.organizationId)
+            refused = try await firebaseBackend.sendMaterialRequest(request, organizationId: entry.organizationId)
             #endif
-            if let record = payload.sendRecord {
+            if let record = payload.sendRecord?.leavingOut(refused: refused) {
                 do {
                     try await firebaseBackend.saveMaterialSendRecord(record, organizationId: entry.organizationId)
                 } catch {
@@ -555,6 +588,7 @@ enum OfflineSyncCoordinator {
                     BookingCancelledNotice.managerSite(booking, organizationId: entry.organizationId)
                 }
             }
+            if let created = payload.managerBooking { ManagerBookedNotice.saved(created, organizationId: entry.organizationId) }
             return
         case "alreadyApplied":
             throw OfflineReplaceOutcome.resolved
@@ -635,33 +669,54 @@ enum OfflineSyncCoordinator {
         ))
     }
 
-    /// A queued edit refused for good: not-found → the booking is gone; permission-denied → no longer allowed.
-    private static func recordEditRefused(entry: OfflineOutboxEntry, error: Error) {
-        guard bookingSaveIsCreate(entry) == false, let code = BookingWritePatch.firestoreErrorCode(error) else { return }
-        let reason: String
-        switch code {
-        case 5: reason = "missing"
-        case 7: reason = "permission"
-        default: return
-        }
+    /// RULEBOOK 1.198.0 §2 (owner 26 Dec, point 7): a new booking, or a change to one, made without a signal that the server
+    /// refuses. The company and the deleted list are read first, so the row gives the real reason
+    /// (`offlineBookingRefusedReason`: never "deleted" for a booking that is still there); the job's name, the day and the
+    /// time are the booking's own company's. `reason`: when it is known already. Returns the same words for the one-time
+    /// message; nil, and nothing listed, for anything but a booking save.
+    @discardableResult
+    private static func recordSaveRefused(
+        entry: OfflineOutboxEntry, firebaseBackend: FirebaseBackend, reason: String? = nil
+    ) async -> String? {
+        guard let isCreate = bookingSaveIsCreate(entry) else { return nil }
         let decoder = JSONDecoder()
-        var attempted: OfflineSyncSummaryBooking?
-        if entry.operation == .saveBooking, let payload = try? decoder.decode(OfflineSaveBookingPayload.self, from: entry.payload) {
-            attempted = OfflineSyncSummary.booking(payload.booking)
-        } else if entry.operation == .saveManagerSiteBooking,
-                  let payload = try? decoder.decode(OfflineSaveManagerSiteBookingPayload.self, from: entry.payload) {
-            attempted = OfflineSyncSummary.booking(payload.booking)
-        }
-        guard let attempted else { return }
-        OfflineSyncResultStore.shared.record(OfflineSyncResultRecord(
+        let labour = (try? decoder.decode(OfflineSaveBookingPayload.self, from: entry.payload))?.booking
+        let manager = labour == nil ? (try? decoder.decode(OfflineSaveManagerSiteBookingPayload.self, from: entry.payload))?.booking : nil
+        guard let bookingId = labour?.documentKey ?? manager?.documentKey else { return nil }
+        let organizationId = entry.organizationId
+        let jobId = OfflineSyncSummary.ownJobId(labour: labour, manager: manager)
+        async let companyRead = firebaseBackend.offlineSyncCompany(organizationId: organizationId)
+        async let tombstonedRead = firebaseBackend.offlineSyncBookingTombstoned(bookingId: bookingId, organizationId: organizationId)
+        async let jobRead = firebaseBackend.offlineSyncJobLabel(jobId: jobId, organizationId: organizationId)
+        let (company, tombstoned, job) = await (companyRead, tombstonedRead, jobRead)
+        // Signed out or another person by now: a refused read says nothing about this person's place in the company.
+        let samePerson = (entry.userId ?? "").isEmpty || firebaseBackend.currentUser?.uid == entry.userId
+        let record = OfflineSyncResultRecord(
             id: entry.id.uuidString,
             organizationId: entry.organizationId,
             userId: entry.userId,
-            kind: "edit",
-            reason: reason,
-            attempted: attempted,
-            atMs: Date().timeIntervalSince1970 * 1000
-        ))
+            kind: isCreate ? "create" : "edit",
+            reason: reason ?? CanonicalBusinessEngine.offlineBookingRefusedReason(
+                member: samePerson ? company.member : nil, tombstoned: tombstoned
+            ),
+            attempted: OfflineSyncSummary.ownCompany(labour: labour, manager: manager, timeZone: company.timeZone, job: job),
+            atMs: Date().timeIntervalSince1970 * 1000,
+            timeZone: company.timeZone
+        )
+        OfflineSyncResultStore.shared.record(record)
+        return CanonicalBusinessEngine.offlineSyncResultRows([record.ruleInput], timeZone: OrganizationRulebookContext.timeZoneIdentifier)
+            .first.map { "\($0.title). \($0.detail)." }
+    }
+
+    /// A booking save handed to Firestore with a weak signal and refused after that is listed as well.
+    private static func listIfRefusedLater(entry: OfflineOutboxEntry, error: Error, firebaseBackend: FirebaseBackend) {
+        guard bookingSaveIsCreate(entry) != nil else { return }
+        SDKPendingWrites.shared.whenRefused(ticket: FirestoreWriteAck.pendingTicket(error)) {
+            Task { @MainActor in
+                await recordSaveRefused(entry: entry, firebaseBackend: firebaseBackend)
+                await OfflineSyncResultStore.shared.announceNew()
+            }
+        }
     }
 
     /// A refused delete: the booking reappears on this device (the server still has it; its listener confirms).
@@ -684,12 +739,13 @@ enum OfflineSyncCoordinator {
     }
 
     /// Removes a refused item for good and tells the stores to drop the local copy.
-    private static func handleRefused(entry: OfflineOutboxEntry, outbox: OfflineOutboxStore) {
+    /// `said`: the words of a booking save's row on "Not synced".
+    private static func handleRefused(entry: OfflineOutboxEntry, outbox: OfflineOutboxStore, message said: String? = nil) {
         let message: String
         switch entry.operation {
         case .saveBooking, .saveManagerSiteBooking:
             // `BOOKING_REPLAY_REFUSED_MESSAGE`
-            message = CanonicalBusinessEngine.bookingReplayRefusedMessage
+            message = said ?? CanonicalBusinessEngine.bookingReplayRefusedMessage
         case .deleteBooking, .deleteManagerSiteBooking:
             message = CanonicalBusinessEngine.offlineDeleteRefusedMessage
         default:
@@ -697,6 +753,34 @@ enum OfflineSyncCoordinator {
         }
         outbox.removeRefused(id: entry.id, message: message)
         postDropped(entry: entry)
+    }
+
+    /// An entry put aside for its owner: the bookings it made or changed leave this person's screens. Nothing is queued
+    /// again and no notice is dropped, so it is whole when its owner is back.
+    private static func postHidden(entry: OfflineOutboxEntry) {
+        let collection: String
+        let bookingId: String
+        switch entry.operation {
+        case .saveBooking:
+            collection = "bookings"
+            bookingId = entry.entityId
+        case .saveManagerSiteBooking:
+            collection = "managerSiteBookings"
+            bookingId = entry.entityId
+        case .replaceBooking:
+            guard let payload = try? JSONDecoder().decode(OfflineReplaceBookingPayload.self, from: entry.payload),
+                  let id = payload.newBookingId else { return }
+            collection = payload.collection
+            bookingId = id.uuidString
+        default:
+            return
+        }
+        let operation: OfflineOutboxEntry.Operation = collection == "bookings" ? .saveBooking : .saveManagerSiteBooking
+        NotificationCenter.default.post(
+            name: .offlineBookingReplayRefused,
+            object: nil,
+            userInfo: ["bookingId": bookingId, "collection": collection, "operation": operation.rawValue]
+        )
     }
 
     /// Tells the stores an entry left the queue unsynced, so they drop its local pending copy.

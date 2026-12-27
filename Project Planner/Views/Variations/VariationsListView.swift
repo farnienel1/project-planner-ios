@@ -378,10 +378,7 @@ struct VariationsListView: View {
     }
 
     private func formatHours(_ value: Double) -> String {
-        if abs(value - value.rounded()) < 0.05 {
-            return String(format: "%.0f", value)
-        }
-        return String(format: "%.1f", value)
+        CanonicalBusinessEngine.variationHoursText(value)
     }
 }
 

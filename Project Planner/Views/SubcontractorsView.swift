@@ -9,14 +9,9 @@ struct SubcontractorsView: View {
     @State private var selectedTradeFilter: String?
 
     private var availableTradeFilters: [String] {
-        Array(
-            Set(
-                subcontractorStore.subcontractors
-                    .map { $0.subcontractorType.trimmingCharacters(in: .whitespacesAndNewlines) }
-                    .filter { !$0.isEmpty }
-            )
+        CanonicalBusinessEngine.subcontractorTrades(
+            subcontractorStore.subcontractors.map { $0.subcontractorType.trimmingCharacters(in: .whitespacesAndNewlines) }
         )
-        .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
     }
 
     var body: some View {
@@ -85,6 +80,7 @@ struct SubcontractorsView: View {
                         Image(systemName: "plus")
                     }
                         .buttonStyle(PPOnNavyCircleButtonStyle(size: 36))
+                        .accessibilityLabel("Add sub contractor")
                         .accessibilityIdentifier("subcontractors.add")
                 }
             }
@@ -117,7 +113,7 @@ struct SubcontractorsView: View {
                 guard !q.isEmpty else { return true }
                 return sub.name.localizedCaseInsensitiveContains(q) || sub.subcontractorType.localizedCaseInsensitiveContains(q)
             }
-            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+            .sorted(by: Subcontractor.byName)
     }
 
     private var tradeFilterRow: some View {
@@ -192,10 +188,10 @@ struct SubcontractorsView: View {
     private var emptyState: some View {
         VStack(spacing: 12) {
             PPIconTile(symbol: "person.2.badge.gearshape.fill", family: .trade, size: PPMetrics.quickActionIcon, lifted: true)
-            Text("No sub contractors yet")
+            Text(ListNotRead.title("No sub contractors yet", list: "sub contractors", notRead: subcontractorStore.listNotRead, hidden: !subcontractorStore.subcontractors.isEmpty))
                 .font(.system(.title3, design: .rounded))
                 .fontWeight(.semibold)
-            Text("Add your first sub contractor to start booking them to projects and small works.")
+            Text(ListNotRead.message("Add your first sub contractor to start booking them to projects and small works.", notRead: subcontractorStore.listNotRead, hidden: !subcontractorStore.subcontractors.isEmpty))
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -427,6 +423,7 @@ private struct SubcontractorFirmDetailView: View {
                         Image(systemName: "pencil")
                     }
                         .buttonStyle(PPOnNavyCircleButtonStyle(size: 36))
+                        .accessibilityLabel("Edit sub contractor")
                         .accessibilityIdentifier("subcontractorFirmDetail.edit")
                 }
             }
@@ -821,6 +818,7 @@ private struct SubcontractorFirmEditorView: View {
                             Image(systemName: "xmark.circle.fill")
                                 .foregroundStyle(.secondary)
                         }
+                            .accessibilityLabel("Remove \(contact.name)")
                             .accessibilityIdentifier("subcontractorFirmEditor.row.\(contact.id).clear")
                     }
                     .padding(.horizontal, 12)

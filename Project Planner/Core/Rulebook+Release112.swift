@@ -87,6 +87,11 @@ nonisolated struct InviteEmailCheckFailure: LocalizedError {
     /// The website's sentence (`loadInviteClaimState`); not in the rulebook yet.
     static let notAnsweredMessage = "Checking who already has this email took too long. Try again."
     static let refusedMessage = "Could not check whether this email is already in the organisation. Try again."
+    /// RULEBOOK 1.194.2 `EMAIL_ALREADY_USED_MESSAGE`: the one sentence for an email somebody here already has, from the script
+    /// that has just said so.
+    static var alreadyUsedMessage: String {
+        CanonicalBusinessEngine.constant("EMAIL_ALREADY_USED_MESSAGE", as: String.self) ?? refusedMessage
+    }
 
     let errorDescription: String?
 

@@ -180,3 +180,25 @@ struct MyWorksPickerRow: Equatable {
     let job: Project
     let picked: Bool
 }
+
+/// An operative's Projects and Small works lists are the jobs of ALL their own bookings (RULEBOOK §21 `visibleJobs`, no
+/// date limit), so opening one reads their bookings from before the launch window too, as the website's lists do. One
+/// query for the person's own bookings (`bookingQueryPlan`). Somebody who reads every booking sees every job without it.
+@MainActor
+enum WorksListOwnHistory {
+    static func isNeeded(for viewer: JobAccessViewer?) -> Bool {
+        guard let viewer else { return false }
+        return !CanonicalBusinessEngine.readsEveryBooking(viewer)
+    }
+
+    /// Waits for the profile and the launch reads, while the list is on screen: `BookingStore.loadData` does nothing
+    /// during those reads.
+    static func load(firebaseBackend: FirebaseBackend, bookingStore: BookingStore, managerScheduleStore: ManagerScheduleStore) async {
+        while JobAccessContext.readViewer == nil || firebaseBackend.isBootstrappingOrgDataLoad {
+            guard (try? await Task.sleep(nanoseconds: 300_000_000)) != nil else { return }
+        }
+        guard isNeeded(for: JobAccessContext.readViewer), firebaseBackend.noteScheduleNeedsFullHistory() else { return }
+        bookingStore.loadData()
+        managerScheduleStore.loadData(force: true)
+    }
+}

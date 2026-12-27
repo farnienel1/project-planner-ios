@@ -242,6 +242,7 @@ struct VariationEditorSheet: View {
     @EnvironmentObject var firebaseBackend: FirebaseBackend
     @EnvironmentObject var userStore: UserStore
     @EnvironmentObject var notificationService: NotificationService
+    @EnvironmentObject private var smartCache: SmartCacheService
     @Environment(\.dismiss) private var dismiss
 
     @State private var variationId: String
@@ -266,6 +267,8 @@ struct VariationEditorSheet: View {
     @State private var catalogueRecords: [CanonicalBusinessEngine.CanonicalMaterialRecord] = []
     @State private var catalogueSearchGeneration = 0
     @State private var errorMessage: String?
+    /// Save was pressed while a line was typed but not added: it is named above Save until it is added or cleared.
+    @State private var saveStopped = false
     /// RULEBOOK 1.25.0 §24: shown when evidence is removed from the list but its file is kept (`FILE_KEPT_ON_REMOVE_COPY`).
     @State private var evidenceNotice: String?
     @State private var isSaving = false
@@ -282,6 +285,8 @@ struct VariationEditorSheet: View {
     @State private var photoItems: [PhotosPickerItem] = []
     @State private var inFlightUploads = 0
     @State private var pendingEvidenceBytes: [String: Data] = [:]
+    /// The variation as this sheet opened it, then as it last saved it. Never `existing`, which follows the job's live
+    /// list: a line somebody else adds meanwhile would look like one this person took off.
     @State private var persistedVariation: Variation?
     @State private var preparingEvidence = 0
     @State private var undoNotice: VariationUndoNotice?
@@ -298,6 +303,7 @@ struct VariationEditorSheet: View {
     init(project: Project, existing: Variation?, store: VariationStore, materialNames: [String]) {
         self.project = project
         self.existing = existing
+        _persistedVariation = State(initialValue: existing)
         self.store = store
         self.materialNames = materialNames
         let id = existing?.id ?? UUID().uuidString
@@ -377,6 +383,35 @@ struct VariationEditorSheet: View {
     private var canSave: Bool {
         !heading.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isSaving
     }
+    /// RULEBOOK 1.201.0 §22 `variationOpenLineMessage`: Save left out a line that was typed, not added. A line opened with
+    /// the cog and not changed is not one.
+    private var openLineMessage: String? {
+        func typedText(_ text: String) -> Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        var open: [VariationOpenLine] = []
+        let crew = labourComposer
+        let storedLabour = labour.first { $0.id == crew.editId }
+        if crew.isOpen, !(storedLabour.map { $0.trade == crew.trade && $0.operatives == crew.operatives && $0.hoursEach == crew.hoursEach } ?? false) {
+            open.append(VariationOpenLine(kind: "labour", name: crew.trade, hours: crew.total ?? 0, editing: storedLabour != nil))
+        }
+        let material = materialComposer
+        let storedMaterial = materials.first { $0.id == material.editId }
+        if !(storedMaterial.map { $0.name == material.name && $0.quantity == material.quantity && $0.unit == material.unit } ?? false) {
+            open.append(VariationOpenLine(kind: "material", name: material.name, typed: typedText(material.quantity), editing: storedMaterial != nil))
+        }
+        let custom = customComposer
+        let storedCustom = customLines.first { $0.id == custom.id }
+        if custom != storedCustom {
+            let typed = typedText(custom.description) || typedText(custom.cost)
+            open.append(VariationOpenLine(kind: "custom", name: custom.name, typed: typed, editing: storedCustom != nil))
+        }
+        let firm = subcontractorComposer
+        let storedFirm = subcontractorLines.first { $0.id == firm.id }
+        if firm != storedFirm {
+            let typed = typedText(firm.quoteNumber) || typedText(firm.cost)
+            open.append(VariationOpenLine(kind: "subcontractor", name: firm.name, typed: typed, editing: storedFirm != nil))
+        }
+        return CanonicalBusinessEngine.variationOpenLineMessage(open)
+    }
     private var hourPresets: [(label: String, hours: Double)] {
         // RULEBOOK 1.181.0 §22 `variationHourShortcuts`: from the working hours in effect today. None when the rulebook did
         // not answer (the hours are typed).
@@ -401,23 +436,24 @@ struct VariationEditorSheet: View {
         let query = materialComposer.name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return [] }
         if !catalogue.isEmpty {
+            // The kept search finds the best ones in a long list; the rule (1.190.0) then says what is offered of them.
             let hits = CanonicalBusinessEngine.rankMaterialRecords(
                 query: query,
                 records: catalogueRecords,
                 limit: 80,
                 cacheIdentity: catalogueSearchGeneration
             ) ?? []
-            return hits.compactMap { hit in
-                catalogue.indices.contains(hit.index) ? catalogue[hit.index] : nil
+            let found = hits.compactMap { hit -> [String: Any]? in
+                guard catalogue.indices.contains(hit.index), catalogueRecords.indices.contains(hit.index) else { return nil }
+                let record = catalogueRecords[hit.index]
+                return [
+                    "name": record.name, "brand": record.brand, "productCode": record.productCode, "category": record.category,
+                    "size": record.size, "length": record.length, "defaultUnit": catalogue[hit.index].defaultUnit.rawValue,
+                ]
             }
-            .map { ($0.name, Self.formUnit(for: $0.defaultUnit)) }
+            return CanonicalBusinessEngine.variationMaterialSuggestions(typed: query, catalogue: found)
         }
-        let names = materialNames.map { name in
-            (name: name, unit: "no")
-        }
-        return CanonicalBusinessEngine.rankedItems(names, query: query, limit: 80) { row in
-            CanonicalBusinessEngine.CanonicalMaterialRecord(name: row.name)
-        }
+        return CanonicalBusinessEngine.variationMaterialSuggestions(typed: query, catalogue: materialNames.map { ["name": $0] })
     }
 
     var body: some View {
@@ -809,17 +845,16 @@ struct VariationEditorSheet: View {
 
             if let duplicateId = labourComposer.duplicateOf,
                let existingLine = labour.first(where: { $0.id == duplicateId }) {
+                let warning = CanonicalBusinessEngine.variationLabourTwinWarning(
+                    trade: labourComposer.trade, hoursEach: existingLine.hoursEach
+                )
                 HStack(alignment: .top, spacing: 9) {
                     Text("⚠")
                         .font(.system(size: 13))
                         .foregroundStyle(VariationFormColors.amber)
                     (
-                        Text(labourComposer.trade).fontWeight(.bold).foregroundColor(VariationFormColors.amber)
-                        + Text(" is already on this variation")
-                            .fontWeight(.bold)
-                            .foregroundColor(VariationFormColors.amber)
-                        + Text(" at \(formatHours(existingLine.hoursEach)) hrs each. Merge them into one line, or add a second line if this was a separate visit.")
-                            .foregroundColor(VariationFormColors.ink2)
+                        Text(warning.bold).fontWeight(.bold).foregroundColor(VariationFormColors.amber)
+                        + Text(warning.rest).foregroundColor(VariationFormColors.ink2)
                     )
                     .font(.system(size: 12.5))
                 }
@@ -1077,8 +1112,8 @@ struct VariationEditorSheet: View {
                     composerField("Name", text: $customComposer.name, id: "customName")
                     composerField("Description", text: $customComposer.description, id: "customDescription")
                     HStack(spacing: 8) {
-                        composerField("Quantity", text: $customComposer.quantity, id: "customQuantity", decimal: true)
-                        composerField("Cost each (\(OrgMoney.symbol()))", text: $customComposer.cost, id: "customCost", decimal: true)
+                        composerField("Quantity", text: $customComposer.quantity, id: "customQuantity", keyboard: .decimalPad)
+                        composerField("Cost each (\(OrgMoney.symbol()))", text: $customComposer.cost, id: "customCost", keyboard: .money)
                     }
                     Text("Line total \(OrgMoney.format(lineTotal(quantity: customComposer.quantity, cost: customComposer.costValue)))")
                         .font(.system(size: 13, weight: .semibold))
@@ -1151,8 +1186,8 @@ struct VariationEditorSheet: View {
                     ), id: "subcontractorName")
                     composerField("Quote number", text: $subcontractorComposer.quoteNumber, id: "subcontractorQuote")
                     HStack(spacing: 8) {
-                        composerField("Quantity", text: $subcontractorComposer.quantity, id: "subcontractorQuantity", decimal: true)
-                        composerField("Cost (\(OrgMoney.symbol()))", text: $subcontractorComposer.cost, id: "subcontractorCost", decimal: true)
+                        composerField("Quantity", text: $subcontractorComposer.quantity, id: "subcontractorQuantity", keyboard: .decimalPad)
+                        composerField("Cost (\(OrgMoney.symbol()))", text: $subcontractorComposer.cost, id: "subcontractorCost", keyboard: .money)
                     }
                     Text("Line total \(OrgMoney.format(lineTotal(quantity: subcontractorComposer.quantity, cost: subcontractorComposer.costValue)))")
                         .font(.system(size: 13, weight: .semibold))
@@ -1180,11 +1215,11 @@ struct VariationEditorSheet: View {
     private static let freshCustom = CustomLineDraft(id: "", name: "", description: "", quantity: "1", cost: "")
     private static let freshSubcontractor = SubcontractorLineDraft(id: "", subcontractorId: "", name: "", quoteNumber: "", quantity: "1", cost: "")
 
-    private func composerField(_ title: String, text: Binding<String>, id: String, decimal: Bool = false) -> some View {
+    private func composerField(_ title: String, text: Binding<String>, id: String, keyboard: UIKeyboardType = .default) -> some View {
         TextField(title, text: text)
             .accessibilityIdentifier("variationEditor.\(id)")
             .font(.system(size: 16))
-            .keyboardType(decimal ? .decimalPad : .default)
+            .keyboardType(keyboard)
             .padding(13)
             .background(VariationFormColors.card)
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -1268,6 +1303,8 @@ struct VariationEditorSheet: View {
     private func removeCustomLine(_ line: CustomLineDraft) {
         guard let index = customLines.firstIndex(where: { $0.id == line.id }) else { return }
         let removed = customLines.remove(at: index)
+        // Removed while it was open: its box empties, as a labour line's and a material's do, so Save does not name it.
+        if customComposer.id == removed.id { customComposer = Self.freshCustom }
         showUndo("\(removed.name) removed") {
             customLines.insert(removed, at: min(index, customLines.count))
         }
@@ -1276,6 +1313,7 @@ struct VariationEditorSheet: View {
     private func removeSubcontractorLine(_ line: SubcontractorLineDraft) {
         guard let index = subcontractorLines.firstIndex(where: { $0.id == line.id }) else { return }
         let removed = subcontractorLines.remove(at: index)
+        if subcontractorComposer.id == removed.id { subcontractorComposer = Self.freshSubcontractor }
         showUndo("\(removed.name) removed") {
             subcontractorLines.insert(removed, at: min(index, subcontractorLines.count))
         }
@@ -1389,6 +1427,14 @@ struct VariationEditorSheet: View {
                 footerPill("\(materials.count) material\(materials.count == 1 ? "" : "s")", on: !materials.isEmpty)
                 footerPill("\(evidence.count) evidence file\(evidence.count == 1 ? "" : "s")", on: !evidence.isEmpty)
             }
+            if saveStopped, let openLineMessage {
+                Text(openLineMessage)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(VariationFormColors.red)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("variationEditor.openLine")
+            }
             Button {
                 Task { await save() }
             } label: {
@@ -1409,6 +1455,10 @@ struct VariationEditorSheet: View {
                 .font(.system(size: 12))
                 .foregroundStyle(VariationFormColors.ink3)
                 .multilineTextAlignment(.center)
+        }
+        // Added or cleared: the next line that is typed is not named before Save is pressed again.
+        .onChange(of: saveStopped ? openLineMessage : nil) { _, message in
+            if message == nil { saveStopped = false }
         }
         .padding(.horizontal, 14)
         .padding(.top, 10)
@@ -1732,8 +1782,9 @@ struct VariationEditorSheet: View {
     private func commitMaterial() {
         let name = materialComposer.name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return }
-        let quantity = materialComposer.quantity.trimmingCharacters(in: .whitespacesAndNewlines)
-        let amount = quantity.isEmpty ? "1" : quantity
+        // The stored text of an old line being edited whose quantity is no number ("1-").
+        let notANumber = materials.first { $0.id == materialComposer.editId }.flatMap { $0.quantityValue == nil ? $0.storedText : nil }
+        let amount = CanonicalBusinessEngine.variationMaterialQuantityTyped(materialComposer.quantity, notANumber: notANumber)
         // RULEBOOK 1.52.0 §22 `variationMaterialQuantityError`: a number of at least 0.001 (three decimals).
         if let refusal = CanonicalBusinessEngine.variationMaterialQuantityError(amount) {
             errorMessage = refusal
@@ -1781,23 +1832,8 @@ struct VariationEditorSheet: View {
         let known = (extraTrades + VariationTrades.mergedPickerOptions(custom: store.customTrades))
             .contains { $0.caseInsensitiveCompare(name) == .orderedSame }
         if !known {
+            // Point 58, as web: it goes onto the company's list when the variation is saved (`saveTypedTrades`).
             extraTrades.insert(name, at: 0)
-            if !store.customTrades.contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) {
-                store.customTrades.append(name)
-            }
-            if let orgId = firebaseBackend.currentOrganization?.firestoreDocumentId {
-                // The trade is used on this line either way; only the saved pick-list entry can fail, and then
-                // the editor says so (owner 25 Nov: no silent failed saves).
-                Task {
-                    do {
-                        try await firebaseBackend.addCustomVariationTrade(name, organizationId: orgId)
-                        Feedback.saved(true)
-                    } catch {
-                        errorMessage = "“\(name)” was not saved to your trade list. \(error.localizedDescription) It is still used on this line."
-                        Feedback.saved(false)
-                    }
-                }
-            }
         }
         customTradeDraft = ""
         customTradeOpen = false
@@ -1840,16 +1876,8 @@ struct VariationEditorSheet: View {
         CanonicalBusinessEngine.installMaterialSearchRecords(catalogueRecords, cacheIdentity: catalogueSearchGeneration)
     }
 
-    private static func formUnit(for unit: MaterialUnit) -> String {
-        switch unit {
-        case .box: return "box"
-        case .length: return "m"
-        default: return "no"
-        }
-    }
-
     private func formatHours(_ value: Double) -> String {
-        abs(value - value.rounded()) < 0.05 ? String(format: "%.0f", value) : String(format: "%.1f", value)
+        CanonicalBusinessEngine.variationHoursText(value)
     }
 
     @MainActor
@@ -2045,13 +2073,25 @@ struct VariationEditorSheet: View {
 
     private func save() async {
         guard canSave else { return }
+        saveStopped = openLineMessage != nil
+        guard !saveStopped else {
+            Feedback.saved(false)
+            return
+        }
+        // RULEBOOK 1.168.0 (point 47): a new variation needs a connection, so two people never get the same number. What was
+        // typed stays on the page. An edit can still wait for the signal.
+        if voNumberEditable, !OfflinePolicy.isEnabled(.createVariation, isOnline: smartCache.isOnline) {
+            errorMessage = OnlineOnlyActionError(actionId: UnlistedOfflineAction.createVariation.rawValue).localizedDescription
+            Feedback.saved(false)
+            return
+        }
         isSaving = true
         errorMessage = nil
         let orgId = (await firebaseBackend.resolveOrganizationIdForFirebaseWrites(
             preferredFallback: firebaseBackend.currentOrganization?.firestoreDocumentId
         )) ?? ""
         guard !orgId.isEmpty else {
-            errorMessage = "Organization ID is missing. Open Settings → Force Reload Data, then retry."
+            errorMessage = FirebaseBackend.companyNotOpenedMessage
             isSaving = false
             return
         }
@@ -2060,7 +2100,17 @@ struct VariationEditorSheet: View {
         // the sheet opened, unchecked).
         var newVoNumber = voNumber
         if voNumberEditable {
-            let choice = store.newVariationNumberChoice(shownVoNumber, excludingId: variationId)
+            // The numbers of the job as stored now: another phone may have used this one since the page opened.
+            let stored: [Variation]
+            do {
+                stored = try await firebaseBackend.storedVariationsOfJob(parentId: project.documentId, organizationId: orgId)
+            } catch {
+                errorMessage = error.localizedDescription
+                isSaving = false
+                Feedback.saved(false)
+                return
+            }
+            let choice = store.newVariationNumberChoice(shownVoNumber, excludingId: variationId, alsoStored: stored)
             if let error = choice.error {
                 errorMessage = error
                 isSaving = false
@@ -2108,7 +2158,7 @@ struct VariationEditorSheet: View {
         let name = (user?.fullName.isEmpty == false ? user?.fullName : user?.email) ?? "Unknown"
         let parentType: VariationParentType = project.isSmallWorksDocument ? .smallWork : .project
         let now = Date()
-        let baseline = persistedVariation ?? existing
+        let baseline = persistedVariation
         let creating = baseline == nil
         var variation: Variation
         if var baseline {
@@ -2161,11 +2211,14 @@ struct VariationEditorSheet: View {
             )
             variation.recomputeCounts()
         }
+        /// As it is stored now: with the lines others added meanwhile.
+        var savedNow: Variation
         do {
-            try await firebaseBackend.saveVariation(variation, opened: baseline, organizationId: orgId)
+            savedNow = try await firebaseBackend.saveVariation(variation, opened: baseline, jobRows: store.variations, organizationId: orgId)
+            if creating { variation = savedNow }
             persistedVariation = variation
             voNumber = variation.voNumber
-            store.upsert(variation)
+            store.upsert(savedNow)
             if creating {
                 await notificationService.notifyVariationAdded(
                     parentId: project.id,
@@ -2177,18 +2230,21 @@ struct VariationEditorSheet: View {
                 )
             }
         } catch {
+            // Saved by an earlier press and removed since: the next press adds what was typed as a variation of its own.
+            if creating, error is RecordDeletedElsewhereError { variationId = UUID().uuidString }
             errorMessage = error.localizedDescription
             isSaving = false
             Feedback.saved(false)
             return
         }
         let uploadError = await uploadQueuedEvidence(orgId: orgId)
-        if var saved = persistedVariation {
-            saved.evidence = evidence.filter { !$0.isPending }
-            saved.recomputeCounts()
-            persistedVariation = saved
-            store.upsert(saved)
-        }
+        savedNow.evidence = evidence.filter { !$0.isPending }
+        savedNow.recomputeCounts()
+        // Only files were added and somebody had removed the variation: it does not come back on this phone's list.
+        if uploadError == RecordDeletedElsewhereError.message { savedNow.isDeleted = true }
+        store.upsert(savedNow)
+        persistedVariation?.evidence = savedNow.evidence
+        persistedVariation?.recomputeCounts()
         if let uploadError {
             errorMessage = uploadError
             isSaving = false
@@ -2196,8 +2252,37 @@ struct VariationEditorSheet: View {
             Feedback.saved(false)
             return
         }
+        let tradesAdded = await saveTypedTrades(orgId: orgId, lineTrades: savedLabour.map(\.trade))
         dismiss()
         Feedback.saved(true)
+        guard !tradesAdded else { return }
+        // As web: the editor closes and the person is told, in the app's own notice for a change that was
+        // not saved, titled "Trade not added"
+        // (`OfflineStatusBanner`), once the editor has gone: only one thing can be over the screen at a time.
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        OfflineOutboxStore.shared.lastRefusalMessage = VariationTrades.notAddedMessage
+    }
+
+    /// Adds the trades typed on this variation to the company's list (`variationTradesWriteFields`), once the variation is
+    /// saved. The variation keeps them either way. False when one was not added.
+    private func saveTypedTrades(orgId: String, lineTrades: [String]) async -> Bool {
+        var signalGone = false
+        for trade in VariationTrades.toSave(typed: extraTrades, lineTrades: lineTrades, custom: store.customTrades) {
+            do {
+                // Bounded: when the signal goes the editor still closes, and Firestore sends the trade later. The whole wait
+                // once only: the trades after one that had no answer are handed to Firestore without waiting for each.
+                try await FirestoreWriteAck.run(timeoutSeconds: signalGone ? 1 : FirestoreWriteAck.defaultTimeoutSeconds, onSettledAfterTimeout: { failure in
+                    if failure != nil { OfflineOutboxStore.shared.lastRefusalMessage = VariationTrades.notAddedMessage }
+                }) {
+                    try await firebaseBackend.addCustomVariationTrade(trade, organizationId: orgId)
+                }
+            } catch {
+                guard FirestoreWriteAck.isPendingInSDK(error) else { return false }
+                signalGone = true
+            }
+            store.customTrades.append(trade)
+        }
+        return true
     }
 
     /// Uploads files queued on this variation, then links them (RULEBOOK 1.52.0 §24
@@ -2209,6 +2294,7 @@ struct VariationEditorSheet: View {
         let queued = evidence.filter(\.isPending)
         var failed = 0
         var refusal: String?
+        var removedElsewhere = false
         var uploaded: [VariationEvidenceItem] = []
         for item in queued {
             guard let data = pendingEvidenceBytes[item.id] else { continue }
@@ -2243,10 +2329,12 @@ struct VariationEditorSheet: View {
             var linkError: Error?
             for attempt in 0..<2 {
                 do {
-                    outcome = try await firebaseBackend.linkVariationEvidence(variationId: variationId, entries: uploaded, organizationId: orgId)
+                    outcome = try await firebaseBackend.linkVariationEvidence(variationId: variationId, parentId: project.documentId, entries: uploaded, organizationId: orgId)
                     break
                 } catch {
                     linkError = error
+                    removedElsewhere = error is RecordDeletedElsewhereError
+                    if removedElsewhere { break }
                     if attempt == 0 { try? await Task.sleep(nanoseconds: 1_000_000_000) }
                 }
             }
@@ -2280,6 +2368,8 @@ struct VariationEditorSheet: View {
             }
         }
         if failed == 0 { return nil }
+        // Nothing was saved: the variation was removed on another device.
+        if removedElsewhere { return RecordDeletedElsewhereError.message }
         if let refusal {
             return "The variation was saved. \(refusal)"
         }

@@ -155,7 +155,7 @@ extension CanonicalBusinessEngine {
         peerId: String,
         actionVerb: String,
         signedAt: Date? = nil,
-        leave: (kind: String, holidayId: String)? = nil
+        leave: LeavePeerDecision? = nil
     ) -> String? {
         var input: [String: Any] = [
             "actorName": actorName,
@@ -164,7 +164,12 @@ extension CanonicalBusinessEngine {
             "actionVerb": actionVerb,
         ]
         if let signedAt { input["signedAtMs"] = (signedAt.timeIntervalSince1970 * 1000).rounded(.down) }
-        if let leave { input["leave"] = ["kind": leave.kind, "holidayId": leave.holidayId] }
+        if let leave {
+            input["leave"] = [
+                "kind": leave.kind, "holidayId": leave.holidayId,
+                "cancellationRequestedAtMs": RulebookJSON.orNull(leave.cancellationRequestedAt.map(epochMs)),
+            ] as [String: Any]
+        }
         return callJSON("lineManagerPeerNoticeKey", arguments: [input]) as? String
     }
 
@@ -252,6 +257,14 @@ enum RulebookPeople {
         return row
     }
 
+    /// `person` with the name a notice gives them (`noticePersonName`): without it the words name them by their email.
+    static func namedPerson(_ user: AppUser) -> [String: Any] {
+        var row = person(user)
+        row["firstName"] = user.firstName
+        row["surname"] = user.surname
+        return row
+    }
+
     /// The organisation roster: one `person` per `users` row.
     static func roster(_ users: [AppUser]) -> [[String: Any]] {
         users.map { person($0) }
@@ -305,6 +318,21 @@ enum RulebookRosterSnapshot {
         lineManagerIdsCache = [:]
         // RULEBOOK 1.27.0 §8: the catalogue operatives' pay overlay depends on the roster (`OperativeStore`).
         NotificationCenter.default.post(name: .rulebookRosterDidChange, object: nil)
+    }
+
+    private static var emailClaims: (organizationId: String, claims: [String: String]?) = ("", nil)
+
+    /// `roster.staff.emailClaims` of the people list as last loaded; nil when `userEmails` could not be read.
+    static func holdEmailClaims(_ claims: [String: String]?, organizationId: String) {
+        emailClaims = (organizationId, claims)
+    }
+
+    /// Web `emailClaimsHere`: this company's own email claims (email, lower case → users id), as the people list last read
+    /// them; nil when they were not read, or are another company's (the rulebook then answers as without them).
+    static func emailClaimsHere(_ organizationId: String?) -> [String: String]? {
+        guard let organizationId, !organizationId.isEmpty,
+              emailClaims.organizationId.caseInsensitiveCompare(organizationId) == .orderedSame else { return nil }
+        return emailClaims.claims
     }
 
     /// RULEBOOK 1.28.0: the open organisation or its creator changed (`isOrganizationSuperAdmin`): drop memoised
@@ -369,6 +397,14 @@ nonisolated struct LeaveChangedNoticeRow: Equatable, Sendable {
     var relatedId: String?
 }
 
+/// The leave decision a `line_manager_peer_update` row is about (`lineManagerPeerNoticeKey` `leave`).
+nonisolated struct LeavePeerDecision: Equatable, Sendable {
+    var kind: String
+    var holidayId: String
+    /// When the cancellation that was decided on had been asked for; nil for a request.
+    var cancellationRequestedAt: Date?
+}
+
 /// Annual-leave inbox copy shared with web (`lib/annualLeave/notifyHolidayRequestSubmitted.ts`,
 /// `notifyHolidayRequestDecision.ts` `annualLeaveDecisionDateText`): "20 Oct 2026", "20 Oct 2026 (FULL DAY)",
 /// "20 Oct 2026 – 22 Oct 2026 (PM)". Fixed en_GB format in the organisation zone, never the device locale, so
@@ -393,16 +429,14 @@ enum AnnualLeaveNoticeText {
 
     /// The decision a `line_manager_peer_update` row is about, for `lineManagerPeerNoticeKey` `leave` (1.178.0): the
     /// `HolidayDecisionNoticeKind` ("approved", "declined", "cancellationApproved", "cancellationDeclined") and the holiday.
-    static func peerDecision(_ booking: HolidayBooking, actionVerb: String) -> (kind: String, holidayId: String) {
+    /// 1.188.0 (80): also when a cancellation was asked for, so the answer to each request is its own row.
+    static func peerDecision(_ booking: HolidayBooking, actionVerb: String) -> LeavePeerDecision {
         let approved = actionVerb == "approved"
         let kind = booking.cancellationRequestedAt == nil
             ? (approved ? "approved" : "declined")
             : (approved ? "cancellationApproved" : "cancellationDeclined")
-        return (kind: kind, holidayId: booking.id.uuidString)
-    }
-
-    /// "{start} – {end}" for a leave request or cancellation request notice.
-    static func requestRange(start: Date, end: Date) -> String {
-        "\(abbreviatedDay(start)) – \(abbreviatedDay(end))"
+        return LeavePeerDecision(
+            kind: kind, holidayId: booking.id.uuidString, cancellationRequestedAt: booking.cancellationRequestedAt
+        )
     }
 }

@@ -179,6 +179,20 @@ enum PersonTimesheetLookup {
         !SecuritySwitchContext.hasRead || SecuritySwitchContext.switches(organizationId: organizationId).privatePay
     }
 
+    /// The person's sheets for a list of their claims (web `loadTimesheetClaimSheets`): one query per id. A read under the
+    /// first id that fails fails the list, so it is never shown short without a word; one under another id is left out.
+    static func gatherEveryId(
+        ids: [String],
+        byUserId: @escaping (String) async throws -> [Document]
+    ) async throws -> [Document] {
+        let unique = uniqueIds(ids)
+        guard let own = unique.first else { return [] }
+        var found = try await byUserId(own)
+        let others = Array(unique.dropFirst())
+        found += await mapInBatches(others, size: 8) { id in (try? await byUserId(id)) ?? [] }.flatMap { $0 }
+        return documentsForPerson(ids: unique, documents: found)
+    }
+
     /// Review of #259 (S1, S2, N1; web `personTimesheetDocs`): reads one person's timesheet documents with the queries
     /// given — the own id (`ids[0]`, `userId ==`), the other ids in chunks of `idChunk` (`userId in`, a refused chunk
     /// asked id by id only when the rules refused it), and, when `byDocumentPrefix` is given (never for an operative: the rules refuse it), each id's
@@ -254,6 +268,40 @@ enum PersonTimesheetLookup {
         return ids.first { $0 == storedUserId }
     }
 
+    /// One stored sheet of the person, for `otherIdSheets`: the pay run it belongs to and the id it is filed under.
+    struct OwnSheet {
+        let period: String
+        let sheetUserId: String
+        let weekStart: Date
+        /// The document as stored.
+        let stored: [String: Any]
+    }
+
+    /// RULEBOOK 1.190.0 §8 (`ownTimesheetPerPeriod`, owner 26 Dec): the pay runs whose sheet is opened under another id of
+    /// theirs, and that id: when there is none under their own, or that one is empty and another is signed.
+    static func otherIdSheets(_ sheets: [OwnSheet], ownId: String) -> [String: String] {
+        guard sheets.contains(where: { $0.sheetUserId != ownId }) else { return [:] }
+        let rows = sheets.map { sheet -> [String: Any] in
+            [
+                "userId": sheet.sheetUserId,
+                "weekStart": sheet.weekStart.timeIntervalSince1970 * 1000,
+                "startDayKey": sheet.period,
+                "endDayKey": "",
+                "sheet": FirebaseBackend.firestoreJSON(sheet.stored.filter { !$0.key.hasPrefix("__") && $0.key != "weeklyReportOverride" }),
+            ]
+        }
+        var listed: [String: String] = [:]
+        if let answer = CanonicalBusinessEngine.callJSON("ownTimesheetPerPeriod", arguments: [rows, ownId]) as? [[String: Any]] {
+            for row in answer {
+                if let period = row["startDayKey"] as? String, let id = row["userId"] as? String { listed[period] = id }
+            }
+        } else {
+            // The script did not answer: their own sheet wherever there is one, as before 1.190.0.
+            for sheet in sheets where listed[sheet.period] != ownId { listed[sheet.period] = sheet.sheetUserId }
+        }
+        return listed.filter { $0.value != ownId }
+    }
+
     /// Who an exported sheet is listed under (web `exportedSheetOwnerResolver`).
     struct ExportedOwner {
         let user: AppUser
@@ -265,8 +313,9 @@ enum PersonTimesheetLookup {
 
     /// Review of #259 (owner data, Raccord MEP; web `exportedSheetOwnerResolver`): the stored person id of a sheet is
     /// matched to a listed person under every id they go by (exact id first); several users documents of ONE person
-    /// (`personIdSet`: a second record on the same email, a former invite id) are one person, listed under the active,
-    /// signed-up record; an id nobody in the organisation goes by is one "Unknown person" stand-in per id when
+    /// (`personIdSet`: a second record on the same email, a former invite id) are one person, listed under the record the
+    /// people list keeps on that email (`rosterPeople`, point 95), and between different emails the active, signed-up one;
+    /// an id nobody in the organisation goes by is one "Unknown person" stand-in per id when
     /// `includeUnresolved` (admins, once the roster has loaded); otherwise nil.
     static func exportedOwnerResolver(
         users: [AppUser],
@@ -280,11 +329,12 @@ enum PersonTimesheetLookup {
         let ownerOf = ownerResolver(candidates: users, idsOf: idsOf)
         let rosterOwnerOf = ownerResolver(candidates: fullRoster, idsOf: idsOf)
         func rank(_ member: AppUser) -> Int { (member.isActive ? 0 : 2) + (member.passwordSet ? 0 : 1) }
+        let kept = StaffEmailIdentity.KeptAccounts(users)
         var primaryById: [String: AppUser] = [:]
         for member in users where primaryById[key(member.id)] == nil {
             let ids = Set(idsOf(member).map(key) + [key(member.id)])
             let records = users.filter { ids.contains(key($0.id)) }
-            let primary = records.min { rank($0) < rank($1) } ?? member
+            let primary = kept.onePerEmail(records).min { rank($0) < rank($1) } ?? member
             for record in records { primaryById[key(record.id)] = primary }
             if primaryById[key(member.id)] == nil { primaryById[key(member.id)] = primary }
         }

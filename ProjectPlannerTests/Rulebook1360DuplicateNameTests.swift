@@ -150,7 +150,8 @@ final class Rulebook1360DuplicateNameTests: XCTestCase {
     }
 
     /// Add anyway's confirmation never outlives the alert: set only around its one synchronous `createUser()` call,
-    /// cleared right after it, on Cancel and when a name field changes; the check consumes it.
+    /// cleared right after it, on Cancel and when a name field changes; the check consumes it. The question about a former
+    /// person's old records (point 172) comes after that check and keeps its answer for the same name only.
     func testNameConfirmationNeverOutlivesTheAlert() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         let view = AddUserSavedDataGuardTests.normalized(try String(
@@ -163,11 +164,15 @@ final class Rulebook1360DuplicateNameTests: XCTestCase {
             ".onChange(of: firstName) { _, _ in duplicateNameConfirmed = false }",
             ".onChange(of: surname) { _, _ in duplicateNameConfirmed = false }",
             "let nameConfirmed = duplicateNameConfirmed duplicateNameConfirmed = false",
+            "formerCheckedName = [firstName, surname] Task {",
+            "duplicateNameConfirmed = formerCheckedName == [firstName, surname] createUser() duplicateNameConfirmed = false",
         ] {
             XCTAssertTrue(view.contains(AddUserSavedDataGuardTests.normalized(snippet)), snippet)
         }
         // Set in exactly one place.
         XCTAssertEqual(view.components(separatedBy: "duplicateNameConfirmed = true").count - 1, 1)
+        XCTAssertEqual(view.components(separatedBy: "duplicateNameConfirmed = formerCheckedName").count - 1, 1)
+        XCTAssertEqual(view.components(separatedBy: "formerCheckedName = [firstName, surname]").count - 1, 1)
         // `createUser()` starts no Task before the check, so the flag is read synchronously within that call.
         let full = try String(contentsOf: root.appendingPathComponent("Project Planner/Views/AddUserView.swift"), encoding: .utf8)
         let body = try XCTUnwrap(AddUserSavedDataGuardTests.declaration(startingAt: "private func createUser() {", in: full))

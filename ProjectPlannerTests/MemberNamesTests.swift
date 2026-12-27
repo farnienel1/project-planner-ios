@@ -59,4 +59,26 @@ final class MemberNamesTests: XCTestCase {
         XCTAssertEqual(home.firstName, "Fanie")
         XCTAssertNil(home.orgNameOverlay)
     }
+
+    /// A refused or failed listener on the company's names starts again by itself, on a return to the front and at launch,
+    /// and takes no name away meanwhile (source text: the listener needs a server).
+    func testTheNamesAreListenedToAgainAfterAFailure() throws {
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Project Planner/Core/UserStore.swift")
+        let store = try String(contentsOf: file, encoding: .utf8)
+        func body(_ function: String, _ length: Int) throws -> Substring {
+            let start = try XCTUnwrap(store.range(of: "func \(function)("), function)
+            return store[start.upperBound...].prefix(length)
+        }
+        let listen = try body("listenToMemberNames", 2400)
+        XCTAssertTrue(listen.contains("self?.memberNamesListenerFailed(organizationId: org, generation: generation"))
+        XCTAssertTrue(listen.contains("if org != memberNamesOrganizationId {"), "names go only with the company")
+        let failed = try body("memberNamesListenerFailed", 1500)
+        XCTAssertTrue(failed.contains("LiveListenerAttachPolicy.retryDelay(afterFailures: memberNamesFailures"))
+        XCTAssertTrue(failed.contains("self.listenToMemberNames(organizationId: org)"))
+        XCTAssertFalse(failed.contains("applyMemberNames("))
+        let front = try body("ensureOrganizationUsersLive", 500)
+        XCTAssertTrue(front.contains("listenToMemberNames(organizationId: open)"))
+        XCTAssertTrue(front.contains("listenToMemberLineManagers(organizationId: open)"))
+    }
 }

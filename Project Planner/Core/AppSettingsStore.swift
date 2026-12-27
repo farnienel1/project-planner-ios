@@ -78,6 +78,18 @@ class AppSettingsStore: ObservableObject {
         }
 
         NotificationCenter.default.addObserver(
+            forName: .ownNotificationSwitchesRead,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            guard let stored = notification.object as? NotificationSettings else { return }
+            Task { @MainActor [weak self] in
+                guard let self, stored.preferenceValues != self.settings.notifications.preferenceValues else { return }
+                await self.takeStoredNotificationSettings(stored)
+            }
+        }
+
+        NotificationCenter.default.addObserver(
             forName: .organizationMyScheduleOptionsDidChange,
             object: nil,
             queue: .main
@@ -161,19 +173,31 @@ class AppSettingsStore: ObservableObject {
         }
     }
 
+    /// The person's stored switches are the ones this phone goes by. When they are other ones than before, the alerts it
+    /// rings by itself are set again (`.ownNotificationSwitchesDidChange`).
+    func takeStoredNotificationSettings(_ stored: NotificationSettings) async {
+        let before = settings.notifications.preferenceValues
+        settings.notifications = stored
+        applyOrganizationMaterialCutOff()
+        await persistSettingsWithoutMyScheduleMerge()
+        // Nil: this phone had none yet, so no alert was decided by them.
+        if let before, before != stored.preferenceValues {
+            NotificationCenter.default.post(name: .ownNotificationSwitchesDidChange, object: nil)
+        }
+    }
+
     private func syncNotificationPreferencesFromFirebaseIfPossible() async {
         guard let backend = firebaseBackend,
               let userId = backend.currentUser?.uid else { return }
         do {
             if let remote = try await backend.loadUserNotificationPreferences(userId: userId) {
-                settings.notifications = remote
-                applyOrganizationMaterialCutOff()
-                await persistSettingsWithoutMyScheduleMerge()
+                await takeStoredNotificationSettings(remote)
             } else {
                 try await backend.saveUserNotificationPreferences(settings.notifications, userId: userId)
             }
         } catch {
             errorMessage = "Failed to sync notification preferences: \(error.localizedDescription)"
+            await backend.readStoredNotificationSwitchesFromCache(userId: userId)
         }
     }
     
@@ -213,8 +237,12 @@ class AppSettingsStore: ObservableObject {
                 OfflineOutboxStore.shared.enqueueOwnNotificationToggles(
                     userId: userId,
                     fields: patch.mapValues { OfflineFieldValue.bool($0) },
-                    organizationId: backend.resolvedOrganizationIdForOfflineWrites() ?? ""
+                    organizationId: backend.resolvedOrganizationIdForOfflineWrites() ?? "",
+                    before: Self.switchesBefore(
+                        patch, stored: backend.storedNotificationSwitches.flatMap { $0.userId == userId ? $0.stored : nil }
+                    )
                 )
+                backend.noteNotificationSwitchesWritten(changedKeys, userId: userId)
             } else {
                 errorMessage = "Failed to sync notification preferences."
             }
@@ -230,21 +258,37 @@ class AppSettingsStore: ObservableObject {
         await saveSettingsLocallyOnly()
     }
 
+    /// What the phone had of the switches in `patch` (`notificationPreferences.{key}`) before the change: the stored
+    /// value, and null for one that was never stored, whatever the screen shows for it. Not read yet: a switch that was
+    /// flipped had the other value.
+    static func switchesBefore(_ patch: [String: Bool], stored: [String: Any]?) -> [String: OfflineFieldValue] {
+        var before: [String: OfflineFieldValue] = [:]
+        for (path, value) in patch {
+            guard let stored else {
+                before[path] = .bool(!value)
+                continue
+            }
+            let key = path.split(separator: ".").last.map(String.init) ?? path
+            before[path] = (stored[key] as? Bool).map { OfflineFieldValue.bool($0) } ?? .null
+        }
+        return before
+    }
+
     /// `settings.materialCutOff` wins over the signed-in user's notification copy.
     private func applyOrganizationMaterialCutOff() {
         guard let cutOff = firebaseBackend?.currentOrganization?.settings.materialCutOff else { return }
         settings.notifications = cutOff.applied(to: settings.notifications)
     }
     
-    /// Saves exactly `options` (`scheduleOptionsWriteFields` in the backend). Nothing is merged with the
-    /// previous list, so removing a custom item removes it.
-    func updateMyScheduleOptions(_ options: MyScheduleOptions) async {
+    /// Saves what was changed from `opened`, the options as the page opened them (RULEBOOK 1.190.0 §1): removing a custom
+    /// item removes it, and one a colleague added meanwhile stays.
+    func updateMyScheduleOptions(_ options: MyScheduleOptions, opened: MyScheduleOptions) async {
         let previousOptions = settings.myScheduleOptions
         settings.myScheduleOptions = options
 
         if let backend = firebaseBackend {
             do {
-                try await backend.updateOrganizationMyScheduleOptions(options)
+                try await backend.updateOrganizationMyScheduleOptions(options, opened: opened)
                 if let saved = backend.currentOrganization?.settings.myScheduleOptions {
                     settings.myScheduleOptions = saved
                 }

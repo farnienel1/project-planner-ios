@@ -338,9 +338,14 @@ extension FirebaseBackend {
         organizationId: String,
         targetSuffix: String = "",
         retryOnFailure: Bool = false,
+        /// For a screen that takes its rows from the server's answer only: the server confirming rows last delivered
+        /// from the cache is passed on as well, although nothing changed.
+        passesServerConfirmation: Bool = false,
         /// RULEBOOK 1.56.0: asked before a failed listener is attached again; false means its owner has planned a
         /// different read meanwhile (the annual-leave plan narrowed), so the old query is never attached again.
         stillWanted: (@MainActor () -> Bool)? = nil,
+        /// The rules refused this query (a screen that asks several can then ask narrower ones).
+        onRefused: (@MainActor () -> Void)? = nil,
         query makeQuery: @escaping (DocumentReference) -> Query,
         onChange: @escaping @MainActor (_ rows: LiveDocumentRows, _ fromCache: Bool) -> Void
     ) {
@@ -354,6 +359,7 @@ extension FirebaseBackend {
         let ledger = DataParityListenerLedger.shared
         let generation = ledger.begin(key: key, organizationId: orgId, sourceCount: 1)
         let delivered = SnapshotDeliveredFlag()
+        let lastDeliveredFromCache = SnapshotFromCacheFlag()
         // Metadata changes are on only so the data check learns when the server answered (a cache-first listener
         // whose server confirmation changes no document raises nothing otherwise); such snapshots stop at the ledger.
         let registration = makeQuery(db.collection("organizations").document(orgId))
@@ -368,8 +374,10 @@ extension FirebaseBackend {
                         afterFailures: failures,
                         permissionDenied: LiveListenerAttachPolicy.isPermissionDenied(error)
                     ) : nil
+                    let denied = LiveListenerAttachPolicy.isPermissionDenied(error)
                     Task { @MainActor [weak self] in
                         if let value = token.value { registry.remove(key: key, token: value) }
+                        if denied { onRefused?() }
                         guard let delay else { return }
                         try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
                         guard let self, self.isAuthenticated,
@@ -380,7 +388,9 @@ extension FirebaseBackend {
                             organizationId: orgId,
                             targetSuffix: targetSuffix,
                             retryOnFailure: true,
+                            passesServerConfirmation: passesServerConfirmation,
                             stillWanted: stillWanted,
+                            onRefused: onRefused,
                             query: makeQuery,
                             onChange: onChange
                         )
@@ -398,12 +408,18 @@ extension FirebaseBackend {
                     fromCache: fromCache,
                     hasPendingWrites: snapshot.metadata.hasPendingWrites
                 )
-                if DataParityListenerLedger.isMetadataOnly(
+                let confirmed = passesServerConfirmation && DataParityListenerLedger.serverConfirmsCachedRows(
+                    fromCache: fromCache,
+                    hasPendingWrites: snapshot.metadata.hasPendingWrites,
+                    lastDeliveredFromCache: lastDeliveredFromCache.value
+                )
+                if !confirmed, DataParityListenerLedger.isMetadataOnly(
                     documentChangeCount: snapshot.documentChanges.count,
                     deliveredBefore: delivered.wasDelivered,
                     heldIdsChanged: heldIdsChanged
                 ) { return }
                 _ = delivered.markDelivered()
+                lastDeliveredFromCache.value = fromCache
                 let rows: LiveDocumentRows = snapshot.documents.map { (id: $0.documentID, data: $0.data()) }
                 Task { @MainActor in
                     guard let self, self.acceptsLiveSnapshot(organizationId: orgId) else { return }
@@ -522,6 +538,24 @@ extension FirebaseBackend {
             NotificationCenter.default.post(name: .liveWarningInputsDidChange, object: nil)
         }
     }
+
+    /// `materialSendRecords` (RULEBOOK §5 "Material order not placed"): the warnings scan reads the lines and orders fresh
+    /// each time; this listener only asks for a rescan when an order is saved, here or by somebody else. From the start of
+    /// the company's day on, so it holds a day's orders and not all of them.
+    func startSentOrdersListener(organizationId: String) {
+        let startOfToday = OrganizationRulebookContext.calendar.startOfDay(for: Date())
+        listenOrganizationQuery(
+            key: "sentOrdersToday",
+            organizationId: organizationId,
+            query: { organization in
+                organization.collection("materialSendRecords")
+                    .whereField("sentAt", isGreaterThanOrEqualTo: Timestamp(date: startOfToday))
+            }
+        ) { rows, fromCache in
+            guard !fromCache, !rows.isEmpty else { return }
+            NotificationCenter.default.post(name: .liveWarningInputsDidChange, object: nil)
+        }
+    }
 }
 
 /// RULEBOOK 1.9.0 §1: where iOS holds the listener for every `LIVE_COLLECTIONS` row with `listen: true`
@@ -541,7 +575,7 @@ nonisolated enum IOSLiveListenerCoverage {
         "projects": "ProjectStore.startLiveUpdates (key projects)",
         "smallWorks": "ProjectStore.startLiveUpdates (key smallWorks)",
         "holidayBookings": "HolidayStore live listener (key holidayBookings)",
-        "timesheets": "InvoicingView open sheet (listenOrganizationDocument settings/timesheet_*)",
+        "timesheets": "InvoicingView open sheet (listenOrganizationDocument settings/timesheet_*) and lists (listensToTimesheetLists)",
         "operatives": "OperativeStore.startLiveUpdates (key operatives)",
         "managers": "OperativeStore.startLiveUpdates (key managers)",
         "clients": "ProjectStore.startLiveUpdates (key clients)",
@@ -551,7 +585,7 @@ nonisolated enum IOSLiveListenerCoverage {
         "acceptedBookingClashes": "WarningResolutionStore acceptedClashListener",
         "dismissedWarnings": "FirebaseBackend.startDismissedWarningsListener",
         "materials": "FirebaseBackend materials listener (per job)",
-        "materialSendRecords": "FirebaseBackend.listenMaterialSendRecords (order history open)",
+        "materialSendRecords": "FirebaseBackend.listenMaterialSendRecords (order history open), startSentOrdersListener (today's, for Warnings); WholesalersView (listensWhileOpen)",
         "materialCatalogue": "MaterialsCatalogueFlow (listensWhileOpen)",
         "wholesalers": "WholesalersView (listensWhileOpen)",
         "siteAudits": "SiteAuditView job audits (listensWhileOpen)",
@@ -565,8 +599,8 @@ nonisolated enum IOSLiveListenerCoverage {
         "skills": notShownOnIOS + " (the skills catalogue is retired on iOS)",
         "qualifications": "OperativeStore.startLiveUpdates (key qualifications)",
         // RULEBOOK 1.29.0 §25: while the Overtime screens are open (CanonicalBusinessEngine.liveCollections).
-        "overtimeRequests": "OvertimeRangesView / OvertimeLinesView (FirebaseBackend.listenOvertimeRequests, userId ==)",
-        "overtimeReviews": "OvertimeLinesView (FirebaseBackend.listenOvertimeReviews, userId ==)",
+        "overtimeRequests": "OvertimeRangesView / OvertimeLinesView / OvertimePastPayrunsView (FirebaseBackend.listenOvertimeRequests, userId ==)",
+        "overtimeReviews": "OvertimeLinesView / OvertimePastPayrunsView (FirebaseBackend.listenOvertimeReviews, userId ==)",
         // RULEBOOK 1.30.0 §26.
         "priceWorkItems": "PayeClaimsRangeView (FirebaseBackend.listenPayeClaims, userId ==)",
         "expenseItems": "PayeClaimsRangeView (FirebaseBackend.listenPayeClaims, userId ==)",
@@ -577,6 +611,8 @@ nonisolated enum IOSLiveListenerCoverage {
         "memberNames": "UserStore.listenToMemberNames (organizations/{orgId}/memberNames, open organisation)",
         // RULEBOOK 1.88.0 §8, §11: each company's own line manager for a member whose home is another company.
         "memberLineManagers": "UserStore.listenToMemberLineManagers (organizations/{orgId}/memberLineManagers, open organisation)",
+        // RULEBOOK 1.195.0 §11: a company's own details of a member whose home is another company.
+        "memberDetails": "UserStore.listenToMemberDetails (organizations/{orgId}/memberDetails, open organisation)",
         // RULEBOOK 1.83.0 §31: insurance & accreditations (admins only), while the Organisation hub, the page or the Home reminder is shown.
         "orgCompliance": "OrgComplianceStore.start (organizations/{orgId}/orgCompliance/documents, open organisation; OrganisationSettingsHubView, InsuranceAccreditationsView, OrgComplianceHomeReminderCard)",
     ]

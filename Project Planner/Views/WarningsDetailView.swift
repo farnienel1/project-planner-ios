@@ -715,7 +715,7 @@ struct WarningsDetailView: View {
         let people = (warning.unbookedLabour?.names ?? []).map(WarningsUI.parseUnbookedPerson)
         let dateText: String = {
             guard let d = warning.occurrenceDate ?? warning.unbookedLabour?.date else { return "" }
-            return d.formatted(.dateTime.day().month(.abbreviated).year())
+            return d.formatted(Date.FormatStyle.organization.day().month(.abbreviated).year())
         }()
         return VStack(alignment: .leading, spacing: 0) {
             HStack {
@@ -1188,6 +1188,9 @@ struct WarningsDetailView: View {
         warningPendingDismiss = warning
     }
 
+    /// A dismissal or an approval the server refused: the warning comes back, and this says why.
+    private static let notSavedMessage = "Your decision was not saved. Try again."
+
     private func confirmRemoveWarning(_ warning: Warning) {
         warningPendingDismiss = nil
         // The name, else the email (`fullName`); `warningRemovedNotice` says "Someone" for a blank one.
@@ -1204,7 +1207,10 @@ struct WarningsDetailView: View {
         var dismissedAny = false
         for item in items {
             gate.begin()
-            if warningsService.dismissWarning(item, completion: { gate.finish(succeeded: $0) }) {
+            if warningsService.dismissWarning(item, completion: { succeeded in
+                if !succeeded { refreshMessage = Self.notSavedMessage }
+                gate.finish(succeeded: succeeded)
+            }) {
                 dismissedAny = true
             } else {
                 gate.cancelOne()
@@ -1331,7 +1337,7 @@ struct WarningsDetailView: View {
             return
         }
         WarningResolutionStore.shared.setActor(userStore.displayUser)
-        if !warningsService.approveWarning(warning) {
+        if !warningsService.approveWarning(warning, onRefused: { refreshMessage = Self.notSavedMessage }) {
             refreshMessage = "Only admins and managers can approve clashes."
             Feedback.play(.actionRefused)
         } else {

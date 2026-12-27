@@ -11,6 +11,13 @@
 import Foundation
 
 nonisolated enum BookingDay {
+    /// Today in the organisation's time zone plus `days`, at its midnight: what a new job's dates open on.
+    static func organizationToday(plus days: Int = 0, now: Date = Date()) -> Date {
+        let calendar = OrganizationRulebookContext.calendar
+        let today = calendar.startOfDay(for: now)
+        return calendar.date(byAdding: .day, value: days, to: today) ?? today
+    }
+
     /// Organisation-zone midnight for the day `date` was picked on:
     /// - already organisation-zone midnight: kept;
     /// - the phone's midnight (a picker on the phone calendar): that phone day, at organisation midnight;

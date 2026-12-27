@@ -28,19 +28,53 @@ extension CanonicalBusinessEngine {
         }
     }
 
-    /// "New Task Assigned", one row per account. `accountIds`: the assignees' accounts, already found by the caller.
+    /// "New Task Assigned", one row per assignee's account (`taskAssigneeAccountIds`), never the creator. `operatives` and
+    /// `managers`: `{ id, email }` of the loaded rows the assigned ids name.
     nonisolated static func taskCreatedNotices(
         taskId: String,
         title: String,
         createdBy: String,
-        accountIds: [String],
+        assigned: (operatives: [UUID], managers: [UUID]),
         actor: Any,
-        roster: [[String: Any]]
+        roster: [[String: Any]],
+        operatives: [[String: Any]],
+        managers: [[String: Any]]
     ) -> [RulebookNoticeRow] {
         let task: [String: Any] = [
-            "id": taskId, "title": title, "createdBy": createdBy, "assignedOperativeIds": accountIds,
+            "id": taskId, "title": title, "createdBy": createdBy,
+            "assignedOperativeIds": assigned.operatives.map(\.uuidString), "assignedManagerIds": assigned.managers.map(\.uuidString),
         ]
-        return noticeRows("taskCreatedNotices", ["task": task, "actor": actor, "roster": roster])
+        return noticeRows("taskCreatedNotices", [
+            "task": task, "actor": actor, "roster": roster, "operatives": operatives, "managers": managers,
+        ])
+    }
+
+    /// One leave request (or request to cancel) for one approver (`holidayRequestNotice`). `cancellationRequestedAt`: when
+    /// this cancellation was asked for, part of the row's id. Nil when the script did not answer.
+    nonisolated static func holidayRequestNotice(
+        approverUserId: String,
+        holidayId: String,
+        requesterName: String,
+        startDate: Date,
+        endDate: Date,
+        cancellation: Bool,
+        cancellationRequestedAt: Date?
+    ) -> RulebookNoticeRow? {
+        let input: [String: Any] = [
+            "approverUserId": approverUserId, "holidayId": holidayId, "requesterName": requesterName,
+            "startDayKey": OrganizationRulebookContext.dayKey(startDate), "endDayKey": OrganizationRulebookContext.dayKey(endDate),
+            "cancellation": cancellation,
+            "cancellationRequestedAtMs": RulebookJSON.orNull(cancellationRequestedAt.map(epochMs)),
+        ]
+        guard let row = callJSON("holidayRequestNotice", arguments: [input]) as? [String: Any],
+              let id = (row["id"] as? String).flatMap({ UUID(uuidString: $0) }),
+              let title = row["title"] as? String, let message = row["message"] as? String else { return nil }
+        return RulebookNoticeRow(recipientUserId: approverUserId, id: id, title: title, message: message)
+    }
+
+    /// A stored instant as the rules take it: whole milliseconds since 1970.
+    nonisolated static func epochMs(_ date: Date) -> Double {
+        (date.timeIntervalSince1970 * 1000).rounded(.down)
     }
 
     /// "Task Completed" for the task's creator, never the person who completed it.

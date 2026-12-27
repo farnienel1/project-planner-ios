@@ -187,6 +187,13 @@ final class RulebookSweepTests: XCTestCase {
             reference: reference
         )
         XCTAssertEqual(count?.total, rows?.count, "the banner and the Home badge read the same rows")
+        // RULEBOOK 1.190.0 `ownQualificationReminders`: the banner's rows and words, the earliest expiry day first.
+        let reminders = CanonicalBusinessEngine.ownQualificationReminders(operatives: [operative.rulebookQualificationRow], reference: reference)
+        XCTAssertEqual(reminders.map(\.id), ["EXPIRED", "SOON"].compactMap { name in rows?.first { $0.qualificationName == name }?.id })
+        XCTAssertEqual(reminders.map(\.text), [
+            "Expired 3 days ago. Tell your manager when you have renewed it.",
+            "10 days remaining. Tell your manager when you have renewed it.",
+        ])
     }
 
     // MARK: 6. Task overdue counts (`isTaskOverdue`)

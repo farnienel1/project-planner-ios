@@ -4,7 +4,7 @@ import XCTest
 /// RULEBOOK 1.33.0 iOS follow-on (web hand-off v1.33.0, items 1–3 and 9): PAYE overtime Send → Return
 /// (`overtimeChoiceAfter`, `overtimeChoiceView`, `overtimeLineChoice`, `overtimeChoiceDecision`, `overtimeSubmitReady`,
 /// `overtimeSubmitLines`, `overtimeReturnReady`, `overtimeReturnWrites`, `overtimeGenerateReady`,
-/// `overtimeReportOutOfDate`, `overtimeRequestsSuperseded`, `overtimeDirectWrites` delete), the notices
+/// `overtimeReportCheck`, `overtimeRequestsSuperseded`, `overtimeDirectWrites` delete), the notices
 /// (`overtimeRequestSubmittedMessage`, `overtimeReturnedMessage`, `overtimeDeciderIsLineManager`,
 /// `overtimeReturnedRecipients`, `overtimeLineReopened`, `overtimeReopenedRecipients`, `overtimeReopenedMessage`,
 /// `overtimeNotificationRange`), the report fields (`overtimeReportRows`, `reportGeneratedText`) and the Payrun Snapshot
@@ -67,7 +67,7 @@ final class Rulebook1330OvertimeTests: XCTestCase {
         let exports = Set(CanonicalBusinessEngine.exportNames())
         for name in [
             "overtimeChoiceAfter", "overtimeChoiceView", "overtimeLineChoice", "overtimeChoiceDecision", "overtimeSubmitReady",
-            "overtimeSubmitLines", "overtimeReturnReady", "overtimeReturnWrites", "overtimeGenerateReady", "overtimeReportOutOfDate",
+            "overtimeSubmitLines", "overtimeReturnReady", "overtimeReturnWrites", "overtimeGenerateReady", "overtimeReportCheck",
             "overtimeRequestsSuperseded", "overtimeReturnedMessage", "overtimeReturnedRecipients", "overtimeDeciderIsLineManager",
             "overtimeRequestSubmittedMessage", "overtimeLineReopened", "overtimeReopenedRecipients", "overtimeReopenedMessage",
             "overtimeNotificationRange", "reportGeneratedText", "payrunSnapshotPeriods", "payrunSnapshotCustomPeriod",
@@ -233,6 +233,21 @@ final class Rulebook1330OvertimeTests: XCTestCase {
             CanonicalBusinessEngine.overtimeText("OVERTIME_GENERATE_NOT_READY_MESSAGE", fallback: "")
         )
 
+        // RULEBOOK 1.198.0: grey with the reason while nobody can say whether the range has its report already.
+        func reads(_ state: OvertimeReportsState?) -> OvertimeButtonReadiness {
+            CanonicalBusinessEngine.overtimeGenerateReady(lines: after, hasLineManager: true, choices: [:], reports: [], reportsState: state)
+        }
+        XCTAssertTrue(reads(.read).ready)
+        XCTAssertTrue(reads(nil).ready)
+        XCTAssertFalse(reads(.reading).ready)
+        XCTAssertNil(reads(.reading).retry)
+        XCTAssertFalse(reads(.failed).ready)
+        XCTAssertEqual(reads(.failed).retry, true)
+        XCTAssertEqual(reads(.failed).message, CanonicalBusinessEngine.overtimeText("OVERTIME_GENERATE_UNREAD_MESSAGE", fallback: ""))
+        // The phone's own copy, which comes without an error when there is no signal, is not read.
+        XCTAssertEqual(OvertimeReportsState(fromCache: true), .failed)
+        XCTAssertEqual(OvertimeReportsState(fromCache: false), .read)
+
         // The report: the declined line at 0h "Declined by TEST Lee"; Generate grey while it is up to date.
         var snapshot = try XCTUnwrap(CanonicalBusinessEngine.overtimeReportSnapshot(
             userId: "TEST-sam", userName: "TEST Sam", companyName: "TEST-Co", rangeStart: range.start, rangeEnd: range.end,
@@ -240,7 +255,14 @@ final class Rulebook1330OvertimeTests: XCTestCase {
         ))
         snapshot["generatedAt"] = 1_762_437_900_000.0
         let report = try XCTUnwrap(CanonicalBusinessEngine.parseOvertimeReportDocument(docId: "TEST-REP", data: snapshot))
-        XCTAssertFalse(CanonicalBusinessEngine.overtimeReportOutOfDate(report, lines: after))
+        func matches(_ bookings: [OvertimeBookingInput]) -> OvertimeReportCheck {
+            CanonicalBusinessEngine.overtimeReportCheck(
+                report, reads: OvertimeReportReads(
+                    workingHours: .read, people: .read, bookings: .read, managerSiteBookings: .read, requests: .read, reviews: .read
+                ), personIds: ["TEST-sam"], bookings: bookings, reviews: reviews, requests: [returned], organization: org
+            )
+        }
+        XCTAssertEqual(matches([b1, b2]), .upToDate)
         XCTAssertFalse(CanonicalBusinessEngine.overtimeGenerateReady(lines: after, hasLineManager: true, choices: [:], reports: [report]).ready)
         let rows = try XCTUnwrap(CanonicalBusinessEngine.overtimeReportRows(report.raw))
         XCTAssertEqual(rows.documentTitle, "Overtime report")
@@ -256,10 +278,24 @@ final class Rulebook1330OvertimeTests: XCTestCase {
         // A manager changes B1: the line reopens and the saved report is out of date.
         var moved = b1
         moved.workEndTime = "15:00"
-        let reopened = CanonicalBusinessEngine.payeOvertimeLines(
-            personIds: ["TEST-sam"], bookings: [moved, b2], organization: org, range: range, reviews: reviews, requests: [returned]
+        XCTAssertEqual(matches([moved, b2]), .outOfDate)
+    }
+
+    /// The server takes every new report, so a second one for the range is kept out by looking: the saved reports are read
+    /// again when the app comes back to the front, and once more before a report is saved, from the lines of that moment.
+    func testTheSavedReportsAreReadAgainBeforeAReportIsSaved() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let screen = try String(
+            contentsOf: root.appendingPathComponent("Project Planner/Views/Overtime/OvertimeViews.swift"), encoding: .utf8
         )
-        XCTAssertTrue(CanonicalBusinessEngine.overtimeReportOutOfDate(report, lines: reopened))
+        XCTAssertTrue(screen.contains(".reloadsOnForeground { await loadReports() }"))
+        let make = try XCTUnwrap(AddUserSavedDataGuardTests.declaration(startingAt: "private func generateReport() async {", in: screen))
+        let steps = [
+            "await loadReports()", "let lines = currentLines(", "guard generateReadiness(lines).ready else {",
+            "firebaseBackend.saveOvertimeReport(",
+        ].map { make.range(of: $0)?.lowerBound }
+        XCTAssertFalse(steps.contains(nil), "every step is there")
+        XCTAssertEqual(steps.compactMap { $0 }, steps.compactMap { $0 }.sorted(), "and in this order")
     }
 
     func testAnApprovedRedXDeletesTheBookingWithItsTombstone() throws {
@@ -292,6 +328,41 @@ final class Rulebook1330OvertimeTests: XCTestCase {
         XCTAssertEqual(direct.bookingDelete?.tombstone["deletedFrom"] as? String, "ios")
         XCTAssertEqual(direct.reviewWrite.fields["decision"] as? String, "deleted")
         XCTAssertTrue(direct.hoursChanged)
+    }
+
+    /// The person's own ✕ is judged against the booking as it is stored when it is saved: one the office changed, moved or
+    /// deleted meanwhile is left as it is (web `applyDirectOvertime`).
+    func testAnOwnChangeNeverWritesOverABookingThatChangedMeanwhile() {
+        let shown = booking("TEST-B1", "2026-11-04", "07:30", "18:00")
+        XCTAssertNil(OvertimeBookingChangedMeanwhile.refusal(shown: shown, stored: shown))
+        let changed = booking("TEST-B1", "2026-11-04", "07:30", "20:00")
+        XCTAssertNotNil(OvertimeBookingChangedMeanwhile.refusal(shown: shown, stored: changed))
+        let moved = booking("TEST-B1", "2026-11-05", "07:30", "18:00")
+        XCTAssertNotNil(OvertimeBookingChangedMeanwhile.refusal(shown: shown, stored: moved))
+        XCTAssertNotNil(OvertimeBookingChangedMeanwhile.refusal(shown: shown, stored: nil))
+    }
+
+    /// The answer to a save is lost and its steps run again: the booking as this press left it is saved, one that somebody
+    /// else changed is not (web `applyDirectOvertime`).
+    func testAnOwnChangeWhoseAnswerWasLostIsNotSomebodyElsesChange() throws {
+        let late = booking("TEST-B1", "2026-11-04", "07:30", "18:00")
+        let trimmed = try XCTUnwrap(CanonicalBusinessEngine.overtimeDirectWrites(
+            late, action: .strike, userId: "TEST-sam", reviewerId: "TEST-sam", organization: org
+        ))
+        let end = try XCTUnwrap(trimmed.bookingWrite?.set["workEndTime"] as? String)
+        var left = late
+        left.workEndTime = end
+        XCTAssertNotNil(OvertimeBookingChangedMeanwhile.refusal(shown: late, stored: left))
+        XCTAssertTrue(OvertimeBookingChangedMeanwhile.isWritten(by: trimmed, stored: left))
+        XCTAssertFalse(OvertimeBookingChangedMeanwhile.isWritten(by: trimmed, stored: booking("TEST-B1", "2026-11-04", "07:30", "20:00")))
+        XCTAssertFalse(OvertimeBookingChangedMeanwhile.isWritten(by: trimmed, stored: nil))
+
+        let sunday = booking("TEST-B4", "2026-11-08", "08:00", "12:00")
+        let removed = try XCTUnwrap(CanonicalBusinessEngine.overtimeDirectWrites(
+            sunday, action: .strike, userId: "TEST-sam", reviewerId: "TEST-sam", organization: org
+        ))
+        XCTAssertTrue(OvertimeBookingChangedMeanwhile.isWritten(by: removed, stored: nil))
+        XCTAssertFalse(OvertimeBookingChangedMeanwhile.isWritten(by: removed, stored: sunday))
     }
 
     /// RULEBOOK 1.159.0 (P573): the same queued change replayed twice gives the same row, so nobody is told twice.

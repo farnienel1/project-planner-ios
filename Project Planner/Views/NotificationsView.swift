@@ -21,11 +21,11 @@ struct NotificationsView: View {
                             notificationsNavyBand
                             VStack(spacing: 14) {
                                 PPIconTile(symbol: "bell.slash", family: .system, size: PPMetrics.quickActionIcon, lifted: true)
-                                Text("No Notifications")
+                                Text(ListNotRead.title("No Notifications", list: "notifications", notRead: notificationService.inboxNotRead))
                                     .font(.system(.title3, design: .rounded))
                                     .fontWeight(.semibold)
                                     .foregroundStyle(.primary)
-                                Text("You're all caught up!")
+                                Text(ListNotRead.message("You're all caught up!", notRead: notificationService.inboxNotRead))
                                     .font(.subheadline)
                                     .foregroundStyle(.secondary)
                             }
@@ -67,6 +67,16 @@ struct NotificationsView: View {
             .navigationBarTitleDisplayMode(.inline)
             .ppNavyNavigationBar()
             .toolbar {
+                // Point 170, as on the website: only while something is unread.
+                if notificationService.notifications.contains(where: { !$0.isRead }) {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button("Mark all read") {
+                            Task { await notificationService.markAllAsRead() }
+                        }
+                            .accessibilityIdentifier("notifications.markAllRead")
+                            .foregroundStyle(.white)
+                    }
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                         .accessibilityIdentifier("notifications.done")
@@ -148,7 +158,7 @@ struct NotificationRowView: View {
                     .buttonStyle(.plain)
                 }
 
-                Text(notification.createdAt.formatted(date: .abbreviated, time: .shortened))
+                Text(notification.createdAt.organizationText(date: .abbreviated, time: .shortened))
                     .font(.caption.weight(.medium))
                     .monospacedDigit()
                     .foregroundStyle(.tertiary)

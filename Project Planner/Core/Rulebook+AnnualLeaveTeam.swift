@@ -180,16 +180,21 @@ extension CanonicalBusinessEngine {
         callJSON("annualLeaveAdjustmentAuthorName", arguments: [["createdBy": createdBy], roster]) as? String ?? "Someone"
     }
 
-    /// `annualLeaveEmploymentInput({ person, payProfile, privatePay, payProfileRead })`: the employment-type fields of
-    /// the balance from the person's pay record. `.some(nil)` means unreadable (count the whole year); nil when the
-    /// script did not answer.
+    /// `annualLeaveEmploymentInput({ person, payProfile, privatePay, payProfileRead, organizationId, homeOrganizationId })`:
+    /// the employment-type fields of the balance from the person's pay record. 1.195.0: with both companies given, only the
+    /// open one's pay profile counts for somebody whose own company is another one. `.some(nil)` means unreadable, or no
+    /// type chosen here (count the whole year); nil when the script did not answer.
     nonisolated static func annualLeaveEmploymentInput(
         person: [String: Any],
         payProfileFields: [String: Any]?,
         privatePay: Bool,
-        payProfileRead: Bool
+        payProfileRead: Bool,
+        organizationId: String? = nil,
+        homeOrganizationId: String? = nil
     ) -> AnnualLeaveEmployment?? {
         var input: [String: Any] = ["person": person, "privatePay": privatePay, "payProfileRead": payProfileRead]
+        input["organizationId"] = organizationId
+        input["homeOrganizationId"] = homeOrganizationId
         input["payProfile"] = payProfileFields.map { ["fields": $0] as Any } ?? NSNull()
         let answer = callJSON("annualLeaveEmploymentInput", arguments: [input])
         if answer is NSNull { return .some(nil) }
@@ -272,11 +277,14 @@ nonisolated struct AnnualLeaveEmployment: Hashable, Sendable {
 @MainActor
 extension AnnualLeaveEmployment {
     /// The person's stored type and any scheduled change.
+    /// The type on the person's account. Of somebody whose own company is another one it never counts here
+    /// (`annualLeaveEmploymentInput`, 1.195.0).
     init(_ user: AppUser) {
+        let account = user.withAccountPay
         self.init(
-            employmentType: user.employmentType.rawValue,
-            transitionFrom: user.employmentTypeTransitionFrom?.rawValue,
-            effectiveAt: user.employmentTypeEffectiveAt
+            employmentType: account.employmentType.rawValue,
+            transitionFrom: account.employmentTypeTransitionFrom?.rawValue,
+            effectiveAt: account.employmentTypeEffectiveAt
         )
     }
 }
@@ -309,7 +317,108 @@ nonisolated struct RulebookAnnualLeaveBalance: Hashable, Sendable {
     var notCountedPending: Double
 }
 
+/// Everything a person's allowance is worked out from (`annualLeaveBalance` without the day and the records). The
+/// figures on My annual leave and the two checks of what fits in them (`leaveRequestCheck`, `leaveSlotIncreaseCheck`)
+/// take the same one, so a check can never use other figures than the page shows.
+nonisolated struct AnnualLeaveAllowanceInputs {
+    var annualLeaveEnabled: Bool? = true
+    var daysPerYear: Double?
+    var startMonth: Int?
+    var endMonth: Int?
+    var carriesOver: Bool?
+    var orgDaysPerYear: Double?
+    var orgStartMonth: Int?
+    var orgEndMonth: Int?
+    var yearAllowance: Double?
+    var yearAllowanceKey: String?
+    var nonWorkingDayKeys: [String] = OrganizationBankHolidays.dayKeys
+    var employmentStartDayKey: String?
+    var maxCarryOverDays: Double? = OrganizationRulebookContext.annualLeaveDefaults?.maxCarryOverDays
+    var employment: AnnualLeaveEmployment?
+    var adjustments: [AnnualLeaveAdjustmentRecord] = []
+
+    func json(timeZone: String) -> [String: Any] {
+        var input: [String: Any] = [
+            "timeZone": timeZone,
+            "nonWorkingDayKeys": nonWorkingDayKeys,
+            "adjustments": adjustments.map(\.balanceRow),
+        ]
+        if let annualLeaveEnabled { input["annualLeaveEnabled"] = annualLeaveEnabled }
+        if let daysPerYear, daysPerYear.isFinite { input["daysPerYear"] = daysPerYear }
+        if let startMonth { input["startMonth"] = startMonth }
+        if let endMonth { input["endMonth"] = endMonth }
+        if let orgDaysPerYear, orgDaysPerYear.isFinite { input["orgDaysPerYear"] = orgDaysPerYear }
+        if let orgStartMonth { input["orgStartMonth"] = orgStartMonth }
+        if let orgEndMonth { input["orgEndMonth"] = orgEndMonth }
+        if let carriesOver { input["carriesOver"] = carriesOver }
+        if let yearAllowance, yearAllowance.isFinite { input["yearAllowance"] = yearAllowance }
+        if let yearAllowanceKey { input["yearAllowanceKey"] = yearAllowanceKey }
+        if let employmentStartDayKey, !employmentStartDayKey.isEmpty { input["employmentStartDayKey"] = employmentStartDayKey }
+        if let maxCarryOverDays, maxCarryOverDays.isFinite { input["maxCarryOverDays"] = maxCarryOverDays }
+        if let employment { input["employment"] = employment.json }
+        return input
+    }
+}
+
 extension CanonicalBusinessEngine {
+    nonisolated private static func leaveBookingJSON(_ booking: CanonicalLeaveBooking) -> [String: Any] {
+        var row: [String: Any] = ["startDayKey": booking.startDayKey, "endDayKey": booking.endDayKey]
+        if let slot = booking.timeSlot { row["timeSlot"] = slot }
+        if let status = booking.status { row["status"] = status }
+        return row
+    }
+
+    /// RULEBOOK 1.123.0 §9 `leaveRequestCheck(...).warning`: the words when the picked days are more than the days left.
+    nonisolated static func leaveRequestWarning(
+        picks: [(dayKey: String, timeSlot: String)],
+        records: [CanonicalLeaveBooking],
+        balance: AnnualLeaveAllowanceInputs,
+        timeZone: String = OrganizationRulebookContext.timeZoneIdentifier
+    ) -> String? {
+        let answer = callJSON("leaveRequestCheck", arguments: [[
+            "picks": picks.map { ["dayKey": $0.dayKey, "timeSlot": $0.timeSlot] },
+            "records": records.map(leaveBookingJSON),
+            "balance": balance.json(timeZone: timeZone),
+        ] as [String: Any]]) as? [String: Any]
+        return answer?["warning"] as? String
+    }
+
+    /// RULEBOOK 1.201.0 §9 `leavePicksAfter`: the figure after "Remaining after" by the leave year the picked days are in
+    /// (it was today's), so it and the warning above are one sum. Nil without an allowance or an answer.
+    nonisolated static func leaveRemainingAfterPicks(
+        picks: [(dayKey: String, timeSlot: String)],
+        records: [CanonicalLeaveBooking],
+        balance: AnnualLeaveAllowanceInputs,
+        todayKey: String = CanonicalBusinessEngine.dayKey(for: Date()),
+        timeZone: String = OrganizationRulebookContext.timeZoneIdentifier
+    ) -> (text: String, over: Bool)? {
+        let answer = callJSON("leavePicksAfter", arguments: [[
+            "picks": picks.map { ["dayKey": $0.dayKey, "timeSlot": $0.timeSlot] },
+            "records": records.map(leaveBookingJSON),
+            "balance": balance.json(timeZone: timeZone),
+            "todayKey": todayKey,
+        ] as [String: Any]]) as? [String: Any]
+        guard answer?["hasAllowance"] as? Bool == true, let text = answer?["text"] as? String else { return nil }
+        return (text, answer?["over"] as? Bool == true)
+    }
+
+    /// RULEBOOK 1.124.0 §9 `leaveSlotIncreaseCheck`: the words that refuse changing `record` to a longer day than the
+    /// days left; nil when it fits.
+    nonisolated static func leaveSlotIncreaseCheck(
+        record: CanonicalLeaveBooking,
+        newTimeSlot: String,
+        records: [CanonicalLeaveBooking],
+        balance: AnnualLeaveAllowanceInputs,
+        timeZone: String = OrganizationRulebookContext.timeZoneIdentifier
+    ) -> String? {
+        callJSON("leaveSlotIncreaseCheck", arguments: [[
+            "record": leaveBookingJSON(record),
+            "newTimeSlot": newTimeSlot,
+            "records": records.map(leaveBookingJSON),
+            "balance": balance.json(timeZone: timeZone),
+        ] as [String: Any]]) as? String
+    }
+
     nonisolated private static let leaveBalanceMemo = RulebookAnswerMemo<String, RulebookAnnualLeaveBalance>(limit: 256)
 
     /// RULEBOOK 1.40.0 `annualLeaveBalance(input)` with `employment` and `adjustments`. Nil when the script did not
@@ -334,31 +443,25 @@ extension CanonicalBusinessEngine {
         adjustments: [AnnualLeaveAdjustmentRecord],
         timeZone: String = OrganizationRulebookContext.timeZoneIdentifier
     ) -> RulebookAnnualLeaveBalance? {
-        var input: [String: Any] = [
-            "onDayKey": onDayKey,
-            "timeZone": timeZone,
-            "nonWorkingDayKeys": nonWorkingDayKeys,
-            "bookings": bookings.map { booking -> [String: Any] in
-                var row: [String: Any] = ["startDayKey": booking.startDayKey, "endDayKey": booking.endDayKey]
-                if let slot = booking.timeSlot { row["timeSlot"] = slot }
-                if let status = booking.status { row["status"] = status }
-                return row
-            },
-            "adjustments": adjustments.map(\.balanceRow),
-        ]
-        if let annualLeaveEnabled { input["annualLeaveEnabled"] = annualLeaveEnabled }
-        if let daysPerYear, daysPerYear.isFinite { input["daysPerYear"] = daysPerYear }
-        if let startMonth { input["startMonth"] = startMonth }
-        if let endMonth { input["endMonth"] = endMonth }
-        if let orgDaysPerYear, orgDaysPerYear.isFinite { input["orgDaysPerYear"] = orgDaysPerYear }
-        if let orgStartMonth { input["orgStartMonth"] = orgStartMonth }
-        if let orgEndMonth { input["orgEndMonth"] = orgEndMonth }
-        if let carriesOver { input["carriesOver"] = carriesOver }
-        if let yearAllowance, yearAllowance.isFinite { input["yearAllowance"] = yearAllowance }
-        if let yearAllowanceKey { input["yearAllowanceKey"] = yearAllowanceKey }
-        if let employmentStartDayKey, !employmentStartDayKey.isEmpty { input["employmentStartDayKey"] = employmentStartDayKey }
-        if let maxCarryOverDays, maxCarryOverDays.isFinite { input["maxCarryOverDays"] = maxCarryOverDays }
-        if let employment { input["employment"] = employment.json }
+        var input = AnnualLeaveAllowanceInputs(
+            annualLeaveEnabled: annualLeaveEnabled,
+            daysPerYear: daysPerYear,
+            startMonth: startMonth,
+            endMonth: endMonth,
+            carriesOver: carriesOver,
+            orgDaysPerYear: orgDaysPerYear,
+            orgStartMonth: orgStartMonth,
+            orgEndMonth: orgEndMonth,
+            yearAllowance: yearAllowance,
+            yearAllowanceKey: yearAllowanceKey,
+            nonWorkingDayKeys: nonWorkingDayKeys,
+            employmentStartDayKey: employmentStartDayKey,
+            maxCarryOverDays: maxCarryOverDays,
+            employment: employment,
+            adjustments: adjustments
+        ).json(timeZone: timeZone)
+        input["onDayKey"] = onDayKey
+        input["bookings"] = bookings.map(leaveBookingJSON)
         guard let key = rulebookMemoKey(input) else { return nil }
         return leaveBalanceMemo.value(for: key) {
             guard let row = callJSON("annualLeaveBalance", arguments: [input]) as? [String: Any] else { return nil }

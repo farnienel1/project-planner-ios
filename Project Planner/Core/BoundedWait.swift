@@ -3,17 +3,14 @@
 //  Project Planner
 //
 //  A save never sticks on "Saving…" (owner decision 17 Nov, web "A save never sticks on Saving…"; issue #16 on iOS):
-//  a Storage upload or Firestore write that does not answer within a fixed time is given up on with a real message.
+//  a Firestore write that does not answer within a fixed time is given up on with a real message.
 //
 //  Unlike a task-group timeout, this returns as soon as the time is up even when the work ignores cancellation (a
 //  Firestore write waits for the server and never checks for cancellation; a task group would wait for it). The work
-//  is still cancelled, so a Storage upload that listens for cancellation (`uploadQualificationDocument`) stops.
+//  is still cancelled. A Storage upload has its own watch (`FirebaseBackend.putStallWatched`).
 //
 
 import Foundation
-#if canImport(FirebaseStorage)
-import FirebaseStorage
-#endif
 
 enum BoundedWait {
     /// The work did not answer in time.
@@ -95,31 +92,3 @@ enum BoundedWait {
         }
     }
 }
-
-#if canImport(FirebaseStorage)
-/// Holds a Storage upload so a cancelled save can stop it (`FirebaseBackend.uploadQualificationDocument`).
-nonisolated final class QualificationUploadTaskBox: @unchecked Sendable {
-    private let lock = NSLock()
-    private var cancelled = false
-    private var _task: StorageUploadTask?
-
-    var task: StorageUploadTask? {
-        get { lock.lock(); defer { lock.unlock() }; return _task }
-        set {
-            lock.lock()
-            _task = newValue
-            let stop = cancelled
-            lock.unlock()
-            if stop { newValue?.cancel() }
-        }
-    }
-
-    func cancel() {
-        lock.lock()
-        cancelled = true
-        let current = _task
-        lock.unlock()
-        current?.cancel()
-    }
-}
-#endif

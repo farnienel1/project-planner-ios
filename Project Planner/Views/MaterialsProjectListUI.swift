@@ -17,6 +17,7 @@ struct MaterialsWeekNavigator: View {
                     Image(systemName: "chevron.left")
                 }
                 .buttonStyle(PPOnNavyCircleButtonStyle(size: 36))
+                .accessibilityLabel("Previous week")
                 .accessibilityIdentifier("materialsWeekNavigator.back")
                 Spacer(minLength: 4)
                 VStack(spacing: 2) {
@@ -26,7 +27,7 @@ struct MaterialsWeekNavigator: View {
                         .foregroundStyle(.white)
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
-                    Text("\(weekItemCount) items this week")
+                    Text("\(weekItemCount) item\(weekItemCount == 1 ? "" : "s") this week")
                         .font(.footnote)
                         .monospacedDigit()
                         .foregroundStyle(PPColor.onNavySecondary)
@@ -36,6 +37,7 @@ struct MaterialsWeekNavigator: View {
                     Image(systemName: "chevron.right")
                 }
                 .buttonStyle(PPOnNavyCircleButtonStyle(size: 36))
+                .accessibilityLabel("Next week")
                 .accessibilityIdentifier("materialsWeekNavigator.chevronRight")
             }
         }
@@ -203,6 +205,8 @@ struct OperativeMaterialsPanel: View {
     @EnvironmentObject var smartCache: SmartCacheService
 
     let project: Project
+    /// This job's materials could not be read: an empty day says that, never that there is nothing.
+    let listNotRead: Bool
     @Binding var selectedDate: Date
     @Binding var currentWeek: Date
     @Binding var materials: [MaterialItem]
@@ -277,8 +281,11 @@ struct OperativeMaterialsPanel: View {
                 ScrollView {
                     VStack(spacing: 10) {
                         if dayMaterials.isEmpty {
-                            Text("No materials for this day")
+                            Text(listNotRead
+                                ? "\(ListNotRead.title("", list: "materials", notRead: true))\n\(ListNotRead.message("", notRead: true))"
+                                : "No materials for this day")
                                 .font(.subheadline)
+                                .multilineTextAlignment(.center)
                                 .foregroundStyle(.secondary)
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 40)
@@ -332,7 +339,7 @@ struct OperativeMaterialsPanel: View {
     }
 
     private var dayTitle: String {
-        "\(MaterialsDay.formatter("d MMM").string(from: selectedDate)) · \(dayMaterials.count) items"
+        "\(MaterialsDay.formatter("d MMM").string(from: selectedDate)) · \(dayMaterials.count) item\(dayMaterials.count == 1 ? "" : "s")"
     }
 
     private func deleteMaterial(_ material: MaterialItem) {
@@ -572,7 +579,7 @@ struct MaterialsOrderHistorySheet: View {
                                 .background((isQuote ? PPFamily.plan.top : PPFamily.sites.top).opacity(0.16))
                                 .clipShape(Capsule())
                             Spacer()
-                            Text(record.sentAt.formatted(date: .abbreviated, time: .shortened))
+                            Text(record.sentAt.organizationText(date: .abbreviated, time: .shortened))
                                 .font(.caption.weight(.medium))
                                 .foregroundStyle(.secondary)
                         }

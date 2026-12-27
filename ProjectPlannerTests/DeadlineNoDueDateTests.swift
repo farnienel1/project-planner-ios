@@ -52,6 +52,16 @@ final class DeadlineNoDueDateTests: XCTestCase {
         XCTAssertEqual(store.timeline()?.rows.map(\.item.title), ["Snagging"])
     }
 
+    /// Point 101: the Due box of Edit deadline is empty until a date is put in, and what the box shows is what is saved.
+    func testTheEditFormKeepsItWithoutADateUntilOneIsPutIn() throws {
+        let item = try undated()
+        XCTAssertNil(DLEditDeadlineScreen.dueToSave(existing: item, shown: now, picked: false), "the box is empty")
+        XCTAssertEqual(DLEditDeadlineScreen.dueToSave(existing: item, shown: now, picked: true), now)
+        let dated = DLDeadline(title: "Snagging", due: now)
+        XCTAssertEqual(DLEditDeadlineScreen.dueToSave(existing: dated, shown: now, picked: false), now)
+        XCTAssertEqual(DLEditDeadlineScreen.dueToSave(existing: nil, shown: now, picked: false), now, "a new deadline has one")
+    }
+
     func testRescheduleSetsTheFirstDueDate() throws {
         let item = try undated()
         let store = DLStore(items: [item])

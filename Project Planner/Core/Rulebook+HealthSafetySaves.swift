@@ -7,6 +7,19 @@ import Foundation
 // §1 (1.184.0, P709): what an upload stores is `newRamsDocument`, `newOtherHealthSafetyDocument` or
 // `newCompanyToolboxTalk`. An upload saves the document only: nobody is asked to sign (§39, P710).
 
+/// RULEBOOK §1 (1.198.0): a save refused because the job's Health & Safety document would be over Firestore's 1 MiB.
+nonisolated enum HealthSafetyPageFull {
+    /// `HEALTH_SAFETY_PAGE_FULL_MESSAGE` when `error` is that refusal (invalid argument, and its message names the bytes),
+    /// else nil. Shown alone: nothing was saved, and trying again gives the same answer.
+    static func text(for error: Error) -> String? {
+        let error = error as NSError
+        guard error.domain == "FIRFirestoreErrorDomain", error.code == 3,
+              error.localizedDescription.range(of: "\\bbytes\\b", options: .regularExpression) != nil else { return nil }
+        return CanonicalBusinessEngine.constant("HEALTH_SAFETY_PAGE_FULL_MESSAGE", as: String.self)
+            ?? "This job's Health & Safety page is full. Nothing was saved. Please contact support."
+    }
+}
+
 /// One new upload on a job's Health & Safety page. Its `id` is made once a press, so a save tried again stores it once.
 nonisolated struct HealthSafetyUpload: Sendable {
     nonisolated enum Kind: Sendable {
@@ -135,6 +148,8 @@ nonisolated struct HealthSafetyListWrite {
     let deleteKeys: [String]
     /// `['signatureRecords', key]` entries to delete, each by its field path.
     let removeFieldPaths: [[String]]
+    /// The pictures of the removed signatures that are documents of their own, under `organizations/{orgId}/`.
+    let deletePaths: [String]
 
     var isEmpty: Bool { self.set.isEmpty && deleteKeys.isEmpty && removeFieldPaths.isEmpty }
 }
@@ -202,14 +217,16 @@ extension CanonicalBusinessEngine {
         guard let write = healthSafetyDocumentWriteFields(stored: stored, next: next, removedIds: removedIds) else { return nil }
         var set = write.set.mapValues { ScriptFirestoreValue.native($0) }
         var removeFieldPaths: [[String]] = []
+        var deletePaths: [String] = []
         if !removals.isEmpty, stored != nil {
             guard let removal = healthSafetySignatureRemovalWrites(stored: stored, removals: removals) else { return nil }
             if let removal {
                 removeFieldPaths = removal.removeFieldPaths
+                deletePaths = removal.deletePaths
                 if let kept = removal.signatures { set["signatures"] = ScriptFirestoreValue.native(kept) }
             }
         }
-        return HealthSafetyListWrite(set: set, deleteKeys: write.remove, removeFieldPaths: removeFieldPaths)
+        return HealthSafetyListWrite(set: set, deleteKeys: write.remove, removeFieldPaths: removeFieldPaths, deletePaths: deletePaths)
     }
 
     /// The row `upload` stores, its times as Firestore times. `stored`: the job's rows in that list, both copies read as

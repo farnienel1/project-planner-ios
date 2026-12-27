@@ -1,6 +1,7 @@
 import Foundation
 import Combine
 import FirebaseFirestore
+import FirebaseAuth
 
 @MainActor
 class SubcontractorStore: ObservableObject {
@@ -8,13 +9,18 @@ class SubcontractorStore: ObservableObject {
     @Published var bookings: [SubcontractorBooking] = []
     @Published var isLoading = false
     @Published var errorMessage: String?
-    /// The organisation whose firms and bookings the server answered in the last `loadData`; nil when that read failed or
+    /// The last read of the firms failed: an empty list says so, never "No sub contractors yet".
+    @Published private(set) var listNotRead = false
+    /// The organisation whose sub contractor bookings the server answered in the last `loadData`; nil when that read failed or
     /// this phone's own copy answered it. The Weekly report waits for it (RULEBOOK 1.176.0 §7).
     private(set) var serverReadOrganizationId: String?
+    /// The same for the firms, whose names the bookings do not hold (RULEBOOK 1.186.0 §7).
+    private(set) var firmsServerReadOrganizationId: String?
     
     private var firebaseBackend: FirebaseBackend?
     private var readPlanObserver: NSObjectProtocol?
     private var readPlanOrganizationId: String?
+    private let newBookingPress = SubcontractorBookingPress()
 
     /// RULEBOOK 1.10.0 §17: the bookings listener follows the read plan (visible jobs, own ids, viewer).
     private func observeReadPlan(organizationId: String) {
@@ -47,7 +53,7 @@ class SubcontractorStore: ObservableObject {
         ) { [weak self] rows, fromCache in
             guard let self else { return }
             let firms = FirebaseBackend.subcontractors(fromDocuments: rows, organizationId: organizationId)
-                .sorted { $0.name < $1.name }
+                .sorted(by: Subcontractor.byName)
                 .map { firm -> Subcontractor in
                     // Duplicate contact ids crash SwiftUI ForEach (same as loadData).
                     var copy = firm
@@ -55,6 +61,7 @@ class SubcontractorStore: ObservableObject {
                     copy.contacts = firm.contacts.filter { seen.insert($0.id).inserted }
                     return copy
                 }
+            if !ListNotRead.notRead(rows: firms.count, fromServer: !fromCache), self.listNotRead { self.listNotRead = false }
             guard let next = LiveSnapshotMerge.apply(existing: self.subcontractors, incoming: firms, fromCache: fromCache, rowCount: LiveSnapshotMerge.readableRowCount(rows), collection: "subcontractors"),
                   next != self.subcontractors else { return }
             self.subcontractors = next
@@ -66,6 +73,7 @@ class SubcontractorStore: ObservableObject {
             plan: firebaseBackend.bookingReadSources(organizationId: organizationId, collection: "subcontractorBookings", startingOn: nil)
         ) { [weak self] rows, fromCache in
             guard let self else { return }
+            StoredDateReads.note("subcontractorBookings", organizationId: organizationId, records: rows.map(\.data))
             let incoming = FirebaseBackend.subcontractorBookings(fromDocuments: rows)
             guard let next = LiveSnapshotMerge.apply(existing: self.bookings, incoming: incoming, fromCache: fromCache, rowCount: LiveSnapshotMerge.readableRowCount(rows), collection: "subcontractorBookings"),
                   next != self.bookings else { return }
@@ -73,11 +81,20 @@ class SubcontractorStore: ObservableObject {
         }
     }
     
-    /// Another company was opened: nothing of the previous one stays.
+    /// Moves on each `discardInMemoryForOrganizationSwitch`, as in `BookingStore`: a load started before it never writes
+    /// its rows afterwards.
+    private var discardEpoch = 0
+
+    /// Another company was opened, or nobody is signed in: nothing of the previous one stays.
     func discardInMemoryForOrganizationSwitch() {
+        discardEpoch += 1
+        isLoading = false
+        errorMessage = nil
+        listNotRead = false
         subcontractors = []
         bookings = []
         serverReadOrganizationId = nil
+        firmsServerReadOrganizationId = nil
     }
 
     func loadData() async {
@@ -86,14 +103,19 @@ class SubcontractorStore: ObservableObject {
               let orgId = firebaseBackend.currentOrganization?.firestoreDocumentId else {
             return
         }
+        let epoch = discardEpoch
         isLoading = true
         errorMessage = nil
+        firmsServerReadOrganizationId = nil
         print("🔥🔥🔥 DEBUG: SubcontractorStore.loadData starting for org \(orgId)…")
         do {
             async let loadedSubcontractors = firebaseBackend.loadSubcontractorsReportingServer(organizationId: orgId)
             async let loadedBookings = firebaseBackend.loadSubcontractorBookings(organizationId: orgId)
             let firms = try await loadedSubcontractors
+            guard epoch == discardEpoch else { return }
+            firmsServerReadOrganizationId = firms.fromServer ? orgId : nil
             let firmBookings = try await loadedBookings
+            guard epoch == discardEpoch else { return }
             // Deduplicate contact ids within each firm — duplicate ForEach ids crash SwiftUI.
             subcontractors = firms.firms.map { firm in
                 var copy = firm
@@ -101,11 +123,14 @@ class SubcontractorStore: ObservableObject {
                 copy.contacts = firm.contacts.filter { seen.insert($0.id).inserted }
                 return copy
             }
+            listNotRead = ListNotRead.notRead(rows: subcontractors.count, fromServer: firms.fromServer)
             bookings = firmBookings.bookings
-            serverReadOrganizationId = firms.fromServer && firmBookings.fromServer ? orgId : nil
+            serverReadOrganizationId = firmBookings.fromServer ? orgId : nil
             print("🔥🔥🔥 DEBUG: SubcontractorStore.loadData finished — \(subcontractors.count) firms, \(bookings.count) bookings")
         } catch {
+            guard epoch == discardEpoch else { return }
             serverReadOrganizationId = nil
+            listNotRead = true
             errorMessage = error.localizedDescription
             print("🔥🔥🔥 DEBUG: SubcontractorStore.loadData failed: \(error.localizedDescription)")
         }
@@ -136,13 +161,24 @@ class SubcontractorStore: ObservableObject {
     
     /// Returns the outcome (saved or refused; subcontractor bookings are online only) for the feedback sound (guide
     /// §4); what is written is unchanged.
+    /// Point 33: waits at most `waitSeconds`. A new booking the server has not confirmed by then stays with Firestore, which
+    /// sends it (Pending sync, as a labour booking); a change to a booking says there was no answer and can be saved again.
+    /// `onLateAnswer` gets the answer that comes after the wait (nil: saved).
+    /// `openedAs`: the booking Edit booking opened with; only what was changed from it is saved (`editLaid`).
     @discardableResult
-    func saveBooking(_ booking: SubcontractorBooking) async -> BookingSaveResult {
+    func saveBooking(
+        _ booking: SubcontractorBooking,
+        openedAs opened: SubcontractorBooking? = nil,
+        waitSeconds: Double = FirestoreWriteAck.defaultTimeoutSeconds,
+        onLateAnswer: (@MainActor (Error?) -> Void)? = nil
+    ) async -> BookingSaveResult {
         guard let firebaseBackend,
               let orgId = firebaseBackend.currentOrganization?.firestoreDocumentId else {
             errorMessage = "Organization is not loaded yet. Please try again."
             return .refused("Organization is not loaded yet. Please try again.")
         }
+        let loaded = bookings.first { $0.id == booking.id }
+        let booking = booking.editLaid(over: loaded, openedAs: opened)
         // RULEBOOK 1.10.0 §2, §16: `canWriteBooking` — admins, or a manager of the booking's job.
         if let refusal = JobAccessContext.bookingWriteRefusal(collection: "subcontractorBookings", projectId: booking.storedProjectId) {
             errorMessage = refusal
@@ -151,7 +187,6 @@ class SubcontractorStore: ObservableObject {
         let firm = subcontractors.first { $0.id == booking.subcontractorId }
         let isEdit = booking.firestoreDocumentId != nil
         // RULEBOOK 1.160.0 §4.3 (`hoursChanged` false): hours left as this phone loaded them are not written.
-        let loaded = bookings.first { $0.id == booking.id }
         let writesHours = !isEdit || loaded?.hasSameHours(as: booking) != true
         do {
             // RULEBOOK 1.160.0 §1 (owner 23 Dec): the same people picked → neither the ids nor the names are written, so
@@ -166,12 +201,31 @@ class SubcontractorStore: ObservableObject {
             ) else {
                 throw CanonicalWriteUnavailableError(function: "subcontractorBookingPeopleWriteFields")
             }
-            try await firebaseBackend.saveSubcontractorBooking(
-                booking,
-                organizationId: orgId,
-                operativeNames: operativeNames,
-                writesHours: writesHours
-            )
+            var isPending = false
+            do {
+                try await FirestoreWriteAck.run(
+                    timeoutSeconds: waitSeconds,
+                    timeoutError: isEdit ? BoundedWait.TimedOut(seconds: waitSeconds) : FirestoreWriteAck.TimedOut(),
+                    pendingKey: isEdit ? nil : SDKPendingWrites.key(
+                        organizationId: orgId, collection: "subcontractorBookings", documentId: booking.documentId
+                    ),
+                    onSettledAfterTimeout: { [weak self] refusal in
+                        // Refused after all: `SDKPendingWrites` tells the person.
+                        if refusal != nil { self?.bookings.removeAll { $0.id == booking.id } }
+                        onLateAnswer?(refusal)
+                    }
+                ) {
+                    try await firebaseBackend.saveSubcontractorBooking(
+                        booking,
+                        organizationId: orgId,
+                        editedFrom: loaded,
+                        operativeNames: operativeNames,
+                        writesHours: writesHours
+                    )
+                }
+            } catch where FirestoreWriteAck.isPendingInSDK(error) {
+                isPending = true
+            }
             var saved = booking
             // Saved: from now on this booking is edited in place at its document, never created again.
             saved.firestoreDocumentId = booking.documentId
@@ -186,11 +240,43 @@ class SubcontractorStore: ObservableObject {
             } else {
                 bookings.append(saved)
             }
-            return .saved
+            return isPending ? .queued(BookingStore.pendingSyncMessage) : .saved
         } catch {
             errorMessage = error.localizedDescription
             return .refused(error.localizedDescription)
         }
+    }
+
+    /// Point 65: one press of "Confirm booking" (`SubcontractorBookingPress`). The outcome of each new booking, in the order given.
+    func saveNewBookings(_ newBookings: [SubcontractorBooking]) async -> [BookingSaveResult] {
+        func refuseAll(_ message: String) -> [BookingSaveResult] {
+            errorMessage = message
+            return newBookings.map { _ in .refused(message) }
+        }
+        guard let firebaseBackend, let orgId = firebaseBackend.currentOrganization?.firestoreDocumentId else {
+            return refuseAll("Organization is not loaded yet. Please try again.")
+        }
+        for booking in newBookings {
+            if let refusal = JobAccessContext.bookingWriteRefusal(collection: "subcontractorBookings", projectId: booking.storedProjectId) {
+                return refuseAll(refusal)
+            }
+        }
+        return await newBookingPress.save(
+            newBookings,
+            owner: "\(firebaseBackend.currentUser?.uid ?? "")|\(orgId)",
+            names: { booking in
+                booking.bookedOperativeNames(subcontractor: self.subcontractors.first { $0.id == booking.subcontractorId })
+            },
+            io: firebaseBackend.subcontractorBookingPressIO(
+                organizationId: orgId, isOnline: SmartCacheService.lastKnownOnline
+            ) { booking, waitSeconds, late in
+                // The days were read in this company; another one opened meanwhile gets nothing.
+                guard organizationIdsMatch(firebaseBackend.currentOrganization?.firestoreDocumentId, orgId) else {
+                    return .refused("Organization is not loaded yet. Please try again.")
+                }
+                return await self.saveBooking(booking, waitSeconds: waitSeconds, onLateAnswer: late)
+            }
+        )
     }
 
     func deleteBooking(_ booking: SubcontractorBooking) async {

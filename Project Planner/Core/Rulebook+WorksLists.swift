@@ -149,6 +149,12 @@ extension CanonicalBusinessEngine {
         return worksValue("operativeJobIds", [viewer.json, context.json]) as? [String] ?? []
     }
 
+    /// RULEBOOK 1.190.0 §17 `jobReadIds(viewer, context)`: every job id whose document this person loads, in a fixed order.
+    /// Empty for staff, and when the script did not answer.
+    nonisolated static func jobReadIds(viewer: JobAccessViewer, context: RulebookWorksListContext) -> [String] {
+        worksValue("jobReadIds", [viewer.json, context.json]) as? [String] ?? []
+    }
+
     /// `worksListPersonIds(viewer, context)`: every id a booking, task or list may name the viewer by (account ids, and
     /// the operatives and managers rows on their email). Never by name.
     nonisolated static func worksListPersonIds(viewer: JobAccessViewer?, context: RulebookWorksListContext) -> [String] {

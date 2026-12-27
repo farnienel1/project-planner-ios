@@ -187,7 +187,125 @@ final class ScheduleBookingManagerSaveTests: XCTestCase {
     }
 
     /// The screen itself: the save goes through these functions, with the shared outcome. A
-    /// manager booking sends no "You've Been Booked" (as the website, Quick add and Book labour); labour bookings keep it.
+    /// manager booking sends no "You've Been Booked" from here: the store tells them (1.188.0); labour bookings keep it.
+    /// RULEBOOK §21 `bookableJobs`: "Edit group" on an inactive job changes the bookings of the people in the group; a
+    /// person added to it would be a new booking and is refused, as on the page itself.
+    func testAnInactiveJobTakesNobodyNewInAGroup() throws {
+        let inGroup = ScheduleBookingSavePerson(listId: UUID(), target: .labour(operativeId: UUID()))
+        let added = ScheduleBookingSavePerson(listId: UUID(), target: .labour(operativeId: UUID()))
+        let addedManager = ScheduleBookingSavePerson(listId: UUID(), target: .manager(userId: "TEST-m", locationType: .project))
+        let unknown = ScheduleBookingSavePerson(listId: UUID(), target: .refused("TEST-why"))
+        let everyone = [inGroup, added, addedManager, unknown]
+        func saved(live: Bool) -> [ScheduleBookingSavePerson] {
+            ScheduleBookingSavePeople.stopNewPeople(everyone, alreadyBooked: [inGroup.listId], jobTakesNewBookings: live)
+        }
+        XCTAssertEqual(saved(live: true), everyone)
+        XCTAssertEqual(saved(live: false).map(\.listId), everyone.map(\.listId), "everybody is answered for")
+        XCTAssertEqual(saved(live: false).map(\.target), [
+            inGroup.target,
+            .refused(ScheduleBookingSavePeople.jobNotBookableMessage),
+            .refused(ScheduleBookingSavePeople.jobNotBookableMessage),
+            .refused("TEST-why"),
+        ])
+        let view = try String(
+            contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+                .appendingPathComponent("Project Planner/Views/ScheduleOperativeView.swift"),
+            encoding: .utf8
+        )
+        XCTAssertTrue(view.contains("let savePeople = ScheduleBookingSavePeople.stopNewPeople("))
+    }
+
+    /// The same for an extra day of somebody already in the group: that day is refused, and the days already booked,
+    /// which the screen handles first as edits, are saved.
+    func testAnInactiveJobTakesNoExtraDayInAGroup() throws {
+        XCTAssertNil(ScheduleBookingSavePeople.newDayRefusal(jobTakesNewBookings: true))
+        let refusal = try XCTUnwrap(ScheduleBookingSavePeople.newDayRefusal(jobTakesNewBookings: false))
+        XCTAssertEqual(refusal, .refused(ScheduleBookingSavePeople.jobNotBookableMessage))
+        XCTAssertEqual(
+            ScheduleBookingSaveOutcome.decide(results: [.saved, refusal]),
+            .savedWithProblem(ScheduleBookingSavePeople.jobNotBookableMessage),
+            "the changed day is saved and the extra day is said"
+        )
+        let view = try String(
+            contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+                .appendingPathComponent("Project Planner/Views/ScheduleOperativeView.swift"),
+            encoding: .utf8
+        )
+        let edit = try XCTUnwrap(view.range(of: "let result = await bookingStore.updateBookingReportingProblem("))
+        let newDays = view[edit.upperBound...]
+        let parts = newDays.components(separatedBy: "saveResults.append(newDayRefusal)")
+        XCTAssertEqual(parts.count, 3, "one stop for a manager's day and one for a labour day, both after the edits")
+        XCTAssertFalse(parts[0].contains("managerBookings.append("))
+        XCTAssertTrue(parts.count == 3 && parts[1].contains("managerBookings.append("))
+        XCTAssertFalse(parts.count == 3 && parts[1].contains("var booking = Booking("))
+        XCTAssertTrue(parts.count == 3 && parts[2].contains("var booking = Booking("))
+        XCTAssertTrue(view.contains(
+            "let newDayRefusal = ScheduleBookingSavePeople.newDayRefusal(jobTakesNewBookings: jobTakesNewBookings)"
+        ))
+    }
+
+    /// Edit group open while one of its bookings is deleted on another device, and the row has already left this phone's
+    /// list: that day is refused in the words of any edited booking that is gone, and is never made again. The other day
+    /// is saved, and a day that never had a booking still makes one.
+    func testABookingOfTheGroupDeletedElsewhereIsNeverMadeAgain() async throws {
+        let outbox = OfflineOutboxStore.shared
+        outbox.clearAll()
+        defer { outbox.clearAll() }
+        let gone = LogicFixtures.booking(on: Date(), slot: .customHours, start: "07:30", end: "16:00")
+        let kept = LogicFixtures.booking(
+            on: Date().addingTimeInterval(86_400), slot: .customHours, start: "07:30", end: "16:00"
+        )
+        let opened = [gone.id: gone, kept.id: kept]
+        var live = kept
+        live.workStartTime = "08:00"
+        let store = BookingStore()
+        store.bookings = [live]
+
+        XCTAssertNil(ScheduleEditPrefill.bookingToEdit(UUID(), live: store.bookings, opened: opened))
+        let keptDay = try XCTUnwrap(ScheduleEditPrefill.bookingToEdit(kept.id, live: store.bookings, opened: opened))
+        XCTAssertEqual(keptDay.workStartTime, "08:00", "the copy on this phone, not the older one the form opened with")
+        var goneDay = try XCTUnwrap(ScheduleEditPrefill.bookingToEdit(gone.id, live: store.bookings, opened: opened))
+        goneDay.workEndTime = "17:00"
+
+        let refused = await store.updateBookingReportingProblem(goneDay, openedAs: opened[gone.id])
+        XCTAssertEqual(refused, .refused(BookingStore.editedBookingGoneMessage))
+        XCTAssertEqual(store.bookings.map(\.id), [kept.id])
+        XCTAssertTrue(outbox.entries.isEmpty, "nothing waits to be sent")
+        XCTAssertEqual(
+            ScheduleBookingSaveOutcome.decide(results: [.saved, refused]),
+            .savedWithProblem(BookingStore.editedBookingGoneMessage)
+        )
+
+        let view = try String(
+            contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+                .appendingPathComponent("Project Planner/Views/ScheduleOperativeView.swift"),
+            encoding: .utf8
+        )
+        XCTAssertTrue(view.contains("let existing = ScheduleEditPrefill.bookingToEdit("))
+        XCTAssertFalse(view.contains("let existing = bookingStore.bookings.first(where: { $0.id == rid })"))
+        XCTAssertEqual(
+            view.components(separatedBy: "replaceBookingOnConfirmByOverrideKey[k] = ").count,
+            view.components(separatedBy: "openedBookingsForEdit[b").count,
+            "every booking opened for an edit keeps the copy it was opened with"
+        )
+    }
+
+    /// The deletion has not reached this phone (no signal): the change waits as an edit, never as a new booking, and the
+    /// server's refusal of it is final.
+    func testAWaitingChangeOfTheGroupIsSentAsAnEdit() async throws {
+        let outbox = OfflineOutboxStore.shared
+        outbox.clearAll()
+        defer { outbox.clearAll() }
+        let stored = LogicFixtures.booking(on: Date(), slot: .customHours, start: "07:30", end: "16:00")
+        var edited = stored
+        edited.workEndTime = "17:00"
+        outbox.enqueueSaveBooking(edited, changedFields: ["workEndTime"], organizationId: org, previous: stored)
+        let entry = try XCTUnwrap(outbox.entries.first)
+        let payload = try JSONDecoder().decode(OfflineSaveBookingPayload.self, from: entry.payload)
+        XCTAssertEqual(payload.changedFields, ["workEndTime"])
+        XCTAssertTrue(CanonicalBusinessEngine.bookingReplayRefusedIsFinal(errorCode: 5, isCreate: false))
+    }
+
     func testTheScreenSavesEveryoneTicked() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         let view = try String(

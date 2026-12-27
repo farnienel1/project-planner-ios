@@ -4,6 +4,15 @@ import Foundation
 /// `siteAuditReportLayout` lays the whole report out (wrapped lines, card heights, page breaks, "Page n of N",
 /// photo boxes); `SiteAuditPDFBuilder` only draws its ops, so the iPhone PDF matches web's.
 extension CanonicalBusinessEngine {
+    /// `siteAuditListStats(audits).photoCount`: "Photos" above a list of audits, the items that have one (RULEBOOK 1.188.0
+    /// §22, point 137). `items`: per audit, each item's photo address, "" when it has none. Nil: no answer.
+    nonisolated static func siteAuditPhotoCount(_ items: [[String]]) -> Int? {
+        let audits = items.map { photos in ["items": photos.map { ["imageURL": $0] }] }
+        let options: [String: Any] = ["typeReading": "stored"]
+        let stats = callJSON("siteAuditListStats", arguments: [audits, options]) as? [String: Any]
+        return (stats?["photoCount"] as? NSNumber)?.intValue
+    }
+
     /// `siteAuditReportLayout(input)` → `{ page, pages: [{ number, ops }], fileName, reference }`.
     nonisolated static func siteAuditReportLayout(_ input: [String: Any]) -> [String: Any]? {
         callJSON("siteAuditReportLayout", arguments: [input]) as? [String: Any]
@@ -14,6 +23,24 @@ extension CanonicalBusinessEngine {
     /// not load keeps a 4 : 3 box — so the same audit gives the same pages on both apps.
     nonisolated static func siteAuditReportInput(_ args: [String: Any]) -> [String: Any]? {
         callJSON("siteAuditReportInput", arguments: [args]) as? [String: Any]
+    }
+
+    /// `siteAuditPhotoAnswer({ status, drawable }) === 'never'` (RULEBOOK 1.187.0): the photo cannot load however often it
+    /// is asked for (the file is missing, too large, or no picture). `status`: nil when no answer came. False, so the
+    /// person is asked to try again, when the script did not answer.
+    nonisolated static func siteAuditPhotoNeverLoads(status: Int?, drawable: Bool? = nil) -> Bool {
+        var input: [String: Any] = ["status": status.map { $0 as Any } ?? NSNull()]
+        if let drawable { input["drawable"] = drawable }
+        return callJSON("siteAuditPhotoAnswer", arguments: [input]) as? String == "never"
+    }
+
+    /// `siteAuditPdfPhotosNotice({ photos, photosNotDrawn, photosUnreadable, device: 'phone' })` (RULEBOOK 1.187.0): what the
+    /// share button says when some photos are grey boxes in the PDF. Nil when every photo is in it.
+    nonisolated static func siteAuditPdfPhotosNotice(photos: Int, notDrawn: Int, neverLoad: Int) -> String? {
+        let input: [String: Any] = [
+            "photos": photos, "photosNotDrawn": notDrawn, "photosUnreadable": neverLoad, "device": "phone",
+        ]
+        return callJSON("siteAuditPdfPhotosNotice", arguments: [input]) as? String
     }
 
     /// `siteAuditReportTextLines(layout)`: each page's text, in drawing order (the shared fixture compares these).
@@ -90,4 +117,25 @@ extension CanonicalBusinessEngine {
               let expected = inputs["expected"] as? [[String: Any]] else { return nil }
         return (rows, expected)
     }
+}
+
+/// The size and JPEG quality a photo is stored or drawn at (RULEBOOK 1.187.0, point 165).
+nonisolated struct RulebookPhotoSpec: Decodable, Equatable, Sendable {
+    let maxLongEdge: Double
+    let quality: Double
+}
+
+extension CanonicalBusinessEngine {
+    /// `SITE_AUDIT_PHOTO_SPEC`, `SITE_AUDIT_PDF_PHOTO_SPEC`; the same figures when the script did not answer.
+    nonisolated static func photoSpec(_ name: String, maxLongEdge: Double, quality: Double) -> RulebookPhotoSpec {
+        constant(name, as: RulebookPhotoSpec.self) ?? RulebookPhotoSpec(maxLongEdge: maxLongEdge, quality: quality)
+    }
+
+    /// `PROFILE_PHOTO_PHONE_REDRAW.maxLongEdge`: a profile photo is redrawn at most this many pixels wide or high.
+    nonisolated static let profilePhotoMaxLongEdge: Double =
+        constant("PROFILE_PHOTO_PHONE_REDRAW", as: RulebookPhotoRedraw.self)?.maxLongEdge ?? 512
+}
+
+private nonisolated struct RulebookPhotoRedraw: Decodable, Sendable {
+    let maxLongEdge: Double
 }

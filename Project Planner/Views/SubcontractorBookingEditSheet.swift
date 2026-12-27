@@ -12,30 +12,14 @@ enum SubcontractorBookingHoursEdit {
     /// What the sheet opens on. An AM or PM booking with no times of its own opens on its own half of its day, as on the
     /// website (`editSlotOpenedTimes`); it opened on the whole day (24 Dec, fault 5). Every other booking opens as before.
     static func openingChoice(for booking: SubcontractorBooking, policy: OrgPayrollTimePolicy) -> OperativeDayBookingChoice {
-        var choice = OperativeDayBookingChoice(
+        let choice = OperativeDayBookingChoice(
             timeSlot: booking.timeSlot,
             workStartTime: booking.workStartTime,
             workEndTime: booking.workEndTime,
             isBreakRemoved: true,
             otMultiplierOverride: nil
         )
-        let hasOwnTimes = [booking.workStartTime, booking.workEndTime].allSatisfy {
-            !($0 ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        }
-        guard booking.timeSlot == .morning || booking.timeSlot == .afternoon, !hasOwnTimes,
-              let half = CanonicalBusinessEngine.editSlotOpenedTimes(
-                  storedTimeSlot: booking.timeSlot.rawValue,
-                  workStartTime: nil,
-                  workEndTime: nil,
-                  on: booking.date,
-                  fallbackPolicy: policy
-              ),
-              // The wheels go in quarter hours; a half they cannot show opens as before.
-              BookingHMTimePickerSupport.parse(half.start) != nil,
-              BookingHMTimePickerSupport.parse(half.end) != nil else { return choice }
-        choice.workStartTime = half.start
-        choice.workEndTime = half.end
-        return choice
+        return OperativeCustomHoursSheet.openedOnItsHalf(choice, stored: booking.timeSlot, on: booking.date, policy: policy)
     }
 
     /// `booking` with the hours on Save (`editHoursOnlySave`): untouched wheels keep its slot, times and break.
@@ -85,7 +69,7 @@ struct SubcontractorBookingEditSheet: View {
     let onDismiss: () -> Void
 
     @State private var isSaving = false
-    /// Why the save did not happen, shown before the sheet closes.
+    /// Why the save did not happen; the sheet stays open with what was typed.
     @State private var saveRefusalMessage: String?
     @State private var selectedContactIds: Set<UUID>
 
@@ -129,8 +113,10 @@ struct SubcontractorBookingEditSheet: View {
             }
             OperativeCustomHoursSheet(
                 policy: payrollTimePolicy,
+                // The working hours in effect on the booking's own day (it was today's).
+                referenceDay: booking.date,
                 title: "Edit booking",
-                subtitle: booking.date.formatted(date: .abbreviated, time: .omitted),
+                subtitle: booking.date.organizationText(date: .abbreviated, time: .omitted),
                 headerName: subName,
                 headerInitials: PlannerUIInitials.from(subName),
                 allowsOtMultiplierOverride: false,
@@ -149,22 +135,11 @@ struct SubcontractorBookingEditSheet: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .bookingNotSavedAlert($saveRefusalMessage)
-        // The sheet closes after a refused save, as before, once the message is read.
-        .onChange(of: saveRefusalMessage) { old, new in
-            if old != nil, new == nil { onDismiss() }
-        }
     }
 
-    @ViewBuilder
-    private func bookedOperativesSection(subcontractor: Subcontractor) -> some View {
+    private func contactRows(_ contacts: [SubcontractorContact]) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Operatives on site")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.primary)
-            Text("Select who from \(subcontractor.name) is booked. Leave none selected for firm-wide attendance.")
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-            ForEach(subcontractor.contacts) { contact in
+            ForEach(contacts) { contact in
                 Button {
                     if selectedContactIds.contains(contact.id) {
                         selectedContactIds.remove(contact.id)
@@ -197,6 +172,27 @@ struct SubcontractorBookingEditSheet: View {
                 .buttonStyle(.plain)
             }
         }
+    }
+
+    @ViewBuilder
+    private func bookedOperativesSection(subcontractor: Subcontractor) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Operatives on site")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.primary)
+            Text("Select who from \(subcontractor.name) is booked. Leave none selected for firm-wide attendance.")
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+            // More than three people scroll in their own space, so the hours and Save stay on a small screen.
+            if subcontractor.contacts.count > 3 {
+                ScrollView {
+                    contactRows(subcontractor.contacts)
+                }
+                .frame(height: 210)
+            } else {
+                contactRows(subcontractor.contacts)
+            }
+        }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(.systemGroupedBackground))
@@ -205,10 +201,9 @@ struct SubcontractorBookingEditSheet: View {
     private func saveBooking(start: String, end: String) {
         if isSaving { return }
         isSaving = true
-        // The sheet is given no day, so it opens on today's working hours (its own default).
         let openedTimes = OperativeCustomHoursSheet.openingTimes(
             policy: payrollTimePolicy,
-            referenceDay: Date(),
+            referenceDay: booking.date,
             initialChoice: initialChoice
         )
         var updated = SubcontractorBookingHoursEdit.edited(booking, start: start, end: end, openedTimes: openedTimes)
@@ -216,7 +211,7 @@ struct SubcontractorBookingEditSheet: View {
         updated.updatedAt = Date()
         Feedback.prepare()
         Task {
-            let result = await subcontractorStore.saveBooking(updated)
+            let result = await subcontractorStore.saveBooking(updated, openedAs: booking)
             await MainActor.run {
                 isSaving = false
                 Feedback.play(result, success: .bookingEdited)

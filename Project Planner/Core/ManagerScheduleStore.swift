@@ -45,6 +45,8 @@ class ManagerScheduleStore: ObservableObject {
     private let didChangeNotificationName = Notification.Name("managerScheduleDidChange")
     private var lastLoadAt: Date?
     private let minReloadInterval: TimeInterval = 8
+    /// The signal came back while a load was out: it is read again if that load fails (`signalReturned`).
+    private var reloadIfCurrentLoadFails = false
 
     var currentUserId: String? { firebaseBackend?.currentUser?.uid }
 
@@ -79,7 +81,10 @@ class ManagerScheduleStore: ObservableObject {
                 guard let self, collection == "managerSiteBookings", let bookingId,
                       operation == OfflineOutboxEntry.Operation.saveManagerSiteBooking.rawValue,
                       let id = UUID(uuidString: bookingId) else { return }
+                let shown = self.managerSiteBookings.contains { $0.id == id }
                 self.dropLocalBooking(id: id)
+                // One that is still there comes back with the server's values, as after a late refusal below.
+                if shown { self.loadData(force: true) }
             }
         }
 
@@ -161,6 +166,38 @@ class ManagerScheduleStore: ObservableObject {
         return list.filter { !deleted.contains($0.id) }
     }
 
+    /// RULEBOOK 1.190.0 §2 (`offlinePendingBookingOverlay`): `list` as the server has it with this phone's own waiting
+    /// changes laid over it, so a day booked with no signal stays on My Schedule, as Pending sync, until it is sent.
+    static func overlayingQueue(
+        _ list: [ManagerSiteBooking],
+        queue: (items: [[String: Any]], bookings: [String: ManagerSiteBooking]),
+        organizationId: String,
+        userId: String?
+    ) -> [ManagerSiteBooking]? {
+        guard !queue.items.isEmpty else { return list }
+        guard let rows = CanonicalBusinessEngine.offlinePendingBookingRows(
+            storedIds: list.map(\.id.uuidString),
+            queue: queue.items,
+            collection: "managerSiteBookings",
+            organizationId: organizationId,
+            userId: userId
+        ) else { return nil }
+        let stored = Dictionary(list.map { ($0.id.uuidString.lowercased(), $0) }, uniquingKeysWith: { first, _ in first })
+        return rows.compactMap { row in
+            let id = row.id.lowercased()
+            return row.isWaitingCopy ? (queue.bookings[id] ?? stored[id]) : stored[id]
+        }
+    }
+
+    private func withQueuedChanges(_ list: [ManagerSiteBooking], organizationId: String) -> [ManagerSiteBooking] {
+        Self.overlayingQueue(
+            list,
+            queue: OfflineOutboxStore.shared.queuedManagerChanges(organizationId: organizationId),
+            organizationId: organizationId,
+            userId: currentUserId
+        ) ?? withoutQueuedDeletes(list, organizationId: organizationId)
+    }
+
     /// RULEBOOK §2 "Pending sync" for a manager schedule booking row.
     /// 1.33.1 review item 3: also a write Firestore holds after its confirmation wait timed out.
     func isPendingSync(_ booking: ManagerSiteBooking) -> Bool {
@@ -202,6 +239,7 @@ class ManagerScheduleStore: ObservableObject {
     func discardInMemoryForOrganizationSwitch() {
         discardEpoch += 1
         isLoading = false
+        reloadIfCurrentLoadFails = false
         lastLoadFailed = false
         managerSiteBookings = []
         finishedLoadOrganizationId = nil
@@ -227,7 +265,7 @@ class ManagerScheduleStore: ObservableObject {
         }
 
         if smartCache?.isOnline == false {
-            managerSiteBookings = sortedOnce(withoutQueuedDeletes(OfflineManagerScheduleLocalStore.load(organizationId: orgId), organizationId: orgId))
+            managerSiteBookings = sortedOnce(withQueuedChanges(OfflineManagerScheduleLocalStore.load(organizationId: orgId), organizationId: orgId))
             finishedLoadOrganizationId = orgId
             // RULEBOOK 1.43.0 §8 (review r318): the offline copy never opens the timesheet bookings gate; it reopens on
             // the next server answer once online (`ensurePeriodBookings` on reconnect).
@@ -260,7 +298,7 @@ class ManagerScheduleStore: ObservableObject {
                 // RULEBOOK 1.183.0 §17: their own manager bookings had no answer just now (never an error): what is shown
                 // stays, and the period gate above waits for the server.
                 if read.authoritative || !list.isEmpty || self.managerSiteBookings.isEmpty {
-                    self.managerSiteBookings = self.sortedOnce(self.withoutQueuedDeletes(list, organizationId: orgId))
+                    self.managerSiteBookings = self.sortedOnce(self.withQueuedChanges(list, organizationId: orgId))
                     OfflineManagerScheduleLocalStore.save(self.managerSiteBookings, organizationId: orgId)
                 }
                 self.lastLoadAt = Date()
@@ -302,7 +340,7 @@ class ManagerScheduleStore: ObservableObject {
                 self.serverCoverage = nil
                 let cached = OfflineManagerScheduleLocalStore.load(organizationId: orgId)
                 if !cached.isEmpty {
-                    self.managerSiteBookings = self.sortedOnce(cached)
+                    self.managerSiteBookings = self.sortedOnce(self.withQueuedChanges(cached, organizationId: orgId))
                     self.errorMessage = "Showing cached schedule. Reconnect to refresh."
                 } else {
                     self.errorMessage = error.localizedDescription
@@ -311,6 +349,24 @@ class ManagerScheduleStore: ObservableObject {
             }
             self.isLoading = false
             self.finishedLoadOrganizationId = orgId
+            if self.reloadIfCurrentLoadFails {
+                self.reloadIfCurrentLoadFails = false
+                if self.lastLoadFailed { self.loadData(force: true) }
+            }
+        }
+    }
+
+    /// As `BookingStore.signalReturned`. Opened without a signal this list came from the phone and nothing listens yet.
+    func signalReturned() {
+        switch BookingSignalReturn.decide(
+            launched: firebaseBackend?.hasBootstrappedOrgDataLoad == true,
+            isLoading: isLoading,
+            lastLoadFailed: lastLoadFailed,
+            listens: liveWindow != nil
+        ) {
+        case .nothing: break
+        case .readAgain: loadData(force: true)
+        case .readAgainIfThisFails: reloadIfCurrentLoadFails = true
         }
     }
 
@@ -331,7 +387,7 @@ class ManagerScheduleStore: ObservableObject {
     /// (`FirebaseBackend.createBookingReplacing`, `CanonicalBusinessEngine.bookingReplaceWrites`); offline (1.86.0) one
     /// queued outbox item replayed through `offlineReplaceReplayDecision`.
     /// `labourBookings`: the labour bookings on this phone, so a replaced one is resolved from what the person was shown.
-    /// The delete's signed-timesheet warning first (`CanonicalBusinessEngine.bookingDeleteSignedTimesheetWarning`), the
+    /// The signed-timesheet question first (`CanonicalBusinessEngine.bookingReplaceSignedTimesheetQuestion`), the
     /// overtime reopen notices after (review 1.41 #1, #2). Returns nil when saved, else why nothing was saved.
     func saveBookingReplacing(
         _ booking: ManagerSiteBooking,
@@ -355,19 +411,17 @@ class ManagerScheduleStore: ObservableObject {
         normalized.date = BookingDay.organizationMidnight(for: booking.date)
         normalized.bookedByUserId = fb.currentUser?.uid
         normalized.updatedAt = Date()
-        if OfflinePolicy.queuesWhileOffline(.replaceBooking, isOnline: smartCache?.isOnline != false) {
+        let offline = OfflinePolicy.queuesWhileOffline(.replaceBooking, isOnline: smartCache?.isOnline != false)
+        if let stopped = await BookingReplaceNotices.stoppedOnSignedTimesheet(
+            targets, organizationId: orgId, firebaseBackend: fb, offline: offline
+        ) { return stopped }
+        if offline {
             // RULEBOOK 1.86.0 §2 / §5: one queued item; the new booking shows "Pending sync", the replaced ones leave.
             if let problem = OfflineOutboxStore.shared.enqueueReplaceBooking(
                 manager: normalized, replacing: targets, organizationId: orgId
             ) {
                 errorMessage = problem
                 return problem
-            }
-            // The delete's signed-timesheet warning, as for an offline delete: read in the background (cache offline),
-            // never holding the save.
-            let warnBackend = fb
-            Task { @MainActor in
-                await BookingReplaceNotices.warnIfOnSignedTimesheet(targets, organizationId: orgId, firebaseBackend: warnBackend)
             }
             BookingReplaceNotices.hideReplacedLocally(targets, organizationId: orgId)
             let gone = Set(targets.filter { $0.ref.collection == "managerSiteBookings" }.map { $0.ref.bookingId.lowercased() })
@@ -376,7 +430,6 @@ class ManagerScheduleStore: ObservableObject {
             ScheduleChangeNotifier.postBookingStoreDidChange()
             return nil
         }
-        await BookingReplaceNotices.warnIfOnSignedTimesheet(targets, organizationId: orgId, firebaseBackend: fb)
         do {
             try await fb.createBookingReplacing(manager: normalized, replacing: targets, organizationId: orgId,
                 onLateApply: { BookingReplaceNotices.reopenOvertime(targets, organizationId: orgId) }
@@ -389,14 +442,17 @@ class ManagerScheduleStore: ObservableObject {
         let gone = Set(targets.filter { $0.ref.collection == "managerSiteBookings" }.map { $0.ref.bookingId.lowercased() })
         managerSiteBookings.removeAll { gone.contains($0.documentKey.lowercased()) }
         managerSiteBookings.append(normalized)
+        ManagerBookedNotice.saved(normalized, organizationId: orgId)
         // A replaced booking of the other collection leaves that store through its live listener.
         return nil
     }
 
     /// Returns this save's own outcome (`saveBookingReportingProblem`) for the feedback sound; unchanged writes.
     @discardableResult
-    func saveBooking(_ booking: ManagerSiteBooking, replacing: ManagerSiteBooking? = nil) async -> BookingSaveResult {
-        await saveBookingReportingProblem(booking, replacing: replacing)
+    func saveBooking(
+        _ booking: ManagerSiteBooking, openedAs opened: ManagerSiteBooking? = nil, replacing: ManagerSiteBooking? = nil
+    ) async -> BookingSaveResult {
+        await saveBookingReportingProblem(booking, openedAs: opened, replacing: replacing)
     }
 
     /// RULEBOOK 1.138.1 §1 `bookedByUserId`: the signed-in person on a new booking; kept by an edit, also by one saved as a
@@ -421,10 +477,12 @@ class ManagerScheduleStore: ObservableObject {
     /// `saveBooking`, then this save's own outcome: saved, queued as Pending sync, or refused with why (1.33.1 review
     /// item 2, the Scheduling grid's Edit booking). `organizationId`: the organisation captured when Save was pressed;
     /// nothing is written once another organisation is open (`BookingStore.organizationChanged`). `session`: the
-    /// save's waits (`BookingWriteSession`). What is written is unchanged.
+    /// save's waits (`BookingWriteSession`). What is written is unchanged. `openedAs`: the booking the form opened with;
+    /// only what was changed from it is saved (`BookingWritePatch.managerEdit`).
     @discardableResult
     func saveBookingReportingProblem(
         _ booking: ManagerSiteBooking,
+        openedAs opened: ManagerSiteBooking? = nil,
         organizationId capturedOrganizationId: String? = nil,
         session: BookingWriteSession? = nil,
         replacing: ManagerSiteBooking? = nil
@@ -440,15 +498,26 @@ class ManagerScheduleStore: ObservableObject {
         // 1.33.1: every save is bounded by a session (Quick Add, My Schedule and Daily Overview passed none, so the
         // write waited 15 s for the server and the organisation check had no limit at all).
         let session = session ?? BookingWriteSession(organizationId: orgId)
-        if let refusal = writeRefusal(booking) {
+        var booking = booking
+        // RULEBOOK §1: organisation-zone midnight of the picked day (`BookingDay`), never the phone's midnight.
+        booking.date = BookingDay.organizationMidnight(for: booking.date)
+        if let opened {
+            // RULEBOOK 1.9.0 §2: an edit of a booking that is gone is refused as for a labour booking (`BookingStore`).
+            // Without a row to compare with it would be written, or wait to be sent, as a new booking.
+            guard let live = managerSiteBookings.first(where: { $0.id == booking.id }) else {
+                errorMessage = BookingStore.editedBookingGoneMessage
+                return .refused(BookingStore.editedBookingGoneMessage)
+            }
+            booking = BookingWritePatch.managerEdit(booking, openedAs: opened, over: live)
+        }
+        // Both the job it was on and the job it moves to must be the viewer's, as `BookingStore.updateBooking`.
+        let movedFrom = managerSiteBookings.first { $0.id == booking.id && $0.storedLocationId != booking.storedLocationId }
+        if let refusal = writeRefusal(booking) ?? movedFrom.flatMap({ writeRefusal($0) }) {
             errorMessage = refusal
             return .refused(refusal)
         }
 
-        // RULEBOOK §1: organisation-zone midnight of the picked day (`BookingDay`), never the phone's midnight.
-        let normalizedDate = BookingDay.organizationMidnight(for: booking.date)
         var normalizedBooking = booking
-        normalizedBooking.date = normalizedDate
         normalizedBooking.updatedAt = Date()
         let key = semanticKey(for: normalizedBooking)
 
@@ -508,6 +577,8 @@ class ManagerScheduleStore: ObservableObject {
                 // One notice per change: an older queued edit of this booking replays later, silently.
                 OfflineOutboxStore.shared.clearManagerSiteReopenBaseline(bookingId: normalizedBooking.id)
                 OvertimeReopenNotice.managerSite(before: previous, after: normalizedBooking, organizationId: orgId)
+            } else if replacing == nil {
+                ManagerBookedNotice.saved(normalizedBooking, organizationId: orgId)
             }
             loadData(force: true)
             return .saved
@@ -522,6 +593,11 @@ class ManagerScheduleStore: ObservableObject {
                     SDKPendingWrites.shared.whenConfirmed(ticket: FirestoreWriteAck.pendingTicket(error)) {
                         OfflineOutboxStore.shared.clearManagerSiteReopenBaseline(bookingId: after.id)
                         OvertimeReopenNotice.managerSite(before: previous, after: after, organizationId: orgId)
+                    }
+                } else if previous == nil, replacing == nil {
+                    let created = normalizedBooking
+                    SDKPendingWrites.shared.whenConfirmed(ticket: FirestoreWriteAck.pendingTicket(error)) {
+                        ManagerBookedNotice.saved(created, organizationId: orgId)
                     }
                 }
                 errorMessage = BookingStore.pendingSyncMessage
@@ -688,19 +764,13 @@ class ManagerScheduleStore: ObservableObject {
         NotificationCenter.default.post(name: didChangeNotificationName, object: nil)
     }
 
-    private func applyRemoteManagerBookings(_ remote: [ManagerSiteBooking], organizationId: String) {
+    /// RULEBOOK 1.183.0 §17: the server's "none" is the answer, for everybody as for operatives' bookings: the last day taken
+    /// off must leave the schedule. (A snapshot from this phone's copy that is empty never gets here.)
+    func applyRemoteManagerBookings(_ remote: [ManagerSiteBooking], organizationId: String) {
         // RULEBOOK 1.33.0 §2: a queued delete stays gone until the outbox replays it.
         let remote = withoutQueuedDeletes(remote, organizationId: organizationId)
-        // RULEBOOK 1.183.0 §17: for somebody who reads only their own, the server's "none" is the answer: a day taken off
-        // must leave their timesheet. (A snapshot from this phone's copy that is empty never gets here.)
-        if remote.isEmpty && !managerSiteBookings.isEmpty && !Self.readsOnlyOwnBookings {
-            let lowerBound = firebaseBackend?.scheduleBookingQueryStart()
-            managerSiteBookings = managerSiteBookings.filter {
-                LaunchStartupPolicy.launchBookingIncludes(date: $0.date, lowerBound: lowerBound)
-            }
-            return
-        }
-        let next = sortedOnce(remote)
+        // RULEBOOK 1.190.0 §2: their own waiting changes stay on screen over the server's list.
+        let next = sortedOnce(withQueuedChanges(remote, organizationId: organizationId))
         let incoming = next.sorted { $0.id.uuidString < $1.id.uuidString }
         let current = managerSiteBookings.sorted { $0.id.uuidString < $1.id.uuidString }
         if incoming.count == current.count {
@@ -718,11 +788,6 @@ class ManagerScheduleStore: ObservableObject {
         lastLoadAt = Date()
         NotificationCenter.default.post(name: didChangeNotificationName, object: nil)
         ScheduleChangeNotifier.postBookingStoreDidChange()
-    }
-
-    /// `readsEveryBooking` says no for the signed-in person. False before their profile is known.
-    private static var readsOnlyOwnBookings: Bool {
-        JobAccessContext.readViewer.map { !CanonicalBusinessEngine.readsEveryBooking($0) } ?? false
     }
 
     func bookings(for userId: String, on date: Date) -> [ManagerSiteBooking] {

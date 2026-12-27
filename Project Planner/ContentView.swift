@@ -107,6 +107,11 @@ struct ContentView: View {
 
     var body: some View {
         contentShellWithSheets
+            // A tapped push opens as soon as this screen, the person's own profile and their company are there.
+            .onAppear { openWaitingNotificationTap() }
+            .onReceive(NotificationCenter.default.publisher(for: .notificationTapWaiting)) { _ in openWaitingNotificationTap() }
+            .onChange(of: userStore.currentUser?.isProvisional) { _, _ in openWaitingNotificationTap() }
+            .onChange(of: firebaseBackend.currentOrganization?.firestoreDocumentId) { _, _ in openWaitingNotificationTap() }
     }
 
     @ViewBuilder
@@ -192,28 +197,7 @@ struct ContentView: View {
             }
             .onReceive(NotificationCenter.default.publisher(for: .openNotificationDeepLink)) { notification in
                 let info = NotificationDeepLink.userInfo(from: notification.userInfo ?? [:])
-                Task { @MainActor in
-                    // RULEBOOK 1.16.0 §13 `notificationOrganizationSwitch`: a row from another company the person
-                    // belongs to (`sessionMembershipIds`) opens that company first (`chooseSessionOrganization` runs
-                    // inside the switch), then routes once it has loaded.
-                    let openId = firebaseBackend.currentOrganization?.firestoreDocumentId
-                    var target: String?
-                    if let rowOrg = NotificationDeepLink.payloadFields(from: info)?["organizationId"],
-                       !organizationIdsMatch(rowOrg, openId) {
-                        let memberships = await firebaseBackend.fetchOrganizationsForCurrentUser().map(\.id)
-                        target = NotificationDeepLink.organizationToOpen(
-                            for: info,
-                            openOrganizationId: openId,
-                            membershipIds: memberships
-                        )
-                    }
-                    if let target {
-                        NotificationDeepLink.pendingAfterOrganizationSwitch = (target, info)
-                        firebaseBackend.queueOrganizationSwitch(to: target)
-                        return
-                    }
-                    routeNotificationTap(info)
-                }
+                openNotificationTap(info)
             }
             .onReceive(NotificationCenter.default.publisher(for: .organizationDidLoad)) { _ in
                 routePendingNotificationTapIfReady()
@@ -369,6 +353,31 @@ struct ContentView: View {
         )
     }
 
+    private var organizationDayWatch: OrganizationDayWatchModifier {
+        OrganizationDayWatchModifier(
+            cutOffMinutes: {
+                let organization = firebaseBackend.currentOrganization
+                return OrgMaterialCutOff.clockMinutes(
+                    stored: organization?.settings.materialCutOff, organizationLoaded: organization != nil
+                )
+            },
+            onNewDay: { redrawPagesForNewDay() },
+            onWarningsDue: { scheduleWarningsForBookingChange() }
+        )
+    }
+
+    /// Every open page works out "today" when it is drawn, from one of these stores: midnight draws them again.
+    private func redrawPagesForNewDay() {
+        firebaseBackend.objectWillChange.send()
+        userStore.objectWillChange.send()
+        projectStore.objectWillChange.send()
+        operativeStore.objectWillChange.send()
+        bookingStore.objectWillChange.send()
+        managerScheduleStore.objectWillChange.send()
+        holidayStore.objectWillChange.send()
+        taskStore.objectWillChange.send()
+    }
+
     @ViewBuilder
     private var contentShellCore: some View {
         VStack(spacing: 0) {
@@ -378,6 +387,7 @@ struct ContentView: View {
             mainTabContent
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .preference(key: HideBottomMenuKey.self, value: false)
+                .modifier(organizationDayWatch)
             if !hideBottomMenu {
                 bottomBar
             }
@@ -1017,6 +1027,46 @@ extension ContentView {
         }
     }
     
+    /// A push tapped with the app closed, once it can be opened (`NotificationDeepLink.takeWaitingTap`); one tapped with
+    /// the app open, at once.
+    private func openWaitingNotificationTap() {
+        guard let tap = NotificationDeepLink.waitingTap else { return }
+        // Nobody was signed in at the tap: it is let go, whoever is now.
+        let signedInUserId = tap.userId == nil ? nil : Auth.auth().currentUser?.uid
+        guard let info = NotificationDeepLink.takeWaitingTap(
+            signedInUserId: signedInUserId,
+            profileIsProvisional: userStore.currentUser?.isProvisional,
+            openOrganizationId: firebaseBackend.currentOrganization?.firestoreDocumentId
+        ) else { return }
+        openNotificationTap(info)
+    }
+
+    /// A tapped push or a tapped row in the notifications list.
+    private func openNotificationTap(_ info: [String: Any]) {
+        Task { @MainActor in
+            // RULEBOOK 1.16.0 §13 `notificationOrganizationSwitch`: a row from another company the person
+            // belongs to (`sessionMembershipIds`) opens that company first (`chooseSessionOrganization` runs
+            // inside the switch), then routes once it has loaded.
+            let openId = firebaseBackend.currentOrganization?.firestoreDocumentId
+            var target: String?
+            if let rowOrg = NotificationDeepLink.payloadFields(from: info)?["organizationId"],
+               !organizationIdsMatch(rowOrg, openId) {
+                let memberships = await firebaseBackend.fetchOrganizationsForCurrentUser().map(\.id)
+                target = NotificationDeepLink.organizationToOpen(
+                    for: info,
+                    openOrganizationId: openId,
+                    membershipIds: memberships
+                )
+            }
+            if let target {
+                NotificationDeepLink.pendingAfterOrganizationSwitch = (target, info)
+                firebaseBackend.queueOrganizationSwitch(to: target)
+                return
+            }
+            routeNotificationTap(info)
+        }
+    }
+
     /// Opens the screen a tapped notification names (`NotificationDeepLink.route`).
     private func routeNotificationTap(_ info: [String: Any]) {
         showMoreMenuSheet = false

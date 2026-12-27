@@ -139,7 +139,7 @@ struct NotificationsCheckCard: View {
 
     private var lastSavedText: String {
         guard let date = status.lastSavedAt else { return "Not this session" }
-        return date.formatted(date: .abbreviated, time: .shortened)
+        return date.organizationText(date: .abbreviated, time: .shortened)
     }
 
     private func refresh(forceToken: Bool) async {

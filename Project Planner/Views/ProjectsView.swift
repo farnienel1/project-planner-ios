@@ -223,6 +223,7 @@ struct ProjectsView: View {
                         Image(systemName: "chevron.left")
                     }
                         .buttonStyle(PPOnNavyCircleButtonStyle(size: 36))
+                        .accessibilityLabel("Back")
                         .accessibilityIdentifier("projects.gobacktoprevioustab")
                 }
                 if canCreateProjects {
@@ -273,6 +274,9 @@ struct ProjectsView: View {
                 }
                 openPendingCatalogueJob()
                 refreshMyWorksListener()
+            }
+            .task(id: firebaseBackend.currentOrganization?.firestoreDocumentId) {
+                await WorksListOwnHistory.load(firebaseBackend: firebaseBackend, bookingStore: bookingStore, managerScheduleStore: managerScheduleStore)
             }
             .onChange(of: firebaseBackend.currentOrganization?.firestoreDocumentId) { _, _ in
                 // Organisation context: a switch re-subscribes; the previous company's picks are never shown.
@@ -391,6 +395,7 @@ struct ProjectsView: View {
                         .font(.body.weight(.medium))
                         .foregroundStyle(WorksDashboardListStyle.projects.accent)
                 }
+                    .accessibilityLabel("Filter")
                     .accessibilityIdentifier("projects.all")
             }
             // Launch checklist 1.20: tiles → search → chips gap tightened to match web (PR #286, 12px → 8px).
@@ -820,6 +825,7 @@ struct ProjectDetailRowView: View {
 
     private var dateRangeDisplay: String {
         let f = DateFormatter()
+        f.timeZone = OrganizationRulebookContext.timeZone
         f.dateFormat = "d MMM yyyy"
         return "\(f.string(from: project.startDate)) – \(f.string(from: project.endDate))"
     }
@@ -916,8 +922,9 @@ struct AddProjectView: View {
     @State private var siteName = ""
     @State private var siteAddress = ""
     @State private var selectedClient: Client?
-    @State private var startDate = Date()
-    @State private var endDate = Calendar.current.date(byAdding: .day, value: 30, to: Date()) ?? Date()
+    /// The company's days (`BookingDay.organizationToday`), as on Create project.
+    @State private var startDate = BookingDay.organizationToday()
+    @State private var endDate = BookingDay.organizationToday(plus: 30)
     @State private var selectedJobType: JobType = .catA
     @State private var selectedManager: ManagerLegacy = .farnie
     @State private var description = ""
@@ -956,9 +963,13 @@ struct AddProjectView: View {
                 Section("Schedule") {
                     DatePicker("Start Date", selection: $startDate, displayedComponents: .date)
                         .closesCalendarOnDayPick(startDate)
+                        .environment(\.calendar, OrganizationRulebookContext.calendar)
+                        .environment(\.timeZone, OrganizationRulebookContext.timeZone)
                         .accessibilityIdentifier("addProject.startDate")
                     DatePicker("End Date", selection: $endDate, displayedComponents: .date)
                         .closesCalendarOnDayPick(endDate)
+                        .environment(\.calendar, OrganizationRulebookContext.calendar)
+                        .environment(\.timeZone, OrganizationRulebookContext.timeZone)
                         .accessibilityIdentifier("addProject.endDate")
                     
                     Picker("Manager", selection: $selectedManager) {

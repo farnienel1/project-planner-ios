@@ -17,7 +17,7 @@
 //  drawn with `overtimeChoiceView`), one readiness rule per button (`overtimeSubmitReady` / `overtimeSubmitLines`,
 //  `overtimeReturnReady`, `overtimeGenerateReady`), Return as one transaction (`overtimeReturnWrites`: booking writes,
 //  booking deletes with their tombstone, reviews and the request fields), the new line states, reports marked out of
-//  date (`overtimeReportOutOfDate`), the notices (`overtimeRequestSubmittedMessage`, `overtimeReturnedMessage`,
+//  date (`overtimeReportCheck`), the notices (`overtimeRequestSubmittedMessage`, `overtimeReturnedMessage`,
 //  `overtimeReopenedMessage`) and where they open (`overtimeNotificationRange`). `overtimeApprovalWrites`,
 //  `overtimeRequestAnyDecided` and "Needs an admin" are gone from the rulebook and from here.
 //
@@ -69,6 +69,17 @@ nonisolated struct PayePaydayHistoryEntry: Codable, Hashable, Sendable {
     var effectiveFrom: String
 }
 
+/// `OvertimePart` (1.194.2 §25): the overtime before or after the normal day, with its own times.
+nonisolated struct OvertimePart: Codable, Hashable, Sendable {
+    var start: String
+    var end: String
+    var clockHours: Double
+    var breakHours: Double
+    var overtimeHours: Double
+    /// "0.75h × 1.5 = 1.13h".
+    var text: String
+}
+
 /// `OvertimeFigures`: hours only, never money.
 nonisolated struct OvertimeFigures: Codable, Hashable, Sendable {
     var clockHours: Double
@@ -80,6 +91,8 @@ nonisolated struct OvertimeFigures: Codable, Hashable, Sendable {
     var dayWindow: String?
     var organizationMultiplier: Double
     var customMultiplier: Double?
+    /// 1.194.2: where the overtime is (`overtimeLineDetailText`, `overtimePartLines` read it off the line handed back).
+    var parts: [OvertimePart]? = nil
 }
 
 /// `OvertimeRequestLine` as stored on a request.
@@ -445,7 +458,7 @@ nonisolated struct OvertimeReportRecord: Identifiable, @unchecked Sendable {
     let rangeEnd: String
     let overtimeHours: Double
     let generatedAtMs: Double?
-    /// 1.33.0: a stored out-of-date mark (the screens work it out with `overtimeReportOutOfDate`).
+    /// 1.33.0: a stored out-of-date mark (the screens work it out with `overtimeReportCheck`).
     let storedOutOfDate: Bool
 
     init?(raw: Any?) {
@@ -496,6 +509,14 @@ nonisolated struct OvertimeReportRows: Codable, Hashable, Sendable {
     var footer: String
     var outOfDate: Bool
     var outOfDateNote: String
+}
+
+/// `OvertimeReportEarlyWarning` (1.194.2 §25): the words of the question before a report of a range still running.
+nonisolated struct OvertimeReportEarlyWarning: Codable, Hashable, Sendable {
+    var title: String
+    var message: String
+    var confirm: String
+    var cancel: String
 }
 
 /// 1.33.0 `OvertimeChoice`: the person's or the decider's ✓ ✕ ⚙ on one line (`overtimeChoiceAfter`). `mark` is
@@ -586,8 +607,71 @@ nonisolated struct OvertimeButtonReadiness: Codable, Hashable, Sendable {
     /// `overtimeSubmitReady`: the lines Send for approval would send.
     var bookingIds: [String]?
     var message: String?
+    /// `overtimeGenerateReady` (RULEBOOK 1.198.0): the saved reports could not be read; "Try again" stands beside `message`.
+    var retry: Bool?
 
     static let notReady = OvertimeButtonReadiness(ready: false, undecidedCount: nil, bookingIds: nil, message: nil)
+}
+
+/// How far a person's saved reports have come (`overtimeGenerateReady` `reportsState`, RULEBOOK 1.198.0): `read` only
+/// when the server answered for this person in this company. The phone's own copy, which it gives without a signal and
+/// without an error, may lack a report made elsewhere, so it counts as `failed`. `overtimeReportCheck` asks the same of
+/// every list behind it (`OvertimeReportReads`).
+nonisolated enum OvertimeReportsState: String, Sendable {
+    case reading, read, failed
+
+    init(fromCache: Bool) { self = fromCache ? .failed : .read }
+
+    /// One list read in parts (a query for each id): not read when a part could not be, read once every part is.
+    static func together(_ parts: [OvertimeReportsState]) -> OvertimeReportsState {
+        parts.contains(.failed) ? .failed : parts.contains(.reading) ? .reading : .read
+    }
+}
+
+/// `overtimeReportCheck` `reads` (RULEBOOK 1.194.2 §25): how far each list behind a saved report's check has come.
+nonisolated struct OvertimeReportReads: Equatable, Sendable {
+    /// The organisation document.
+    var workingHours = OvertimeReportsState.reading
+    /// The company's users and operatives rows: they tell every id the person goes by.
+    var people = OvertimeReportsState.reading
+    var bookings = OvertimeReportsState.reading
+    var managerSiteBookings = OvertimeReportsState.reading
+    var requests = OvertimeReportsState.reading
+    var reviews = OvertimeReportsState.reading
+
+    private var all: [OvertimeReportsState] { [workingHours, people, bookings, managerSiteBookings, requests, reviews] }
+    var allRead: Bool { OvertimeReportsState.together(all) == .read }
+
+    /// The page has waited long enough: what has not answered counts as not read (web `savedReportReads` `waited`).
+    var afterWaiting: OvertimeReportReads {
+        func settled(_ state: OvertimeReportsState) -> OvertimeReportsState { state == .reading ? .failed : state }
+        return OvertimeReportReads(
+            workingHours: settled(workingHours), people: settled(people), bookings: settled(bookings),
+            managerSiteBookings: settled(managerSiteBookings), requests: settled(requests), reviews: settled(reviews)
+        )
+    }
+
+    /// Something may still answer.
+    var stillReading: Bool { all.contains(.reading) }
+
+    /// A page without a line may say that there is no overtime: the bookings, requests and reviews have answered, and the
+    /// ids they were asked under are not still on their way.
+    var emptyMeansNoOvertime: Bool {
+        people != .reading && OvertimeReportsState.together([bookings, managerSiteBookings, requests, reviews]) == .read
+    }
+
+    var json: [String: String] {
+        [
+            "workingHours": workingHours.rawValue, "people": people.rawValue, "bookings": bookings.rawValue,
+            "managerSiteBookings": managerSiteBookings.rawValue, "requests": requests.rawValue, "reviews": reviews.rawValue,
+        ]
+    }
+}
+
+/// `overtimeReportCheck`'s answer. `checking`: something is still being read, and Share waits. `unread`: something could
+/// not be read, so nobody can say.
+nonisolated enum OvertimeReportCheck: String, Sendable {
+    case outOfDate, upToDate, checking, unread
 }
 
 /// 1.33.0 `overtimeNotificationRange`: the payrun an overtime notice opens.
@@ -711,6 +795,12 @@ extension CanonicalBusinessEngine {
         )
     }
 
+    /// `bookingShiftLabel(timeSlot)`: the words of a stored slot, "FULL DAY" as "Full day". The stored text when the script
+    /// did not answer.
+    nonisolated static func bookingShiftLabel(_ timeSlot: String) -> String {
+        callJSON("bookingShiftLabel", arguments: [timeSlot]) as? String ?? timeSlot
+    }
+
     // MARK: PAYE payday and payruns (§4.5)
 
     /// `payePaydayHistory(org)`.
@@ -813,6 +903,39 @@ extension CanonicalBusinessEngine {
         return callJSON("canGenerateOvertimeReport", arguments: [payload]) as? Bool ?? false
     }
 
+    /// `overtimeLineDetailText(line, slotText)` (1.194.2): "Fri 6 Nov · overtime 06:15–07:00 + 16:00–20:00 · booked
+    /// 06:15–20:00 · day 07:00–16:00". `slotText` is what a booking with no times reads.
+    nonisolated static func overtimeLineDetailText(_ line: OvertimeLine, slotText: String) -> String {
+        guard let payload = RulebookJSON.object(line) else { return "" }
+        return callJSON("overtimeLineDetailText", arguments: [payload, slotText]) as? String ?? ""
+    }
+
+    /// `overtimePartLines(figures)` (1.194.2): one line of words before the normal day and one after it; empty when the
+    /// overtime is on one side only.
+    nonisolated static func overtimePartLines(_ figures: OvertimeFigures?) -> [String] {
+        guard let figures, let payload = RulebookJSON.object(figures) else { return [] }
+        return callJSON("overtimePartLines", arguments: [payload]) as? [String] ?? []
+    }
+
+    /// `overtimeRequestPartLines({ line, booking, organization, timeZone })` (1.194.2): the same two lines for what a
+    /// request line asks for; empty when the booking moved since it was sent.
+    nonisolated static func overtimeRequestPartLines(
+        _ requestLine: OvertimeRequestLine,
+        booking: OvertimeBookingInput?,
+        organization: [String: Any]
+    ) -> [String] {
+        guard var line = RulebookJSON.object(requestLine) as? [String: Any] else { return [] }
+        // No rate asked for is the organisation's rate: null, as stored. Left out it means "leave the booking's rate".
+        line["proposedMultiplier"] = RulebookJSON.orNull(requestLine.proposedMultiplier)
+        let input: [String: Any] = [
+            "line": line,
+            "booking": RulebookJSON.orNull(booking?.json),
+            "organization": organization,
+            "timeZone": overtimeTimeZone,
+        ]
+        return callJSON("overtimeRequestPartLines", arguments: [input]) as? [String] ?? []
+    }
+
     // MARK: ✓ ✕ ⚙ and the three buttons (1.33.0, `overtimeChoices.ts`)
 
     nonisolated static func choicesJSON(_ choices: [String: OvertimeChoice]) -> [String: Any] {
@@ -900,13 +1023,14 @@ extension CanonicalBusinessEngine {
         return (row["lines"] as? [[String: Any]] ?? [], row["refused"] as? [String] ?? [])
     }
 
-    /// `overtimeGenerateReady({ lines, hasLineManager, choices, reports })`: Generate overtime report is green.
-    /// `reports` are the saved reports of exactly this range.
+    /// `overtimeGenerateReady({ lines, hasLineManager, choices, reports, reportsState })`: Generate overtime report is
+    /// green. `reports` are the saved reports of exactly this range; nil `reportsState` answers as before 1.198.0.
     nonisolated static func overtimeGenerateReady(
         lines: [OvertimeLine],
         hasLineManager: Bool,
         choices: [String: OvertimeChoice],
-        reports: [OvertimeReportRecord]
+        reports: [OvertimeReportRecord],
+        reportsState: OvertimeReportsState? = nil
     ) -> OvertimeButtonReadiness {
         guard let payload = RulebookJSON.object(lines) else { return .notReady }
         let input: [String: Any] = [
@@ -914,15 +1038,40 @@ extension CanonicalBusinessEngine {
             "hasLineManager": hasLineManager,
             "choices": choicesJSON(choices),
             "reports": reports.map(\.raw),
+            "reportsState": RulebookJSON.orNull(reportsState?.rawValue),
         ]
         return RulebookJSON.decode(OvertimeButtonReadiness.self, from: callJSON("overtimeGenerateReady", arguments: [input])) ?? .notReady
     }
 
-    /// `overtimeReportOutOfDate({ report, lines })`: the saved report no longer matches the live lines of its range.
-    nonisolated static func overtimeReportOutOfDate(_ report: OvertimeReportRecord, lines: [OvertimeLine]) -> Bool {
-        guard let payload = RulebookJSON.object(lines) else { return report.storedOutOfDate }
-        let input: [String: Any] = ["report": report.raw, "lines": payload]
-        return callJSON("overtimeReportOutOfDate", arguments: [input]) as? Bool ?? report.storedOutOfDate
+    /// `overtimeReportCheck({ report, reads, personIds, bookings, reviews, requests, organization, timeZone })` (1.194.2):
+    /// whether a saved report still matches the bookings of its own range, for every list of saved reports and the note on
+    /// the PDF. `personIds`: `overtimePersonIds`.
+    nonisolated static func overtimeReportCheck(
+        _ report: OvertimeReportRecord,
+        reads: OvertimeReportReads,
+        personIds: [String],
+        bookings: [OvertimeBookingInput],
+        reviews: [OvertimeReviewRecord],
+        requests: [OvertimeRequestRecord],
+        organization: [String: Any]
+    ) -> OvertimeReportCheck {
+        let input: [String: Any] = [
+            "report": report.raw,
+            "reads": reads.json,
+            "personIds": personIds,
+            "bookings": bookings.map(\.json),
+            "reviews": reviews.map(\.raw),
+            "requests": requests.map(\.raw),
+            "organization": organization,
+            "timeZone": overtimeTimeZone,
+        ]
+        let answer = callJSON("overtimeReportCheck", arguments: [input]) as? String
+        return answer.flatMap { OvertimeReportCheck(rawValue: $0) } ?? (report.storedOutOfDate ? .outOfDate : .unread)
+    }
+
+    /// `PAYE_PAGES_COPY[key]`: the words both apps show on the PAYE payrun pages.
+    nonisolated static func payePagesText(_ key: String, fallback: String) -> String {
+        constant("PAYE_PAGES_COPY", as: [String: String].self)?[key] ?? fallback
     }
 
     /// `hasActiveLineManager(person, roster)`.
@@ -1412,15 +1561,35 @@ extension CanonicalBusinessEngine {
         return callJSON("overtimeReportSnapshot", arguments: [input]) as? [String: Any]
     }
 
-    /// `overtimeReportRows(snapshot, { timeZone, generatedByName, nowMs })` (1.33.0: header, table, total, footer and
-    /// the out-of-date mark). `generatedByName` names the generator when the roster knows them.
-    nonisolated static func overtimeReportRows(_ snapshot: [String: Any], generatedByName: String? = nil, now: Date = Date()) -> OvertimeReportRows? {
-        let options: [String: Any] = [
+    /// `overtimeReportRows(snapshot, { timeZone, generatedByName, nowMs, organization, outOfDate })` (1.33.0: header, table,
+    /// total, footer and the out-of-date mark). `generatedByName` names the generator when the roster knows them.
+    /// `outOfDate`: what `overtimeReportCheck` answered (a stored mark counts without it). With
+    /// `organization` (1.194.2) a row reads the overtime's own times, one row before the normal day and one after it; nil
+    /// until the organisation has been read, never an empty document: the rows then read the booking's times.
+    nonisolated static func overtimeReportRows(
+        _ snapshot: [String: Any],
+        generatedByName: String? = nil,
+        organization: [String: Any]? = nil,
+        outOfDate: Bool = false,
+        now: Date = Date()
+    ) -> OvertimeReportRows? {
+        var options: [String: Any] = [
+            "outOfDate": outOfDate,
             "timeZone": overtimeTimeZone,
             "generatedByName": RulebookJSON.orNull(generatedByName),
             "nowMs": now.timeIntervalSince1970 * 1000,
         ]
+        if let organization { options["organization"] = organization }
         return RulebookJSON.decode(OvertimeReportRows.self, from: callJSON("overtimeReportRows", arguments: [snapshot, options]))
+    }
+
+    /// `overtimeReportEarlyWarning({ rangeEnd, todayKey })` (1.194.2): asked before Generate while the range has not ended,
+    /// its last day included; nil once it has. `todayKey` is the organisation's day.
+    nonisolated static func overtimeReportEarlyWarning(rangeEnd: String, todayKey: String) -> OvertimeReportEarlyWarning? {
+        RulebookJSON.decode(
+            OvertimeReportEarlyWarning.self,
+            from: callJSON("overtimeReportEarlyWarning", arguments: [["rangeEnd": rangeEnd, "todayKey": todayKey]])
+        )
     }
 
     /// `reportGeneratedText({ generatedAtMs, nowMs, timeZone, generatedBy, userId, userName, generatedByName })`:

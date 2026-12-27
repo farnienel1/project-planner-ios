@@ -184,7 +184,8 @@ final class Rulebook1184Tests: XCTestCase {
         )
     }
 
-    /// The first press makes the request, a later one adds to it, and nobody gets a notice.
+    /// The first press makes the request and a later one adds to it. The rulebook names who is told (RULEBOOK 1.188.0,
+    /// point 69): everybody asked, except the person who pressed.
     func testSendingForSignatures() throws {
         let first = try XCTUnwrap(send("R2", to: ["U-ANN", "U-BOB"]))
         XCTAssertTrue(first.writes)
@@ -196,7 +197,8 @@ final class Rulebook1184Tests: XCTestCase {
         XCTAssertEqual(issues[0]["issuedAt"] as? Timestamp, Timestamp(seconds: 1_798_383_900, nanoseconds: 123_000_000))
         XCTAssertEqual(issues[1]["issuedAt"] as? Timestamp, Timestamp(seconds: 1_798_000_000, nanoseconds: 5_000), "exactly as stored")
         XCTAssertEqual((first.set["signatures"] as? [[String: Any]])?.map { $0["status"] as? String }, ["pending", "pending", "signed"])
-        XCTAssertTrue(first.notices.isEmpty)
+        XCTAssertEqual(first.notices.map(\.userId), ["U-BOB"])
+        XCTAssertEqual(first.notices.first?.title, "RAMS to sign")
 
         let more = try XCTUnwrap(send("R1", to: ["U-ANN", "U-BOB"]))
         let request = try XCTUnwrap((more.set["issues"] as? [[String: Any]])?.first)
@@ -228,29 +230,32 @@ final class Rulebook1184Tests: XCTestCase {
 
     // MARK: 7. A rate at another company
 
-    /// Sam's own company is TEST-B, where he has £250 a day. His page here was opened without it: saving his phone number
-    /// leaves the roster's pay as it was, and a rate set here is kept.
+    /// Sam's own company is TEST-B, where he has £250 a day; here he has £180. 1.189.0: his page opened while his pay here
+    /// could not be read, so saving his phone number leaves the roster's pay as it was. Once it was read, what was saved
+    /// is what the roster holds.
     func testTheRosterKeepsThePayItHad() {
-        var listed = user("U-SAM", "Sam")
-        listed.storedOrganizationId = "TEST-B"
-        listed.dayRate = 250
-        var opened = listed
-        opened.dayRate = nil
+        var account = user("U-SAM", "Sam")
+        account.storedOrganizationId = "TEST-B"
+        account.dayRate = 250
+        let listed = account.payShown(with: ["payBasis": "day", "dayRate": 180], privatePay: false, organizationId: open)
+        var opened = account.payShown(with: nil, privatePay: false, organizationId: open)
+        opened.otherCompanyPay?.read = .failed
         var saved = opened
         saved.mobileNumber = "07000 000000"
 
-        let kept = UserStore.rosterCopy(saved: saved, opened: opened, listed: listed, organizationId: open)
-        XCTAssertEqual(kept.dayRate, 250)
+        let kept = UserStore.rosterCopy(saved: saved, opened: opened, listed: listed)
+        XCTAssertEqual(kept.dayRate, 180)
         XCTAssertEqual(kept.mobileNumber, "07000 000000")
 
-        saved.dayRate = 180
-        XCTAssertEqual(UserStore.rosterCopy(saved: saved, opened: opened, listed: listed, organizationId: open).dayRate, 180)
+        opened.otherCompanyPay?.read = .known
+        XCTAssertNil(UserStore.rosterCopy(saved: saved, opened: opened, listed: listed).dayRate, "read: he has no rate here")
 
-        saved.dayRate = nil
-        XCTAssertNil(
-            UserStore.rosterCopy(saved: saved, opened: opened, listed: listed, organizationId: "TEST-B").dayRate,
-            "somebody of the open company is what was saved"
-        )
+        var own = user("U-OWN", "Olive")
+        own.storedOrganizationId = open
+        own.dayRate = 250
+        var cleared = own
+        cleared.dayRate = nil
+        XCTAssertNil(UserStore.rosterCopy(saved: cleared, opened: own, listed: own).dayRate, "somebody of the open company is what was saved")
     }
 
     /// Manage Users says who has no rate here: a rate at another company is none, unless it can only be changed there.

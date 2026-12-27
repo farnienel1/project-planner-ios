@@ -62,6 +62,8 @@ struct EditMaterialView: View {
                 Section("Material Details") {
                     DatePicker("Date", selection: $selectedDate, displayedComponents: .date)
                         .closesCalendarOnDayPick(selectedDate)
+                        .environment(\.calendar, OrganizationRulebookContext.calendar)
+                        .environment(\.timeZone, OrganizationRulebookContext.timeZone)
                         .accessibilityIdentifier("editMaterial.date")
                         .datePickerStyle(.compact)
                     
@@ -160,8 +162,8 @@ struct EditMaterialView: View {
         
         let editedBy = userStore.currentUser?.fullName ?? userStore.currentUser?.email ?? "Unknown User"
         
-        // Normalize date to start of day to ensure consistent filtering
-        let calendar = Calendar.current
+        // Normalize date to start of day to ensure consistent filtering: the organisation's day (RULEBOOK §1)
+        let calendar = OrganizationRulebookContext.calendar
         let normalizedDate = calendar.startOfDay(for: selectedDate)
         
         var updatedMaterial = material

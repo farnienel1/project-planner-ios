@@ -18,6 +18,35 @@ enum PayInputsLoadState: Equatable {
     case failed(String)
 }
 
+/// What each person's query of the pay-rate history last answered, for one company and one person signed in (`scope`), as
+/// web `watchWholeDayRateHistory`. Somebody whose line manager changes is no longer asked for, or is refused, while their
+/// sheet is still open: they keep the rates that were read. Without them every day of that sheet would show their present
+/// rate.
+nonisolated struct PayHistoryRead {
+    typealias Row = (id: String, data: [String: Any])
+    private var scope = ""
+    private var byQuery: [String: [Row]] = [:]
+
+    /// This phone's own copy may be only some of the rows: it never replaces what the server gave.
+    mutating func answered(_ key: String, rows: [Row], fromCache: Bool, scope: String) {
+        if self.scope != scope {
+            self.scope = scope
+            byQuery = [:]
+        }
+        if fromCache, byQuery[key] != nil { return }
+        byQuery[key] = rows
+    }
+
+    func held(_ key: String, scope: String) -> [Row]? {
+        self.scope == scope ? byQuery[key] : nil
+    }
+
+    func noLongerAsked(keys: [String], scope: String) -> [Row] {
+        guard self.scope == scope else { return [] }
+        return byQuery.filter { !keys.contains($0.key) }.sorted { $0.key < $1.key }.flatMap(\.value)
+    }
+}
+
 @MainActor
 enum PayInputsLoad {
     static let historyFailedMessage = "Pay history could not be loaded, so pay cannot be worked out. Check your connection and tap Retry."
@@ -30,11 +59,11 @@ enum PayInputsLoad {
             return (nil, .failed(organisationNotLoadedMessage))
         }
         do {
-            let history = try await firebaseBackend.loadOperativeDayRateHistory(organizationId: orgId)
+            let history = try await firebaseBackend.loadOperativeDayRateHistory(organizationId: orgId, keepsRead: true)
             return (history, .loaded)
         } catch {
             NSLog("PAY_HISTORY_LOAD_FAILED org=%@ %@", orgId, error.localizedDescription)
-            return (nil, .failed(historyFailedMessage))
+            return (nil, .failed(FigureDates.message(historyFailedMessage, error)))
         }
     }
 
@@ -69,7 +98,8 @@ enum PayInputsLoad {
         from periodStart: Date?
     ) -> (loaded: Bool, failed: Bool) {
         guard let orgId = firebaseBackend.currentOrganization?.firestoreDocumentId else { return (false, false) }
-        let failed = bookingStore.lastLoadFailed || managerScheduleStore.lastLoadFailed
+        // RULEBOOK 1.190.0 §1: a booking whose day is on no calendar could be in the period or not: not read.
+        let failed = bookingStore.lastLoadFailed || managerScheduleStore.lastLoadFailed || bookingDatesUnread(organizationId: orgId)
         let finished = !bookingStore.isLoading
             && !managerScheduleStore.isLoading
             && bookingStore.finishedLoadOrganizationId == orgId
@@ -78,6 +108,13 @@ enum PayInputsLoad {
             && managerScheduleStore.serverCoverage?.covers(organizationId: orgId, from: periodStart) == true
         return (finished && covered && !failed, finished && failed)
     }
+
+    /// One of the company's bookings or managers' days has a day no calendar has.
+    static func bookingDatesUnread(organizationId: String?) -> Bool {
+        bookingLists.contains { StoredDateReads.hasUnread($0, organizationId: organizationId) }
+    }
+
+    static let bookingLists = ["bookings", "managerSiteBookings"]
 
     /// Asks the stores for the period's bookings when the download does not reach `periodStart` (nil = the whole
     /// archive), or — on a retry — when the last read failed. Plumbing only.
@@ -94,7 +131,10 @@ enum PayInputsLoad {
         } else {
             reload = firebaseBackend.noteScheduleNeedsFullHistory()
         }
-        if retryFailed && (bookingStore.lastLoadFailed || managerScheduleStore.lastLoadFailed) { reload = true }
+        let organizationId = firebaseBackend.currentOrganization?.firestoreDocumentId
+        if retryFailed, bookingStore.lastLoadFailed || managerScheduleStore.lastLoadFailed || bookingDatesUnread(organizationId: organizationId) {
+            reload = true
+        }
         // No server-answered read covers the period yet (the last one came from cache or a narrower window): read again.
         if let orgId = firebaseBackend.currentOrganization?.firestoreDocumentId,
            !bookingStore.isLoading, !managerScheduleStore.isLoading,
@@ -212,7 +252,10 @@ enum PayInputsLoad {
         ) else {
             return "The rulebook did not answer. Try again."
         }
-        return ready.ready ? nil : (ready.message ?? "Loading bookings…")
+        guard !ready.ready else { return nil }
+        let message = ready.message ?? "Loading bookings…"
+        guard bookings.failed else { return message }
+        return StoredDateReads.adding(to: message, bookingLists, organizationId: organization?.firestoreDocumentId)
     }
 }
 
@@ -220,7 +263,12 @@ enum PayInputsLoad {
 /// operatives list. When a read failed (offline) or the operatives load stopped without finishing, the screen says so
 /// with Retry — never "Checking…" for ever. Screen state only; the rule is still `signedTimesheetBookingChanges`.
 enum SignedTimesheetCheckAvailability {
-    static let unavailableMessage = "Can't check the bookings on this timesheet right now — you may be offline. Check your connection and tap Retry."
+    static var unavailableMessage: String {
+        StoredDateReads.adding(
+            to: "Can't check the bookings on this timesheet right now — you may be offline. Check your connection and tap Retry.",
+            PayInputsLoad.bookingLists, organizationId: OrganizationRulebookContext.organizationId
+        )
+    }
     static let checkingMessage = "Checking the bookings on this timesheet…"
 
     /// The operatives list will not finish on its own: not loading and never finished for this organisation, or its
@@ -304,6 +352,12 @@ enum TimesheetExportMessages {
     /// Web `EXPORT_RECOVER_HINT`.
     static let exportRecoverHint = "Open Exported to download any timesheet again."
 
+    /// True for a message about an export or a download that did not happen: shown in red.
+    static func isProblem(_ message: String) -> Bool {
+        message.contains("Failed")
+            || ["Pay history could not", "Couldn't", "Can't", "Export stopped"].contains { message.hasPrefix($0) }
+    }
+
     /// RULEBOOK 1.43.0 (review r318): the Exported tab's Download PDF of a sheet exported before signed copies were kept
     /// (no stored `weeklyReportOverride`) is rebuilt from today's bookings and rates; asked first and marked on the PDF.
     static let rebuiltExportConfirmMessage = "This timesheet was exported before signed copies were kept, so this PDF is rebuilt from today's bookings and rates and may differ from the one sent at the time."
@@ -314,6 +368,15 @@ enum TimesheetExportMessages {
         formatter.timeZone = OrganizationRulebookContext.calendar.timeZone
         formatter.dateFormat = "d MMM yyyy, HH:mm"
         return "Rebuilt on \(formatter.string(from: date)) — may differ from the original export."
+    }
+
+    /// RULEBOOK 1.190.0 §8 `timesheetExportSkipLines`: the people whose timesheet was no longer signed, or no longer there,
+    /// when it was read to be exported. One line per reason; none is left out in silence.
+    static func skipLines(notSigned: [String], missing: [String]) -> [String] {
+        let rows = notSigned.map { ["name": $0, "reason": "notSigned"] } + missing.map { ["name": $0, "reason": "missing"] }
+        guard !rows.isEmpty else { return [] }
+        return CanonicalBusinessEngine.callJSON("timesheetExportSkipLines", arguments: [rows]) as? [String]
+            ?? ["Not exported (\((notSigned + missing).joined(separator: ", ")))."]
     }
 
     /// RULEBOOK 1.142.0 §8 `timesheetExportSummaryMessage`: what was exported, what was sent, what could not be sent and
@@ -329,7 +392,8 @@ enum TimesheetExportMessages {
         backupSkipped: [String],
         skipped: [String],
         stampError: String?,
-        emailRuns: [TimesheetExportEmailRun] = []
+        emailRuns: [TimesheetExportEmailRun] = [],
+        taxNumbersUnread: [String] = []
     ) -> String {
         let runs = emailRuns.contains { !$0.sent } ? emailRuns : []
         let runRows: [[String: Any]] = runs.map { run in
@@ -345,6 +409,7 @@ enum TimesheetExportMessages {
             "skipped": skipped,
             "stampError": RulebookJSON.orNull(stampError),
             "emailRuns": runRows,
+            "taxNumbersUnread": taxNumbersUnread,
         ]
         if let message = CanonicalBusinessEngine.callJSON("timesheetExportSummaryMessage", arguments: [input]) as? String {
             return message

@@ -184,17 +184,51 @@ struct BookingReplaceTarget {
     }
 }
 
-/// What a Replace that saved nothing tells the person (review 1.41 #3, #4; the same words as web).
+/// What a Replace that saved nothing tells the person (review 1.41 #3, #4): the rulebook's own sentences since 1.187.0.
 enum BookingReplaceMessages {
-    static let changed = "Changed on another device — not replaced."
-    static let alreadyGone = "The existing booking was already removed on another device — not replaced."
-    static let refused = "Not replaced — you can no longer remove the existing booking."
-    static let notConfirmed = "Not saved — check connection. If the connection comes back, the schedule shows whether the change went through."
-    static let notSaved = "This booking could not replace the existing one. Nothing was saved."
-    static let notOnThisPhone = "The existing booking is no longer on this phone — refresh and try again. Nothing was saved."
+    static let changed = words("BOOKING_REPLACE_CHANGED_MESSAGE", "Changed on another device — not replaced.")
+    static let alreadyGone = words("BOOKING_REPLACE_ALREADY_GONE_MESSAGE", "The existing booking was already removed on another device — not replaced.")
+    static let refused = words("BOOKING_REPLACE_REFUSED_MESSAGE", "Not replaced — you can no longer remove the existing booking.")
+    static let notConfirmed = words("BOOKING_REPLACE_NOT_CONFIRMED_MESSAGE", "Not saved — check connection. If the connection comes back, the schedule shows whether the change went through.")
+    static let notSaved = words("BOOKING_REPLACE_NOT_SAVED_MESSAGE", "This booking could not replace the existing one. Nothing was saved.")
+    static let notOnThisPhone = words("BOOKING_REPLACE_NOT_SHOWN_MESSAGE", "The existing booking is no longer on this phone — refresh and try again. Nothing was saved.")
+
+    private static func words(_ name: String, _ fallback: String) -> String {
+        CanonicalBusinessEngine.constant(name, as: String.self) ?? fallback
+    }
+
+    /// `onlineReplaceFailureMessage`: the server refused it (`permission-denied`), an existing booking was gone
+    /// (`not-found`), or nobody knows whether it was saved (anything else).
+    static func serverFailure(code: Int?) -> String {
+        let name = code == 7 ? "permission-denied" : (code == 5 ? "not-found" : "")
+        return CanonicalBusinessEngine.callJSON("onlineReplaceFailureMessage", arguments: [["code": name]]) as? String ?? notConfirmed
+    }
+}
+
+/// `bookingReplaceSignedTimesheetQuestion`'s answer: the question, its two buttons and what "no" shows.
+nonisolated struct BookingReplaceQuestion: Equatable, Sendable {
+    let message: String
+    let confirmLabel: String
+    let cancelLabel: String
+    let nothingSavedMessage: String
 }
 
 extension CanonicalBusinessEngine {
+    /// RULEBOOK 1.190.0 `bookingReplaceSignedTimesheetQuestion({ dayKeys, sheets })`: the question when the day is inside
+    /// one of the person's signed or exported timesheets, else nil. `sheets` as for `bookingDeleteSignedTimesheetWarning`.
+    nonisolated static func bookingReplaceSignedTimesheetQuestion(dayKey: String, sheets: [[String: Any]]) -> BookingReplaceQuestion? {
+        guard !sheets.isEmpty, JSONSerialization.isValidJSONObject(sheets) else { return nil }
+        let input: [String: Any] = ["dayKeys": [dayKey], "sheets": sheets]
+        guard let answer = callJSON("bookingReplaceSignedTimesheetQuestion", arguments: [input]) as? [String: Any],
+              let message = answer["message"] as? String,
+              let confirmLabel = answer["confirmLabel"] as? String,
+              let cancelLabel = answer["cancelLabel"] as? String,
+              let nothingSavedMessage = answer["nothingSavedMessage"] as? String else { return nil }
+        return BookingReplaceQuestion(
+            message: message, confirmLabel: confirmLabel, cancelLabel: cancelLabel, nothingSavedMessage: nothingSavedMessage
+        )
+    }
+
     /// RULEBOOK 1.23.0 `bookingRequestClashIds` for a Replace (review 1.41 #8, #9): the person's labour and manager
     /// schedule bookings the booking being made overlaps on its day — the day before's overnight booking included,
     /// which the rule reaches into this morning. Labour bookings that no longer occupy a day never count. Fails closed:
@@ -232,11 +266,13 @@ extension CanonicalBusinessEngine {
 
 /// The follow-ups a normal delete sends, for each booking a Replace removes (review 1.41 #1, #2).
 enum BookingReplaceNotices {
-    /// `CanonicalBusinessEngine.bookingDeleteSignedTimesheetWarning` before the Replace is written: a replaced booking
-    /// on one of the person's signed or exported timesheets shows the delete's warning (the replace still goes ahead,
-    /// as a delete does; the signed sheet never changes).
+    /// Point 4: before a Replace is written, a replaced booking on one of the person's signed or exported timesheets asks
+    /// first, as on the website (`CanonicalBusinessEngine.bookingReplaceSignedTimesheetQuestion`). Nil: go on. Otherwise
+    /// the person said no, and this is what to show: nothing was saved. `offline` reads the timesheets on this phone.
     @MainActor
-    static func warnIfOnSignedTimesheet(_ targets: [BookingReplaceTarget], organizationId: String, firebaseBackend: FirebaseBackend) async {
+    static func stoppedOnSignedTimesheet(
+        _ targets: [BookingReplaceTarget], organizationId: String, firebaseBackend: FirebaseBackend, offline: Bool = false
+    ) async -> String? {
         for target in targets {
             // Every id the booked person goes by, sheets without `userId` too — the same people and sheets as a
             // normal delete and as web `signedTimesheetWarningForBookings` (platform guardrail 1).
@@ -253,15 +289,15 @@ enum BookingReplaceNotices {
             }
             let userIds = SignedTimesheetPeople.timesheetUserIds(personId: personId)
             guard !userIds.isEmpty else { continue }
-            let sheets = await firebaseBackend.signedTimesheetCandidates(organizationId: organizationId, userIds: userIds)
-            if let warning = CanonicalBusinessEngine.bookingDeleteSignedTimesheetWarning(
+            let sheets = await firebaseBackend.signedTimesheetCandidates(organizationId: organizationId, userIds: userIds, fromThisPhone: offline)
+            if let question = CanonicalBusinessEngine.bookingReplaceSignedTimesheetQuestion(
                 dayKey: OrganizationRulebookContext.dayKey(day),
                 sheets: sheets
             ) {
-                OfflineOutboxStore.shared.lastNoticeMessage = warning
-                return
+                return await BookingReplaceQuestionAlert.ask(question) ? nil : question.nothingSavedMessage
             }
         }
+        return nil
     }
 
     /// RULEBOOK 1.86.0: a Replace queued offline — the replaced bookings leave both stores on this device at once

@@ -48,8 +48,9 @@ final class PreferredOperativeRowTests: XCTestCase {
         let shown = OperativeStore.operativeRow(for: person("TEST-U", email: email), in: rows)
         XCTAssertEqual(shown?.documentId, "TEST-A-OFF")
         XCTAssertEqual(shown?.qualifications.count, 3)
+        // RULEBOOK 1.188.0 (owner decision 26 Dec, point 85): My Schedule takes the active one, as the website does.
         XCTAssertEqual(
-            WorkAccess.signedInOperative(email: email, firstName: nil, surname: nil, operatives: rows)?.documentId, "TEST-A-OFF"
+            WorkAccess.signedInOperative(email: email, firstName: nil, surname: nil, operatives: rows)?.documentId, "TEST-B-ON"
         )
     }
 

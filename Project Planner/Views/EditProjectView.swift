@@ -21,6 +21,9 @@ struct EditProjectView: View {
     @Environment(\.dismiss) private var dismiss
 
     let project: Project
+    /// The job as the form opened with it: `project` follows the list while the form is open. Only what was changed from
+    /// this copy is saved, so a colleague's change that arrives meanwhile stays (`updateProject` `editedFrom`).
+    @State private var openedProject: Project
 
     @State private var projectJobNumber: String
     @State private var projectSiteName: String
@@ -76,6 +79,7 @@ struct EditProjectView: View {
 
     init(project: Project) {
         self.project = project
+        _openedProject = State(initialValue: project)
         _projectJobNumber = State(initialValue: project.jobNumber)
         _projectSiteName = State(initialValue: project.siteName)
         _projectAddressLine1 = State(initialValue: project.addressLine1)
@@ -427,6 +431,7 @@ struct EditProjectView: View {
                 Spacer()
                 DatePicker("", selection: $projectStartDate, displayedComponents: .date)
                     .closesCalendarOnDayPick(projectStartDate)
+                    .environment(\.timeZone, OrganizationRulebookContext.timeZone)
                     .accessibilityIdentifier("editProject.datePicker")
                     .labelsHidden()
             }
@@ -440,6 +445,7 @@ struct EditProjectView: View {
                 Spacer()
                 DatePicker("", selection: $projectEndDate, displayedComponents: .date)
                     .closesCalendarOnDayPick(projectEndDate)
+                    .environment(\.timeZone, OrganizationRulebookContext.timeZone)
                     .accessibilityIdentifier("editProject.datePicker2")
                     .labelsHidden()
             }
@@ -451,7 +457,7 @@ struct EditProjectView: View {
     }
 
     private var durationBanner: some View {
-        let comps = Calendar.current.dateComponents([.month, .day], from: projectStartDate, to: projectEndDate)
+        let comps = OrganizationRulebookContext.calendar.dateComponents([.month, .day], from: projectStartDate, to: projectEndDate)
         let months = comps.month ?? 0
         let days = comps.day ?? 0
         return HStack(spacing: 8) {
@@ -503,6 +509,7 @@ struct EditProjectView: View {
                 Image(systemName: "chevron.down")
                     .foregroundStyle(ProjectWorksRevampColors.muted)
             }
+                .accessibilityLabel("Choose client")
                 .accessibilityIdentifier("editProject.createClient")
         }
         .padding(.vertical, 12)
@@ -535,6 +542,7 @@ struct EditProjectView: View {
                 Image(systemName: "chevron.down")
                     .foregroundStyle(ProjectWorksRevampColors.muted)
             }
+                .accessibilityLabel("Choose job type")
                 .accessibilityIdentifier("editProject.manageJobTypes")
         }
         .padding(.vertical, 12)
@@ -689,16 +697,24 @@ struct EditProjectView: View {
             return mappedWorksType == .smallWorks ? .catA : mappedWorksType
         }()
         let form = currentSnapshot
+        let opened = openedProject
+        // Nothing changed in the form, and a colleague changed the job meanwhile: nothing to save, the list keeps theirs.
+        if form == editBaseline, project != opened {
+            isLoading = false
+            dismiss()
+            Feedback.saved(true)
+            return
+        }
 
         Task {
             // Managers already stored on the job keep their stored ids, resolved or not (never a new manager row).
             let resolvedManagers = await ProjectManagerPickerSupport.resolveManagersForSave(
                 selectedManagers,
-                keepingStored: Set(project.allAssignedManagerIds),
+                keepingStored: Set(opened.allAssignedManagerIds),
                 operativeStore: operativeStore
             )
             var updatedProject = Self.editedJob(
-                from: project,
+                from: opened,
                 form: form,
                 client: client,
                 jobType: finalJobType,
@@ -706,16 +722,16 @@ struct EditProjectView: View {
             )
             updatedProject.updatedAt = Date()
             projectStore.errorMessage = nil
-            await projectStore.updateProject(updatedProject, editedFrom: project)
+            let saved = await projectStore.updateProject(updatedProject, editedFrom: opened)
             await MainActor.run {
                 isLoading = false
                 // A failed cloud save is shown, never closed over silently (launch data audit #10).
-                if let failure = projectStore.errorMessage {
-                    errorMessage = failure
-                } else {
+                if saved {
                     dismiss()
+                } else {
+                    errorMessage = projectStore.editNotSavedMessage(updatedProject)
                 }
-                Feedback.saved(refusal: projectStore.errorMessage)
+                Feedback.saved(saved)
             }
         }
     }
@@ -741,8 +757,8 @@ struct EditProjectView: View {
             townCity: form.townCity,
             postcode: form.postcode,
             client: client,
-            startDate: form.startDate,
-            endDate: form.endDate,
+            startDate: savedDay(form.startDate, opened: project.startDate),
+            endDate: savedDay(form.endDate, opened: project.endDate),
             jobType: jobType,
             customJobType: form.worksType.isEmpty ? nil : form.worksType,
             manager: project.manager,
@@ -766,9 +782,15 @@ struct EditProjectView: View {
         return job
     }
 
+    /// The day left as it was stays exactly as stored (nothing is written); another day is the company's midnight.
+    static func savedDay(_ picked: Date, opened: Date) -> Date {
+        let calendar = OrganizationRulebookContext.calendar
+        return calendar.isDate(picked, inSameDayAs: opened) ? opened : calendar.startOfDay(for: picked)
+    }
+
     private func hydrateManagersIfNeeded() {
         let rows = ProjectManagerPickerSupport.assignedManagers(
-            for: project,
+            for: openedProject,
             operativeStore: operativeStore,
             userStore: userStore
         )

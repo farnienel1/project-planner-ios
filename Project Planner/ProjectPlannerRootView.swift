@@ -111,6 +111,8 @@ enum PlannerStoreWiring {
               !organizationId.isEmpty else { return }
         // A launch, foreground return or organisation switch starts listener retries afresh.
         LiveListenerClock.shared.resetFailures(organizationId: organizationId)
+        // Approvals and dismissals: listened to again when that had stopped.
+        WarningResolutionStore.shared.adoptOrganization(organizationId)
         holidayStore.startLiveUpdates(organizationId: organizationId)
         projectStore.startLiveUpdates(organizationId: organizationId)
         operativeStore.startLiveUpdates(organizationId: organizationId)
@@ -462,6 +464,11 @@ struct ProjectPlannerRootView: View {
             AccountDeactivatedView()
                 .environmentObject(firebaseBackend)
                 .environmentObject(userStore)
+        } else if let message = firebaseBackend.blockedCompanyMessage {
+            // RULEBOOK §36 `trialLoginBlockMessage`: locked, or a second trial, for somebody with another company.
+            BlockedCompanyView(message: message)
+                .environmentObject(firebaseBackend)
+                .environmentObject(userStore)
         } else if let organization = firebaseBackend.currentOrganization,
                   organization.deletionState.isLocked,
                   !CanonicalBusinessEngine.isPlatformOwnerEmail(userStore.currentUser?.email) {
@@ -479,6 +486,12 @@ struct ProjectPlannerRootView: View {
                 .environmentObject(userStore)
         } else if firebaseBackend.sessionHasNoOrganization && firebaseBackend.currentOrganization == nil {
             NoOrganisationView()
+                .environmentObject(firebaseBackend)
+                .environmentObject(userStore)
+        } else if firebaseBackend.companyOpening != .open {
+            // RULEBOOK 1.130.0 §14 `organizationOpenDecision`: a company that is not their own opens once it says what they
+            // are here; the menu of their own company is never drawn for it.
+            CompanyOpeningView(opening: firebaseBackend.companyOpening)
                 .environmentObject(firebaseBackend)
                 .environmentObject(userStore)
         } else if legalGateState == .gate {
@@ -522,7 +535,8 @@ struct ProjectPlannerRootView: View {
         }
     }
 
-    var body: some View {
+    /// The screen with what follows the sign-in and the app itself. In two parts, so that the compiler can work each out.
+    private var launchedShell: some View {
         ZStack {
             if showMainExperience {
                 authenticatedShell
@@ -557,6 +571,13 @@ struct ProjectPlannerRootView: View {
             JobAccessContext.updateLeaveViewer(operativeLevel: false, email: nil)
             JobAccessContext.updateViewer(nil)
             SiteAuditVisibility.signedInPerson = nil
+            // Approvals and dismissals of warnings: the next sign-in listens anew, also in the same company.
+            WarningResolutionStore.shared.clearOnSignOut()
+            // The warnings and the sub contractors go with the person, as the lists above do.
+            WarningsService.shared.clearOnSignOut()
+            subcontractorStore.discardInMemoryForOrganizationSwitch()
+            // A tapped push that never opened goes with the person as well.
+            NotificationDeepLink.waitingTap = nil
         }
         .onChange(of: legalCacheGraceKey) { _, _ in
             // A server copy, or another signed-in person, ends the cache-only phase: the next one waits afresh.
@@ -589,6 +610,7 @@ struct ProjectPlannerRootView: View {
             case .active:
                 appLock.appDidBecomeActive()
                 Task { await forcedUpdate.check() }
+                if firebaseBackend.companyOpening != .open { Task { await userStore.openCompanyAgain() } }
                 // RULEBOOK 1.38.0 §27: the silent data check on return to the foreground (throttled by the rule).
                 DataParityMonitor.shared.appBecameActive()
             default: break
@@ -690,6 +712,11 @@ struct ProjectPlannerRootView: View {
                 await bootstrapPass
             }
         }
+    }
+
+    /// And what follows the open company and the person.
+    var body: some View {
+        launchedShell
         .onChange(of: firebaseBackend.currentOrganization?.firestoreDocumentId) { oldId, newId in
             // RULEBOOK §13: save this device's push token whenever the organisation loads (a device-owned field).
             if newId != nil {
@@ -697,6 +724,41 @@ struct ProjectPlannerRootView: View {
             }
             guard let oldId, let newId, oldId != newId else { return }
             contentShellEpoch += 1
+            // They may not open the company asked for and the phone went to their own: the person is worked out for it.
+            if firebaseBackend.visit != nil, !firebaseBackend.isSwitchingOrganization {
+                Task { await userStore.openCompanyAgain() }
+            }
+        }
+        .onChange(of: smartCache.isOnline) { _, online in
+            guard online else { return }
+            // The connection is back: a company that could not be opened is asked again by itself.
+            guard firebaseBackend.companyOpening == .open else {
+                Task { await userStore.openCompanyAgain() }
+                return
+            }
+            // And bookings that could not be read are read again.
+            bookingStore.signalReturned()
+            managerScheduleStore.signalReturned()
+        }
+        .onChange(of: firebaseBackend.companyOpening) { before, now in
+            guard before != .open, now == .open, firebaseBackend.isAuthenticated, !firebaseBackend.isSwitchingOrganization else { return }
+            // What was loaded meanwhile was loaded for somebody whose rights were not known.
+            Task { @MainActor in
+                while firebaseBackend.isBootstrappingOrgDataLoad { try? await Task.sleep(nanoseconds: 100_000_000) }
+                firebaseBackend.hasBootstrappedOrgDataLoad = false
+                await PlannerStoreWiring.bootstrapOrgDataIfNeeded(
+                    firebaseBackend: firebaseBackend,
+                    userStore: userStore,
+                    projectStore: projectStore,
+                    operativeStore: operativeStore,
+                    bookingStore: bookingStore,
+                    managerScheduleStore: managerScheduleStore,
+                    subcontractorStore: subcontractorStore,
+                    taskStore: taskStore,
+                    holidayStore: holidayStore,
+                    notificationService: notificationService
+                )
+            }
         }
         .onChange(of: userStore.currentUser?.id) { _, userId in
             // RULEBOOK §13: on sign-in and each time the signed-in user loads, save this device's push token to their

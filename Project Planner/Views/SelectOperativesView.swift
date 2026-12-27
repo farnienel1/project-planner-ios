@@ -197,6 +197,7 @@ struct SelectOperativesView: View {
                             .fontWeight(.semibold)
                             .foregroundStyle(.white)
                     }
+                        .accessibilityLabel("Back")
                         .accessibilityIdentifier("selectOperatives.back")
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
@@ -383,6 +384,7 @@ private struct SchedulePersonSelectionRow: View {
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.secondary)
                     }
+                    .accessibilityLabel(isExpanded ? "Hide booking conflicts" : "Show booking conflicts")
                     .accessibilityIdentifier("schedulePersonSelection.chevronUp")
                     .buttonStyle(.plain)
                 }
@@ -430,6 +432,7 @@ struct OperativeSearchBar: View {
                     Image(systemName: "xmark.circle.fill")
                         .foregroundStyle(.secondary)
                 }
+                    .accessibilityLabel("Clear search")
                     .accessibilityIdentifier("operativeSearchBar.clear")
             }
         }

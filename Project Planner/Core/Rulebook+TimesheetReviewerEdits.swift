@@ -248,8 +248,10 @@ enum TimesheetLineDisplayOrder {
     /// The collector's lines in display order for a sheet: a line an edited review would pay (`payrollLineReview`
     /// `edited`, revised amount larger than the line's) is never hidden (web `TimesheetPeriodPage` `effectiveAmount`),
     /// and a £0 standard line whose booking's overtime line is declined (its stored review) stays, shown declined.
+    /// Point 7 (26 Dec): a day booked while the person was PAYE has no line, as on the website (`timesheetPayrollLines` makes
+    /// none). `isPayeDay` is the rulebook's `employmentTypeOnDay`. Display only: every figure left those days out already.
     static func payrollLines(_ lines: [TimesheetPayrollLineItem], draft: TimesheetDraft) -> [Shown<TimesheetPayrollLineItem>] {
-        shown(lines, input: { line in
+        shown(lines.filter { !$0.isPayeDay }, input: { line in
             var amount = line.amount
             // Only a 0h / £0 standard line can be hidden; every other line keeps its own amount (no script call).
             if !line.isOvertimeLine, abs(line.amount) <= 0.0001 {

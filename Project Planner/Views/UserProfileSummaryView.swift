@@ -194,6 +194,7 @@ struct UserProfileSummaryView: View {
             for: person,
             users: userStore.organizationUsers,
             operatives: operativeStore.allOperatives,
+            emailClaims: RulebookRosterSnapshot.emailClaimsHere(firebaseBackend.currentOrganization?.firestoreDocumentId),
             preferredRowId: operativeStore.operativeRow(for: person)?.documentId
         )
         VStack(alignment: .leading, spacing: 8) {
@@ -300,19 +301,20 @@ struct UserProfileSummaryView: View {
             rows.append(DetailRow(icon: "envelope.fill", label: "Email", value: person.email.isEmpty ? "—" : person.email))
         }
         if !person.isGhost {
-            let mobile = person.mobileNumber?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            rows.append(DetailRow(icon: "phone.fill", label: "Mobile", value: mobile.isEmpty ? "—" : mobile))
+            rows.append(DetailRow(icon: "phone.fill", label: "Mobile", value: person.detailShown(person.mobileNumber, empty: "—")))
             rows.append(DetailRow(icon: "clock.fill", label: "Last active", value: lastActiveText(userStore.newestLastSeenAt(for: person))))
         }
-        rows.append(DetailRow(icon: "hammer.fill", label: "Trade", value: person.displayTradeType))
+        let trade = person.displayTradeType
+        rows.append(DetailRow(icon: "hammer.fill", label: "Trade", value: person.detailShown(trade == "—" ? nil : trade, empty: trade)))
         if payVisible(person) {
             // Review of #269 item 5: while `privatePay` is on the users document may hold an old rate (or none), so
             // nothing is shown until the pay record (`payEditorRecord`) has loaded for this person.
-            let record: AppUser? = SecuritySwitchContext.privatePay
+            // 1.189.0: nor, with it off, for somebody whose own company is another one.
+            let record: AppUser? = SecuritySwitchContext.privatePay || person.otherCompanyPay != nil
                 ? payRecord.flatMap { $0.id == person.id ? $0 : nil }
                 : (payRecord ?? person)
             if let record {
-                rows.append(DetailRow(icon: "briefcase.fill", label: "Employment", value: record.employmentType.title))
+                rows.append(DetailRow(icon: "briefcase.fill", label: "Employment", value: record.employmentTypeTitle()))
                 if let elsewhere = userStore.payChangedElsewhereText(for: person) {
                     // RULEBOOK 1.184.0 §8 (P811): their rate is another company's, so it is not shown.
                     rows.append(DetailRow(icon: "sterlingsign.circle.fill", label: "Pay rate", value: elsewhere))

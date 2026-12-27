@@ -114,6 +114,27 @@ final class WeeklyReportTimesheetReadsTests: XCTestCase {
         XCTAssertEqual(feed.moneyLines("priceWork", startDayKey: "2026-11-16", endDayKey: "2026-11-22")?.count, 0)
     }
 
+    /// RULEBOOK 1.191.0 §7: the report's check line is told who belongs to another company, as the timesheet is, so their
+    /// signed sheet is not priced again at today's rate (the figures: `weeklyReportTimesheetInputs` 1.191.0 in the
+    /// contract samples). Nothing is said of anybody else.
+    func testAPersonOfAnotherCompanyIsNamedAsOne() throws {
+        func atOrg(_ user: AppUser, home: String?) -> AppUser {
+            user.withCompanyPay(
+                organizationId: "org-test", homeOrganizationId: home, profileId: nil, profile: ["payBasis": "day", "dayRate": 180]
+            )
+        }
+        let users = [
+            atOrg(person("kit", "Kit", dayRate: 250), home: "org-other"),
+            atOrg(person("al", "Al", dayRate: 200), home: "org-test"),
+            atOrg(person("old", "Old", dayRate: 200), home: nil),
+        ]
+        let input = try XCTUnwrap(WeeklyReportTimesheetFeed.inputJSON(sources(users: users, sheets: [])))
+        let rows = try XCTUnwrap(input["users"] as? [[String: Any]])
+        XCTAssertEqual(rows.map { $0["id"] as? String }, ["kit", "al", "old"])
+        XCTAssertEqual(rows.map { $0["otherCompanyPerson"] as? Bool }, [true, nil, nil])
+        XCTAssertEqual((rows[0]["dayRate"] as? NSNumber)?.doubleValue, 180, "the rate here, never their own company's")
+    }
+
     /// Only stored documents count: with none, a person has their pay run with no timesheet and no approved week.
     func testAPersonWithNoStoredTimesheetHasNoApprovedWeek() throws {
         let feed = WeeklyReportTimesheetFeed.make(try sources(users: [person("al", "Al", dayRate: 200)], sheets: []))

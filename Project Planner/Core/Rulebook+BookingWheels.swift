@@ -50,6 +50,24 @@ nonisolated enum BookLabourClockWheels {
         return answer?["midnightFinish"] as? Bool ?? false
     }
 
+    /// `bookingWheelTimes`: the row a quarter-hour wheel shows for a time, the nearest quarter hour to it and never past
+    /// the last. Drawing only: a wheel nobody touches keeps its own time. The script is asked only about a time that has
+    /// no row of its own.
+    static func nearestRow(_ minute: Int) -> Int {
+        guard minute % step != 0 || minute > latest else { return minute }
+        let time = String(format: "%02d:%02d", max(0, minute) / 60, max(0, minute) % 60)
+        let answer = CanonicalBusinessEngine.callJSON("bookingWheelTimes", arguments: [time, time]) as? [String: Any]
+        return ManagerScheduleInterval.parseMinutes(answer?["end"] as? String ?? "") ?? min(latest, minute / step * step)
+    }
+
+    /// `nearestRow` among the rows a wheel lists in its range.
+    static func nearestRow(_ minute: Int, in range: ClosedRange<Int>) -> Int {
+        let rows = offered(in: range)
+        guard !rows.contains(minute) else { return minute }
+        let nearest = nearestRow(minute)
+        return rows.min { abs($0 - nearest) < abs($1 - nearest) } ?? minute
+    }
+
     /// The times a wheel lists inside its range.
     static func offered(in range: ClosedRange<Int>) -> [Int] {
         (minutes + [minutesInDay]).filter(range.contains)
@@ -59,5 +77,41 @@ nonisolated enum BookLabourClockWheels {
     static func kept(start: Int, end: Int) -> (start: Int, end: Int) {
         let from = max(0, min(start, latest))
         return (from, max(from + step, min(end, minutesInDay)))
+    }
+}
+
+extension CanonicalBusinessEngine {
+    /// `bookLabourOperativeDraft` with nothing set yet: the minutes Book labour's clock page opens on for one person, from
+    /// the end of their last booking, and whether the unpaid break is off (never by itself). `bookings`: theirs of
+    /// `dayKey` and the day before. The day's own hours when the script did not answer.
+    nonisolated static func bookLabourOpening(
+        dayKey: String,
+        bookings: [Booking],
+        policy: OrgPayrollTimePolicy,
+        timeZone: String = OrganizationRulebookContext.timeZoneIdentifier
+    ) -> (start: Int, end: Int, isBreakRemoved: Bool) {
+        let personId = "person"
+        let rows = bookings.map { booking in
+            shortfallRow(booking).merging(
+                ["personId": personId, "dayKey": bookingDayKey(booking.date), "status": booking.status.rawValue],
+                uniquingKeysWith: { stored, _ in stored }
+            )
+        }
+        if let policyJSON = payrollPolicyJSON(policy) {
+            let input: [String: Any] = [
+                "dayKey": dayKey, "personIds": [personId], "bookings": rows, "policy": policyJSON, "timeZone": timeZone,
+            ]
+            if let answer = memoCallJSON("bookLabourOperativeDraft", arguments: [input]) as? [String: Any],
+               let start = ManagerScheduleInterval.parseMinutes(answer["start"] as? String ?? ""),
+               let endText = answer["end"] as? String,
+               let end = endText == "24:00" ? BookLabourClockWheels.minutesInDay : ManagerScheduleInterval.parseMinutes(endText) {
+                return (start, end, answer["isBreakRemoved"] as? Bool ?? false)
+            }
+        }
+        return (
+            ManagerScheduleInterval.parseMinutes(policy.standardDayStart) ?? 450,
+            ManagerScheduleInterval.parseMinutes(policy.standardDayEnd) ?? 960,
+            false
+        )
     }
 }

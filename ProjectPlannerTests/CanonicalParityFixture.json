@@ -21013,6 +21013,16 @@
         "breakHours": 0,
         "overtimeHours": 4,
         "text": "2h × 2 = 4h",
+        "parts": [
+          {
+            "start": "16:00",
+            "end": "18:00",
+            "clockHours": 2,
+            "breakHours": 0,
+            "overtimeHours": 4,
+            "text": "2h × 2 = 4h"
+          }
+        ],
         "dayWindow": "07:30–16:00",
         "organizationMultiplier": 1.5,
         "customMultiplier": 2
@@ -21204,6 +21214,16 @@
             "breakHours": 0,
             "overtimeHours": 4.5,
             "text": "3h × 1.5 = 4.5h",
+            "parts": [
+              {
+                "start": "18:00",
+                "end": "21:00",
+                "clockHours": 3,
+                "breakHours": 0,
+                "overtimeHours": 4.5,
+                "text": "3h × 1.5 = 4.5h"
+              }
+            ],
             "dayWindow": "07:30–16:00",
             "organizationMultiplier": 1.5,
             "customMultiplier": null
@@ -21262,6 +21282,16 @@
             "breakHours": 0,
             "overtimeHours": 1.5,
             "text": "1h × 1.5 = 1.5h",
+            "parts": [
+              {
+                "start": "06:30",
+                "end": "07:30",
+                "clockHours": 1,
+                "breakHours": 0,
+                "overtimeHours": 1.5,
+                "text": "1h × 1.5 = 1.5h"
+              }
+            ],
             "dayWindow": "07:30–16:00",
             "organizationMultiplier": 1.5,
             "customMultiplier": null
@@ -21304,6 +21334,16 @@
             "breakHours": 0,
             "overtimeHours": 4,
             "text": "2h × 2 = 4h",
+            "parts": [
+              {
+                "start": "16:00",
+                "end": "18:00",
+                "clockHours": 2,
+                "breakHours": 0,
+                "overtimeHours": 4,
+                "text": "2h × 2 = 4h"
+              }
+            ],
             "dayWindow": "07:30–16:00",
             "organizationMultiplier": 1.5,
             "customMultiplier": 2
@@ -21336,6 +21376,16 @@
             "breakHours": 0,
             "overtimeHours": 13,
             "text": "6.5h × 2 = 13h",
+            "parts": [
+              {
+                "start": "07:30",
+                "end": "14:00",
+                "clockHours": 6.5,
+                "breakHours": 0,
+                "overtimeHours": 13,
+                "text": "6.5h × 2 = 13h"
+              }
+            ],
             "dayWindow": null,
             "organizationMultiplier": 2,
             "customMultiplier": null
@@ -21535,6 +21585,16 @@
           "breakHours": 0,
           "overtimeHours": 3,
           "text": "2h × 1.5 = 3h",
+          "parts": [
+            {
+              "start": "16:00",
+              "end": "18:00",
+              "clockHours": 2,
+              "breakHours": 0,
+              "overtimeHours": 3,
+              "text": "2h × 1.5 = 3h"
+            }
+          ],
           "dayWindow": "07:30–16:00",
           "organizationMultiplier": 1.5,
           "customMultiplier": null
@@ -21545,6 +21605,16 @@
           "breakHours": 0,
           "overtimeHours": 6,
           "text": "3h × 2 = 6h",
+          "parts": [
+            {
+              "start": "16:00",
+              "end": "19:00",
+              "clockHours": 3,
+              "breakHours": 0,
+              "overtimeHours": 6,
+              "text": "3h × 2 = 6h"
+            }
+          ],
           "dayWindow": "07:30–16:00",
           "organizationMultiplier": 1.5,
           "customMultiplier": 2

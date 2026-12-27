@@ -64,6 +64,30 @@ extension CanonicalBusinessEngine {
         return deadlineRowWithTimestamps(item, fields: write["timestampFields"] as? [String] ?? [])
     }
 
+    /// `deadlineFormSave(...)`: why the New / Edit deadline form can't be saved ("The due date is before the start
+    /// date."), nil when it can. `existing` is the deadline opened, as `DLDeadline.saveDocument`; nil for a new one.
+    nonisolated static func deadlineFormError(
+        existing: [String: Any]?,
+        title: String,
+        startDayKey: String?,
+        dueDayKey: String?
+    ) -> String? {
+        let form: [String: Any] = [
+            "title": title,
+            "startDayKey": startDayKey.map { $0 as Any } ?? NSNull(),
+            "dueDayKey": dueDayKey.map { $0 as Any } ?? NSNull(),
+        ]
+        let input: [String: Any] = [
+            "existing": existing.map { $0 as Any } ?? NSNull(),
+            "form": form,
+            "context": ["id": "", "projectId": "", "contextKind": "Project", "userId": ""],
+            "by": ["author": "", "atMs": 0] as [String: Any],
+            "timeZone": OrganizationRulebookContext.timeZoneIdentifier,
+        ]
+        guard let answer = callJSON("deadlineFormSave", arguments: [input]) as? [String: Any] else { return nil }
+        return answer["message"] as? String
+    }
+
     /// `fields` name the epoch-millisecond values to store as timestamps: `due`, `history.0.at`.
     nonisolated private static func deadlineRowWithTimestamps(_ item: [String: Any], fields: [String]) -> [String: Any] {
         var row: Any = item
@@ -279,6 +303,16 @@ struct DeadlineOwnEdits {
         }
         if !copies.isEmpty, added.contains(edit.to.id) { copies.append(nil) }
         return copies
+    }
+
+    /// What `next` is compared with: `opened` (for a new deadline: not stored, nil), and only then what the same form sent
+    /// before and nobody answered for, as one of those may be the stored copy. Never one that is `next` itself: compared
+    /// with that nothing was changed, so the form would close as saved while nothing is stored.
+    static func withUnanswered(_ earlier: [DLDeadline], opened: [DLDeadline?], next: DLDeadline) -> [DLDeadline?] {
+        let sent: [DLDeadline?] = earlier.filter { !($0.saveDocument as NSDictionary).isEqual(to: next.saveDocument) }
+        guard !sent.isEmpty else { return opened }
+        let first: [DLDeadline?] = opened.isEmpty ? [nil] : opened
+        return first + sent
     }
 
     /// The person's own newest copy of what a form opened; the same copy when they changed nothing since.

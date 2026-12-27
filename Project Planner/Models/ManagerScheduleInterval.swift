@@ -35,17 +35,6 @@ enum ManagerScheduleInterval {
         )?.tuple
     }
 
-    /// RULEBOOK 1.23.0 §5 `CanonicalBusinessEngine.bookingRequestClashIds` with the booked day's working hours (see
-    /// `OperativeBookingInterval.bookingsOverlap`). True when the script did not answer.
-    static func bookingsOverlap(_ a: ManagerSiteBooking, _ b: ManagerSiteBooking, policy: OrgPayrollTimePolicy) -> Bool {
-        guard let ids = CanonicalBusinessEngine.bookingRequestClashIds(
-            request: a.rulebookClashBooking,
-            existing: [b.rulebookClashBooking],
-            day: CanonicalBusinessEngine.bookingDayInput(policy: policy)
-        ) else { return true }
-        return !ids.isEmpty
-    }
-
     /// True when the booking’s clash interval fully covers the org standard day window.
     static func coversFullStandardDay(_ booking: ManagerSiteBooking, policy: OrgPayrollTimePolicy) -> Bool {
         guard let iv = clashInterval(for: booking, policy: policy),

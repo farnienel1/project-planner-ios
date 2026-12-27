@@ -4,7 +4,7 @@
 //
 //  Every sign-out entry point asks first. With changes still waiting in this device's queues (offline outbox, site
 //  audits), it says how many and offers Sync now / Sign out anyway / Cancel, because signing out discards them
-//  (`FirebaseBackend.clearDeviceQueuesOnSignOut`).
+//  (`FirebaseBackend.clearDeviceQueuesOnSignOut`). A sign-out the app makes keeps them (RULEBOOK 1.190.0 §2).
 //
 
 import SwiftUI
@@ -14,6 +14,14 @@ import FirebaseAuth
 @MainActor
 enum PendingSyncCount {
     static var current: Int {
+        // Their own changes this phone keeps for another of their companies go too (RULEBOOK 1.190.0 §2).
+        let keptElsewhere = OfflineOutboxStore.shared.kept.isEmpty
+            ? 0 : OfflineOutboxStore.shared.ownKeptCount(userId: Auth.auth().currentUser?.uid)
+        return sendable + keptElsewhere
+    }
+
+    /// What "Sync now" can send. A change kept for another of their companies waits until that one is open.
+    static var sendable: Int {
         OfflineOutboxStore.shared.pendingCount + SiteAuditOfflineStore.shared.pendingCount
     }
 
@@ -82,7 +90,7 @@ private struct SignOutConfirmationModifier: ViewModifier {
                 }
             }
             .alert(pending > 0 ? "Changes waiting to sync" : "Sign Out", isPresented: $isPresented) {
-                if pending > 0 {
+                if PendingSyncCount.sendable > 0 {
                     Button("Sync now") {
                         guard !isSyncing else { return }
                         isSyncing = true

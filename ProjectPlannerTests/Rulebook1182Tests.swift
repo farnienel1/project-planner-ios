@@ -81,7 +81,18 @@ final class Rulebook1182Tests: XCTestCase {
         let input = UserStore.userDeleteInput(
             organizationId: open, user: user("U-KIM", email: "Shared@site.example"), actorUserId: "U-ADMIN", roster: [],
             bookings: [], managerSiteBookings: [], operativeRows: [], managerRows: [], invitations: [],
-            actorManagesOperatives: false, members: nil, emailClaimUserId: claim, accountIds: accounts
+            actorManagesOperatives: false, members: nil,
+            onEmail: accounts.map { ids in
+                CompanyAccountsOnEmail(
+                    accounts: ids.map { id -> [String: Any] in
+                        CompanyAccountsReader.account(id: id, data: [
+                            "email": id == "U-ADMIN" ? "admin@site.example" : "shared@site.example", "firstName": id, "passwordSet": true,
+                        ])
+                    },
+                    emailClaimUserId: claim
+                )
+            },
+            passwordSet: true
         )
         let steps = try XCTUnwrap(CanonicalBusinessEngine.callJSON("userDeleteWrites", arguments: [input]) as? [[String: Any]])
         return steps.flatMap { ($0["writes"] as? [[String: Any]] ?? []).compactMap { $0["path"] as? String } }
@@ -91,7 +102,6 @@ final class Rulebook1182Tests: XCTestCase {
         let claim = "organizations/\(open)/userEmails/shared@site.example"
         let everyone = ["U-ADMIN", "U-SAM", "U-KIM"]
         XCTAssertFalse(try deletedPaths(claim: "U-SAM", accounts: everyone).contains(claim), "Sam still has the address")
-        XCTAssertFalse(try deletedPaths(claim: "U-SAM", accounts: nil).contains(claim), "without the list it stays")
         XCTAssertTrue(try deletedPaths(claim: "U-KIM", accounts: everyone).contains(claim))
         XCTAssertTrue(try deletedPaths(claim: "U-GONE", accounts: everyone).contains(claim), "an account the company does not have")
         XCTAssertTrue(try deletedPaths(claim: nil, accounts: everyone).contains(claim), "nobody's: as before")
@@ -129,21 +139,8 @@ final class Rulebook1182Tests: XCTestCase {
             CanonicalBusinessEngine.constant("USER_DELETE_EMAIL_UNREAD_MESSAGE", as: String.self)
         )
         let store = try source("Project Planner/Core/UserStore.swift")
-        let read = try XCTUnwrap(store.range(of: "errorMessage = CanonicalBusinessEngine.userDeleteEmailUnreadMessage\n                        return nil"))
+        let read = try XCTUnwrap(store.range(of: "errorMessage = CanonicalBusinessEngine.userDeleteEmailUnreadMessage\n                            return nil"))
         let plan = try XCTUnwrap(store.range(of: "callJSON(\"userDeleteWrites\""))
         XCTAssertLessThan(read.lowerBound, plan.lowerBound)
-        XCTAssertTrue(store.contains("accountIds: accountIds(organizationId: organizationId)"))
-    }
-
-    /// The whole list of accounts, never the roster with one row per email.
-    func testTheAccountIdsAreEveryDocumentOfTheOpenCompany() {
-        let store = UserStore()
-        store.organizationUsers = [user("U-KIM", email: "shared@site.example")]
-        XCTAssertNil(store.accountIds(organizationId: open), "the documents were not read yet")
-        store.applyRosterDocumentsForTesting(
-            [user("U-KIM", email: "shared@site.example"), user("U-SAM", email: "shared@site.example")], organizationId: open
-        )
-        XCTAssertEqual(store.accountIds(organizationId: open), ["U-KIM", "U-SAM"])
-        XCTAssertNil(store.accountIds(organizationId: "TEST-other"))
     }
 }

@@ -111,23 +111,10 @@ class HolidayStore: ObservableObject {
         BookingWriteSession(organizationId: orgId)
     }
 
-    /// The signed-in person's own request: only those are queued offline. Deciding or booking leave for someone
-    /// else is an approval (online only, `approvals.annual_leave`).
-    private func isOwnRequest(_ booking: HolidayBooking) -> Bool {
-        guard let uid = firebaseBackend?.currentUser?.uid, !uid.isEmpty else { return false }
-        return booking.userId == uid
-    }
-
     private func offlineOrganizationId() throws -> String {
         if let orgId = firebaseBackend?.currentOrganization?.firestoreDocumentId, !orgId.isEmpty { return orgId }
         if let orgId = firebaseBackend?.resolvedOrganizationIdForOfflineWrites(), !orgId.isEmpty { return orgId }
         throw NSError(domain: "HolidayStore", code: 404, userInfo: [NSLocalizedDescriptionKey: "Organization not loaded yet. Please try again in a moment."])
-    }
-
-    /// Offline and not the person's own request: refused with the online-only message.
-    private func requireOnlineUnlessOwn(_ booking: HolidayBooking) throws {
-        guard isOffline, !isOwnRequest(booking) else { return }
-        throw NSError(domain: "HolidayStore", code: 503, userInfo: [NSLocalizedDescriptionKey: OfflinePolicy.onlineOnlyMessage])
     }
 
     /// Queues the person's own new request (`holidayRequestWriteFields`) and keeps it on screen as Pending sync.
@@ -148,24 +135,6 @@ class HolidayStore: ObservableObject {
         bookings.removeAll { $0.id == create.stored.id }
         bookings.append(create.stored)
         return create.stored
-    }
-
-    /// Queues a partial update of the person's own request (edit of a pending request, or asking to cancel).
-    private func queueUpdate(_ booking: HolidayBooking, fields: [String: Any]) throws {
-        guard !fields.isEmpty else { return }
-        let orgId = try offlineOrganizationId()
-        guard let uid = firebaseBackend?.currentUser?.uid,
-              let queued = OfflineFieldValue.fields(fields) else {
-            throw NSError(domain: "HolidayStore", code: 503, userInfo: [NSLocalizedDescriptionKey: OfflinePolicy.onlineOnlyMessage])
-        }
-        OfflineOutboxStore.shared.enqueueAnnualLeaveRequest(
-            documentPath: "organizations/\(orgId)/holidayBookings/\(booking.documentId)",
-            fields: queued,
-            isCreate: false,
-            userId: uid,
-            organizationId: orgId,
-            entityId: booking.documentId
-        )
     }
 
     // MARK: Live listener (RULEBOOK §1, §5, §9, §10; 1.56.0 `leaveQueryPlan`)
@@ -457,6 +426,7 @@ class HolidayStore: ObservableObject {
             let prefix = Self.refusalKey(organizationId: organizationId, userId: userId, signature: "")
             refusals = refusals.filter { !$0.key.hasPrefix(prefix) }
         }
+        StoredDateReads.note("holidayBookings", organizationId: organizationId, records: rows.map(\.data))
         let parsed = FirebaseBackend.holidayBookings(fromDocuments: rows, organizationId: normalizedOrganizationId(organizationId))
         // Leave documents arrived but none could be read: keep the leave on screen (queued requests would
         // otherwise be all that is left).
@@ -577,7 +547,7 @@ class HolidayStore: ObservableObject {
             let nsError = error as NSError
             print("🔥🔥🔥 DEBUG: HolidayStore loadData failed: \(error.localizedDescription)")
             if nsError.domain == "FIRFirestoreErrorDomain" && nsError.code == 7 {
-                errorMessage = "Annual leave sync is currently blocked by Firebase permissions. Existing cached data may still be shown."
+                errorMessage = "Annual leave could not be read. What is shown may be out of date."
             } else {
                 errorMessage = error.localizedDescription
             }
@@ -599,42 +569,31 @@ class HolidayStore: ObservableObject {
             && organizationIdsMatch(currentOrganizationId, organizationId)
     }
 
-    /// A new booking creates one document (`holidayRequestWriteFields`). A booking already in the store
-    /// writes only the fields that changed (partial update + `WriteMetadata`), never a full merge-set.
-    func saveBooking(_ booking: HolidayBooking) async throws {
-        guard let fb = firebaseBackend else { return }
-        try requireOnlineUnlessOwn(booking)
-        if isOffline {
-            // RULEBOOK §2: the person's own request is queued and shows Pending sync.
-            if let previous = bookings.first(where: { $0.id == booking.id }) {
-                try queueUpdate(booking, fields: Self.changedFields(from: previous, to: booking))
-                if let index = bookings.firstIndex(where: { $0.id == booking.id }) {
-                    bookings[index] = booking
-                }
-            } else {
-                _ = try queueCreate(booking)
-            }
-            return
+    /// Changes a booking already in the store: only the fields that changed (partial update + `WriteMetadata`), never a
+    /// full merge-set. One that is gone from the store was removed meanwhile, here or elsewhere: refused, never written
+    /// back (new leave is `createRequests`).
+    /// Changing leave between full and half day and asking to cancel it are online only (RULEBOOK §2, owner decision
+    /// 14 Dec): refused offline and never held for later. A change an older build queued is still sent by the outbox.
+    func saveBooking(_ booking: HolidayBooking, action: OfflineAction = .annualLeaveChangeSlot) async throws {
+        guard OfflinePolicy.isEnabled(action, isOnline: !isOffline) else {
+            throw OnlineOnlyActionError(actionId: action.rawValue)
         }
+        guard let previous = bookings.first(where: { $0.id == booking.id }) else {
+            throw NSError(domain: "HolidayStore", code: 404, userInfo: [NSLocalizedDescriptionKey: Self.notSavedMessage])
+        }
+        guard let fb = firebaseBackend else { return }
         let orgId = try await resolveOrganizationId()
         let session = writeSession(orgId)
-        if let previous = bookings.first(where: { $0.id == booking.id }) {
-            let fields = Self.changedFields(from: previous, to: booking)
-            lastSaveWasPendingSync = try await fb.updateHolidayBookingFields(
-                documentId: booking.documentId,
-                fields: fields,
-                organizationId: orgId,
-                session: session
-            )
-            if let index = bookings.firstIndex(where: { $0.id == booking.id }) {
-                bookings[index] = booking
-            }
-            return
+        let fields = Self.changedFields(from: previous, to: booking)
+        lastSaveWasPendingSync = try await fb.updateHolidayBookingFields(
+            documentId: booking.documentId,
+            fields: fields,
+            organizationId: orgId,
+            session: session
+        )
+        if let index = bookings.firstIndex(where: { $0.id == booking.id }) {
+            bookings[index] = booking
         }
-        let result = try await fb.saveHolidayBooking(booking, organizationId: orgId, session: session)
-        lastSaveWasPendingSync = result.pendingSync
-        bookings.removeAll { $0.id == result.stored.id }
-        bookings.append(result.stored)
     }
 
     /// One document per request range (`holidayRequestRanges` → `holidayRequestWriteFields`, §9).
@@ -664,13 +623,13 @@ class HolidayStore: ObservableObject {
         guard let ranges = CanonicalBusinessEngine.holidayRequestRanges(picks: keyed) else {
             throw NSError(domain: "HolidayStore", code: 500, userInfo: [NSLocalizedDescriptionKey: "Annual leave could not be prepared. Please try again."])
         }
-        var saved: [HolidayBooking] = []
-        var anyPending = false
-        let session = writeSession(orgId)
-        for range in ranges {
+        // One request of several periods is saved whole or not at all: every period is ready before the first is written.
+        let drafts: [HolidayBooking] = try ranges.map { range in
             guard let start = OrganizationRulebookContext.date(fromDayKey: range.startDayKey),
-                  let end = OrganizationRulebookContext.date(fromDayKey: range.endDayKey) else { continue }
-            let draft = HolidayBooking(
+                  let end = OrganizationRulebookContext.date(fromDayKey: range.endDayKey) else {
+                throw NSError(domain: "HolidayStore", code: 500, userInfo: [NSLocalizedDescriptionKey: "Annual leave could not be prepared. Please try again."])
+            }
+            return HolidayBooking(
                 organizationId: orgId,
                 userId: userId,
                 operativeId: operativeId,
@@ -680,19 +639,19 @@ class HolidayStore: ObservableObject {
                 timeSlot: HolidayTimeSlot(rawValue: range.timeSlot) ?? .fullDay,
                 approvedByUserId: status == .approved ? approvedByUserId : nil
             )
-            if isOffline {
-                // RULEBOOK §2: queued; approver notices wait for the server (`isPendingSync`).
-                saved.append(try queueCreate(draft))
-                continue
-            }
-            let result = try await fb.saveHolidayBooking(draft, organizationId: orgId, session: session)
-            anyPending = anyPending || result.pendingSync
-            bookings.removeAll { $0.id == result.stored.id }
-            bookings.append(result.stored)
-            saved.append(result.stored)
         }
-        lastSaveWasPendingSync = anyPending
-        return saved.sorted { $0.startDate < $1.startDate }
+        if isOffline {
+            // RULEBOOK §2: queued; approver notices wait for the server (`isPendingSync`).
+            let queued = try drafts.map { try queueCreate($0) }
+            lastSaveWasPendingSync = false
+            return queued.sorted { $0.startDate < $1.startDate }
+        }
+        let result = try await fb.saveHolidayBookings(drafts, organizationId: orgId, session: writeSession(orgId))
+        let ids = Set(result.stored.map(\.id))
+        bookings.removeAll { ids.contains($0.id) }
+        bookings.append(contentsOf: result.stored)
+        lastSaveWasPendingSync = result.pendingSync
+        return result.stored.sorted { $0.startDate < $1.startDate }
     }
 
     /// Firestore values for the keys that differ between two versions of one booking.
@@ -732,6 +691,7 @@ class HolidayStore: ObservableObject {
         _ booking: HolidayBooking,
         action: OfflineAction = .annualLeaveRemoveForOther
     ) async -> BookingSaveResult {
+        defer { endDecision(booking) }
         guard OfflinePolicy.isEnabled(action, isOnline: !isOffline) else {
             let message = OnlineOnlyActionError(actionId: action.rawValue).localizedDescription
             errorMessage = message
@@ -742,6 +702,13 @@ class HolidayStore: ObservableObject {
             let orgId = try await resolveOrganizationId()
             if OfflinePolicy.availability(action) == .allowedOffline {
                 lastSaveWasPendingSync = try await fb.deleteHolidayBooking(booking, organizationId: orgId, session: writeSession(orgId))
+            } else if booking.cancellationRequestedAt != nil {
+                // An accepted cancellation: only while the person still asks for it (`leaveDecisionState`, 1.190.0 §9).
+                try await fb.saveLeaveDecision(
+                    booking, action: .approveCancellation, approverUid: fb.currentUser?.uid ?? "", fields: nil,
+                    organizationId: orgId, session: writeSession(orgId)
+                )
+                lastSaveWasPendingSync = false
             } else {
                 try await fb.deleteHolidayBookingOnline(booking, organizationId: orgId, session: writeSession(orgId))
                 lastSaveWasPendingSync = false
@@ -761,6 +728,19 @@ class HolidayStore: ObservableObject {
     // type never deletes a person's approved or pending leave. The toggle only decides whether *future* leave saves
     // approved or is requested (`canSelfBookAnnualLeave`). The two helpers that deleted it are gone.
 
+    /// The requests whose decision made on this phone waits for its answer: their buttons are off, so a second tap is never
+    /// told that somebody else already decided. Taken off when the store has the answer.
+    @Published private(set) var decidingIds: Set<UUID> = []
+
+    func isDeciding(_ booking: HolidayBooking) -> Bool { decidingIds.contains(booking.id) }
+
+    /// Called at the tap, before the decision is sent. False: one is already waiting, so nothing is sent.
+    func beginDecision(_ booking: HolidayBooking) -> Bool { decidingIds.insert(booking.id).inserted }
+
+    private func endDecision(_ booking: HolidayBooking) {
+        if decidingIds.contains(booking.id) { decidingIds.remove(booking.id) }
+    }
+
     /// Approve in one partial update (`holidayDecisionWriteFields`). Returns the outcome for the feedback sound.
     @discardableResult
     func approveBooking(_ booking: HolidayBooking, approvedByUserId: String) async -> BookingSaveResult {
@@ -774,14 +754,16 @@ class HolidayStore: ObservableObject {
         await decide(booking, status: .rejected, approverUid: rejectedByUserId, note: reason)
     }
 
-    /// Writes exactly as before; the result (saved, Pending sync after the short wait, or refused) is for the feedback
-    /// sound only (guide §4).
+    /// RULEBOOK 1.190.0 §9: online only (`approvals.annual_leave`), and only while the stored request still waits for it.
+    /// Refused: nothing was written, so nobody may be told of a decision.
     @discardableResult
     private func decide(_ booking: HolidayBooking, status: HolidayStatus, approverUid: String, note: String?) async -> BookingSaveResult {
+        defer { endDecision(booking) }
         guard let fb = firebaseBackend else { return .refused(Self.notSavedMessage) }
+        if let refusal = decisionOfflineRefusal() { return .refused(refusal) }
         do {
             let orgId = try await resolveOrganizationId()
-            let result = try await fb.decideHolidayBooking(
+            let decision = try await fb.decideHolidayBooking(
                 booking,
                 status: status,
                 approverUid: approverUid,
@@ -789,8 +771,7 @@ class HolidayStore: ObservableObject {
                 organizationId: orgId,
                 session: writeSession(orgId)
             )
-            lastSaveWasPendingSync = result.pendingSync
-            let decision = result.decision
+            lastSaveWasPendingSync = false
             var updated = booking
             updated.status = HolidayStatus(rawValue: decision.status) ?? status
             updated.approvedByUserId = decision.approvedByUserId
@@ -802,11 +783,19 @@ class HolidayStore: ObservableObject {
             } else {
                 bookings.append(updated)
             }
-            return result.pendingSync ? .queued(BookingStore.pendingSyncMessage) : .saved
+            return .saved
         } catch {
             errorMessage = error.localizedDescription
             return .refused(error.localizedDescription)
         }
+    }
+
+    /// Why a decision on somebody's leave cannot be made now (offline), also in `errorMessage`; else nil.
+    private func decisionOfflineRefusal() -> String? {
+        guard !OfflinePolicy.isEnabled(.annualLeaveApproval, isOnline: !isOffline) else { return nil }
+        let message = OnlineOnlyActionError(actionId: OfflineAction.annualLeaveApproval.rawValue).localizedDescription
+        errorMessage = message
+        return message
     }
 
     var pendingRequests: [HolidayBooking] {
@@ -816,29 +805,43 @@ class HolidayStore: ObservableObject {
         }
     }
 
-    func requestCancellation(_ booking: HolidayBooking, by userId: String) async {
+    /// Returns when the cancellation was asked for, as stored: its notices are about this request (RULEBOOK 1.188.0 §13).
+    @discardableResult
+    func requestCancellation(_ booking: HolidayBooking, by userId: String) async -> Date {
         var updated = booking
-        updated.cancellationRequestedAt = Date()
+        let requestedAt = Date()
+        updated.cancellationRequestedAt = requestedAt
         updated.cancellationRequestedByUserId = userId
         updated.updatedAt = Date()
         do {
-            try await saveBooking(updated)
+            try await saveBooking(updated, action: .annualLeaveCancelRequest)
         } catch {
             errorMessage = error.localizedDescription
         }
+        return requestedAt
     }
 
     /// An approver refuses a cancellation request (RULEBOOK §9): the leave stays approved and the request fields are
-    /// cleared in one partial update. Returns false when the write failed (`errorMessage` is set).
+    /// cleared in one partial update, only while the person still asks for it (1.190.0). Returns false when the write
+    /// failed (`errorMessage` is set).
     @discardableResult
     func refuseCancellation(_ booking: HolidayBooking) async -> Bool {
+        defer { endDecision(booking) }
         guard booking.cancellationRequestedAt != nil else { return false }
+        guard let fb = firebaseBackend, decisionOfflineRefusal() == nil else { return false }
         var updated = booking
         updated.cancellationRequestedAt = nil
         updated.cancellationRequestedByUserId = nil
         updated.updatedAt = Date()
         do {
-            try await saveBooking(updated)
+            let orgId = try await resolveOrganizationId()
+            try await fb.saveLeaveDecision(
+                booking, action: .keepBooking, approverUid: fb.currentUser?.uid ?? "",
+                fields: ["cancellationRequestedAt": NSNull(), "cancellationRequestedByUserId": NSNull()],
+                organizationId: orgId, session: writeSession(orgId)
+            )
+            lastSaveWasPendingSync = false
+            if let index = bookings.firstIndex(where: { $0.id == booking.id }) { bookings[index] = updated }
             return true
         } catch {
             errorMessage = error.localizedDescription

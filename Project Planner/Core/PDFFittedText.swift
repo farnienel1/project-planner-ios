@@ -10,6 +10,41 @@
 import UIKit
 
 enum PDFFittedText {
+    /// The website's PDF font (its two standard fonts), so both apps break a line at the same word.
+    static func helvetica(_ size: CGFloat, bold: Bool = false) -> UIFont {
+        UIFont(name: bold ? "Helvetica-Bold" : "Helvetica", size: size) ?? .systemFont(ofSize: size, weight: bold ? .bold : .regular)
+    }
+
+    /// One line of text whose baseline is `baseline` points from the top of the page, as the website places text.
+    static func draw(_ text: String, x: CGFloat, baseline: CGFloat, font: UIFont, color: UIColor) {
+        (text as NSString).draw(at: CGPoint(x: x, y: baseline - font.ascender), withAttributes: [.font: font, .foregroundColor: color])
+    }
+
+    /// `text` on lines no wider than `width`, broken at spaces; a word longer than a line is split. Never drops a character
+    /// (web `wrapPdfText`).
+    static func lines(_ text: String, font: UIFont, width: CGFloat) -> [String] {
+        func fits(_ line: String) -> Bool { (line as NSString).size(withAttributes: [.font: font]).width <= width }
+        var out: [String] = []
+        var current = ""
+        for word in text.split(whereSeparator: \.isWhitespace).map(String.init) {
+            let joined = current.isEmpty ? word : "\(current) \(word)"
+            if fits(joined) {
+                current = joined
+                continue
+            }
+            if !current.isEmpty { out.append(current) }
+            current = word
+            while current.count > 1, !fits(current) {
+                var cut = current.count - 1
+                while cut > 1, !fits(String(current.prefix(cut))) { cut -= 1 }
+                out.append(String(current.prefix(cut)))
+                current = String(current.dropFirst(cut))
+            }
+        }
+        if !current.isEmpty || out.isEmpty { out.append(current) }
+        return out
+    }
+
     static func width(_ text: String, font: UIFont) -> CGFloat {
         ceil((text as NSString).size(withAttributes: [.font: font]).width)
     }
@@ -30,24 +65,5 @@ enum PDFFittedText {
             drawn = drawn.withSize(drawn.pointSize - 0.5)
         }
         return drawn
-    }
-
-    /// The largest size of `font` (its own at most) at which `text`, wrapped to `width`, is no higher than `height`.
-    static func font(_ text: String, startingAt font: UIFont, width: CGFloat, height: CGFloat) -> UIFont {
-        var drawn = font
-        while Self.height(text, font: drawn, width: width) > height, drawn.pointSize > 4 {
-            drawn = drawn.withSize(drawn.pointSize - 0.5)
-        }
-        return drawn
-    }
-
-    static func height(_ text: String, font: UIFont, width: CGFloat) -> CGFloat {
-        guard !text.isEmpty else { return 0 }
-        return ceil((text as NSString).boundingRect(
-            with: CGSize(width: width, height: .greatestFiniteMagnitude),
-            options: [.usesLineFragmentOrigin, .usesFontLeading],
-            attributes: [.font: font],
-            context: nil
-        ).height)
     }
 }

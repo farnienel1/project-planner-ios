@@ -144,12 +144,20 @@ final class Rulebook1181Tests: XCTestCase {
         func question(_ first: String, _ surname: String, _ email: String, _ manages: Bool? = nil) -> String {
             CanonicalBusinessEngine.deleteUserQuestionText(firstName: first, surname: surname, email: email, actorManagesOperatives: manages)
         }
-        let fromToday = "Their bookings from today on are removed; past ones stay. This cannot be undone."
+        let elsewhere = "If they also work for another company on Project Planner, they lose their access there too."
+        let fromToday = "Their bookings from today on are removed; past ones stay. \(elsewhere) This cannot be undone."
         XCTAssertEqual(question("Sam", "Lee", "sam@site.example"), "Delete Sam Lee? \(fromToday)")
         XCTAssertEqual(question("Sam", "Lee", "sam@site.example", false), "Delete Sam Lee? \(fromToday)")
         XCTAssertEqual(
             question("Sam", "Lee", "sam@site.example", true),
-            "Delete Sam Lee? Their bookings from tomorrow on are removed; today's and past ones stay. This cannot be undone."
+            "Delete Sam Lee? Their bookings from tomorrow on are removed; today's and past ones stay. \(elsewhere) This cannot be undone."
+        )
+        // 1.200.0: their account stays when their own company is another one, or when only the Operatives entry goes.
+        XCTAssertEqual(
+            CanonicalBusinessEngine.deleteUserQuestionText(
+                firstName: "Sam", surname: "Lee", email: "sam@site.example", actorManagesOperatives: false, onlyLeavesThisCompany: true
+            ),
+            "Delete Sam Lee? Their bookings from today on are removed; past ones stay. This cannot be undone."
         )
         XCTAssertEqual(question("", "", "sam@site.example"), "Delete sam@site.example? \(fromToday)")
         XCTAssertEqual(question("Sam", "", ""), "Delete Sam? \(fromToday)", "a person without an email")
@@ -203,6 +211,20 @@ final class Rulebook1181Tests: XCTestCase {
         let checking = SignedTimesheetCheckAvailability.checkingMessage
         XCTAssertEqual(line(true, true, signedOff: true, loading: checking), checking)
         XCTAssertNil(line(true, true, signedOff: true), "no line when it can be pressed")
+    }
+
+    /// Point 21: grey, with the reason, while a signed copy that was saved empty waits for its rebuild.
+    func testGenerateTimesheetIsGreyWhileTheSignedCopyIsRebuilt() {
+        func line(lineManager: Bool, signedOff: Bool = true, rebuilt: Bool = true) -> String? {
+            CanonicalBusinessEngine.timesheetGenerateButtonReason(
+                signed: true, lineManagerSigns: lineManager, signedOff: signedOff, loadingText: nil,
+                beingRebuilt: rebuilt, change: nil
+            )
+        }
+        XCTAssertEqual(line(lineManager: true), "Being rebuilt from your bookings — your line manager's next visit saves it.")
+        XCTAssertEqual(line(lineManager: false), "Being rebuilt from your bookings — these figures stand until it's re-signed.")
+        XCTAssertNil(line(lineManager: true, rebuilt: false), "the button can be pressed again once it is saved")
+        XCTAssertEqual(line(lineManager: false, signedOff: false), "Re-sign your timesheet to generate it.", "not signed off: the line it had")
     }
 
     // MARK: 11. Somebody who also works for another company

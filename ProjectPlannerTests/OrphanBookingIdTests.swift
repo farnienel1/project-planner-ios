@@ -127,6 +127,54 @@ final class OrphanBookingIdTests: XCTestCase {
         )
     }
 
+    /// RULEBOOK 1.199.0: somebody whose own company is another one can have their entry here on an email this company gave
+    /// them. The company's email claims say so; without them a second entry was made.
+    func testTheEntryOnTheEmailThisCompanyGaveIsTheirs() throws {
+        let subject = user(id: "TEST-UID-7", email: "visitor@home.example.test")
+        let colleague = user(id: "TEST-UID-8", email: "colleague@example.test", first: "TEST-Sam", last: "Reed")
+        let entry = operativeRow(email: "given@example.test", first: "TEST-F.")
+        let claims = ["given@example.test": "test-uid-7"]
+        func decision(_ level: RulebookPermissionLevel, _ claims: [String: String]?) -> OperativeProfileLinkPolicy.Decision {
+            OperativeProfileLinkPolicy.decide(
+                subject: subject, actorLevel: level, operatives: [entry], users: [subject, colleague], emailClaims: claims,
+                listConfirmedByServer: true
+            )
+        }
+        XCTAssertEqual(decision(.manager, claims), .existing(entry.id))
+        XCTAssertEqual(decision(.manager, nil), .create, "the claims could not be read: as before")
+        XCTAssertEqual(decision(.manager, ["given@example.test": colleague.id]), .create, "a colleague's email")
+        XCTAssertEqual(decision(.operative, claims), .refuseNotStaff, "an operative cannot save it: an admin does")
+
+        // No second one by the duplicate check either, and the profile shows what is on it.
+        let context = try XCTUnwrap(BookingPersonIdContext.context(
+            organizationId: "TEST-ORG", operativeRows: [entry.catalogueOperativeRow], users: [subject, colleague]
+        ))
+        func duplicate(_ claims: [String: String]?) -> RulebookOperativeRowDuplicateAnswer {
+            CanonicalBusinessEngine.operativeRowDuplicateOf(
+                context: context, draftId: "TEST-new", email: subject.email, companyEmailClaims: claims
+            )
+        }
+        XCTAssertEqual(duplicate(nil), .none)
+        XCTAssertEqual(duplicate(claims), .duplicate(RulebookOperativeRowDuplicate(
+            existingRowId: entry.documentId, reason: "account", accountId: subject.id
+        )))
+        func shown(_ claims: [String: String]?) -> [UUID]? {
+            PersonQualifications.operativeRows(for: subject, users: [subject, colleague], operatives: [entry], emailClaims: claims)?.map(\.id)
+        }
+        XCTAssertEqual(shown(nil), [])
+        XCTAssertEqual(shown(claims), [entry.id])
+    }
+
+    func testTheEmailClaimsAreThoseOfTheOpenCompany() {
+        defer { RulebookRosterSnapshot.holdEmailClaims(nil, organizationId: "") }
+        RulebookRosterSnapshot.holdEmailClaims(["a@example.test": "TEST-UID-7"], organizationId: "TEST-ORG")
+        XCTAssertEqual(RulebookRosterSnapshot.emailClaimsHere("test-org"), ["a@example.test": "TEST-UID-7"])
+        XCTAssertNil(RulebookRosterSnapshot.emailClaimsHere("TEST-OTHER"))
+        XCTAssertNil(RulebookRosterSnapshot.emailClaimsHere(nil))
+        RulebookRosterSnapshot.holdEmailClaims(nil, organizationId: "TEST-ORG")
+        XCTAssertNil(RulebookRosterSnapshot.emailClaimsHere("TEST-ORG"), "they could not be read")
+    }
+
     func testServerSnapshotFlagFollowsTheOrganisation() {
         let store = OperativeStore()
         XCTAssertNil(store.operativesServerSnapshotOrganizationId)

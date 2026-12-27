@@ -15,6 +15,9 @@ class LocalNotificationService {
     static let qualificationExpiryIdentifierPrefix = "qual-exp-v2-"
 
     private var lastMaterialCutoffScheduleKey: String?
+    /// The person and company the alerts being set are for: a refresh that began before a sign-out or a company switch
+    /// sets none after it.
+    private(set) var alertSession = 0
     
     private init() {}
     
@@ -246,6 +249,14 @@ class LocalNotificationService {
         }
     }
 
+    /// Every alert this phone was still going to ring (material cut-off, qualification expiry, deadlines) belongs to the
+    /// person and the company it was set for: none stays after a sign-out or a company switch.
+    func removeAllPendingAlerts() {
+        alertSession += 1
+        lastMaterialCutoffScheduleKey = nil
+        UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
+    }
+
     /// Removes every pending material cut-off request (current + legacy identifiers).
     func removeAllMaterialCutOffReminders() async {
         lastMaterialCutoffScheduleKey = nil
@@ -269,11 +280,13 @@ class LocalNotificationService {
         includeSaturday: Bool,
         includeSunday: Bool
     ) async {
-        let scheduleKey = "\(hour):\(minute):\(includeSaturday):\(includeSunday)"
+        // A changed organisation time zone sets the reminders again.
+        let scheduleKey = "\(hour):\(minute):\(includeSaturday):\(includeSunday):\(OrganizationRulebookContext.timeZoneIdentifier)"
         if lastMaterialCutoffScheduleKey == scheduleKey {
             return
         }
 
+        let session = alertSession
         let authorized = await requestAuthorization()
         guard authorized else {
             print("🔥🔥🔥 DEBUG: Notification permission not granted")
@@ -301,12 +314,14 @@ class LocalNotificationService {
                 content: content,
                 trigger: trigger
             )
+            guard session == alertSession else { return }
             do {
                 try await center.add(request)
             } catch {
                 print("🔥🔥🔥 DEBUG: Error scheduling daily material cut off reminder (\(slot.identifier)): \(error)")
             }
         }
+        guard session == alertSession else { return }
         lastMaterialCutoffScheduleKey = scheduleKey
         print("✅ Material cut off reminders scheduled for \(plan.slots.count) day(s) at \(hour):\(String(format: "%02d", minute))")
     }
@@ -352,14 +367,16 @@ class LocalNotificationService {
         center.removePendingNotificationRequests(withIdentifiers: ids)
     }
 
+    /// `session`: `alertSession` as it was when the caller read whose alerts it sets.
     func scheduleQualificationExpiryOneShot(
         identifier: String,
         title: String,
         body: String,
         fireAt: Date,
+        session: Int,
         userInfo: [AnyHashable: Any] = [:]
     ) async {
-        guard fireAt > Date() else { return }
+        guard session == alertSession, fireAt > Date() else { return }
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
@@ -417,6 +434,8 @@ enum MaterialCutOffReminderPlan {
     ) -> Replacement {
         let slots = weekdays(includeSaturday: includeSaturday, includeSunday: includeSunday).map { weekday in
             var components = DateComponents()
+            // The cut-off is the organisation's clock and weekday (RULEBOOK §4.7, §13), wherever the phone is.
+            components.timeZone = OrganizationRulebookContext.timeZone
             components.weekday = weekday
             components.hour = hour
             components.minute = minute

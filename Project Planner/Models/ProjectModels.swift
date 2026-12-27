@@ -247,10 +247,6 @@ struct Project: Identifiable, Codable, Hashable {
         self.longitude = nil
     }
     
-    var duration: Int {
-        Calendar.current.dateComponents([.day], from: startDate, to: endDate).day ?? 0
-    }
-    
     var isActive: Bool {
         status == .active
     }

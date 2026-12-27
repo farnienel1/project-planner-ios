@@ -429,6 +429,7 @@ struct FlowDayChips: View {
                         Image(systemName: "xmark")
                             .font(.caption.weight(.bold))
                     }
+                    .accessibilityLabel("Remove \(AnnualLeaveDateFormat.singleDay(day))")
                     .accessibilityIdentifier("flowDayChips.row.\(day).close")
                     .buttonStyle(.plain)
                 }

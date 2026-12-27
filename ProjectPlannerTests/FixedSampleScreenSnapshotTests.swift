@@ -134,6 +134,7 @@ final class FixedSampleScreenSnapshotTests: XCTestCase {
                 .environmentObject(store)
                 .environmentObject(NotificationService())
                 .environmentObject(UserStore())
+                .environmentObject(SmartCacheService())
         )
     }
 
@@ -141,6 +142,7 @@ final class FixedSampleScreenSnapshotTests: XCTestCase {
         assertScreenModes(
             CreateClientView()
                 .environmentObject(ProjectStore())
+                .environmentObject(SmartCacheService())
         )
     }
 

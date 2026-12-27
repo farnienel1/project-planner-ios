@@ -238,10 +238,13 @@ extension CanonicalBusinessEngine {
 
     /// RULEBOOK 1.43.0 §8 `timesheetOwnerCanAddExtras(sheet, { selfSigned })`: the person adds price work or expenses
     /// only until their line manager signs (`managerSignedAt`, or the older `approvedAt`); a self-signed sheet stays
-    /// open. When the script did not answer, nothing is offered (the security rules refuse the write anyway).
+    /// open until it is exported (1.197.0; both times as stored: one an old invoice left is no export). When the script did
+    /// not answer, nothing is offered (the security rules refuse the write anyway).
     nonisolated static func timesheetOwnerCanAddExtras(
         managerSignedAt: Date?,
         approvedAt: Date?,
+        exportedAt: Date? = nil,
+        invoiceGeneratedAt: Date? = nil,
         selfSigned: Bool,
         revision: Int? = nil
     ) -> RulebookTimesheetExtrasPermission {
@@ -249,6 +252,8 @@ extension CanonicalBusinessEngine {
         let sheet: [String: Any] = [
             "managerSignedAt": instantArgument(managerSignedAt),
             "approvedAt": instantArgument(approvedAt),
+            "exportedAt": instantArgument(exportedAt),
+            "invoiceGeneratedAt": instantArgument(invoiceGeneratedAt),
             "revision": revision ?? 0,
         ]
         return RulebookTimesheetExtrasPermission(

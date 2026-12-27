@@ -62,6 +62,7 @@ struct HolidayView: View {
     @State private var declineReason = ""
     @State private var showSelfServeBookedAnnualLeaveSheet = false
     @State private var halfDayBookingEditor: HolidayBooking?
+    @State private var halfDayEditorError: String?
     @ObservedObject private var bankHolidayService = BankHolidayService.shared
     @State private var bankHolidayTooltip: String?
     @State private var bankHolidayAlertTitle = "Annual leave calendar"
@@ -112,11 +113,9 @@ struct HolidayView: View {
     }
 
     private var annualLeaveSummary: AnnualLeaveUsageSummary? {
-        guard let u = holidayProfileUser else { return nil }
-        // Review r306 #2 / #9: no figure until the pay record and the adjustments have loaded.
+        guard let u = holidayProfileUser, leaveFiguresLoaded(for: u) else { return nil }
         let ownerIds = RulebookPeople.ownerIds(for: u, users: userStore.organizationUsers)
         let employment = employmentModel.employment(for: u, backend: firebaseBackend)
-        guard employment.ready, adjustmentsModel.isLoaded(for: ownerIds) else { return nil }
         let oid = currentOperative?.id
         let org = firebaseBackend.currentOrganization?.settings.annualLeaveDefaults ?? .default
         return AnnualLeavePolicy.usageSummary(
@@ -138,6 +137,42 @@ struct HolidayView: View {
             // adjustments on top.
             employment: employment.employment,
             adjustments: adjustmentsModel.rows(for: ownerIds)
+        )
+    }
+
+    /// Review r306 #2 / #9: no figure, and no check against one, until the pay record and the adjustments have loaded.
+    private func leaveFiguresLoaded(for u: AppUser) -> Bool {
+        employmentModel.employment(for: u, backend: firebaseBackend).ready
+            && adjustmentsModel.isLoaded(for: RulebookPeople.ownerIds(for: u, users: userStore.organizationUsers))
+    }
+
+    /// Why a longer day cannot be checked yet, else nil. As the website's "Save change": it waits while the figures load,
+    /// never for a read that failed (or without a signal), when it is checked against what is known.
+    private func leaveFiguresWaitMessage(for u: AppUser) -> String? {
+        let ownerIds = RulebookPeople.ownerIds(for: u, users: userStore.organizationUsers)
+        guard smartCache.isOnline, !leaveFiguresLoaded(for: u), !adjustmentsModel.failed(for: ownerIds) else { return nil }
+        adjustmentsModel.listen(backend: firebaseBackend, userIds: adjustmentUserIds)
+        return "Your annual leave figures are still loading. Try again in a moment."
+    }
+
+    /// The same figures as `annualLeaveSummary` for the checks of what fits in them (`leaveSlotIncreaseCheck`,
+    /// `leaveRequestCheck`).
+    private func leaveAllowanceInputs(for u: AppUser) -> AnnualLeaveAllowanceInputs {
+        let org = firebaseBackend.currentOrganization?.settings.annualLeaveDefaults ?? .default
+        return AnnualLeaveAllowanceInputs(
+            annualLeaveEnabled: u.annualLeaveEnabled,
+            daysPerYear: u.annualLeaveDaysPerYear,
+            startMonth: u.annualLeaveYearStartMonth,
+            endMonth: u.annualLeaveYearEndMonth,
+            carriesOver: u.annualLeaveCarriesOver,
+            orgDaysPerYear: org.daysPerYear,
+            orgStartMonth: org.startMonth,
+            orgEndMonth: org.endMonth,
+            yearAllowance: u.annualLeaveYearAllowance,
+            yearAllowanceKey: u.annualLeaveYearAllowanceKey,
+            employmentStartDayKey: u.employmentStartDate,
+            employment: employmentModel.employment(for: u, backend: firebaseBackend).employment,
+            adjustments: adjustmentsModel.rows(for: RulebookPeople.ownerIds(for: u, users: userStore.organizationUsers))
         )
     }
 
@@ -477,23 +512,18 @@ struct HolidayView: View {
                 onSave: { updated in
                     Task {
                         let slotViolation: String? = await MainActor.run {
-                            guard let u = holidayProfileUser else { return nil }
-                            return AnnualLeavePolicy.validateTimeSlotIncreaseAgainstAllowance(
+                            // Leave settings that were not read say nothing of what fits (as on the website).
+                            guard let u = holidayProfileUser, !u.detailsNotReadHere else { return nil }
+                            return leaveFiguresWaitMessage(for: u) ?? AnnualLeavePolicy.slotIncreaseRefusal(
                                 booking: booking,
                                 newTimeSlot: updated.timeSlot,
                                 bookings: holidayStore.myBookings(account: u, operatives: operativeStore.allOperatives, operativeId: currentOperative?.id),
-                                daysPerYear: u.annualLeaveDaysPerYear,
-                                startMonth: u.annualLeaveYearStartMonth,
-                                endMonth: u.annualLeaveYearEndMonth,
-                                carriesOver: u.annualLeaveCarriesOver,
-                                employmentStartDayKey: u.employmentStartDate,
-                                calendar: calendar
+                                inputs: leaveAllowanceInputs(for: u)
                             )
                         }
                         if let slotViolation {
                             await MainActor.run {
-                                errorMessage = slotViolation
-                                showError = true
+                                halfDayEditorError = slotViolation
                             }
                             return
                         }
@@ -511,8 +541,7 @@ struct HolidayView: View {
                             }
                         } catch {
                             await MainActor.run {
-                                errorMessage = error.localizedDescription
-                                showError = true
+                                halfDayEditorError = error.localizedDescription
                                 Feedback.play(.actionRefused)
                             }
                         }
@@ -520,6 +549,16 @@ struct HolidayView: View {
                 },
                 onCancel: { halfDayBookingEditor = nil }
             )
+            // Said on the sheet itself: the page's own alert cannot open while the sheet covers it.
+            .alert("Error", isPresented: Binding(
+                get: { halfDayEditorError != nil },
+                set: { if !$0 { halfDayEditorError = nil } }
+            )) {
+                Button("OK") { halfDayEditorError = nil }
+                    .accessibilityIdentifier("halfDayHolidayBookingEditor.ok")
+            } message: {
+                Text(halfDayEditorError ?? "")
+            }
         }
     }
 
@@ -543,7 +582,7 @@ struct HolidayView: View {
                         ForEach(selfBookedApprovedHolidayBookings) { booking in
                             HStack(alignment: .center, spacing: 12) {
                                 VStack(alignment: .leading, spacing: 4) {
-                                    Text("\(booking.startDate.formatted(date: .abbreviated, time: .omitted)) – \(booking.endDate.formatted(date: .abbreviated, time: .omitted))")
+                                    Text("\(booking.startDate.organizationText(date: .abbreviated, time: .omitted)) – \(booking.endDate.organizationText(date: .abbreviated, time: .omitted))")
                                         .font(.subheadline.weight(.semibold))
                                         .foregroundStyle(HolidayChrome.ink)
                                     Text(booking.timeSlot.rawValue)
@@ -637,6 +676,11 @@ struct HolidayView: View {
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(AnnualLeavePalette.red)
                     .accessibilityIdentifier("leave.adjustmentsError")
+            } else if let message = holidayProfileUser?.detailsHereError {
+                Text(message)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(AnnualLeavePalette.red)
+                    .accessibilityIdentifier("leave.detailsError")
             } else if let summary = annualLeaveSummary {
                 // The person's own balance: they may see their own employment type.
                 AnnualLeaveBalanceHero(summary: summary, pendingCaption: "Yours awaiting")
@@ -873,6 +917,7 @@ struct HolidayView: View {
                     .foregroundStyle(.white)
                     .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
             }
+            .disabled(holidayStore.isDeciding(request))
             // RULEBOOK §2: annual leave approval is online only.
             .onlineOnly(isOnline: smartCache.isOnline)
         }
@@ -902,6 +947,7 @@ struct HolidayView: View {
                     } label: {
                         Image(systemName: "chevron.left").frame(width: 36, height: 36)
                     }
+                    .accessibilityLabel("Previous month")
                     .accessibilityIdentifier("leave.back2")
                     .buttonStyle(.plain)
                     Spacer()
@@ -914,6 +960,7 @@ struct HolidayView: View {
                     } label: {
                         Image(systemName: "chevron.right").frame(width: 36, height: 36)
                     }
+                    .accessibilityLabel("Next month")
                     .accessibilityIdentifier("leave.chevronRight")
                     .buttonStyle(.plain)
                 }
@@ -1038,7 +1085,7 @@ struct HolidayView: View {
     }
 
     private func teamDayLabel(date: Date, leave: [TeamLeaveEntry], block: AnnualLeaveDayBlockReason?) -> String {
-        let spoken = date.formatted(date: .long, time: .omitted)
+        let spoken = date.organizationText(date: .long, time: .omitted)
         if !leave.isEmpty {
             let names = leave.map { $0.pending ? "\($0.name) (pending)" : $0.name }.joined(separator: ", ")
             return "\(spoken), \(names) on leave"
@@ -1339,7 +1386,7 @@ struct HolidayView: View {
         return teamPeople.first { $0.operativeId == oid }
     }
 
-    private func teamBalance(for person: AnnualLeavePerson) -> (remaining: Double?, allowance: Double, taken: Double, hasAllowance: Bool, used: Double)? {
+    private func teamBalance(for person: AnnualLeavePerson, on day: Date = Date()) -> (remaining: Double?, allowance: Double, taken: Double, hasAllowance: Bool, used: Double)? {
         guard let user = teamUser(for: person) else { return nil }
         // Review r306 #2 / #9: no figure until this person's pay record and adjustments have loaded.
         let ownerIds = RulebookPeople.ownerIds(for: user, users: userStore.organizationUsers)
@@ -1352,7 +1399,7 @@ struct HolidayView: View {
             startMonth: user.annualLeaveYearStartMonth,
             endMonth: user.annualLeaveYearEndMonth,
             carriesOver: user.annualLeaveCarriesOver,
-            referenceDate: Date(),
+            referenceDate: day,
             calendar: calendar,
             annualLeaveEnabled: user.annualLeaveEnabled,
             orgDaysPerYear: org.daysPerYear,
@@ -1381,7 +1428,9 @@ struct HolidayView: View {
     }
 
     private func remainingAfterNote(for request: HolidayBooking, person: AnnualLeavePerson?) -> String? {
-        guard let person, let balance = teamBalance(for: person), balance.hasAllowance else { return nil }
+        // RULEBOOK 1.201.0 §9: the leave year the request is in, not today's.
+        let day = OrganizationRulebookContext.date(fromDayKey: request.startDayKey) ?? Date()
+        guard let person, let balance = teamBalance(for: person, on: day), balance.hasAllowance else { return nil }
         let days = AnnualLeaveDateFormat.leaveDays(request)
         // RULEBOOK 1.40.0: from `annualLeaveBalance.remaining`, which already takes pending requests off — approving a
         // pending request leaves it unchanged; accepting a cancellation gives the days back.
@@ -1596,6 +1645,7 @@ struct HolidayView: View {
                     .font(.title3)
                     .frame(width: 44, height: 44)
             }
+                .accessibilityLabel("Previous month")
                 .accessibilityIdentifier("leave.back3")
             Spacer()
             Text(monthYearString(displayedMonth))
@@ -1611,6 +1661,7 @@ struct HolidayView: View {
                     .font(.title3)
                     .frame(width: 44, height: 44)
             }
+                .accessibilityLabel("Next month")
                 .accessibilityIdentifier("leave.chevronRight2")
         }
         .foregroundStyle(HolidayChrome.accent)
@@ -1684,7 +1735,12 @@ struct HolidayView: View {
                 bankHolidayAlertTitle = "Already booked"
                 bankHolidayTooltip = "This day already has annual leave on it."
             case .approvedHalf(let b), .pendingHalf(let b):
-                halfDayBookingEditor = b
+                if maySlotChange(b) {
+                    halfDayBookingEditor = b
+                } else {
+                    bankHolidayAlertTitle = "Already booked"
+                    bankHolidayTooltip = "This day already has annual leave on it."
+                }
             case .none:
                 let sod = calendar.startOfDay(for: day)
                 if selectedDates.contains(sod) {
@@ -1726,7 +1782,7 @@ struct HolidayView: View {
     }
 
     private func dayAccessibilityLabel(date: Date, dayKind: CalendarDayKind, blockReason: AnnualLeaveDayBlockReason?, isSelected: Bool) -> String {
-        let spoken = date.formatted(date: .long, time: .omitted)
+        let spoken = date.organizationText(date: .long, time: .omitted)
         if isSelected {
             let slot = selectedDaySlots[date] ?? .fullDay
             return "\(spoken), selected, \(slot.rawValue)"
@@ -1774,20 +1830,25 @@ struct HolidayView: View {
 
     /// Validates selected calendar days + duration against current/pending usage (per leave year).
     private func allowanceViolationForProposedSelection(_ startOfDays: Set<Date>) -> String? {
-        guard let u = holidayProfileUser else { return nil }
-        let sorted = startOfDays.sorted()
-        guard !sorted.isEmpty else { return nil }
-        return AnnualLeavePolicy.validateProposedDaySlots(
+        guard !startOfDays.isEmpty, let u = holidayProfileUser, !u.detailsNotReadHere, leaveFiguresLoaded(for: u) else { return nil }
+        return AnnualLeavePolicy.requestWarning(
             daySlots: Dictionary(startOfDays.map { day in
                 (day, selectedDaySlots[day] ?? selectedHolidayTimeSlot)
             }, uniquingKeysWith: { first, _ in first }),
             bookings: holidayStore.myBookings(account: u, operatives: operativeStore.allOperatives, operativeId: currentOperative?.id),
-            daysPerYear: u.annualLeaveDaysPerYear,
-            startMonth: u.annualLeaveYearStartMonth,
-            endMonth: u.annualLeaveYearEndMonth,
-            carriesOver: u.annualLeaveCarriesOver,
-            employmentStartDayKey: u.employmentStartDate,
-            calendar: calendar
+            inputs: leaveAllowanceInputs(for: u)
+        )
+    }
+
+    /// The figure under the picked days (`leavePicksAfter`), from what `allowanceViolationForProposedSelection` reads.
+    private func remainingAfterSelection(_ startOfDays: Set<Date>) -> (text: String, over: Bool)? {
+        guard !startOfDays.isEmpty, let u = holidayProfileUser, !u.detailsNotReadHere, leaveFiguresLoaded(for: u) else { return nil }
+        return AnnualLeavePolicy.remainingAfter(
+            daySlots: Dictionary(startOfDays.map { day in
+                (day, selectedDaySlots[day] ?? selectedHolidayTimeSlot)
+            }, uniquingKeysWith: { first, _ in first }),
+            bookings: holidayStore.myBookings(account: u, operatives: operativeStore.allOperatives, operativeId: currentOperative?.id),
+            inputs: leaveAllowanceInputs(for: u)
         )
     }
 
@@ -1811,6 +1872,10 @@ struct HolidayView: View {
             return
         }
 
+        // The days as counted above the button: one AM is 0.5 days.
+        let daysText = AnnualLeaveDateFormat.dayCount(selectedDays.reduce(0.0) { sum, day in
+            sum + (selectedDaySlots[calendar.startOfDay(for: day)] ?? selectedHolidayTimeSlot).dayValue
+        })
         isSaving = true
         errorMessage = nil
         Feedback.prepare()
@@ -1863,7 +1928,7 @@ struct HolidayView: View {
                     }
                     let requestPending = created.contains { holidayStore.isPendingSync($0) }
                     await MainActor.run {
-                        successMessage = "Annual leave request submitted for \(selectedDays.count) day\(selectedDays.count == 1 ? "" : "s")."
+                        successMessage = "Annual leave request submitted for \(daysText)."
                         showSuccess = true
                         Feedback.play(FeedbackDecision.leaveEvent(pendingSync: requestPending, success: .leaveRequested))
                     }
@@ -1906,9 +1971,9 @@ struct HolidayView: View {
                     let savedPending = created.contains { holidayStore.isPendingSync($0) }
                     await MainActor.run {
                         if isManagerRequestMode {
-                            successMessage = "Annual leave request submitted for \(selectedDays.count) day\(selectedDays.count == 1 ? "" : "s")."
+                            successMessage = "Annual leave request submitted for \(daysText)."
                         } else {
-                            successMessage = "Annual leave booked for \(selectedDays.count) day\(selectedDays.count == 1 ? "" : "s")."
+                            successMessage = "Annual leave booked for \(daysText)."
                         }
                         showSuccess = true
                         // Owner decision 5: approved leave saved directly plays leaveBooked; a request leaveRequested.
@@ -1936,8 +2001,7 @@ struct HolidayView: View {
     private var submitButton: some View {
         let sorted = selectedDates.sorted()
         let total = sorted.reduce(0.0) { $0 + (selectedDaySlots[$1] ?? .fullDay).dayValue }
-        let showsRemaining = annualLeaveSummary?.hasAllowance == true
-        let remainingAfter = (annualLeaveSummary?.remainingDays ?? 0) - total
+        let remainingAfter = remainingAfterSelection(selectedDates)
         return VStack(alignment: .leading, spacing: 12) {
             if !sorted.isEmpty {
                 FlowDayChips(
@@ -1955,14 +2019,15 @@ struct HolidayView: View {
                     Text(AnnualLeaveDateFormat.dayCount(total))
                         .font(.headline)
                     Spacer()
-                    if showsRemaining {
+                    if let remainingAfter {
                         VStack(alignment: .trailing, spacing: 2) {
                             Text("Remaining after")
                                 .font(.caption)
                                 .foregroundStyle(AnnualLeavePalette.ink3)
-                            Text(AnnualLeavePolicy.formatAllowanceDays(remainingAfter))
+                            Text(remainingAfter.text)
                                 .font(.headline)
-                                .foregroundStyle(remainingAfter < -0.001 ? AnnualLeavePalette.red : AnnualLeavePalette.ink)
+                                .multilineTextAlignment(.trailing)
+                                .foregroundStyle(remainingAfter.over ? AnnualLeavePalette.red : AnnualLeavePalette.ink)
                         }
                     }
                 }
@@ -2051,7 +2116,7 @@ struct HolidayView: View {
     }
 
     private func approveRequest(_ request: HolidayBooking) {
-        guard let uid = firebaseBackend.currentUser?.uid, canDecide(request) else { return }
+        guard let uid = firebaseBackend.currentUser?.uid, canDecide(request), holidayStore.beginDecision(request) else { return }
         Task {
             if request.cancellationRequestedAt != nil {
                 let removed = await holidayStore.deleteBooking(request)
@@ -2064,13 +2129,12 @@ struct HolidayView: View {
                     return
                 }
                 let approverName = userStore.currentUser?.fullName ?? userStore.currentUser?.email ?? "Manager"
-                if let ownerId = request.userId {
-                    await notificationService.notifyAnnualLeaveCancelledByManager(
-                        userId: ownerId,
-                        booking: request,
-                        managerName: approverName
-                    )
-                }
+                await notificationService.notifyAnnualLeaveCancellationAnswered(
+                    requesterUserId: AnnualLeaveApproval.noticeUserId(
+                        for: request, users: userStore.organizationUsers, operatives: operativeStore.allOperatives
+                    ),
+                    booking: request, accepted: true, decidedByName: approverName
+                )
                 await notifyPeerLineManagers(
                     for: request,
                     actorUserId: uid,
@@ -2081,6 +2145,12 @@ struct HolidayView: View {
             } else {
                 let result = await holidayStore.approveBooking(request, approvedByUserId: uid)
                 Feedback.play(result, success: .leaveApproved)
+                // Not saved (somebody else was first, or no answer): nobody is told of a decision.
+                if case .refused(let message) = result {
+                    errorMessage = message
+                    showError = true
+                    return
+                }
             }
             let approverName = userStore.currentUser?.fullName ?? userStore.currentUser?.email ?? "Admin"
             await notifyDecision(to: request, approved: true, decidedByName: approverName)
@@ -2127,7 +2197,7 @@ struct HolidayView: View {
     }
 
     private func declineRequest(_ request: HolidayBooking, reason: String = "") {
-        guard let uid = firebaseBackend.currentUser?.uid, canDecide(request) else { return }
+        guard let uid = firebaseBackend.currentUser?.uid, canDecide(request), holidayStore.beginDecision(request) else { return }
         if request.cancellationRequestedAt != nil {
             refuseCancellation(request, actorUserId: uid)
             return
@@ -2135,6 +2205,11 @@ struct HolidayView: View {
         Task {
             let result = await holidayStore.rejectBooking(request, rejectedByUserId: uid, reason: reason)
             Feedback.play(result, success: .leaveDeclined)
+            if case .refused(let message) = result {
+                errorMessage = message
+                showError = true
+                return
+            }
             let approverName = userStore.currentUser?.fullName ?? userStore.currentUser?.email ?? "Admin"
             await notifyDecision(to: request, approved: false, decidedByName: approverName, reason: reason)
             await notifyPeerLineManagers(
@@ -2152,17 +2227,18 @@ struct HolidayView: View {
         Task {
             guard await holidayStore.refuseCancellation(request) else {
                 Feedback.play(.actionRefused)
+                errorMessage = holidayStore.errorMessage ?? HolidayStore.notSavedMessage
+                showError = true
                 return
             }
             Feedback.play(FeedbackDecision.leaveEvent(pendingSync: holidayStore.isPendingSync(request), success: .leaveDeclined))
             let approverName = userStore.currentUser?.fullName ?? userStore.currentUser?.email ?? "Manager"
-            if let ownerId = request.userId {
-                await notificationService.notifyAnnualLeaveCancellationRefused(
-                    userId: ownerId,
-                    booking: request,
-                    decidedByName: approverName
-                )
-            }
+            await notificationService.notifyAnnualLeaveCancellationAnswered(
+                requesterUserId: AnnualLeaveApproval.noticeUserId(
+                    for: request, users: userStore.organizationUsers, operatives: operativeStore.allOperatives
+                ),
+                booking: request, accepted: false, decidedByName: approverName
+            )
             await notifyPeerLineManagers(
                 for: request,
                 actorUserId: actorUserId,
@@ -2231,6 +2307,19 @@ struct HolidayView: View {
         )
     }
 
+    /// `ownLeaveSlotChangeAllowed`: an approved half day the person may not change says it is booked, as a full day does. A
+    /// script without the rule (before 1.198.0) opens the editor as before.
+    private func maySlotChange(_ booking: HolidayBooking) -> Bool {
+        guard let viewer = userStore.displayUser else { return true }
+        return CanonicalBusinessEngine.ownLeaveSlotChangeAllowed(
+            status: booking.status.rawValue,
+            userId: booking.userId,
+            operativeId: booking.operativeIdRaw,
+            selfBooks: canShowSelfServeBookedAnnualLeave,
+            viewer: RulebookPeople.person(viewer)
+        ) ?? true
+    }
+
     private func leaveRowAction(for booking: HolidayBooking) -> (() -> Void)? {
         switch ownLeaveAction(for: booking) {
         case .remove: return { pendingOwnRemoval = booking }
@@ -2284,16 +2373,20 @@ struct HolidayView: View {
         guard let uid = firebaseBackend.currentUser?.uid else { return }
         Task {
             holidayStore.errorMessage = nil
-            await holidayStore.requestCancellation(booking, by: uid)
+            let requestedAt = await holidayStore.requestCancellation(booking, by: uid)
             guard holidayStore.errorMessage == nil else {
+                errorMessage = holidayStore.errorMessage
+                showError = true
                 Feedback.play(.actionRefused)
                 return
             }
             // Owner decision 5: a cancellation request plays "saved" (Pending sync: the queued tick).
             Feedback.play(FeedbackDecision.leaveEvent(pendingSync: holidayStore.isPendingSync(booking), success: .leaveEdited))
             // Approvers are told now, or once the outbox confirms a request made offline (§2).
+            var notice = leaveNotice(for: booking, requesterUserId: uid, requesterName: requesterName(for: booking), cancellation: true)
+            notice.cancellationRequestedAt = requestedAt
             await notificationService.notifyHolidayRequestSubmittedWhenSynced(
-                leaveNotice(for: booking, requesterUserId: uid, requesterName: requesterName(for: booking), cancellation: true),
+                notice,
                 pendingSync: holidayStore.isPendingSync(booking)
             )
         }
@@ -2360,10 +2453,11 @@ enum OwnLeaveLists {
 /// The leave beside a request in "Also off".
 enum LeaveAlsoOff {
     /// Approved leave on the request's dates. RULEBOOK §9 (register 23 Dec): leave with a cancellation still waiting is
-    /// approved leave until the cancellation is agreed, so it counts.
+    /// approved leave until the cancellation is agreed, so it counts. The dates are the leave days of both
+    /// (`leaveRecordDayKeys`, as `leaveAlsoOff` compares them): a weekend or bank holiday inside both is not one.
     static func counts(_ booking: HolidayBooking, beside request: HolidayBooking) -> Bool {
-        booking.id != request.id && booking.status == .approved &&
-            booking.startDate <= request.endDate && booking.endDate >= request.startDate
+        guard booking.id != request.id, booking.status == .approved else { return false }
+        return !Set(LeaveRecordDays.dayKeys(for: request)).isDisjoint(with: LeaveRecordDays.dayKeys(for: booking))
     }
 }
 
@@ -2473,14 +2567,9 @@ struct HolidayRowView: View {
     }
 
     private var statusText: String {
-        if booking.cancellationRequestedAt != nil {
-            return "Cancellation requested"
-        }
-        switch booking.status {
-        case .pending: return "Pending approval"
-        case .approved: return "Approved"
-        case .rejected: return "Rejected"
-        }
+        CanonicalBusinessEngine.leaveRowStatusText(
+            status: booking.status, cancellationRequested: booking.cancellationRequestedAt != nil
+        )
     }
 
     private var statusColor: Color {
@@ -2497,6 +2586,8 @@ struct HolidayRequestRowView: View {
     let requesterName: String
     let conflictingApprovedOperatives: [String]
     let canApprove: Bool
+    /// A decision waits for its answer (`HolidayStore.isDeciding`): both buttons are off.
+    var isDeciding = false
     let onApprove: () -> Void
     let onDecline: () -> Void
     @EnvironmentObject private var smartCache: SmartCacheService
@@ -2514,6 +2605,7 @@ struct HolidayRequestRowView: View {
                         Image(systemName: "exclamationmark.triangle.fill")
                             .foregroundColor(.orange)
                     }
+                        .accessibilityLabel("Annual leave overlap")
                         .accessibilityIdentifier("holidayRequestRow.exclamationmarkTriangleFill")
                 }
             }
@@ -2551,10 +2643,11 @@ struct HolidayRequestRowView: View {
                     }
                         .accessibilityIdentifier("holidayRequestRow.decline")
                 }
+                .disabled(isDeciding)
                 // RULEBOOK §2: annual leave approval is online only.
                 .onlineOnly(isOnline: smartCache.isOnline)
             } else {
-                Text("Pending approval")
+                Text(CanonicalBusinessEngine.leaveRowStatusText(status: .pending, cancellationRequested: false))
                     .font(.caption)
                     .foregroundColor(.orange)
             }

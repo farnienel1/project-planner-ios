@@ -255,6 +255,15 @@ struct ManageUserChevronRow: View {
 struct ManageUserDayRateEditRow: View {
     @Binding var dayRateText: String
     let currencySymbol: String
+    /// The stored pay basis: the amount on the field is per hour, and saving it keeps it per hour. Nil while the person's
+    /// pay is still being read.
+    let isHourly: Bool?
+
+    /// Never "Day rate" for somebody whose pay is not known yet: they can be paid by the hour.
+    static func label(isHourly: Bool?) -> String {
+        guard let isHourly else { return "Pay rate" }
+        return isHourly ? "Hourly rate" : "Day rate"
+    }
 
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
@@ -264,7 +273,7 @@ struct ManageUserDayRateEditRow: View {
                 foreground: ManageUserProfilePalette.chipCoralFg
             )
             VStack(alignment: .leading, spacing: 4) {
-                Text("Day rate")
+                Text(Self.label(isHourly: isHourly))
                     .font(.system(size: 11))
                     .foregroundStyle(ManageUserProfilePalette.textSecondary)
                 HStack(spacing: 4) {
@@ -273,7 +282,7 @@ struct ManageUserDayRateEditRow: View {
                         .foregroundStyle(ManageUserProfilePalette.textSecondary)
                     TextField("Leave blank if not set", text: $dayRateText)
                         .accessibilityIdentifier("manageUserDayRateEdit.leaveBlankIfNotSet")
-                        .keyboardType(.decimalPad)
+                        .keyboardType(.money)
                         .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(ManageUserProfilePalette.textPrimary)
                 }

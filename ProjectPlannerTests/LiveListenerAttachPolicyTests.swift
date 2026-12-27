@@ -90,6 +90,24 @@ final class LiveListenerAttachPolicyTests: XCTestCase {
         XCTAssertEqual(clock.lastServerSnapshotAt(key: "operatives", organizationId: "ORG"), t0)
     }
 
+    /// What a saved overtime report's check asks of the organisation document and the people lists: an answer to a
+    /// listener attached before the last one does not count.
+    func testOnlyTheServersAnswerToTheListenerAttachedNowCounts() {
+        let clock = LiveListenerClock()
+        func answered() -> Bool { clock.serverHasAnswered(key: "users", organizationId: "ORG") }
+        XCTAssertFalse(answered(), "nothing is attached")
+        clock.markAttached(key: "users", organizationId: "org", at: t0)
+        XCTAssertFalse(answered(), "only the phone's own copy so far")
+        clock.markServerSnapshot(key: "users", organizationId: "org", at: t0.addingTimeInterval(1))
+        XCTAssertTrue(answered())
+        XCTAssertFalse(clock.serverHasAnswered(key: "users", organizationId: "other"), "never another company's answer")
+        clock.markAttached(key: "users", organizationId: "org", at: t0.addingTimeInterval(2))
+        XCTAssertFalse(answered(), "attached again: the earlier answer is over")
+        clock.markServerSnapshot(key: "users", organizationId: "org", at: t0.addingTimeInterval(3))
+        _ = clock.markFailed(key: "users", organizationId: "org")
+        XCTAssertFalse(answered(), "a failed listener is not attached")
+    }
+
     // MARK: part 2 — organisation settings, single documents, planned listeners
 
     func testARetryAttachesOnlyWhileTheSameOrganisationIsOpenAndSignedIn() {

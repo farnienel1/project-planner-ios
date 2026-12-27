@@ -258,7 +258,10 @@ enum StorageUploadPolicy {
                 maxBytes: maxBytes(for: family),
                 initialQuality: initialQuality,
                 encodeFailedMessage: encodeFailedMessage,
-                oversizedMessage: oversizedMessage
+                oversizedMessage: oversizedMessage,
+                // RULEBOOK 1.187.0 (165) `PROFILE_PHOTO_PHONE_REDRAW`: a profile photo is the website's size.
+                maxPixelDimension: family == .profilePhoto
+                    ? CGFloat(CanonicalBusinessEngine.profilePhotoMaxLongEdge) : photoMaxPixelDimension
             )
         }
         let objectName: String
@@ -322,17 +325,18 @@ enum StorageUploadPolicy {
         bitmapCopy(image, opaque: true, maxPixelDimension: photoMaxPixelDimension).jpegData(compressionQuality: compressionQuality)
     }
 
-    /// JPEG drawn on white (no EXIF / GPS), at most 2560 px, aiming at about 2.5 MB (`photoTargetBytes`) and never over
+    /// JPEG drawn on white (no EXIF / GPS), at most 2560 px (`maxPixelDimension`), aiming at about 2.5 MB (`photoTargetBytes`) and never over
     /// `maxBytes`.
     static func jpegDataFittingUploadLimit(
         _ image: UIImage,
         maxBytes: Int,
         initialQuality: CGFloat,
         encodeFailedMessage: String,
-        oversizedMessage: String
+        oversizedMessage: String,
+        maxPixelDimension: CGFloat = photoMaxPixelDimension
     ) throws -> Data {
         let target = min(maxBytes, photoTargetBytes)
-        let stripped = bitmapCopy(image, opaque: true, maxPixelDimension: photoMaxPixelDimension)
+        let stripped = bitmapCopy(image, opaque: true, maxPixelDimension: maxPixelDimension)
         var smallestSoFar: Data?
         func consider(_ data: Data?) -> Data? {
             guard let data else { return nil }
@@ -600,6 +604,14 @@ extension StorageUploadPolicy {
                 (line as NSString).draw(at: origin, withAttributes: attributes)
             }
         }
+    }
+
+    /// RULEBOOK 1.187.0 (point 106): a task's proof photo with the day and time it was taken, in the company's time zone, drawn
+    /// as on a claim photo. The photo itself when the script did not answer.
+    static func stampedProofPhoto(_ image: UIImage, takenAt: Date) -> UIImage {
+        guard let stamp = CanonicalBusinessEngine.claimEvidencePhotoStampText(at: takenAt) else { return image }
+        let longest = max(image.size.width * image.scale, image.size.height * image.scale)
+        return stampedClaimPhoto(image, longEdge: min(longest, photoMaxPixelDimension), stamp: stamp)
     }
 
     /// Web `auditPhotoStampLayout` (a drawing helper, not a rule): the stamp on one line when it fits at 8–14 px,

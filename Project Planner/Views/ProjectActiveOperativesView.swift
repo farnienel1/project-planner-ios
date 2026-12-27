@@ -144,7 +144,7 @@ struct ProjectActiveOperativesView: View {
                     .font(.caption)
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
-                Text("\(summary.firstDate.formatted(date: .abbreviated, time: .omitted)) – \(summary.lastDate.formatted(date: .abbreviated, time: .omitted))")
+                Text("\(summary.firstDate.organizationText(date: .abbreviated, time: .omitted)) – \(summary.lastDate.organizationText(date: .abbreviated, time: .omitted))")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -253,7 +253,7 @@ private struct ProjectBookedPersonHistoryView: View {
                 } else {
                     ForEach(dayRows) { row in
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(row.date.formatted(date: .complete, time: .omitted))
+                            Text(row.date.organizationText(date: .complete, time: .omitted))
                                 .font(.subheadline.weight(.semibold))
                             Text(row.scheduleLabel)
                                 .font(.caption)

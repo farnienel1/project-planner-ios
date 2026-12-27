@@ -84,6 +84,12 @@ class BookingStore: ObservableObject {
     private var smartCache: SmartCacheService?
     private var cancellables = Set<AnyCancellable>()
     private var pendingReloadAfterCurrentLoad = false
+    /// Asked for during launch while the launch's own load was out (`BookingFollowUpLoad`).
+    private var askedDuringLaunch = false
+    /// The signal came back while a load was out: it is read again if that load fails (`signalReturned`).
+    private var reloadIfCurrentLoadFails = false
+    /// How many whole lists the server has sent over the live connection (`BookingListReads.shown`).
+    private var liveServerSnapshots = 0
     
     init(persistenceService: PersistenceService? = nil) {
         self.persistenceService = persistenceService ?? PersistenceService()
@@ -315,7 +321,8 @@ class BookingStore: ObservableObject {
     func loadData() {
         if isLoading {
             if firebaseBackend?.isBootstrappingOrgDataLoad == true {
-                print("🔥🔥🔥 DEBUG: BookingStore loadData ignored (already loading during bootstrap); not queueing follow-up")
+                print("🔥🔥🔥 DEBUG: BookingStore loadData ignored (already loading during bootstrap); only other days are read afterwards")
+                askedDuringLaunch = true
                 return
             }
             pendingReloadAfterCurrentLoad = true
@@ -329,26 +336,24 @@ class BookingStore: ObservableObject {
         serverCoverage = nil
         let loadingOrganizationId = firebaseBackend?.currentOrganization?.firestoreDocumentId
         let epoch = discardEpoch
+        let liveSnapshotsAtStart = liveServerSnapshots
 
         Task { @MainActor in
+            var answered: BookingServerCoverage?
             defer {
                 // A load from before a discard leaves the reset store alone.
                 if self.discardEpoch == epoch {
                     self.isLoading = false
                     self.finishedLoadOrganizationId = loadingOrganizationId
-                    if self.pendingReloadAfterCurrentLoad {
-                        self.pendingReloadAfterCurrentLoad = false
-                        if self.firebaseBackend?.hasBootstrappedOrgDataLoad == true,
-                           self.firebaseBackend?.isBootstrappingOrgDataLoad != true {
-                            self.loadData()
-                        }
-                    }
+                    self.followUp(answered: answered, epoch: epoch)
                 }
             }
             do {
                 firebaseBackend?.prepareLaunchScheduleQueryIfNeeded()
                 if bookings.isEmpty, firebaseBackend?.isAuthenticated != true {
-                    let visible = bookingsInsideLaunchWindow(try? await persistenceService.loadBookingData())
+                    let copy = bookingsInsideLaunchWindow(try? await persistenceService.loadBookingData())
+                    guard self.discardEpoch == epoch else { return }
+                    let visible = withQueuedChanges(copy)
                     if !visible.isEmpty {
                         bookings = visible
                         print("🔥🔥🔥 DEBUG: BOOKINGS_RESTORED \(visible.count) from disk before fetch")
@@ -378,27 +383,33 @@ class BookingStore: ObservableObject {
                         readAuthoritative: read.authoritative,
                         listener: self.listenerAuthority
                     )
-                    if firebaseBackend.suppressStaleOrganizationCache {
-                        self.bookings = firebaseBookings
-                        self.smartCache?.cacheBookings(firebaseBookings)
-                    } else if firebaseBookings.isEmpty && !self.bookings.isEmpty {
-                        print("🔥🔥🔥 DEBUG: Remote returned 0 bookings, preserving \(self.bookings.count) in-memory bookings")
-                    } else if firebaseBookings.isEmpty {
-                        let cached = self.bookingsInsideLaunchWindow(try? await persistenceService.loadBookingData())
-                        if !cached.isEmpty {
-                            self.bookings = cached
-                            print("🔥🔥🔥 DEBUG: Remote returned 0 bookings, restored \(cached.count) from disk")
-                        } else {
-                            self.bookings = firebaseBookings
-                        }
-                    } else {
-                        self.bookings = firebaseBookings
-                        self.smartCache?.cacheBookings(firebaseBookings)
-                        // A windowed launch must not replace the on-disk archive with only recent rows.
-                        if queryStart == nil {
+                    let asked = BookingServerCoverage(organizationId: organizationId, fromDate: queryStart)
+                    switch BookingListReads.shown(
+                        answerIsEmpty: firebaseBookings.isEmpty,
+                        authoritative: read.authoritative,
+                        newCompany: firebaseBackend.suppressStaleOrganizationCache,
+                        listenerAnsweredSince: !self.bookings.isEmpty && self.liveWindow == asked
+                            && self.liveServerSnapshots != liveSnapshotsAtStart
+                    ) {
+                    case .answer:
+                        // RULEBOOK §2: whatever is shown has this phone's waiting changes on it, as the live list has.
+                        self.bookings = self.withQueuedChanges(firebaseBookings)
+                        self.smartCache?.cacheBookings(self.bookings)
+                        if firebaseBookings.isEmpty {
+                            if read.authoritative {
+                                self.clearPhoneCopy(from: queryStart, organizationId: organizationId, epoch: epoch)
+                            }
+                        } else if queryStart == nil, !firebaseBackend.suppressStaleOrganizationCache, self.phoneCopyIsOf(organizationId) {
+                            // A windowed launch must not replace the on-disk archive with only recent rows.
                             Task { try? await persistenceService.saveBookingData(bookings: firebaseBookings) }
                         }
+                    case .screen:
+                        break
+                    case .noAnswer:
+                        await self.showWithoutAnswer(organizationId: organizationId, epoch: epoch)
+                        guard self.discardEpoch == epoch else { return }
                     }
+                    answered = asked
                     self.lastLoadFailed = false
                     self.startLiveUpdates(organizationId: organizationId, startingOn: queryStart)
                     
@@ -410,7 +421,9 @@ class BookingStore: ObservableObject {
                     print("🔥🔥🔥 DEBUG: Firebase backend: \(firebaseBackend != nil)")
                     print("🔥🔥🔥 DEBUG: Authenticated: \(firebaseBackend?.isAuthenticated ?? false)")
                     print("🔥🔥🔥 DEBUG: Organization: \(firebaseBackend?.currentOrganization?.name ?? "nil")")
-                    let bookings = self.bookingsInsideLaunchWindow(try? await persistenceService.loadBookingData())
+                    let copy = self.bookingsInsideLaunchWindow(try? await persistenceService.loadBookingData())
+                    guard self.discardEpoch == epoch else { return }
+                    let bookings = self.withQueuedChanges(copy)
                     if !bookings.isEmpty || self.bookings.isEmpty {
                         self.bookings = bookings
                     }
@@ -424,16 +437,95 @@ class BookingStore: ObservableObject {
                 self.serverCoverage = nil
                 NSLog("BOOKINGS_LOAD_FAILED error=%@", error.localizedDescription)
                 if firebaseBackend?.suppressStaleOrganizationCache == true {
-                    self.bookings = []
+                    self.bookings = self.withQueuedChanges([])
                 } else {
-                // Fallback to local cache when Firebase denies/ fails so operative visibility does not fully disappear.
-                let cached = self.bookingsInsideLaunchWindow(try? await self.persistenceService.loadBookingData())
-                if !cached.isEmpty {
-                    self.bookings = cached
-                    print("🔥🔥🔥 DEBUG: Loaded \(cached.count) cached bookings after Firebase error")
-                }
+                    // Fallback to local cache when Firebase denies/ fails so operative visibility does not fully disappear.
+                    await self.showWithoutAnswer(organizationId: loadingOrganizationId, epoch: epoch)
                 }
             }
+        }
+    }
+
+    /// `list` with this phone's waiting changes laid over it (RULEBOOK §2), as `ManagerScheduleStore.withQueuedChanges`.
+    private func withQueuedChanges(_ list: [Booking]) -> [Booking] {
+        guard let organizationId = firebaseBackend?.resolvedOrganizationIdForOfflineWrites() else { return list }
+        let pending = OfflineOutboxStore.shared.pendingLabourBookings(organizationId: organizationId)
+        return Self.overlayingPendingOutbox(list, pendingSaves: pending.saves, pendingDeletes: pending.deletedIds)
+    }
+
+    /// The server did not answer: what is on screen stays, or the copy on this phone when nothing was read yet
+    /// (`BookingListReads.withoutAnswer`), with the waiting changes on it.
+    private func showWithoutAnswer(organizationId: String?, epoch: Int) async {
+        let copy = bookingsInsideLaunchWindow(try? await persistenceService.loadBookingData())
+        guard discardEpoch == epoch, organizationId == nil || phoneCopyIsOf(organizationId) else { return }
+        let list = withQueuedChanges(BookingListReads.withoutAnswer(
+            screen: bookings, loaded: liveWindow, organizationId: organizationId, phoneCopy: copy
+        ))
+        guard !Self.sameBookings(list, bookings) else { return }
+        bookings = list
+        print("🔥🔥🔥 DEBUG: BOOKINGS_WITHOUT_ANSWER showing \(list.count) (copy on this phone \(copy.count))")
+    }
+
+    /// The server said that there are no bookings from `start` on: the copy on this phone says so too, or a deleted
+    /// booking would come back from it. The days before `start` were not asked for and stay.
+    private func clearPhoneCopy(from start: Date?, organizationId: String, epoch: Int) {
+        Task { @MainActor in
+            guard phoneCopyIsOf(organizationId), let copy = try? await persistenceService.loadBookingData() else { return }
+            let kept = BookingListReads.phoneCopyAfterNone(copy, askedFrom: start)
+            guard kept.count != copy.count, discardEpoch == epoch, phoneCopyIsOf(organizationId) else { return }
+            try? await persistenceService.saveBookingData(bookings: kept)
+        }
+    }
+
+    /// The copy on this phone is kept per remembered company; during a company switch that is already the next one.
+    private func phoneCopyIsOf(_ organizationId: String?) -> Bool {
+        organizationIdsMatch(firebaseBackend?.cachedOrganizationIdString(), organizationId)
+    }
+
+    /// A load that was asked for again while it ran, or that failed after the signal came back (`BookingFollowUpLoad`).
+    private func followUp(answered: BookingServerCoverage?, epoch: Int) {
+        let askedMeanwhile = pendingReloadAfterCurrentLoad || (reloadIfCurrentLoadFails && lastLoadFailed)
+        let askedDuringLaunch = askedDuringLaunch
+        pendingReloadAfterCurrentLoad = false
+        self.askedDuringLaunch = false
+        reloadIfCurrentLoadFails = false
+        guard let firebaseBackend else { return }
+        switch BookingFollowUpLoad.decide(
+            askedMeanwhile: askedMeanwhile,
+            askedDuringLaunch: askedDuringLaunch,
+            launched: firebaseBackend.hasBootstrappedOrgDataLoad,
+            launching: firebaseBackend.isBootstrappingOrgDataLoad,
+            read: answered,
+            wanted: firebaseBackend.currentOrganization.map {
+                BookingServerCoverage(organizationId: $0.firestoreDocumentId, fromDate: firebaseBackend.scheduleBookingQueryStart())
+            }
+        ) {
+        case .none:
+            break
+        case .now:
+            loadData()
+        case .afterLaunch:
+            Task { @MainActor in
+                while firebaseBackend.isBootstrappingOrgDataLoad { try? await Task.sleep(nanoseconds: 100_000_000) }
+                // A load that began meanwhile reads the days wanted now.
+                guard self.discardEpoch == epoch, !self.isLoading else { return }
+                self.loadData()
+            }
+        }
+    }
+
+    /// The signal is back: a list whose last read failed is read again, once (`BookingSignalReturn`). Without that no
+    /// live connection is attached and nothing would bring the bookings.
+    func signalReturned() {
+        switch BookingSignalReturn.decide(
+            launched: firebaseBackend?.hasBootstrappedOrgDataLoad == true,
+            isLoading: isLoading,
+            lastLoadFailed: lastLoadFailed,
+            listens: liveWindow != nil
+        ) {
+        case .nothing: break
+        case .readAgain: loadData()
+        case .readAgainIfThisFails: reloadIfCurrentLoadFails = true
         }
     }
     
@@ -502,8 +594,8 @@ class BookingStore: ObservableObject {
     /// (RULEBOOK 1.86.0, `booking.replace` allowed offline) it is queued as one outbox item and replayed through
     /// `offlineReplaceReplayDecision` (`OfflineOutboxStore.enqueueReplaceBooking`). `managerBookings`:
     /// the manager schedule bookings on this phone, so a replaced one is resolved from what the person was shown.
-    /// Before it is written the delete's signed-timesheet warning is shown
-    /// (`CanonicalBusinessEngine.bookingDeleteSignedTimesheetWarning`); after it, each replaced booking's overtime line
+    /// Before it is written a replaced booking on a signed timesheet asks first
+    /// (`CanonicalBusinessEngine.bookingReplaceSignedTimesheetQuestion`); after it, each replaced booking's overtime line
     /// reopens (review 1.41 #1, #2). Returns nil when saved, else why nothing was saved.
     func addBookingReplacing(
         _ booking: Booking,
@@ -532,19 +624,17 @@ class BookingStore: ObservableObject {
         guard let firebaseBackend, let organizationId = firebaseBackend.resolvedOrganizationIdForOfflineWrites() else {
             return "This booking could not be saved."
         }
-        if OfflinePolicy.queuesWhileOffline(.replaceBooking, isOnline: smartCache?.isOnline != false) {
+        let offline = OfflinePolicy.queuesWhileOffline(.replaceBooking, isOnline: smartCache?.isOnline != false)
+        if let stopped = await BookingReplaceNotices.stoppedOnSignedTimesheet(
+            targets, organizationId: organizationId, firebaseBackend: firebaseBackend, offline: offline
+        ) { return stopped }
+        if offline {
             // RULEBOOK 1.86.0 §2 / §5: one queued item; the new booking shows "Pending sync", the replaced ones leave.
             if let problem = OfflineOutboxStore.shared.enqueueReplaceBooking(
                 labour: booking, replacing: targets, organizationId: organizationId
             ) {
                 errorMessage = problem
                 return problem
-            }
-            // The delete's signed-timesheet warning, as for an offline delete: read in the background (cache offline),
-            // never holding the save.
-            let warnBackend = firebaseBackend
-            Task { @MainActor in
-                await BookingReplaceNotices.warnIfOnSignedTimesheet(targets, organizationId: organizationId, firebaseBackend: warnBackend)
             }
             BookingReplaceNotices.hideReplacedLocally(targets, organizationId: organizationId)
             let gone = Set(targets.filter { $0.ref.collection == "bookings" }.map { $0.ref.bookingId.lowercased() })
@@ -555,7 +645,6 @@ class BookingStore: ObservableObject {
             ScheduleChangeNotifier.postBookingStoreDidChange()
             return nil
         }
-        await BookingReplaceNotices.warnIfOnSignedTimesheet(targets, organizationId: organizationId, firebaseBackend: firebaseBackend)
         do {
             try await firebaseBackend.createBookingReplacing(labour: booking, replacing: targets, organizationId: organizationId,
                 onLateApply: { BookingReplaceNotices.reopenOvertime(targets, organizationId: organizationId) }
@@ -618,15 +707,18 @@ class BookingStore: ObservableObject {
     
     /// Saves only the fields that changed against the copy on this device (RULEBOOK §1 partial writes). Returns this
     /// edit's own outcome for the feedback sound (guide §4); what is written is unchanged.
+    /// `openedAs`: the booking the form opened with; only what was changed from it is saved
+    /// (`BookingWritePatch.labourEdit`).
     @discardableResult
-    func updateBooking(_ booking: Booking) async -> BookingSaveResult {
-        await updateBookingReturningResult(booking)
+    func updateBooking(_ booking: Booking, openedAs opened: Booking? = nil) async -> BookingSaveResult {
+        await updateBookingReturningResult(booking, openedAs: opened)
     }
 
     /// `updateBooking`, returning what happened to this edit (1.33.1). An edit that changes nothing is `.saved`.
     @discardableResult
     private func updateBookingReturningResult(
         _ booking: Booking,
+        openedAs opened: Booking? = nil,
         organizationId capturedOrganizationId: String? = nil,
         session: BookingWriteSession? = nil
     ) async -> BookingSaveResult {
@@ -637,6 +729,7 @@ class BookingStore: ObservableObject {
         var booking = booking
         booking.date = BookingDay.organizationMidnight(for: booking.date)
         if let index = bookings.firstIndex(where: { $0.id == booking.id }) {
+            if let opened { booking = BookingWritePatch.labourEdit(booking, openedAs: opened, over: bookings[index]) }
             // RULEBOOK 1.138.1 §1: an edit keeps the stored booker (a queued create edited offline still carries it).
             booking.bookedByUserId = bookings[index].bookedByUserId
             // RULEBOOK 1.101.0 §11 `bookingPersonIdForEdit`: an edit that carries a person keeps the stored id unless
@@ -684,9 +777,8 @@ class BookingStore: ObservableObject {
             }
             return result
         }
-        let message = "This booking is no longer on this phone. Close the screen and open it again."
-        errorMessage = message
-        return .refused(message)
+        errorMessage = Self.editedBookingGoneMessage
+        return .refused(Self.editedBookingGoneMessage)
     }
 
     /// `updateBooking`, then this edit's own outcome: saved, queued as Pending sync, or refused (1.33.1). Read from
@@ -698,12 +790,14 @@ class BookingStore: ObservableObject {
     /// state for every booking of a Confirm. Without one, the edit is its own save.
     func updateBookingReportingProblem(
         _ booking: Booking,
+        openedAs opened: Booking? = nil,
         organizationId: String? = nil,
         session: BookingWriteSession? = nil
     ) async -> BookingSaveResult {
         errorMessage = nil
         return await updateBookingReturningResult(
             booking,
+            openedAs: opened,
             organizationId: organizationId,
             session: session ?? BookingWriteSession(organizationId: organizationId)
         )
@@ -723,6 +817,10 @@ class BookingStore: ObservableObject {
             session: session ?? BookingWriteSession(organizationId: organizationId)
         )
     }
+
+    /// An edit of a booking that went while Edit booking was open (deleted on another device): nothing is written, and it
+    /// is never made again as a new booking (`editOfMissingDocumentIsRefused`). Labour and manager schedule alike.
+    static let editedBookingGoneMessage = "This booking is no longer on this phone. Close the screen and open it again."
 
     /// Shown when the organisation changed between Save and the write (1.33.1): nothing is written.
     static let organizationChangedMessage = "You switched company while saving. Nothing was saved — open the booking again."
@@ -762,18 +860,14 @@ class BookingStore: ObservableObject {
         return queuesWhileOffline ? .outbox : .firestore
     }
 
-    /// A queued save the server refused for good (tombstone / cancelled elsewhere): the row goes.
-    /// A refused delete leaves the row to come back from the server listener.
+    /// A queued save the server refused for good, or one the person discarded: this phone's copy goes and the booking is
+    /// read again, so one that is still there is back with the server's values (nothing changed there, so the listener
+    /// has nothing to say). A refused delete leaves the row to come back from the server listener.
     private func dropRefusedBooking(bookingId: String, operation: String?) {
         guard operation == OfflineOutboxEntry.Operation.saveBooking.rawValue else { return }
         let key = bookingId.uppercased()
-        let before = bookings.count
-        bookings.removeAll { $0.id.uuidString.uppercased() == key || $0.documentKey.uppercased() == key }
-        guard bookings.count != before else { return }
-        smartCache?.cacheBookings(bookings)
-        let snapshot = bookings
-        Task { try? await persistenceService.saveBookingData(bookings: snapshot) }
-        ScheduleChangeNotifier.postBookingStoreDidChange()
+        guard let dropped = bookings.first(where: { $0.id.uuidString.uppercased() == key || $0.documentKey.uppercased() == key }) else { return }
+        dropLocalCopyAfterLateRefusal(documentId: dropped.documentKey)
     }
     
     /// A deleted person's bookings to remove, from the rulebook's `bookingsToRemoveOnOperativeDelete` (web calls it too):
@@ -970,8 +1064,10 @@ class BookingStore: ObservableObject {
     
     /// Returns the booking's own outcome (`addBooking`) for the feedback sound; what is written is unchanged.
     @discardableResult
+    /// `id`: the new booking's own id, when the caller has to name it afterwards (the "You've Been Booked" notice).
     func bookOperative(
         _ operative: Operative,
+        id: UUID = UUID(),
         on date: Date,
         timeSlot: TimeSlot,
         for project: Project,
@@ -985,6 +1081,7 @@ class BookingStore: ObservableObject {
     ) async -> BookingSaveResult {
         // Update updatedAt when creating
         var updatedBooking = Booking(
+            id: id,
             operativeId: operative.id,
             projectId: project.id,
             date: date,
@@ -1395,6 +1492,8 @@ class BookingStore: ObservableObject {
         listenerFailed = false
         isLoading = false
         pendingReloadAfterCurrentLoad = false
+        askedDuringLaunch = false
+        reloadIfCurrentLoadFails = false
         errorMessage = nil
     }
 
@@ -1474,6 +1573,7 @@ class BookingStore: ObservableObject {
         }
         if !fromCache {
             listenerFailed = false
+            liveServerSnapshots += 1
             // RULEBOOK §2 read-only offline screens show "Last updated" from this.
             smartCache?.markSynced()
             if remote.count < existing.count, !BookingStore.sameBookings(remote, existing) {

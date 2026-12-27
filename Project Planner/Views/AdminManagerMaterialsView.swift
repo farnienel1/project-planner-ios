@@ -11,6 +11,8 @@ struct AdminManagerMaterialsView: View {
     @EnvironmentObject var smartCache: SmartCacheService
 
     let project: Project
+    /// This job's materials could not be read: an empty day says that, never that there is nothing.
+    let listNotRead: Bool
     @Binding var selectedDate: Date
     @Binding var currentWeek: Date
     @Binding var materials: [MaterialItem]
@@ -85,6 +87,7 @@ struct AdminManagerMaterialsView: View {
                 project: project,
                 materials: materialsForSend,
                 materialsDay: selectedDate,
+                tickedIds: $selectedMaterials,
                 isPresented: $showingSendToWholesaler
             )
             .environmentObject(userStore)
@@ -146,6 +149,7 @@ struct AdminManagerMaterialsView: View {
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(MaterialsOrderingTheme.success)
             }
+            .accessibilityLabel("Send materials")
             .accessibilityIdentifier("adminManagerMaterials.paperplaneFill")
             .buttonStyle(.bordered)
             .buttonBorderShape(.circle)
@@ -158,7 +162,7 @@ struct AdminManagerMaterialsView: View {
     }
 
     private var dayTitle: String {
-        "\(MaterialsDay.formatter("d MMM").string(from: selectedDate)) · \(dayMaterials.count) items"
+        "\(MaterialsDay.formatter("d MMM").string(from: selectedDate)) · \(dayMaterials.count) item\(dayMaterials.count == 1 ? "" : "s")"
     }
 
     @ViewBuilder
@@ -184,10 +188,7 @@ struct AdminManagerMaterialsView: View {
                     }
                 }
                 if draftCount > 0 {
-                    MaterialsDraftSendBanner(draftCount: draftCount, cutOffLabel: draftCutOffLabel) {
-                        selectedMaterials = Set(materials.filter { $0.status == .draft }.map(\.id))
-                        showingSendToWholesaler = true
-                    }
+                    MaterialsDraftSendBanner(draftCount: draftCount, cutOffLabel: draftCutOffLabel) { openDraftSend() }
                     .padding(.top, 8)
                 }
             }
@@ -195,14 +196,32 @@ struct AdminManagerMaterialsView: View {
         }
     }
 
+    /// RULEBOOK 1.187.0 §16 `materialDraftSend`: the send list opens on the nearest day with a draft, with that day's drafts
+    /// ticked. It opened on the day on screen, which may have none.
+    private func openDraftSend() {
+        let send = CanonicalBusinessEngine.materialDraftSend(
+            lines: materials.map {
+                (id: $0.id.uuidString, dayKey: OrganizationRulebookContext.dayKey($0.date), status: $0.status.rawValue)
+            },
+            selectedDayKey: OrganizationRulebookContext.dayKey(selectedDate)
+        )
+        if let send, let day = OrganizationRulebookContext.date(fromDayKey: send.dayKey), !MaterialsDay.same(day, selectedDate) {
+            selectedDate = day
+            currentWeek = day
+        }
+        selectedMaterials = send.map { Set($0.lineIds.compactMap(UUID.init(uuidString:))) }
+            ?? Set(materials.filter { $0.status == .draft }.map(\.id))
+        showingSendToWholesaler = true
+    }
+
     private var emptyDay: some View {
         VStack(spacing: 14) {
             PPIconTile(symbol: "shippingbox.fill", family: .trade, size: PPMetrics.quickActionIcon, lifted: true)
-            Text("No materials for \(formattedDate(selectedDate))")
+            Text(ListNotRead.title("No materials for \(formattedDate(selectedDate))", list: "materials", notRead: listNotRead))
                 .font(.system(.title3, design: .rounded))
                 .fontWeight(.bold)
                 .multilineTextAlignment(.center)
-            Text("Add what you need delivered on this day.")
+            Text(ListNotRead.message("Add what you need delivered on this day.", notRead: listNotRead))
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)

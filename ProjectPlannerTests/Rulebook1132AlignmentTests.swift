@@ -9,13 +9,13 @@ final class Rulebook1132AlignmentTests: XCTestCase {
         ["id": "U", "organizationId": "org1", "role": "admin", "adminAccess": true, "sameEmailUserIds": sameEmail]
     }
 
-    // Row 5: no members map flags nobody; a stored empty map is still judged; a same-email account's entry counts.
+    // Row 5: no members map flags nobody; a stored empty map flags no admin (1.200.0); a same-email account's entry counts.
     func testAccountTypeSyncStateMembersMapAndSameEmail() throws {
         let noMap = try XCTUnwrap(CanonicalBusinessEngine.accountTypeSyncState(person: adminSubject(), organizationId: "org1", members: nil))
         XCTAssertTrue(noMap.inSync)
         let emptyMap = try XCTUnwrap(CanonicalBusinessEngine.accountTypeSyncState(person: adminSubject(), organizationId: "org1", members: [:]))
-        XCTAssertFalse(emptyMap.inSync)
-        XCTAssertEqual(emptyMap.repair, .admin)
+        XCTAssertTrue(emptyMap.inSync, "1.200.0: without an entry the account's own rights count, so nothing is missing")
+        XCTAssertNil(emptyMap.repair)
         let sameEmail = try XCTUnwrap(CanonicalBusinessEngine.accountTypeSyncState(
             person: adminSubject(sameEmail: ["U2"]), organizationId: "org1", members: ["U2": "admin"]
         ))

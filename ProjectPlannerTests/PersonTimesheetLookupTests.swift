@@ -1,3 +1,4 @@
+import FirebaseFirestore
 import XCTest
 @testable import Project_Planner
 
@@ -89,6 +90,26 @@ final class PersonTimesheetLookupTests: XCTestCase {
         // Before: only `userId == U1`. Everything that read showed is still there.
         let before = documents.filter { $0.documentId.hasPrefix("timesheet_") && ($0.data["userId"] as? String) == "U1" }
         for entry in before { XCTAssertTrue(kept.contains(entry.documentId), "\(entry.documentId) dropped") }
+    }
+
+    /// RULEBOOK 1.190.0 §8 (`ownTimesheetPerPeriod`, owner 26 Dec).
+    func testAnEmptySheetNeverHidesTheSignedOneUnderAnotherId() {
+        let signed: [String: Any] = [
+            "operativeSignedAt": Timestamp(seconds: 1_790_000_000, nanoseconds: 0), "operativeSignedByName": "TEST-Pat",
+        ]
+        func opened(_ sheets: (id: String, stored: [String: Any])...) -> [String: String] {
+            PersonTimesheetLookup.otherIdSheets(sheets.map {
+                PersonTimesheetLookup.OwnSheet(
+                    period: "2026-09-16|2026-09-30", sheetUserId: $0.id, weekStart: Date(timeIntervalSince1970: 1_789_500_000), stored: $0.stored
+                )
+            }, ownId: "TEST-NEW")
+        }
+        let empty: [String: Any] = ["managerNote": "", "expenseEntries": [Any](), "__documentId": "x"]
+        XCTAssertEqual(opened(("TEST-NEW", empty), ("TEST-OLD", signed)), ["2026-09-16|2026-09-30": "TEST-OLD"])
+        XCTAssertEqual(opened(("TEST-NEW", ["managerNote": "A note"]), ("TEST-OLD", signed)), [:], "their own one has something on it")
+        XCTAssertEqual(opened(("TEST-NEW", empty), ("TEST-OLD", ["managerNote": "A note"])), [:], "the other one is not signed")
+        XCTAssertEqual(opened(("TEST-OLD", empty)), ["2026-09-16|2026-09-30": "TEST-OLD"])
+        XCTAssertEqual(opened(("TEST-NEW", empty)), [:])
     }
 
     func testAliasIdsAreAskedInChunksOfTen() {
@@ -201,6 +222,121 @@ final class PersonTimesheetLookupTests: XCTestCase {
         // The own `userId ==` sheet stays; `timesheet_U1_1754006400` has no `userId` and the document-id query is off here.
         XCTAssertEqual(found.map(\.documentId), ["timesheet_U1_1761955200"])
         XCTAssertEqual(asked.values.filter { $0.count == 1 && $0 != [own] }, [], "no id-by-id retry after a non-refusal")
+    }
+
+    /// Users → a self-employed person → Price work / Expenses: the claims made under a login from before are listed too, as
+    /// on the website. A read under another id that fails is left out; one under their own id fails the list.
+    func testClaimSheetsAreReadUnderEveryIdOfThePerson() async throws {
+        let ids = RulebookPeople.ownerIds(for: farnie, users: roster)
+        let source = documents
+        let unavailable = NSError(domain: "FIRFirestoreErrorDomain", code: 14)
+        func byId(failing: String? = nil) -> (String) async throws -> [PersonTimesheetLookup.Document] {
+            { id in
+                if id == failing { throw unavailable }
+                return source.filter { ($0.data["userId"] as? String) == id }
+            }
+        }
+        let found = try await PersonTimesheetLookup.gatherEveryId(ids: ids, byUserId: byId())
+        XCTAssertEqual(Set(found.map(\.documentId)), [
+            "timesheet_U1_1761955200", "timesheet_INVITE-1_1759276800", "timesheet_U1B_1760486400",
+        ])
+        let short = try await PersonTimesheetLookup.gatherEveryId(ids: ids, byUserId: byId(failing: "INVITE-1"))
+        XCTAssertEqual(Set(short.map(\.documentId)), ["timesheet_U1_1761955200", "timesheet_U1B_1760486400"])
+        do {
+            _ = try await PersonTimesheetLookup.gatherEveryId(ids: ids, byUserId: byId(failing: "U1"))
+            XCTFail("their own sheets could not be read")
+        } catch {}
+    }
+
+    /// RULEBOOK 1.201.0 §4.5: the stored sheet of a link with a first day only, under every id of the person. What could not be
+    /// read is never "no sheet"; an id the rules refuse is passed over.
+    func testTheSheetOfALinkIsReadUnderEveryIdOfThePerson() async throws {
+        let ids = ["U1", "INVITE-1", "U1B"]
+        func failure(_ code: Int) -> NSError { NSError(domain: "FIRFirestoreErrorDomain", code: code) }
+        func find(_ sheets: [String: [String: Any]], failing: [String: Int] = [:]) async throws -> TimesheetSheetTarget.StoredSheet? {
+            try await TimesheetSheetTarget.storedSheet(ids: ids) { id in
+                if let code = failing[id] { throw failure(code) }
+                return sheets[id]
+            }
+        }
+        let halfMonth: [String: Any] = ["weekStartKey": "2026-02-01", "weekEndKey": "2026-02-15"]
+        let lastDay = CanonicalBusinessEngine.date(fromDayKey: "2026-02-15")
+        XCTAssertNotNil(lastDay)
+
+        let own = try await find(["U1": halfMonth, "INVITE-1": ["weekEndKey": "2026-02-07"]])
+        XCTAssertEqual(own, TimesheetSheetTarget.StoredSheet(userId: "U1", lastDay: lastDay))
+        let before = try await find(["U1B": halfMonth], failing: ["INVITE-1": 7])
+        XCTAssertEqual(before, TimesheetSheetTarget.StoredSheet(userId: "U1B", lastDay: lastDay), "filed under another login")
+        let none = try await find([:])
+        XCTAssertNil(none)
+
+        // As the website stores the last day: an instant.
+        let instant = try await find(["U1": ["weekEnd": Timestamp(date: try XCTUnwrap(lastDay))]])
+        XCTAssertEqual(instant?.lastDay, lastDay)
+        let noLastDay = try await find(["U1": ["weekStartKey": "2026-02-01"]])
+        XCTAssertEqual(noLastDay, TimesheetSheetTarget.StoredSheet(userId: "U1", lastDay: nil))
+
+        for failing in [["U1": 14], ["U1": 7], ["INVITE-1": 14]] {
+            do {
+                _ = try await find(["U1B": halfMonth], failing: failing)
+                XCTFail("\(failing) was read as no sheet")
+            } catch {}
+        }
+    }
+
+    /// Payrun Snapshot, the viewer's own row: the stored sheet under every id of theirs, and where nothing is written on the one
+    /// under the present login, the signed one under a login from before.
+    func testTheOwnSheetOfTheSnapshotIsNeverABlankOneBesideASignedOne() async throws {
+        let settings = OrganizationInvoicingSettings.default
+        let firstDay = try XCTUnwrap(CanonicalBusinessEngine.date(fromDayKey: "2026-02-01"))
+        let named = WeekRange.titled(start: firstDay, end: try XCTUnwrap(CanonicalBusinessEngine.date(fromDayKey: "2026-02-15")))
+        let signed: [String: Any] = [
+            "operativeSignedAt": Timestamp(seconds: 1_770_000_000, nanoseconds: 0), "operativeSignedByName": "TEST-Pat", "weekEndKey": "2026-02-10",
+        ]
+        let empty: [String: Any] = ["managerNote": "", "expenseEntries": [Any](), "weekEndKey": "2026-02-15", "__documentId": "x"]
+        let noted: [String: Any] = ["managerNote": "A note", "weekEndKey": "2026-02-15"]
+        func open(_ sheets: [String: [String: Any]], failing: [String: Int] = [:], ownPage: Bool = true) async throws -> (run: String, userId: String?, asked: [String]) {
+            var asked: [String] = []
+            let linked = try await TimesheetPayrollPolicy.payRunOfLink(
+                firstDay, ids: ["U1", "INVITE-1", "U1B"], ownPage: ownPage, namedRun: named, settings: settings
+            ) { id, _ in
+                asked.append(id)
+                if let code = failing[id] { throw NSError(domain: "FIRFirestoreErrorDomain", code: code) }
+                return sheets[id]
+            }
+            return (CanonicalBusinessEngine.dayKey(for: linked.run.end), linked.sheet?.userId, asked)
+        }
+
+        let former = try await open(["INVITE-1": signed])
+        XCTAssertEqual(former.userId, "INVITE-1")
+        XCTAssertEqual(former.run, "2026-02-10", "the days it is stored with")
+        let beside = try await open(["U1": empty, "U1B": signed])
+        XCTAssertEqual(beside.userId, "U1B")
+        XCTAssertEqual(beside.run, "2026-02-10")
+        let own = try await open(["U1": noted, "U1B": signed])
+        XCTAssertEqual(own.userId, "U1", "something is written on their own")
+        XCTAssertEqual(own.asked, ["U1"])
+        let unsigned = try await open(["U1": empty, "INVITE-1": noted])
+        XCTAssertEqual(unsigned.userId, "U1", "as My Timesheets lists it")
+        let refused = try await open(["U1": empty, "U1B": signed], failing: ["INVITE-1": 7])
+        XCTAssertEqual(refused.userId, "U1B")
+        let none = try await open([:])
+        XCTAssertNil(none.userId)
+        XCTAssertEqual(none.run, "2026-02-15", "the run the link names")
+        let review = try await open(["U1": empty, "U1B": signed], ownPage: false)
+        XCTAssertEqual(review.userId, "U1", "a notification about somebody else: as before")
+
+        // No answer: Retry, never a page that can be signed.
+        for (sheets, failing) in [([:], ["U1": 14]), (["U1": empty], ["U1B": 14])] as [([String: [String: Any]], [String: Int])] {
+            do {
+                _ = try await open(sheets, failing: failing)
+                XCTFail("\(failing) was read as no sheet")
+            } catch {}
+        }
+
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let snapshot = try String(contentsOf: root.appendingPathComponent("Project Planner/Views/PayrunSnapshotView.swift"), encoding: .utf8)
+        XCTAssertTrue(snapshot.contains("operative: viewer, settings: settings, firstDay: run.start, namedRun: run, opensOwnPage: true"))
     }
 
     /// Final review of #259 (web `timesheetLookupPlan`): only the queries the viewer may run.
@@ -330,6 +466,42 @@ final class PersonTimesheetLookupTests: XCTestCase {
         )
         XCTAssertNil(noUnknown(deletedId))
         XCTAssertEqual(noUnknown("ADMIN1")?.user.id, "ADMIN1")
+    }
+
+    /// Point 95 (web `exportedSheetOwnerResolver`): two accounts on one email: an exported sheet is listed under the one the
+    /// people list keeps, and none is dropped.
+    func testAnExportedSheetIsListedUnderTheAccountThePeopleListKeeps() throws {
+        func owner(_ users: [AppUser]) -> (String) -> PersonTimesheetLookup.ExportedOwner? {
+            PersonTimesheetLookup.exportedOwnerResolver(
+                users: users, roster: users, idsOf: { RulebookPeople.ownerIds(for: $0, users: users) },
+                includeUnresolved: true, organizationId: org
+            )
+        }
+        let viewer = user("ADMIN1", role: .admin, admin: true)
+        // Both signed in; the one changed last was deactivated: the people list keeps that one, and so does this list.
+        var older = user("SAM-1", role: .operative, operative: true, email: "sam@example.test")
+        older.documentUpdatedAt = Date(timeIntervalSince1970: 1_760_000_000)
+        var newer = user("SAM-2", role: .operative, operative: true, email: "Sam@example.test")
+        newer.documentUpdatedAt = Date(timeIntervalSince1970: 1_790_000_000)
+        newer.isActive = false
+        for users in [[viewer, older, newer], [newer, older, viewer]] {
+            let people = try XCTUnwrap(FirebaseBackend.rosterPeopleFold(users)).users
+            XCTAssertEqual(people.first { $0.id.hasPrefix("SAM") }?.id, "SAM-2")
+            let sam = owner(users)
+            for stored in ["SAM-1", "SAM-2"] {
+                let found = try XCTUnwrap(sam(stored), "\(stored) dropped")
+                XCTAssertEqual(found.user.id, "SAM-2")
+                XCTAssertFalse(found.unresolved)
+            }
+            XCTAssertEqual(sam("ADMIN1")?.user.id, "ADMIN1")
+        }
+        // An older id of the same person on another email: the active, signed-up account, as before.
+        var former = user("JO-OLD", role: .operative, operative: true, email: "jo.old@example.test")
+        former.passwordSet = false
+        let now = user("JO-NOW", role: .operative, operative: true, email: "jo@example.test", formerIds: ["JO-OLD"])
+        let jo = owner([viewer, former, now])
+        XCTAssertEqual(jo("JO-OLD")?.user.id, "JO-NOW")
+        XCTAssertEqual(jo("JO-NOW")?.user.id, "JO-NOW")
     }
 }
 

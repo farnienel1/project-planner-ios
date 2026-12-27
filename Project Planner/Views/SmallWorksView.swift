@@ -227,6 +227,7 @@ struct SmallWorksView: View {
                         Image(systemName: "chevron.left")
                     }
                         .buttonStyle(PPOnNavyCircleButtonStyle(size: 36))
+                        .accessibilityLabel("Back")
                         .accessibilityIdentifier("smallWorks.gobacktoprevioustab")
                 }
                 if canCreateSmallWorks {
@@ -268,6 +269,9 @@ struct SmallWorksView: View {
                 }
                 openPendingCatalogueJob()
                 refreshMyWorksListener()
+            }
+            .task(id: firebaseBackend.currentOrganization?.firestoreDocumentId) {
+                await WorksListOwnHistory.load(firebaseBackend: firebaseBackend, bookingStore: bookingStore, managerScheduleStore: managerScheduleStore)
             }
             .onChange(of: firebaseBackend.currentOrganization?.firestoreDocumentId) { _, _ in
                 // Organisation context: a switch re-subscribes; the previous company's picks are never shown.
@@ -409,6 +413,7 @@ struct SmallWorksView: View {
                         .font(.body.weight(.medium))
                         .foregroundStyle(WorksDashboardListStyle.smallWorks.accent)
                 }
+                    .accessibilityLabel("Filter")
                     .accessibilityIdentifier("smallWorks.all")
             }
             // Launch checklist 1.20: tiles → search → chips gap tightened to match web (PR #286, 12px → 8px).

@@ -258,6 +258,7 @@ private struct SettingsUnsavedLeaveModifier: ViewModifier {
                         Image(systemName: "chevron.left")
                     }
                     .buttonStyle(PPOnNavyCircleButtonStyle(size: 36))
+                    .accessibilityLabel("Back")
                     .accessibilityIdentifier("settingsUnsavedLeave.back")
                 }
             }

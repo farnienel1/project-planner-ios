@@ -40,23 +40,34 @@ final class BookingSaveCallSiteTests: XCTestCase {
         let save = try function("private func saveBooking(", in: sheet)
         XCTAssertTrue(save.contains("SubcontractorBookingHoursEdit.edited(booking, start: start, end: end, openedTimes: openedTimes)"))
         XCTAssertFalse(save.contains(".timeSlot ="), "the slot is decided there only")
+        // The working hours of the booking's own day, on the sheet and at Save; both took today's.
+        XCTAssertEqual(sheet.components(separatedBy: "referenceDay: booking.date,").count - 1, 2)
+        XCTAssertFalse(sheet.contains("referenceDay: Date()"))
     }
 
     /// RULEBOOK 1.160.0 §1, §4.3: neither unchanged hours nor unchanged people are written.
     func testTheSubcontractorStoreWritesOnlyWhatChanged() throws {
-        let save = try function("func saveBooking(_ booking: SubcontractorBooking)", in: source("Core/SubcontractorStore.swift"))
+        let save = try function("func saveBooking(\n        _ booking: SubcontractorBooking,", in: source("Core/SubcontractorStore.swift"))
         XCTAssertTrue(save.contains("let writesHours = !isEdit || loaded?.hasSameHours(as: booking) != true"))
         XCTAssertTrue(save.contains("let operativeNames = CanonicalBusinessEngine.subcontractorBookingPeopleNames("))
-        XCTAssertTrue(save.contains("operativeNames: operativeNames,\n                writesHours: writesHours\n"))
+        XCTAssertTrue(save.contains("operativeNames: operativeNames,\n                        writesHours: writesHours\n"))
         let write = try function("func saveSubcontractorBooking(", in: source("FirebaseBackend.swift"))
         XCTAssertTrue(write.contains("if writesHours {"))
         XCTAssertTrue(write.contains("if let operativeNames {"))
+        // The firm, job, day and status only when the edit changed them.
+        XCTAssertTrue(save.contains("editedFrom: loaded,"))
+        XCTAssertTrue(write.contains("if base?.storedProjectId != booking.storedProjectId { next[\"projectId\"]"))
+        XCTAssertTrue(write.contains("if base?.status != booking.status { next[\"status\"]"))
     }
 
     /// RULEBOOK 1.160.0 §4.3: the save can only tell untouched wheels from the times they opened on.
     func testMyScheduleAndDailyOverviewPassTheTimesTheWheelsOpenedOn() throws {
         let mySchedule = try source("Views/MyScheduleView.swift")
-        XCTAssertEqual(count("openedTimes: ScheduleBookingEditSave.openedTimesWithoutChips(", in: mySchedule), 2)
+        XCTAssertEqual(count("let opened = ScheduleBookingEditSave.openedTimes(", in: mySchedule), 2)
+        XCTAssertEqual(count("openedTimes: opened)", in: mySchedule) + count("openedTimes: opened\n", in: mySchedule), 2)
+        for marker in ["func saveManagerBookingEdit(", "func saveLabourBookingEdit("] {
+            XCTAssertTrue(try function(marker, in: mySchedule).contains("openedTimes: openedTimes\n"), marker)
+        }
         let overview = try source("Views/DailyOverviewView.swift")
         XCTAssertEqual(count("openedTimes: labourOpened", in: overview), 1)
         XCTAssertEqual(count("openedTimes: managerOpened", in: overview), 1)

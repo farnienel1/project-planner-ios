@@ -379,7 +379,9 @@ struct VariationDetailView: View {
         .buttonStyle(.plain)
         .contextMenu {
             // Not on the viewer's own uploads, nor on files still uploading.
-            if !item.isPending, item.uploadedByUid != firebaseBackend.currentUser?.uid {
+            if CanonicalBusinessEngine.evidenceReportAllowed(
+                viewerUserId: firebaseBackend.currentUser?.uid, uploadedByUserId: item.uploadedByUid, uploading: item.isPending
+            ) {
                 FileReportMenuButton(
                     target: FileReportTarget(
                         surface: "variation_evidence",
@@ -443,10 +445,10 @@ struct VariationDetailView: View {
 
     private func historyLines(_ variation: Variation) -> [String] {
         var lines: [String] = []
-        lines.append("Raised by \(variation.createdByName) on \(variation.createdAt.formatted(date: .abbreviated, time: .shortened))")
+        lines.append("Raised by \(variation.createdByName) on \(variation.createdAt.organizationText(date: .abbreviated, time: .shortened))")
         for entry in variation.statusHistory where entry.status != VariationStatus.open.rawValue {
             let label = VariationStatus(rawValue: entry.status)?.title ?? entry.status
-            lines.append("\(label) by \(entry.byName) on \(entry.at.formatted(date: .abbreviated, time: .shortened))")
+            lines.append("\(label) by \(entry.byName) on \(entry.at.organizationText(date: .abbreviated, time: .shortened))")
         }
         for entry in variation.numberHistory {
             lines.append("\(entry.from) → \(entry.to)")
@@ -467,7 +469,7 @@ struct VariationDetailView: View {
     }
 
     private func formatHours(_ value: Double) -> String {
-        String(format: abs(value - value.rounded()) < 0.05 ? "%.0f" : "%.1f", value)
+        CanonicalBusinessEngine.variationHoursText(value)
     }
 }
 

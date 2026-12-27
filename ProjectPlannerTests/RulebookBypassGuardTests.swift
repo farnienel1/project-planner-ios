@@ -4,7 +4,7 @@ import XCTest
 /// Ratchet against rulebook bypasses (AGENTS.md Rule 0; project-planner-web docs/agent-rules/platform-guardrails.md
 /// §1, §2). Scans every Swift file under `Project Planner/` for patterns that usually mean a screen or store decides
 /// a rule itself — the phone's calendar or zone, a London literal, locale weeks, weekday numbers, role flags, email
-/// equality, raw line-manager ids, a fixed clock hour — and counts them per file.
+/// equality, raw line-manager ids, a fixed clock hour, a date written in the phone's zone — and counts them per file.
 ///
 /// - A count above the baseline, or a file not in the baseline, fails: call the rulebook through
 ///   `CanonicalBusinessEngine` instead (or add the file to `allowList` with a reason a reviewer can challenge).
@@ -29,6 +29,8 @@ final class RulebookBypassGuardTests: XCTestCase {
         ("emailEquality", #"email\.lowercased\(\)(\.trimmingCharacters\([^)]*\))?\s*==|emailKey\([^)]*\)\s*==|normalizedEmail\([^)]*\)\s*=="#),
         ("rawLineManagerIds", #"\.lineManagerUserIds\b|primaryLineManagerUserId|\.assignedManagerUserId\b"#),
         ("hardClockHour", #"component\(\.hour,\s*from:[^)]*\)\s*(>=|<|>|<=)\s*\d+|hour\s*>=\s*\d+\s*&&\s*hour\s*<\s*\d+"#),
+        // A date written in the phone's zone: use `organizationText(date:time:)` or `Date.FormatStyle.organization`.
+        ("zonelessDateText", #"\.formatted\((date:|\.dateTime)"#),
     ]
 
     /// Second calculators deleted in the rulebook-bypass sweep. Each has a rulebook function instead.
@@ -59,36 +61,17 @@ final class RulebookBypassGuardTests: XCTestCase {
     private static let baseline: [String: [String: Int]] = [
         "deviceCalendar": [
             "Core/BookingDay.swift": 1,
-            "Core/MaterialCatalogStore.swift": 1,
             "Core/ProjectStore.swift": 8,
-            "Core/StaffEmailIdentity.swift": 1,
-            "Core/TimesheetPayrollPolicy.swift": 9,
-            "Core/WarningResolutionStore.swift": 1,
-            "FirebaseBackend.swift": 3,
+            "FirebaseBackend.swift": 2,
             "Models/AnnualLeavePolicy.swift": 1,
-            "Models/BookingModels.swift": 1,
-            "Models/PeopleModels.swift": 1,
-            "Models/ProjectModels.swift": 1,
-            "Views/BookingHoursEditSheet.swift": 1,
-            "Views/CreateProjectView.swift": 2,
-            "Views/CreateSmallWorksView.swift": 2,
             "Views/DLModels.swift": 1,
-            "Views/EditMaterialView.swift": 1,
-            "Views/EditProjectView.swift": 1,
             "Views/HolidayView.swift": 2,
-            "Views/InvoicingView.swift": 2,
-            "Views/ManageUsersView.swift": 2,
-            "Views/MaterialsAddWithCatalogueSheet.swift": 1,
-            "Views/MaterialsView.swift": 1,
             "Views/OperativeAnnualLeaveViews.swift": 1,
-            "Views/OrganisationWorkingHoursView.swift": 2,
-            "Views/ProjectsView.swift": 1,
         ],
         "londonLiteral": [
             "Views/OrganisationWorkingHoursView.swift": 1,
         ],
         "weekOfYear": [
-            "Core/TimesheetPayrollPolicy.swift": 2,
             "Views/DLModels.swift": 2,
             "Views/MaterialsProjectListUI.swift": 1,
             "Views/MaterialsView.swift": 5,
@@ -98,35 +81,31 @@ final class RulebookBypassGuardTests: XCTestCase {
             "Core/AnnualLeaveCalendarRules.swift": 2,
         ],
         "roleFlags": [
-            "Core/NotificationService.swift": 7,
+            "Core/NotificationService.swift": 2,
             "Core/QualificationsAccessPolicy.swift": 1,
             "Core/ScheduleBookingConflictSupport.swift": 8,
             "Core/ScheduleWeekGrid.swift": 1,
             "Core/TimesheetPayrollPolicy.swift": 2,
-            "Core/UserStore.swift": 47,
+            "Core/UserStore.swift": 46,
             "Core/WarningOperativeAccess.swift": 4,
             "Core/WarningsComputation.swift": 3,
             "FirebaseBackend.swift": 13,
             "Models/AppModels.swift": 2,
             "Models/UserRoleTransitionPolicy.swift": 1,
             "Views/AddUserView.swift": 5,
-            "Views/BookLabourFlowView.swift": 1,
             "Views/InvoicingView.swift": 4,
-            "Views/ManageUsersView.swift": 58,
+            "Views/ManageUsersView.swift": 55,
             "Views/ManagersView.swift": 1,
             "Views/OperativeAnnualLeaveViews.swift": 4,
-            "Views/OrganisationSettingsHubView.swift": 2,
             "Views/ProjectDetailView.swift": 3,
             "Views/ProjectHealthSafetyView.swift": 4,
             "Views/SettingsView.swift": 5,
-            "Views/TasksDetailView.swift": 2,
         ],
         "emailEquality": [
-            "Core/NotificationService.swift": 2,
             "Core/ProjectManagerPickerSupport.swift": 3,
             "Core/ScheduleBookingConflictSupport.swift": 3,
-            "Core/StaffEmailIdentity.swift": 3,
-            "Core/UserStore.swift": 5,
+            "Core/StaffEmailIdentity.swift": 2,
+            "Core/UserStore.swift": 2,
             "Core/WorkAccess.swift": 4,
             "Views/BookLabourFlowView.swift": 2,
             "Views/BookingHoursEditSheet.swift": 1,
@@ -140,7 +119,6 @@ final class RulebookBypassGuardTests: XCTestCase {
             "Views/ScheduleOperativeView.swift": 1,
             "Views/SettingsView.swift": 2,
             "Views/SmallWorksView.swift": 1,
-            "Views/TasksDetailView.swift": 1,
         ],
         "rawLineManagerIds": [
             "Core/DeferredLeaveNotices.swift": 1,
@@ -163,6 +141,7 @@ final class RulebookBypassGuardTests: XCTestCase {
             "Views/ManageUsersView.swift": 4,
         ],
         "hardClockHour": [:],
+        "zonelessDateText": [:],
     ]
 
     private func swiftFiles() throws -> [(rel: String, lines: [String])] {

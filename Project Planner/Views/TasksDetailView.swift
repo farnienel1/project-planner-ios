@@ -45,6 +45,7 @@ struct TasksDetailView: View {
     @State private var filters: TaskFilterSet = .none
     @State private var sortChoice: TaskSortChoice = .overdueFirst
     @State private var showingFilters = false
+    @State private var showingNewTask = false
     /// Accepting a leave cancellation was refused: the message, in an alert.
     @State private var leaveRemovalError: String?
     @State private var rememberedLoadedFor: String? = nil
@@ -58,25 +59,12 @@ struct TasksDetailView: View {
     /// account, `bookingIdsForAccount`): organisation day, one calendar month ahead, already expired included — the
     /// rows the Home badge counts (`qualificationExpiryCount`). It used to be a 30-day device-calendar window that
     /// dropped expired qualifications and found the operative by email.
-    private var qualificationExpiryBannerItems: [(id: String, title: String, subtitle: String)] {
+    private var qualificationExpiryBannerItems: [(id: String, title: String, text: String)] {
         guard userStore.isOperativeMode(), let me = userStore.currentUser else { return [] }
         let ids = labourBookingIds(for: me, operatives: operativeStore.allOperatives)
         let mine = operativeStore.allOperatives.filter { ids.contains($0.id) }
-        guard !mine.isEmpty,
-              let rows = CanonicalBusinessEngine.qualificationExpiryRows(operatives: mine.map(\.rulebookQualificationRow))
-        else { return [] }
-        return rows.sorted { $0.dayKey < $1.dayKey }.map { row in
-            let days = row.daysUntilExpiry
-            let subtitle: String
-            if days < 0 {
-                subtitle = "Expired \(-days) day\(days == -1 ? "" : "s") ago. Tell your manager when you have renewed it."
-            } else if days == 0 {
-                subtitle = "Renew today — tell your manager when complete."
-            } else {
-                subtitle = "\(days) day\(days == 1 ? "" : "s") remaining. Tell your manager when you have renewed it."
-            }
-            return (id: row.id, title: "\(row.title): \(row.qualificationName)", subtitle: subtitle)
-        }
+        guard !mine.isEmpty else { return [] }
+        return CanonicalBusinessEngine.ownQualificationReminders(operatives: mine.map(\.rulebookQualificationRow))
     }
 
     private var viewerRole: CanonicalBusinessEngine.CanonicalStaffAccountRole? {
@@ -170,22 +158,13 @@ struct TasksDetailView: View {
     private var tabCounts: [TaskTab: Int] { TaskRulebook.tabCounts(filteredScopeTasks) }
 
     private var displayedTasks: [ProjectTask] {
-        var list = filteredScopeTasks.filter { TaskRulebook.tabs(for: $0).contains(tab) }
-        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if !q.isEmpty {
-            list = list.filter { task in
-                if task.title.lowercased().contains(q) { return true }
-                if (task.details ?? "").lowercased().contains(q) { return true }
-                if let project = projectStore.projects.first(where: { $0.id == task.projectId }) {
-                    if project.jobNumber.lowercased().contains(q) { return true }
-                    if project.siteName.lowercased().contains(q) { return true }
-                }
-                if let sw = projectStore.smallWorks.first(where: { $0.id == task.projectId }) {
-                    if sw.jobNumber.lowercased().contains(q) { return true }
-                    if sw.siteName.lowercased().contains(q) { return true }
-                }
-                return false
-            }
+        let list = TaskViewingRulebook.search(
+            filteredScopeTasks.filter { TaskRulebook.tabs(for: $0).contains(tab) },
+            query: searchText,
+            index: TaskPersonIndex.current(operativeStore: operativeStore, userStore: userStore)
+        ) { task in
+            projectStore.projects.first(where: { $0.id == task.projectId })
+                ?? projectStore.smallWorks.first(where: { $0.id == task.projectId })
         }
         // RULEBOOK 1.91.0 §34 `sortTasks`: overdue first (the 1.89.0 tab order) or by due date.
         return TaskViewingRulebook.sort(list, sort: sortChoice, tab: tab)
@@ -247,12 +226,32 @@ struct TasksDetailView: View {
                         .fontWeight(.semibold)
                         .foregroundStyle(.white)
                 }
+                if access.canCreate {
+                    ToolbarItem(placement: .navigationBarTrailing) {
+                        Button("New task") { showingNewTask = true }
+                            .accessibilityIdentifier("tasksDetail.newTask")
+                            .fontWeight(.semibold)
+                            .foregroundStyle(.white)
+                    }
+                }
             }
             .task(id: firebaseBackend.currentOrganization?.firestoreDocumentId ?? "") {
                 guard !(firebaseBackend.currentOrganization?.firestoreDocumentId ?? "").isEmpty else { return }
                 loadRememberedFilters()
                 await taskStore.loadData()
                 await holidayStore.loadData()
+            }
+            .sheet(isPresented: $showingNewTask) {
+                AddProjectTaskView(
+                    project: nil,
+                    isPresented: $showingNewTask,
+                    jobs: TaskViewingRulebook.newTaskJobs(jobs)
+                )
+                .environmentObject(taskStore)
+                .environmentObject(operativeStore)
+                .environmentObject(userStore)
+                .environmentObject(notificationService)
+                .environmentObject(firebaseBackend)
             }
             .sheet(isPresented: $showingFilters) {
                 TaskFilterSheet(
@@ -268,9 +267,7 @@ struct TasksDetailView: View {
             .onChange(of: sortChoice) { _, next in
                 TaskViewingRulebook.rememberSort(next, scope: Self.filterScope, organizationId: organizationId)
             }
-            .onChange(of: visibilityReady) { _, ready in
-                if ready { pruneRememberedFilters() }
-            }
+            .onChange(of: pruneInputs) { _, _ in pruneRememberedFilters() }
             .refreshable {
                 await taskStore.loadData()
                 await holidayStore.loadData()
@@ -288,10 +285,19 @@ struct TasksDetailView: View {
         if visibilityReady { pruneRememberedFilters() }
     }
 
-    /// Drop remembered values no longer offered — only once everything has loaded.
+    private var pruneInputs: [Int] {
+        TaskViewingRulebook.pruneInputs(
+            ready: visibilityReady, taskStore: taskStore, projectStore: projectStore,
+            operativeStore: operativeStore, userStore: userStore
+        )
+    }
+
+    /// Drop values no longer offered, at every change — only once everything has loaded.
     private func pruneRememberedFilters() {
-        guard visibilityReady else { return }
-        let next = TaskViewingRulebook.pruned(filters, options: filterOptions, jobs: jobs, personKeys: personKeys)
+        guard visibilityReady, rememberedLoadedFor == organizationId else { return }
+        let next = TaskViewingRulebook.pruned(
+            filters, tasks: visibleTasks, jobs: jobs, personKeys: personKeys, users: userStore.unfoldedOrganizationUsers
+        )
         if next != filters { filters = next }
     }
 
@@ -471,6 +477,7 @@ struct TasksDetailView: View {
                     request: request,
                     requesterName: requesterName(for: request),
                     isCancellationRequest: request.cancellationRequestedAt != nil,
+                    isDeciding: holidayStore.isDeciding(request),
                     onApprove: { approveHolidayRequest(request) },
                     onDecline: { declineHolidayRequest(request) }
                 )
@@ -491,7 +498,7 @@ struct TasksDetailView: View {
                         Text(item.title)
                             .font(.body.weight(.semibold))
                             .foregroundStyle(.primary)
-                        Text(item.subtitle)
+                        Text(item.text)
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -547,7 +554,7 @@ struct TasksDetailView: View {
     }
 
     private func approveHolidayRequest(_ request: HolidayBooking) {
-        guard let uid = userStore.currentUser?.id, canDecideHoliday(request) else { return }
+        guard let uid = userStore.currentUser?.id, canDecideHoliday(request), holidayStore.beginDecision(request) else { return }
         Task {
             let name = userStore.currentUser?.fullName ?? userStore.currentUser?.email ?? "Manager"
             if request.cancellationRequestedAt != nil {
@@ -559,76 +566,90 @@ struct TasksDetailView: View {
                     leaveRemovalError = message
                     return
                 }
-                if let ownerId = request.userId {
-                    await notificationService.notifyAnnualLeaveCancelledByManager(
-                        userId: ownerId,
-                        booking: request,
-                        managerName: name
-                    )
-                }
+                await notificationService.notifyAnnualLeaveCancellationAnswered(
+                    requesterUserId: AnnualLeaveApproval.noticeUserId(
+                        for: request, users: userStore.organizationUsers, operatives: operativeStore.allOperatives
+                    ),
+                    booking: request, accepted: true, decidedByName: name
+                )
+                await tellOtherLineManagers(of: request, actorUserId: uid, actorName: name, actionVerb: "approved")
                 await notificationService.loadNotifications()
                 return
             }
             let result = await holidayStore.approveBooking(request, approvedByUserId: uid)
             Feedback.play(result, success: .leaveApproved)
+            // Not saved (somebody else was first, or no answer): nobody is told of a decision.
+            if case .refused(let message) = result {
+                leaveRemovalError = message
+                return
+            }
             await notifyDecision(to: request, approved: true, decidedByName: name)
+            await tellOtherLineManagers(of: request, actorUserId: uid, actorName: name, actionVerb: "approved")
             await notificationService.loadNotifications()
         }
     }
 
     private func declineHolidayRequest(_ request: HolidayBooking) {
-        guard let uid = userStore.currentUser?.id, canDecideHoliday(request) else { return }
+        guard let uid = userStore.currentUser?.id, canDecideHoliday(request), holidayStore.beginDecision(request) else { return }
         Task {
             if request.cancellationRequestedAt != nil {
                 // Refuse the cancellation: the leave stays approved (`holidayDecisionRecipients` is told).
                 guard await holidayStore.refuseCancellation(request) else {
                     Feedback.play(.actionRefused)
+                    leaveRemovalError = holidayStore.errorMessage ?? HolidayStore.notSavedMessage
                     return
                 }
                 Feedback.play(FeedbackDecision.leaveEvent(pendingSync: holidayStore.isPendingSync(request), success: .leaveDeclined))
-                if let ownerId = request.userId {
-                    let name = userStore.currentUser?.fullName ?? userStore.currentUser?.email ?? "Manager"
-                    await notificationService.notifyAnnualLeaveCancellationRefused(
-                        userId: ownerId,
-                        booking: request,
-                        decidedByName: name
-                    )
-                }
+                let name = userStore.currentUser?.fullName ?? userStore.currentUser?.email ?? "Manager"
+                await notificationService.notifyAnnualLeaveCancellationAnswered(
+                    requesterUserId: AnnualLeaveApproval.noticeUserId(
+                        for: request, users: userStore.organizationUsers, operatives: operativeStore.allOperatives
+                    ),
+                    booking: request, accepted: false, decidedByName: name
+                )
+                await tellOtherLineManagers(of: request, actorUserId: uid, actorName: name, actionVerb: "declined")
                 await notificationService.loadNotifications()
                 return
             }
             let result = await holidayStore.rejectBooking(request, rejectedByUserId: uid)
             Feedback.play(result, success: .leaveDeclined)
+            if case .refused(let message) = result {
+                leaveRemovalError = message
+                return
+            }
             let name = userStore.currentUser?.fullName ?? userStore.currentUser?.email ?? "Manager"
             await notifyDecision(to: request, approved: false, decidedByName: name)
+            await tellOtherLineManagers(of: request, actorUserId: uid, actorName: name, actionVerb: "declined")
             await notificationService.loadNotifications()
         }
     }
 
     private func notifyDecision(to request: HolidayBooking, approved: Bool, decidedByName: String) async {
-        if let requesterUserId = request.userId {
-            await notificationService.notifyHolidayRequestDecisionToUser(
-                userId: requesterUserId,
-                bookingId: request.id,
-                approved: approved,
-                decidedByName: decidedByName
-            )
-            // RULEBOOK §13: a decision notifies the requester only (`holidayDecisionRecipients`); no admin copy.
-            return
-        }
-        if let oid = request.operativeId,
-           let op = operativeStore.allOperatives.first(where: { $0.id == oid }),
-           let operativeUser = userStore.organizationUsers.first(where: {
-               ($0.permissions.operativeMode || $0.role == .operative) &&
-               $0.email.lowercased() == op.email.lowercased()
-           }) {
-            await notificationService.notifyHolidayRequestDecisionToUser(
-                userId: operativeUser.id,
-                bookingId: request.id,
-                approved: approved,
-                decidedByName: decidedByName
-            )
-        }
+        // RULEBOOK §13: a decision notifies the requester only (`holidayDecisionRecipients`); no admin copy.
+        guard let requesterId = AnnualLeaveApproval.noticeUserId(
+            for: request,
+            users: userStore.organizationUsers,
+            operatives: operativeStore.allOperatives
+        ) else { return }
+        await notificationService.notifyHolidayRequestDecisionToUser(
+            userId: requesterId,
+            bookingId: request.id,
+            approved: approved,
+            decidedByName: decidedByName
+        )
+    }
+
+    /// The person's other line managers hear of it too (`lineManagerPeerRecipients`), as on the leave pages.
+    private func tellOtherLineManagers(of request: HolidayBooking, actorUserId: String, actorName: String, actionVerb: String) async {
+        await notifyAnnualLeavePeerManagers(
+            request: request,
+            actorUserId: actorUserId,
+            actorName: actorName,
+            actionVerb: actionVerb,
+            users: userStore.organizationUsers,
+            operatives: operativeStore.allOperatives,
+            notificationService: notificationService
+        )
     }
 }
 
@@ -761,7 +782,7 @@ private struct MyTasksRedesignTaskCard: View {
                 task: resolvedTask,
                 isPresented: $showingCarryOut,
                 onComplete: { opened, completedBy, images, files, notes in
-                    Task { await applyTaskCompletion(of: opened, completedBy: completedBy, images: images, files: files, notes: notes) }
+                    await applyTaskCompletion(of: opened, completedBy: completedBy, images: images, files: files, notes: notes)
                 }
             )
             .environmentObject(firebaseBackend)
@@ -772,13 +793,12 @@ private struct MyTasksRedesignTaskCard: View {
     }
 
     /// `opened` is the task as the complete step opened it: a photo a colleague added meanwhile stays (`taskEditFields`).
-    private func applyTaskCompletion(of opened: ProjectTask, completedBy: String, images: [String], files: [String], notes: String?) async {
+    /// Nil when it was saved, else why not: the complete step stays open with it and nobody is told.
+    private func applyTaskCompletion(of opened: ProjectTask, completedBy: String, images: [String], files: [String], notes: String?) async -> String? {
         // RULEBOOK 1.89.0 §34: who and when come from `taskStatusChangeFields`; ticks are the task's real items only
         // (F25), older ticks kept.
         guard var updatedTask = TaskRulebook.applyingStatus(.completed, to: opened, by: completedBy) else {
-            actionError = "Couldn't save. The app's rules did not load — close and reopen the app, then try again."
-            Feedback.saved(false)
-            return
+            return refused("Couldn't save. The app's rules did not load — close and reopen the app, then try again.")
         }
         var ticks = updatedTask.completedItemIds
         for item in updatedTask.items where !ticks.contains(item.id) { ticks.append(item.id) }
@@ -787,13 +807,20 @@ private struct MyTasksRedesignTaskCard: View {
         updatedTask.completionFiles = files
         updatedTask.completionNotes = notes
         updatedTask.updatedAt = Date()
-        guard await taskStore.updateTaskReportingError(updatedTask, opened: opened) else {
-            actionError = taskStore.lastWriteError
-            Feedback.saved(false)
-            return
+        guard await taskStore.updateTaskReportingError(updatedTask, opened: opened, listWaits: true) else {
+            return refused(taskStore.lastWriteError
+                ?? TaskRulebook.copy("errors", "saveFailed", fallback: "The task wasn't saved. Check your connection and try again."))
         }
         Feedback.saved(true)
-        await notificationService.notifyTaskCompleted(task: updatedTask, completedBy: completedBy)
+        Task { await notificationService.notifyTaskCompleted(task: updatedTask, completedBy: completedBy) }
+        return nil
+    }
+
+    /// The complete step shows why it was not saved; closed meanwhile, this screen does.
+    private func refused(_ reason: String) -> String {
+        if !showingCarryOut { actionError = reason }
+        Feedback.saved(false)
+        return reason
     }
 
     @ViewBuilder
@@ -1037,6 +1064,8 @@ private struct HolidayApprovalTaskCard: View {
     let request: HolidayBooking
     let requesterName: String
     let isCancellationRequest: Bool
+    /// A decision waits for its answer (`HolidayStore.isDeciding`): both buttons are off.
+    let isDeciding: Bool
     let onApprove: () -> Void
     let onDecline: () -> Void
     @EnvironmentObject private var smartCache: SmartCacheService
@@ -1062,7 +1091,7 @@ private struct HolidayApprovalTaskCard: View {
             Text(requesterName)
                 .font(.subheadline)
                 .fontWeight(.semibold)
-            Text("\(request.startDate.formatted(date: .abbreviated, time: .omitted)) – \(request.endDate.formatted(date: .abbreviated, time: .omitted))")
+            Text("\(request.startDate.organizationText(date: .abbreviated, time: .omitted)) – \(request.endDate.organizationText(date: .abbreviated, time: .omitted))")
                 .font(.caption)
                 .foregroundColor(.secondary)
 
@@ -1076,6 +1105,7 @@ private struct HolidayApprovalTaskCard: View {
                     .buttonStyle(.borderedProminent)
                     .tint(.green)
             }
+            .disabled(isDeciding)
             // RULEBOOK §2: annual leave approval is online only.
             .onlineOnly(isOnline: smartCache.isOnline)
         }

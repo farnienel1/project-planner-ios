@@ -23,8 +23,12 @@ enum WeeklyReportExportBuilder {
         /// Rows drawn bold, like `totalRow` (web tone `'total'`): each Pay Summary "<name> total". Owner request
         /// 8 Dec 2026 (checklist 1.214), layout only.
         var totalRows: Set<Int> = []
-        /// The PDF's rows grow to their tallest cell, so a long list of names is never cut.
-        var growsRows = false
+        /// Rows drawn in green (a Pay Summary check line that agrees, web tone `'good'`). PDF only.
+        var goodRows: Set<Int> = []
+        /// Relative column widths of the PDF (`weeklyReportSections` `weights`); empty: equal columns.
+        var weights: [Double] = []
+        /// What the PDF says in place of the rows when there are none.
+        var emptyText = "—"
     }
 
     struct Context {
@@ -34,6 +38,11 @@ enum WeeklyReportExportBuilder {
         let invoicingPeriodLabel: String?
         let logoImage: UIImage?
         let sections: [Section]
+        /// Owner 26 Dec, point 149: the same sections in the website's words, for the PDF (`pdfSections`). Nil: `sections`.
+        var pdfSections: [Section]? = nil
+        /// The invoicing period in the website's words, for the PDF. Nil: `invoicingPeriodLabel`.
+        var pdfInvoicingPeriod: String? = nil
+        var generatedAt = Date()
     }
 
     struct ExportURLs {
@@ -193,250 +202,223 @@ enum WeeklyReportExportBuilder {
         return name
     }
 
-    // MARK: - PDF
+    // MARK: - PDF (owner 26 Dec, point 149: the website's layout, `lib/weekly-report/weeklyReportPdf.ts`)
+
+    /// RULEBOOK 1.143.0 §7 `weeklyReportSections(figures)`: the report's own sections (`own`) with the website's titles,
+    /// columns, column widths, total rows and empty words. Words and places only: a section whose figures, names or rows are
+    /// not exactly the report's own is printed as the report has it. Nil: the whole report is.
+    static func pdfSections(own: [Section], figures: [String: Any]) -> [Section]? {
+        let match = matchedSections(own: own, figures: figures)
+        if !match.fallbacks.isEmpty {
+            // Which sections only: no name and no figure is ever logged.
+            print("⚠️ [WeeklyReportPDF] Printed in the iPhone's own version: \(match.fallbacks.joined(separator: ", "))")
+        }
+        return match.sections
+    }
+
+    /// `pdfSections`, with the `weeklyReportSections` keys of the sections that did not match ("report": none was compared).
+    static func matchedSections(own: [Section], figures: [String: Any]) -> (sections: [Section]?, fallbacks: [String]) {
+        // "Approved clashes" has no section of its own on the iPhone: its approved clashes are rows of Warnings Summary.
+        guard let answer = CanonicalBusinessEngine.weeklyReportSections(figures) else { return (nil, ["report"]) }
+        let shown = answer.filter { ($0["key"] as? String) != "approvedClashes" }
+        guard shown.count == own.count else { return (nil, ["report"]) }
+        var fallbacks: [String] = []
+        // An empty cell is "—" in some of the website's columns.
+        func words(_ rows: [[String]]) -> [String] { rows.flatMap { $0 }.filter { !$0.isEmpty && $0 != "—" }.map { $0.lowercased() }.sorted() }
+        let sections = zip(own, shown).map { mine, row -> Section in
+            func ownVersion() -> Section {
+                fallbacks.append(row["key"] as? String ?? "unknown")
+                return mine
+            }
+            guard let title = row["title"] as? String, let columns = row["columns"] as? [String], columns.count == mine.headers.count,
+                  var rows = row["rows"] as? [[String]] else { return ownVersion() }
+            // A total the iPhone prints and the website does not (the hours of the additional schedule) keeps its place.
+            if let total = mine.totalRow, let last = rows.indices.last, rows[last].count == total.count {
+                for index in total.indices where rows[last][index].isEmpty && !words([rows[last]]).contains(total[index].lowercased()) {
+                    rows[last][index] = total[index]
+                }
+            }
+            let empty = row["empty"] as? String ?? mine.emptyText
+            guard rows.isEmpty ? mine.rows.allSatisfy({ $0.contains(empty) }) : words(rows) == words(mine.rows + [mine.totalRow ?? []]) else { return ownVersion() }
+            let tones = row["tones"] as? [Any] ?? []
+            func toned(_ tone: String) -> Set<Int> { Set(tones.indices.filter { (tones[$0] as? String) == tone && rows.indices.contains($0) }) }
+            var section = Section(title: title, headers: columns, rows: rows, totalRow: nil, note: row["note"] as? String ?? mine.note)
+            section.totalRows = toned("total")
+            section.warnRows = toned("warn")
+            section.goodRows = toned("good")
+            section.spanRows = mine.spanRows
+            section.weights = row["weights"] as? [Double] ?? []
+            section.emptyText = empty
+            return section
+        }
+        return (sections, fallbacks)
+    }
+
+    private static let page = CGRect(x: 0, y: 0, width: 842, height: 595)
+    private static let margin: CGFloat = 28
+    private static let rowStep: CGFloat = 14
+    private static let navy = UIColor(red: 0.059, green: 0.153, blue: 0.267, alpha: 1)
+    private static let ink = UIColor(red: 0.08, green: 0.11, blue: 0.16, alpha: 1)
 
     static func makePDF(context: Context) -> Data? {
-        let pageRect = CGRect(x: 0, y: 0, width: 595, height: 842)
-        let renderer = UIGraphicsPDFRenderer(bounds: pageRect)
-        let margin: CGFloat = 28
-        let contentWidth = pageRect.width - margin * 2
-        let navy = UIColor(red: 0.043, green: 0.071, blue: 0.125, alpha: 1)
-        let cyan = UIColor(red: 0.055, green: 0.647, blue: 0.914, alpha: 1)
-        let slate = UIColor(red: 0.392, green: 0.455, blue: 0.545, alpha: 1)
-
-        return renderer.pdfData { pdf in
+        UIGraphicsPDFRenderer(bounds: page).pdfData { pdf in
             pdf.beginPage()
-            var y = drawPDFHeader(
-                context: context,
-                pdf: pdf,
-                originY: margin,
-                margin: margin,
-                contentWidth: contentWidth,
-                pageRect: pageRect,
-                navy: navy,
-                cyan: cyan
-            )
-
-            if let invoicing = context.invoicingPeriodLabel, !invoicing.isEmpty {
-                y += 8
-                y = drawLabelValue(
-                    label: "INVOICING PERIOD",
-                    value: invoicing,
-                    at: CGPoint(x: margin, y: y),
-                    width: contentWidth,
-                    labelColor: slate,
-                    valueColor: navy
-                )
-                y += 8
-            }
-
-            for section in context.sections {
-                if y > pageRect.height - 120 {
-                    pdf.beginPage()
-                    y = margin
-                }
-                y = drawSection(
-                    section: section,
-                    pdf: pdf,
-                    startY: y + 10,
-                    margin: margin,
-                    contentWidth: contentWidth,
-                    pageRect: pageRect,
-                    navy: navy,
-                    slate: slate
-                )
+            var y = drawPDFHeader(context: context)
+            for section in context.pdfSections ?? context.sections {
+                y = drawSection(section, pdf: pdf, startY: y)
             }
         }
     }
 
-    private static func drawPDFHeader(
-        context: Context,
-        pdf: UIGraphicsPDFRendererContext,
-        originY: CGFloat,
-        margin: CGFloat,
-        contentWidth: CGFloat,
-        pageRect: CGRect,
-        navy: UIColor,
-        cyan: UIColor
-    ) -> CGFloat {
-        let headerHeight: CGFloat = 72
-        let headerRect = CGRect(x: margin, y: originY, width: contentWidth, height: headerHeight)
-        let path = UIBezierPath(roundedRect: headerRect, cornerRadius: 12)
-        navy.setFill()
-        path.fill()
-
-        // RULEBOOK 1.112.0 §29.1 (owner 7 Dec): the shared brand row — the logo (within 150 × 44) on a white tile, so a
-        // dark or transparent logo shows on the navy band as on the site audit report, and the company name beside it,
-        // vertically centred in the band, ending 14 points inside its right edge (`documentBrandRow`).
-        // Row 1.215 (render check 8 Dec): the row may use the whole band to the right of the "PROJECT PLANNER" /
-        // "WEEKLY REPORT" lines (16 points clear of them), not a fixed 45 % — with a wide logo the 45 % left about 70
-        // points for the name, so an ordinary name such as "Raccord MEP Ltd" ended "…" after one word.
-        let titleAttrs: [NSAttributedString.Key: Any] = [
-            .font: UIFont.systemFont(ofSize: 16, weight: .black),
-            .foregroundColor: UIColor.white,
-        ]
-        var plannerAttrs = titleAttrs
-        plannerAttrs[.foregroundColor] = cyan
-        let weeklyAttrs: [NSAttributedString.Key: Any] = [
-            .font: UIFont.systemFont(ofSize: 10, weight: .heavy),
-            .foregroundColor: cyan,
-        ]
-        let projectWidth = ("PROJECT" as NSString).size(withAttributes: titleAttrs).width
-        let leftTextWidth = max(
-            projectWidth - 4 + (" PLANNER" as NSString).size(withAttributes: plannerAttrs).width,
-            ("WEEKLY REPORT" as NSString).size(withAttributes: weeklyAttrs).width
-        )
-        let brandRight = headerRect.maxX - 14
-        let brandMax = (brandRight - (headerRect.minX + 14 + leftTextWidth) - 16).rounded(.down)
-        let tilePadding: CGFloat = 4
-        let measured = DocumentBrandRow.layout(y: 0, right: brandRight, maxWidth: brandMax, name: context.organizationName, logo: context.logoImage, logoPadding: tilePadding)
-        let brandTop = headerRect.minY + (headerHeight - (measured?.height ?? 0)) / 2
-        DocumentBrandRow.layout(y: brandTop, right: brandRight, maxWidth: brandMax, name: context.organizationName, logo: context.logoImage, logoPadding: tilePadding)?
-            .draw(logo: context.logoImage, nameColor: .white, tileColor: .white)
-
-        ("PROJECT" as NSString).draw(at: CGPoint(x: headerRect.minX + 14, y: headerRect.minY + 14), withAttributes: titleAttrs)
-        (" PLANNER" as NSString).draw(at: CGPoint(x: headerRect.minX + 14 + projectWidth - 4, y: headerRect.minY + 14), withAttributes: plannerAttrs)
-
-        ("WEEKLY REPORT" as NSString).draw(
-            at: CGPoint(x: headerRect.minX + 14, y: headerRect.minY + 40),
-            withAttributes: weeklyAttrs
-        )
-
-        let period = "Period: \(formatPeriod(context.periodStart, context.periodEnd))"
-        (period as NSString).draw(
-            at: CGPoint(x: headerRect.minX + 14, y: headerRect.maxY + 10),
-            withAttributes: [.font: UIFont.systemFont(ofSize: 11, weight: .semibold), .foregroundColor: navy]
-        )
-
-        return headerRect.maxY + 28
+    /// The navy band (company, "WEEKLY REPORT", the periods), then when the report was made. Returns where the sections start.
+    private static func drawPDFHeader(context: Context) -> CGFloat {
+        fill(navy, CGRect(x: 0, y: 0, width: page.width, height: 78))
+        // RULEBOOK 1.112.0 §29.1: the logo on a white tile at the right, so a dark or transparent one shows on the band. The
+        // company name is at the left, as on the website, so it is not written beside the logo a second time.
+        var nameWidth = page.width - margin * 2
+        if let logo = context.logoImage {
+            func row(_ y: CGFloat) -> DocumentBrandRow? {
+                DocumentBrandRow.layout(y: y, right: page.width - margin, maxWidth: 160, name: "", logo: logo, logoPadding: 4)
+            }
+            let height = row(0)?.height ?? 0
+            if let brand = row((78 - height) / 2) {
+                brand.draw(logo: logo, nameColor: .white, tileColor: .white)
+                nameWidth -= brand.width + 16
+            }
+        }
+        let name = context.organizationName.isEmpty ? "Weekly report" : context.organizationName
+        PDFFittedText.draw("PROJECT PLANNER", x: margin, baseline: 22, font: PDFFittedText.helvetica(8, bold: true), color: UIColor(red: 0.58, green: 0.77, blue: 0.99, alpha: 1))
+        PDFFittedText.draw(name, x: margin, baseline: 40, font: PDFFittedText.font(name, startingAt: PDFFittedText.helvetica(16, bold: true), width: nameWidth), color: .white)
+        PDFFittedText.draw("WEEKLY REPORT", x: margin, baseline: 56, font: PDFFittedText.helvetica(9, bold: true), color: UIColor(red: 0.75, green: 0.86, blue: 0.99, alpha: 1))
+        var periods = "Period: \(CanonicalBusinessEngine.paymentRunPeriodText(start: context.periodStart, end: context.periodEnd) ?? formatPeriod(context.periodStart, context.periodEnd))"
+        if let invoicing = context.pdfInvoicingPeriod ?? context.invoicingPeriodLabel, !invoicing.isEmpty {
+            periods += "    Invoicing period: \(invoicing)"
+        }
+        PDFFittedText.draw(periods, x: margin, baseline: 70, font: PDFFittedText.helvetica(8), color: .white)
+        if let generated = CanonicalBusinessEngine.weeklyReportGeneratedLabel(context.generatedAt) {
+            PDFFittedText.draw("Generated \(generated)", x: margin, baseline: 96, font: PDFFittedText.helvetica(8), color: ink)
+        }
+        return 104
     }
 
-    private static func drawLabelValue(
-        label: String,
-        value: String,
-        at origin: CGPoint,
-        width: CGFloat,
-        labelColor: UIColor,
-        valueColor: UIColor
-    ) -> CGFloat {
-        (label as NSString).draw(at: origin, withAttributes: [
-            .font: UIFont.systemFont(ofSize: 9, weight: .bold),
-            .foregroundColor: labelColor,
-        ])
-        (value as NSString).draw(
-            in: CGRect(x: origin.x, y: origin.y + 14, width: width, height: 36),
-            withAttributes: [
-                .font: UIFont.systemFont(ofSize: 12, weight: .semibold),
-                .foregroundColor: valueColor,
-            ]
-        )
-        return origin.y + 44
+    private static func fill(_ color: UIColor, _ rect: CGRect) {
+        color.setFill()
+        UIRectFill(rect)
     }
 
     /// The PDF font of a table row: bold for a total row (`Section.totalRows`), regular otherwise.
     static func rowFont(section: Section, rowIndex: Int) -> UIFont {
-        section.totalRows.contains(rowIndex) ? UIFont.systemFont(ofSize: 8.5, weight: .bold) : UIFont.systemFont(ofSize: 8.5)
+        PDFFittedText.helvetica(8, bold: section.totalRows.contains(rowIndex))
     }
 
-    private static func drawSection(
-        section: Section,
-        pdf: UIGraphicsPDFRendererContext,
-        startY: CGFloat,
-        margin: CGFloat,
-        contentWidth: CGFloat,
-        pageRect: CGRect,
-        navy: UIColor,
-        slate: UIColor
-    ) -> CGFloat {
+    /// `y` is the website's: the next line of text is drawn just under it.
+    private static func drawSection(_ section: Section, pdf: UIGraphicsPDFRendererContext, startY: CGFloat) -> CGFloat {
         var y = startY
-        (section.title as NSString).draw(at: CGPoint(x: margin, y: y), withAttributes: [
-            .font: PDFFittedText.font(section.title, startingAt: .systemFont(ofSize: 12, weight: .bold), width: contentWidth),
-            .foregroundColor: navy,
-        ])
-        y += 18
-
-        let headerRect = CGRect(x: margin, y: y, width: contentWidth, height: 20)
-        navy.setFill()
-        UIRectFill(headerRect)
-        let colWidth = contentWidth / CGFloat(max(section.headers.count, 1))
-        for (index, header) in section.headers.enumerated() {
-            (header as NSString).draw(
-                in: CGRect(x: margin + CGFloat(index) * colWidth + 4, y: y + 4, width: colWidth - 6, height: 14),
-                withAttributes: [.font: UIFont.systemFont(ofSize: 8, weight: .bold), .foregroundColor: UIColor.white]
-            )
+        // The title, the column names and the first row stay together.
+        if y + 22 + 16 + rowStep * 2 > page.height - margin {
+            pdf.beginPage()
+            y = margin
         }
         y += 22
+        fill(UIColor(red: 0.114, green: 0.306, blue: 0.847, alpha: 1), CGRect(x: margin, y: y - 14, width: page.width - margin * 2, height: 18))
+        // The sections' own titles start with an emoji (they are the Excel file's); the PDF's do not.
+        let title = String(section.title.drop { !$0.isLetter })
+        let titleFont = PDFFittedText.font(title, startingAt: PDFFittedText.helvetica(10, bold: true), width: page.width - margin * 2 - 16)
+        PDFFittedText.draw(title, x: margin + 8, baseline: y, font: titleFont, color: .white)
+        y += 16
 
-        let dataRows = section.rows.isEmpty ? [Array(repeating: "—", count: section.headers.count)] : section.rows
-        let amber = UIColor(red: 0.71, green: 0.42, blue: 0.0, alpha: 1)
-        for (rowIndex, row) in dataRows.enumerated() {
-            // An all-blank row (the Pay Summary gap between people, web `weeklyReportPdf`): a 10pt space with no
-            // separator, and never the first thing on a new page (dropped when the page is full).
+        var table = section
+        if let total = section.totalRow {
+            table = Section(title: section.title, headers: section.headers, rows: section.rows + [total], totalRow: nil)
+            table.warnRows = section.warnRows
+            table.goodRows = section.goodRows
+            table.spanRows = section.spanRows
+            table.totalRows = section.totalRows.union([section.rows.count])
+            table.weights = section.weights
+        } else if section.rows.isEmpty {
+            table = Section(title: section.title, headers: section.headers, rows: [[section.emptyText]], totalRow: nil)
+            table.spanRows = [0]
+            table.weights = section.weights
+        }
+        y = drawTable(table, pdf: pdf, startY: y)
+        if let note = section.note, !note.isEmpty {
+            let lines = PDFFittedText.lines(note, font: PDFFittedText.helvetica(8), width: page.width - margin * 2 - 6)
+            y = drawTable(Section(title: "", headers: [""], rows: lines.map { [$0] }, totalRow: nil), pdf: pdf, startY: y)
+        }
+        return y
+    }
+
+    /// How many lines of one table row fit between `y` and the foot of the page.
+    private static func linesThatFit(from y: CGFloat) -> Int {
+        let room = page.height - margin - y - rowStep
+        return room < 0 ? 0 : 1 + Int(room / 10)
+    }
+
+    private static func drawTable(_ table: Section, pdf: UIGraphicsPDFRendererContext, startY: CGFloat) -> CGFloat {
+        var y = startY
+        let width = page.width - margin * 2
+        let weights = table.weights.count == table.headers.count ? table.weights.map { CGFloat($0) } : table.headers.map { _ in CGFloat(1) }
+        let widths = weights.map { width * $0 / max(weights.reduce(0, +), 1) }
+        let xs = widths.indices.map { margin + widths[..<$0].reduce(0, +) }
+
+        func drawHeader() {
+            fill(navy, CGRect(x: margin, y: y - 4, width: width, height: rowStep))
+            for (index, header) in table.headers.enumerated() {
+                let font = PDFFittedText.font(header, startingAt: PDFFittedText.helvetica(7, bold: true), width: widths[index] - 6)
+                PDFFittedText.draw(header, x: xs[index] + 3, baseline: y + 7, font: font, color: .white)
+            }
+            y += rowStep
+        }
+
+        drawHeader()
+        // Stripes count drawn rows only, so a gap between people never flips the pattern.
+        var stripe = 0
+        for (rowIndex, row) in table.rows.enumerated() {
+            // An all-blank row (the Pay Summary gap between people): a 10pt space.
             if row.allSatisfy(\.isEmpty) {
-                if y <= pageRect.height - 60 { y += 10 }
+                y += 10
                 continue
             }
-            let font = rowFont(section: section, rowIndex: rowIndex)
-            let textHeight = section.growsRows ? row.map { PDFFittedText.height($0, font: font, width: colWidth - 6) }.max() ?? 0 : 0
-            let rowHeight = max(30, textHeight + 8)
-            if y > pageRect.height - 60 || (y + rowHeight > pageRect.height - margin && y > margin) {
-                pdf.beginPage()
-                y = margin
+            stripe += 1
+            let total = table.totalRows.contains(rowIndex)
+            let warn = table.warnRows.contains(rowIndex)
+            let font = warn ? PDFFittedText.helvetica(8, bold: true) : rowFont(section: table, rowIndex: rowIndex)
+            // A check line, or a section's empty words, runs across the table from its cell.
+            let spans = table.spanRows.contains(rowIndex)
+            let cells = row.prefix(widths.count).enumerated().map { index, cell -> [String] in
+                cell.isEmpty ? [] : PDFFittedText.lines(cell, font: font, width: spans ? page.width - margin - xs[index] - 6 : widths[index] - 6)
             }
-            UIColor(white: 0.94, alpha: 1).setFill()
-            UIRectFill(CGRect(x: margin, y: y, width: contentWidth, height: 0.6))
-            let color = section.warnRows.contains(rowIndex) ? amber : slate
-            if section.spanRows.contains(rowIndex), let index = row.firstIndex(where: { !$0.isEmpty }) {
-                let x = margin + CGFloat(index) * colWidth + 4
-                (row[index] as NSString).draw(
-                    in: CGRect(x: x, y: y + 4, width: margin + contentWidth - x - 4, height: 28),
-                    withAttributes: [.font: UIFont.systemFont(ofSize: 8.5, weight: .semibold), .foregroundColor: color]
-                )
-            } else {
-                // A total row inside the table (each Pay Summary "<name> total"; web tone 'total') is bold, like the
-                // section's own total row. Owner request 8 Dec 2026 (checklist 1.214), layout only.
-                let rowColor = section.totalRows.contains(rowIndex) && !section.warnRows.contains(rowIndex) ? navy : color
-                for (index, cell) in row.enumerated() {
-                    (cell as NSString).draw(
-                        in: CGRect(x: margin + CGFloat(index) * colWidth + 4, y: y + 4, width: colWidth - 6, height: rowHeight - 2),
-                        withAttributes: [.font: font, .foregroundColor: rowColor]
-                    )
+            let color = warn ? UIColor(red: 0.57, green: 0.25, blue: 0.05, alpha: 1)
+                : total || table.goodRows.contains(rowIndex) ? UIColor(red: 0.08, green: 0.33, blue: 0.18, alpha: 1) : ink
+            // The website cuts a cell that is too long ("..."); here the row grows, so nothing that was printed is lost. A row
+            // that fits a page is kept whole; a taller one carries on over the page, as a row of the timesheet does.
+            let count = max(cells.map(\.count).max() ?? 1, 1)
+            var first = 0
+            while first < count {
+                if linesThatFit(from: y) < (count > linesThatFit(from: margin + rowStep) ? min(count - first, 3) : count) {
+                    pdf.beginPage()
+                    y = margin
+                    drawHeader()
                 }
+                let shown = min(count - first, linesThatFit(from: y))
+                var part = cells.map { Array($0.dropFirst(first).prefix(shown)) }
+                // Whose row it is again, marked "(cont.)".
+                if first > 0, part[0].isEmpty { part[0] = Array(cells[0].prefix(3)) + ["(cont.)"] }
+                let height = rowStep + 10 * CGFloat(max(part.map(\.count).max() ?? 1, 1) - 1)
+                if warn || total || stripe % 2 == 0 {
+                    let background = warn ? UIColor(red: 0.996, green: 0.953, blue: 0.78, alpha: 1)
+                        : total ? UIColor(red: 0.9, green: 0.97, blue: 0.93, alpha: 1) : UIColor(red: 0.973, green: 0.98, blue: 0.988, alpha: 1)
+                    fill(background, CGRect(x: margin, y: y - 4, width: width, height: height))
+                }
+                for (index, lines) in part.enumerated() {
+                    for (line, text) in lines.enumerated() {
+                        PDFFittedText.draw(text, x: xs[index] + 3, baseline: y + 7 + 10 * CGFloat(line), font: font, color: color)
+                    }
+                }
+                fill(UIColor(red: 0.86, green: 0.89, blue: 0.93, alpha: 1), CGRect(x: margin, y: y + height - 4.2, width: width, height: 0.4))
+                y += height
+                first += shown
             }
-            y += rowHeight
-        }
-
-        if let totalRow = section.totalRow {
-            for (index, cell) in totalRow.enumerated() where !cell.isEmpty {
-                // One line, smaller when its column is too narrow ("Sub Contractor Total" lost its last word).
-                let font = PDFFittedText.font(cell, startingAt: .systemFont(ofSize: 9, weight: .bold), width: colWidth - 6)
-                (cell as NSString).draw(
-                    in: CGRect(x: margin + CGFloat(index) * colWidth + 4, y: y + 2, width: colWidth - 6, height: 16),
-                    withAttributes: [.font: font, .foregroundColor: navy]
-                )
-            }
-            y += 20
-        }
-
-        if let note = section.note, !note.isEmpty {
-            let attributes: [NSAttributedString.Key: Any] = [.font: UIFont.italicSystemFont(ofSize: 8.5), .foregroundColor: slate]
-            // As tall as its lines: the line naming people who could not be read can be long.
-            let measured = (note as NSString).boundingRect(
-                with: CGSize(width: contentWidth - 8, height: .greatestFiniteMagnitude),
-                options: [.usesLineFragmentOrigin, .usesFontLeading],
-                attributes: attributes,
-                context: nil
-            )
-            let height = max(28, ceil(measured.height))
-            if y > pageRect.height - 32 - height {
-                pdf.beginPage()
-                y = margin
-            }
-            (note as NSString).draw(
-                in: CGRect(x: margin + 4, y: y + 2, width: contentWidth - 8, height: height),
-                withAttributes: attributes
-            )
-            y += height + 2
         }
         return y
     }

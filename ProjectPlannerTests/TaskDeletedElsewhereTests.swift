@@ -27,7 +27,7 @@ final class TaskDeletedElsewhereTests: XCTestCase {
         RecordWritePlan.action(mode: store.saveMode(for: task.id, organizationId: org), documentExists: false)
     }
 
-    /// What `addTask` leaves on the phone when the first save fails.
+    /// What `addTask` leaves on the phone when the app closes before the first save is answered.
     private func firstSaveFails(_ task: ProjectTask) {
         OfflineTaskLocalStore.shared.addUnconfirmedNewTask(task, organizationId: org)
         OfflineTaskLocalStore.shared.upsert(task, organizationId: org)

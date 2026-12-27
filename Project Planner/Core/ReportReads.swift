@@ -34,13 +34,20 @@ enum ReportReads {
         return CanonicalBusinessEngine.callJSON("weeklyReportPersonName", arguments: [row, NSNull()]) as? String ?? user.email
     }
 
-    /// Every document of `people` once, and the names of the people whose timesheets could not all be read. A person
-    /// with no timesheet is a complete read of nothing.
+    /// Who has a stored change of employment type whose day is on no calendar (`employmentTypeChangeUnread`, RULEBOOK
+    /// 1.190.0 §1): their pay cannot be worked out.
+    static func employmentTypeUnreadNames(_ users: [AppUser]) -> [String] {
+        users.filter { CanonicalBusinessEngine.employmentTypeChangeUnread($0) }.map { personName($0) }
+    }
+
+    /// Every document of `people` once, and the names of the people whose timesheets could not all be read: a sheet with a
+    /// day no calendar has counts as not read (1.190.0). A person with no timesheet is a complete read of nothing.
     static func timesheets(
         of people: [Person],
         read: (String) async throws -> [StoredReportDocument]
-    ) async -> (documents: [StoredReportDocument], failedNames: [String]) {
+    ) async -> (documents: [StoredReportDocument], failedNames: [String], unreadDates: [UnreadDateRecord]) {
         var documents: [StoredReportDocument] = []
+        var unreadDates: [UnreadDateRecord] = []
         var seenDocuments = Set<String>()
         var askedIds = Set<String>()
         var failedIds = Set<String>()
@@ -49,6 +56,9 @@ enum ReportReads {
                 do {
                     let rows = try await read(userId)
                     for row in rows where seenDocuments.insert(row.id).inserted { documents.append(row) }
+                    let unread = FigureDates.unread("settings", rows.map(\.data))
+                    if !unread.isEmpty { failedIds.insert(userId) }
+                    unreadDates += unread
                 } catch {
                     failedIds.insert(userId)
                     NSLog("REPORT_TIMESHEETS_READ_FAILED user=%@ %@", userId, error.localizedDescription)
@@ -56,14 +66,17 @@ enum ReportReads {
             }
         }
         let failed = people.filter { person in person.userIds.contains { failedIds.contains($0) } }
-        return (documents, failed.map(\.name))
+        return (documents, failed.map(\.name), unreadDates)
     }
 
     /// `bookingsFailed` (1.166.0): whether the bookings a report reads could not be loaded, so that the phone still holds
     /// its own older copy. A read that failed is made again first and waited for, which is also what Retry does.
     @MainActor
     static func bookingsFailed(bookingStore: BookingStore, managerScheduleStore: ManagerScheduleStore) async -> Bool {
-        func failed() -> Bool { bookingStore.lastLoadFailed || managerScheduleStore.lastLoadFailed }
+        func failed() -> Bool {
+            bookingStore.lastLoadFailed || managerScheduleStore.lastLoadFailed
+                || PayInputsLoad.bookingDatesUnread(organizationId: bookingStore.finishedLoadOrganizationId)
+        }
         guard failed() else { return false }
         await PayInputsLoad.reloadBookings(bookingStore: bookingStore, managerScheduleStore: managerScheduleStore)
         return failed()
@@ -139,12 +152,35 @@ enum ReportReads {
         )
     }
 
-    /// Sub contractors and their bookings.
+    /// The operatives list, which names people and joins their ids (RULEBOOK 1.186.0 §7).
+    @MainActor
+    static func operatives(operativeStore: OperativeStore) -> CompanyList {
+        CompanyList(
+            isLoaded: { operativeStore.operativesConfirmedByServer },
+            isLoading: { operativeStore.isLoading },
+            load: { await operativeStore.confirmOperativesFromServer() }
+        )
+    }
+
+    /// The sub contractor firms, whose names the bookings do not hold (RULEBOOK 1.186.0 §7).
+    @MainActor
+    static func subcontractorFirms(firebaseBackend: FirebaseBackend, subcontractorStore: SubcontractorStore) -> CompanyList {
+        CompanyList(
+            isLoaded: {
+                organizationIdsMatch(subcontractorStore.firmsServerReadOrganizationId, firebaseBackend.currentOrganization?.firestoreDocumentId)
+            },
+            isLoading: { subcontractorStore.isLoading },
+            load: { await subcontractorStore.loadData() }
+        )
+    }
+
+    /// The bookings of sub contractors.
     @MainActor
     static func subcontractors(firebaseBackend: FirebaseBackend, subcontractorStore: SubcontractorStore) -> CompanyList {
         CompanyList(
             isLoaded: {
                 organizationIdsMatch(subcontractorStore.serverReadOrganizationId, firebaseBackend.currentOrganization?.firestoreDocumentId)
+                    && !StoredDateReads.hasUnread("subcontractorBookings", organizationId: firebaseBackend.currentOrganization?.firestoreDocumentId)
             },
             isLoading: { subcontractorStore.isLoading },
             load: { await subcontractorStore.loadData() }
@@ -157,6 +193,7 @@ enum ReportReads {
         CompanyList(
             isLoaded: {
                 organizationIdsMatch(holidayStore.serverReadOrganizationId, firebaseBackend.currentOrganization?.firestoreDocumentId)
+                    && !StoredDateReads.hasUnread("holidayBookings", organizationId: firebaseBackend.currentOrganization?.firestoreDocumentId)
             },
             isLoading: { holidayStore.isLoading },
             load: { await holidayStore.loadData() }
@@ -172,6 +209,9 @@ enum ReportReads {
     /// `reportReadsCheck(input)`. Nil when the script did not answer (the report is not built either).
     static func check(
         bookingsFailed: Bool = false,
+        settingsFailed: Bool = false,
+        operativesFailed: Bool = false,
+        subcontractorsFailed: Bool = false,
         leaveFailed: Bool = false,
         bankHolidaysFailed: Bool = false,
         payFailedNames: [String] = [],
@@ -182,6 +222,9 @@ enum ReportReads {
     ) -> Check? {
         let input: [String: Any] = [
             "bookingsFailed": bookingsFailed,
+            "settingsFailed": settingsFailed,
+            "operativesFailed": operativesFailed,
+            "subcontractorsFailed": subcontractorsFailed,
             "leaveFailed": leaveFailed,
             "bankHolidaysFailed": bankHolidaysFailed,
             "payFailedNames": payFailedNames,

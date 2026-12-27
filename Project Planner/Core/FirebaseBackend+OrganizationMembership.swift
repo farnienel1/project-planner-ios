@@ -45,7 +45,14 @@ extension FirebaseBackend {
     /// once the project has more than a handful of orgs.
     @MainActor
     func fetchOrganizationsForCurrentUser() async -> [OrgMembershipSummary] {
-        guard let userId = currentUser?.uid else { return listedOrganizationMemberships }
+        await fetchOrganizationMemberships().rows
+    }
+
+    /// `complete`: every read of the person's companies went through (RULEBOOK 1.188.0 §14, point 85: only then may the
+    /// one-trial rule refuse a company).
+    @MainActor
+    func fetchOrganizationMemberships() async -> (rows: [OrgMembershipSummary], complete: Bool) {
+        guard let userId = currentUser?.uid else { return (listedOrganizationMemberships, false) }
         let previous = listedOrganizationMemberships
         let known = knownOrganizationMembershipsBeforeScan()
         if !known.isEmpty {
@@ -113,7 +120,7 @@ extension FirebaseBackend {
             explicitOrganizationId: organizationSwitchTargetId ?? sessionOrganizationId,
             discoveryIncomplete: incomplete
         )
-        guard let ids else { return previous }
+        guard let ids else { return (previous, false) }
 
         let rows: [OrgMembershipSummary] = ids.map { organizationId in
             if let match = byId.first(where: { organizationIdsMatch($0.key, organizationId) }) {
@@ -152,7 +159,7 @@ extension FirebaseBackend {
             return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
         }
         listedOrganizationMemberships = sorted
-        return sorted
+        return (sorted, !incomplete)
     }
 
     /// Remembered company and the user-document company, before the members or creator scan.
@@ -200,7 +207,26 @@ extension FirebaseBackend {
             return true
         }
         if !snap.exists && !createIfMissing { return false }
-        let stored: Any = snap.exists ? Self.firestoreJSON(snap.data() ?? [:]) : NSNull()
+        guard let write = try Self.membershipWrite(
+            organizationId: orgId, stored: snap.exists ? snap.data() ?? [:] : nil, next: next, writer: writer
+        ) else { return false }
+        if write.create {
+            try await ref.setData(write.fields)
+            return true
+        }
+        guard !write.fields.isEmpty else { return false }
+        try await ref.updateData(write.fields)
+        return true
+    }
+
+    /// What `orgMembershipWriteFields` writes for `next` over the `stored` membership, as Firestore takes it. Nil: nothing.
+    private static func membershipWrite(
+        organizationId orgId: String,
+        stored: [String: Any]?,
+        next: [String: Any],
+        writer: String
+    ) throws -> (create: Bool, fields: [String: Any])? {
+        let stored: Any = stored.map { firestoreJSON($0) } ?? NSNull()
         let nowMarker = "__serverNow__"
         guard let write = CanonicalBusinessEngine.callJSON(
             "orgMembershipWriteFields",
@@ -209,30 +235,81 @@ extension FirebaseBackend {
             throw CanonicalWriteUnavailableError(function: "orgMembershipWriteFields")
         }
         guard let row = write as? [String: Any],
-              var fields = row["fields"] as? [String: Any] else { return false }
+              var fields = row["fields"] as? [String: Any] else { return nil }
         for (key, value) in fields where (value as? String) == nowMarker { fields[key] = FieldValue.serverTimestamp() }
         if (row["mode"] as? String) == "create" {
-            try await ref.setData(fields)
-            return true
+            // With the company in it, as web and the server functions write one: they look for them by it.
+            fields["organizationId"] = orgId
+            return (true, fields)
         }
         for key in row["remove"] as? [String] ?? [] { fields[key] = FieldValue.delete() }
-        guard !fields.isEmpty else { return false }
-        try await ref.updateData(fields)
-        return true
+        return (false, fields)
+    }
+
+    /// RULEBOOK 1.191.0 §11, Deactivate or Reactivate here of somebody whose own company is another one: `accountActive` on
+    /// their membership here and `staffRowsActiveWrites` on this company's own entries for them, which a manager's list
+    /// reads, both put in `batch`. Their account is not written. All is read from the server first; nothing goes in the batch
+    /// when that fails or they have no membership here (one is never created).
+    func addStatusHere(
+        of user: AppUser,
+        homeOrganizationId: String,
+        isActive: Bool,
+        users: [[String: Any]],
+        organizationId: String,
+        to batch: WriteBatch
+    ) async throws {
+        let orgId = normalizedOrganizationId(organizationId)
+        let ref = orgMembershipsCollection(userId: user.id).document(orgId)
+        let staff: CompanyStaffHere
+        let snapshot: DocumentSnapshot
+        do {
+            staff = try await companyStaffNow(organizationId: orgId, users: users)
+            snapshot = try await Self.readDocumentFromServer(ref, timeoutSeconds: 8)
+        } catch {
+            throw StatusHereError.unread
+        }
+        guard let stored = snapshot.data() else { throw StatusHereError.noMembership }
+        guard let entries = CanonicalBusinessEngine.staffRowsActiveWrites(
+            organizationId: orgId,
+            homeOrganizationId: homeOrganizationId,
+            user: LinkedRosterRowContext.profileDocument(user),
+            staff: staff,
+            membership: stored,
+            isActive: isActive,
+            level: user.permissionLevel.rawValue
+        ) else { throw CanonicalWriteUnavailableError(function: "staffRowsActiveWrites") }
+        var fields = try Self.membershipWrite(
+            organizationId: orgId, stored: stored, next: ["accountActive": isActive], writer: "admin"
+        )?.fields ?? [:]
+        for (key, value) in entries.membershipSet { fields[key] = value }
+        for key in entries.membershipRemove { fields[key] = FieldValue.delete() }
+        if !fields.isEmpty {
+            fields["updatedAt"] = FieldValue.serverTimestamp()
+            batch.updateData(fields, forDocument: ref)
+        }
+        let organization = db.collection("organizations").document(orgId)
+        for entry in entries.entries {
+            batch.updateData(
+                WriteMetadata.stamped(["isActive": entry.isActive], userId: auth.currentUser?.uid),
+                forDocument: organization.collection(entry.collection).document(entry.id)
+            )
+        }
     }
 
     /// RULEBOOK 1.88.0 §8, §11: this company's own line-manager record for `userId` here
     /// (`organizations/{orgId}/memberLineManagers/{uid}`; every active member may read it). Nil when missing, refused
     /// or failed — the person then has no line manager here (`organizationLineManagerFields` source `none`).
-    func readMemberLineManagerRecord(userId: String, organizationId: String) async -> [String: Any]? {
+    func readMemberLineManagerRecord(
+        userId: String, organizationId: String, fromThisPhone: Bool = false
+    ) async -> [String: Any]? {
         let orgId = normalizedOrganizationId(organizationId)
         guard !userId.isEmpty, !orgId.isEmpty else { return nil }
         do {
-            let snap = try await getDocumentWithServerTimeoutAndCacheFallback(
-                db.collection("organizations").document(orgId)
-                    .collection(CanonicalBusinessEngine.memberLineManagersCollection).document(userId),
-                timeoutSeconds: 4
-            )
+            let ref = db.collection("organizations").document(orgId)
+                .collection(CanonicalBusinessEngine.memberLineManagersCollection).document(userId)
+            let snap = fromThisPhone
+                ? try await ref.getDocument(source: .cache)
+                : try await getDocumentWithServerTimeoutAndCacheFallback(ref, timeoutSeconds: 4)
             return snap.exists ? snap.data() : nil
         } catch {
             print("🔥🔥🔥 DEBUG: [OrgLineManager] record read failed: \(error.localizedDescription)")
@@ -304,11 +381,12 @@ extension FirebaseBackend {
             throw OrganizationSwitchError.notAMember
         }
 
-        let memberships = await fetchOrganizationsForCurrentUser()
+        let memberships = await fetchOrganizationMemberships()
         if let blockMessage = OrganizationTrialPolicy.loginBlockMessage(
             organizationId: trimmedId,
             orgData: orgData,
-            memberships: memberships
+            memberships: memberships.rows,
+            membershipsComplete: memberships.complete
         ) {
             throw OrganizationSwitchError.trialBlocked(blockMessage)
         }
@@ -354,6 +432,8 @@ extension FirebaseBackend {
 
         stopScheduleLiveListeners()
         let organization = buildOrganizationFromDocument(orgId: trimmedId, data: orgData)
+        // It opened, so a page that said it is locked is over (unlocked meanwhile and chosen again).
+        blockedCompany = nil
         currentOrganization = organization
         errorMessage = nil
         storeOrganizationLocally(organization)
@@ -365,38 +445,50 @@ extension FirebaseBackend {
         }
     }
 
+    /// A company that is locked, or a trial that is not the person's first, does not open at sign-in. Somebody with another
+    /// company stays signed in and chooses it on the page (`blockedCompany`); everybody else is signed out.
     @MainActor
     func rejectTrialBlockedOrganizationIfNeeded(organizationId: String, orgData: [String: Any]) async -> Bool {
-        // Fast path: locked org does not need a memberships query.
-        if OrganizationTrialPolicy.isAccessBlocked(orgData) {
-            errorMessage = OrganizationTrialPolicy.blockedMessage(from: orgData)
-            // RULEBOOK §13: a forced sign-out removes this device's push token too (while the company is still
-            // known, so same-email copies are found) — the one sign-out path, as `AppSignOut` uses.
-            await signOutRemovingPushToken(reason: .trialBlocked)
-            currentOrganization = nil
-            sessionOrganizationId = ""
-            return true
-        }
-
+        let isLocked = OrganizationTrialPolicy.isAccessBlocked(orgData)
         // Multi-trial rule only applies to trial orgs — skip the memberships fetch otherwise.
-        guard OrganizationTrialPolicy.isTrialOrganization(orgData) else {
+        guard isLocked || OrganizationTrialPolicy.isTrialOrganization(orgData) else {
+            blockedCompany = nil
             return false
         }
 
-        let memberships = await fetchOrganizationsForCurrentUser()
+        let memberships = await fetchOrganizationMemberships()
         guard let message = OrganizationTrialPolicy.loginBlockMessage(
             organizationId: organizationId,
             orgData: orgData,
-            memberships: memberships
+            memberships: memberships.rows,
+            membershipsComplete: memberships.complete
         ) else {
+            blockedCompany = nil
             return false
         }
 
+        // Without a signal the list of their companies may be short: who was on the page stays there.
+        let wasBlocked = organizationIdsMatch(UserDefaults.standard.string(forKey: Self.blockedCompanyKey), organizationId)
+        if OrganizationTrialPolicy.hasAnotherCompany(memberships.rows, than: organizationId) || (wasBlocked && !memberships.complete) {
+            errorMessage = nil
+            blockedCompany = BlockedCompany(organizationId: organizationId, message: message)
+            return true
+        }
+
         errorMessage = message
+        // RULEBOOK §13: a forced sign-out removes this device's push token too (while the company is still
+        // known, so same-email copies are found) — the one sign-out path, as `AppSignOut` uses.
         await signOutRemovingPushToken(reason: .trialBlocked)
+        if keptChangesAtLastSignOut > 0 { errorMessage = forcedSignOutMessage(message) }
         currentOrganization = nil
         sessionOrganizationId = ""
         return true
+    }
+
+    /// Why the open company does not open, for somebody who has another one.
+    var blockedCompanyMessage: String? {
+        guard let blockedCompany, organizationIdsMatch(blockedCompany.organizationId, currentOrganization?.firestoreDocumentId) else { return nil }
+        return blockedCompany.message
     }
 
     @MainActor
@@ -525,15 +617,8 @@ extension FirebaseBackend {
         _ ref: DocumentReference,
         timeoutSeconds: Double = 2.5
     ) async throws -> DocumentSnapshot {
-        try await withThrowingTaskGroup(of: DocumentSnapshot.self) { group in
-            group.addTask { try await ref.getDocument(source: .server) }
-            group.addTask {
-                try await Task.sleep(nanoseconds: UInt64(timeoutSeconds * 1_000_000_000))
-                throw SessionProbeTimeout.timedOut
-            }
-            defer { group.cancelAll() }
-            guard let value = try await group.next() else { throw SessionProbeTimeout.timedOut }
-            return value
+        try await FirestoreWriteAck.answer(timeoutSeconds: timeoutSeconds, timeoutError: SessionProbeTimeout.timedOut) {
+            try await ref.getDocument(source: .server)
         }
     }
 
@@ -541,19 +626,14 @@ extension FirebaseBackend {
         _ query: Query,
         timeoutSeconds: Double
     ) async throws -> QuerySnapshot {
-        try await withThrowingTaskGroup(of: QuerySnapshot.self) { group in
-            group.addTask { try await query.getDocuments(source: .server) }
-            group.addTask {
-                try await Task.sleep(nanoseconds: UInt64(timeoutSeconds * 1_000_000_000))
-                throw SessionProbeTimeout.timedOut
-            }
-            defer { group.cancelAll() }
-            guard let value = try await group.next() else { throw SessionProbeTimeout.timedOut }
-            return value
+        try await FirestoreWriteAck.answer(timeoutSeconds: timeoutSeconds, timeoutError: SessionProbeTimeout.timedOut) {
+            try await query.getDocuments(source: .server)
         }
     }
 
     /// Loads this phone's rights for `organizationId` into memory. Does not write `users/{uid}`.
+    /// `answer`: what was read of the company already, in run `run` (`visitRun`): a later one's rights are not replaced.
+    /// `fromThisPhone`: nothing more is asked of the server.
     @MainActor
     @discardableResult
     func loadDeviceSessionProfile(
@@ -562,7 +642,10 @@ extension FirebaseBackend {
         roleInOrg: String,
         userEmail: String,
         creatorUserId: String?,
-        sharedUserData: [String: Any]
+        sharedUserData: [String: Any],
+        answer: VisitAnswer? = nil,
+        run: Int? = nil,
+        fromThisPhone: Bool = false
     ) async -> Bool {
         let orgId = normalizedOrganizationId(organizationId)
         let base = Self.parseAppUserDocument(userId: userId, data: sharedUserData)
@@ -571,23 +654,18 @@ extension FirebaseBackend {
             userRole = base.role
             return base.isActive
         }
-        let membershipSnap: DocumentSnapshot
-        do {
-            membershipSnap = try await getDocumentWithServerTimeoutAndCacheFallback(
-                orgMembershipsCollection(userId: userId).document(orgId),
-                timeoutSeconds: 4
-            )
-        } catch {
-            print("🔥🔥🔥 DEBUG: Device session membership read failed — keeping the signed-in profile")
-            deviceSessionProfile = nil
-            userRole = base.role
-            return base.isActive
+        let membershipData: [String: Any]?
+        if let answer {
+            membershipData = answer.membership
+        } else {
+            // RULEBOOK 1.130.0 §14: not read is not the own company's rights; this company's list says what they are here.
+            membershipData = await visitRead(orgMembershipsCollection(userId: userId).document(orgId)).data
         }
         let isCreator = creatorUserId == userId
-        let accountActive = firestoreAccountActive(from: membershipSnap.data())
+        let accountActive = firestoreAccountActive(from: membershipData)
 
         var profile: AppUser
-        if let data = membershipSnap.data(), membershipSnap.exists {
+        if let data = membershipData {
             profile = Self.parseAppUserDocument(userId: userId, data: data)
             profile.organizationId = orgId
             profile.isActive = accountActive
@@ -597,6 +675,8 @@ extension FirebaseBackend {
                 profile.isSuperAdmin = membership.isSuperAdmin
                 profile.isActive = membership.accountActive
             }
+            // RULEBOOK 1.191.0 §11: a membership that names no level has the one this company's own list says.
+            profile = profile.atListedLevel(membership: data, listedRole: roleInOrg)
         } else {
             let shaped = Self.sessionPermissions(forMembersRole: roleInOrg, isCreator: isCreator)
             profile = base
@@ -607,20 +687,22 @@ extension FirebaseBackend {
             profile.isActive = true
         }
         profile.id = userId
+        // Made from the membership or from fields handed over, not from the account's own document.
+        profile.accountNamesNoCompany = false
         // RULEBOOK 1.30.2 `organizationSelfManageFlags`: Annual Leave Management and Timesheet self-sign for THIS
         // organisation — the membership here (or the creator), never the users document of another company.
         profile = profile.applyingOrganizationSelfManageFlags(
             organizationId: orgId,
             userDocument: sharedUserData,
-            membership: membershipSnap.exists ? membershipSnap.data() : nil,
+            membership: membershipData,
             creatorUserId: creatorUserId
-        )
+        ).withSuperAdminOfOpenCompany(organizationId: orgId, homeOrganizationId: sharedUserOrganizationId, creatorUserId: creatorUserId)
         // RULEBOOK 1.88.0 §8, §11 `organizationLineManagerFields` (the `withOrganizationLineManager` rule with the
         // home company `sharedUserOrganizationId`): the line manager here is this company's own record for the
         // signed-in person (`memberLineManagers/{uid}`) when it holds one, else NONE here (empty fields; the home
         // company's line manager is never used here) — never the membership (a flat copy an older build made of the
         // users document onto it, or a 1.88 draft `lineManager` map, is ignored).
-        let lineManagerRecord = await readMemberLineManagerRecord(userId: userId, organizationId: orgId)
+        let lineManagerRecord = await readMemberLineManagerRecord(userId: userId, organizationId: orgId, fromThisPhone: fromThisPhone)
         if let fields = CanonicalBusinessEngine.organizationLineManagerFields(
             organizationId: orgId,
             homeOrganizationId: sharedUserOrganizationId,
@@ -638,6 +720,7 @@ extension FirebaseBackend {
         profile.surname = base.surname
         profile.mobileNumber = base.mobileNumber
         profile.profilePhotoURL = base.profilePhotoURL
+        if let run, run != visitRun { return profile.isActive }
         if !organizationIdsMatch(sharedUserOrganizationId, orgId) {
             deviceSessionProfile = profile
         } else {
@@ -648,37 +731,131 @@ extension FirebaseBackend {
     }
 
     /// Applies the phone's company onto a profile loaded from `users/{uid}` without writing that document.
+    /// In a company that is not their own that company says what they are (`organizationOpenDecision`, `visit`).
     @MainActor
     func applyDeviceSessionIfNeeded(to user: AppUser) async -> AppUser {
         let shared = normalizedOrganizationId(user.organizationId)
         if !shared.isEmpty {
             sharedUserOrganizationId = shared
         }
-        let sessionOrg = normalizedOrganizationId(
+        guard let organizationId = visitedOrganizationId(user) else {
+            deviceSessionProfile = nil
+            endVisit()
+            return user
+        }
+        visitRun += 1
+        let run = visitRun
+        async let membershipRead = visitRead(orgMembershipsCollection(userId: user.id).document(organizationId))
+        async let organizationRead = visitRead(db.collection("organizations").document(organizationId))
+        let answer = await VisitAnswer(membershipRead: membershipRead, organizationRead: organizationRead)
+        guard organizationIdsMatch(visitedOrganizationId(user), organizationId) else {
+            // Another company was opened meanwhile.
+            return await applyDeviceSessionIfNeeded(to: user)
+        }
+        // Asked again meanwhile: that answer decides.
+        let asks = asksBeforeOpening(user, organizationId: organizationId)
+        let undecided = knownVisitProfile(user, organizationId: organizationId)
+            ?? (asks ? user.notOpened(organizationId: organizationId) : user)
+        guard run == visitRun else { return undecided }
+        if case .server(let data?) = answer.organizationRead {
+            applyOrganizationDocumentBilling(from: data, organizationId: organizationId)
+        }
+        let opening = answer.opening(userId: user.id, organizationId: organizationId, homeOrganizationId: shared)
+        if opening == .open {
+            guard let session = await openVisit(user, organizationId: organizationId, answer: answer, run: run) else { return undecided }
+            settleVisit(user, organizationId: organizationId, opening: .open, answer: answer)
+            return session
+        }
+        guard asks else {
+            deviceSessionProfile = nil
+            guard answer.organization != nil, answer.membershipReadWord == "failed" else { return user }
+            return await profileWithoutMembership(user, organizationId: organizationId, creatorUserId: answer.creatorUserId)
+        }
+        // Open already and only the connection is missing: it stays open as it was.
+        if answer.membershipReadWord == "failed", let known = knownVisitProfile(user, organizationId: organizationId) {
+            settleVisit(user, organizationId: organizationId, opening: .open, answer: answer)
+            return known
+        }
+        deviceSessionProfile = nil
+        userRole = .basic
+        // Not in the company asked for: said once the phone has settled on a company (`loadUserOrganization`).
+        let settles = organizationLoadInProgress && answer.membershipReadWord != "failed"
+        settleVisit(user, organizationId: organizationId, opening: settles ? .wait : opening, answer: answer)
+        return user.notOpened(organizationId: organizationId)
+    }
+
+    /// What may be drawn of the signed-in person before the open company has answered: in their own company the profile
+    /// itself; in another one what this phone already knows of them there, else nobody (`CompanyOpening.wait`).
+    @MainActor
+    func profileToDrawFirst(_ user: AppUser) async -> AppUser {
+        guard let organizationId = visitedOrganizationId(user), asksBeforeOpening(user, organizationId: organizationId) else { return user }
+        if let known = knownVisitProfile(user, organizationId: organizationId) { return known }
+        sharedUserOrganizationId = normalizedOrganizationId(user.organizationId)
+        let run = visitRun
+        let answer = VisitAnswer(
+            membershipRead: await phoneCopy(orgMembershipsCollection(userId: user.id).document(organizationId)),
+            organizationRead: await phoneCopy(db.collection("organizations").document(organizationId))
+        )
+        if answer.opening(userId: user.id, organizationId: organizationId, homeOrganizationId: user.organizationId) == .open,
+           let session = await openVisit(user, organizationId: organizationId, answer: answer, run: run, fromThisPhone: true) {
+            settleVisit(user, organizationId: organizationId, opening: .open, answer: answer)
+            return session
+        }
+        // Asked already: what was said then stays until there is another answer.
+        if run == visitRun, visit?.userId != user.id || !organizationIdsMatch(visit?.organizationId, organizationId) {
+            settleVisit(user, organizationId: organizationId, opening: .wait, answer: answer)
+        }
+        return knownVisitProfile(user, organizationId: organizationId) ?? user.notOpened(organizationId: organizationId)
+    }
+
+    /// Whether the open company may be shown (`ProjectPlannerRootView`).
+    var companyOpening: CompanyOpening {
+        guard let visit, organizationIdsMatch(visit.organizationId, currentOrganization?.firestoreDocumentId) else { return .open }
+        return visit.opening
+    }
+
+    /// The person's level in the company just loaded: the account's in their own company; in another one what that
+    /// company says (`deviceSessionProfile`), nothing until it has.
+    func roleInOpenCompany(accountRole: String?, organizationId: String) -> UserRole {
+        guard CanonicalBusinessEngine.ownCompanyIsAnother(organizationId: organizationId, homeOrganizationId: sharedUserOrganizationId),
+              !CanonicalBusinessEngine.isPlatformOwnerEmail(currentUser?.email) else {
+            return UserRole(rawValue: accountRole ?? UserRole.basic.rawValue) ?? .basic
+        }
+        guard let session = deviceSessionProfile, organizationIdsMatch(session.organizationId, organizationId) else { return .basic }
+        return session.role
+    }
+
+    /// The company this phone is in, when the account names another one (or none).
+    private func visitedOrganizationId(_ user: AppUser) -> String? {
+        let organizationId = normalizedOrganizationId(
             currentOrganization?.firestoreDocumentId ?? cachedOrganizationIdString() ?? ""
         )
-        guard !sessionOrg.isEmpty, !organizationIdsMatch(sessionOrg, shared) else {
-            deviceSessionProfile = nil
-            return user
-        }
-        let access = await probeSessionOrganizationAccess(userId: user.id, organizationId: sessionOrg)
-        if access == "denied" {
-            return user
-        }
-        let orgDoc: DocumentSnapshot
-        do {
-            orgDoc = try await getDocumentWithServerTimeoutAndCacheFallback(
-                db.collection("organizations").document(sessionOrg),
-                timeoutSeconds: 4
+        guard !organizationId.isEmpty, !organizationIdsMatch(organizationId, normalizedOrganizationId(user.organizationId)) else { return nil }
+        return organizationId
+    }
+
+    /// Their own company is another one. Not the platform owner, and not an account that names no company.
+    private func asksBeforeOpening(_ user: AppUser, organizationId: String) -> Bool {
+        !CanonicalBusinessEngine.isPlatformOwnerEmail(user.email)
+            && CanonicalBusinessEngine.ownCompanyIsAnother(
+                organizationId: organizationId, homeOrganizationId: normalizedOrganizationId(user.organizationId)
             )
-        } catch {
-            return user
-        }
-        guard orgDoc.exists else { return user }
-        let orgData = orgDoc.data() ?? [:]
-        let members = orgData["members"] as? [String: String] ?? [:]
-        let creator = orgData["creatorUserId"] as? String
-        let role = members[user.id] ?? (creator == user.id ? "admin" : "member")
+    }
+
+    /// The person as this company last said they are here, with the personal fields of `user`.
+    private func knownVisitProfile(_ user: AppUser, organizationId: String) -> AppUser? {
+        guard let session = deviceSessionProfile, session.id == user.id,
+              organizationIdsMatch(session.organizationId, organizationId) else { return nil }
+        return Self.mergedDeviceSessionProfile(session, user: user)
+    }
+
+    /// The person with the rights this company gives them. Nil when it was asked again meanwhile (`visitRun`).
+    @MainActor
+    private func openVisit(
+        _ user: AppUser, organizationId: String, answer: VisitAnswer, run: Int, fromThisPhone: Bool = false
+    ) async -> AppUser? {
+        let shared = normalizedOrganizationId(user.organizationId)
+        let creator = answer.creatorUserId
         var sharedData: [String: Any] = [
             "email": user.email,
             "firstName": user.firstName,
@@ -695,41 +872,142 @@ extension FirebaseBackend {
         sharedData["hasNoLineManager"] = user.hasNoLineManager
         _ = await loadDeviceSessionProfile(
             userId: user.id,
-            organizationId: sessionOrg,
-            roleInOrg: role,
+            organizationId: organizationId,
+            roleInOrg: answer.membersRole(userId: user.id) ?? (creator == user.id ? "admin" : "member"),
             userEmail: user.email,
             creatorUserId: creator,
-            sharedUserData: sharedData
+            sharedUserData: sharedData,
+            answer: answer,
+            run: run,
+            fromThisPhone: fromThisPhone
         )
-        guard var session = deviceSessionProfile else {
-            // The membership read failed: keep this person's rights, but RULEBOOK 1.30.2 `organizationSelfManageFlags`
-            // never carries the home company's self-manage toggles here (off until the membership read arrives,
-            // both on for this company's creator) — as web `applyDeviceOrgMembership` does.
-            var fallback = user.applyingOrganizationSelfManageFlags(
-                organizationId: sessionOrg,
-                userDocument: nil,
-                membership: nil,
-                creatorUserId: creator
-            ).carryingLegalAcceptance(from: user)
-            // RULEBOOK 1.88.0 §8, §11: nor the home company's line manager — this company's record, else none here.
-            let lineManagerRecord = await readMemberLineManagerRecord(userId: user.id, organizationId: sessionOrg)
-            if let fields = CanonicalBusinessEngine.organizationLineManagerFields(
-                organizationId: sessionOrg,
-                homeOrganizationId: shared,
-                assignedManagerUserIds: user.assignedManagerUserIds,
-                assignedManagerUserId: user.assignedManagerUserId,
-                hasNoLineManager: user.hasNoLineManager,
-                record: lineManagerRecord
-            ) {
-                fallback.assignedManagerUserIds = fields.ids
-                fallback.assignedManagerUserId = fields.single
-                fallback.hasNoLineManager = fields.hasNoLineManager
-            }
-            return fallback
+        guard run == visitRun, let session = deviceSessionProfile else { return nil }
+        let merged = Self.mergedDeviceSessionProfile(session, user: user)
+        deviceSessionProfile = merged
+        return merged
+    }
+
+    /// The membership could not be read, for the platform owner or an account that names no company: their rights stay, but
+    /// RULEBOOK 1.30.2 `organizationSelfManageFlags` never carries the home company's self-manage toggles here (off until
+    /// the membership read arrives, both on for this company's creator).
+    @MainActor
+    private func profileWithoutMembership(_ user: AppUser, organizationId: String, creatorUserId: String?) async -> AppUser {
+        let shared = normalizedOrganizationId(user.organizationId)
+        var fallback = user.applyingOrganizationSelfManageFlags(
+            organizationId: organizationId,
+            userDocument: nil,
+            membership: nil,
+            creatorUserId: creatorUserId
+        ).carryingLegalAcceptance(from: user)
+            .withSuperAdminOfOpenCompany(organizationId: organizationId, homeOrganizationId: shared, creatorUserId: creatorUserId)
+        // RULEBOOK 1.88.0 §8, §11: nor the home company's line manager — this company's record, else none here.
+        let lineManagerRecord = await readMemberLineManagerRecord(userId: user.id, organizationId: organizationId)
+        if let fields = CanonicalBusinessEngine.organizationLineManagerFields(
+            organizationId: organizationId,
+            homeOrganizationId: shared,
+            assignedManagerUserIds: user.assignedManagerUserIds,
+            assignedManagerUserId: user.assignedManagerUserId,
+            hasNoLineManager: user.hasNoLineManager,
+            record: lineManagerRecord
+        ) {
+            fallback.assignedManagerUserIds = fields.ids
+            fallback.assignedManagerUserId = fields.single
+            fallback.hasNoLineManager = fields.hasNoLineManager
         }
-        session = Self.mergedDeviceSessionProfile(session, user: user)
-        deviceSessionProfile = session
-        return session
+        return fallback
+    }
+
+    /// One document of the open company: the server's answer within four seconds, else this phone's copy.
+    private func visitRead(_ ref: DocumentReference) async -> VisitAnswer.Read {
+        do {
+            let snap = try await sessionProbeDocument(ref, timeoutSeconds: 4)
+            return .server(snap.exists ? snap.data() : nil)
+        } catch {
+            let copy = await phoneCopy(ref)
+            return LiveListenerAttachPolicy.isPermissionDenied(error) ? .refused(phone: copy.data) : copy
+        }
+    }
+
+    private func phoneCopy(_ ref: DocumentReference) async -> VisitAnswer.Read {
+        guard let snap = try? await ref.getDocument(source: .cache), snap.exists, let data = snap.data() else { return .nothing }
+        return .phone(data)
+    }
+
+    @MainActor
+    private func settleVisit(_ user: AppUser, organizationId: String, opening: CompanyOpening, answer: VisitAnswer) {
+        let next = VisitedCompany(userId: user.id, organizationId: organizationId, opening: opening)
+        if visit != next { visit = next }
+        guard visitListener == nil || visitListenerPath != "\(user.id)/\(organizationId)" else { return }
+        // What was not read is news as soon as it is heard: the company is then asked again.
+        let known = answer.membershipReadWord == "failed" ? nil : answer.membershipRead
+        listenToOwnMembership(userId: user.id, organizationId: organizationId, known: known)
+    }
+
+    /// Nobody is in a company that is not their own any more (own company opened, sign-out).
+    func endVisit() {
+        if visit != nil { visit = nil }
+        visitListener?.remove()
+        visitListener = nil
+        visitListenerPath = ""
+        visitListenerFailures = 0
+        visitListenerGeneration = UUID()
+        visitRun += 1
+    }
+
+    /// The person's own membership of the open company, for as long as it is open. Something new there is worked out as at
+    /// opening (`UserStore.openCompanyAgain`), also when the connection comes back after the company could not be opened.
+    @MainActor
+    private func listenToOwnMembership(userId: String, organizationId: String, known: VisitAnswer.Read?) {
+        visitListener?.remove()
+        let path = "\(userId)/\(organizationId)"
+        if visitListenerPath != path { visitListenerFailures = 0 }
+        visitListenerPath = path
+        let generation = UUID()
+        visitListenerGeneration = generation
+        ownMembershipMemo = OwnMembershipMemo(known: known)
+        visitListener = orgMembershipsCollection(userId: userId).document(organizationId)
+            .addSnapshotListener(includeMetadataChanges: true) { [weak self] snapshot, error in
+                if let error {
+                    NSLog("LIVE_LISTENER_FAILED key=ownMembership org=%@ error=%@", organizationId, error.localizedDescription)
+                    let permissionDenied = LiveListenerAttachPolicy.isPermissionDenied(error)
+                    Task { @MainActor [weak self] in
+                        self?.ownMembershipListenerFailed(
+                            userId: userId, organizationId: organizationId, generation: generation, permissionDenied: permissionDenied
+                        )
+                    }
+                    return
+                }
+                guard let snapshot else { return }
+                let data = snapshot.exists ? snapshot.data() : nil
+                let fromCache = snapshot.metadata.isFromCache
+                Task { @MainActor [weak self] in
+                    guard let self, self.visitListenerGeneration == generation else { return }
+                    if !fromCache { self.visitListenerFailures = 0 }
+                    guard self.ownMembershipMemo.isNews(data, fromCache: fromCache) else { return }
+                    await self.ownMembershipChanged?()
+                }
+            }
+    }
+
+    /// Attached again after `LiveListenerAttachPolicy.retryDelay` while the same company is open; the last known rights stay.
+    @MainActor
+    private func ownMembershipListenerFailed(userId: String, organizationId: String, generation: UUID, permissionDenied: Bool) {
+        guard visitListenerGeneration == generation else { return }
+        visitListener?.remove()
+        visitListener = nil
+        visitListenerFailures += 1
+        // Nil: no more this time; the next time the account is read (launch, a return to the front) it is attached again.
+        guard let delay = LiveListenerAttachPolicy.retryDelay(afterFailures: visitListenerFailures, permissionDenied: permissionDenied) else { return }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            guard let self, self.visitListenerGeneration == generation, self.visitListener == nil,
+                  LiveListenerAttachPolicy.mayRetryAttach(
+                      listenerOrganizationId: organizationId,
+                      currentOrganizationId: self.currentOrganization?.firestoreDocumentId,
+                      isAuthenticated: self.isAuthenticated
+                  ) else { return }
+            self.listenToOwnMembership(userId: userId, organizationId: organizationId, known: nil)
+        }
     }
 
     /// The company-session profile (`orgMemberships/{org}`) with the personal fields of `users/{uid}` laid over it.

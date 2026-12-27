@@ -194,6 +194,24 @@ enum UserTimesheetQueueRulebook {
         }
     }
 
+    /// What the lists listen to while they are on the screen: the queries `refreshFromCloud` below and the Exported list ask.
+    @MainActor static func listQueries(
+        users: [AppUser],
+        roster: [AppUser],
+        recentRunSettings: OrganizationInvoicingSettings?,
+        exportedUsers: [AppUser]
+    ) -> TimesheetListQueries {
+        .userTimesheets(
+            userIds: withCaseVariants(users.flatMap { ids(of: $0, roster: roster) }),
+            recentStartDayKeys: recentRunSettings.map(recentStartDayKeys) ?? [],
+            exportedPeople: exportedUsers.map(\.id)
+        )
+    }
+
+    private static func recentStartDayKeys(_ settings: OrganizationInvoicingSettings) -> [String] {
+        recentPayRuns(settings: settings).compactMap { CanonicalBusinessEngine.dayKeyInOrganizationZone($0.start) }
+    }
+
     /// Fetches every stored sheet of `users` (under every id they go by, and the other letter-case spellings of UUID-shaped
     /// ids) into this device's cache — one `userId in` query per 10 ids
     /// (`FirebaseBackend.listTimesheetStates(organizationId:userIds:)`). Every list load reads every stored sheet of
@@ -214,9 +232,7 @@ enum UserTimesheetQueueRulebook {
         let grouped = try await firebaseBackend.listTimesheetStates(organizationId: organizationId, userIds: userIds)
         var recent: [String: [[String: Any]]] = [:]
         if let recentRunSettings {
-            let startDayKeys = await MainActor.run {
-                recentPayRuns(settings: recentRunSettings).compactMap { CanonicalBusinessEngine.dayKeyInOrganizationZone($0.start) }
-            }
+            let startDayKeys = await MainActor.run { recentStartDayKeys(recentRunSettings) }
             recent = try await firebaseBackend.listRecentRunTimesheetStates(
                 organizationId: organizationId, userIds: userIds, startDayKeys: startDayKeys
             )

@@ -175,11 +175,35 @@ extension SubcontractorBooking {
             && isBreakRemoved == other.isBreakRemoved
     }
 
+    /// What Edit booking changed (`opened` → this booking), laid on the booking this phone holds now: a colleague's change
+    /// that arrived while the sheet was open stays (RULEBOOK §1 "Never re-save what you didn't change"). The sheet edits
+    /// the hours and the people; each goes as one. Nothing arrived meanwhile, or not an edit: this booking.
+    func editLaid(over live: SubcontractorBooking?, openedAs opened: SubcontractorBooking?) -> SubcontractorBooking {
+        guard let live, let opened else { return self }
+        var merged = live
+        if !hasSameHours(as: opened) {
+            merged.timeSlot = timeSlot
+            merged.workStartTime = workStartTime
+            merged.workEndTime = workEndTime
+            merged.isBreakRemoved = isBreakRemoved
+        }
+        if Set(bookedContactIds) != Set(opened.bookedContactIds) { merged.bookedContactIds = bookedContactIds }
+        merged.updatedAt = updatedAt
+        return merged
+    }
+
     func bookedOperativeNames(subcontractor: Subcontractor?) -> [String] {
         guard let subcontractor, !bookedContactIds.isEmpty else { return [] }
         return bookedContactIds.compactMap { id in
             subcontractor.contacts.first(where: { $0.id == id })?.name
         }
+    }
+}
+
+extension Subcontractor {
+    /// Firms by name without regard to capitals, as the website's `localeCompare`: "acme" stands with the A's, not after Z.
+    static func byName(_ a: Subcontractor, _ b: Subcontractor) -> Bool {
+        a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
     }
 }
 

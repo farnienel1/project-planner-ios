@@ -566,15 +566,16 @@ final class FeedbackCenterTests: XCTestCase {
     func testTheStoreReturnValuesFollowTheExistingWrites() throws {
         let store = try source("Core/BookingStore.swift")
         XCTAssertTrue(store.contains("let results = await saveData(writes: [BookingWrite(booking: booking, changedFields: nil)])\n        // A booking the save never reported on was not written (as the Scheduling wizard reads it).\n        return results[booking.id] ?? .refused(\"This booking could not be saved.\")"))
-        XCTAssertTrue(store.contains("func updateBooking(_ booking: Booking) async -> BookingSaveResult {\n        await updateBookingReturningResult(booking)\n    }"))
+        XCTAssertTrue(store.contains("func updateBooking(_ booking: Booking, openedAs opened: Booking? = nil) async -> BookingSaveResult {\n        await updateBookingReturningResult(booking, openedAs: opened)\n    }"))
         XCTAssertTrue(store.contains("return await addBooking(updatedBooking)"))
         // Deletes still return nothing: the outcome is read afterwards (`deleteOutcome(of:)`), never changed inside.
         XCTAssertTrue(store.contains("    func deleteBooking(_ booking: Booking, cancelledNotice: BookingCancelledNoticeHold? = nil) async {"))
         let manager = try source("Core/ManagerScheduleStore.swift")
-        XCTAssertTrue(manager.contains("func saveBooking(_ booking: ManagerSiteBooking, replacing: ManagerSiteBooking? = nil) async -> BookingSaveResult {\n        await saveBookingReportingProblem(booking, replacing: replacing)\n    }"))
+        XCTAssertTrue(manager.contains("func saveBooking(\n        _ booking: ManagerSiteBooking, openedAs opened: ManagerSiteBooking? = nil, replacing: ManagerSiteBooking? = nil\n    ) async -> BookingSaveResult {\n        await saveBookingReportingProblem(booking, openedAs: opened, replacing: replacing)\n    }"))
         XCTAssertTrue(manager.contains("    func deleteBooking(_ booking: ManagerSiteBooking, cancelledNotice: BookingCancelledNoticeHold? = nil) async {"))
         let holiday = try source("Core/HolidayStore.swift")
-        XCTAssertTrue(holiday.contains("return result.pendingSync ? .queued(BookingStore.pendingSyncMessage) : .saved"))
+        // 1.190.0: a decision is answered by the server and never kept for later (`LeaveDecisionSave`).
+        XCTAssertFalse(holiday.contains("return result.pendingSync ? .queued(BookingStore.pendingSyncMessage) : .saved"))
         XCTAssertTrue(holiday.contains("return lastSaveWasPendingSync ? .queued(BookingStore.pendingSyncMessage) : .saved"))
     }
 
@@ -591,11 +592,11 @@ final class FeedbackCenterTests: XCTestCase {
         ("Views/ScheduleSubcontractorView.swift", "let savedResults = results", "Feedback.play(results: savedResults, success: .bookingSaved)", 300),
         // bookingEdited
         ("Views/ProjectDetailView.swift", "queueBookingEditSaveAlert(ScheduleBookingSaveAlert.forEdit(result))", "Feedback.play(result, success: .bookingEdited)", 100),
-        ("Views/DailyOverviewView.swift", "let result = await bookingStore.updateBooking(updated)", "Feedback.play(result, success: .bookingEdited)", 100),
-        ("Views/DailyOverviewView.swift", "let result = await managerScheduleStore.saveBooking(updated)", "Feedback.play(result, success: .bookingEdited)", 100),
-        ("Views/MyScheduleView.swift", "let result = await managerScheduleStore.saveBooking(updated)", "Feedback.play(result, success: .bookingEdited)", 100),
-        ("Views/MyScheduleView.swift", "let result = await bookingStore.updateBooking(updated)", "Feedback.play(result, success: .bookingEdited)", 200),
-        ("Views/SubcontractorBookingEditSheet.swift", "let result = await subcontractorStore.saveBooking(updated)", "Feedback.play(result, success: .bookingEdited)", 200),
+        ("Views/DailyOverviewView.swift", "let result = await bookingStore.updateBooking(updated, openedAs: booking)", "Feedback.play(result, success: .bookingEdited)", 100),
+        ("Views/DailyOverviewView.swift", "let result = await managerScheduleStore.saveBooking(updated, openedAs: booking)", "Feedback.play(result, success: .bookingEdited)", 100),
+        ("Views/MyScheduleView.swift", "let result = await managerScheduleStore.saveBooking(updated, openedAs: booking)", "Feedback.play(result, success: .bookingEdited)", 100),
+        ("Views/MyScheduleView.swift", "let result = await bookingStore.updateBooking(updated, openedAs: booking)", "Feedback.play(result, success: .bookingEdited)", 200),
+        ("Views/SubcontractorBookingEditSheet.swift", "let result = await subcontractorStore.saveBooking(updated, openedAs: booking)", "Feedback.play(result, success: .bookingEdited)", 200),
         // bookingDeleted
         ("Views/ProjectDetailView.swift", "labourDeleteRefusalMessage = message\n                }", "Feedback.play(bookingStore.deleteOutcome(of: booking), success: .bookingDeleted)", 120),
         ("Views/MyScheduleView.swift", "labourDeleteRefusalMessage = message\n                }", "Feedback.play(bookingStore.deleteOutcome(of: booking), success: .bookingDeleted)", 120),
@@ -621,7 +622,7 @@ final class FeedbackCenterTests: XCTestCase {
         ("Views/OperativeAnnualLeaveViews.swift", "let result = await holidayStore.rejectBooking(booking, rejectedByUserId: uid)", "Feedback.play(result, success: .leaveDeclined)", 80),
         ("Views/OperativeAnnualLeaveViews.swift", "successMessage = \"Annual leave booked.\"", "pendingSync: holidayStore.isPendingSync(booking), success: .leaveBooked", 300),
         // warnings
-        ("Views/WarningsDetailView.swift", "if !warningsService.approveWarning(warning) {", "FeedbackDecision.warningResolved(remainingActiveCount: warningsService.activeWarnings.count)", 400),
+        ("Views/WarningsDetailView.swift", "if !warningsService.approveWarning(warning, onRefused: {", "FeedbackDecision.warningResolved(remainingActiveCount: warningsService.activeWarnings.count)", 400),
         ("Views/WarningsDetailView.swift", "dismissedAny = true", "FeedbackDecision.warningResolved(remainingActiveCount: warningsService.activeWarnings.count)", 600),
         // timesheets
         ("Views/InvoicingView.swift", "let refusal = await answer.value", "Feedback.play(FeedbackDecision.event(refusal: refusal, success: .timesheetSigned))", 800),

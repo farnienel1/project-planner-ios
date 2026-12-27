@@ -44,6 +44,13 @@ struct Booking: Identifiable, Codable, Hashable {
     /// created, never on an edit; nil on a booking stored before it. `bookingCancelledNotices` finds the booker by it.
     var bookedByUserId: String? = nil
 
+    /// The note written with the booking (Quick Add, web Edit booking), as the booked person reads it on My Schedule
+    /// (web My Schedule shows the same). Nil when there is none. Never in a calendar event or a notice (P430).
+    var noteForPerson: String? {
+        let text = notes?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return text.isEmpty ? nil : text
+    }
+
     /// The document id under `organizations/{orgId}/bookings`.
     var documentKey: String { documentId ?? id.uuidString }
 
@@ -200,6 +207,12 @@ struct OperativeDayBookingChoice: Equatable, Hashable {
     static func legacy(_ slot: TimeSlot) -> OperativeDayBookingChoice {
         OperativeDayBookingChoice(timeSlot: slot, workStartTime: nil, workEndTime: nil, isBreakRemoved: false, otMultiplierOverride: nil)
     }
+
+    /// What the Custom chip opens the Hours sheet on: the custom hours already there, else the ones typed before AM, PM
+    /// or Full day was picked (`kept`), else the slot on screen as before.
+    static func openedByCustom(_ current: OperativeDayBookingChoice, kept: OperativeDayBookingChoice?) -> OperativeDayBookingChoice {
+        current.timeSlot == .customHours ? current : (kept ?? current)
+    }
 }
 
 /// `nonisolated`: a plain value type the canonical booking readers use off the main actor (`fromStored`, `rawValue`).
@@ -261,42 +274,6 @@ nonisolated enum TimeSlot: String, CaseIterable, Identifiable, Codable {
         case .fullDay, .customHours: return 8 * 3600 // 8 hours
         case .evening: return 4 * 3600 // 4 hours
         case .overtime: return 2 * 3600 // 2 hours
-        }
-    }
-    
-    var startTime: Date {
-        let calendar = Calendar.current
-        let components = calendar.dateComponents([.year, .month, .day], from: Date())
-        
-        switch self {
-        case .morning, .fullDay, .customHours:
-            return calendar.date(from: DateComponents(
-                year: components.year,
-                month: components.month,
-                day: components.day,
-                hour: 8
-            )) ?? Date()
-        case .afternoon:
-            return calendar.date(from: DateComponents(
-                year: components.year,
-                month: components.month,
-                day: components.day,
-                hour: 13
-            )) ?? Date()
-        case .evening:
-            return calendar.date(from: DateComponents(
-                year: components.year,
-                month: components.month,
-                day: components.day,
-                hour: 17
-            )) ?? Date()
-        case .overtime:
-            return calendar.date(from: DateComponents(
-                year: components.year,
-                month: components.month,
-                day: components.day,
-                hour: 17
-            )) ?? Date()
         }
     }
 }

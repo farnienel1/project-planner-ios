@@ -82,6 +82,8 @@ nonisolated struct RulebookTimesheetTotalsShown: Hashable, Sendable {
     let extrasLabel: String
     /// The submitted amount, struck through, when the line manager's decisions changed it.
     let extrasWas: Double?
+    /// Whether the row shows (1.188.0): when anything was submitted, also after all of it was declined.
+    let extrasShown: Bool
     /// "Includes line manager adjustments" when they moved the total (owner 23 Dec), else nil.
     let note: String?
 
@@ -92,6 +94,7 @@ nonisolated struct RulebookTimesheetTotalsShown: Hashable, Sendable {
         self.totals = totals
         self.extrasLabel = extrasLabel
         extrasWas = (row["extrasWas"] as? NSNumber)?.doubleValue
+        extrasShown = row["extrasShown"] as? Bool ?? false
         note = row["note"] as? String
     }
 }
@@ -227,7 +230,9 @@ enum TimesheetTotalsSource {
         subject: AppUser? = nil,
         period: ClosedRange<Date>? = nil
     ) -> RulebookTimesheetTotals? {
-        CanonicalBusinessEngine.timesheetTotals(
+        // RULEBOOK 1.190.0 §1: no figure from a sheet with a day no calendar has.
+        guard draft.datesUnread != true else { return nil }
+        return CanonicalBusinessEngine.timesheetTotals(
             totalsInput(lines: lines, draft: draft, decided: decided, reviewing: reviewing, subject: subject, period: period)
         )
     }
@@ -457,6 +462,40 @@ extension CanonicalBusinessEngine {
         guard let answer = callJSON("newVariationNumberChoice", arguments: [typed, rows]) as? [String: Any],
               let voNumber = answer["voNumber"] as? String else { return nil }
         return (voNumber, answer["error"] as? String)
+    }
+
+    /// RULEBOOK 1.168.0 §22 `newVariationRow`: the number a new variation is saved with (`newVariationNumberChoice`) and its
+    /// place (`sequence`, one past the highest on the job, removed ones included), or why it is refused. Nil when the
+    /// script did not answer.
+    nonisolated static func newVariationPlace(
+        voNumber: String,
+        existing: [Variation]
+    ) -> (voNumber: String, sequence: Int, error: String?)? {
+        let rows: [[String: Any]] = existing.map { row in
+            var out = variationIssuedNumberRow(voNumber: row.voNumber, formerNumbers: row.numberHistory.map(\.from))
+            out["id"] = row.id
+            out["sequence"] = row.sequence
+            return out
+        }
+        let input: [String: Any] = ["voNumber": voNumber, "existing": rows, "actor": ["uid": "", "name": ""], "nowMs": 0]
+        guard let answer = callJSON("newVariationRow", arguments: [input]) as? [String: Any] else { return nil }
+        if let error = answer["error"] as? String { return (voNumber, 0, error) }
+        guard let row = answer["row"] as? [String: Any], let number = row["voNumber"] as? String,
+              let sequence = (row["sequence"] as? NSNumber)?.intValue else { return nil }
+        return (number, sequence, nil)
+    }
+
+    /// RULEBOOK 1.198.0 §22 `variationWriteFields(opened, next, stored)`: the partial update of an edit, in native values.
+    /// The line lists and their totals are the script's: the changed ones laid over the ones stored now, so a line somebody
+    /// else added since the editor opened stays. Every other field is this person's. Nil when the script did not answer.
+    nonisolated static func variationWriteFields(opened: [String: Any], next: [String: Any], stored: [String: Any]) -> [String: Any]? {
+        let answer = callJSON("variationWriteFields", arguments: [peopleDocumentJSON(opened), peopleDocumentJSON(next), peopleDocumentJSON(stored)])
+        guard let write = CanonicalDocumentWrite(answer), let set = (answer as? [String: Any])?["set"] as? [String: Any] else { return nil }
+        var fields = write.firestoreFields(from: next)
+        for key in ["labour", "materials", "customLines", "subcontractorLines", "totalLabourHours", "materialLineCount"] {
+            if let value = set[key] { fields[key] = ScriptFirestoreValue.native(value) }
+        }
+        return fields
     }
 
     /// RULEBOOK 1.96.0 `VariationIssuedNumberRow`: `{ voNumber, numberHistory: [{ from }] }`.

@@ -122,8 +122,9 @@ enum ScheduleWeekGrid {
             users: users,
             resolve: resolve
         )
+        let kept = StaffEmailIdentity.KeptAccounts(users)
         return buckets.map { bucket in
-            person(from: bucket, operatives: operatives, users: users)
+            person(from: bucket, operatives: operatives, users: users, kept: kept)
         }
         // RULEBOOK 1.44.0 §21 (owner decision 14 Nov, question H option 1): a booking whose id names nobody this device
         // has loaded is never hidden. Its row reads `scheduleRowPerson`'s label ("Unknown person · 6A9632BA") with the
@@ -194,6 +195,17 @@ enum ScheduleWeekGrid {
             return .operativeBookings(operativeId: operativeId)
         }
         return nil
+    }
+
+    /// RULEBOOK 1.127.0 §21 (`scheduleQuickAddTarget`, `answer`): a manager or admin who is also on the Operatives list
+    /// is a labour booking on Quick Add, as in Schedule booking and on the website, under the id the rulebook names, so
+    /// two apps never file one person twice. Everybody else is returned as they are.
+    static func filed(_ person: ScheduleWeekPerson, by answer: RulebookQuickAddTarget?) -> ScheduleWeekPerson {
+        guard let answer, answer.collection == "bookings", !person.savesAsOperativeBooking, person.bookable else { return person }
+        var filed = person
+        filed.savesAsOperativeBooking = true
+        filed.saveOperativeId = Booking.internalOperativeId(for: answer.personId)
+        return filed
     }
 
     /// Full day, AM, and PM clocks from the shared weekday halves.
@@ -358,10 +370,11 @@ enum ScheduleWeekGrid {
     private static func person(
         from bucket: StaffEmailIdentity.SchedulePersonBucket,
         operatives: [Operative],
-        users: [AppUser]
+        users: [AppUser],
+        kept: StaffEmailIdentity.KeptAccounts
     ) -> ScheduleWeekPerson {
         let accounts = accounts(for: bucket, operatives: operatives, users: users)
-        let leading = leadingAccount(accounts)
+        let leading = leadingAccount(kept.onePerEmail(accounts))
         // RULEBOOK 1.102.0 §11 (web `preferBookableAccount`, review of #486 N3): a kept pending invite placeholder gives
         // way to the person's live signed-up account on the same email (or the one listing it in `formerUserIds`); an
         // account still not `isBookablePerson` leaves the row without Quick Add. A row with no account is a catalogue
@@ -387,7 +400,7 @@ enum ScheduleWeekGrid {
                 ?? bucket.key,
             name: role == .unknown
                 ? unresolvedLabel(bucket: bucket, operatives: operatives, users: users)
-                : displayName(account: leading?.user, bucket: bucket, operatives: operatives, users: users),
+                : displayName(account: leading?.user, bucket: bucket, operatives: operatives, users: users, kept: kept),
             role: role,
             operativeIds: operativeIds,
             userIds: userIds,
@@ -420,16 +433,18 @@ enum ScheduleWeekGrid {
         account: AppUser?,
         bucket: StaffEmailIdentity.SchedulePersonBucket,
         operatives: [Operative],
-        users: [AppUser]
+        users: [AppUser],
+        kept: StaffEmailIdentity.KeptAccounts
     ) -> String {
         if let account {
             let name = account.fullName.trimmingCharacters(in: .whitespacesAndNewlines)
             if !name.isEmpty { return name }
         }
-        return StaffEmailIdentity.bucketDisplayName(bucket, operatives: operatives, users: users)
+        return StaffEmailIdentity.bucketDisplayName(bucket, operatives: operatives, users: users, kept: kept)
     }
 
-    /// Admin wins, then manager, then the preferred remaining account.
+    /// `users`: the row's accounts, one per email (`KeptAccounts`), so the level shown is the kept account's, as on web.
+    /// Among accounts on different emails: admin wins, then manager, then the preferred remaining account.
     private static func leadingAccount(_ users: [AppUser]) -> (role: ScheduleWeekAccountRole, user: AppUser)? {
         let admins = users.filter(\.isRosterAdmin)
         if let user = StaffEmailIdentity.preferredUser(admins) {
@@ -604,15 +619,45 @@ enum ScheduleGridTapGate {
         // The same helpers every booking screen calls (`UserStore.canWriteBooking(collection:on:)`,
         // `canWriteManagerSiteBooking`), in their answer-or-nil form.
         return action(tapped, viewer: viewer) { write in
+            let answer: Bool?
             switch write {
             case .booking(let collection):
-                return UserStore.bookingWriteAnswer(viewer: viewer, collection: collection, on: job, managers: managers)
+                answer = UserStore.bookingWriteAnswer(viewer: viewer, collection: collection, on: job, managers: managers)
             case .managerSiteBooking(let userId, let locationType):
-                return UserStore.managerSiteBookingWriteAnswer(
+                answer = UserStore.managerSiteBookingWriteAnswer(
                     viewer: viewer, userId: userId, locationType: locationType, job: job, managers: managers
                 )
             }
+            guard answer == true, let collection = newPersonBookingCollection(tapped) else { return answer }
+            return isBookable(job, viewer: viewer, managers: managers, collection: collection)
         }
+    }
+
+    /// The collection a tap would add a person's booking to; nil for an existing booking (it stays editable) and for a
+    /// sub contractor (web books one on an inactive job too).
+    private static func newPersonBookingCollection(_ tapped: Tapped) -> String? {
+        switch tapped {
+        case .emptyDay(let target):
+            switch target {
+            case .operativeBookings: return "bookings"
+            case .managerSiteBookings: return "managerSiteBookings"
+            case nil: return nil
+            }
+        case .scheduleDay(let subcontractor):
+            return subcontractor ? nil : "bookings"
+        case .labourBooking, .managerBooking, .subcontractorBooking:
+            return nil
+        }
+    }
+
+    /// RULEBOOK §21 `bookableJobs`: Schedule booking and Quick Add take no new booking on an inactive job (web
+    /// `jobBookable`). The job's dates are never checked.
+    private static func isBookable(
+        _ job: Project, viewer: JobAccessViewer, managers: [[String: Any]], collection: String
+    ) -> Bool {
+        let rows = managers.map { row in row.compactMapValues { $0 as? String } }
+        let context = RulebookWorksListContext(managers: rows, bookingCollection: collection)
+        return !CanonicalBusinessEngine.bookableJobs([job], viewer: viewer, context: context).isEmpty
     }
 
     /// `answer` is `canWriteBooking` for one write, nil when the script did not answer.

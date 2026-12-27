@@ -19,9 +19,9 @@ struct OfflineSyncResultRecord: Codable, Identifiable, Equatable {
     let id: String
     let organizationId: String
     let userId: String?
-    /// `replace`, `delete` or `edit`.
+    /// `create` (RULEBOOK 1.198.0), `replace`, `delete` or `edit`.
     let kind: String
-    /// `changed`, `permission` or `missing`.
+    /// `changed`, `permission`, `missing`, `waitedTooLong` or `leftCompany`.
     let reason: String
     var attempted: OfflineSyncSummaryBooking?
     var replaced: [OfflineSyncSummaryBooking] = []
@@ -30,12 +30,16 @@ struct OfflineSyncResultRecord: Codable, Identifiable, Equatable {
     var liveRead: Bool = false
     let atMs: Double
     var announced: Bool = false
+    /// The booking's own company's time zone, when it was read (RULEBOOK 1.198.0); nil: the open company's.
+    var timeZone: String?
 
     var ruleInput: [String: Any] {
         var out: [String: Any] = ["id": id, "kind": kind, "reason": reason, "atMs": atMs]
         if let attempted { out["attempted"] = attempted.json }
         if !replaced.isEmpty { out["replaced"] = replaced.map(\.json) }
         if liveRead { out["live"] = live?.json ?? NSNull() }
+        out["organizationId"] = organizationId
+        if let timeZone { out["timeZone"] = timeZone }
         return out
     }
 }
@@ -86,11 +90,12 @@ final class OfflineSyncResultStore: ObservableObject {
         return records.filter { ($0.userId ?? "").isEmpty || $0.userId == uid }
     }
 
-    /// The page's rows, from the rulebook (`offlineSyncResultRows`).
+    /// The page's rows, from the rulebook (`offlineSyncResultRows`). A row of a company that is not open has no day to open.
     func rows(userId: String?) -> [RulebookOfflineSyncResultRow] {
         CanonicalBusinessEngine.offlineSyncResultRows(
             visibleRecords(userId: userId).map(\.ruleInput),
-            timeZone: OrganizationRulebookContext.timeZoneIdentifier
+            timeZone: OrganizationRulebookContext.timeZoneIdentifier,
+            openOrganizationId: OrganizationRulebookContext.organizationId ?? ""
         )
     }
 
@@ -166,6 +171,14 @@ enum OfflineSyncSummary {
     /// Job label by lower-cased document id ("J-1042 · Station Road"), kept by `JobAccessContext.updateJobs`.
     nonisolated(unsafe) static var jobLabelsById: [String: String] = [:]
 
+    static func jobLabel(number: String?, name: String?) -> String {
+        let label = [number, name]
+            .map { ($0 ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: " · ")
+        return label.isEmpty ? "Job" : label
+    }
+
     static func jobLabel(_ jobId: String?) -> String? {
         let key = (jobId ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !key.isEmpty else { return nil }
@@ -207,6 +220,22 @@ enum OfflineSyncSummary {
             endTime: booking.workEndTime,
             timeSlot: booking.timeSlot.rawValue
         )
+    }
+
+    /// RULEBOOK 1.198.0 §2: a queued booking as its own company calls it. `timeZone` is that company's: without it no day
+    /// is said rather than a wrong one. `job` is its job's label there; any other place is named by the booking itself.
+    static func ownCompany(labour: Booking?, manager: ManagerSiteBooking?, timeZone: String?, job: String?) -> OfflineSyncSummaryBooking? {
+        guard var shown = labour.map({ booking($0) }) ?? manager.map({ booking($0) }), let date = labour?.date ?? manager?.date else { return nil }
+        shown.dayKey = timeZone.map { OrganizationWeekSupport.dayKey(date, timeZone: $0) }
+        if ownJobId(labour: labour, manager: manager) != nil { shown.place = job }
+        return shown
+    }
+
+    /// The job a queued booking is on, nil for the office, a survey or any other place.
+    static func ownJobId(labour: Booking?, manager: ManagerSiteBooking?) -> String? {
+        if let labour { return labour.storedProjectId }
+        guard let manager, ["project", "small_work"].contains(manager.locationType.rawValue) else { return nil }
+        return manager.storedLocationId
     }
 
     /// A stored document (the live copy read after a refusal).

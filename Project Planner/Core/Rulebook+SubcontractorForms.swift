@@ -64,3 +64,38 @@ extension CanonicalBusinessEngine {
         return CanonicalSubcontractorFirmFields(callJSON("subcontractorFirmFields", arguments: [input(firm), context]))
     }
 }
+
+// MARK: - The Wholesalers and Sub contractors lists (RULEBOOK 1.187.0, point 120)
+
+extension CanonicalBusinessEngine {
+    /// `wholesalerList`: the ids of the wholesalers the search shows, by name. The name, trade, town and a contact's name,
+    /// email or phone are searched. Nil when the script did not answer.
+    nonisolated static func wholesalerListIds(_ rows: [[String: Any]], query: String) -> [String]? {
+        guard let shown = callJSON("wholesalerList", arguments: [rows, query]) as? [[String: Any]] else { return nil }
+        return shown.compactMap { $0["id"] as? String }
+    }
+
+    /// `subcontractorTrades`: the trades of the company's own firms, each once, A to Z.
+    nonisolated static func subcontractorTrades(_ firmTrades: [String]) -> [String] {
+        callJSON("subcontractorTrades", arguments: [firmTrades.map { ["subcontractorType": $0] }]) as? [String] ?? []
+    }
+}
+
+extension Wholesaler {
+    /// The part of a wholesaler the search reads.
+    var searchRow: [String: Any] {
+        [
+            "id": id.uuidString, "name": name, "trade": trade ?? "", "address": address ?? "",
+            "contacts": contacts.map { ["name": $0.name, "email": $0.email, "phone": $0.phone ?? ""] },
+        ]
+    }
+
+    /// The wholesalers the search shows, in the order of the list; all of them when the script did not answer.
+    static func shown(_ wholesalers: [Wholesaler], query: String) -> [Wholesaler] {
+        guard let ids = CanonicalBusinessEngine.wholesalerListIds(wholesalers.map(\.searchRow), query: query) else {
+            return wholesalers
+        }
+        let byId = Dictionary(wholesalers.map { ($0.id.uuidString, $0) }, uniquingKeysWith: { first, _ in first })
+        return ids.compactMap { byId[$0] }
+    }
+}

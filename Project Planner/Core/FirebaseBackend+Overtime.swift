@@ -24,6 +24,34 @@ nonisolated struct OvertimeReturnRefused: LocalizedError {
     var errorDescription: String? { message }
 }
 
+/// The person's own ✓ ✕ ⚙ on a booking somebody else changed or deleted while it was on the screen: nothing was written.
+nonisolated struct OvertimeBookingChangedMeanwhile: LocalizedError {
+    var errorDescription: String? {
+        CanonicalBusinessEngine.overtimeText(
+            "OVERTIME_BOOKING_CHANGED_MEANWHILE_MESSAGE",
+            fallback: "Somebody else changed this booking in the meantime. Nothing was saved. Look at it and try again."
+        )
+    }
+
+    /// Nil while `stored` still is the booking `shown` (`overtimeLineIsStale`).
+    static func refusal(shown: OvertimeBookingInput, stored: OvertimeBookingInput?) -> OvertimeBookingChangedMeanwhile? {
+        let fingerprint = CanonicalBusinessEngine.overtimeBookingFingerprint(shown)
+        return CanonicalBusinessEngine.overtimeLineIsStale(storedFingerprint: fingerprint, booking: stored) ? OvertimeBookingChangedMeanwhile() : nil
+    }
+
+    /// `stored` is what `plan` itself wrote: the booking as it left it, or gone when it deletes it.
+    static func isWritten(by plan: OvertimeDirectPlan, stored: OvertimeBookingInput?) -> Bool {
+        if plan.bookingDelete != nil { return stored == nil }
+        guard let fingerprint = plan.reviewWrite.fields["fingerprint"] as? String else { return false }
+        return !CanonicalBusinessEngine.overtimeLineIsStale(storedFingerprint: fingerprint, booking: stored)
+    }
+}
+
+/// Whether a run of a transaction before this one got as far as its writes.
+nonisolated private final class OvertimeWriteAttempt: @unchecked Sendable {
+    var written = false
+}
+
 /// What a Return returned, sent back to the person and left out (1.33.0), and the script's `message`.
 nonisolated struct OvertimeReturnResult: Sendable {
     var appliedBookingIds: [String]
@@ -38,9 +66,24 @@ nonisolated struct OvertimeReturnResult: Sendable {
     var deletedBookings: [OvertimeBookingInput] = []
 }
 
-/// The person's booking rows per query, joined on every snapshot.
+/// The person's booking rows per query, joined on every snapshot, and how far each query has come.
 final class OvertimeBookingParts {
     var parts: [String: [OvertimeBookingInput]] = [:]
+    var labour: [String: OvertimeReportsState] = [:]
+    var managerSite: [String: OvertimeReportsState] = [:]
+}
+
+/// What one listener has given so far (its snapshots come one at a time).
+nonisolated private final class OvertimeListenerState: @unchecked Sendable {
+    private var delivered = false
+    /// The last rows could not be read.
+    var unreadable = false
+
+    /// The first snapshot, and every one with a changed document; the others only say where the rows came from.
+    func carriesRows(_ snapshot: QuerySnapshot) -> Bool {
+        defer { delivered = true }
+        return !delivered || !snapshot.documentChanges.isEmpty
+    }
 }
 
 /// Live listeners the Overtime screens hold while open. `stop()` removes them all.
@@ -69,56 +112,99 @@ extension FirebaseBackend {
 
     // MARK: Reads (LIVE_COLLECTIONS overtimeRequests / overtimeReviews listen while the screen is open)
 
+    /// One listener (web `listenRows`): its rows whenever they change, and in `onRead` how far it has come. Rows out of the
+    /// phone's own copy may be only some of them: they are given, but only the server's own answer counts as read
+    /// (`overtimeReportCheck`). Rows `parse` cannot read are said, never left out.
+    private func listenOvertimeRows<Row>(
+        _ query: Query,
+        parse: @escaping ([QueryDocumentSnapshot]) throws -> [Row],
+        onChange: @escaping ([Row]) -> Void,
+        onRead: @escaping (OvertimeReportsState) -> Void,
+        onError: @escaping (Error) -> Void
+    ) -> ListenerRegistration {
+        let state = OvertimeListenerState()
+        return query.addSnapshotListener(includeMetadataChanges: true) { snapshot, error in
+            if let error {
+                Task { @MainActor in
+                    onRead(.failed)
+                    onError(error)
+                }
+                return
+            }
+            guard let snapshot else { return }
+            let fromServer = !snapshot.metadata.isFromCache
+            guard state.carriesRows(snapshot) else {
+                if fromServer, !state.unreadable { Task { @MainActor in onRead(.read) } }
+                return
+            }
+            do {
+                let rows = try parse(snapshot.documents)
+                state.unreadable = false
+                Task { @MainActor in
+                    onChange(rows)
+                    if fromServer { onRead(.read) }
+                }
+            } catch {
+                state.unreadable = true
+                Task { @MainActor in
+                    onRead(.failed)
+                    onError(error)
+                }
+            }
+        }
+    }
+
     /// Live overtime requests of one person (`parseOvertimeRequestDocument`), newest first.
     func listenOvertimeRequests(
         userId: String,
         onChange: @escaping ([OvertimeRequestRecord]) -> Void,
+        onRead: @escaping (OvertimeReportsState) -> Void = { _ in },
         onError: @escaping (Error) -> Void
     ) -> ListenerRegistration? {
         guard let org = try? overtimeOrganizationRef() else { return nil }
-        return org.collection("overtimeRequests").whereField("userId", isEqualTo: userId).addSnapshotListener { snapshot, error in
-            if let error {
-                Task { @MainActor in onError(error) }
-                return
-            }
-            let rows = (snapshot?.documents ?? []).compactMap { doc in
-                CanonicalBusinessEngine.parseOvertimeRequestDocument(
-                    docId: doc.documentID,
-                    data: FirebaseBackend.firestoreJSON(doc.data()) as? [String: Any] ?? [:]
-                )
-            }
-            let sorted = rows.sorted { ($0.createdAtMs ?? 0) > ($1.createdAtMs ?? 0) }
-            Task { @MainActor in onChange(sorted) }
-        }
+        return listenOvertimeRows(
+            org.collection("overtimeRequests").whereField("userId", isEqualTo: userId),
+            parse: { documents in
+                documents.compactMap { doc in
+                    CanonicalBusinessEngine.parseOvertimeRequestDocument(
+                        docId: doc.documentID,
+                        data: FirebaseBackend.firestoreJSON(doc.data()) as? [String: Any] ?? [:]
+                    )
+                }
+                .sorted { ($0.createdAtMs ?? 0) > ($1.createdAtMs ?? 0) }
+            },
+            onChange: onChange, onRead: onRead, onError: onError
+        )
     }
 
     /// Live approved lines of one person (`parseOvertimeReviewDocument`).
     func listenOvertimeReviews(
         userId: String,
         onChange: @escaping ([OvertimeReviewRecord]) -> Void,
+        onRead: @escaping (OvertimeReportsState) -> Void = { _ in },
         onError: @escaping (Error) -> Void
     ) -> ListenerRegistration? {
         guard let org = try? overtimeOrganizationRef() else { return nil }
-        return org.collection("overtimeReviews").whereField("userId", isEqualTo: userId).addSnapshotListener { snapshot, error in
-            if let error {
-                Task { @MainActor in onError(error) }
-                return
-            }
-            let rows = (snapshot?.documents ?? []).compactMap { doc in
-                CanonicalBusinessEngine.parseOvertimeReviewDocument(
-                    docId: doc.documentID,
-                    data: FirebaseBackend.firestoreJSON(doc.data()) as? [String: Any] ?? [:]
-                )
-            }
-            Task { @MainActor in onChange(rows) }
-        }
+        return listenOvertimeRows(
+            org.collection("overtimeReviews").whereField("userId", isEqualTo: userId),
+            parse: { documents in
+                documents.compactMap { doc in
+                    CanonicalBusinessEngine.parseOvertimeReviewDocument(
+                        docId: doc.documentID,
+                        data: FirebaseBackend.firestoreJSON(doc.data()) as? [String: Any] ?? [:]
+                    )
+                }
+            },
+            onChange: onChange, onRead: onRead, onError: onError
+        )
     }
 
-    /// Saved reports of one person (`parseOvertimeReportDocument`), newest first. `listen: false`: read on open.
-    func loadOvertimeReports(userId: String) async throws -> [OvertimeReportRecord] {
+    /// Saved reports of one person (`parseOvertimeReportDocument`), newest first, and whether the server gave them.
+    /// `listen: false`: read on open.
+    func loadOvertimeReports(userId: String) async throws -> (rows: [OvertimeReportRecord], state: OvertimeReportsState) {
         let org = try overtimeOrganizationRef()
         let snapshot = try await org.collection("overtimeReports").whereField("userId", isEqualTo: userId).getDocuments()
-        return snapshot.documents
+        let rows = snapshot.documents
             .compactMap { doc in
                 CanonicalBusinessEngine.parseOvertimeReportDocument(
                     docId: doc.documentID,
@@ -126,13 +212,15 @@ extension FirebaseBackend {
                 )
             }
             .sorted { ($0.generatedAtMs ?? 0) > ($1.generatedAtMs ?? 0) }
+        return (rows, OvertimeReportsState(fromCache: snapshot.metadata.isFromCache))
     }
 
     /// Live bookings of one person for the Overtime screens (web `listenPersonOvertimeBookings`): labour bookings under
     /// each of their ids (`operativeId ==`, one query per id, as the read rules require) and their manager site bookings
     /// (`userId ==`), read through `parseBookingDocument` / `parseManagerSiteBookingDocument`. Job number and name come
     /// from `jobs`. `managerBookingsMayBeNone` (RULEBOOK 1.183.0 §25, web `isOperative`): the person is at operative level,
-    /// so the manager site bookings are from when they were a manager; when they cannot be read they count as none.
+    /// so the manager site bookings are from when they were a manager; a refused read of them counts as none. `onReads`:
+    /// how far the bookings and the manager site bookings have come, each over all of their ids.
     func listenPersonOvertimeBookings(
         operativeIds: [String],
         userIds: [String],
@@ -140,10 +228,18 @@ extension FirebaseBackend {
         jobs: @escaping () -> [Project],
         into listeners: OvertimeListeners,
         onChange: @escaping ([OvertimeBookingInput]) -> Void,
+        onReads: @escaping (_ bookings: OvertimeReportsState, _ managerSiteBookings: OvertimeReportsState) -> Void,
         onError: @escaping (Error) -> Void
     ) {
         guard let org = try? overtimeOrganizationRef() else { return }
+        let labourIds = Array(Set(operativeIds.filter { !$0.isEmpty })).sorted()
+        let managerIds = Array(Set(userIds.filter { !$0.isEmpty })).sorted()
         let box = OvertimeBookingParts()
+        box.labour = Dictionary(uniqueKeysWithValues: labourIds.map { ($0, .reading) })
+        box.managerSite = Dictionary(uniqueKeysWithValues: managerIds.map { ($0, .reading) })
+        let said: @MainActor () -> Void = {
+            onReads(.together(Array(box.labour.values)), .together(Array(box.managerSite.values)))
+        }
         let emit: @MainActor () -> Void = {
             var seen = Set<String>()
             var out: [OvertimeBookingInput] = []
@@ -152,47 +248,52 @@ extension FirebaseBackend {
             }
             onChange(OvertimeBookingInputs.withJobs(out, jobs: jobs()))
         }
-        for id in Array(Set(operativeIds.filter { !$0.isEmpty })).sorted() {
-            let key = "b:\(id)"
-            listeners.add(org.collection("bookings").whereField("operativeId", isEqualTo: id).addSnapshotListener { snapshot, error in
-                if let error {
-                    Task { @MainActor in onError(error) }
-                    return
-                }
-                let payload: [[String: Any]] = (snapshot?.documents ?? []).map {
-                    ["id": $0.documentID, "data": FirebaseBackend.firestoreJSON($0.data())]
-                }
-                let rows = (CanonicalBusinessEngine.parseBookingDocuments(payload) ?? []).map { OvertimeBookingInputs.labour($0) }
-                Task { @MainActor in
-                    box.parts[key] = rows
-                    emit()
-                }
-            })
+        // RULEBOOK 1.190.0 §1: the screen adds these up and reports them, so one whose day is on no calendar is said,
+        // never left out.
+        func payload(_ collection: String, _ documents: [QueryDocumentSnapshot]) throws -> [[String: Any]] {
+            let unread = FigureDates.unread(collection, documents.map { $0.data() })
+            guard unread.isEmpty else { throw FigureDates.unreadError(unread) }
+            return documents.map { ["id": $0.documentID, "data": FirebaseBackend.firestoreJSON($0.data())] }
         }
-        for id in Array(Set(userIds.filter { !$0.isEmpty })).sorted() {
-            let key = "m:\(id)"
-            listeners.add(org.collection("managerSiteBookings").whereField("userId", isEqualTo: id).addSnapshotListener { snapshot, error in
-                if let error {
-                    guard managerBookingsMayBeNone else {
-                        Task { @MainActor in onError(error) }
-                        return
-                    }
-                    NSLog("OWN_MANAGER_BOOKINGS_OVERTIME_READ_FAILED error=%@", error.localizedDescription)
-                    Task { @MainActor in
-                        box.parts[key] = []
-                        emit()
-                    }
-                    return
-                }
-                let payload: [[String: Any]] = (snapshot?.documents ?? []).map {
-                    ["id": $0.documentID, "data": FirebaseBackend.firestoreJSON($0.data())]
-                }
-                let rows = OvertimeBookingInputs.managerSite(documents: payload)
-                Task { @MainActor in
-                    box.parts[key] = rows
+        for id in labourIds {
+            listeners.add(listenOvertimeRows(
+                org.collection("bookings").whereField("operativeId", isEqualTo: id),
+                parse: { documents in
+                    (CanonicalBusinessEngine.parseBookingDocuments(try payload("bookings", documents)) ?? [])
+                        .map { OvertimeBookingInputs.labour($0) }
+                },
+                onChange: { rows in
+                    box.parts["b:\(id)"] = rows
                     emit()
+                },
+                onRead: { state in
+                    box.labour[id] = state
+                    said()
+                },
+                onError: onError
+            ))
+        }
+        for id in managerIds {
+            let takeRows: ([OvertimeBookingInput]) -> Void = { rows in
+                box.parts["m:\(id)"] = rows
+                emit()
+            }
+            let takeState: (OvertimeReportsState) -> Void = { state in
+                box.managerSite[id] = state
+                said()
+            }
+            listeners.add(listenOvertimeRows(
+                org.collection("managerSiteBookings").whereField("userId", isEqualTo: id),
+                parse: { documents in OvertimeBookingInputs.managerSite(documents: try payload("managerSiteBookings", documents)) },
+                onChange: takeRows,
+                onRead: takeState,
+                onError: { error in
+                    guard managerBookingsMayBeNone, FirebaseBackend.isPermissionDenied(error) else { return onError(error) }
+                    NSLog("OWN_MANAGER_BOOKINGS_OVERTIME_READ_REFUSED error=%@", error.localizedDescription)
+                    takeRows([])
+                    takeState(.read)
                 }
-            })
+            ))
         }
     }
 
@@ -294,6 +395,14 @@ extension FirebaseBackend {
         )
     }
 
+    /// A stored booking as the overtime rules read it; nil when it is gone or could not be read.
+    nonisolated private static func storedOvertimeBooking(collection: String, _ snap: DocumentSnapshot) -> OvertimeBookingInput? {
+        guard snap.exists, let data = snap.data() else { return nil }
+        let payload: [[String: Any]] = [["id": snap.documentID, "data": FirebaseBackend.firestoreJSON(data)]]
+        if collection == "managerSiteBookings" { return OvertimeBookingInputs.managerSite(documents: payload).first }
+        return CanonicalBusinessEngine.parseBookingDocuments(payload)?.first.map { OvertimeBookingInputs.labour($0) }
+    }
+
     nonisolated private static func runOvertimeReturn(
         db: Firestore,
         org: DocumentReference,
@@ -319,15 +428,7 @@ extension FirebaseBackend {
                 var live: [String: OvertimeBookingInput] = [:]
                 for line in request.lines where !unreadable.contains(line.bookingId) {
                     let snap = try transaction.getDocument(org.collection(line.collection).document(line.bookingId))
-                    guard snap.exists, let data = snap.data() else { continue }
-                    let payload: [[String: Any]] = [["id": snap.documentID, "data": FirebaseBackend.firestoreJSON(data)]]
-                    let parsed: OvertimeBookingInput?
-                    if line.collection == "managerSiteBookings" {
-                        parsed = OvertimeBookingInputs.managerSite(documents: payload).first
-                    } else {
-                        parsed = CanonicalBusinessEngine.parseBookingDocuments(payload)?.first.map { OvertimeBookingInputs.labour($0) }
-                    }
-                    if let parsed { live[line.bookingId] = parsed }
+                    if let parsed = Self.storedOvertimeBooking(collection: line.collection, snap) { live[line.bookingId] = parsed }
                 }
                 guard let plan = CanonicalBusinessEngine.overtimeReturnWrites(
                     request: request,
@@ -407,7 +508,7 @@ extension FirebaseBackend {
     // MARK: Direct changes (PAYE admin, or a PAYE manager who may edit the booking)
 
     /// A direct tick, cross or cog (`overtimeDirectWrites`): the booking change — 1.33.0 or its delete with the tombstone,
-    /// for a red X on an all-overtime day — and the line's review in one batch. Returns the plan (its `hoursChanged`
+    /// for a red X on an all-overtime day — and the line's review in one transaction. Returns the plan (its `hoursChanged`
     /// sends `booking_hours_changed_by_owner`), or nil when not allowed.
     func applyDirectOvertime(
         booking: OvertimeBookingInput,
@@ -423,24 +524,61 @@ extension FirebaseBackend {
             reviewerId: person.id,
             organization: organization
         ) else { return nil }
-        let uid = overtimeUid
-        let batch = db.batch()
-        if let delete = plan.bookingDelete {
-            var tombstone = delete.tombstone
-            tombstone["deletedAt"] = FieldValue.serverTimestamp()
-            batch.deleteDocument(org.collection(delete.collection).document(delete.bookingId))
-            batch.setData(tombstone, forDocument: org.collection(CanonicalBusinessEngine.bookingTombstoneCollection).document(delete.bookingId))
-        }
-        if let write = plan.bookingWrite {
-            var update = write.set
-            for key in write.remove { update[key] = FieldValue.delete() }
-            batch.updateData(WriteMetadata.stamped(update, userId: uid), forDocument: org.collection(write.collection).document(write.bookingId))
-        }
-        var review = plan.reviewWrite.fields
-        review["reviewedAt"] = FieldValue.serverTimestamp()
-        batch.setData(WriteMetadata.stamped(review, userId: uid), forDocument: org.collection("overtimeReviews").document(plan.reviewWrite.docId))
-        try await batch.commit()
+        try await Self.runDirectOvertime(db: db, org: org, booking: booking, plan: plan, uid: overtimeUid)
         return plan
+    }
+
+    /// As in a Return: the booking is read in the transaction that writes, and one that is no longer the booking shown
+    /// (`overtimeLineIsStale`) is left as it is (web `applyDirectOvertime`). When the answer to a save is lost, Firestore
+    /// runs these steps again and reads this press's own write: a booking that is now as this press left it is saved.
+    nonisolated private static func runDirectOvertime(
+        db: Firestore,
+        org: DocumentReference,
+        booking: OvertimeBookingInput,
+        plan: OvertimeDirectPlan,
+        uid: String?
+    ) async throws {
+        let bookingRef = org.collection(booking.collection).document(booking.id)
+        let attempt = OvertimeWriteAttempt()
+        _ = try await db.runTransaction { transaction, errorPointer -> Any? in
+            var stored: OvertimeBookingInput?
+            do {
+                stored = Self.storedOvertimeBooking(collection: booking.collection, try transaction.getDocument(bookingRef))
+            } catch {
+                // The rules refuse somebody who may not see every booking a booking that is gone, or is theirs no more.
+                guard Self.isPermissionDenied(error) else {
+                    errorPointer?.pointee = error as NSError
+                    return nil
+                }
+            }
+            if let refused = OvertimeBookingChangedMeanwhile.refusal(shown: booking, stored: stored) {
+                if attempt.written, OvertimeBookingChangedMeanwhile.isWritten(by: plan, stored: stored) { return nil }
+                errorPointer?.pointee = refused as NSError
+                return nil
+            }
+            attempt.written = true
+            if let delete = plan.bookingDelete {
+                var tombstone = delete.tombstone
+                tombstone["deletedAt"] = FieldValue.serverTimestamp()
+                transaction.deleteDocument(org.collection(delete.collection).document(delete.bookingId))
+                transaction.setData(tombstone, forDocument: org.collection(CanonicalBusinessEngine.bookingTombstoneCollection).document(delete.bookingId))
+            }
+            if let write = plan.bookingWrite {
+                var update = write.set
+                for key in write.remove { update[key] = FieldValue.delete() }
+                transaction.updateData(
+                    WriteMetadata.stamped(update, userId: uid),
+                    forDocument: org.collection(write.collection).document(write.bookingId)
+                )
+            }
+            var review = plan.reviewWrite.fields
+            review["reviewedAt"] = FieldValue.serverTimestamp()
+            transaction.setData(
+                WriteMetadata.stamped(review, userId: uid),
+                forDocument: org.collection("overtimeReviews").document(plan.reviewWrite.docId)
+            )
+            return nil
+        }
     }
 
     // MARK: Reports
@@ -464,13 +602,16 @@ extension FirebaseBackend {
             lines: lines,
             generatedBy: person.id
         ) else { return nil }
-        let ref = org.collection("overtimeReports").document()
         let copy = snapshot
         snapshot["generatedAt"] = FieldValue.serverTimestamp()
-        try await ref.setData(WriteMetadata.stamped(snapshot, userId: overtimeUid))
+        // RULEBOOK 1.186.0 §1: a lost answer never makes the same report twice.
+        let reportId = try await NewRecordSave.ownReport(
+            org.collection("overtimeReports"), snapshot: copy,
+            fields: WriteMetadata.stamped(snapshot, userId: overtimeUid), userId: person.id
+        )
         var readBack = copy
         readBack["generatedAt"] = Date().timeIntervalSince1970 * 1000
-        return CanonicalBusinessEngine.parseOvertimeReportDocument(docId: ref.documentID, data: readBack)
+        return CanonicalBusinessEngine.parseOvertimeReportDocument(docId: reportId, data: readBack)
     }
 
     // MARK: One-off reads (reopen notice, Payrun Snapshot)

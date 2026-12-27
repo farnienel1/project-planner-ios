@@ -51,7 +51,7 @@ struct FileReportSheet: View {
     @State private var reason: String?
     @State private var details = ""
     @State private var isSending = false
-    @State private var failed = false
+    @State private var failure: String?
     @State private var sent = false
 
     private var reasons: [String] { CanonicalBusinessEngine.fileReportReasons ?? [] }
@@ -129,9 +129,9 @@ struct FileReportSheet: View {
                     }
             }
 
-            if failed {
+            if let failure {
                 Section {
-                    Text("The report could not be sent. Try again.")
+                    Text(failure)
                         .foregroundStyle(.red)
                 }
             }
@@ -142,18 +142,24 @@ struct FileReportSheet: View {
     private func send() {
         guard let reason else { return }
         isSending = true
-        failed = false
+        failure = nil
         Task {
             do {
-                try await firebaseBackend.submitFileReport(target, reason: reason, details: details)
+                let outcome = try await firebaseBackend.submitFileReport(target, reason: reason, details: details)
                 isSending = false
+                guard outcome == .saved || outcome == .otherSaved else {
+                    failure = outcome == .unknown
+                        ? CanonicalBusinessEngine.fileReportUnknownMessage : CanonicalBusinessEngine.fileReportNotSentMessage
+                    Feedback.saved(false)
+                    return
+                }
                 sent = true
                 Feedback.saved(true)
                 try? await Task.sleep(for: .seconds(1.5))
                 dismiss()
             } catch {
                 isSending = false
-                failed = true
+                failure = CanonicalBusinessEngine.fileReportNotSentMessage
                 Feedback.saved(false)
             }
         }

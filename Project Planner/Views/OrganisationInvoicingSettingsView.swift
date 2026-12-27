@@ -13,6 +13,7 @@ struct OrganisationInvoicingSettingsView: View {
 
     @State private var draft: OrganizationInvoicingSettings = .default
     @State private var baseline: OrganizationInvoicingSettings = .default
+    @State private var secondReminder = KeptSecondReminder()
     @State private var isSaving = false
     @State private var errorMessage: String?
     @State private var didLoad = false
@@ -210,21 +211,13 @@ struct OrganisationInvoicingSettingsView: View {
         }
         .onAppear {
             guard !didLoad else { return }
-            draft = firebaseBackend.currentOrganization?.settings.invoicing ?? .default
-            ensureTwoDateRanges()
-            draft.refreshRecurringSummaryFromDays()
-            adoptTimesheetRowsFromScript()
-            baseline = draft
+            show(firebaseBackend.currentOrganization?.settings.invoicing ?? .default)
             didLoad = true
         }
         .onChange(of: firebaseBackend.currentOrganization?.settings.invoicing) { _, server in
             // §4: keep an unsaved draft; follow the server only while nothing has been changed here.
-            guard didLoad, !isSaving, draft == baseline, let server else { return }
-            draft = server
-            ensureTwoDateRanges()
-            draft.refreshRecurringSummaryFromDays()
-            adoptTimesheetRowsFromScript()
-            baseline = draft
+            guard didLoad, OpenedSettings.takesNewer(draft: draft, opened: baseline, saving: isSaving), let server else { return }
+            show(server)
         }
         .onChange(of: savedPayePayday) { _, saved in
             // The live payday now equals the unsaved pick (this Save, or another device): nothing left to save.
@@ -241,6 +234,7 @@ struct OrganisationInvoicingSettingsView: View {
                 draft.paymentDateMode = .specificDates
                 ensureTwoDateRanges()
             }
+            secondReminder.modeChanged(&draft)
             adoptTimesheetRowsFromScript()
         }
         .onChange(of: draft.recurringRunStartDay) { _, _ in
@@ -274,7 +268,7 @@ struct OrganisationInvoicingSettingsView: View {
             Text(current.map { CanonicalBusinessEngine.payePayrunLabel($0) } ?? "No PAYE payday set.")
                 .font(.subheadline)
             if let pending {
-                Text("Changes to day \(pending.day) from \(CanonicalBusinessEngine.formatPayePayrunDay(pending.effectiveFrom)).")
+                Text("Changes to the \(ordinalDay(pending.day) ?? "\(pending.day)") from \(CanonicalBusinessEngine.formatPayePayrunDay(pending.effectiveFrom)).")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
@@ -434,24 +428,8 @@ struct OrganisationInvoicingSettingsView: View {
     }
 
     private var glanceLines: [String] {
-        let current = currentRunLine.map { [$0] } ?? []
-        if draft.paymentRunMode == .dateRanges {
-            return editorRanges.enumerated().map { index, range in
-                let span = ordinalSpan(start: range.startDay, end: range.endDay)
-                let pay = draft.paymentDateMode == .specificDates ? paidOn(index) : "pay date not set"
-                return "Run \(index + 1): work from the \(span), \(pay)"
-            } + current
-        }
-        let week = "Weekly in arrears: \(draft.recurringRunStartDay.title) to \(draft.recurringRunEndDay.title) of the previous week"
-        if draft.paymentDateMode == .recurringDate {
-            return [week, "Paid every \(draft.recurringPaymentDay.title)"] + current
-        }
-        let dates = draft.paymentDates
-            .map { PaymentRunDateRange.clampDay($0) }
-            .filter { (1...31).contains($0) }
-            .compactMap { ordinalDay($0) }
-        let paid = dates.isEmpty ? "dates not set" : dates.map { "the \($0)" }.joined(separator: " and ")
-        return [week, "Paid on \(paid)"] + current
+        // Point 154 (26 Dec): the website's words (`paymentRunGlanceLines`), then the run in progress.
+        CanonicalBusinessEngine.paymentRunGlanceLines(draft) + (currentRunLine.map { [$0] } ?? [])
     }
 
     private var atAGlanceCard: some View {
@@ -535,6 +513,18 @@ struct OrganisationInvoicingSettingsView: View {
         .opacity(enabled ? 1 : 0.45)
     }
 
+    /// The settings as the page shows them, as its draft and as its opened value together.
+    private func show(_ settings: OrganizationInvoicingSettings) {
+        draft = settings
+        secondReminder = KeptSecondReminder()
+        ensureTwoDateRanges()
+        draft.refreshRecurringSummaryFromDays()
+        adoptTimesheetRowsFromScript()
+        baseline = draft
+    }
+
+    /// Point 108 (26 Dec): a second run saved with no days is shown as not set, so the strip under it says how many days are
+    /// not covered, as on the website. It used to be filled in as the 16th to the 31st.
     private func ensureTwoDateRanges() {
         guard draft.paymentRunMode == .dateRanges else { return }
         if draft.paymentRunDateRanges.count >= 2 {
@@ -547,7 +537,7 @@ struct OrganisationInvoicingSettingsView: View {
                 PaymentRunDateRange(startDay: 16, endDay: 31),
             ]
         } else {
-            draft.paymentRunDateRanges.append(PaymentRunDateRange(startDay: 16, endDay: 31))
+            draft.paymentRunDateRanges.append(.unset)
         }
     }
 
@@ -568,18 +558,6 @@ struct OrganisationInvoicingSettingsView: View {
     private func ordinalDay(_ day: Int) -> String? {
         let text = CanonicalBusinessEngine.monthDayOrdinal(day)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return text.isEmpty ? nil : text
-    }
-
-    private func ordinalSpan(start: Int, end: Int) -> String {
-        guard let startText = ordinalDay(start), let endText = ordinalDay(end) else { return "not set" }
-        return "\(startText)–\(endText)"
-    }
-
-    private func paidOn(_ index: Int) -> String {
-        guard draft.paymentDates.indices.contains(index), let text = ordinalDay(draft.paymentDates[index]) else {
-            return "pay date not set"
-        }
-        return "paid on the \(text)"
     }
 
     @ViewBuilder
@@ -1062,6 +1040,8 @@ struct OrganisationInvoicingSettingsView: View {
         defer { isSaving = false }
 
         ensureTwoDateRanges()
+        // Date ranges that are not set are refused just below; a weekly run does not store one.
+        if draft.paymentRunMode == .recurringTimeframe { draft.paymentRunDateRanges.removeAll { !$0.isSet } }
         adoptTimesheetRowsFromScript()
         if let message = CanonicalBusinessEngine.validateInvoicingSettings(draft.canonicalInvoicingSettings()) {
             errorMessage = message
@@ -1074,9 +1054,10 @@ struct OrganisationInvoicingSettingsView: View {
 
         do {
             let pickedPayday = paydayPick
-            try await firebaseBackend.updateOrganizationInvoicingSettings(draft, payePayday: pickedPayday)
+            try await firebaseBackend.updateOrganizationInvoicingSettings(draft, payePayday: pickedPayday, opened: baseline)
             await notificationService.refreshTimesheetSubmissionReminders()
-            baseline = draft
+            // What now stands, with what a colleague changed meanwhile (`settingsWithMyChanges`).
+            show(firebaseBackend.currentOrganization?.settings.invoicing ?? draft)
             // Owner bug 23 Nov: the pick is cleared only once the organisation reads back that payday
             // (`payePayday`); otherwise it stays on screen with an error, never silently back to "Not set".
             let after = Self.payePaydayPickAfterSave(picked: pickedPayday, readBack: savedPayePayday)

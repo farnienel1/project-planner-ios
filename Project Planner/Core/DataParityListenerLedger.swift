@@ -130,6 +130,12 @@ nonisolated final class DataParityListenerLedger: @unchecked Sendable {
         deliveredBefore && documentChangeCount == 0 && !heldIdsChanged
     }
 
+    /// The server confirms rows this listener last delivered from the cache: passed on although no document changed, to
+    /// a store or screen that waits for the server's answer.
+    static func serverConfirmsCachedRows(fromCache: Bool, hasPendingWrites: Bool, lastDeliveredFromCache: Bool) -> Bool {
+        !fromCache && !hasPendingWrites && lastDeliveredFromCache
+    }
+
     /// The `LiveSnapshotMerge.apply` rule on document ids: a server snapshot is the collection; a cache snapshot never
     /// empties a list and a shorter one only adds ids. Pure, so `DataParityFixtureTests` runs this exact code.
     static func merge(existing: [String], incoming: [String], fromCache: Bool) -> [String] {

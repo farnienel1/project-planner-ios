@@ -580,15 +580,22 @@ enum WarningsRefreshHelper {
             firebaseBackend: firebaseBackend
         )
         if Task.isCancelled { return false }
+        // Jobs tomorrow and the cut-off on: an order saved from now on, by anybody, runs the scan again.
+        if !tomorrowIds.isEmpty, let organization = firebaseBackend.currentOrganization,
+           OrgMaterialCutOff.resolve(stored: organization.settings.materialCutOff, organizationLoaded: true)?.materialOrderCutOff == true {
+            firebaseBackend.startSentOrdersListener(organizationId: organization.firestoreDocumentId)
+        }
 
         // Pre-window to the detection horizon before WarningsService snapshot work.
+        // RULEBOOK 1.53.0 §5: with the day before the window, so an overnight booking ending on its first morning is seen.
+        let bookingsStart = cal.date(byAdding: .day, value: -1, to: coverageStart) ?? coverageStart
         let liveBookings = bookingStore.bookings.filter {
             let day = cal.startOfDay(for: $0.date)
-            return day >= coverageStart && day <= dataEnd
+            return day >= bookingsStart && day <= dataEnd
         }
         let liveManager = managerScheduleStore.managerSiteBookings.filter {
             let day = cal.startOfDay(for: $0.date)
-            return day >= coverageStart && day <= dataEnd
+            return day >= bookingsStart && day <= dataEnd
         }
         // The reader's organisation-zone day keys (`parseHolidayDocument`), compared as `YYYY-MM-DD` text.
         let holidayWindowStartKey = OrganizationRulebookContext.dayKey(coverageStart)

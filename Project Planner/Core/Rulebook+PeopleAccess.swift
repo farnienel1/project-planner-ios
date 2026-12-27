@@ -109,17 +109,20 @@ extension CanonicalBusinessEngine {
         callJSON("jobManagerRequiredError", arguments: [managerIds]) as? String
     }
 
-    /// `jobManagerRemovalWrites({ organizationId, person, change, jobs, roster, managers })`. Empty when nothing changes
-    /// or the script did not answer.
+    /// `jobManagerRemovalWrites({ organizationId, person, change, jobs, roster, managers, accounts, emailClaimUserId })`.
+    /// Empty when nothing changes or the script did not answer. `onEmail` (a delete): a colleague on the same email keeps
+    /// their jobs (1.186.0).
     nonisolated static func jobManagerRemovalWrites(
         organizationId: String,
         person: [String: Any],
         change: RulebookPersonAccessChange,
         jobs: [[String: Any]],
         roster: [[String: Any]],
-        managers: [[String: Any]]
+        managers: [[String: Any]],
+        accounts: [[String: Any]]? = nil,
+        emailClaimUserId: String? = nil
     ) -> [RulebookJobManagerRemovalWrite] {
-        let input: [String: Any] = [
+        var input: [String: Any] = [
             "organizationId": organizationId,
             "person": person,
             "change": change.json,
@@ -127,6 +130,10 @@ extension CanonicalBusinessEngine {
             "roster": roster,
             "managers": managers,
         ]
+        if let accounts {
+            input["accounts"] = accounts
+            input["emailClaimUserId"] = emailClaimUserId ?? NSNull()
+        }
         let rows = callJSON("jobManagerRemovalWrites", arguments: [input]) as? [[String: Any]] ?? []
         return rows.compactMap { row in
             guard let path = row["path"] as? String, let jobId = row["jobId"] as? String else { return nil }
@@ -155,17 +162,23 @@ extension CanonicalBusinessEngine {
 
     // MARK: Delete question (§11, 1.181.0)
 
-    /// `deleteUserQuestion(person, { actorManagesOperatives }).message`: what is asked before a person is deleted, with
-    /// what happens to their bookings. `actorManagesOperatives` is the value given to `userDeleteWrites`; nil leaves it out.
+    /// `deleteUserQuestion(person, { actorManagesOperatives, ownCompanyIsAnother }).message`: what is asked before a person is
+    /// deleted, with what happens to their bookings and, since 1.200.0, that a delete ends their access to other companies
+    /// too. `actorManagesOperatives` is the value given to `userDeleteWrites`; nil leaves it out. `onlyLeavesThisCompany`: the
+    /// account stays (their own company is another one, or only their Operatives entry goes), so that sentence is left out.
     /// Without an answer, a question that says nothing about bookings.
     nonisolated static func deleteUserQuestionText(
         firstName: String,
         surname: String,
         email: String,
-        actorManagesOperatives: Bool? = nil
+        actorManagesOperatives: Bool? = nil,
+        onlyLeavesThisCompany: Bool = false
     ) -> String {
         var arguments: [Any] = [["firstName": firstName, "surname": surname, "email": email]]
-        if let actorManagesOperatives { arguments.append(["actorManagesOperatives": actorManagesOperatives]) }
+        var options: [String: Any] = [:]
+        if let actorManagesOperatives { options["actorManagesOperatives"] = actorManagesOperatives }
+        if onlyLeavesThisCompany { options["ownCompanyIsAnother"] = true }
+        if !options.isEmpty { arguments.append(options) }
         if let answer = callJSON("deleteUserQuestion", arguments: arguments) as? [String: Any],
            let message = answer["message"] as? String, !message.isEmpty { return message }
         let name = "\(firstName) \(surname)".trimmingCharacters(in: .whitespacesAndNewlines)

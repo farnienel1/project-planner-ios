@@ -377,6 +377,12 @@ enum TaskRulebook {
 
     private static var copyCache: [String: [String: String]]?
 
+    /// `taskFormErrors` with no project or small works chosen.
+    static var jobMissingMessage: String {
+        let errors = CanonicalBusinessEngine.callJSON("taskFormErrors", arguments: [["locationId": ""]]) as? [String: Any]
+        return errors?["location"] as? String ?? "Choose a project or small works."
+    }
+
     /// `TASK_COPY[section][key]` (with `{name}`-style holes filled), the same words web shows.
     static func copy(_ section: String, _ key: String, values: [String: String] = [:], fallback: String) -> String {
         if copyCache == nil, let file = CanonicalBusinessEngine.constant("TASK_COPY", as: CopyFile.self) {

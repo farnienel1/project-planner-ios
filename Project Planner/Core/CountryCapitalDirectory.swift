@@ -27,14 +27,4 @@ enum CountryCapitalDirectory {
         CountryOption(code: "PL", name: "Poland", capital: "Warsaw", latitude: 52.2297, longitude: 21.0122),
         CountryOption(code: "AE", name: "United Arab Emirates", capital: "Abu Dhabi", latitude: 24.4539, longitude: 54.3773)
     ]
-
-    static func option(for code: String) -> CountryOption? {
-        supported.first(where: { $0.code == code.uppercased() })
-    }
-
-    static func fallbackDescription(for code: String) -> String {
-        guard let country = option(for: code) else { return "country capital" }
-        if country.code == "GB" { return "London, UK" }
-        return "\(country.capital), \(country.name)"
-    }
 }

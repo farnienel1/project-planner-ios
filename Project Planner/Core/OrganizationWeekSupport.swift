@@ -149,3 +149,10 @@ nonisolated enum OrganizationWeekSupport {
         formatter(format, timeZone: timeZone).string(from: date)
     }
 }
+
+extension Date {
+    /// The date ("17 Dec 2026"), with the time when asked, on the organisation's clock, never the phone's (display only).
+    nonisolated func organisationText(time: Date.FormatStyle.TimeStyle = .omitted) -> String {
+        formatted(Date.FormatStyle(date: .abbreviated, time: time, timeZone: OrganizationRulebookContext.timeZone))
+    }
+}

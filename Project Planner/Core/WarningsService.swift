@@ -217,13 +217,23 @@ class WarningsService: ObservableObject {
     func adoptOrganization(_ organizationId: String) {
         let trimmed = organizationId.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        // Before the check below: the approvals may have to be listened to again for the same company.
+        WarningResolutionStore.shared.adoptOrganization(trimmed)
         guard cacheOrganizationId != trimmed else { return }
         cancelInFlightUpdate()
         cacheOrganizationId = trimmed
-        WarningResolutionStore.shared.adoptOrganization(trimmed)
         clearPublishedWarnings()
         WarningsRefreshHelper.postWarningsCountDidChange()
         print("🔥🔥🔥 DEBUG: WarningsService adopted org=\(trimmed) active=\(activeWarnings.count)")
+    }
+
+    /// Nobody is signed in: the list and the count of the last person go, and a scan in flight never publishes. The next
+    /// sign-in adopts its company anew, the same one included.
+    func clearOnSignOut() {
+        cancelInFlightUpdate()
+        cacheOrganizationId = nil
+        clearPublishedWarnings()
+        WarningsRefreshHelper.postWarningsCountDidChange()
     }
 
     private func clearPublishedWarnings() {
@@ -853,9 +863,9 @@ class WarningsService: ObservableObject {
     /// Approve a booking clash so it is noted on the weekly report (`clashApprovalWrites`). Staff only:
     /// the store refuses anyone `canViewStaffWarnings` says no to.
     @discardableResult
-    func approveWarning(_ warning: Warning) -> Bool {
+    func approveWarning(_ warning: Warning, onRefused: (@MainActor @Sendable () -> Void)? = nil) -> Bool {
         guard warning.requiresWeeklyReportApproval else { return false }
-        guard resolutionStore.approve(warning) else { return false }
+        guard resolutionStore.approve(warning, onRefused: onRefused) else { return false }
         refreshActiveFromGenerated()
         WarningsRefreshHelper.postWarningsCountDidChange()
         return true

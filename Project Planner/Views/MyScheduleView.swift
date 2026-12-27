@@ -277,6 +277,8 @@ fileprivate struct MyScheduleBookingStripeRow: View {
     var pendingSyncEntityId: String? = nil
     /// RULEBOOK 1.39.0 §10: the clash marker for this booking (`myScheduleClashMarkers`), nil when it overlaps nothing.
     var clashMarker: RulebookMyScheduleClashMarker? = nil
+    /// The note written for the booked person with the booking (`Booking.noteForPerson`); read only.
+    var note: String? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -294,6 +296,13 @@ fileprivate struct MyScheduleBookingStripeRow: View {
                             .font(.footnote)
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
+                        if let note {
+                            Text(note)
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .accessibilityIdentifier("myScheduleBookingStripe.note")
+                        }
                         if let pendingSyncEntityId {
                             PendingSyncIndicator(entityId: pendingSyncEntityId)
                         }
@@ -338,6 +347,7 @@ fileprivate struct MyScheduleBookingStripeRow: View {
                                 .frame(width: 32, height: 32)
                                 .contentShape(Rectangle())
                         }
+                        .accessibilityLabel("Delete booking")
                         .accessibilityIdentifier("myScheduleBookingStripe.delete")
                         .buttonStyle(.plain)
                     }
@@ -365,6 +375,7 @@ fileprivate struct MyScheduleDayNavigatorCard: View {
             Button(action: onPrev) {
                 Image(systemName: "chevron.left")
             }
+            .accessibilityLabel("Previous day")
             .accessibilityIdentifier("myScheduleDayNavigatorCard.back")
             .buttonStyle(PPOnNavyCircleButtonStyle())
             Button(action: onSelectDay) {
@@ -393,6 +404,7 @@ fileprivate struct MyScheduleDayNavigatorCard: View {
             Button(action: onNext) {
                 Image(systemName: "chevron.right")
             }
+            .accessibilityLabel("Next day")
             .accessibilityIdentifier("myScheduleDayNavigatorCard.chevronRight")
             .buttonStyle(PPOnNavyCircleButtonStyle())
         }
@@ -839,7 +851,7 @@ struct ManagerScheduleContentView: View {
             || operativeBookingEditTarget != nil
             || leaveGate.pending != nil
             || customHoursContext != nil
-            || showAddBookingSheet
+            || addBookingDay != nil
             || showingCalendarDestinationPicker
             || showingDayPicker
             || labourDeleteRefusalMessage != nil
@@ -872,7 +884,9 @@ struct ManagerScheduleContentView: View {
     @State private var isSmallWorksExpanded = false
     @State private var searchText = ""
     @State private var expandedSearchItemId: String?
-    @State private var showAddBookingSheet = false
+    /// "+ Add booking" is open for this day. It keeps the day it was opened for when the page moves on at midnight
+    /// (`OrganizationDayWatch`).
+    @State private var addBookingDay: AddBookingDay?
     @State private var addToCalendarMessage: String?
     /// `WEEKEND_WEEKDAY_MIX_MESSAGE` when a multi-day pick would mix weekdays and weekend days (RULEBOOK 1.13.1).
     @State private var weekendMixMessage: String?
@@ -1035,6 +1049,12 @@ struct ManagerScheduleContentView: View {
         }
     }
 
+    private func operativeBookingTitle(_ booking: Booking) -> String {
+        let job = projectStore.projects.first(where: { $0.id == booking.projectId }) ??
+            projectStore.smallWorks.first(where: { $0.id == booking.projectId })
+        return job.map { "\($0.jobNumber) \($0.siteName)" } ?? "Project booking"
+    }
+
     private var signedInAccountIds: Set<String> {
         WorkAccess.signedInAccountIds(
             authUid: firebaseBackend.currentUser?.uid,
@@ -1094,6 +1114,12 @@ struct ManagerScheduleContentView: View {
             selectedDate = calendar.startOfDay(for: Date())
             managerScheduleStore.loadData()
         }
+        .onOrganizationDayChange { previousDayKey in
+            // Only when the person was looking at today; a day they chose stays.
+            guard let shown = selectedDate, OrganizationRulebookContext.dayKey(shown) == previousDayKey else { return }
+            weekStart = Date()
+            selectedDate = OrganizationDayWatch.shownDay(shown, whenTodayWas: previousDayKey)
+        }
         .onReceive(NotificationCenter.default.publisher(for: .bookingStoreDidChange)) { _ in
             // Operative project bookings refresh via @Published bookingStore; reload manager rows too.
             managerScheduleStore.loadData(force: true)
@@ -1127,8 +1153,8 @@ struct ManagerScheduleContentView: View {
                 onCancel: { customHoursContext = nil }
             )
         }
-        .sheet(isPresented: $showAddBookingSheet) {
-            let bookingDay = selectedDate ?? Date()
+        .sheet(item: $addBookingDay) { opened in
+            let bookingDay = opened.date
             ManagerSelfBookingLocationPickerSheet(
                 day: bookingDay,
                 policy: payrollPolicy(for: bookingDay),
@@ -1144,12 +1170,12 @@ struct ManagerScheduleContentView: View {
                 myManagedProjects: myManagedProjects,
                 myManagedSmallWorks: myManagedSmallWorks,
                 onBook: { locationType, locationId, customName, slot, customStart, customEnd, overtimeRate in
-                    showAddBookingSheet = false
+                    addBookingDay = nil
                     let daysToBook: [Date] = {
                         if isMultiDaySelectionEnabled, !selectedDates.isEmpty {
                             return selectedDates.map { calendar.startOfDay(for: $0) }.sorted()
                         }
-                        return [calendar.startOfDay(for: selectedDate ?? Date())]
+                        return [calendar.startOfDay(for: bookingDay)]
                     }()
                     runBookingFlow(
                         days: daysToBook,
@@ -1169,6 +1195,12 @@ struct ManagerScheduleContentView: View {
         .sheet(item: $managerBookingEditTarget) { booking in
             let personName = managerBookingPersonName(booking)
             let policy = payrollPolicy(for: booking.date)
+            let opened = ScheduleBookingEditSave.openedTimes(
+                storedTimeSlot: ScheduleBookingEditSave.labourTimeSlot(booking.timeSlot).rawValue,
+                policy: policy,
+                referenceDay: booking.date,
+                initialChoice: booking.hoursEditChoice(policy: policy)
+            )
             OperativeCustomHoursSheet(
                 policy: policy,
                 referenceDay: booking.date,
@@ -1180,41 +1212,7 @@ struct ManagerScheduleContentView: View {
                 initialChoice: booking.hoursEditChoice(policy: policy),
                 onSave: { start, end, breakRemoved, _ in
                     managerBookingEditTarget = nil
-                    // RULEBOOK 1.160.0 §4.3 `editSlotSave`: a booking saved unchanged stays as stored.
-                    let updated = ScheduleBookingEditSave.managerSite(
-                        booking,
-                        start: start,
-                        end: end,
-                        isBreakRemoved: breakRemoved,
-                        openedTimes: ScheduleBookingEditSave.openedTimesWithoutChips(
-                            stored: ScheduleBookingEditSave.labourTimeSlot(booking.timeSlot),
-                            breakChanged: breakRemoved != booking.isBreakRemoved,
-                            policy: policy,
-                            referenceDay: booking.date,
-                            initialChoice: booking.hoursEditChoice(policy: policy)
-                        )
-                    )
-                    let timesChanged = updated.timeSlot != booking.timeSlot
-                        || updated.workStartTime != booking.workStartTime
-                        || updated.workEndTime != booking.workEndTime
-                        || ScheduleBookingEditSave.asksAboutLeave(booking, saved: updated, start: start, end: end, slotsOnWheels: true)
-                    let rows = timesChanged ? BookingLeaveConflictItems.items(
-                        for: updated,
-                        personName: personName,
-                        holidays: holidayStore.bookings,
-                        operatives: operativeStore.allOperatives,
-                        users: userStore.organizationUsers,
-                        policy: policy
-                    ) : []
-                    leaveGate.runSingle(rows: rows, afterDismiss: true) {
-                        Task {
-                            let result = await managerScheduleStore.saveBooking(updated)
-                            Feedback.play(result, success: .bookingEdited)
-                            if case .refused(let message) = result {
-                                bookingEditRefusalMessage = BookingNotSavedOnceUncovered.text(message, person: personName, day: booking.date)
-                            }
-                        }
-                    }
+                    saveManagerBookingEdit(booking, start: start, end: end, breakRemoved: breakRemoved, openedTimes: opened)
                 },
                 onCancel: { managerBookingEditTarget = nil },
                 // RULEBOOK 1.33.0 §2 `bookingRemoveAction`: Delete only for the people who may delete it.
@@ -1226,6 +1224,17 @@ struct ManagerScheduleContentView: View {
                     }
                 } : nil
             )
+            // Point 56: the slot buttons of Daily Overview and Scheduling (`slotOffered` on the booking day).
+            .withSlotChoice(stored: ScheduleBookingEditSave.labourTimeSlot(booking.timeSlot)) { slot, breakRemoved, _ in
+                managerBookingEditTarget = nil
+                saveManagerBookingEdit(
+                    booking,
+                    start: booking.workStartTime ?? "",
+                    end: booking.workEndTime ?? "",
+                    breakRemoved: breakRemoved,
+                    namedSlot: slot
+                )
+            }
         }
         .sheet(item: $operativeBookingEditTarget) { booking in
             let p = projectStore.projects.first(where: { $0.id == booking.projectId }) ??
@@ -1234,6 +1243,12 @@ struct ManagerScheduleContentView: View {
             let personName = operativeStore.allOperatives.first { $0.id == booking.operativeId }?.name
                 ?? AccountLabourBooking.account(forOperativeId: booking.operativeId, users: userStore.organizationUsers)?.fullName
                 ?? "Booking"
+            let opened = ScheduleBookingEditSave.openedTimes(
+                storedTimeSlot: booking.timeSlot.rawValue,
+                policy: firebaseBackend.payrollPolicy(for: booking.date),
+                referenceDay: booking.date,
+                initialChoice: OperativeDayBookingChoice(from: booking)
+            )
             OperativeCustomHoursSheet(
                 policy: firebaseBackend.payrollPolicy(for: booking.date),
                 referenceDay: booking.date,
@@ -1245,49 +1260,33 @@ struct ManagerScheduleContentView: View {
                 initialChoice: OperativeDayBookingChoice(from: booking),
                 onSave: { start, end, isBreakRemoved, otMult in
                     operativeBookingEditTarget = nil
-                    // RULEBOOK 1.160.0 §4.3 `editSlotSave`: a booking saved unchanged stays as stored.
-                    let updated = ScheduleBookingEditSave.labour(
+                    saveLabourBookingEdit(
                         booking,
+                        personName: personName,
                         start: start,
                         end: end,
-                        isBreakRemoved: isBreakRemoved,
+                        breakRemoved: isBreakRemoved,
                         otMultiplierOverride: otMult,
-                        openedTimes: ScheduleBookingEditSave.openedTimesWithoutChips(
-                            stored: booking.timeSlot,
-                            breakChanged: isBreakRemoved != booking.isBreakRemoved,
-                            policy: firebaseBackend.payrollPolicy(for: booking.date),
-                            referenceDay: booking.date,
-                            initialChoice: OperativeDayBookingChoice(from: booking)
-                        )
+                        openedTimes: opened
                     )
-                    let timesChanged = updated.timeSlot != booking.timeSlot
-                        || updated.workStartTime != booking.workStartTime
-                        || updated.workEndTime != booking.workEndTime
-                        || ScheduleBookingEditSave.asksAboutLeave(booking, saved: updated, start: start, end: end, slotsOnWheels: true)
-                    let rows = timesChanged ? BookingLeaveConflictItems.items(
-                        for: updated,
-                        personName: personName,
-                        holidays: holidayStore.bookings,
-                        operatives: operativeStore.allOperatives,
-                        users: userStore.organizationUsers,
-                        policy: firebaseBackend.payrollPolicy(for: updated.date)
-                    ) : []
-                    leaveGate.runSingle(rows: rows, afterDismiss: true) {
-                        Task {
-                            let result = await bookingStore.updateBooking(updated)
-                            ScheduleChangeNotifier.postBookingStoreDidChange()
-                            Feedback.play(result, success: .bookingEdited)
-                            if case .refused(let message) = result {
-                                bookingEditRefusalMessage = BookingNotSavedOnceUncovered.text(message, person: personName, day: booking.date)
-                            }
-                        }
-                    }
                 },
                 onCancel: { operativeBookingEditTarget = nil },
                 onDelete: labourBookingDeleteAction(booking),
                 deleteDisabledReason: OfflinePolicy.isEnabled(.deleteBooking, isOnline: smartCache.isOnline)
                     ? nil : OfflinePolicy.onlineOnlyMessage
             )
+            .withSlotChoice(stored: booking.timeSlot) { slot, isBreakRemoved, otMult in
+                operativeBookingEditTarget = nil
+                saveLabourBookingEdit(
+                    booking,
+                    personName: personName,
+                    start: booking.workStartTime ?? "",
+                    end: booking.workEndTime ?? "",
+                    breakRemoved: isBreakRemoved,
+                    otMultiplierOverride: otMult,
+                    namedSlot: slot
+                )
+            }
         }
         .alert(
             "Booking not deleted",
@@ -1359,6 +1358,8 @@ struct ManagerScheduleContentView: View {
                     displayedComponents: .date
                 )
                 .onDayPicked(selectedDate ?? Date()) { showingDayPicker = false }
+                .environment(\.calendar, OrganizationRulebookContext.calendar)
+                .environment(\.timeZone, OrganizationRulebookContext.timeZone)
                 .accessibilityIdentifier("managerScheduleContent.day")
                 .datePickerStyle(.graphical)
                 .padding()
@@ -1372,6 +1373,109 @@ struct ManagerScheduleContentView: View {
                 }
             }
             .presentationDetents([.medium, .large])
+        }
+    }
+
+    /// Edit booking's Save for a manager schedule booking: a slot button (`namedSlot`) or the start and finish on the
+    /// wheels. RULEBOOK 1.160.0 §4.3 `editSlotSave`: a booking saved unchanged stays as stored.
+    private func saveManagerBookingEdit(
+        _ booking: ManagerSiteBooking,
+        start: String,
+        end: String,
+        breakRemoved: Bool,
+        namedSlot: TimeSlot? = nil,
+        openedTimes: (start: String, end: String)? = nil
+    ) {
+        let personName = managerBookingPersonName(booking)
+        let updated: ManagerSiteBooking
+        if let namedSlot {
+            updated = ScheduleBookingEditSave.managerSiteNamedSlot(booking, slot: namedSlot, isBreakRemoved: breakRemoved)
+        } else {
+            updated = ScheduleBookingEditSave.managerSite(
+                booking,
+                start: start,
+                end: end,
+                isBreakRemoved: breakRemoved,
+                openedTimes: openedTimes
+            )
+        }
+        let asksOnWheels = namedSlot == nil
+            && ScheduleBookingEditSave.asksAboutLeave(booking, saved: updated, start: start, end: end)
+        let timesChanged = updated.timeSlot != booking.timeSlot
+            || updated.workStartTime != booking.workStartTime
+            || updated.workEndTime != booking.workEndTime
+            || asksOnWheels
+        let rows = timesChanged ? BookingLeaveConflictItems.items(
+            for: updated,
+            personName: personName,
+            holidays: holidayStore.bookings,
+            operatives: operativeStore.allOperatives,
+            users: userStore.organizationUsers,
+            policy: payrollPolicy(for: booking.date)
+        ) : []
+        leaveGate.runSingle(rows: rows, afterDismiss: true) {
+            Task {
+                let result = await managerScheduleStore.saveBooking(updated, openedAs: booking)
+                Feedback.play(result, success: .bookingEdited)
+                if case .refused(let message) = result {
+                    bookingEditRefusalMessage = BookingNotSavedOnceUncovered.text(message, person: personName, day: booking.date)
+                }
+            }
+        }
+    }
+
+    /// `saveManagerBookingEdit` for a labour booking.
+    private func saveLabourBookingEdit(
+        _ booking: Booking,
+        personName: String,
+        start: String,
+        end: String,
+        breakRemoved: Bool,
+        otMultiplierOverride: Double?,
+        namedSlot: TimeSlot? = nil,
+        openedTimes: (start: String, end: String)? = nil
+    ) {
+        let updated: Booking
+        if let namedSlot {
+            updated = ScheduleBookingEditSave.labourNamedSlot(
+                booking,
+                slot: namedSlot,
+                isBreakRemoved: breakRemoved,
+                otMultiplierOverride: otMultiplierOverride
+            )
+        } else {
+            updated = ScheduleBookingEditSave.labour(
+                booking,
+                start: start,
+                end: end,
+                isBreakRemoved: breakRemoved,
+                otMultiplierOverride: otMultiplierOverride,
+                openedTimes: openedTimes
+            )
+        }
+        let asksOnWheels = namedSlot == nil
+            && ScheduleBookingEditSave.asksAboutLeave(booking, saved: updated, start: start, end: end)
+        let timesChanged = updated.timeSlot != booking.timeSlot
+            || updated.workStartTime != booking.workStartTime
+            || updated.workEndTime != booking.workEndTime
+            || asksOnWheels
+        let rows = timesChanged ? BookingLeaveConflictItems.items(
+            for: updated,
+            personName: personName,
+            holidays: holidayStore.bookings,
+            operatives: operativeStore.allOperatives,
+            users: userStore.organizationUsers,
+            policy: firebaseBackend.payrollPolicy(for: updated.date)
+        ) : []
+        leaveGate.runSingle(rows: rows, afterDismiss: true) {
+            Task {
+                let result = await bookingStore.updateBooking(updated, openedAs: booking)
+                ScheduleChangeNotifier.postBookingStoreDidChange()
+                Feedback.play(result, success: .bookingEdited)
+                if case .refused(let message) = result {
+                    bookingEditRefusalMessage = BookingNotSavedOnceUncovered.text(message, person: personName, day: booking.date)
+                }
+            }
         }
     }
 
@@ -1412,12 +1516,13 @@ struct ManagerScheduleContentView: View {
         let policy = payrollPolicy(for: date)
         let calendar = OrganizationRulebookContext.calendar
         let days = [-1, 0, 1].compactMap { calendar.date(byAdding: .day, value: $0, to: calendar.startOfDay(for: date)) }
-        let existing = days.flatMap { mySiteBookings(on: $0) }.filter { $0.id != ignoringBookingId }
-        return BookingClashWindow.clashes(
-            request: probe.rulebookClashBooking,
-            existing: existing.map(\.rulebookClashBooking),
+        let own = BookingClashWindow.ownOverlaps(
+            with: probe,
+            manager: days.flatMap { mySiteBookings(on: $0) }.filter { $0.id != ignoringBookingId },
+            operative: days.flatMap { myOperativeBookings(on: $0) },
             policy: policy
         )
+        return !own.manager.isEmpty || !own.operative.isEmpty
     }
 
     private func isDuplicateBooking(
@@ -1558,10 +1663,14 @@ struct ManagerScheduleContentView: View {
                 )
                 if wouldClashProbe(on: day, probe: probe, ignoringBookingId: replaceBookingId) {
                     let policy = payrollPolicy(for: day)
-                    let existing = mySiteBookings(on: day)
-                        .filter { $0.id != replaceBookingId }
-                        .filter { ManagerScheduleInterval.bookingsOverlap(probe, $0, policy: policy) }
-                    let lines = existing.map { "\($0.scheduleLabel(policy: policy)) — \(locationNameString(for: $0))" }
+                    let existing = BookingClashWindow.ownOverlaps(
+                        with: probe,
+                        manager: mySiteBookings(on: day).filter { $0.id != replaceBookingId },
+                        operative: myOperativeBookings(on: day),
+                        policy: policy
+                    )
+                    let lines = existing.manager.map { "\($0.scheduleLabel(policy: policy)) — \(locationNameString(for: $0))" }
+                        + existing.operative.map { "\($0.scheduleLabel(policy: policy)) — \(operativeBookingTitle($0))" }
                     clashRows.append(.doubleBooking(
                         personKey: conflictPersonKey,
                         dayKey: dayKey,
@@ -1624,6 +1733,7 @@ struct ManagerScheduleContentView: View {
                 }
                 // Each day saves on its own task, started here exactly as before; the sound waits for them all.
                 var saves: [Task<BookingSaveResult, Never>] = []
+                var savedDays: [Date] = []
                 var saveResults: [BookingSaveResult] = []
                 for day in keptDays {
                     if let save = self.saveBooking(
@@ -1639,6 +1749,7 @@ struct ManagerScheduleContentView: View {
                         replacing: edited
                     ) {
                         saves.append(save)
+                        savedDays.append(day)
                     }
                 }
                 for save in saves {
@@ -1648,6 +1759,19 @@ struct ManagerScheduleContentView: View {
                 }
                 if let edited { cancelledNotice.releaseUnlessReplaced(bookingId: edited.id, saves: saveResults) }
                 Feedback.play(results: results, success: .bookingSaved)
+                // A refused day is said (what it was picked from has closed); one kept on this phone is booked.
+                let refused = zip(savedDays, saveResults).compactMap { day, result -> BookLabourRefusals.Row? in
+                    guard case .refused(let reason) = result else { return nil }
+                    return BookLabourRefusals.Row(name: ScheduleConflictRow.dayTitle(day), reason: reason)
+                }
+                if !refused.isEmpty {
+                    self.bookingEditRefusalMessage = BookLabourRefusals.message(refused, severalPicked: true)
+                    // RULEBOOK 1.199.0 §37: the next press books only the rest.
+                    self.selectedDates = MyScheduleTickedDays.afterSave(
+                        self.selectedDates, asked: normalizedDays,
+                        refused: zip(savedDays, saveResults).filter { !$0.1.keepsBooking }.map { $0.0 }
+                    )
+                }
             }
             }
         }
@@ -1789,7 +1913,7 @@ struct ManagerScheduleContentView: View {
 
     private func dashedAddBookingButton() -> some View {
         Button {
-            showAddBookingSheet = true
+            addBookingDay = AddBookingDay(date: selectedDate ?? Date())
         } label: {
             Text("+ Add booking")
                 .font(.body.weight(.semibold))
@@ -1972,12 +2096,10 @@ struct ManagerScheduleContentView: View {
                         PPSectionHeader("Project / small works")
                         VStack(alignment: .leading, spacing: 10) {
                             ForEach(operativeBookings) { b in
-                                let p = projectStore.projects.first(where: { $0.id == b.projectId }) ??
-                                    projectStore.smallWorks.first(where: { $0.id == b.projectId })
                                 MyScheduleBookingStripeRow(
                                     family: .sites,
                                     symbol: "hammer.fill",
-                                    title: p.map { "\($0.jobNumber) \($0.siteName)" } ?? "Project booking",
+                                    title: operativeBookingTitle(b),
                                     subtitle: operativeBookingClockSubtitle(b, day: day, policy: policy),
                                     otChip: operativeBookingOtChipText(b, policy: policy),
                                     showActions: true,
@@ -1992,7 +2114,8 @@ struct ManagerScheduleContentView: View {
                                         }
                                     } : nil,
                                     pendingSyncEntityId: b.id.uuidString,
-                                    clashMarker: clashMarkers[b.id.uuidString]
+                                    clashMarker: clashMarkers[b.id.uuidString],
+                                    note: b.noteForPerson
                                 )
                             }
                         }
@@ -2255,7 +2378,33 @@ struct ManagerScheduleContentView: View {
     }
 }
 
+/// The days ticked under "Book more than one day" once some of them were refused: those stay ticked, the others of that
+/// save lose their tick (they are booked, or were left out by the person). A day ticked meanwhile stays.
+enum MyScheduleTickedDays {
+    static func afterSave(_ ticked: Set<Date>, asked: [Date], refused: [Date]) -> Set<Date> {
+        ticked.subtracting(Set(asked).subtracting(refused))
+    }
+}
+
 // MARK: - Manager self-booking location picker (from + Add booking)
+
+private struct AddBookingDay: Identifiable {
+    let date: Date
+    var id: Date { date }
+}
+
+/// The search on "Book yourself in": RULEBOOK §10 names `worksListSearch` for the website's boxes there — a job's number,
+/// site name, address and client. A number and site name typed as one piece ("C123 Station") is still found.
+enum SelfBookingJobSearch {
+    static let noMatchesText = "No matches"
+
+    static func jobs(_ jobs: [Project], query: String) -> [Project] {
+        let typed = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !typed.isEmpty else { return jobs }
+        let found = Set(CanonicalBusinessEngine.worksListSearch(jobs, query: query).map(\.id))
+        return jobs.filter { found.contains($0.id) || "\($0.jobNumber) \($0.siteName)".lowercased().contains(typed) }
+    }
+}
 
 fileprivate struct ManagerSelfBookingLocationPickerSheet: View {
     let day: Date
@@ -2325,25 +2474,16 @@ fileprivate struct ManagerSelfBookingLocationPickerSheet: View {
     }
 
     private var filteredProjects: [BookingTarget] {
-        let all = projectTargets(projects, prefix: "project")
-        guard !normalizedSearch.isEmpty else { return all }
-        return all.filter { $0.title.lowercased().contains(normalizedSearch) }
+        projectTargets(SelfBookingJobSearch.jobs(projects, query: searchText), prefix: "project")
     }
 
     private var filteredSmallWorks: [BookingTarget] {
-        let all = projectTargets(smallWorks, prefix: "small")
-        guard !normalizedSearch.isEmpty else { return all }
-        return all.filter { $0.title.lowercased().contains(normalizedSearch) }
-    }
-
-    private var managedTargets: [BookingTarget] {
-        projectTargets(myManagedProjects, prefix: "managed-project")
-            + projectTargets(myManagedSmallWorks, prefix: "managed-small")
+        projectTargets(SelfBookingJobSearch.jobs(smallWorks, query: searchText), prefix: "small")
     }
 
     private var filteredManagedTargets: [BookingTarget] {
-        guard !normalizedSearch.isEmpty else { return managedTargets }
-        return managedTargets.filter { $0.title.lowercased().contains(normalizedSearch) }
+        projectTargets(SelfBookingJobSearch.jobs(myManagedProjects, query: searchText), prefix: "managed-project")
+            + projectTargets(SelfBookingJobSearch.jobs(myManagedSmallWorks, query: searchText), prefix: "managed-small")
     }
 
     var body: some View {
@@ -2377,11 +2517,20 @@ fileprivate struct ManagerSelfBookingLocationPickerSheet: View {
                     )
 
                     sectionTitle("Company locations")
-                    cardList(filteredCompanyTargets)
+                    if filteredCompanyTargets.isEmpty, !companyTargets.isEmpty {
+                        staticInfoRow(SelfBookingJobSearch.noMatchesText)
+                    } else {
+                        cardList(filteredCompanyTargets)
+                    }
 
                     sectionTitle("My projects and small works")
                     if filteredManagedTargets.isEmpty {
-                        staticInfoRow("No projects or small works assigned to you.")
+                        // Own jobs the search does not find are not "none assigned".
+                        staticInfoRow(
+                            myManagedProjects.isEmpty && myManagedSmallWorks.isEmpty
+                                ? "No projects or small works assigned to you."
+                                : SelfBookingJobSearch.noMatchesText
+                        )
                     } else {
                         cardList(filteredManagedTargets)
                     }
@@ -2394,6 +2543,7 @@ fileprivate struct ManagerSelfBookingLocationPickerSheet: View {
                                 day: day,
                                 policy: policy,
                                 targets: filteredProjects,
+                                noMatches: filteredProjects.isEmpty && !projects.isEmpty,
                                 onBook: onBook
                             )
                         } label: {
@@ -2407,6 +2557,7 @@ fileprivate struct ManagerSelfBookingLocationPickerSheet: View {
                                 day: day,
                                 policy: policy,
                                 targets: filteredSmallWorks,
+                                noMatches: filteredSmallWorks.isEmpty && !smallWorks.isEmpty,
                                 onBook: onBook
                             )
                         } label: {
@@ -2618,12 +2769,12 @@ fileprivate struct ManagerSelfBookingEntryView: View {
                         .stroke(ProjectWorksRevampColors.border, lineWidth: 0.5)
                 )
                 .onChange(of: startTime) { _, newValue in
-                    selectedSlot = .customHours
+                    leavePresetWhenTimesDiffer()
                     let rounded = BookingHMTimePickerSupport.roundDateToQuarterHour(newValue)
                     if rounded != newValue { startTime = rounded }
                 }
                 .onChange(of: endTime) { _, newValue in
-                    selectedSlot = .customHours
+                    leavePresetWhenTimesDiffer()
                     let rounded = BookingHMTimePickerSupport.roundDateToQuarterHour(newValue)
                     if rounded != newValue { endTime = rounded }
                 }
@@ -2734,6 +2885,16 @@ fileprivate struct ManagerSelfBookingEntryView: View {
         )
     }
 
+    /// Times that are the preset's own keep it chosen: tapping FULL DAY sets both times itself.
+    private func leavePresetWhenTimesDiffer() {
+        guard selectedSlot != .customHours else { return }
+        let preset = Self.defaultTimes(for: selectedSlot, day: day, policy: policy)
+        if minutesFromMidnight(startTime) != minutesFromMidnight(preset.start)
+            || minutesFromMidnight(endTime) != minutesFromMidnight(preset.end) {
+            selectedSlot = .customHours
+        }
+    }
+
     private func validateAndSave() {
         errorMessage = nil
         guard endTime > startTime else {
@@ -2748,11 +2909,11 @@ fileprivate struct ManagerSelfBookingEntryView: View {
         dismiss()
     }
 
+    /// Always "07:00". A `DateFormatter` without a fixed locale writes "7:00 am" on a phone whose 24-hour setting differs
+    /// from its region's, and a stored time like that is read as no time at all (a plain full day).
     private func hhmm(_ date: Date) -> String {
-        let fmt = DateFormatter()
-        fmt.dateFormat = "HH:mm"
-        fmt.timeZone = OrganizationRulebookContext.timeZone
-        return fmt.string(from: date)
+        let minutes = minutesFromMidnight(date)
+        return BookingHMTimePickerSupport.format(hour: minutes / 60, minute: minutes % 60)
     }
 
     private func minutesFromMidnight(_ date: Date) -> Int {
@@ -2788,11 +2949,19 @@ fileprivate struct ManagerSelfBookingJobListView: View {
     let day: Date
     let policy: OrgPayrollTimePolicy
     let targets: [ManagerSelfBookingLocationPickerSheet.BookingTarget]
+    /// There are jobs, and the search on the page before finds none of them.
+    let noMatches: Bool
     let onBook: (ManagerLocationType, UUID?, String?, ManagerTimeSlot, String?, String?, Double?) -> Void
 
     var body: some View {
         ScrollView {
             VStack(spacing: 8) {
+                if noMatches {
+                    Text(SelfBookingJobSearch.noMatchesText)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(ProjectWorksRevampColors.muted)
+                        .padding(.vertical, 11)
+                }
                 ForEach(targets) { target in
                     NavigationLink {
                         ManagerSelfBookingEntryView(
@@ -3048,6 +3217,7 @@ struct OperativeScheduleContentView: View {
             addToCalendarButton
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onOrganizationDayChange { weekStart = OrganizationDayWatch.shownWeek(weekStart, whenTodayWas: $0) }
         .background(PPColor.page.ignoresSafeArea())
         .alert("Calendar", isPresented: .constant(addToCalendarMessage != nil)) {
             Button("OK") { addToCalendarMessage = nil }
@@ -3071,6 +3241,7 @@ struct OperativeScheduleContentView: View {
             Button(action: { moveWeek(-1) }) {
                 Image(systemName: "chevron.left")
             }
+            .accessibilityLabel("Previous week")
             .accessibilityIdentifier("operativeScheduleContent.back")
             .buttonStyle(PPOnNavyCircleButtonStyle())
             VStack(alignment: .leading, spacing: 2) {
@@ -3089,6 +3260,7 @@ struct OperativeScheduleContentView: View {
             Button(action: { moveWeek(1) }) {
                 Image(systemName: "chevron.right")
             }
+            .accessibilityLabel("Next week")
             .accessibilityIdentifier("operativeScheduleContent.chevronRight")
             .buttonStyle(PPOnNavyCircleButtonStyle())
         }
@@ -3269,7 +3441,8 @@ struct OperativeScheduleContentView: View {
                             otChip: operativeBookingOtChipText(b, policy: policy),
                             showActions: false,
                             pendingSyncEntityId: b.id.uuidString,
-                            clashMarker: clashMarkers[b.id.uuidString]
+                            clashMarker: clashMarkers[b.id.uuidString],
+                            note: b.noteForPerson
                         )
                     }
                 }

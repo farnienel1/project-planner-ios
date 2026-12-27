@@ -123,6 +123,20 @@ final class MaterialRequestSendRetryTests: XCTestCase {
         XCTAssertEqual(MaterialRequestSendRetry.action(after: MaterialRequestEmailError.unconfirmed, isOnline: true, retriesSoFar: 1), .fail)
     }
 
+    /// The function answers the next try of an unconfirmed send with "still sending" for some minutes. Nothing checks again
+    /// by itself, so the words of the unconfirmed send stand: it may have gone, and Send again is safe.
+    func testStillSendingAfterAnUnconfirmedTryKeepsTheWordsOfThatTry() async throws {
+        var answers: [Error] = [MaterialRequestEmailError.unconfirmed, MaterialRequestEmailError.stillSending]
+        let outcome = try await MaterialRequestSendRetry.perform(isOnline: true, sleep: { _ in }) { throw answers.removeFirst() }
+        XCTAssertEqual(outcome, .queue)
+        XCTAssertTrue(answers.isEmpty)
+        let still = MaterialRequestEmailError.stillSending
+        XCTAssertEqual(MaterialOfflineService.notSentError(still, mayHaveGone: true).localizedDescription, MaterialSendUnconfirmedError.message)
+        XCTAssertEqual(MaterialOfflineService.notSentError(still, mayHaveGone: false).localizedDescription, still.localizedDescription)
+        XCTAssertTrue(MaterialOfflineService.notSentError(lost, mayHaveGone: false) is OnlineOnlyActionError)
+        XCTAssertTrue(MaterialOfflineService.notSentError(lost, mayHaveGone: true) is MaterialSendUnconfirmedError)
+    }
+
     /// RULEBOOK 1.147.0 §16: the kind of failure goes to `materialSendRetryStep`; the words come from the script.
     func testTheRulebookIsAskedWithTheKindOfFailure() throws {
         XCTAssertEqual(MaterialRequestSendRetry.failureKind(MaterialRequestEmailError.stillSending), "stillSending")

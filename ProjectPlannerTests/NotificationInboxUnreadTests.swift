@@ -26,6 +26,28 @@ final class NotificationInboxUnreadTests: XCTestCase {
         XCTAssertEqual(service.notifications.first(where: { $0.id == second.id })?.isRead, false)
     }
 
+    /// Owner list point 170: "Mark all read" marks every listed row; the button is there only while something is unread.
+    func testMarkAllReadLeavesNothingUnread() async throws {
+        let service = NotificationService()
+        let store = UserStore()
+        store.currentUser = AppUser(id: "u1", email: "a@example.com", organizationId: "org", role: .operative)
+        service.setUserStore(store)
+        service.notifications = [notification(userId: "u1"), notification(userId: "u1", isRead: true), notification(userId: "u1")]
+        service.setUnreadCount(from: service.notifications)
+        XCTAssertEqual(service.unreadCount, 2)
+
+        await service.markAllAsRead()
+        XCTAssertEqual(service.unreadCount, 0)
+        XCTAssertEqual(service.notifications.map(\.isRead), [true, true, true])
+
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let screen = try String(
+            contentsOf: root.appendingPathComponent("Project Planner/Views/NotificationsView.swift"), encoding: .utf8
+        )
+        XCTAssertTrue(screen.contains("if notificationService.notifications.contains(where: { !$0.isRead }) {"))
+        XCTAssertTrue(screen.contains("Button(\"Mark all read\")"))
+    }
+
     func testAnotherUsersRowIsHiddenAndVisibleRowsSortNewestFirst() {
         let service = NotificationService()
         let store = UserStore()

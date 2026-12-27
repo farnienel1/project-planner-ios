@@ -159,10 +159,12 @@ enum HomeUpNextSupport {
         let weekday = DateFormatter()
         weekday.locale = calendar.locale
         weekday.calendar = calendar
+        weekday.timeZone = calendar.timeZone
         weekday.dateFormat = "EEEE"
         let month = DateFormatter()
         month.locale = calendar.locale
         month.calendar = calendar
+        month.timeZone = calendar.timeZone
         month.dateFormat = "MMMM"
         return "\(weekday.string(from: day)) \(d)\(suffix) \(month.string(from: day))"
     }

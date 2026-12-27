@@ -25,9 +25,11 @@ struct BookLabourCandidate: Identifiable {
         user.fullName.isEmpty ? user.email : user.fullName
     }
 
+    /// The level labels on the person's row (`personRoleChips`): one for an operative, also with the manager switch on.
     var roleChips: [String] {
+        if let chips = CanonicalBusinessEngine.personRoleChips(user.permissionSubject) { return chips }
+        if user.permissions.operativeMode { return ["Operative"] }
         var chips: [String] = []
-        if user.permissions.operativeMode { chips.append("Operative") }
         if user.permissions.manager { chips.append("Manager") }
         if user.permissions.adminAccess { chips.append("Admin") }
         if chips.isEmpty { chips.append("User") }
@@ -71,13 +73,21 @@ struct BookLabourCandidate: Identifiable {
 }
 
 struct BookLabourFlowView: View {
-    let bookDate: Date
+    /// The day this page was opened for, kept for as long as it is open: the page behind it moves on at midnight
+    /// (`OrganizationDayWatch`), the booking being made does not.
+    @State private var bookDate: Date
     /// User ids from an unbooked-labour warning — always listed first so the flow
     /// opened from Warnings is never empty for the people on that card.
     var focusedUserIds: [String] = []
     /// Daily Overview already has a navigation stack. A second stack inside a cover
     /// crashes when Close is tapped, because both stacks fight over the same gesture.
     var embedsNavigationStack: Bool = true
+
+    init(bookDate: Date, focusedUserIds: [String] = [], embedsNavigationStack: Bool = true) {
+        _bookDate = State(initialValue: bookDate)
+        self.focusedUserIds = focusedUserIds
+        self.embedsNavigationStack = embedsNavigationStack
+    }
 
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject var appSettings: AppSettingsStore
@@ -94,6 +104,9 @@ struct BookLabourFlowView: View {
 
     @State private var phase: Phase = .pickPerson
     @State private var errorBanner: String?
+    /// Why a new booking was refused. Held until nothing covers the page: a refusal can come while the conflict list of
+    /// the same save is still closing (`BookingNotSavedOnceUncovered`).
+    @State private var refusedMessage: String?
     /// RULEBOOK 1.16.0 `bookingLeaveConflicts`: annual leave on the day is ticked or dropped before booking.
     @StateObject private var leaveGate = BookingConflictGate()
     @State private var isSaving = false
@@ -231,6 +244,22 @@ struct BookLabourFlowView: View {
             returnRoute: ManagerSlotReturn
         )
         case pickCustomOperative(BookLabourCandidate, project: Project)
+
+        /// The same step, standing on another person of the party.
+        func standing(on person: BookLabourCandidate) -> Phase {
+            switch self {
+            case .pickPerson: return .pickPerson
+            case .pickDestination: return .pickDestination(person)
+            case .pickOtherLocation: return .pickOtherLocation(person)
+            case .pickProject(_, let smallWorks): return .pickProject(person, smallWorks: smallWorks)
+            case .pickSlotManager(_, let type, let id, let name, let route):
+                return .pickSlotManager(person, locationType: type, locationId: id, customLocationName: name, returnRoute: route)
+            case .pickSlotOperative(_, let project): return .pickSlotOperative(person, project: project)
+            case .pickCustomManager(_, let type, let id, let name, let route):
+                return .pickCustomManager(person, locationType: type, locationId: id, customLocationName: name, returnRoute: route)
+            case .pickCustomOperative(_, let project): return .pickCustomOperative(person, project: project)
+            }
+        }
     }
 
     private enum BookToTab: Hashable {
@@ -334,6 +363,11 @@ struct BookLabourFlowView: View {
             } message: {
                 Text(errorBanner ?? "")
             }
+            .bookingNotSavedAlert(
+                $refusedMessage,
+                screenCovered: leaveGate.pending != nil || errorBanner != nil || breakWarningPrompt != nil,
+                title: "Could not book"
+            )
             .alert("Unpaid break", isPresented: Binding(
                 get: { breakWarningPrompt != nil },
                 set: { if !$0 { breakWarningPrompt = nil } }
@@ -772,6 +806,20 @@ struct BookLabourFlowView: View {
         bookingParty.isEmpty ? [fallback] : bookingParty
     }
 
+    /// After a press that was refused for some of the party: only they stay picked, on the same step and with the hours
+    /// chosen. Whoever was booked, or is kept on this phone to be sent later, is off it, so the next press never books
+    /// them twice.
+    private func keepOnlyInParty(_ refused: [BookLabourCandidate]) {
+        guard let first = refused.first, bookingParty.count > 1 else { return }
+        // The hours on screen can be the opening ones, worked out for the person the page stood on: they stay too.
+        if case .pickSlotOperative(let person, let project) = phase, let op = person.bookingOperative {
+            setOperativeDraft(for: project.id, draft: operativeDraft(for: project.id, operativeId: op.id))
+        }
+        bookingParty = refused
+        if isMultiSelectMode { selectedPersonIds = Set(refused.map(\.id)) }
+        phase = phase.standing(on: first)
+    }
+
     /// RULEBOOK 1.60.0 (owner report 17 Nov): a party listed for "Half-day unbooked" with one shared gap is
     /// booked straight into custom hours, prefilled with that gap (web `leaveCoverBookingHours`). Nil otherwise.
     private var partyLeaveCoverGap: (start: String, end: String)? {
@@ -1198,6 +1246,7 @@ struct BookLabourFlowView: View {
             },
             onCancel: { goBack() }
         )
+        .withSaving(isSaving)
     }
 
     @ViewBuilder
@@ -1235,6 +1284,7 @@ struct BookLabourFlowView: View {
                     },
                     onCancel: { goBack() }
                 )
+                .withSaving(isSaving)
             } else {
                 Text("No operative profile for this user.")
                     .foregroundStyle(ProjectWorksRevampColors.muted)
@@ -1503,25 +1553,17 @@ struct BookLabourFlowView: View {
         operativeDraftByProjectId[projectId] = adjusted
     }
 
+    /// `bookLabourOperativeDraft`: the page opens after the person's last booking, with the unpaid break left on until
+    /// somebody switches it off (point 3). It opened with the break off on a day paid all at overtime.
     private func defaultOperativeDraft(operativeId: UUID) -> OperativeRectifyDraft {
-        let policy = dayPayrollPolicy
-        let timeline = PayrollTimePolicyCatalog.timelinePolicy(for: day, policy: policy)
-        // RULEBOOK 1.13.1 `weekendCustomHoursDefault`: a set-window weekend day opens on that day's window.
-        let weekend = CanonicalBusinessEngine.weekendCustomHoursDefault(
-            policy: policy,
-            dayKey: CanonicalBusinessEngine.bookingDayKey(day)
+        let opening = CanonicalBusinessEngine.bookLabourOpening(
+            dayKey: CanonicalBusinessEngine.bookingDayKey(day),
+            bookings: existingBookingsForOpening(operativeId),
+            policy: dayPayrollPolicy
         )
-        let defaultStart = weekend.flatMap { ManagerScheduleInterval.parseMinutes($0.start) }
-            ?? timeline.standardWindowStartMinutes ?? 450
-        let defaultEnd = weekend.flatMap { ManagerScheduleInterval.parseMinutes($0.end) }
-            ?? timeline.standardWindowEndMinutes ?? 960
-        let intervals = existingIntervalsForOperative(operativeId)
-        let latestEnd = intervals.map(\.1).max() ?? defaultStart
-        let start = max(defaultStart, latestEnd)
-        let end = start < defaultEnd ? defaultEnd : min(24 * 60, start + 60)
         // Kept inside the day: with somebody booked up to midnight or past it, the page opened on times no wheel has.
-        let opened = BookLabourClockWheels.kept(start: start, end: end)
-        return .init(startMinutes: opened.start, endMinutes: opened.end, breakRemoved: timeline.allHoursAtMultiplier)
+        let opened = BookLabourClockWheels.kept(start: opening.start, end: opening.end)
+        return .init(startMinutes: opened.start, endMinutes: opened.end, breakRemoved: opening.isBreakRemoved)
     }
 
     /// The picked person's ids (`resolveBookingPerson`, `bookingIdsForAccount`), so a booking under their old catalogue
@@ -1530,16 +1572,14 @@ struct BookLabourFlowView: View {
         labourBookingIds(sameAs: operativeId, operatives: operativeStore.allOperatives, users: userStore.organizationUsers)
     }
 
-    private func existingIntervalsForOperative(_ operativeId: UUID) -> [(Int, Int)] {
+    /// The person's bookings of `day` and the day before it (a night shift runs into the morning).
+    private func existingBookingsForOpening(_ operativeId: UUID) -> [Booking] {
         let personIds = samePersonIds(operativeId)
-        return bookingStore.bookings
-            .filter {
-                personIds.contains($0.operativeId) &&
-                calendar.isDate($0.date, inSameDayAs: day) &&
-                $0.occupiesDay
-            }
-            .compactMap { OperativeBookingInterval.clashInterval(for: $0, policy: dayPayrollPolicy) }
-            .sorted { $0.0 < $1.0 }
+        let dayBefore = calendar.date(byAdding: .day, value: -1, to: day) ?? day
+        return bookingStore.bookings.filter {
+            personIds.contains($0.operativeId) && $0.occupiesDay &&
+            (calendar.isDate($0.date, inSameDayAs: day) || calendar.isDate($0.date, inSameDayAs: dayBefore))
+        }
     }
 
     private func timeText(from minutes: Int) -> String {
@@ -1574,7 +1614,9 @@ struct BookLabourFlowView: View {
                 .font(.system(size: 10, weight: .medium))
                 .foregroundStyle(ProjectWorksRevampColors.muted)
             Picker(title, selection: Binding(
-                get: { safeValue },
+                // A time off the quarter hour (working hours from 07:20) has no row: the nearest one is shown, and the time
+                // is kept while nobody turns the wheel.
+                get: { BookLabourClockWheels.nearestRow(safeValue, in: allowedRange) },
                 set: { onChange($0) }
             )) {
                 // RULEBOOK §37: quarter hours, 00:00 to 23:45 (`BOOKING_TIME_STEP_MINUTES`, `BOOKING_WHEEL_LATEST`), and
@@ -1638,16 +1680,15 @@ struct BookLabourFlowView: View {
         guard let ds = timeline.standardWindowStartMinutes,
               let de = timeline.standardWindowEndMinutes,
               de > ds else { return }
-        let breakRemoved = timeline.allHoursAtMultiplier ? true : currentBreakRemoved
         let next: OperativeRectifyDraft
         switch slot {
         case .morning, .afternoon:
             // AM and PM are the canonical halves of the weekday standard day, on every day.
             guard let windows = CanonicalBusinessEngine.halfDayWindows(CanonicalStandardDayInput(policy: policy)) else { return }
             let half = slot == .morning ? windows.am : windows.pm
-            next = .init(startMinutes: half.start, endMinutes: half.end, breakRemoved: breakRemoved)
+            next = .init(startMinutes: half.start, endMinutes: half.end, breakRemoved: currentBreakRemoved)
         default:
-            next = .init(startMinutes: ds, endMinutes: de, breakRemoved: breakRemoved)
+            next = .init(startMinutes: ds, endMinutes: de, breakRemoved: currentBreakRemoved)
         }
         setOperativeDraft(for: projectId, draft: next)
     }
@@ -2111,10 +2152,12 @@ struct BookLabourFlowView: View {
         otMultiplierOverride: Double?
     ) {
         let storedRate = storedOvertimeRate(otMultiplierOverride, slot: slot)
+        let severalPicked = bookingParty.count > 1
         isSaving = true
         Feedback.prepare()
         Task {
-            var firstError: String?
+            /// Who was not booked, and why. A booking kept on this phone (Pending sync) is not refused.
+            var refused: [(person: BookLabourCandidate, reason: String)] = []
             /// Feedback guide §4: each booking's own outcome, so the whole party plays one sound.
             var saveResults: [BookingSaveResult] = []
             let bookedBy = firebaseBackend.currentUser?.uid
@@ -2122,10 +2165,9 @@ struct BookLabourFlowView: View {
             for person in people {
                 if personUsesOperativeProjectPath(person, locationType: locationType, project: resolvedProject) {
                     guard let op = person.bookingOperative, let project = resolvedProject, let bookedBy else {
-                        if firstError == nil {
-                            firstError = "No operative profile is linked to \(person.displayName)."
-                        }
-                        saveResults.append(.refused("No operative profile is linked to \(person.displayName)."))
+                        let reason = "No operative profile is linked to \(person.displayName)."
+                        refused.append((person, reason))
+                        saveResults.append(.refused(reason))
                         continue
                     }
                     if duplicateOperativeBooking(
@@ -2139,8 +2181,10 @@ struct BookLabourFlowView: View {
                     ) {
                         continue
                     }
+                    let bookingId = UUID()
                     if let refs = replacedByUserId[person.user.id], !refs.isEmpty {
                         var booking = Booking(
+                            id: bookingId,
                             operativeId: op.id,
                             projectId: project.id,
                             date: day,
@@ -2153,7 +2197,7 @@ struct BookLabourFlowView: View {
                         )
                         booking.updatedAt = Date()
                         if let problem = await bookingStore.addBookingReplacing(booking, replaces: refs, managerBookings: managerScheduleStore.managerSiteBookings) {
-                            if firstError == nil { firstError = problem }
+                            refused.append((person, problem))
                             saveResults.append(.refused(problem))
                             continue
                         }
@@ -2161,6 +2205,7 @@ struct BookLabourFlowView: View {
                     } else {
                         let result = await bookingStore.bookOperative(
                             op,
+                            id: bookingId,
                             on: day,
                             timeSlot: operativeSlot,
                             for: project,
@@ -2171,14 +2216,25 @@ struct BookLabourFlowView: View {
                             otMultiplierOverride: storedRate
                         )
                         saveResults.append(result)
+                        if case .refused(let reason) = result { refused.append((person, reason)) }
+                        // RULEBOOK §37: a refused booking tells nobody (as Scheduling); one kept for later does.
+                        guard result.keepsBooking else { continue }
                     }
-                    await notificationService.notifyBookedUsers(
-                        projectName: project.siteName,
-                        bookedBy: bookedByName,
-                        recipients: [.init(operativeId: op.id, dates: [day])],
-                        projectId: project.id,
-                        catalogue: project.isSmallWorksDocument ? "smallWorks" : "projects"
-                    )
+                    // On its own task, as Scheduling: the notice waits for the server, and without a signal it held up
+                    // the next person's booking and kept Save turning.
+                    let service = notificationService
+                    let bookedDay = day
+                    let bookedIn = firebaseBackend.currentOrganization?.firestoreDocumentId
+                    Task {
+                        await service.notifyBookedUsers(
+                            projectName: project.siteName,
+                            bookedBy: bookedByName,
+                            recipients: [.init(operativeId: op.id, dates: [bookedDay], bookingIds: [bookingId])],
+                            projectId: project.id,
+                            catalogue: project.isSmallWorksDocument ? "smallWorks" : "projects",
+                            organizationId: bookedIn
+                        )
+                    }
                 } else {
                     if duplicateManagerBooking(
                         userId: person.user.id,
@@ -2207,10 +2263,8 @@ struct BookLabourFlowView: View {
                     )
                     if let refs = replacedByUserId[person.user.id], !refs.isEmpty {
                         let problem = await managerScheduleStore.saveBookingReplacing(booking, replaces: refs, labourBookings: bookingStore.bookings)
-                        if let problem, firstError == nil {
-                            firstError = problem
-                        }
                         if let problem {
+                            refused.append((person, problem))
                             saveResults.append(.refused(problem))
                         } else {
                             saveResults.append(.saved)
@@ -2218,17 +2272,29 @@ struct BookLabourFlowView: View {
                     } else {
                         let result = await managerScheduleStore.saveBooking(booking)
                         saveResults.append(result)
+                        if case .refused(let reason) = result { refused.append((person, reason)) }
                     }
                 }
             }
             ScheduleChangeNotifier.postBookingStoreDidChange()
+            let notBooked = refused.map { $0.person }
+            // Everybody else is booked: saved, kept on this phone, or there already.
+            let booked = people.filter { person in !notBooked.contains { $0.id == person.id } }.map(\.displayName)
+            let refusal = ScheduleBookingSaveOutcome.partlySavedMessage(
+                BookLabourRefusals.message(
+                    refused.map { BookLabourRefusals.Row(name: $0.person.displayName, reason: $0.reason) },
+                    severalPicked: severalPicked
+                ),
+                saved: booked
+            )
             let partyResults = saveResults
             await MainActor.run {
                 isSaving = false
-                if let firstError {
-                    errorBanner = firstError
-                } else {
+                if notBooked.isEmpty {
                     dismiss()
+                } else {
+                    keepOnlyInParty(notBooked)
+                    refusedMessage = refusal
                 }
                 // One sound for the party: saved, Pending sync, or (any refused) the error (owner decision 3).
                 Feedback.play(results: partyResults, success: .bookingSaved)
@@ -2313,8 +2379,10 @@ struct BookLabourFlowView: View {
         Feedback.prepare()
         Task {
             var saveResult: BookingSaveResult = .saved
+            let bookingId = UUID()
             if !replaces.isEmpty {
                 var booking = Booking(
+                    id: bookingId,
                     operativeId: operative.id,
                     projectId: project.id,
                     date: day,
@@ -2329,7 +2397,7 @@ struct BookLabourFlowView: View {
                 if let problem = await bookingStore.addBookingReplacing(booking, replaces: replaces, managerBookings: managerScheduleStore.managerSiteBookings) {
                     await MainActor.run {
                         isSaving = false
-                        errorBanner = problem
+                        refusedMessage = problem
                         Feedback.play(.actionRefused)
                     }
                     return
@@ -2337,6 +2405,7 @@ struct BookLabourFlowView: View {
             } else {
                 saveResult = await bookingStore.bookOperative(
                     operative,
+                    id: bookingId,
                     on: day,
                     timeSlot: slot,
                     for: project,
@@ -2347,16 +2416,30 @@ struct BookLabourFlowView: View {
                     otMultiplierOverride: otMultiplierOverride
                 )
             }
-            await notificationService.notifyBookedUsers(
-                projectName: project.siteName,
-                bookedBy: userStore.currentUser?.fullName ?? userStore.currentUser?.email ?? "Unknown User",
-                recipients: [.init(operativeId: operative.id, dates: [day])]
-            )
+            // RULEBOOK §37: a refused booking tells nobody (as Scheduling); one kept for later does.
+            if saveResult.keepsBooking {
+                // On its own task, as Scheduling: the page never waits for the notice.
+                let service = notificationService
+                let bookedDay = day
+                let bookedIn = firebaseBackend.currentOrganization?.firestoreDocumentId
+                let bookedByName = userStore.currentUser?.fullName ?? userStore.currentUser?.email ?? "Unknown User"
+                Task {
+                    await service.notifyBookedUsers(
+                        projectName: project.siteName,
+                        bookedBy: bookedByName,
+                        recipients: [.init(operativeId: operative.id, dates: [bookedDay], bookingIds: [bookingId])],
+                        projectId: project.id,
+                        catalogue: project.isSmallWorksDocument ? "smallWorks" : "projects",
+                        organizationId: bookedIn
+                    )
+                }
+            }
             ScheduleChangeNotifier.postBookingStoreDidChange()
+            // Refused: said, and the page stays open with what was chosen (as for Replace). Kept on this phone is booked.
             let finalResult = saveResult
             await MainActor.run {
                 isSaving = false
-                dismiss()
+                if case .refused(let reason) = finalResult { refusedMessage = reason } else { dismiss() }
                 Feedback.play(finalResult, success: .bookingSaved)
             }
         }
@@ -2729,25 +2812,28 @@ private struct BookLabourRoleChipRow: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            if person.user.permissions.operativeMode {
-                chip("Operative", bg: ProjectWorksRevampColors.blueTint, fg: ProjectWorksRevampColors.blue)
-                if let trade = person.tradeDisplayString {
-                    chip(trade, bg: ProjectWorksRevampColors.pinRoseBg, fg: ProjectWorksRevampColors.pinRoseFg)
-                }
-            } else {
-                if person.user.permissions.manager {
-                    chip("Manager", bg: ProjectWorksRevampColors.jobTypePillBg, fg: ProjectWorksRevampColors.jobTypePillInk)
-                }
-                if person.user.permissions.adminAccess {
-                    chip("Admin", bg: ProjectWorksRevampColors.jobTypePillBg, fg: ProjectWorksRevampColors.jobTypePillInk)
-                }
-                if let trade = person.tradeDisplayString {
-                    chip(trade, bg: ProjectWorksRevampColors.pinRoseBg, fg: ProjectWorksRevampColors.pinRoseFg)
-                }
-                if !person.user.permissions.manager && !person.user.permissions.adminAccess {
-                    chip("User", bg: ProjectWorksRevampColors.grayTint, fg: ProjectWorksRevampColors.muted)
-                }
+            ForEach(person.roleChips, id: \.self) { label in
+                chip(label, bg: chipBackground(label), fg: chipInk(label))
             }
+            if let trade = person.tradeDisplayString {
+                chip(trade, bg: ProjectWorksRevampColors.pinRoseBg, fg: ProjectWorksRevampColors.pinRoseFg)
+            }
+        }
+    }
+
+    private func chipBackground(_ label: String) -> Color {
+        switch label {
+        case "Operative": return ProjectWorksRevampColors.blueTint
+        case "User": return ProjectWorksRevampColors.grayTint
+        default: return ProjectWorksRevampColors.jobTypePillBg
+        }
+    }
+
+    private func chipInk(_ label: String) -> Color {
+        switch label {
+        case "Operative": return ProjectWorksRevampColors.blue
+        case "User": return ProjectWorksRevampColors.muted
+        default: return ProjectWorksRevampColors.jobTypePillInk
         }
     }
 
@@ -2917,6 +3003,26 @@ final class MultiPersonBlockCache {
 enum BookLabourCopy {
     static let noAccessTitle = "You can't see unbooked labour for the whole company"
     static let noAccessMessage = "Unbooked labour is listed for people who can see every booking. Ask an admin to book this day."
+}
+
+/// Book labour: what is said when some of the people could not be booked.
+enum BookLabourRefusals {
+    struct Row: Equatable {
+        let name: String
+        let reason: String
+    }
+
+    /// One person was picked: the reason alone. Several: who, then why; people with the same reason together. Somebody
+    /// whose name is not known: the reason alone.
+    static func message(_ refused: [Row], severalPicked: Bool) -> String {
+        guard severalPicked else { return refused.first?.reason ?? "" }
+        var reasons: [String] = []
+        for row in refused where !reasons.contains(row.reason) { reasons.append(row.reason) }
+        return reasons.map { reason in
+            let names = refused.filter { $0.reason == reason && !$0.name.isEmpty }.map(\.name).joined(separator: ", ")
+            return names.isEmpty ? reason : "\(names): \(reason)"
+        }.joined(separator: "\n")
+    }
 }
 
 /// "Select all" / "Clear" on Book labour's multi-select (UI only, web #489 `onSelectAll`): ticks exactly the listed

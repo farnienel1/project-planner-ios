@@ -44,13 +44,21 @@ nonisolated enum InvoicingPeriodResolver {
                 currentPeriodEndLabel: formattedDay(today, calendar: calendar)
             )
         }
-        return InvoicingPeriodInfo(
-            scheduleRows: rows,
-            currentPeriodLabel: periodLabel(start: start, end: end, calendar: calendar),
-            currentPeriodStart: start,
-            currentPeriodEnd: end,
-            currentPeriodEndLabel: formattedDay(end, calendar: calendar)
-        )
+        return info(start: start, end: end, rows: rows, calendar: calendar)
+    }
+
+    /// RULEBOOK 1.201.0 §7: "Invoicing period" on the Weekly report's PDF and Excel is the run that holds the report's last
+    /// day, of the payment run setting in use then (`payRunsOverlapping`, website `weeklyReportFigures`). Without one, the run
+    /// of the present setting for that day.
+    static func reportPeriod(invoicing: OrganizationInvoicingSettings, lastDay: Date) -> InvoicingPeriodInfo {
+        let calendar = CanonicalBusinessEngine.businessCalendar
+        let dayKey = CanonicalBusinessEngine.dayKey(for: lastDay)
+        guard let run = CanonicalBusinessEngine.payRunsOverlapping(invoicing, startDayKey: dayKey, endDayKey: dayKey)?.last,
+              let start = CanonicalBusinessEngine.date(fromDayKey: run.startDayKey, calendar: calendar),
+              let end = CanonicalBusinessEngine.date(fromDayKey: run.endDayKey, calendar: calendar) else {
+            return resolve(invoicing: invoicing, referenceDate: lastDay)
+        }
+        return info(start: start, end: end, rows: scheduleRows(for: invoicing), calendar: calendar)
     }
 
     /// Start date of the invoicing period that contains `referenceDate` (reports / UI “current period”).
@@ -87,6 +95,18 @@ nonisolated enum InvoicingPeriodResolver {
 
     // MARK: - Private (display only)
 
+    private static func info(
+        start: Date, end: Date, rows: [InvoicingPeriodInfo.ScheduleRow], calendar: Calendar
+    ) -> InvoicingPeriodInfo {
+        InvoicingPeriodInfo(
+            scheduleRows: rows,
+            currentPeriodLabel: periodLabel(start: start, end: end, calendar: calendar),
+            currentPeriodStart: start,
+            currentPeriodEnd: end,
+            currentPeriodEndLabel: formattedDay(end, calendar: calendar)
+        )
+    }
+
     private static func scheduleRows(for invoicing: OrganizationInvoicingSettings) -> [InvoicingPeriodInfo.ScheduleRow] {
         if invoicing.paymentRunMode == .recurringTimeframe {
             return [InvoicingPeriodInfo.ScheduleRow(label: "Recurring", summary: invoicing.recurringRunDisplaySummary)]
@@ -109,7 +129,7 @@ nonisolated enum InvoicingPeriodResolver {
 
     private static func formattedDay(_ date: Date, calendar: Calendar) -> String {
         let day = calendar.component(.day, from: date)
-        let month = date.formatted(.dateTime.month(.abbreviated))
+        let month = date.formatted(Date.FormatStyle(timeZone: calendar.timeZone).month(.abbreviated))
         let year = calendar.component(.year, from: date)
         return "\(day) \(month) \(year)"
     }

@@ -9,7 +9,8 @@
 //    - `bookingPersonIdForEdit` — an edit keeps the stored person id unless the person really changed.
 //    - `operativeRowDuplicateOf` / `OPERATIVE_ROW_DUPLICATE_MESSAGE` — nobody gets a second Operatives row.
 //  Context: the organisation id, the live `operatives` rows (`RulebookCatalogueOperativeSnapshot`) and the roster's
-//  users documents (`RulebookRosterSnapshot`), with `matchUsersByEmail` (iOS does not read `userEmails`).
+//  users documents (`RulebookRosterSnapshot`), with `matchUsersByEmail` (the context has no `userEmails`;
+//  `operativeRowDuplicateOf` gets them beside it, as `companyEmailClaims`).
 //  Every call fails open: when the context cannot be built or the script does not answer, the booking keeps the id the
 //  screen chose and an Operatives row saves as before.
 //
@@ -46,12 +47,14 @@ extension CanonicalBusinessEngine {
         return callJSON("bookingPersonIdForEdit", arguments: [input]) as? String
     }
 
-    /// `operativeRowDuplicateOf({ ...context, draft: { id, email }, storedEmail })`.
+    /// `operativeRowDuplicateOf({ ...context, draft: { id, email }, storedEmail, companyEmailClaims })`. The claims are
+    /// `RulebookRosterSnapshot.emailClaimsHere` (1.199.0; an older script ignores them).
     nonisolated static func operativeRowDuplicateOf(
         context: [String: Any],
         draftId: String?,
         email: String?,
-        storedEmail: String? = nil
+        storedEmail: String? = nil,
+        companyEmailClaims: [String: String]? = nil
     ) -> RulebookOperativeRowDuplicateAnswer {
         var input = context
         input["draft"] = [
@@ -59,6 +62,7 @@ extension CanonicalBusinessEngine {
             "email": email.map { $0 as Any } ?? NSNull(),
         ] as [String: Any]
         input["storedEmail"] = storedEmail.map { $0 as Any } ?? NSNull()
+        input["companyEmailClaims"] = companyEmailClaims.map { $0 as Any } ?? NSNull()
         guard let answer = callJSON("operativeRowDuplicateOf", arguments: [input]) else { return .unavailable }
         if answer is NSNull { return .none }
         guard let row = answer as? [String: Any], let existing = row["existingRowId"] as? String, !existing.isEmpty else {

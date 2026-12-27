@@ -156,6 +156,24 @@ final class ManagerScheduleSaveIdentityTests: XCTestCase {
         XCTAssertEqual(back, .refused("This booking is already on the schedule for that day and slot."))
     }
 
+    /// The last manager booking was deleted on another phone or the website: the server answers "none". Before, everybody
+    /// who reads every booking (admins and managers) kept it on the schedule until the app was restarted.
+    func testTheServersNoneEmptiesTheScheduleForAnAdminToo() throws {
+        JobAccessContext.updateViewer(JobAccessViewer(
+            role: CanonicalBusinessEngine.CanonicalStaffAccountRole(isSuperAdmin: false, isAdmin: true, isManager: false, isOperativeMode: false),
+            projectsToggle: true,
+            smallWorksToggle: true,
+            uid: "TEST-admin",
+            ids: ["TEST-admin"],
+            email: "TEST-admin@x.t"
+        ))
+        let store = makeStore(existing: [try booking(), try booking(start: "13:00", end: "16:00")])
+        defer { OfflineManagerScheduleLocalStore.save([], organizationId: org) }
+        store.applyRemoteManagerBookings([], organizationId: org)
+        XCTAssertTrue(store.managerSiteBookings.isEmpty)
+        XCTAssertTrue(OfflineManagerScheduleLocalStore.load(organizationId: org).isEmpty, "nor in the copy kept for no signal")
+    }
+
     /// The app deletes a manager booking only when a person asks for it.
     func testNoBookingIsDeletedByItself() throws {
         let path = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
@@ -212,6 +230,51 @@ final class ManagerScheduleSaveIdentityTests: XCTestCase {
         XCTAssertEqual(result, .refused("TEST-refused"))
         XCTAssertEqual(writes.first?.changedFields, ["workEndTime"])
         XCTAssertEqual(store.managerSiteBookings.map(\.id), [stored.id])
+    }
+
+    /// Deleted on another phone or the website while Edit booking was open: refused in the words an operative's booking
+    /// gets, never written (nor kept to be sent later) as a new booking.
+    func testAnEditOfADeletedBookingIsNeverMadeAgain() async throws {
+        let kept = try booking()
+        let gone = try booking(start: "13:00", end: "16:00")
+        var edited = gone
+        edited.workEndTime = "17:00"
+        var writes: [Write] = []
+        let store = makeStore(existing: [kept]) { writes.append($0) }
+        let waiting = OfflineOutboxStore.shared.entries.count
+        let result = await store.saveBookingReportingProblem(edited, openedAs: gone, organizationId: org)
+        XCTAssertEqual(result, .refused(BookingStore.editedBookingGoneMessage))
+        XCTAssertEqual(store.errorMessage, BookingStore.editedBookingGoneMessage)
+        XCTAssertTrue(writes.isEmpty)
+        XCTAssertEqual(store.managerSiteBookings.map(\.id), [kept.id])
+        XCTAssertEqual(OfflineOutboxStore.shared.entries.count, waiting)
+
+        let labour = BookingStore()
+        labour.bookings = []
+        let operatives = await labour.updateBookingReportingProblem(LogicFixtures.booking(on: Date()))
+        XCTAssertEqual(operatives, result, "the same words for an operative's booking")
+    }
+
+    /// An edit that waited for a signal is sent as an edit, whatever happened to the booking meanwhile: one that is gone
+    /// from the server is refused there (`editOfMissingDocumentIsRefused`), never created.
+    func testAWaitingEditIsSentAsAnEdit() throws {
+        let outbox = OfflineOutboxStore.shared
+        outbox.clearAll()
+        defer { outbox.clearAll() }
+        let stored = try booking()
+        var edited = stored
+        edited.workEndTime = "13:00"
+        outbox.enqueueSaveManagerSiteBooking(edited, changedFields: ["workEndTime"], organizationId: org, previous: stored)
+        let entry = try XCTUnwrap(outbox.entries.first)
+        let payload = try JSONDecoder().decode(OfflineSaveManagerSiteBookingPayload.self, from: entry.payload)
+        XCTAssertEqual(payload.changedFields, ["workEndTime"])
+        XCTAssertEqual(CanonicalBusinessEngine.editOfMissingDocumentIsRefused(isCreate: false, exists: false), true)
+        XCTAssertTrue(CanonicalBusinessEngine.bookingReplayRefusedIsFinal(errorCode: 5, isCreate: false))
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let replay = try String(
+            contentsOf: root.appendingPathComponent("Project Planner/Core/OfflineSyncCoordinator.swift"), encoding: .utf8
+        )
+        XCTAssertTrue(replay.contains("try await firebaseBackend.saveManagerSiteBooking(\n                    payload.booking,\n                    organizationId: entry.organizationId,\n                    changedFields: payload.changedFields.map { Set($0) }"))
     }
 
     /// The write has no other way round the seam, and the screens ask with the rate they are about to store.

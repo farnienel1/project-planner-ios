@@ -263,6 +263,19 @@ final class Rulebook1500UploadTests: XCTestCase {
         XCTAssertEqual(StoredFileTarget.target(for: https), .url(URL(string: https)!))
     }
 
+    /// Point 166: an old plain `http://` link to one of the app's own files opens through Storage (a fresh https
+    /// address), as on the website; it is never opened over http.
+    func testAnOldHttpLinkToAStoredFileOpensThroughStorage() {
+        let old = "http://firebasestorage.googleapis.com/v0/b/b.appspot.com/o/organizations%2Fo%2Fx.pdf?alt=media&token=1"
+        XCTAssertEqual(StoredFileTarget.target(for: old), .storage("organizations/o/x.pdf"))
+        XCTAssertEqual(
+            StoredFileTarget.target(for: "http://storage.googleapis.com/b.appspot.com/organizations/o/x.pdf"),
+            .storage("organizations/o/x.pdf")
+        )
+        XCTAssertTrue(StoredFileTarget.canOpen(old))
+        XCTAssertFalse(StoredFileTarget.canOpen("http://example.com/rams.pdf"))
+    }
+
     // MARK: - Helpers
 
     private func encodedHEIC(_ image: UIImage) -> Data? {
@@ -282,6 +295,40 @@ final class Rulebook1500UploadTests: XCTestCase {
         return UIGraphicsImageRenderer(size: CGSize(width: size, height: size), format: format).image { context in
             UIColor.red.setFill()
             context.fill(CGRect(x: 0, y: 0, width: size, height: size))
+        }
+    }
+
+    // MARK: - Uploads that take long
+
+    private func source(_ path: String) throws -> String {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        return try String(contentsOf: root.appendingPathComponent(path), encoding: .utf8)
+    }
+
+    private func functionBody(_ name: String, in source: String) throws -> String {
+        let start = try XCTUnwrap(source.range(of: "func \(name)("), name)
+        let rest = source[start.upperBound...]
+        let end = rest.range(of: "\n    }\n")?.lowerBound ?? rest.endIndex
+        return String(rest[..<end])
+    }
+
+    /// A certificate upload stops only after a minute with nothing sent, never for taking long on a slow signal, and a
+    /// certificate already in Storage is not sent again when another one failed.
+    func testACertificateUploadStopsOnlyWhenNothingIsSent() throws {
+        let upload = try functionBody("uploadQualificationDocument", in: source("Project Planner/FirebaseBackend.swift"))
+        XCTAssertTrue(upload.contains("putStallWatched("))
+        let editor = try source("Project Planner/Views/OperativeQualificationsEditorView.swift")
+        XCTAssertFalse(editor.contains("uploadWaitSeconds"))
+        XCTAssertTrue(editor.contains("if let sent = sentCertificates[fileURL] {"))
+    }
+
+    /// The timesheet PDF and a company logo picked as a file had no watch: on a dead line they waited for minutes.
+    func testTheTimesheetPDFAndTheLogoFileAreStallWatched() throws {
+        let backend = try source("Project Planner/FirebaseBackend.swift")
+        for name in ["uploadTimesheetExportPDF", "putStorageData"] {
+            let body = try functionBody(name, in: backend)
+            XCTAssertTrue(body.contains("putStallWatched("), name)
+            XCTAssertFalse(body.contains(".putData("), name)
         }
     }
 }

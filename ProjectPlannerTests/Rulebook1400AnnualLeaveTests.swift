@@ -63,6 +63,23 @@ final class Rulebook1400AnnualLeaveTests: XCTestCase {
         XCTAssertTrue(AnnualLeavePersonBuilder.teamTabVisible(viewer: users[0], users: users, operatives: []))
     }
 
+    /// A request that still waits when its person is made inactive is counted on Home and Tasks (`leaveDecisionQueue`), so
+    /// the Requests tab lists it too, under their name, although the Team tab does not list the person.
+    func testTheRequestsTabListsARequestOfSomebodyMadeInactive() throws {
+        let users = roster
+        let day = try XCTUnwrap(CanonicalBusinessEngine.date(fromDayKey: "2026-11-10"))
+        let request = HolidayBooking(organizationId: "TEST-ORG-1400", userId: "TEST-GONE-1", startDate: day, endDate: day, status: .pending)
+        XCTAssertEqual(AnnualLeaveApproval.decidableRequests([request], viewer: users[0], users: users, operatives: []).count, 1)
+        let gone = try XCTUnwrap(users.first { $0.id == "TEST-GONE-1" })
+        XCTAssertEqual(AnnualLeavePersonBuilder.recordedName(for: request, users: users, operatives: []), gone.fullName)
+        let page = try String(
+            contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+                .appendingPathComponent("Project Planner/Views/OperativeAnnualLeaveViews.swift"),
+            encoding: .utf8
+        )
+        XCTAssertFalse(page.contains("holidayStore.pendingRequests.filter"))
+    }
+
     func testAManagerSeesOnlyTheirReportsAndAnOperativeHasNoTab() {
         let users = roster
         XCTAssertEqual(AnnualLeavePersonBuilder.teamPeople(viewer: users[1], users: users, operatives: []).compactMap(\.userId), ["TEST-OP-1"])

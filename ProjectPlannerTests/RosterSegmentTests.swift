@@ -497,6 +497,21 @@ final class AnonymisedDeletedLabourTests: XCTestCase {
         XCTAssertFalse(check.contains("try? await"))
     }
 
+    /// RULEBOOK 1.194.2 `EMAIL_ALREADY_USED_MESSAGE`: one sentence for an email somebody here already has, read from the
+    /// script at Add user, at the invitation it sends and when a ghost is given access.
+    func testAnEmailAlreadyUsedIsSaidInTheRulebooksWords() throws {
+        XCTAssertEqual(
+            InviteEmailCheckFailure.alreadyUsedMessage, "This email has already been used within this organisation."
+        )
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        for file in ["Views/AddUserView.swift", "FirebaseBackend.swift", "Core/UserStore+Ghosts.swift"] {
+            let text = try String(contentsOf: root.appendingPathComponent("Project Planner/\(file)"), encoding: .utf8)
+            XCTAssertEqual(text.components(separatedBy: "InviteEmailCheckFailure.alreadyUsedMessage").count - 1, 1, file)
+            XCTAssertFalse(text.contains("can only be used once per organization"), file)
+            XCTAssertFalse(text.contains("This email has already been used"), "\(file): never typed again")
+        }
+    }
+
     func testInviteLookupIsOrgPlusEmailAndPlaceholderOmitsAge() throws {
         let lookup = try XCTUnwrap(CanonicalBusinessEngine.inviteEmailOrgLookupConstraints(
             organizationId: " Org-1 ",

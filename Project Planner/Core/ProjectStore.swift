@@ -41,6 +41,8 @@ class ProjectStore: ObservableObject {
     @Published var isOffline: Bool = false
     /// True when the latest Firebase read was empty/failed and the list is coming from memory or disk.
     @Published var lastWorkLoadUnreliable: Bool = false
+    /// The last read of the clients failed: an empty list says so, never "No Clients Added Yet".
+    @Published private(set) var clientsNotRead = false
     
     private let persistenceService: PersistenceService
     private var firebaseBackend: FirebaseBackend?
@@ -62,6 +64,14 @@ class ProjectStore: ObservableObject {
     private var locallyDeletedJobKeys = Set<String>()
     /// Bumped on an organisation switch: a removal check started for the previous company never restores into the next.
     private var organizationEpoch = 0
+    /// Jobs (`jobKey`) with an edit whose save has not been answered yet.
+    private var editsUnderway: [String: JobEditsUnderway] = [:]
+
+    #if DEBUG
+    /// Tests only: answers the server write of a job (the row and the copy it is compared with): nil when it was stored,
+    /// else why not. The save runs its real path without a server.
+    var workWriteTestSeam: ((_ work: Project, _ previous: Project?) async -> String?)?
+    #endif
 
     /// What a server read of one job document found (`confirmJobs`).
     enum ServerJobRead: Equatable {
@@ -230,7 +240,7 @@ class ProjectStore: ObservableObject {
                 if isLoading && loadGeneration == generation {
                     print("🔥🔥🔥 DEBUG: ⚠️ ProjectStore load timeout - forcing completion")
                     isLoading = false
-                    errorMessage = "Loading timed out. Please try 'Force Reload Data' in Settings."
+                    errorMessage = "Loading took too long. Check your connection and try again."
                 }
             }
             
@@ -405,9 +415,11 @@ class ProjectStore: ObservableObject {
                         // Load clients separately from Firebase (not from projects)
                         let existingClientsBeforeLoad = self.clients
                         do {
-                            let firebaseClients = try await withTimeout(seconds: 10) {
+                            let (firebaseClients, fromServer) = try await withTimeout(seconds: 10) {
                                 try await firebaseBackend.loadClients(organizationId: organizationId)
                             }
+                            guard loadGeneration == generation else { return }
+                            clientsNotRead = ListNotRead.notRead(rows: firebaseClients.count, fromServer: fromServer)
                             if firebaseClients.isEmpty {
                                 // Avoid wiping in-memory clients on transient empty reads.
                                 let inferred = extractClientsFromProjects(merged)
@@ -425,6 +437,8 @@ class ProjectStore: ObservableObject {
                         } catch {
                             print("🔥🔥🔥 DEBUG: Error loading clients from Firebase, extracting from projects: \(error.localizedDescription)")
                             // Fallback: extract clients from all loaded work items
+                            guard loadGeneration == generation else { return }
+                            clientsNotRead = true
                             let inferred = extractClientsFromProjects(merged)
                             self.clients = inferred.isEmpty ? existingClientsBeforeLoad : inferred
                         }
@@ -438,13 +452,11 @@ class ProjectStore: ObservableObject {
                             let recovered = jobTypesRecoveredFromWorks(merged)
                             // RULEBOOK 1.8.0 §1: `mergeJobTypeCatalogues` (stored list + names on live jobs + the
                             // restored defaults, canonical names). Fallback below only when the script did not answer.
-                            let storedTypes = firebaseJobTypes.isEmpty ? existingJobTypesBeforeLoad : firebaseJobTypes
-                            if let mergedTypes = CanonicalBusinessEngine.mergeJobTypeCatalogues(
-                                stored: Array(storedTypes),
-                                recovered: Array(recovered)
-                            ), !mergedTypes.isEmpty {
-                                self.jobTypes = Set(mergedTypes)
-                            } else if firebaseJobTypes.isEmpty {
+                            if let shown = Self.jobTypesShown(
+                                stored: firebaseJobTypes, onScreen: existingJobTypesBeforeLoad, onJobs: recovered
+                            ) {
+                                self.jobTypes = shown
+                            } else if firebaseJobTypes?.isEmpty ?? true {
                                 if !existingJobTypesBeforeLoad.isEmpty {
                                     self.jobTypes = existingJobTypesBeforeLoad.union(recovered)
                                     print("🔥🔥🔥 DEBUG: Firebase returned 0 job types, preserving \(self.jobTypes.count) in-memory/recovered types")
@@ -456,8 +468,8 @@ class ProjectStore: ObservableObject {
                                     print("🔥🔥🔥 DEBUG: No stored job types; seeding recommended defaults")
                                 }
                             } else {
-                                self.jobTypes = firebaseJobTypes.union(recovered)
-                                print("🔥🔥🔥 DEBUG: Loaded \(firebaseJobTypes.count) job types from Firebase (+ \(recovered.count) recovered)")
+                                self.jobTypes = (firebaseJobTypes ?? []).union(recovered)
+                                print("🔥🔥🔥 DEBUG: Loaded \(firebaseJobTypes?.count ?? 0) job types from Firebase (+ \(recovered.count) recovered)")
                             }
                         } catch {
                             let recovered = jobTypesRecoveredFromWorks(merged)
@@ -579,6 +591,7 @@ class ProjectStore: ObservableObject {
         ) { [weak self] rows, fromCache in
             guard let self else { return }
             let incoming = FirebaseBackend.clients(fromDocuments: rows)
+            if !ListNotRead.notRead(rows: incoming.count, fromServer: !fromCache), self.clientsNotRead { self.clientsNotRead = false }
             guard var next = LiveSnapshotMerge.apply(
                 existing: self.clients,
                 incoming: incoming,
@@ -599,15 +612,23 @@ class ProjectStore: ObservableObject {
             document: { $0.collection("settings").document("jobTypes") }
         ) { [weak self] data, fromCache, _ in
             guard let self, let data, !fromCache else { return }
-            let stored = CanonicalBusinessEngine.parseJobTypesDocument(data) ?? []
-            guard !stored.isEmpty,
-                  let merged = CanonicalBusinessEngine.mergeJobTypeCatalogues(
-                    stored: stored,
-                    recovered: Array(self.jobTypesRecoveredFromWorks(self.projects))
-                  ), !merged.isEmpty else { return }
-            let next = Set(merged)
+            guard let next = Self.jobTypesShown(
+                stored: CanonicalBusinessEngine.parseJobTypesDocument(data).map(Set.init),
+                onScreen: self.jobTypes,
+                onJobs: self.jobTypesRecoveredFromWorks(self.projects)
+            ) else { return }
             if next != self.jobTypes { self.jobTypes = next }
         }
+    }
+
+    /// The job types to show (`mergeJobTypeCatalogues`): the stored list, the names on jobs and the standard ones. A stored
+    /// list with nothing in it is one whose last type was deleted, so nothing is kept from the screen then; `stored` nil is
+    /// "not known", and what is on screen stays. Nil when the script did not answer.
+    static func jobTypesShown(stored: Set<String>?, onScreen: Set<String>, onJobs: Set<String>) -> Set<String>? {
+        guard let merged = CanonicalBusinessEngine.mergeJobTypeCatalogues(
+            stored: Array(stored ?? onScreen), recovered: Array(onJobs)
+        ), !merged.isEmpty else { return nil }
+        return Set(merged)
     }
 
     /// RULEBOOK 1.10.0 §17: the job listeners follow the read plan (viewer, an operative's booked job ids).
@@ -872,6 +893,7 @@ class ProjectStore: ObservableObject {
         liveServerSnapshots = [:]
         locallyDeletedJobKeys = []
         confirmedLiveJobs = [:]
+        editsUnderway = [:]
         pendingReloadAfterCurrentLoad = false
         isLoading = false
         finishedLoadOrganizationId = nil
@@ -879,6 +901,7 @@ class ProjectStore: ObservableObject {
         projects = []
         smallWorksDocuments = []
         clients = []
+        clientsNotRead = false
         jobTypes = []
         errorMessage = nil
     }
@@ -915,22 +938,11 @@ class ProjectStore: ObservableObject {
     }
 
     private func withTimeout<T>(seconds: Double, operation: @escaping () async throws -> T) async throws -> T {
-        try await withThrowingTaskGroup(of: T.self) { group in
-            group.addTask {
-                try await operation()
-            }
-            
-            group.addTask {
-                try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
-                throw NSError(domain: "TimeoutError", code: -1, userInfo: [NSLocalizedDescriptionKey: "Operation timed out after \(seconds) seconds"])
-            }
-
-            defer { group.cancelAll() }
-            guard let result = try await group.next() else {
-                throw NSError(domain: "TimeoutError", code: -1, userInfo: [NSLocalizedDescriptionKey: "Operation finished without a result"])
-            }
-            return result
-        }
+        try await FirestoreWriteAck.answer(
+            timeoutSeconds: seconds,
+            timeoutError: NSError(domain: "TimeoutError", code: -1, userInfo: [NSLocalizedDescriptionKey: "Operation timed out after \(seconds) seconds"]),
+            operation
+        )
     }
     
     private func loadSampleData() {
@@ -1016,7 +1028,7 @@ class ProjectStore: ObservableObject {
         print("🔥🔥🔥 DEBUG: Current projects count before adding: \(projects.count)")
         
         // Add to local array first
-        projects.append(project)
+        listNewJob(project)
         pendingCreateIds.insert(project.id)
         defer { pendingCreateIds.remove(project.id) }
         print("🔥🔥🔥 DEBUG: Current projects count after adding: \(projects.count)")
@@ -1026,7 +1038,8 @@ class ProjectStore: ObservableObject {
         
         // Check if save was successful
         switch saveResult {
-        case .success:
+        case .success(let refusal):
+            if let refusal { throw await undoUnsavedCreate(project, refusal: refusal) }
             print("🔥🔥🔥 DEBUG: ✅ Save operation completed successfully")
             if firebaseBackend?.isAuthenticated == true,
                firebaseBackend?.currentOrganization != nil {
@@ -1049,6 +1062,22 @@ class ProjectStore: ObservableObject {
         print("🔥🔥🔥 DEBUG: ========== ADD PROJECT END ==========")
     }
     
+    static let companyNotLoadedMessage = "Not saved: your company has not loaded yet. Please try again."
+
+    /// Create pressed again on the same open form sends the same id (`newJobId`): one row and one document, never two.
+    private func listNewJob(_ job: Project) {
+        projects.removeAll { $0.id == job.id }
+        projects.append(job)
+    }
+
+    /// A new job the server does not have is not a job: it goes off the list and out of the local copy, nobody is told
+    /// about it, and the form stays open with the reason (web `ProjectForm`). It is never sent later on its own.
+    private func undoUnsavedCreate(_ job: Project, refusal: String) async -> RecordEditRefusedError {
+        projects.removeAll { $0.id == job.id }
+        try? await persistenceService.saveProjectData(projects: projects, clients: clients)
+        return RecordEditRefusedError(message: refusal)
+    }
+
     func addSmallWorks(_ smallWork: Project) async throws {
         print("🔥🔥🔥 DEBUG: ========== ADD SMALL WORKS START ==========")
         print("🔥🔥🔥 DEBUG: addSmallWorks called with small works: \(smallWork.siteName)")
@@ -1056,7 +1085,7 @@ class ProjectStore: ObservableObject {
         print("🔥🔥🔥 DEBUG: Current projects count before adding: \(projects.count)")
         
         // Add to local array first
-        projects.append(smallWork)
+        listNewJob(smallWork)
         pendingCreateIds.insert(smallWork.id)
         defer { pendingCreateIds.remove(smallWork.id) }
         print("🔥🔥🔥 DEBUG: Current projects count after adding: \(projects.count)")
@@ -1069,16 +1098,8 @@ class ProjectStore: ObservableObject {
         
         guard let organizationId = organizationId,
               let firebaseBackend = firebaseBackend else {
-            print("🔥🔥🔥 DEBUG: ⚠️ Cannot save small works to Firebase - organization not loaded. Keeping local save.")
-            do {
-                try await persistenceService.saveProjectData(projects: projects, clients: clients)
-                print("🔥🔥🔥 DEBUG: ✅ Small Works saved locally while Firebase org is unavailable")
-            } catch {
-                print("🔥🔥🔥 DEBUG: ❌ Failed local save while org unavailable: \(error.localizedDescription)")
-                projects.removeAll { $0.id == smallWork.id }
-                throw error
-            }
-            return
+            print("🔥🔥🔥 DEBUG: ⚠️ Cannot save small works to Firebase - organization not loaded.")
+            throw await undoUnsavedCreate(smallWork, refusal: Self.companyNotLoadedMessage)
         }
         
         // CRITICAL: Ensure user document has organizationId before saving
@@ -1160,22 +1181,68 @@ class ProjectStore: ObservableObject {
     
     /// `editedFrom` is the copy the editor opened with: only the fields changed from it are written, so a change
     /// another device saved meanwhile to a field this editor did not touch is not overwritten (launch data audit #5).
-    /// Without it, the store copy at save time is the base (as before).
-    func updateProject(_ project: Project, editedFrom base: Project? = nil) async {
+    /// Without it, the store copy at save time is the base (as before). True when the company's data has it.
+    @discardableResult
+    func updateProject(_ project: Project, editedFrom base: Project? = nil) async -> Bool {
         // A `projects` and a `smallWorks` document may share an id: the row edited is the one of the same collection.
         let sameRecord: (Project) -> Bool = { $0.id == project.id && $0.sourceCollection == project.sourceCollection }
         if let index = projects.firstIndex(where: sameRecord) {
             let previous = base ?? projects[index]
+            startEdit(project, over: projects[index])
             projects[index] = project
             // Saves only this job, and only the fields changed from the copy it was edited from
             // (to the collection it was read from, `sourceCollection`).
-            _ = await saveDataWithRetry(.updateWork(project, previous: previous), description: "updating \(project.isSmallWorksDocument ? "small works" : "project") \(project.siteName)")
+            let result = await saveDataWithRetry(.updateWork(project, previous: previous), description: "updating \(project.isSmallWorksDocument ? "small works" : "project") \(project.siteName)")
+            return await settleEdit(project, reachedTheServer: Self.reachedTheServer(result))
         } else if project.isSmallWorksDocument, let index = smallWorksDocuments.firstIndex(where: sameRecord) {
             // A small works document whose id a project also holds is listed from `smallWorksDocuments` only.
             let previous = base ?? smallWorksDocuments[index]
+            startEdit(project, over: smallWorksDocuments[index])
             smallWorksDocuments[index] = project
-            _ = await saveDataWithRetry(.updateWork(project, previous: previous), description: "updating small works \(project.siteName)")
+            let result = await saveDataWithRetry(.updateWork(project, previous: previous), description: "updating small works \(project.siteName)")
+            return await settleEdit(project, reachedTheServer: Self.reachedTheServer(result))
         }
+        return false
+    }
+
+    /// Why `updateProject` answered no, for the person who pressed Save: the reason that was given, else the job is no longer
+    /// on the list (deleted on another device), else no company was open to save it in.
+    func editNotSavedMessage(_ project: Project) -> String {
+        if let errorMessage { return errorMessage }
+        let sameRecord: (Project) -> Bool = { $0.id == project.id && $0.sourceCollection == project.sourceCollection }
+        return projects.contains(where: sameRecord) || smallWorksDocuments.contains(where: sameRecord)
+            ? Self.companyNotLoadedMessage : RecordDeletedElsewhereError.message
+    }
+
+    private func startEdit(_ edit: Project, over row: Project) {
+        var underway = editsUnderway[Self.jobKey(edit)] ?? JobEditsUnderway(stored: row)
+        underway.start(edit, over: row)
+        editsUnderway[Self.jobKey(edit)] = underway
+    }
+
+    /// A refused edit does not stay on the phone's list: the next save would compare with it, find nothing changed and
+    /// say saved. A row that went (deleted elsewhere) or was replaced by a newer copy meanwhile is left as it is.
+    private func settleEdit(_ edit: Project, reachedTheServer: Bool) async -> Bool {
+        let key = Self.jobKey(edit)
+        guard var underway = editsUnderway[key] else { return reachedTheServer }
+        let back = underway.settle(edit, reachedTheServer: reachedTheServer)
+        editsUnderway[key] = underway.waiting.isEmpty ? nil : underway
+        guard let back else { return true }
+        if let index = projects.firstIndex(of: edit) {
+            projects[index] = back
+        } else if let index = smallWorksDocuments.firstIndex(of: edit) {
+            smallWorksDocuments[index] = back
+        } else {
+            return false
+        }
+        try? await persistenceService.saveProjectData(projects: projects, clients: clients)
+        return false
+    }
+
+    /// A save answers nil when it was stored, else why it was not (`saveDataInternal`).
+    nonisolated static func reachedTheServer(_ result: Result<String?, Error>) -> Bool {
+        guard case .success(let refusal) = result else { return false }
+        return refusal == nil
     }
     
     func deleteProject(_ project: Project) async {
@@ -1232,24 +1299,42 @@ class ProjectStore: ObservableObject {
     
     // MARK: - Client Operations
     
-    func addClient(_ client: Client) async {
+    /// Adds a client. Nil when it was saved, else why not: the client has then left this phone's list again and nobody is
+    /// told, so the form keeps what was typed (owner, 26 Dec, point 1).
+    func addClient(_ client: Client) async -> String? {
         print("🔥🔥🔥 DEBUG: addClient called with client: \(client.name)")
         print("🔥🔥🔥 DEBUG: Current clients count before adding: \(clients.count)")
-        clients.append(client)
+        let epoch = organizationEpoch
+        if !clients.contains(where: { $0.id == client.id }) { clients.append(client) }
         pendingCreateIds.insert(client.id)
         defer { pendingCreateIds.remove(client.id) }
         print("🔥🔥🔥 DEBUG: Current clients count after adding: \(clients.count)")
         
-        let saveResult = await saveDataWithRetry(.createClient(client), description: "adding client \(client.name)")
-        if case .success = saveResult,
-           firebaseBackend?.isAuthenticated == true,
-           firebaseBackend?.currentOrganization != nil {
+        let refusal: String?
+        switch await saveDataWithRetry(.createClient(client), description: "adding client \(client.name)") {
+        case .success(let answer):
+            let reached = firebaseBackend?.isAuthenticated == true && firebaseBackend?.currentOrganization != nil
+            refusal = answer ?? (reached ? nil : "Not saved: your company has not loaded yet. Please try again.")
+        case .failure(let error):
+            refusal = error.localizedDescription
+        }
+        // Another company opened meanwhile: its list and its people have nothing to do with this client.
+        let sameCompany = epoch == organizationEpoch
+        if let refusal {
+            if sameCompany {
+                clients.removeAll { $0.id == client.id }
+                _ = await saveDataWithRetry(.localOnly, description: "saving state after client \(client.name) was not added")
+            }
+            return refusal
+        }
+        if sameCompany {
             await notificationService?.notifyClientCreated(
                 clientId: client.id,
                 clientName: client.name,
                 createdBy: creatorDisplayNameForNotifications()
             )
         }
+        return nil
     }
     
     /// Edit client: writes only what this person changed from `opened`, the client as the form opened it
@@ -1401,6 +1486,12 @@ class ProjectStore: ObservableObject {
             try await persistenceService.saveProjectData(projects: projects, clients: clients)
             guard !changes.isEmpty else { return nil }
 
+            #if DEBUG
+            if let workWriteTestSeam, let item = changes.worksToSave(from: projects + smallWorksDocuments).first {
+                return await workWriteTestSeam(item.work, item.previous)
+            }
+            #endif
+
             // CRITICAL: Wait for organization to load before saving to Firebase
             let organizationId = await DataPersistenceManager.shared.waitForOrganization(
                 firebaseBackend: firebaseBackend,
@@ -1409,8 +1500,7 @@ class ProjectStore: ObservableObject {
 
             guard let organizationId, let firebaseBackend else {
                 print("🔥🔥🔥 DEBUG: ⚠️ Saved locally only (Firebase not available or organisation not loaded)")
-                return changes.clients.contains(where: { $0.mode == .update })
-                    ? "Not saved: your company has not loaded yet. Please try again." : nil
+                return changes.clients.contains(where: { $0.mode == .update }) || !changes.works.isEmpty ? Self.companyNotLoadedMessage : nil
             }
 
             // Verify and fix user document organizationId before saving
@@ -1502,6 +1592,21 @@ class ProjectStore: ObservableObject {
         }
     }
     
+    /// Why this job type is not deleted (`jobTypeDeleteRefusal` against the jobs as they are now); nil when it can be. Nor is
+    /// any while the jobs could not be read, for one of them may still have it, or in another company opened meanwhile.
+    func jobTypeDeleteRefusal(_ jobType: String) async -> (title: String, message: String)? {
+        let organizationId = firebaseBackend?.currentOrganization?.firestoreDocumentId
+        guard let firebaseBackend,
+              await !ReportReads.failed(
+                  ReportReads.jobs(firebaseBackend: firebaseBackend, projectStore: self),
+                  waitSeconds: FirestoreWriteAck.defaultTimeoutSeconds
+              ),
+              organizationIdsMatch(firebaseBackend.currentOrganization?.firestoreDocumentId, organizationId) else {
+            return ("Job types", OfflinePolicy.onlineOnlyMessage)
+        }
+        return CanonicalBusinessEngine.jobTypeDeleteRefusal(jobType, onJobs: Array(jobTypesRecoveredFromWorks(projects)))
+    }
+
     func removeJobType(_ jobType: String) {
         jobTypes.remove(jobType)
         Task {

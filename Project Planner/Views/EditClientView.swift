@@ -9,6 +9,7 @@ import SwiftUI
 
 struct EditClientView: View {
     @EnvironmentObject var projectStore: ProjectStore
+    @EnvironmentObject private var smartCache: SmartCacheService
     @EnvironmentObject var userStore: UserStore
     @Environment(\.dismiss) private var dismiss
     
@@ -72,12 +73,16 @@ struct EditClientView: View {
                         }
                         .frame(maxWidth: .infinity)
                         .padding()
-                        .background(isFormValid ? PPColor.brand : Color.gray,
+                        .background(isFormValid && canSave ? PPColor.brand : Color.gray,
                                     in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                         .foregroundStyle(.white)
                     }
                     .accessibilityIdentifier("editClient.saveChanges")
-                    .disabled(!isFormValid || isLoading)
+                    .disabled(!isFormValid || isLoading || !canSave)
+
+                    if !canSave {
+                        OnlineOnlyNotice(action: .saveClient, isOnline: smartCache.isOnline)
+                    }
                 }
                 .listRowBackground(Color.clear)
                 
@@ -91,7 +96,7 @@ struct EditClientView: View {
                                 Spacer()
                                 Text("Delete Client")
                                     .fontWeight(.semibold)
-                                    .foregroundStyle(PPColor.danger)
+                                    .foregroundStyle(canDelete ? PPColor.danger : Color.gray)
                                 Spacer()
                             }
                             .frame(maxWidth: .infinity)
@@ -99,6 +104,7 @@ struct EditClientView: View {
                             .background(PPColor.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                         }
                             .accessibilityIdentifier("editClient.deleteClient")
+                            .disabled(!canDelete)
                     }
                     .listRowBackground(Color.clear)
                 }
@@ -143,6 +149,10 @@ struct EditClientView: View {
         }
     }
     
+    /// RULEBOOK §2 `clients.save`: online only, so its buttons are grey with no signal.
+    private var canSave: Bool { OfflinePolicy.isEnabled(.saveClient, isOnline: smartCache.isOnline) }
+    private var canDelete: Bool { OfflinePolicy.isEnabled(.deleteClient, isOnline: smartCache.isOnline) }
+
     private var isFormValid: Bool {
         return !clientName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }

@@ -10,11 +10,43 @@ import PhotosUI
 
 // MARK: - Audits list (project scoped)
 
+/// One job's audits as read on this phone. The loading page shows until the first read only: a colleague's change is
+/// read again behind the list, which stays where it is.
+struct SiteAuditListLoad: Equatable {
+    private(set) var audits: [SiteAudit] = []
+    /// The company the audits were read for; nil until they were read once.
+    private(set) var organizationId: String?
+
+    var isLoaded: Bool { organizationId != nil }
+
+    enum Page: Equatable {
+        case loading
+        /// Not read yet, for want of a signal or because the read failed: the page does not say there are none.
+        case notLoaded
+        case loaded
+    }
+
+    func page(isLoading: Bool) -> Page {
+        if isLoaded { return .loaded }
+        return isLoading ? .loading : .notLoaded
+    }
+
+    /// A read starts. Another company's audits do not stay on screen.
+    mutating func begin(organizationId: String) {
+        if let loadedFor = self.organizationId, loadedFor != organizationId { self = SiteAuditListLoad() }
+    }
+
+    mutating func loaded(_ audits: [SiteAudit], organizationId: String) {
+        self.audits = audits
+        self.organizationId = organizationId
+    }
+}
+
 struct SiteAuditProjectListView: View {
     let project: Project
     @Binding var audits: [SiteAudit]
     @Binding var selectedTypeTab: String
-    let isLoading: Bool
+    let page: SiteAuditListLoad.Page
     let onSelect: (SiteAudit) -> Void
     let onCreate: () -> Void
     var showsCreateButton = true
@@ -52,7 +84,7 @@ struct SiteAuditProjectListView: View {
     }
 
     private var photoCount: Int {
-        audits.reduce(0) { $0 + $1.items.count }
+        CanonicalBusinessEngine.siteAuditPhotoCount(audits.map { $0.items.map { $0.imageURL ?? "" } }) ?? 0
     }
 
     private var lastSubmittedLine: String? {
@@ -61,7 +93,7 @@ struct SiteAuditProjectListView: View {
         return "Last submitted \(rel) by \(latest.authorName)"
     }
 
-    /// Title-only navy header shown while the list loads, so the page doesn't jump when it arrives.
+    /// Title-only navy header shown until the list is read, so the page doesn't jump when it arrives.
     private var loadingNavyHeader: some View {
         PPNavyPageTitle(
             eyebrow: "This project",
@@ -77,12 +109,26 @@ struct SiteAuditProjectListView: View {
 
     var body: some View {
         Group {
-            if isLoading {
+            if page == .loading {
                 VStack(spacing: 0) {
                     loadingNavyHeader
                     ProgressView("Loading site audits...")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .ppContentSheet()
+                }
+            } else if page == .notLoaded {
+                VStack(spacing: 0) {
+                    loadingNavyHeader
+                    VStack(spacing: 12) {
+                        PPIconTile(symbol: "wifi.exclamationmark", family: .system, size: 56, lifted: true)
+                        Text("Couldn't load")
+                            .font(.system(.title3, design: .rounded).weight(.bold))
+                            .foregroundStyle(.primary)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("siteAuditProjectList.notLoaded")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .ppContentSheet()
                 }
             } else {
                 ScrollView {
@@ -208,7 +254,7 @@ struct SiteAuditAuditListCard: View {
                         .multilineTextAlignment(.leading)
                     HStack(spacing: 10) {
                         Label(audit.authorName, systemImage: "person.fill")
-                        Label("\(audit.items.count) items", systemImage: "cube.box")
+                        Label("\(audit.items.count) item\(audit.items.count == 1 ? "" : "s")", systemImage: "cube.box")
                     }
                     .font(.footnote)
                     .foregroundStyle(SiteAuditColors.textSecondary)
@@ -241,6 +287,8 @@ struct SiteAuditDetailsStepView: View {
     @Binding var selectedProject: Project?
     @Binding var customTitle: String
     @Binding var authorName: String
+    /// A saved audit is being changed: its author is shown and cannot be typed over (point 71).
+    var authorLocked = false
     @Binding var selectedDate: Date
     @Binding var operativeAccessVisibleToOperatives: Bool
     let lockProjectSelection: Bool
@@ -270,6 +318,7 @@ struct SiteAuditDetailsStepView: View {
                             TextField("Author", text: $authorName)
                                 .accessibilityIdentifier("siteAuditDetailsStep.author")
                                 .font(.body)
+                                .disabled(authorLocked)
                         }
                         divider
                         detailFieldRow(
@@ -645,6 +694,7 @@ struct SiteAuditDraftItemCard: View {
                                 .background(SiteAuditColors.dangerTint)
                                 .clipShape(Circle())
                         }
+                        .accessibilityLabel("Delete \(item.title.isEmpty ? "Untitled item" : item.title)")
                         .accessibilityIdentifier("siteAuditDraftItemCard.delete")
                         .buttonStyle(.plain)
                     }

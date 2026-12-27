@@ -30,8 +30,9 @@ enum FileReportError: Error {
 
 extension FirebaseBackend {
     /// Writes one `organizations/{orgId}/fileReports/{UUID}` document built by `fileReportWriteFields`.
-    /// Reporters cannot read reports back, so nothing is re-read after the write.
-    func submitFileReport(_ target: FileReportTarget, reason: String, details: String) async throws {
+    /// The same report pressed again before its answer was seen is the same document (RULEBOOK 1.186.0 §1). `unknown`: no
+    /// answer yet, or none this person may see (only admins read these reports).
+    func submitFileReport(_ target: FileReportTarget, reason: String, details: String) async throws -> NewRecordOutcome {
         guard let organizationId = currentOrganization.map({ normalizedOrganizationId($0.firestoreDocumentId) }),
               !organizationId.isEmpty else {
             throw FileReportError.noOrganization
@@ -59,9 +60,13 @@ extension FirebaseBackend {
         switch write {
         case .refused(let error):
             throw FileReportError.refused(error)
-        case .fields(var fields):
+        case .fields(let sent):
+            var fields = sent
             fields["createdAt"] = FieldValue.serverTimestamp()
-            try await db.collection(collectionPath).document(UUID().uuidString).setData(fields)
+            return await NewRecordSave.save(
+                form: NewRecordSave.formKey(collectionPath, NewRecordSave.contentKey(sent)), sent: sent,
+                io: .server(db.collection(collectionPath), fields: fields, ownerField: nil)
+            ).outcome
         }
     }
 }

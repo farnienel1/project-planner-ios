@@ -83,22 +83,16 @@ extension CanonicalBusinessEngine {
     }
 }
 
-/// Which `operatives` / `managers` rows a person delete removes with the person (web `lib/people/personRosterRows.ts`,
-/// Data health 2 Dec, review of #490). App-level read selection only: `userDeleteWrites` still plans every write.
-/// A row is the person's when its email is the person's (without case), or — when its email is blank or the person's —
-/// its id or one of its account links is one of the person's ids. A linked row on someone else's email is never removed.
+/// The reads and inputs of a person delete for their `operatives` / `managers` rows. Which rows are theirs is the packed
+/// script's `personRosterRowBelongs` (RULEBOOK 1.186.0 §11), and `userDeleteWrites` plans every write.
 enum PersonRosterRows {
-    private static func key(_ value: Any?) -> String {
-        ((value as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    }
-
-    static func belongs(id: String, data: [String: Any], personIds: [String], email: String) -> Bool {
-        let personEmail = key(email)
-        let rowEmail = key(data["email"])
-        if !personEmail.isEmpty && rowEmail == personEmail { return true }
-        if !rowEmail.isEmpty && rowEmail != personEmail { return false }
-        let ids = Set(personIds.map { key($0) }.filter { !$0.isEmpty })
-        return [id, data["linkedUserId"], data["userId"], data["uid"]].contains { ids.contains(key($0)) }
+    /// `UserDeleteRow`: a row with its name, so one of a colleague on the same email is told apart.
+    static func deleteRow(id: String, data: [String: Any]) -> [String: Any] {
+        var out = CompanyAccountsReader.storedName(data)
+        out["id"] = id
+        out["email"] = (data["email"] as? String) ?? ""
+        out["userId"] = link(data)
+        return out
     }
 
     /// The account link a row carries (`UserDeleteRow.userId`).

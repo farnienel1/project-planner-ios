@@ -180,4 +180,18 @@ final class Rulebook1902UndoTests: XCTestCase {
         XCTAssertNil(value["plain"] as? Timestamp, "only an exact { seconds, nanoseconds } map is a Timestamp")
         XCTAssertEqual(value["text"] as? String, "x")
     }
+
+    /// 1.190.0 (point 9): the copies of an entry stored twice (`beforeEntries`) are read whole, recorded whole, and never
+    /// rewritten by another change (each record is written at its own path).
+    func testWhatEachCopyHeldSurvives() throws {
+        let copies: [[String: Any]] = [["managerDecision": "approved", "managerRevisedAmount": NSNull()], ["managerDecision": NSNull(), "managerRevisedAmount": 12]]
+        let held = ["review_e1": ["kind": "extraReview", "entryId": "e1", "beforeEntries": copies] as [String: Any]]
+        var draft = TimesheetDraft()
+        draft.reviewerBookingEditsJSON = TimesheetReviewerBookingEdits.jsonText(fromStoredSheet: ["reviewerBookingEdits": held])
+        TimesheetReviewerBookingEdits.adding(RulebookTimesheetReviewerBookingEdit(key: "bookings_b1", value: ["bookingId": "b1"]), to: &draft)
+        let map = try XCTUnwrap(TimesheetReviewerBookingEdits.stored(draft) as? [String: [String: Any]])
+        XCTAssertEqual((map["review_e1"]?["beforeEntries"] as? [[String: Any]])?.count, 2)
+        let record = TimesheetReviewerFirestoreValue.map(held["review_e1"] ?? [:])
+        XCTAssertEqual((record["beforeEntries"] as? [Any])?.count, 2)
+    }
 }

@@ -229,25 +229,48 @@ struct OrganisationAnnualLeaveDefaultsView: View {
         }
         .onAppear {
             guard !didLoad else { return }
-            let defaults = firebaseBackend.currentOrganization?.settings.annualLeaveDefaults ?? .default
-            daysText = defaults.daysPerYear.truncatingRemainder(dividingBy: 1) == 0
-                ? String(Int(defaults.daysPerYear))
-                : String(format: "%.1f", defaults.daysPerYear)
-            startMonth = defaults.startMonth
-            endMonth = defaults.endMonth
-            carriesOver = defaults.carriesOver
-            maxCarryText = defaults.maxCarryOverDays.map(Self.daysText) ?? ""
-            // The saved region (already `parseCompanyDetails`), aliases resolved; else the country's default.
-            let storedRegion = firebaseBackend.currentOrganization?.settings.bankHolidayRegionId
-            bankHolidayRegionId = CanonicalBusinessEngine.normalizeBankHolidayRegionId(storedRegion)
-                ?? storedRegion
-                ?? CanonicalBusinessEngine.defaultBankHolidayRegionForCountry(
-                    firebaseBackend.currentOrganization?.countryCode ?? "GB"
-                )
-                ?? ""
-            captureBaseline()
+            showStored()
             didLoad = true
         }
+    }
+
+    /// The organisation's settings as the page shows them, as its draft and as its opened values together.
+    private func showStored() {
+        let defaults = firebaseBackend.currentOrganization?.settings.annualLeaveDefaults ?? .default
+        daysText = defaults.daysPerYear.truncatingRemainder(dividingBy: 1) == 0
+            ? String(Int(defaults.daysPerYear))
+            : String(format: "%.1f", defaults.daysPerYear)
+        startMonth = defaults.startMonth
+        endMonth = defaults.endMonth
+        carriesOver = defaults.carriesOver
+        maxCarryText = defaults.maxCarryOverDays.map(Self.daysText) ?? ""
+        // The saved region (already `parseCompanyDetails`), aliases resolved; else the country's default.
+        let storedRegion = firebaseBackend.currentOrganization?.settings.bankHolidayRegionId
+        bankHolidayRegionId = CanonicalBusinessEngine.normalizeBankHolidayRegionId(storedRegion)
+            ?? storedRegion
+            ?? CanonicalBusinessEngine.defaultBankHolidayRegionForCountry(
+                firebaseBackend.currentOrganization?.countryCode ?? "GB"
+            )
+            ?? ""
+        captureBaseline()
+    }
+
+    /// The boxes as they are saved. Nil when the allowance is not a positive number of days.
+    private static func defaults(
+        days: String, startMonth: Int, endMonth: Int, carriesOver: Bool, maxCarry: String
+    ) -> OrganizationAnnualLeaveDefaults? {
+        let normalized = days.replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let parsedDays = Double(normalized), parsedDays > 0 else { return nil }
+        return OrganizationAnnualLeaveDefaults(
+            daysPerYear: parsedDays,
+            startMonth: startMonth,
+            endMonth: endMonth,
+            carriesOver: carriesOver,
+            // Web: the cap applies only with carry-over on; blank = no cap. The whole map is written.
+            maxCarryOverDays: carriesOver
+                ? CanonicalBusinessEngine.parseMaxCarryOverDays(maxCarry.replacingOccurrences(of: ",", with: "."))
+                : nil
+        )
     }
 
     private var suggestedMaxCarryText: String { Self.daysText(CanonicalBusinessEngine.suggestedMaxCarryOverDays) }
@@ -320,9 +343,12 @@ struct OrganisationAnnualLeaveDefaultsView: View {
         errorMessage = nil
         defer { isSaving = false }
 
-        let normalized = daysText.replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let parsedDays = Double(normalized), parsedDays > 0 else {
-            errorMessage = "Enter a valid annual leave allowance (a positive number of days)."
+        // RULEBOOK 1.175.0 §9 `annualLeaveDaysPerYearCheck`: more than 0 and up to 365 (a comma reads as a point).
+        let typed = CanonicalBusinessEngine.companyLeaveDays(typed: daysText)
+        guard typed.days != nil, let defaults = Self.defaults(
+            days: daysText, startMonth: startMonth, endMonth: endMonth, carriesOver: carriesOver, maxCarry: maxCarryText
+        ) else {
+            errorMessage = typed.message ?? "Enter a valid annual leave allowance (a positive number of days)."
             return
         }
 
@@ -332,23 +358,23 @@ struct OrganisationAnnualLeaveDefaultsView: View {
             return
         }
 
-        let defaults = OrganizationAnnualLeaveDefaults(
-            daysPerYear: parsedDays,
-            startMonth: startMonth,
-            endMonth: endMonth,
-            carriesOver: carriesOver,
-            // Web: the cap applies only with carry-over on; blank = no cap. The whole map is written.
-            maxCarryOverDays: carriesOver
-                ? CanonicalBusinessEngine.parseMaxCarryOverDays(maxCarryText.replacingOccurrences(of: ",", with: "."))
-                : nil
+        // The page as it was opened: what a colleague saved meanwhile stays (`settingsWithMyChanges`).
+        let opened = Self.defaults(
+            days: baselineDaysText, startMonth: baselineStartMonth, endMonth: baselineEndMonth,
+            carriesOver: baselineCarriesOver, maxCarry: baselineMaxCarryText
         )
         do {
             try await firebaseBackend.updateOrganizationAnnualLeaveSettings(
                 defaults: defaults,
-                bankHolidayRegionId: bankHolidayRegionId
+                bankHolidayRegionId: bankHolidayRegionId,
+                opened: opened.map { ($0, baselineRegionId) }
             )
             let region = CanonicalBusinessEngine.bankHolidayRegion(id: bankHolidayRegionId)
-            captureBaseline()
+            if firebaseBackend.currentOrganization?.settings.annualLeaveDefaults == defaults {
+                captureBaseline()
+            } else {
+                showStored()
+            }
             if let region {
                 Task {
                     BankHolidayService.shared.invalidateCache(for: region.id)

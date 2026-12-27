@@ -78,7 +78,7 @@ struct OfflineStatusBanner: View {
         // refused offline delete: `OFFLINE_DELETE_CHANGED_MESSAGE` / `OFFLINE_DELETE_REFUSED_MESSAGE`). Otherwise a
         // notice after a change that went through (`bookingDeleteSignedTimesheetWarning`).
         .alert(
-            outbox.lastRefusalMessage != nil ? "Change not saved" : "Booking deleted",
+            messageTitle,
             isPresented: Binding(
                 get: { outbox.lastRefusalMessage != nil || outbox.lastNoticeMessage != nil },
                 set: { if !$0 { dismissMessage() } }
@@ -90,6 +90,12 @@ struct OfflineStatusBanner: View {
         } message: {
             Text(outbox.lastRefusalMessage ?? outbox.lastNoticeMessage ?? "")
         }
+    }
+
+    private var messageTitle: String {
+        // The variation itself is saved: only its new trade is not (point 58).
+        if outbox.lastRefusalMessage == VariationTrades.notAddedMessage { return "Trade not added" }
+        return outbox.lastRefusalMessage != nil ? "Change not saved" : "Booking deleted"
     }
 
     private func dismissMessage() {

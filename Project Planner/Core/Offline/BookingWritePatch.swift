@@ -73,6 +73,39 @@ enum BookingWritePatch {
         return changed
     }
 
+    /// What the person changed since the form opened (`opened` → `edited`), laid on the booking this phone holds now
+    /// (`live`): a colleague's change that arrived while the form was open stays (RULEBOOK §1 "Never re-save what you
+    /// didn't change"; web `changeBase`). The slot with its times and break goes as one, as in the write itself.
+    /// Nothing arrived meanwhile: `edited`, exactly as it is.
+    static func labourEdit(_ edited: Booking, openedAs opened: Booking, over live: Booking) -> Booking {
+        guard !changedLabourFields(from: opened, to: live).isEmpty else { return edited }
+        // `edited` is at organisation midnight; so is the copy it is compared with, or the day would count as changed.
+        var opened = opened
+        opened.date = BookingDay.organizationMidnight(for: opened.date)
+        let changed = labourWriteFields(changedLabourFields(from: opened, to: edited))
+        var merged = live
+        if changed.contains("operativeId") {
+            merged.operativeId = edited.operativeId
+            merged.operativeKey = edited.operativeKey
+        }
+        if changed.contains("projectId") {
+            merged.projectId = edited.projectId
+            merged.projectKey = edited.projectKey
+        }
+        if changed.contains("date") { merged.date = edited.date }
+        if changed.contains("timeSlot") { merged.timeSlot = edited.timeSlot }
+        if changed.contains("bookedBy") { merged.bookedBy = edited.bookedBy }
+        if changed.contains("notes") { merged.notes = edited.notes }
+        if changed.contains("status") { merged.status = edited.status }
+        if changed.contains("workStartTime") { merged.workStartTime = edited.workStartTime }
+        if changed.contains("workEndTime") { merged.workEndTime = edited.workEndTime }
+        if changed.contains("isBreakRemoved") { merged.isBreakRemoved = edited.isBreakRemoved }
+        if changed.contains("otMultiplierOverride") { merged.otMultiplierOverride = edited.otMultiplierOverride }
+        if changed.contains("bookingGroupId") { merged.bookingGroupId = edited.bookingGroupId }
+        merged.updatedAt = edited.updatedAt
+        return merged
+    }
+
     // MARK: Manager schedule bookings (`organizations/{orgId}/managerSiteBookings`)
 
     static let managerFieldNames: [String] = [
@@ -131,7 +164,53 @@ enum BookingWritePatch {
         return changed
     }
 
+    /// `labourEdit` for a manager schedule booking.
+    static func managerEdit(
+        _ edited: ManagerSiteBooking, openedAs opened: ManagerSiteBooking, over live: ManagerSiteBooking
+    ) -> ManagerSiteBooking {
+        guard !changedManagerFields(from: opened, to: live).isEmpty else { return edited }
+        var opened = opened
+        opened.date = BookingDay.organizationMidnight(for: opened.date)
+        let changed = managerWriteFields(changedManagerFields(from: opened, to: edited))
+        var merged = live
+        if changed.contains("userId") { merged.userId = edited.userId }
+        if changed.contains("date") { merged.date = edited.date }
+        if changed.contains("timeSlot") { merged.timeSlot = edited.timeSlot }
+        if changed.contains("locationType") { merged.locationType = edited.locationType }
+        if changed.contains("locationId") {
+            merged.locationId = edited.locationId
+            merged.locationKey = edited.locationKey
+        }
+        if changed.contains("customLocationName") { merged.customLocationName = edited.customLocationName }
+        if changed.contains("workStartTime") { merged.workStartTime = edited.workStartTime }
+        if changed.contains("workEndTime") { merged.workEndTime = edited.workEndTime }
+        if changed.contains("isBreakRemoved") { merged.isBreakRemoved = edited.isBreakRemoved }
+        if changed.contains("bookingGroupId") { merged.bookingGroupId = edited.bookingGroupId }
+        if changed.contains("otMultiplierOverride") { merged.otMultiplierOverride = edited.otMultiplierOverride }
+        merged.updatedAt = edited.updatedAt
+        return merged
+    }
+
     // MARK: Helpers
+
+    /// What an edit of a labour booking sends for `changed`. One of slot, start, finish and break changed: all four go
+    /// (RULEBOOK §1), so two people changing different ends at the same time never make hours nobody chose.
+    static func labourWriteFields(_ changed: Set<String>) -> Set<String> {
+        withGroups(["BOOKING_SLOT_WRITE_GROUP"], changed)
+    }
+
+    /// `labourWriteFields` for a manager schedule booking; its place goes with its id or name too.
+    static func managerWriteFields(_ changed: Set<String>) -> Set<String> {
+        withGroups(["BOOKING_SLOT_WRITE_GROUP", "MANAGER_SITE_BOOKING_LOCATION_WRITE_GROUP"], changed)
+    }
+
+    /// `fields` with every rulebook write group they touch: the slot with its times and break, the place with its name.
+    private static func withGroups(_ groups: [String], _ fields: Set<String>) -> Set<String> {
+        groups.reduce(into: fields) { all, name in
+            guard let group = CanonicalBusinessEngine.constant(name, as: [String].self), !fields.isDisjoint(with: group) else { return }
+            all.formUnion(group)
+        }
+    }
 
     /// `values` limited to `fields`.
     static func patch(_ values: [String: Any], fields: Set<String>) -> [String: Any] {

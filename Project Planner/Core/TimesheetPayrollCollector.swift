@@ -15,9 +15,9 @@ struct TimesheetPayrollLineItem: Identifiable, Hashable {
     let details: String
     let paidHours: Double
     let payrollBasis: PayrollRateBasis
-    let dayRate: Double
-    let hourlyRate: Double?
-    let amount: Double
+    var dayRate: Double
+    var hourlyRate: Double?
+    var amount: Double
     let isPayeDay: Bool
     let isOvertimeLine: Bool
     /// `op-{uuid}` / `mgr-{uuid}`: the booking this line comes from (web `bookingId`).
@@ -67,6 +67,11 @@ struct TimesheetPayrollLineItem: Identifiable, Hashable {
     /// switched off, so it never triggers or enters the repair of an already-signed snapshot
     /// (`timesheetSnapshotNeedsRebuild` `scheduleOptionPlace`).
     var scheduleOptionPlace: Bool = false
+    /// RULEBOOK 1.189.0 §8 (never stored), only on a person whose own company is another one: the day has work and no rate
+    /// here (`timesheetRateMissingNote`).
+    var rateMissing: Bool = false
+    /// The same people: no pay change of this company covers the day, so what was signed stands (`timesheetLinesAsSigned`).
+    var payNotCompared: Bool = false
 }
 
 struct TimesheetPayrollSummary {
@@ -326,6 +331,13 @@ enum TimesheetPayrollCollector {
             totalHours += paidHours
             overtimeHours += multiplied?.clockHours ?? otHours
             let isPaye = user.employmentType(on: day) == .paye
+            // RULEBOOK 1.189.0 §8 `timesheetPayrollLines({ otherCompanyPerson })`: nothing is asked for anybody else.
+            let ofAnotherCompany = user.otherCompanyPay != nil
+            let hasRate = resolved.basis == .hourly ? resolved.hourlyRate != nil : resolved.dayRate != nil
+            let rateMissing = ofAnotherCompany && !hasRate && !isPaye
+            let payNotCompared = ofAnotherCompany && !PayrollRateResolver.payChangeCoversDay(
+                user: user, operative: operative, on: day, history: history, personOperativeIds: personOperativeIds
+            )
             let lineBookingId = "\(idPrefix)-\(bookingId.uuidString)"
             // RULEBOOK 1.46.0: the booking's fingerprint from the rulebook (`overtimeBookingFingerprint`, no status —
             // exactly web's collector input), never built in Swift, so web and iPhone compare the same string.
@@ -396,7 +408,9 @@ enum TimesheetPayrollCollector {
                     bookingFingerprint: bookingFingerprint,
                     bookingOtMultiplierOverride: probe.otMultiplierOverride,
                     bookingCollection: bookingCollection,
-                    standardDayHours: standardPartDayHours
+                    standardDayHours: standardPartDayHours,
+                    rateMissing: rateMissing,
+                    payNotCompared: payNotCompared
                 )
             )
 
@@ -434,7 +448,9 @@ enum TimesheetPayrollCollector {
                         bookingFingerprint: bookingFingerprint,
                         bookingOtMultiplierOverride: probe.otMultiplierOverride,
                         bookingCollection: bookingCollection,
-                        standardDayHours: overtimePartDayHours
+                        standardDayHours: overtimePartDayHours,
+                        rateMissing: rateMissing,
+                        payNotCompared: payNotCompared
                     )
                 )
             }

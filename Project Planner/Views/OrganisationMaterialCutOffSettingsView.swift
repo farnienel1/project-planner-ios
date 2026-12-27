@@ -240,19 +240,22 @@ struct OrganisationMaterialCutOffSettingsView: View {
         optionLabels = labels
     }
 
+    private func cutOff(_ shown: CutOffDraft) -> OrgMaterialCutOff {
+        OrgMaterialCutOff(
+            materialOrderCutOff: shown.enabled,
+            materialCutOffHour: shown.minutes / 60,
+            materialCutOffMinute: shown.minutes % 60,
+            materialCutOffOnSaturday: shown.saturday,
+            materialCutOffOnSunday: shown.sunday
+        )
+    }
+
     private func save() async {
         guard !isSaving, didLoad else { return }
         isSaving = true
         defer { isSaving = false }
-        let cutOff = OrgMaterialCutOff(
-            materialOrderCutOff: draft.enabled,
-            materialCutOffHour: draft.minutes / 60,
-            materialCutOffMinute: draft.minutes % 60,
-            materialCutOffOnSaturday: draft.saturday,
-            materialCutOffOnSunday: draft.sunday
-        )
         do {
-            try await firebaseBackend.updateOrganizationMaterialCutOff(cutOff)
+            try await firebaseBackend.updateOrganizationMaterialCutOff(cutOff(draft), opened: cutOff(baseline))
         } catch {
             appSettings.errorMessage = "Failed to save material cut-off: \(error.localizedDescription)"
             Feedback.saved(false)
@@ -260,6 +263,8 @@ struct OrganisationMaterialCutOffSettingsView: View {
         }
         await notificationService.refreshDailyMaterialCutOffReminder()
         baseline = draft
+        // What now stands, with what a colleague changed meanwhile (`settingsWithMyChanges`).
+        loadDraft(force: true)
         Feedback.saved(true)
     }
 }

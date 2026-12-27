@@ -24,6 +24,9 @@ struct SensitiveFieldDraft: Equatable {
 
     var isDirty: Bool { valueToSave != saved }
 
+    /// The value for a save, nil when it was not touched: it then stays as stored (`sensitiveProfileChangeFields`).
+    var changedValue: String? { isDirty ? valueToSave : nil }
+
     /// Back to the saved value with nothing typed.
     mutating func reset(saved newSaved: String) {
         saved = newSaved
@@ -40,8 +43,8 @@ enum TaxIdsRead: Equatable {
     /// Fault 126 (owner 24 Dec): in place of both boxes when the stored numbers could not be read. The website's words.
     static let notLoadedMessage = "Billing details could not be loaded. Try again later."
 
-    /// Takes a finished read (nil = it failed). A save writes both numbers whole, so typed text is kept over the numbers
-    /// just read, and nothing can be saved after a read that failed.
+    /// Takes a finished read (nil = it failed). Typed text is kept over the numbers just read, and nothing can be saved after
+    /// a read that failed.
     mutating func finish(_ profile: CanonicalBusinessEngine.CanonicalSensitiveProfile?, vat: inout SensitiveFieldDraft, utr: inout SensitiveFieldDraft) {
         let typed = vat.isDirty || utr.isDirty
         if typed && self == .ready { return }

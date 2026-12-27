@@ -75,4 +75,43 @@ final class MaterialsSendConfirmationCopyTests: XCTestCase {
             "3 material emails have NOT been sent yet. x"
         )
     }
+
+    // MARK: An address the email service refused while the others went (owner, 26 Dec, point 2)
+
+    func testARefusedAddressIsNamedAndNotCounted() {
+        let record = MaterialSendRecord(
+            projectId: UUID(),
+            requestType: .order,
+            sentBy: "TEST-Ann",
+            recipients: [
+                MaterialSendRecipientSnapshot(name: "TEST-One", email: "one@example.com", wholesalerName: nil),
+                MaterialSendRecipientSnapshot(name: "TEST-Two", email: " Two@Example.com ", wholesalerName: "TEST-Trade"),
+            ],
+            lines: []
+        )
+        XCTAssertEqual(record.leavingOut(refused: []), record)
+        let kept = record.leavingOut(refused: ["two@example.com"])
+        XCTAssertEqual(kept.recipients.map(\.name), ["TEST-One"])
+        XCTAssertEqual(kept.id, record.id)
+
+        let state = MaterialsSendListSheet.SendConfirmationState(
+            requestType: .order, itemCount: 3, recipientCount: kept.recipients.count, refused: ["two@example.com"]
+        )
+        XCTAssertEqual(MaterialsSendConfirmationView.detail(state), "Sent to 1 recipient · 3 items")
+        XCTAssertEqual(MaterialsSendConfirmationView.refusedLine(state), "Not sent to two@example.com")
+        let all = MaterialsSendListSheet.SendConfirmationState(requestType: .order, itemCount: 3, recipientCount: 2)
+        XCTAssertNil(MaterialsSendConfirmationView.refusedLine(all))
+    }
+
+    /// A send record is written once: both ways of sending take the refused addresses out before they write it.
+    func testBothSendPathsLeaveTheRefusedAddressOutBeforeTheRecordIsWritten() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        for path in ["Core/MaterialOfflineService.swift", "Core/OfflineSyncCoordinator.swift"] {
+            let text = try String(contentsOf: root.appendingPathComponent("Project Planner/\(path)"), encoding: .utf8)
+            let sent = try XCTUnwrap(text.range(of: "refused = try await firebaseBackend.sendMaterialRequest("), path)
+            let taken = try XCTUnwrap(text.range(of: "ecord?.leavingOut(refused: refused) {", range: sent.upperBound..<text.endIndex), path)
+            XCTAssertNotNil(text.range(of: "saveMaterialSendRecord(", range: taken.upperBound..<text.endIndex), path)
+            XCTAssertEqual(text.components(separatedBy: "saveMaterialSendRecord(").count, 2, path)
+        }
+    }
 }
