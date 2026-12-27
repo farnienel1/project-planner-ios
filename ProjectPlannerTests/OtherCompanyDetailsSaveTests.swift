@@ -116,6 +116,12 @@ final class OtherCompanyDetailsSaveTests: XCTestCase {
             ) { XCTAssertTrue($0 is PersonSave.OtherCompanyOpened) }
         }
         XCTAssertNil(PersonSave.organizationId)
+        XCTAssertNoThrow(try backend.checkPersonSaveCompany(), "any other save asks nothing")
+        let writers = try source("Project Planner/FirebaseBackend.swift")
+        for marker in ["private func commitProfileWithPayHistory(", "func nameEditPlan("] {
+            let save = try XCTUnwrap(AddUserSavedDataGuardTests.declaration(startingAt: marker, in: writers), marker)
+            XCTAssertTrue(save.contains("try checkPersonSaveCompany()"), marker)
+        }
 
         let editor = try source("Project Planner/Views/ManageUsersView.swift")
         XCTAssertEqual(editor.components(separatedBy: "await runPersistUserEdits(").count - 1, 2)

@@ -6770,6 +6770,7 @@ class FirebaseBackend: ObservableObject {
         previous: AppUser?,
         homeOrganizationId: String?
     ) throws -> NameEditPlan {
+        try checkPersonSaveCompany()
         let trimmedFirst = firstName.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedSurname = surname.trimmingCharacters(in: .whitespacesAndNewlines)
         let asBefore = NameEditPlan(accountFirstName: trimmedFirst, accountSurname: trimmedSurname, entryRef: nil, entryFields: nil, deleteEntry: false, target: "account")
@@ -7570,6 +7571,7 @@ class FirebaseBackend: ObservableObject {
         historyRows: [CanonicalBusinessEngine.CanonicalPayRateHistoryWrite],
         memberLineManagerRecord: (organizationId: String, fields: [String: Any])? = nil
     ) async throws {
+        try checkPersonSaveCompany()
         let uid = auth.currentUser?.uid
         let userRef = db.collection("users").document(userId)
         let batch = db.batch()

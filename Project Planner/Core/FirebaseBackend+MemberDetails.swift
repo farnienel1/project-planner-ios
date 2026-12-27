@@ -61,8 +61,8 @@ extension CanonicalBusinessEngine {
     }
 }
 
-/// The company a save about a person began in. Every write that can hold a detail asks which company is open at that moment;
-/// after a switch in the middle of the save it is refused, never put into the next company.
+/// The company a save about a person began in. The writes of their details, name, rate and line manager ask which company is
+/// open at that moment; after a switch in the middle of the save they are refused, never put into the next company.
 nonisolated enum PersonSave {
     @TaskLocal static var organizationId: String?
 
@@ -80,12 +80,16 @@ extension FirebaseBackend {
         return await homeOrganizationForNameEdit(userId: userId, known: nil)
     }
 
+    /// Refuses a step of a save about a person once another company than the one it began in is open (`PersonSave`).
+    func checkPersonSaveCompany() throws {
+        guard let began = PersonSave.organizationId else { return }
+        guard organizationIdsMatch(began, currentOrganization?.firestoreDocumentId) else { throw PersonSave.OtherCompanyOpened() }
+    }
+
     /// The split of a partial update of `users/{userId}` for the open company; nil when their own company is the open one, or
     /// none is stored: the update stays as it is.
     func memberDetailsSplit(userId: String, homeOrganizationId home: String?, payload: [String: Any]) throws -> MemberDetailsSplit? {
-        if let began = PersonSave.organizationId, !organizationIdsMatch(began, currentOrganization?.firestoreDocumentId) {
-            throw PersonSave.OtherCompanyOpened()
-        }
+        try checkPersonSaveCompany()
         guard let open = currentOrganization?.firestoreDocumentId,
               OtherCompanyPay.isVisitor(home: home, organizationId: open) else { return nil }
         guard let split = CanonicalBusinessEngine.memberDetailsWrites(
