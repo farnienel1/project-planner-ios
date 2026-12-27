@@ -129,6 +129,77 @@ final class VariationSaveTransactionTests: XCTestCase {
         XCTAssertTrue(files.contains("let mainOutcome = try await withVariationDocument("), "files on a variation with only its copies")
     }
 
+    // MARK: - Removed by somebody else meanwhile
+
+    /// `isDeleted` counts as gone: the change is refused with the rulebook's sentence, whatever spelling of a boolean is stored.
+    func testAChangeToARemovedVariationIsRefused() throws {
+        XCTAssertNil(FirebaseBackend.removedVariationRefusal(copy("Doors", updatedAt: earlier), id: "TEST-V1"))
+        XCTAssertNil(FirebaseBackend.removedVariationRefusal(nil, id: "TEST-V1"), "none stored: nothing says it was removed")
+        var stored = copy("Doors", updatedAt: earlier, isDeleted: true)
+        let refusal = try XCTUnwrap(FirebaseBackend.removedVariationRefusal(stored, id: "TEST-V1"))
+        XCTAssertEqual(refusal.localizedDescription, "This was deleted on another device.")
+        XCTAssertEqual(refusal.localizedDescription, CanonicalBusinessEngine.editOfMissingDocumentMessage)
+        XCTAssertEqual(refusal.documentId, "TEST-V1")
+        for (value, removed) in [("true", true), (1, true), ("false", false), (0, false)] as [(Any, Bool)] {
+            stored["isDeleted"] = value
+            let row = try XCTUnwrap(VariationCodec.variation(from: stored, documentId: "TEST-V1"))
+            XCTAssertEqual(FirebaseBackend.removedVariationRefusal(stored, id: "TEST-V1") != nil, row.isDeleted, "\(value): as the lists read it")
+            XCTAssertEqual(row.isDeleted, removed, "\(value)")
+        }
+        stored["isDeleted"] = nil
+        XCTAssertNil(FirebaseBackend.removedVariationRefusal(stored, id: "TEST-V1"), "an older one without the field is not removed")
+    }
+
+    /// Asked in every transaction that changes a stored variation, before anything is written.
+    func testEveryChangeAsksBeforeItWrites() throws {
+        for (function, write) in [
+            ("func runVariationEdit(", "variationWriteFields(opened:"),
+            ("func runVariationEvidenceRemoval(", "transaction.updateData("),
+            ("func runVariationEvidenceLink(", "transaction.updateData("),
+        ] {
+            let body = try declaration(function)
+            let read = try XCTUnwrap(body.range(of: "transaction.getDocument("), function)
+            let asked = try XCTUnwrap(body.range(of: "Self.removedVariationRefusal(stored, id: "), function)
+            let first = try XCTUnwrap(body.range(of: write), function)
+            XCTAssertLessThan(read.lowerBound, asked.lowerBound, function)
+            XCTAssertLessThan(asked.lowerBound, first.lowerBound, function)
+        }
+        // Saved by a press whose answer was lost, and removed since: with nothing typed since it would say "saved".
+        let create = try declaration("func createVariation(")
+        let asked = try XCTUnwrap(create.range(of: "Self.removedVariationRefusal(saved)"))
+        XCTAssertLessThan(asked.lowerBound, try XCTUnwrap(create.range(of: "saveVariation(draft, opened: saved")).lowerBound)
+        // A file taken off is not taken off the settings copy instead.
+        XCTAssertTrue(try declaration("func recordVariationEvidenceRemoval(").contains("if error is RecordDeletedElsewhereError, !changed { throw error }"))
+    }
+
+    /// The entry that waited for a signal reached the job's log before the refusal, newer than the removal: it is marked
+    /// removed too, or the removed variation would be back on every list.
+    func testARefusedChangeThatWaitedDoesNotBringTheVariationBack() throws {
+        let save = try declaration("func saveVariation(")
+        XCTAssertTrue(save.contains("catch let removed as RecordDeletedElsewhereError where waitsForSignal"))
+        XCTAssertTrue(save.contains("gone[\"isDeleted\"] = true"))
+        XCTAssertTrue(save.contains("throw removed"))
+
+        let removed = copy("Doors", updatedAt: earlier, isDeleted: true)
+        let set = try XCTUnwrap(CanonicalBusinessEngine.variationLogWriteFields(
+            stored: log([copy("Typed without a signal", updatedAt: later)]), entry: ["id": "TEST-V1", "isDeleted": true, "updatedAt": later],
+            parentId: "TEST-JOB", parentType: "smallWork", organizationId: "TEST-ORG"
+        ))
+        let entries = try XCTUnwrap(ScriptFirestoreValue.native(try XCTUnwrap(set["items"])) as? [[String: Any]])
+        XCTAssertEqual(entries.count, 1)
+        XCTAssertNotNil(FirebaseBackend.removedVariationRefusal(entries.first, id: "TEST-V1"))
+        XCTAssertNil(FirebaseBackend.variationFieldsFromCopies(id: "TEST-V1", log: ["items": entries], item: removed))
+    }
+
+    /// Only a file was added, so no field was saved: the editor does not say "The variation was saved".
+    func testTheEditorDoesNotSaySavedForARemovedVariation() throws {
+        let editor = try source("Project Planner/Views/Variations/VariationEditorSheet.swift")
+        let refused = try XCTUnwrap(editor.range(of: "if removedElsewhere { return RecordDeletedElsewhereError.message }"))
+        let saved = try XCTUnwrap(editor.range(of: "return \"The variation was saved. \\(refusal)\""))
+        XCTAssertLessThan(refused.lowerBound, saved.lowerBound)
+        XCTAssertTrue(editor.contains("if uploadError == RecordDeletedElsewhereError.message { savedNow.isDeleted = true }"))
+    }
+
     // MARK: - Two people in one variation (rulebook 1.198.0 §22)
 
     private func line(_ id: String, _ trade: String, _ hours: Double) -> [String: Any] {

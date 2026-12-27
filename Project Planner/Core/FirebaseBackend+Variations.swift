@@ -292,8 +292,18 @@ extension FirebaseBackend {
             }
         }
 
-        let stored = try await withVariationDocument(payload.id, parentId: payload.parentId, organizationId: orgId) {
-            try await saveVariationEdit(payload, map: map, openedMap: openedMap, organizationId: orgId)
+        let stored: RulebookJSONBox
+        do {
+            stored = try await withVariationDocument(payload.id, parentId: payload.parentId, organizationId: orgId) {
+                try await saveVariationEdit(payload, map: map, openedMap: openedMap, organizationId: orgId)
+            }
+        } catch let removed as RecordDeletedElsewhereError where waitsForSignal {
+            // The entry that waited is in the job's log now, newer than the removal: left as it is, the removed variation
+            // would be back on every list.
+            var gone = map
+            gone["isDeleted"] = true
+            try? await saveVariationToSettingsFallback(payload, map: gone, changedKeys: changedKeys.union(["isDeleted"]), organizationId: orgId)
+            throw removed
         }
         return VariationCodec.variation(from: stored.object, documentId: payload.id) ?? payload
     }
@@ -326,6 +336,20 @@ extension FirebaseBackend {
         }
     }
 
+    /// RULEBOOK §1 `editOfMissingDocumentIsRefused`: a variation somebody else removed meanwhile (`isDeleted`) counts as
+    /// gone. A change to it is refused inside the transaction that would write it, never put into the removed record and
+    /// called saved. This app neither removes nor restores a variation, so every change to a stored one asks here.
+    nonisolated static func removedVariationRefusal(_ stored: Variation?) -> RecordDeletedElsewhereError? {
+        guard let stored, stored.isDeleted,
+              RecordWritePlan.action(mode: .update, documentExists: false) == .refuseDeletedElsewhere else { return nil }
+        return RecordDeletedElsewhereError(collection: "variations", documentId: stored.id)
+    }
+
+    /// The same for a document as stored (`isDeleted` as `parseVariationDocument` reads it).
+    nonisolated static func removedVariationRefusal(_ stored: [String: Any]?, id: String) -> RecordDeletedElsewhereError? {
+        removedVariationRefusal(stored.flatMap { VariationCodec.variation(from: $0, documentId: id) })
+    }
+
     /// The transaction of `saveVariationEdit`. `nonisolated` so the block never runs on the main actor.
     nonisolated private static func runVariationEdit(
         db: Firestore,
@@ -344,6 +368,7 @@ extension FirebaseBackend {
                 let stored = try transaction.getDocument(mainRef).data()
                 let item = try transaction.getDocument(itemRef).data()
                 let log = try transaction.getDocument(logRef).data()
+                if let refusal = Self.removedVariationRefusal(stored, id: variation.id) { throw refusal }
                 // With no stored variation the whole of it is written.
                 var changes = map.object
                 if let stored {
@@ -426,6 +451,8 @@ extension FirebaseBackend {
                 if let saved = listed.first(where: { $0.id.lowercased() == variation.id.lowercased() }) {
                     // Saved by an earlier press whose answer was lost: what was typed since goes in as an edit (its number
                     // stays the one it was saved with), never a second variation and never refused for its own number.
+                    // Removed by somebody since: refused, also with nothing typed since.
+                    if let refusal = Self.removedVariationRefusal(saved) { throw refusal }
                     var draft = saved
                     draft.heading = variation.heading
                     draft.description = variation.description
@@ -760,6 +787,8 @@ extension FirebaseBackend {
                     changed = true
                 }
             } catch {
+                // Removed on another device: its settings copy is not asked instead.
+                if error is RecordDeletedElsewhereError, !changed { throw error }
                 failures += 1
                 firstError = firstError ?? error
                 print("⚠️ [Variations] evidence removal not recorded on \(ref.path): \(error.localizedDescription)")
@@ -790,6 +819,10 @@ extension FirebaseBackend {
                 return nil
             }
             guard let stored = snapshot.data() else { return NSNumber(value: false) }
+            if let refusal = Self.removedVariationRefusal(stored, id: variationId) {
+                errorPointer?.pointee = refusal as NSError
+                return nil
+            }
             guard let write = CanonicalBusinessEngine.variationEvidenceRemovalWriteFields(
                 stored: stored,
                 evidenceId: evidenceId,
@@ -1608,7 +1641,7 @@ extension FirebaseBackend {
         }
         let main = variationsCollection(organizationId: orgId).document(variationId)
         let mainOutcome = try await withVariationDocument(variationId, parentId: parentId, organizationId: orgId) {
-            try await Self.runVariationEvidenceLink(db: db, ref: main, entries: rows, userId: uid)
+            try await Self.runVariationEvidenceLink(db: db, ref: main, variationId: variationId, entries: rows, userId: uid)
         }
         // The settings copy: best effort when `variations/{id}` exists; the answer when only the copy exists (review of
         // #235: a variation saved only as its settings copy reports what was linked there, not "did not upload").
@@ -1617,6 +1650,7 @@ extension FirebaseBackend {
             copyOutcome = try await Self.runVariationEvidenceLink(
                 db: db,
                 ref: variationItemDocument(organizationId: orgId, variationId: variationId),
+                variationId: variationId,
                 entries: rows,
                 userId: uid
             )
@@ -1639,6 +1673,7 @@ extension FirebaseBackend {
     nonisolated private static func runVariationEvidenceLink(
         db: Firestore,
         ref: DocumentReference,
+        variationId: String,
         entries: [[String: Any]],
         userId: String
     ) async throws -> (added: [String], alreadyLinked: [String], refused: [String])? {
@@ -1651,6 +1686,10 @@ extension FirebaseBackend {
                 return nil
             }
             guard let stored = snapshot.data() else { return ["missing": true] as [String: Any] }
+            if let refusal = Self.removedVariationRefusal(stored, id: variationId) {
+                errorPointer?.pointee = refusal as NSError
+                return nil
+            }
             guard let result = CanonicalBusinessEngine.variationEvidenceAddWriteFields(stored: stored, entries: entries) else {
                 errorPointer?.pointee = CanonicalWriteUnavailableError(function: "variationEvidenceAddWriteFields") as NSError
                 return nil

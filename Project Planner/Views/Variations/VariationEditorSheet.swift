@@ -2187,6 +2187,8 @@ struct VariationEditorSheet: View {
         let uploadError = await uploadQueuedEvidence(orgId: orgId)
         savedNow.evidence = evidence.filter { !$0.isPending }
         savedNow.recomputeCounts()
+        // Only files were added and somebody had removed the variation: it does not come back on this phone's list.
+        if uploadError == RecordDeletedElsewhereError.message { savedNow.isDeleted = true }
         store.upsert(savedNow)
         persistedVariation?.evidence = savedNow.evidence
         persistedVariation?.recomputeCounts()
@@ -2239,6 +2241,7 @@ struct VariationEditorSheet: View {
         let queued = evidence.filter(\.isPending)
         var failed = 0
         var refusal: String?
+        var removedElsewhere = false
         var uploaded: [VariationEvidenceItem] = []
         for item in queued {
             guard let data = pendingEvidenceBytes[item.id] else { continue }
@@ -2277,6 +2280,8 @@ struct VariationEditorSheet: View {
                     break
                 } catch {
                     linkError = error
+                    removedElsewhere = error is RecordDeletedElsewhereError
+                    if removedElsewhere { break }
                     if attempt == 0 { try? await Task.sleep(nanoseconds: 1_000_000_000) }
                 }
             }
@@ -2310,6 +2315,8 @@ struct VariationEditorSheet: View {
             }
         }
         if failed == 0 { return nil }
+        // Nothing was saved: the variation was removed on another device.
+        if removedElsewhere { return RecordDeletedElsewhereError.message }
         if let refusal {
             return "The variation was saved. \(refusal)"
         }
