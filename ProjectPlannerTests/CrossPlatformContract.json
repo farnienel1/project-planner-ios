@@ -33569,7 +33569,7 @@
       "expected": {
         "id": "91CDD8BB-D265-485D-BDA7-86EDEF679943",
         "title": "Annual Leave Cancellation",
-        "message": "Someone requested annual leave cancellation 1 Sept 2026 – 1 Sept 2026. Tap to review.",
+        "message": "Someone requested annual leave cancellation for 1 Sept 2026. Tap to review.",
         "dayKey": null,
         "relatedId": "h-1"
       }
@@ -73570,7 +73570,7 @@
         "emptyMessage": "No work entries were found for this timesheet period.",
         "totalLabel": "Total timesheet amount",
         "totalText": "£625.74",
-        "notesTitle": "Rate change notes",
+        "notesTitle": "Notes",
         "notes": [
           "Line manager counter-signed by Pat Lee on 3 Oct 2026, 00:30."
         ]
@@ -73624,7 +73624,7 @@
         "emptyMessage": "No work entries were found for this timesheet period.",
         "totalLabel": "Total timesheet amount",
         "totalText": "Rate not set",
-        "notesTitle": "Rate change notes",
+        "notesTitle": "Notes",
         "notes": []
       }
     },
@@ -74535,7 +74535,7 @@
               "2.75"
             ]
           ],
-          "empty": "No project bookings in this period",
+          "empty": "No project hours to list. PAYE people's normal days are not listed.",
           "tones": [
             "total"
           ],
@@ -75787,7 +75787,7 @@
               "2.75"
             ]
           ],
-          "empty": "No project bookings in this period",
+          "empty": "No project hours to list. PAYE people's normal days are not listed.",
           "tones": [
             "total"
           ],
@@ -76361,7 +76361,7 @@
             "Paid days"
           ],
           "rows": [],
-          "empty": "No project bookings in this period",
+          "empty": "No project hours to list. PAYE people's normal days are not listed.",
           "totalRows": []
         },
         {
@@ -76379,7 +76379,7 @@
               "0.00"
             ]
           ],
-          "empty": "No project bookings in this period",
+          "empty": "No project hours to list. PAYE people's normal days are not listed.",
           "tones": [
             "total"
           ],
@@ -76590,7 +76590,7 @@
               "Paid days"
             ],
             "rows": [],
-            "empty": "No project bookings in this period",
+            "empty": "No project hours to list. PAYE people's normal days are not listed.",
             "totalRows": []
           },
           {
@@ -76608,7 +76608,7 @@
                 "0.00"
               ]
             ],
-            "empty": "No project bookings in this period",
+            "empty": "No project hours to list. PAYE people's normal days are not listed.",
             "tones": [
               "total"
             ],
@@ -76885,7 +76885,7 @@
         },
         {
           "cells": [
-            "No project bookings in this period",
+            "No project hours to list. PAYE people's normal days are not listed.",
             "",
             "",
             "",
@@ -235655,6 +235655,504 @@
         "changeCount": 1,
         "refusedCount": 0
       }
+    },
+    {
+      "function": "variationOpenLineMessage",
+      "name": "a trade with its hours",
+      "input": null,
+      "args": [
+        [
+          {
+            "kind": "labour",
+            "name": "Electrician",
+            "hours": 8
+          }
+        ]
+      ],
+      "expected": "The labour line (Electrician, 8 hrs) is not added yet. Add it or clear it first."
+    },
+    {
+      "function": "variationOpenLineMessage",
+      "name": "a trade without hours yet",
+      "input": null,
+      "args": [
+        [
+          {
+            "kind": "labour",
+            "name": "Welder",
+            "hours": 0
+          }
+        ]
+      ],
+      "expected": "The labour line (Welder) is not added yet. Add it or clear it first."
+    },
+    {
+      "function": "variationOpenLineMessage",
+      "name": "a material",
+      "input": null,
+      "args": [
+        [
+          {
+            "kind": "labour",
+            "name": ""
+          },
+          {
+            "kind": "material",
+            "name": " Cable tray "
+          }
+        ]
+      ],
+      "expected": "The material (Cable tray) is not added yet. Add it or clear it first."
+    },
+    {
+      "function": "variationOpenLineMessage",
+      "name": "a custom item, then a sub contractor: the first",
+      "input": null,
+      "args": [
+        [
+          {
+            "kind": "custom",
+            "name": "Skip hire"
+          },
+          {
+            "kind": "subcontractor",
+            "name": "Ace Ltd"
+          }
+        ]
+      ],
+      "expected": "The custom item (Skip hire) is not added yet. Add it or clear it first."
+    },
+    {
+      "function": "variationOpenLineMessage",
+      "name": "a line that is there is being changed",
+      "input": null,
+      "args": [
+        [
+          {
+            "kind": "labour",
+            "name": "Electrician",
+            "hours": 12,
+            "editing": true
+          }
+        ]
+      ],
+      "expected": "The change to the labour line (Electrician) is not saved yet. Update it or cancel it first."
+    },
+    {
+      "function": "variationOpenLineMessage",
+      "name": "a cost without a name yet",
+      "input": null,
+      "args": [
+        [
+          {
+            "kind": "custom",
+            "name": "",
+            "typed": true
+          }
+        ]
+      ],
+      "expected": "The custom item is not added yet. Add it or clear it first."
+    },
+    {
+      "function": "variationOpenLineMessage",
+      "name": "nothing typed",
+      "input": null,
+      "args": [
+        [
+          {
+            "kind": "labour",
+            "name": "",
+            "hours": 8
+          },
+          {
+            "kind": "material",
+            "name": "  "
+          }
+        ]
+      ],
+      "expected": null
+    },
+    {
+      "function": "variationOpenLineMessage",
+      "name": "no lines",
+      "input": null,
+      "args": [
+        []
+      ],
+      "expected": null
+    },
+    {
+      "function": "leavePicksAfter",
+      "name": "this year",
+      "input": {
+        "records": [
+          {
+            "startDayKey": "2026-02-02",
+            "endDayKey": "2026-03-04",
+            "timeSlot": "FULL DAY",
+            "status": "approved"
+          },
+          {
+            "startDayKey": "2026-04-01",
+            "endDayKey": "2026-04-01",
+            "timeSlot": "AM",
+            "status": "approved"
+          },
+          {
+            "startDayKey": "2027-01-04",
+            "endDayKey": "2027-01-04",
+            "timeSlot": "FULL DAY",
+            "status": "pending"
+          }
+        ],
+        "balance": {
+          "annualLeaveEnabled": true,
+          "daysPerYear": 25,
+          "startMonth": 1,
+          "endMonth": 12,
+          "nonWorkingDayKeys": [],
+          "timeZone": "Europe/London"
+        },
+        "todayKey": "2026-12-27",
+        "picks": [
+          {
+            "dayKey": "2026-12-29",
+            "timeSlot": "FULL DAY"
+          }
+        ]
+      },
+      "expected": {
+        "hasAllowance": true,
+        "text": "0.5",
+        "over": false
+      }
+    },
+    {
+      "function": "leavePicksAfter",
+      "name": "next year: that year is named",
+      "input": {
+        "records": [
+          {
+            "startDayKey": "2026-02-02",
+            "endDayKey": "2026-03-04",
+            "timeSlot": "FULL DAY",
+            "status": "approved"
+          },
+          {
+            "startDayKey": "2026-04-01",
+            "endDayKey": "2026-04-01",
+            "timeSlot": "AM",
+            "status": "approved"
+          },
+          {
+            "startDayKey": "2027-01-04",
+            "endDayKey": "2027-01-04",
+            "timeSlot": "FULL DAY",
+            "status": "pending"
+          }
+        ],
+        "balance": {
+          "annualLeaveEnabled": true,
+          "daysPerYear": 25,
+          "startMonth": 1,
+          "endMonth": 12,
+          "nonWorkingDayKeys": [],
+          "timeZone": "Europe/London"
+        },
+        "todayKey": "2026-12-27",
+        "picks": [
+          {
+            "dayKey": "2027-02-01",
+            "timeSlot": "FULL DAY"
+          },
+          {
+            "dayKey": "2027-02-02",
+            "timeSlot": "FULL DAY"
+          }
+        ]
+      },
+      "expected": {
+        "hasAllowance": true,
+        "text": "22 in Jan 2027 – Dec 2027",
+        "over": false
+      }
+    },
+    {
+      "function": "leavePicksAfter",
+      "name": "both years",
+      "input": {
+        "records": [
+          {
+            "startDayKey": "2026-02-02",
+            "endDayKey": "2026-03-04",
+            "timeSlot": "FULL DAY",
+            "status": "approved"
+          },
+          {
+            "startDayKey": "2026-04-01",
+            "endDayKey": "2026-04-01",
+            "timeSlot": "AM",
+            "status": "approved"
+          },
+          {
+            "startDayKey": "2027-01-04",
+            "endDayKey": "2027-01-04",
+            "timeSlot": "FULL DAY",
+            "status": "pending"
+          }
+        ],
+        "balance": {
+          "annualLeaveEnabled": true,
+          "daysPerYear": 25,
+          "startMonth": 1,
+          "endMonth": 12,
+          "nonWorkingDayKeys": [],
+          "timeZone": "Europe/London"
+        },
+        "todayKey": "2026-12-27",
+        "picks": [
+          {
+            "dayKey": "2026-12-31",
+            "timeSlot": "FULL DAY"
+          },
+          {
+            "dayKey": "2027-02-01",
+            "timeSlot": "FULL DAY"
+          }
+        ]
+      },
+      "expected": {
+        "hasAllowance": true,
+        "text": "0.5 in Jan 2026 – Dec 2026, 23 in Jan 2027 – Dec 2027",
+        "over": false
+      }
+    },
+    {
+      "function": "leavePicksAfter",
+      "name": "more than this year holds",
+      "input": {
+        "records": [
+          {
+            "startDayKey": "2026-02-02",
+            "endDayKey": "2026-03-04",
+            "timeSlot": "FULL DAY",
+            "status": "approved"
+          },
+          {
+            "startDayKey": "2026-04-01",
+            "endDayKey": "2026-04-01",
+            "timeSlot": "AM",
+            "status": "approved"
+          },
+          {
+            "startDayKey": "2027-01-04",
+            "endDayKey": "2027-01-04",
+            "timeSlot": "FULL DAY",
+            "status": "pending"
+          }
+        ],
+        "balance": {
+          "annualLeaveEnabled": true,
+          "daysPerYear": 25,
+          "startMonth": 1,
+          "endMonth": 12,
+          "nonWorkingDayKeys": [],
+          "timeZone": "Europe/London"
+        },
+        "todayKey": "2026-12-27",
+        "picks": [
+          {
+            "dayKey": "2026-12-29",
+            "timeSlot": "FULL DAY"
+          },
+          {
+            "dayKey": "2026-12-30",
+            "timeSlot": "FULL DAY"
+          }
+        ]
+      },
+      "expected": {
+        "hasAllowance": true,
+        "text": "-0.5",
+        "over": true
+      }
+    },
+    {
+      "function": "leavePicksAfter",
+      "name": "no allowance: what is taken after",
+      "input": {
+        "records": [
+          {
+            "startDayKey": "2026-02-02",
+            "endDayKey": "2026-03-04",
+            "timeSlot": "FULL DAY",
+            "status": "approved"
+          },
+          {
+            "startDayKey": "2026-04-01",
+            "endDayKey": "2026-04-01",
+            "timeSlot": "AM",
+            "status": "approved"
+          },
+          {
+            "startDayKey": "2027-01-04",
+            "endDayKey": "2027-01-04",
+            "timeSlot": "FULL DAY",
+            "status": "pending"
+          }
+        ],
+        "balance": {
+          "annualLeaveEnabled": false,
+          "daysPerYear": 25,
+          "startMonth": 1,
+          "endMonth": 12,
+          "nonWorkingDayKeys": [],
+          "timeZone": "Europe/London"
+        },
+        "todayKey": "2026-12-27",
+        "picks": [
+          {
+            "dayKey": "2026-12-29",
+            "timeSlot": "FULL DAY"
+          }
+        ]
+      },
+      "expected": {
+        "hasAllowance": false,
+        "text": "24.5",
+        "over": false
+      }
+    },
+    {
+      "function": "leavePicksAfter",
+      "name": "nothing picked",
+      "input": {
+        "records": [
+          {
+            "startDayKey": "2026-02-02",
+            "endDayKey": "2026-03-04",
+            "timeSlot": "FULL DAY",
+            "status": "approved"
+          },
+          {
+            "startDayKey": "2026-04-01",
+            "endDayKey": "2026-04-01",
+            "timeSlot": "AM",
+            "status": "approved"
+          },
+          {
+            "startDayKey": "2027-01-04",
+            "endDayKey": "2027-01-04",
+            "timeSlot": "FULL DAY",
+            "status": "pending"
+          }
+        ],
+        "balance": {
+          "annualLeaveEnabled": true,
+          "daysPerYear": 25,
+          "startMonth": 1,
+          "endMonth": 12,
+          "nonWorkingDayKeys": [],
+          "timeZone": "Europe/London"
+        },
+        "todayKey": "2026-12-27",
+        "picks": []
+      },
+      "expected": {
+        "hasAllowance": false,
+        "text": null,
+        "over": false
+      }
+    },
+    {
+      "function": "leavePicksSummary",
+      "name": "the days picked alone",
+      "input": {
+        "picks": [
+          {
+            "dayKey": "2027-02-01",
+            "timeSlot": "FULL DAY"
+          },
+          {
+            "dayKey": "2027-02-02",
+            "timeSlot": "PM"
+          }
+        ]
+      },
+      "expected": {
+        "total": 1.5,
+        "totalText": "1.5",
+        "unit": "days",
+        "remainingAfter": null,
+        "remainingAfterText": null,
+        "over": false
+      }
+    },
+    {
+      "function": "holidayRequestNotice",
+      "name": "one day",
+      "input": {
+        "approverUserId": "BOSS",
+        "holidayId": "H1",
+        "requesterName": "Ann Lee",
+        "startDayKey": "2026-12-29",
+        "endDayKey": "2026-12-29"
+      },
+      "expected": {
+        "id": "F4036DD2-D02C-4E67-8437-C69FA64BC4A2",
+        "title": "Annual Leave Request",
+        "message": "Ann Lee requested annual leave for 29 Dec 2026. Tap to review.",
+        "dayKey": null,
+        "relatedId": "H1"
+      }
+    },
+    {
+      "function": "holidayRequestNotice",
+      "name": "two days",
+      "input": {
+        "approverUserId": "BOSS",
+        "holidayId": "H1",
+        "requesterName": "Ann Lee",
+        "startDayKey": "2026-12-29",
+        "endDayKey": "2026-12-30"
+      },
+      "expected": {
+        "id": "F4036DD2-D02C-4E67-8437-C69FA64BC4A2",
+        "title": "Annual Leave Request",
+        "message": "Ann Lee requested annual leave 29 Dec 2026 – 30 Dec 2026. Tap to review.",
+        "dayKey": null,
+        "relatedId": "H1"
+      }
+    },
+    {
+      "function": "timesheetEntryStartDayKey",
+      "name": "today is on the sheet",
+      "input": {
+        "startDayKey": "2026-12-01",
+        "endDayKey": "2026-12-15",
+        "todayKey": "2026-12-15"
+      },
+      "expected": "2026-12-15"
+    },
+    {
+      "function": "timesheetEntryStartDayKey",
+      "name": "an earlier sheet: its last day",
+      "input": {
+        "startDayKey": "2026-12-01",
+        "endDayKey": "2026-12-15",
+        "todayKey": "2026-12-27"
+      },
+      "expected": "2026-12-15"
+    },
+    {
+      "function": "timesheetEntryStartDayKey",
+      "name": "a sheet that has not begun: its first day",
+      "input": {
+        "startDayKey": "2026-12-01",
+        "endDayKey": "2026-12-15",
+        "todayKey": "2026-11-30"
+      },
+      "expected": "2026-12-01"
     },
     {
       "function": "formerPersonLinkWriteFields",

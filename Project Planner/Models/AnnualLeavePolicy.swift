@@ -190,6 +190,21 @@ nonisolated enum AnnualLeavePolicy {
         )
     }
 
+    /// RULEBOOK 1.201.0 §9 `leavePicksAfter`: the days left after the picked days, from the same figures as the warning.
+    static func remainingAfter(
+        daySlots: [Date: HolidayTimeSlot],
+        bookings: [HolidayBooking],
+        inputs: AnnualLeaveAllowanceInputs
+    ) -> (text: String, over: Bool)? {
+        CanonicalBusinessEngine.leaveRemainingAfterPicks(
+            picks: daySlots.sorted { $0.key < $1.key }.map {
+                (dayKey: CanonicalBusinessEngine.dayKey(for: $0.key), timeSlot: $0.value.rawValue)
+            },
+            records: bookings.map(leaveRecord),
+            balance: inputs
+        )
+    }
+
     /// RULEBOOK 1.124.0 §9 `leaveSlotIncreaseCheck`: changing one of your own records to a longer day has to fit the
     /// days left on My annual leave (`inputs`, the figures shown there). Nil when it fits, else the words that refuse it.
     static func slotIncreaseRefusal(

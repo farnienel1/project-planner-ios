@@ -66,7 +66,7 @@ final class PDFLayout149Tests: XCTestCase {
         XCTAssertEqual(document.pageCount, 1)
         let places = try [
             "COMPANY", "GENERATED", "TIMESHEET NO.", "VAT NUMBER", "Date / Project", "Wed 16 Sept", "Total timesheet amount",
-            "Rate change notes", "First note.", "Last note.",
+            "Notes", "First note.", "Last note.",
         ].map { try top($0, in: document) }
         XCTAssertEqual(places, places.sorted())
     }

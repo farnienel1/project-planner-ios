@@ -535,6 +535,7 @@ var ProjectPlannerCanonical = (() => {
     NO_CONNECTION_REASON: () => NO_CONNECTION_REASON,
     NO_LINE_MANAGER_HELP: () => NO_LINE_MANAGER_HELP,
     NO_LINE_MANAGER_LABEL: () => NO_LINE_MANAGER_LABEL,
+    NO_PROJECT_HOURS_TEXT: () => NO_PROJECT_HOURS_TEXT,
     OFFLINE_ACTIONS: () => OFFLINE_ACTIONS,
     OFFLINE_AVAILABILITIES: () => OFFLINE_AVAILABILITIES,
     OFFLINE_DELETE_CHANGED_MESSAGE: () => OFFLINE_DELETE_CHANGED_MESSAGE,
@@ -1166,6 +1167,7 @@ var ProjectPlannerCanonical = (() => {
     TIMESHEET_SIGNED_NOTICE_TITLE: () => TIMESHEET_SIGNED_NOTICE_TITLE,
     TIMESHEET_SIGNED_NOTICE_TYPE: () => TIMESHEET_SIGNED_NOTICE_TYPE,
     TIMESHEET_SIGNED_OFF_EXTRAS_MESSAGE: () => TIMESHEET_SIGNED_OFF_EXTRAS_MESSAGE,
+    TIMESHEET_SIGNED_OFF_PERSON_NOTE: () => TIMESHEET_SIGNED_OFF_PERSON_NOTE,
     TIMESHEET_SIGNED_PAY_CHANGED_NOTICE_MESSAGE: () => TIMESHEET_SIGNED_PAY_CHANGED_NOTICE_MESSAGE,
     TIMESHEET_SIGNED_UPDATED_NOTICE_MESSAGE: () => TIMESHEET_SIGNED_UPDATED_NOTICE_MESSAGE,
     TIMESHEET_SIGNED_UPDATED_NOTICE_TITLE: () => TIMESHEET_SIGNED_UPDATED_NOTICE_TITLE,
@@ -2111,6 +2113,7 @@ var ProjectPlannerCanonical = (() => {
     leavePersonPageLists: () => leavePersonPageLists,
     leavePersonRow: () => leavePersonRow,
     leavePhoneLists: () => leavePhoneLists,
+    leavePicksAfter: () => leavePicksAfter,
     leavePicksSummary: () => leavePicksSummary,
     leaveQueryPlan: () => leaveQueryPlan,
     leaveQueryValues: () => leaveQueryValues,
@@ -3249,6 +3252,7 @@ var ProjectPlannerCanonical = (() => {
     timesheetEntryReviewsAfterWrite: () => timesheetEntryReviewsAfterWrite,
     timesheetEntryRowsApplied: () => timesheetEntryRowsApplied,
     timesheetEntryRowsForSave: () => timesheetEntryRowsForSave,
+    timesheetEntryStartDayKey: () => timesheetEntryStartDayKey,
     timesheetEvidenceOwnerIds: () => timesheetEvidenceOwnerIds,
     timesheetEvidencePages: () => timesheetEvidencePages,
     timesheetExportEmailBatches: () => timesheetExportEmailBatches,
@@ -3604,6 +3608,7 @@ var ProjectPlannerCanonical = (() => {
     variationNumberTaken: () => variationNumberTaken,
     variationNumberTakenMessage: () => variationNumberTakenMessage,
     variationNumberValue: () => variationNumberValue,
+    variationOpenLineMessage: () => variationOpenLineMessage,
     variationParentIdForms: () => variationParentIdForms,
     variationParentName: () => variationParentName,
     variationPinnedMoveText: () => variationPinnedMoveText,
@@ -16134,6 +16139,23 @@ Replace the booking anyway?`,
     const text107 = variationHoursText;
     return operatives > 1 ? `${operatives} \xD7 ${text107(each)}h = ${text107(hours3)}h` : `${text107(hours3)}h`;
   }
+  var OPEN_LINE_WORDS = {
+    labour: "labour line",
+    material: "material",
+    custom: "custom item",
+    subcontractor: "sub contractor"
+  };
+  function variationOpenLineMessage(lines) {
+    for (const line of lines || []) {
+      const what = line && OPEN_LINE_WORDS[line.kind];
+      const name = text15(line?.name);
+      if (!what || !name && line.typed !== true) continue;
+      const hours3 = documentNumber(line.hours) ?? 0;
+      if (line.editing === true) return `The change to the ${what}${name ? ` (${name})` : ""} is not saved yet. Update it or cancel it first.`;
+      return `The ${what}${name ? ` (${name}${hours3 > 0 ? `, ${variationHoursText(hours3)} hrs` : ""})` : ""} is not added yet. Add it or clear it first.`;
+    }
+    return null;
+  }
   var VARIATION_STANDARD_TRADES = [
     "Electrician",
     "Approved electrician",
@@ -19741,10 +19763,11 @@ Replace the booking anyway?`,
     const what = cancellation ? "annual leave cancellation" : "annual leave";
     const prefix = cancellation ? "holidayCancellation" : "holidaySubmitted";
     const request = cancellation ? leaveCancellationRequestKeyPart(input.cancellationRequestedAtMs) : "";
+    const days = start === end ? `for ${start}` : `${start} \u2013 ${end}`;
     return {
       id: notificationDocumentId(`${prefix}|${holidayId.toUpperCase()}|${approver}${request}`),
       title: cancellation ? HOLIDAY_CANCELLATION_NOTICE_TITLE : HOLIDAY_REQUEST_NOTICE_TITLE,
-      message: `${name} requested ${what} ${start} \u2013 ${end}. Tap to review.`,
+      message: `${name} requested ${what} ${days}. Tap to review.`,
       dayKey: null,
       relatedId: holidayId
     };
@@ -23182,6 +23205,7 @@ Replace the booking anyway?`,
 
   // lib/canonical/timesheetBookingChanges.ts
   var SIGNED_TIMESHEET_CHANGED_MESSAGE = "One or more bookings have changed since you signed your timesheet. Please review and sign again, or speak to your line manager if something isn't correct.";
+  var TIMESHEET_SIGNED_OFF_PERSON_NOTE = "To change this timesheet, ask your line manager. Agreed changes appear on a new timesheet.";
   var SIGNED_TIMESHEET_CHANGED_LABEL = "Bookings changed since you signed";
   var SIGNED_TIMESHEET_CHANGED_STATUS = "Bookings changed \u2014 sign again";
   var SIGNED_TIMESHEET_CHANGED_REVIEWER_MESSAGE = "Bookings have changed since this timesheet was signed. It is back with the person to review and sign again; you can counter-sign once they have.";
@@ -27013,8 +27037,8 @@ Replace the booking anyway?`,
   // lib/canonical/rulebookStamp.ts
   function rulebookStamp() {
     return {
-      version: true ? "1.200.0" : "",
-      sha256: true ? "4942b6775851b67eecd788d95f0849ff9004b55661367963d8527976ab78046b" : ""
+      version: true ? "1.201.0" : "",
+      sha256: true ? "dfa460e916d2dcff50b5e6903744a2386de8a7807bc10bde3ee6cc42309748ca" : ""
     };
   }
   function rulebookVersionLabel(version) {
@@ -48237,24 +48261,48 @@ ${lines.map((line) => `\u2022 ${line}`).join("\n")}`] : [];
       for (const key11 of leaveRecordDayKeys(record26, balanceInput.timeZone, balanceInput.nonWorkingDayKeys)) taken.add(key11);
     }
     if (picks.some((pick) => taken.has(pick.dayKey))) return { refusal: LEAVE_REQUEST_DAY_TAKEN_MESSAGE, warning: null };
-    const years = /* @__PURE__ */ new Map();
-    for (const pick of [...picks].sort((a, b) => a.dayKey.localeCompare(b.dayKey))) {
-      const balance = annualLeaveBalance({ ...balanceInput, onDayKey: pick.dayKey, bookings: [...records] });
-      const entry = years.get(balance.yearKey) || { onDayKey: pick.dayKey, requested: 0 };
-      entry.requested += pickValue(pick.timeSlot);
-      years.set(balance.yearKey, entry);
-    }
-    for (const [, entry] of [...years.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
-      const balance = annualLeaveBalance({ ...balanceInput, onDayKey: entry.onDayKey, bookings: [...records] });
+    for (const { balance, requested } of pickedLeaveYears(picks, records, balanceInput)) {
       if (!balance.hasAllowance || balance.remaining == null) continue;
-      if (entry.requested > balance.remaining + EPSILON2) {
+      if (requested > balance.remaining + EPSILON2) {
         return {
           refusal: null,
-          warning: leaveAllowanceWarningText(leaveYearLabel(balance.startDayKey, balance.endDayKey), balance.remaining, entry.requested)
+          warning: leaveAllowanceWarningText(leaveYearLabel(balance.startDayKey, balance.endDayKey), balance.remaining, requested)
         };
       }
     }
     return { refusal: null, warning: null };
+  }
+  function pickedLeaveYears(picks, records, balanceInput) {
+    const years = /* @__PURE__ */ new Map();
+    for (const pick of [...picks].sort((a, b) => a.dayKey.localeCompare(b.dayKey))) {
+      const balance = annualLeaveBalance({ ...balanceInput, onDayKey: pick.dayKey, bookings: [...records] });
+      const entry = years.get(balance.yearKey) || { balance, requested: 0 };
+      entry.requested += pickValue(pick.timeSlot);
+      years.set(balance.yearKey, entry);
+    }
+    return [...years.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([, entry]) => entry);
+  }
+  function leavePicksAfter(input) {
+    const picks = (input?.picks || []).filter((pick) => pick && /^\d{4}-\d{2}-\d{2}$/.test(String(pick.dayKey)));
+    const records = (input?.records || []).filter(Boolean);
+    const balanceInput = input?.balance || {};
+    const years = pickedLeaveYears(picks, records, balanceInput);
+    if (years.length === 0) return { hasAllowance: false, text: null, over: false };
+    const allowed = years.filter(({ balance }) => balance.hasAllowance && balance.remaining != null);
+    const shown = allowed.length > 0 ? allowed : years;
+    const thisYear = annualLeaveBalance({ ...balanceInput, onDayKey: input.todayKey, bookings: [...records] }).yearKey;
+    const named = shown.some(({ balance }) => balance.yearKey !== thisYear);
+    const parts3 = shown.map(({ balance, requested }) => {
+      const raw = allowed.length > 0 ? balance.remaining - requested : balance.shownTaken + balance.shownPending + requested;
+      const after = Math.abs(raw) < EPSILON2 ? 0 : raw;
+      const figure = leaveAllowanceDaysText(after);
+      return { after, text: named ? `${figure} in ${leaveYearLabel(balance.startDayKey, balance.endDayKey)}` : figure };
+    });
+    return {
+      hasAllowance: allowed.length > 0,
+      text: parts3.map((part) => part.text).join(", "),
+      over: allowed.length > 0 && parts3.some((part) => part.after < -EPSILON2)
+    };
   }
   function leavePicksSummary(input) {
     const total = (Array.isArray(input?.picks) ? input.picks : []).filter(Boolean).reduce((sum, pick) => sum + pickValue(pick.timeSlot), 0);
@@ -51449,6 +51497,10 @@ Add: ${secondBookingTimeLabel(request)}?`
     if (Number.isNaN(probe.getTime()) || probe.getUTCDate() !== Number(match[3])) return null;
     return dateFromDayKeyInZone(match[0], timeZone).getTime();
   }
+  function timesheetEntryStartDayKey(input) {
+    if (input.todayKey > input.endDayKey) return input.endDayKey;
+    return input.todayKey < input.startDayKey ? input.startDayKey : input.todayKey;
+  }
   function timesheetEntryDraft(input) {
     const priceWork = input.kind === "priceWork";
     const typed = (value) => String(value ?? "").trim();
@@ -52131,7 +52183,7 @@ Add: ${secondBookingTimeLabel(request)}?`
   var TIMESHEET_DOCUMENT_PERIOD_LABEL = "TIMESHEET PERIOD";
   var TIMESHEET_DOCUMENT_PAYMENT_RUN_LABEL = "PAYMENT RUN";
   var TIMESHEET_DOCUMENT_EMPTY_MESSAGE = "No work entries were found for this timesheet period.";
-  var TIMESHEET_DOCUMENT_NOTES_TITLE = "Rate change notes";
+  var TIMESHEET_DOCUMENT_NOTES_TITLE = "Notes";
   var TIMESHEET_DOCUMENT_NO_RATE_TEXT = TIMESHEET_RATE_NOT_SET_TEXT;
   function timesheetDocument(input) {
     const meta = (label, value) => value ? { label, value } : null;
@@ -52856,6 +52908,7 @@ Add: ${secondBookingTimeLabel(request)}?`
     expenses: "\u{1F9FE}",
     paySummary: "\u{1F4B7}"
   };
+  var NO_PROJECT_HOURS_TEXT = "No project hours to list. PAYE people's normal days are not listed.";
   var fixed = (value) => value.toFixed(2);
   var hours2 = (value) => `${Math.round(value * 100) / 100}h`;
   function weeklyReportSections(data) {
@@ -52893,14 +52946,14 @@ Add: ${secondBookingTimeLabel(request)}?`
       });
     }
     if (data.projectGroups.length === 0) {
-      sections.push({ key: "project", title: "Project Breakdown", columns: projectHeaders, rows: [], empty: "No project bookings in this period" });
+      sections.push({ key: "project", title: "Project Breakdown", columns: projectHeaders, rows: [], empty: NO_PROJECT_HOURS_TEXT });
     }
     sections.push({
       key: "allProjects",
       title: "All Project Work",
       columns: ["", "Hours", "Paid days"],
       rows: [["All Project Work", hours2(data.allProjectHoursTotal ?? 0), fixed(data.allProjectWorkTotal)]],
-      empty: "No project bookings in this period",
+      empty: NO_PROJECT_HOURS_TEXT,
       tones: ["total"]
     });
     sections.push({

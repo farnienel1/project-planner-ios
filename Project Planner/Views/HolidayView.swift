@@ -1384,7 +1384,7 @@ struct HolidayView: View {
         return teamPeople.first { $0.operativeId == oid }
     }
 
-    private func teamBalance(for person: AnnualLeavePerson) -> (remaining: Double?, allowance: Double, taken: Double, hasAllowance: Bool, used: Double)? {
+    private func teamBalance(for person: AnnualLeavePerson, on day: Date = Date()) -> (remaining: Double?, allowance: Double, taken: Double, hasAllowance: Bool, used: Double)? {
         guard let user = teamUser(for: person) else { return nil }
         // Review r306 #2 / #9: no figure until this person's pay record and adjustments have loaded.
         let ownerIds = RulebookPeople.ownerIds(for: user, users: userStore.organizationUsers)
@@ -1397,7 +1397,7 @@ struct HolidayView: View {
             startMonth: user.annualLeaveYearStartMonth,
             endMonth: user.annualLeaveYearEndMonth,
             carriesOver: user.annualLeaveCarriesOver,
-            referenceDate: Date(),
+            referenceDate: day,
             calendar: calendar,
             annualLeaveEnabled: user.annualLeaveEnabled,
             orgDaysPerYear: org.daysPerYear,
@@ -1426,7 +1426,9 @@ struct HolidayView: View {
     }
 
     private func remainingAfterNote(for request: HolidayBooking, person: AnnualLeavePerson?) -> String? {
-        guard let person, let balance = teamBalance(for: person), balance.hasAllowance else { return nil }
+        // RULEBOOK 1.201.0 §9: the leave year the request is in, not today's.
+        let day = OrganizationRulebookContext.date(fromDayKey: request.startDayKey) ?? Date()
+        guard let person, let balance = teamBalance(for: person, on: day), balance.hasAllowance else { return nil }
         let days = AnnualLeaveDateFormat.leaveDays(request)
         // RULEBOOK 1.40.0: from `annualLeaveBalance.remaining`, which already takes pending requests off — approving a
         // pending request leaves it unchanged; accepting a cancellation gives the days back.
@@ -1834,6 +1836,18 @@ struct HolidayView: View {
         )
     }
 
+    /// The figure under the picked days (`leavePicksAfter`), from what `allowanceViolationForProposedSelection` reads.
+    private func remainingAfterSelection(_ startOfDays: Set<Date>) -> (text: String, over: Bool)? {
+        guard !startOfDays.isEmpty, let u = holidayProfileUser, !u.detailsNotReadHere, leaveFiguresLoaded(for: u) else { return nil }
+        return AnnualLeavePolicy.remainingAfter(
+            daySlots: Dictionary(startOfDays.map { day in
+                (day, selectedDaySlots[day] ?? selectedHolidayTimeSlot)
+            }, uniquingKeysWith: { first, _ in first }),
+            bookings: holidayStore.myBookings(account: u, operatives: operativeStore.allOperatives, operativeId: currentOperative?.id),
+            inputs: leaveAllowanceInputs(for: u)
+        )
+    }
+
     private var selectionAllowanceViolationMessage: String? {
         allowanceViolationForProposedSelection(selectedDates)
     }
@@ -1983,8 +1997,7 @@ struct HolidayView: View {
     private var submitButton: some View {
         let sorted = selectedDates.sorted()
         let total = sorted.reduce(0.0) { $0 + (selectedDaySlots[$1] ?? .fullDay).dayValue }
-        let showsRemaining = annualLeaveSummary?.hasAllowance == true
-        let remainingAfter = (annualLeaveSummary?.remainingDays ?? 0) - total
+        let remainingAfter = remainingAfterSelection(selectedDates)
         return VStack(alignment: .leading, spacing: 12) {
             if !sorted.isEmpty {
                 FlowDayChips(
@@ -2002,14 +2015,15 @@ struct HolidayView: View {
                     Text(AnnualLeaveDateFormat.dayCount(total))
                         .font(.headline)
                     Spacer()
-                    if showsRemaining {
+                    if let remainingAfter {
                         VStack(alignment: .trailing, spacing: 2) {
                             Text("Remaining after")
                                 .font(.caption)
                                 .foregroundStyle(AnnualLeavePalette.ink3)
-                            Text(AnnualLeavePolicy.formatAllowanceDays(remainingAfter))
+                            Text(remainingAfter.text)
                                 .font(.headline)
-                                .foregroundStyle(remainingAfter < -0.001 ? AnnualLeavePalette.red : AnnualLeavePalette.ink)
+                                .multilineTextAlignment(.trailing)
+                                .foregroundStyle(remainingAfter.over ? AnnualLeavePalette.red : AnnualLeavePalette.ink)
                         }
                     }
                 }

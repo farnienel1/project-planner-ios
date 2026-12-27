@@ -63,7 +63,7 @@ final class TimesheetPDFLayoutTests: XCTestCase {
         for lines in [1, 13] {
             let document = try makeDocument(currency: "GBP", notes: (1...4).map { "Note \($0): \(long)\($0)." }, lines: lines)
             let text = document.string ?? ""
-            XCTAssertTrue(text.contains("Rate change notes"))
+            XCTAssertTrue(text.contains("Notes"))
             for index in 1...4 { XCTAssertTrue(text.contains("End\(index)."), "note \(index) is whole with \(lines) lines") }
         }
     }

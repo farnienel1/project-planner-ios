@@ -54,3 +54,39 @@ extension CanonicalBusinessEngine {
     nonisolated static let appCheckHeader: String =
         constant("APP_CHECK_HEADER", as: String.self) ?? "X-Firebase-AppCheck"
 }
+
+// MARK: - RULEBOOK 1.201.0
+
+/// A box of the variation form that holds a line not added yet, as `variationOpenLineMessage` takes it.
+nonisolated struct VariationOpenLine {
+    let kind: String
+    let name: String
+    /// Something but the name was typed (a cost, a quantity, a description).
+    var typed = false
+    var hours: Double = 0
+    /// A line that is on the variation already is being changed.
+    var editing = false
+}
+
+extension CanonicalBusinessEngine {
+    /// `variationOpenLineMessage(lines)`: what Save says, and it saves nothing, while a line was typed but not added.
+    nonisolated static func variationOpenLineMessage(_ lines: [VariationOpenLine]) -> String? {
+        guard !lines.isEmpty else { return nil }
+        let rows = lines.map { line -> [String: Any] in
+            ["kind": line.kind, "name": line.name, "typed": line.typed, "hours": line.hours.isFinite ? line.hours : 0, "editing": line.editing]
+        }
+        return callJSON("variationOpenLineMessage", arguments: [rows]) as? String
+    }
+
+    /// Under the person's own signed-off timesheet.
+    nonisolated static let timesheetSignedOffPersonNote: String =
+        constant("TIMESHEET_SIGNED_OFF_PERSON_NOTE", as: String.self)
+        ?? "To change this timesheet, ask your line manager. Agreed changes appear on a new timesheet."
+
+    /// `timesheetEntryStartDayKey`: today where the timesheet covers it, else its last day (its first before it begins).
+    nonisolated static func timesheetEntryStartDay(start: Date, end: Date, today: Date = Date()) -> Date {
+        let input = ["todayKey": dayKey(for: today), "startDayKey": dayKey(for: start), "endDayKey": dayKey(for: end)]
+        guard let key = callJSON("timesheetEntryStartDayKey", arguments: [input]) as? String, key != input["todayKey"] else { return today }
+        return OrganizationRulebookContext.date(fromDayKey: key) ?? today
+    }
+}

@@ -383,6 +383,25 @@ extension CanonicalBusinessEngine {
         return answer?["warning"] as? String
     }
 
+    /// RULEBOOK 1.201.0 §9 `leavePicksAfter`: the figure after "Remaining after" by the leave year the picked days are in
+    /// (it was today's), so it and the warning above are one sum. Nil without an allowance or an answer.
+    nonisolated static func leaveRemainingAfterPicks(
+        picks: [(dayKey: String, timeSlot: String)],
+        records: [CanonicalLeaveBooking],
+        balance: AnnualLeaveAllowanceInputs,
+        todayKey: String = CanonicalBusinessEngine.dayKey(for: Date()),
+        timeZone: String = OrganizationRulebookContext.timeZoneIdentifier
+    ) -> (text: String, over: Bool)? {
+        let answer = callJSON("leavePicksAfter", arguments: [[
+            "picks": picks.map { ["dayKey": $0.dayKey, "timeSlot": $0.timeSlot] },
+            "records": records.map(leaveBookingJSON),
+            "balance": balance.json(timeZone: timeZone),
+            "todayKey": todayKey,
+        ] as [String: Any]]) as? [String: Any]
+        guard answer?["hasAllowance"] as? Bool == true, let text = answer?["text"] as? String else { return nil }
+        return (text, answer?["over"] as? Bool == true)
+    }
+
     /// RULEBOOK 1.124.0 §9 `leaveSlotIncreaseCheck`: the words that refuse changing `record` to a longer day than the
     /// days left; nil when it fits.
     nonisolated static func leaveSlotIncreaseCheck(

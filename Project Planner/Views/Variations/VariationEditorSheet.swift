@@ -267,6 +267,8 @@ struct VariationEditorSheet: View {
     @State private var catalogueRecords: [CanonicalBusinessEngine.CanonicalMaterialRecord] = []
     @State private var catalogueSearchGeneration = 0
     @State private var errorMessage: String?
+    /// Save was pressed while a line was typed but not added: it is named above Save until it is added or cleared.
+    @State private var saveStopped = false
     /// RULEBOOK 1.25.0 §24: shown when evidence is removed from the list but its file is kept (`FILE_KEPT_ON_REMOVE_COPY`).
     @State private var evidenceNotice: String?
     @State private var isSaving = false
@@ -380,6 +382,35 @@ struct VariationEditorSheet: View {
     }
     private var canSave: Bool {
         !heading.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isSaving
+    }
+    /// RULEBOOK 1.201.0 §22 `variationOpenLineMessage`: Save left out a line that was typed, not added. A line opened with
+    /// the cog and not changed is not one.
+    private var openLineMessage: String? {
+        func typedText(_ text: String) -> Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        var open: [VariationOpenLine] = []
+        let crew = labourComposer
+        let storedLabour = labour.first { $0.id == crew.editId }
+        if crew.isOpen, !(storedLabour.map { $0.trade == crew.trade && $0.operatives == crew.operatives && $0.hoursEach == crew.hoursEach } ?? false) {
+            open.append(VariationOpenLine(kind: "labour", name: crew.trade, hours: crew.total ?? 0, editing: storedLabour != nil))
+        }
+        let material = materialComposer
+        let storedMaterial = materials.first { $0.id == material.editId }
+        if !(storedMaterial.map { $0.name == material.name && $0.quantity == material.quantity && $0.unit == material.unit } ?? false) {
+            open.append(VariationOpenLine(kind: "material", name: material.name, typed: typedText(material.quantity), editing: storedMaterial != nil))
+        }
+        let custom = customComposer
+        let storedCustom = customLines.first { $0.id == custom.id }
+        if custom != storedCustom {
+            let typed = typedText(custom.description) || typedText(custom.cost)
+            open.append(VariationOpenLine(kind: "custom", name: custom.name, typed: typed, editing: storedCustom != nil))
+        }
+        let firm = subcontractorComposer
+        let storedFirm = subcontractorLines.first { $0.id == firm.id }
+        if firm != storedFirm {
+            let typed = typedText(firm.quoteNumber) || typedText(firm.cost)
+            open.append(VariationOpenLine(kind: "subcontractor", name: firm.name, typed: typed, editing: storedFirm != nil))
+        }
+        return CanonicalBusinessEngine.variationOpenLineMessage(open)
     }
     private var hourPresets: [(label: String, hours: Double)] {
         // RULEBOOK 1.181.0 §22 `variationHourShortcuts`: from the working hours in effect today. None when the rulebook did
@@ -1393,6 +1424,14 @@ struct VariationEditorSheet: View {
                 footerPill("\(materials.count) material\(materials.count == 1 ? "" : "s")", on: !materials.isEmpty)
                 footerPill("\(evidence.count) evidence file\(evidence.count == 1 ? "" : "s")", on: !evidence.isEmpty)
             }
+            if saveStopped, let openLineMessage {
+                Text(openLineMessage)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(VariationFormColors.red)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("variationEditor.openLine")
+            }
             Button {
                 Task { await save() }
             } label: {
@@ -2027,6 +2066,11 @@ struct VariationEditorSheet: View {
 
     private func save() async {
         guard canSave else { return }
+        saveStopped = openLineMessage != nil
+        guard !saveStopped else {
+            Feedback.saved(false)
+            return
+        }
         // RULEBOOK 1.168.0 (point 47): a new variation needs a connection, so two people never get the same number. What was
         // typed stays on the page. An edit can still wait for the signal.
         if voNumberEditable, !OfflinePolicy.isEnabled(.createVariation, isOnline: smartCache.isOnline) {
