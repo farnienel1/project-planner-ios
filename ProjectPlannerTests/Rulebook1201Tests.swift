@@ -44,19 +44,30 @@ final class Rulebook1201Tests: XCTestCase {
 
     func testANewLineStartsOnADayOfItsTimesheet() throws {
         func day(_ key: String) throws -> Date { try XCTUnwrap(OrganizationRulebookContext.date(fromDayKey: key)) }
-        let start = try day("2026-12-01"), end = try day("2026-12-15")
-        func first(_ today: String) throws -> String {
-            CanonicalBusinessEngine.dayKey(for: CanonicalBusinessEngine.timesheetEntryStartDay(start: start, end: end, today: try day(today)))
+        let sheet = (1...15).map { String(format: "2026-12-%02d", $0) }
+        func first(_ today: String, _ days: [String]? = nil) throws -> String {
+            CanonicalBusinessEngine.dayKey(for: CanonicalBusinessEngine.timesheetEntryStartDay(dayKeys: days ?? sheet, today: try day(today)))
         }
         XCTAssertEqual(try first("2026-12-10"), "2026-12-10")
         XCTAssertEqual(try first("2026-12-27"), "2026-12-15")
         XCTAssertEqual(try first("2026-11-20"), "2026-12-01")
+        // PAYE since the 10th: a PAYE day pays nothing on a timesheet.
+        XCTAssertEqual(try first("2026-12-12", Array(sheet.prefix(9))), "2026-12-09")
+        XCTAssertEqual(try first("2026-12-12", []), "2026-12-12")
     }
 
-    func testTheWordsUnderTheOwnSignedOffTimesheet() {
-        XCTAssertEqual(
-            CanonicalBusinessEngine.timesheetSignedOffPersonNote,
-            "To change this timesheet, ask your line manager. Agreed changes appear on a new timesheet."
-        )
+    /// What the pages must keep doing, read from their source as the other guard tests do.
+    func testThePagesAskTheRulebook() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        func source(_ path: String) throws -> String {
+            try String(contentsOf: root.appendingPathComponent(path), encoding: .utf8)
+        }
+        let editor = try source("Project Planner/Views/Variations/VariationEditorSheet.swift")
+        XCTAssertTrue(editor.contains("saveStopped = openLineMessage != nil\n        guard !saveStopped else {"))
+        XCTAssertTrue(editor.contains("if customComposer.id == removed.id { customComposer = Self.freshCustom }"))
+        XCTAssertTrue(editor.contains("if subcontractorComposer.id == removed.id { subcontractorComposer = Self.freshSubcontractor }"))
+        let sheets = try source("Project Planner/Views/InvoicingView.swift")
+        XCTAssertEqual(sheets.components(separatedBy: "Entry?, sheetDays: sheetDays) {").count, 5)
+        XCTAssertFalse(sheets.contains("please go to the signed off timesheets page, export it"))
     }
 }

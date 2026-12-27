@@ -1303,6 +1303,8 @@ struct VariationEditorSheet: View {
     private func removeCustomLine(_ line: CustomLineDraft) {
         guard let index = customLines.firstIndex(where: { $0.id == line.id }) else { return }
         let removed = customLines.remove(at: index)
+        // Removed while it was open: its box empties, as a labour line's and a material's do, so Save does not name it.
+        if customComposer.id == removed.id { customComposer = Self.freshCustom }
         showUndo("\(removed.name) removed") {
             customLines.insert(removed, at: min(index, customLines.count))
         }
@@ -1311,6 +1313,7 @@ struct VariationEditorSheet: View {
     private func removeSubcontractorLine(_ line: SubcontractorLineDraft) {
         guard let index = subcontractorLines.firstIndex(where: { $0.id == line.id }) else { return }
         let removed = subcontractorLines.remove(at: index)
+        if subcontractorComposer.id == removed.id { subcontractorComposer = Self.freshSubcontractor }
         showUndo("\(removed.name) removed") {
             subcontractorLines.insert(removed, at: min(index, subcontractorLines.count))
         }
@@ -1452,6 +1455,10 @@ struct VariationEditorSheet: View {
                 .font(.system(size: 12))
                 .foregroundStyle(VariationFormColors.ink3)
                 .multilineTextAlignment(.center)
+        }
+        // Added or cleared: the next line that is typed is not named before Save is pressed again.
+        .onChange(of: saveStopped ? openLineMessage : nil) { _, message in
+            if message == nil { saveStopped = false }
         }
         .padding(.horizontal, 14)
         .padding(.top, 10)

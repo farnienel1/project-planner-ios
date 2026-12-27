@@ -1167,7 +1167,6 @@ var ProjectPlannerCanonical = (() => {
     TIMESHEET_SIGNED_NOTICE_TITLE: () => TIMESHEET_SIGNED_NOTICE_TITLE,
     TIMESHEET_SIGNED_NOTICE_TYPE: () => TIMESHEET_SIGNED_NOTICE_TYPE,
     TIMESHEET_SIGNED_OFF_EXTRAS_MESSAGE: () => TIMESHEET_SIGNED_OFF_EXTRAS_MESSAGE,
-    TIMESHEET_SIGNED_OFF_PERSON_NOTE: () => TIMESHEET_SIGNED_OFF_PERSON_NOTE,
     TIMESHEET_SIGNED_PAY_CHANGED_NOTICE_MESSAGE: () => TIMESHEET_SIGNED_PAY_CHANGED_NOTICE_MESSAGE,
     TIMESHEET_SIGNED_UPDATED_NOTICE_MESSAGE: () => TIMESHEET_SIGNED_UPDATED_NOTICE_MESSAGE,
     TIMESHEET_SIGNED_UPDATED_NOTICE_TITLE: () => TIMESHEET_SIGNED_UPDATED_NOTICE_TITLE,
@@ -23205,7 +23204,6 @@ Replace the booking anyway?`,
 
   // lib/canonical/timesheetBookingChanges.ts
   var SIGNED_TIMESHEET_CHANGED_MESSAGE = "One or more bookings have changed since you signed your timesheet. Please review and sign again, or speak to your line manager if something isn't correct.";
-  var TIMESHEET_SIGNED_OFF_PERSON_NOTE = "To change this timesheet, ask your line manager. Agreed changes appear on a new timesheet.";
   var SIGNED_TIMESHEET_CHANGED_LABEL = "Bookings changed since you signed";
   var SIGNED_TIMESHEET_CHANGED_STATUS = "Bookings changed \u2014 sign again";
   var SIGNED_TIMESHEET_CHANGED_REVIEWER_MESSAGE = "Bookings have changed since this timesheet was signed. It is back with the person to review and sign again; you can counter-sign once they have.";
@@ -27038,7 +27036,7 @@ Replace the booking anyway?`,
   function rulebookStamp() {
     return {
       version: true ? "1.201.0" : "",
-      sha256: true ? "dfa460e916d2dcff50b5e6903744a2386de8a7807bc10bde3ee6cc42309748ca" : ""
+      sha256: true ? "041a48094e3809a6e5f05dad25599cc65ab2cb6f0863141de5d8a36098e704f7" : ""
     };
   }
   function rulebookVersionLabel(version) {
@@ -44339,7 +44337,7 @@ Replace the booking anyway?`,
     return `${stopped}${/[.!?]$/.test(stopped) ? "" : "."} Already saved: ${names.join("; ")}.${unknown ? "" : " The rest were not saved."}`;
   }
   function whyNotSaved(message) {
-    return text71(message).replace(/\s*—\s*nothing was saved\.?/i, ".").replace(/\s*Nothing was saved\.?/i, "").trim().replace(/(^|:)$/, (end) => `${end ? ": " : ""}${BOOKING_NOT_SAVED_MESSAGE}`);
+    return text71(message).replace(/\s*—\s*nothing was saved\.?/gi, ".").replace(/\s*Nothing was saved\.?/gi, "").trim().replace(/(^|:)$/, (end) => `${end ? ": " : ""}${BOOKING_NOT_SAVED_MESSAGE}`);
   }
   function refusedText(refused2, partly) {
     const reasons = /* @__PURE__ */ new Map();
@@ -51498,8 +51496,8 @@ Add: ${secondBookingTimeLabel(request)}?`
     return dateFromDayKeyInZone(match[0], timeZone).getTime();
   }
   function timesheetEntryStartDayKey(input) {
-    if (input.todayKey > input.endDayKey) return input.endDayKey;
-    return input.todayKey < input.startDayKey ? input.startDayKey : input.todayKey;
+    const days = (Array.isArray(input?.dayKeys) ? input.dayKeys : []).filter((key11) => /^\d{4}-\d{2}-\d{2}$/.test(String(key11))).sort();
+    return days.filter((key11) => key11 <= input.todayKey).pop() ?? days[0] ?? input.todayKey;
   }
   function timesheetEntryDraft(input) {
     const priceWork = input.kind === "priceWork";

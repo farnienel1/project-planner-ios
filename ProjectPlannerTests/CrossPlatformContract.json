@@ -236128,18 +236128,48 @@
       "function": "timesheetEntryStartDayKey",
       "name": "today is on the sheet",
       "input": {
-        "startDayKey": "2026-12-01",
-        "endDayKey": "2026-12-15",
-        "todayKey": "2026-12-15"
+        "dayKeys": [
+          "2026-12-01",
+          "2026-12-02",
+          "2026-12-03",
+          "2026-12-04",
+          "2026-12-05",
+          "2026-12-06",
+          "2026-12-07",
+          "2026-12-08",
+          "2026-12-09",
+          "2026-12-10",
+          "2026-12-11",
+          "2026-12-12",
+          "2026-12-13",
+          "2026-12-14",
+          "2026-12-15"
+        ],
+        "todayKey": "2026-12-12"
       },
-      "expected": "2026-12-15"
+      "expected": "2026-12-12"
     },
     {
       "function": "timesheetEntryStartDayKey",
       "name": "an earlier sheet: its last day",
       "input": {
-        "startDayKey": "2026-12-01",
-        "endDayKey": "2026-12-15",
+        "dayKeys": [
+          "2026-12-01",
+          "2026-12-02",
+          "2026-12-03",
+          "2026-12-04",
+          "2026-12-05",
+          "2026-12-06",
+          "2026-12-07",
+          "2026-12-08",
+          "2026-12-09",
+          "2026-12-10",
+          "2026-12-11",
+          "2026-12-12",
+          "2026-12-13",
+          "2026-12-14",
+          "2026-12-15"
+        ],
         "todayKey": "2026-12-27"
       },
       "expected": "2026-12-15"
@@ -236148,11 +236178,82 @@
       "function": "timesheetEntryStartDayKey",
       "name": "a sheet that has not begun: its first day",
       "input": {
-        "startDayKey": "2026-12-01",
-        "endDayKey": "2026-12-15",
+        "dayKeys": [
+          "2026-12-01",
+          "2026-12-02",
+          "2026-12-03",
+          "2026-12-04",
+          "2026-12-05",
+          "2026-12-06",
+          "2026-12-07",
+          "2026-12-08",
+          "2026-12-09",
+          "2026-12-10",
+          "2026-12-11",
+          "2026-12-12",
+          "2026-12-13",
+          "2026-12-14",
+          "2026-12-15"
+        ],
         "todayKey": "2026-11-30"
       },
       "expected": "2026-12-01"
+    },
+    {
+      "function": "timesheetEntryStartDayKey",
+      "name": "PAYE since the 10th: the last day that counts",
+      "input": {
+        "dayKeys": [
+          "2026-12-01",
+          "2026-12-02",
+          "2026-12-03",
+          "2026-12-04",
+          "2026-12-05",
+          "2026-12-06",
+          "2026-12-07",
+          "2026-12-08",
+          "2026-12-09"
+        ],
+        "todayKey": "2026-12-12"
+      },
+      "expected": "2026-12-09"
+    },
+    {
+      "function": "timesheetEntryStartDayKey",
+      "name": "self-employed from the 10th, today before it: the first day that counts",
+      "input": {
+        "dayKeys": [
+          "2026-12-10",
+          "2026-12-11",
+          "2026-12-12",
+          "2026-12-13",
+          "2026-12-14",
+          "2026-12-15"
+        ],
+        "todayKey": "2026-12-05"
+      },
+      "expected": "2026-12-10"
+    },
+    {
+      "function": "timesheetEntryStartDayKey",
+      "name": "no day counts: today",
+      "input": {
+        "dayKeys": [],
+        "todayKey": "2026-12-12"
+      },
+      "expected": "2026-12-12"
+    },
+    {
+      "function": "partialSaveMessage",
+      "name": "two reasons, one saved: never \"nothing was saved\"",
+      "input": null,
+      "args": [
+        "Ben: Not replaced. Nothing was saved. Cy: Not read — nothing was saved.",
+        [
+          "Ann"
+        ]
+      ],
+      "expected": "Ben: Not replaced. Cy: Not read. Already saved: Ann. The rest were not saved."
     },
     {
       "function": "formerPersonLinkWriteFields",

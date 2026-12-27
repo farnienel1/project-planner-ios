@@ -78,15 +78,12 @@ extension CanonicalBusinessEngine {
         return callJSON("variationOpenLineMessage", arguments: [rows]) as? String
     }
 
-    /// Under the person's own signed-off timesheet.
-    nonisolated static let timesheetSignedOffPersonNote: String =
-        constant("TIMESHEET_SIGNED_OFF_PERSON_NOTE", as: String.self)
-        ?? "To change this timesheet, ask your line manager. Agreed changes appear on a new timesheet."
-
-    /// `timesheetEntryStartDayKey`: today where the timesheet covers it, else its last day (its first before it begins).
-    nonisolated static func timesheetEntryStartDay(start: Date, end: Date, today: Date = Date()) -> Date {
-        let input = ["todayKey": dayKey(for: today), "startDayKey": dayKey(for: start), "endDayKey": dayKey(for: end)]
-        guard let key = callJSON("timesheetEntryStartDayKey", arguments: [input]) as? String, key != input["todayKey"] else { return today }
+    /// `timesheetEntryStartDayKey`: `dayKeys` are the days that count on the person's timesheet. Today, else the last of
+    /// them before today, else the first.
+    nonisolated static func timesheetEntryStartDay(dayKeys: [String], today: Date = Date()) -> Date {
+        let todayKey = dayKey(for: today)
+        let input: [String: Any] = ["todayKey": todayKey, "dayKeys": dayKeys]
+        guard let key = callJSON("timesheetEntryStartDayKey", arguments: [input]) as? String, key != todayKey else { return today }
         return OrganizationRulebookContext.date(fromDayKey: key) ?? today
     }
 }

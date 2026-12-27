@@ -3246,6 +3246,11 @@ struct MyTimesheetView: View {
         )
     }
 
+    /// RULEBOOK 1.201.0 §8 `timesheetEntryStartDayKey`: the days that count on this timesheet; a new line starts on one.
+    private var sheetDays: [String]? {
+        userStore.displayUser.flatMap { TimesheetTotalsSource.timesheetDays(for: $0, period: week.start...week.end) }
+    }
+
     private var weekInvoicePeriod: InvoicePeriodOption {
         InvoicePeriodOption(
             id: "timesheet-\(Int(week.start.timeIntervalSince1970))",
@@ -4127,13 +4132,6 @@ struct MyTimesheetView: View {
                    TimesheetApprovalPolicy.isTimesheetFullyApproved(draft: draft, user: currentUser),
                    // RULEBOOK 1.47.0 §8: no invoice from a reopened sheet's stale snapshot.
                    CanonicalBusinessEngine.signedTimesheetActions(bookingChange).mayGenerateInvoice {
-                    if TimesheetApprovalPolicy.requiresLineManagerCounterSign(for: currentUser) {
-                        // RULEBOOK 1.201.0 §8: the person asks their line manager; the exported timesheets tab is not theirs.
-                        Text(CanonicalBusinessEngine.timesheetSignedOffPersonNote)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
                     InvoiceTaxIdsOption(subject: currentUser, isOn: $includeTaxIds)
                     Button {
                         beginInvoiceGeneration(for: currentUser)
@@ -4336,7 +4334,7 @@ struct MyTimesheetView: View {
         }
         .sheet(isPresented: $showPriceWorkSheet) {
             NavigationStack {
-                TimesheetMoneyEntrySheet(mode: .priceWork, editing: nil as TimesheetPriceWorkEntry?, sheet: week) { (entry: TimesheetPriceWorkEntry) async -> String? in
+                TimesheetMoneyEntrySheet(mode: .priceWork, editing: nil as TimesheetPriceWorkEntry?, sheetDays: sheetDays) { (entry: TimesheetPriceWorkEntry) async -> String? in
                     await applyEntryChange { $0.priceWorkEntries.append(entry) }
                 }
                 .environmentObject(userStore)
@@ -4346,7 +4344,7 @@ struct MyTimesheetView: View {
         }
         .sheet(isPresented: $showExpenseSheet) {
             NavigationStack {
-                TimesheetMoneyEntrySheet(mode: .expense, editing: nil as TimesheetExpenseEntry?, sheet: week) { (entry: TimesheetExpenseEntry) async -> String? in
+                TimesheetMoneyEntrySheet(mode: .expense, editing: nil as TimesheetExpenseEntry?, sheetDays: sheetDays) { (entry: TimesheetExpenseEntry) async -> String? in
                     await applyEntryChange { $0.expenseEntries.append(entry) }
                 }
                 .environmentObject(userStore)
@@ -4414,7 +4412,7 @@ struct MyTimesheetView: View {
         }
         .sheet(isPresented: $showLatePriceWorkSheet) {
             NavigationStack {
-                TimesheetMoneyEntrySheet(mode: .priceWork, editing: nil as TimesheetPriceWorkEntry?, sheet: week) { (entry: TimesheetPriceWorkEntry) async -> String? in
+                TimesheetMoneyEntrySheet(mode: .priceWork, editing: nil as TimesheetPriceWorkEntry?, sheetDays: sheetDays) { (entry: TimesheetPriceWorkEntry) async -> String? in
                     let late = TimesheetLateExtrasSupport.lateExtra(from: entry, id: UUID().uuidString)
                     return await applyLateExtraChange { $0.append(late) }
                 }
@@ -4425,7 +4423,7 @@ struct MyTimesheetView: View {
         }
         .sheet(isPresented: $showLateExpenseSheet) {
             NavigationStack {
-                TimesheetMoneyEntrySheet(mode: .expense, editing: nil as TimesheetExpenseEntry?, sheet: week) { (entry: TimesheetExpenseEntry) async -> String? in
+                TimesheetMoneyEntrySheet(mode: .expense, editing: nil as TimesheetExpenseEntry?, sheetDays: sheetDays) { (entry: TimesheetExpenseEntry) async -> String? in
                     let late = TimesheetLateExtrasSupport.lateExtra(from: entry, id: UUID().uuidString)
                     return await applyLateExtraChange { $0.append(late) }
                 }
@@ -9819,28 +9817,22 @@ private struct TimesheetMoneyEntrySheet: View {
             .map { $0 }
     }
 
-    init(mode: Mode, editing: TimesheetExpenseEntry? = nil, sheet: WeekRange? = nil, onSave: @escaping (TimesheetExpenseEntry) async -> String?) {
+    init(mode: Mode, editing: TimesheetExpenseEntry? = nil, sheetDays: [String]? = nil, onSave: @escaping (TimesheetExpenseEntry) async -> String?) {
         self.mode = mode
         self.editingExpense = editing
         self.editingPriceWork = nil
         self.onSaveExpense = onSave
         self.onSavePriceWork = { _ in nil }
-        _date = State(initialValue: Self.firstDay(on: sheet))
+        _date = State(initialValue: CanonicalBusinessEngine.timesheetEntryStartDay(dayKeys: sheetDays ?? []))
     }
 
-    init(mode: Mode, editing: TimesheetPriceWorkEntry? = nil, sheet: WeekRange? = nil, onSave: @escaping (TimesheetPriceWorkEntry) async -> String?) {
+    init(mode: Mode, editing: TimesheetPriceWorkEntry? = nil, sheetDays: [String]? = nil, onSave: @escaping (TimesheetPriceWorkEntry) async -> String?) {
         self.mode = mode
         self.editingExpense = nil
         self.editingPriceWork = editing
         self.onSaveExpense = { _ in nil }
         self.onSavePriceWork = onSave
-        _date = State(initialValue: Self.firstDay(on: sheet))
-    }
-
-    /// RULEBOOK 1.201.0 §8 `timesheetEntryStartDayKey`: a new line starts on a day of the timesheet it is added to.
-    private static func firstDay(on sheet: WeekRange?) -> Date {
-        guard let sheet else { return Date() }
-        return CanonicalBusinessEngine.timesheetEntryStartDay(start: sheet.start, end: sheet.end)
+        _date = State(initialValue: CanonicalBusinessEngine.timesheetEntryStartDay(dayKeys: sheetDays ?? []))
     }
 
     /// RULEBOOK 1.30.1 `priceWorkJobNumberError`: price work only (an expense's job number stays optional).
