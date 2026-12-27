@@ -1040,8 +1040,9 @@ struct WholesalerEditorSheet: View {
     @State private var accountNumber = ""
     @State private var contacts: [WholesalerContact] = []
     @State private var isSaving = false
-    /// Why the save was refused: the wholesaler was deleted on another device.
-    @State private var refusal: String?
+    /// Why the save or the delete did not go through; what was typed stays.
+    @State private var saveRefusal: String?
+    @State private var deleteRefusal: String?
     @State private var showingDeleteConfirmation = false
 
     private var isEdit: Bool {
@@ -1053,12 +1054,6 @@ struct WholesalerEditorSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    if let refusal {
-                        Text(refusal)
-                            .font(.footnote)
-                            .foregroundStyle(PPColor.danger)
-                            .accessibilityIdentifier("wholesalerEditor.refusal")
-                    }
                     sectionHeader("WHOLESALER DETAILS")
                     VStack(spacing: 0) {
                         editorField(icon: "building.2.fill", tint: WholesalersTheme.chipIndigoBg, label: "Name", text: $name, required: true)
@@ -1150,6 +1145,19 @@ struct WholesalerEditorSheet: View {
                     .accessibilityIdentifier("wholesalerEditor.delete2")
             } message: {
                 Text("Are you sure you want to delete \(name)? This cannot be undone.")
+            }
+            // As on Edit Client: Save is at the top of the sheet and Delete at the bottom, so a line in it could be out of sight.
+            .alert("Not deleted", isPresented: Binding(get: { deleteRefusal != nil }, set: { if !$0 { deleteRefusal = nil } })) {
+                Button("OK", role: .cancel) { deleteRefusal = nil }
+                    .accessibilityIdentifier("wholesalerEditor.notDeletedOk")
+            } message: {
+                Text(deleteRefusal ?? "")
+            }
+            .alert("Not saved", isPresented: Binding(get: { saveRefusal != nil }, set: { if !$0 { saveRefusal = nil } })) {
+                Button("OK", role: .cancel) { saveRefusal = nil }
+                    .accessibilityIdentifier("wholesalerEditor.notSavedOk")
+            } message: {
+                Text(saveRefusal ?? "")
             }
         }
     }
@@ -1291,10 +1299,20 @@ struct WholesalerEditorSheet: View {
         .overlay(Divider(), alignment: .bottom)
     }
 
+    static let notDeletedMessage = "Could not delete this wholesaler. Try again."
+
+    /// The words of a save that failed: the rulebook's own (deleted on another device, no name), else the website's.
+    static func saveRefusal(_ error: Error?) -> String {
+        if let error, error is RecordDeletedElsewhereError || (error as NSError).domain == "WholesalerNotSaved" {
+            return error.localizedDescription
+        }
+        return "Could not save this wholesaler. Try again."
+    }
+
     private func save() async {
         guard canSave else { return }
         isSaving = true
-        refusal = nil
+        saveRefusal = nil
         ensurePrimary()
         let trimmedContacts = contacts.filter {
             !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -1319,7 +1337,11 @@ struct WholesalerEditorSheet: View {
         item.updatedAt = Date()
 
         guard let organizationId = firebaseBackend.currentOrganization?.firestoreDocumentId else {
-            await MainActor.run { isSaving = false }
+            await MainActor.run {
+                isSaving = false
+                saveRefusal = Self.saveRefusal(nil)
+                Feedback.saved(false)
+            }
             return
         }
         do {
@@ -1334,7 +1356,7 @@ struct WholesalerEditorSheet: View {
         } catch {
             await MainActor.run {
                 isSaving = false
-                if error is RecordDeletedElsewhereError { refusal = RecordDeletedElsewhereError.message }
+                saveRefusal = Self.saveRefusal(error)
                 Feedback.saved(false)
             }
         }
@@ -1342,7 +1364,11 @@ struct WholesalerEditorSheet: View {
 
     private func deleteWholesaler() async {
         guard case .edit(let w) = mode else { return }
-        guard let organizationId = firebaseBackend.currentOrganization?.firestoreDocumentId else { return }
+        guard let organizationId = firebaseBackend.currentOrganization?.firestoreDocumentId else {
+            deleteRefusal = Self.notDeletedMessage
+            Feedback.saved(false)
+            return
+        }
         do {
             try await firebaseBackend.deleteWholesaler(wholesalerId: w.id, organizationId: organizationId)
             await MainActor.run {
@@ -1353,6 +1379,7 @@ struct WholesalerEditorSheet: View {
             }
         } catch {
             print("Delete wholesaler failed: \(error)")
+            deleteRefusal = Self.notDeletedMessage
             Feedback.saved(false)
         }
     }

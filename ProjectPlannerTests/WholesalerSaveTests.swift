@@ -126,4 +126,26 @@ final class WholesalerSaveTests: XCTestCase {
         item.contacts[0].phone = ""
         XCTAssertEqual(try rows(saveFields(item, stored: stored))[0]["phone"] as? String, "")
     }
+
+    /// A refused save or delete is said in the website's words; the rulebook's own words stay.
+    func testARefusedSaveOrDeleteIsSaid() throws {
+        let noRight = NSError(domain: "FIRFirestoreErrorDomain", code: 7)
+        XCTAssertEqual(WholesalerEditorSheet.saveRefusal(noRight), "Could not save this wholesaler. Try again.")
+        XCTAssertEqual(WholesalerEditorSheet.notDeletedMessage, "Could not delete this wholesaler. Try again.")
+        XCTAssertEqual(
+            WholesalerEditorSheet.saveRefusal(RecordDeletedElsewhereError(collection: "wholesalers", documentId: "TEST-W1")),
+            RecordDeletedElsewhereError.message
+        )
+        let noName = NSError(domain: "WholesalerNotSaved", code: 0, userInfo: [NSLocalizedDescriptionKey: "TEST-Add a name."])
+        XCTAssertEqual(WholesalerEditorSheet.saveRefusal(noName), "TEST-Add a name.")
+
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let screen = try String(contentsOf: root.appendingPathComponent("Project Planner/Views/WholesalersRevampViews.swift"), encoding: .utf8)
+        for (function, words) in [("private func save() async {", "saveRefusal = Self.saveRefusal(error)"),
+                                  ("private func deleteWholesaler() async {", "deleteRefusal = Self.notDeletedMessage")] {
+            let body = String(try XCTUnwrap(AddUserSavedDataGuardTests.declaration(startingAt: function, in: screen)))
+            let failed = try XCTUnwrap(body.range(of: "} catch {"))
+            XCTAssertTrue(body[failed.upperBound...].contains(words), function)
+        }
+    }
 }
