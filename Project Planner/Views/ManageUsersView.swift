@@ -2557,7 +2557,11 @@ struct EditUserView: View {
             onDelete: deleteUser,
             onDeactivate: toggleActiveStatus,
             onPersistEdits: { dayRateAt, employmentAt in
-                Task { await runPersistUserEdits(dayRateEffectiveAt: dayRateAt, employmentTypeEffectiveAt: employmentAt) }
+                Task {
+                    await PersonSave.$organizationId.withValue(firebaseBackend.currentOrganization?.firestoreDocumentId) {
+                        await runPersistUserEdits(dayRateEffectiveAt: dayRateAt, employmentTypeEffectiveAt: employmentAt)
+                    }
+                }
             },
             onUploadProfilePhoto: { image in
                 Task { await uploadPickedProfilePhoto(image) }
@@ -4755,7 +4759,9 @@ struct EditUserView: View {
                 return
             }
 
-            await runPersistUserEdits(dayRateEffectiveAt: nil, employmentTypeEffectiveAt: nil)
+            await PersonSave.$organizationId.withValue(firebaseBackend.currentOrganization?.firestoreDocumentId) {
+                await runPersistUserEdits(dayRateEffectiveAt: nil, employmentTypeEffectiveAt: nil)
+            }
         }
     }
 

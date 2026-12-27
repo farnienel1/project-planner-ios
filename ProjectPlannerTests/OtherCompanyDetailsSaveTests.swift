@@ -104,6 +104,27 @@ final class OtherCompanyDetailsSaveTests: XCTestCase {
         XCTAssertLessThan(asked.lowerBound, firstWrite.lowerBound)
     }
 
+    /// A company opened in the middle of a save: what was typed for the first one is refused, never put into the next one or on
+    /// the account (where the person's own company would read it).
+    func testASaveStaysInTheCompanyItBeganIn() throws {
+        let backend = FirebaseBackend()
+        XCTAssertNil(backend.currentOrganization)
+        XCTAssertNil(try backend.memberDetailsSplit(userId: "U-VIS", homeOrganizationId: open, payload: ["employmentStartDate": "2026-05-01"]))
+        PersonSave.$organizationId.withValue(open) {
+            XCTAssertThrowsError(
+                try backend.memberDetailsSplit(userId: "U-VIS", homeOrganizationId: open, payload: ["employmentStartDate": "2026-05-01"])
+            ) { XCTAssertTrue($0 is PersonSave.OtherCompanyOpened) }
+        }
+        XCTAssertNil(PersonSave.organizationId)
+
+        let editor = try source("Project Planner/Views/ManageUsersView.swift")
+        XCTAssertEqual(editor.components(separatedBy: "await runPersistUserEdits(").count - 1, 2)
+        XCTAssertEqual(editor.components(separatedBy: "await PersonSave.$organizationId.withValue(").count - 1, 2, "both ways into the save")
+        let store = try source("Project Planner/Core/UserStore.swift")
+        let photo = try XCTUnwrap(AddUserSavedDataGuardTests.declaration(startingAt: "func updateUserProfilePhoto(for", in: store))
+        XCTAssertTrue(photo.contains("PersonSave.$organizationId.withValue(orgId)"))
+    }
+
     private func source(_ path: String) throws -> String {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         return try String(contentsOf: root.appendingPathComponent(path), encoding: .utf8)

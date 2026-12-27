@@ -80,7 +80,10 @@ final class VisitingOperativesManagerTests: XCTestCase {
         func source(_ path: String) throws -> String {
             try String(contentsOf: root.appendingPathComponent("Project Planner/\(path)"), encoding: .utf8)
         }
-        XCTAssertTrue(try source("Views/OperativesView.swift").contains("if userStore.canAddOperatives() {"))
+        let operatives = try source("Views/OperativesView.swift")
+        XCTAssertTrue(operatives.contains("if userStore.canAddOperatives() {"))
+        let swipe = try XCTUnwrap(AddUserSavedDataGuardTests.declaration(startingAt: "if !userStore.isVisitingOperativesManager {", in: operatives))
+        XCTAssertTrue(swipe.contains("operatives.delete\""), "Delete took the bookings away before the server refused it")
         XCTAssertTrue(try source("Views/HomeQuickActionRegistry.swift").contains("staffAddUser.rawValue || !userStore.isVisitingOperativesManager"))
         XCTAssertTrue(try source("Core/UserStore+PeopleAccess.swift").contains("&& !visitsAsOperativesManager(me)"))
         let store = try source("Core/UserStore.swift")

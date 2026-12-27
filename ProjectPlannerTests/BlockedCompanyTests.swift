@@ -26,6 +26,9 @@ final class BlockedCompanyTests: XCTestCase {
         let backend = try source("FirebaseBackend.swift")
         XCTAssertTrue(backend.contains("if currentOrganization == nil, !organizationIdsMatch(blocked, provisional) {"))
         XCTAssertEqual(backend.components(separatedBy: "blockedCompany = nil").count - 1, 2, "every sign-out ends it")
+        // Unlocked meanwhile and chosen again: a company that opens takes the page away.
+        let switching = try source("Core/FirebaseBackend+OrganizationMembership.swift")
+        XCTAssertTrue(switching.contains("blockedCompany = nil\n        currentOrganization = organization"))
     }
 
     private func source(_ path: String) throws -> String {

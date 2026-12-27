@@ -516,17 +516,20 @@ struct OperativesView: View {
                         .listRowSeparator(.hidden)
                         .listRowBackground(Color.clear)
                         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                            Button(action: {
-                                if let op = operativeStore.operativeRow(for: user) {
-                                    operativeToDelete = op
+                            // The server refuses it from a manager whose own company is another one, after their bookings went.
+                            if !userStore.isVisitingOperativesManager {
+                                Button(action: {
+                                    if let op = operativeStore.operativeRow(for: user) {
+                                        operativeToDelete = op
+                                    }
+                                }) {
+                                    Label("Delete", systemImage: "trash")
+                                        .foregroundColor(.white)
+                                        .font(.system(size: 16, weight: .medium))
                                 }
-                            }) {
-                                Label("Delete", systemImage: "trash")
-                                    .foregroundColor(.white)
-                                    .font(.system(size: 16, weight: .medium))
+                                .accessibilityIdentifier("operatives.delete")
+                                .tint(.red)
                             }
-                            .accessibilityIdentifier("operatives.delete")
-                            .tint(.red)
                         }
                 }
                 .listStyle(PlainListStyle())

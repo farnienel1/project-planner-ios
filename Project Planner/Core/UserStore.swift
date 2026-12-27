@@ -4594,8 +4594,8 @@ class UserStore: ObservableObject {
         updated.employmentType = EmploymentType.fromCanonical(change.employmentType)
         updated.employmentTypeTransitionFrom = change.employmentTypeTransitionFrom.map { EmploymentType.fromCanonical($0) }
         updated.employmentTypeEffectiveAt = change.employmentTypeEffectiveAt
-        // 1.189.0: of somebody whose own company is another one the type is this company's, and Timesheets on or off is on
-        // their account, which stays as it is.
+        // 1.189.0: of somebody whose own company is another one the type is this company's; Timesheets on or off stays as it
+        // is (their account, or since 1.195.0 this company's own record), as on the website.
         guard user.otherCompanyPay == nil else {
             updated.otherCompanyPay?.typeNotChosen = false
             return updated
@@ -4977,7 +4977,10 @@ class UserStore: ObservableObject {
         }
         do {
             let url = try await firebaseBackend.uploadUserProfilePhoto(image, userId: user.id, organizationId: orgId)
-            try await firebaseBackend.updateUserProfilePhotoURL(userId: user.id, url: url)
+            // The picture is in this company's folder: its address goes nowhere else when another company was opened meanwhile.
+            try await PersonSave.$organizationId.withValue(orgId) {
+                try await firebaseBackend.updateUserProfilePhotoURL(userId: user.id, url: url)
+            }
             let changedAt = Date()
             if let idx = organizationUsers.firstIndex(where: { $0.id == user.id }) {
                 organizationUsers[idx].profilePhotoURL = url

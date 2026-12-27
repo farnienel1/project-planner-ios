@@ -432,6 +432,8 @@ extension FirebaseBackend {
 
         stopScheduleLiveListeners()
         let organization = buildOrganizationFromDocument(orgId: trimmedId, data: orgData)
+        // It opened, so a page that said it is locked is over (unlocked meanwhile and chosen again).
+        blockedCompany = nil
         currentOrganization = organization
         errorMessage = nil
         storeOrganizationLocally(organization)
