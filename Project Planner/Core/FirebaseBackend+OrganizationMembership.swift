@@ -617,15 +617,8 @@ extension FirebaseBackend {
         _ ref: DocumentReference,
         timeoutSeconds: Double = 2.5
     ) async throws -> DocumentSnapshot {
-        try await withThrowingTaskGroup(of: DocumentSnapshot.self) { group in
-            group.addTask { try await ref.getDocument(source: .server) }
-            group.addTask {
-                try await Task.sleep(nanoseconds: UInt64(timeoutSeconds * 1_000_000_000))
-                throw SessionProbeTimeout.timedOut
-            }
-            defer { group.cancelAll() }
-            guard let value = try await group.next() else { throw SessionProbeTimeout.timedOut }
-            return value
+        try await FirestoreWriteAck.answer(timeoutSeconds: timeoutSeconds, timeoutError: SessionProbeTimeout.timedOut) {
+            try await ref.getDocument(source: .server)
         }
     }
 
@@ -633,15 +626,8 @@ extension FirebaseBackend {
         _ query: Query,
         timeoutSeconds: Double
     ) async throws -> QuerySnapshot {
-        try await withThrowingTaskGroup(of: QuerySnapshot.self) { group in
-            group.addTask { try await query.getDocuments(source: .server) }
-            group.addTask {
-                try await Task.sleep(nanoseconds: UInt64(timeoutSeconds * 1_000_000_000))
-                throw SessionProbeTimeout.timedOut
-            }
-            defer { group.cancelAll() }
-            guard let value = try await group.next() else { throw SessionProbeTimeout.timedOut }
-            return value
+        try await FirestoreWriteAck.answer(timeoutSeconds: timeoutSeconds, timeoutError: SessionProbeTimeout.timedOut) {
+            try await query.getDocuments(source: .server)
         }
     }
 

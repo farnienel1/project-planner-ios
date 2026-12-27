@@ -80,6 +80,50 @@ final class Audit4DataLayerTests: XCTestCase {
         XCTAssertTrue(without.contains("guard discardEpoch == epoch"), "never into another company")
     }
 
+    // MARK: 4. The waiting limit
+
+    private struct Limit: Error {}
+
+    /// A read that takes no notice of being stopped, as Firestore's.
+    private func slow(_ seconds: Double, _ answer: String) async -> String {
+        await withCheckedContinuation { done in
+            DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { done.resume(returning: answer) }
+        }
+    }
+
+    func testTheLimitDoesNotWaitForTheRead() async throws {
+        let began = Date()
+        var stopped: Bool?
+        do {
+            _ = try await FirestoreWriteAck.answer(timeoutSeconds: 0.2, timeoutError: Limit()) { () -> String in
+                let late = await self.slow(1.5, "late")
+                stopped = Task.isCancelled
+                return late
+            }
+            XCTFail("the limit passed")
+        } catch is Limit {}
+        XCTAssertLessThan(Date().timeIntervalSince(began), 1)
+        try await Task.sleep(nanoseconds: 1_800_000_000)
+        XCTAssertEqual(stopped, true, "a late answer knows that nobody waits for it")
+    }
+
+    func testAnAnswerOrARefusalInTimeIsPassedOn() async throws {
+        let answer = try await FirestoreWriteAck.answer(timeoutSeconds: 5, timeoutError: Limit()) { await self.slow(0.05, "yes") }
+        XCTAssertEqual(answer, "yes")
+        do {
+            _ = try await FirestoreWriteAck.answer(timeoutSeconds: 5, timeoutError: Limit()) { () -> String in throw URLError(.badURL) }
+            XCTFail("refused")
+        } catch let error as URLError {
+            XCTAssertEqual(error.code, .badURL)
+        }
+    }
+
+    func testNoServerReadHasALimitThatWaits() throws {
+        for path in ["FirebaseBackend.swift", "Core/ProjectStore.swift", "Core/OperativeStore.swift", "Core/FirebaseBackend+OrganizationMembership.swift"] {
+            XCTAssertFalse(try source(path).contains("withThrowingTaskGroup("), path)
+        }
+    }
+
     // MARK: 5. The signal comes back
 
     func testBookingsThatWereNotReadAreReadAgainWhenTheSignalReturns() {

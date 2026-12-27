@@ -655,22 +655,11 @@ class OperativeStore: ObservableObject {
     
     // Helper function to add timeout to async operations
     private func withTimeout<T>(seconds: Double, operation: @escaping () async throws -> T) async throws -> T {
-        try await withThrowingTaskGroup(of: T.self) { group in
-            group.addTask {
-                try await operation()
-            }
-            
-            group.addTask {
-                try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
-                throw NSError(domain: "TimeoutError", code: -1, userInfo: [NSLocalizedDescriptionKey: "Operation timed out after \(seconds) seconds"])
-            }
-            
-            defer { group.cancelAll() }
-            guard let result = try await group.next() else {
-                throw NSError(domain: "TimeoutError", code: -1, userInfo: [NSLocalizedDescriptionKey: "Operation finished without a result"])
-            }
-            return result
-        }
+        try await FirestoreWriteAck.answer(
+            timeoutSeconds: seconds,
+            timeoutError: NSError(domain: "TimeoutError", code: -1, userInfo: [NSLocalizedDescriptionKey: "Operation timed out after \(seconds) seconds"]),
+            operation
+        )
     }
 
     // MARK: - Operative Operations

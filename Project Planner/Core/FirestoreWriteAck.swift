@@ -148,6 +148,33 @@ enum FirestoreWriteAck {
         }
     }
 
+    /// `run` for a read: its answer, or `timeoutError` after `seconds`, also while the read itself goes on (a task group
+    /// waits for a read that takes no notice of being stopped, so its limit never came in time). A late answer goes to
+    /// nobody, and the read is told to stop (`Task.isCancelled`).
+    @MainActor
+    static func answer<T>(
+        timeoutSeconds seconds: Double,
+        timeoutError: Error,
+        _ read: @escaping () async throws -> T
+    ) async throws -> T {
+        let box = AnswerBox<T>()
+        let reading = Task { @MainActor in box.value = try await read() }
+        do {
+            try await run(timeoutSeconds: seconds, timeoutError: timeoutError) { try await reading.value }
+        } catch {
+            reading.cancel()
+            throw error
+        }
+        guard let value = box.value else { throw timeoutError }
+        return value
+    }
+
+    /// Holds what the read of `answer` got.
+    @MainActor
+    private final class AnswerBox<T> {
+        var value: T?
+    }
+
     /// Whether this write's timeout marked it pending (so its late finish clears exactly that mark).
     @MainActor
     private final class PendingToken {

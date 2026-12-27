@@ -2050,7 +2050,13 @@ class FirebaseBackend: ObservableObject {
                 print("🔥🔥🔥 DEBUG: ⚠️ Server read failed for \(path) [\(nsError.domain):\(nsError.code)] - trying cache")
             }
 
-            return try await ref.getDocument(source: .cache)
+            do {
+                return try await ref.getDocument(source: .cache)
+            } catch let notOnThisPhone {
+                // No copy on this phone to go on with: a slow answer is still waited for, as it always was.
+                guard error is ServerReadTimeoutError else { throw notOnThisPhone }
+                return try await ref.getDocument(source: .server)
+            }
         }
     }
 
@@ -2059,19 +2065,8 @@ class FirebaseBackend: ObservableObject {
         _ ref: DocumentReference,
         timeoutSeconds: Double
     ) async throws -> DocumentSnapshot {
-        try await withThrowingTaskGroup(of: DocumentSnapshot.self) { group in
-            group.addTask {
-                try await ref.getDocument(source: .server)
-            }
-            group.addTask {
-                try await Task.sleep(nanoseconds: UInt64(timeoutSeconds * 1_000_000_000))
-                throw ServerReadTimeoutError.timedOut
-            }
-            defer { group.cancelAll() }
-            guard let value = try await group.next() else {
-                throw ServerReadTimeoutError.timedOut
-            }
-            return value
+        try await FirestoreWriteAck.answer(timeoutSeconds: timeoutSeconds, timeoutError: ServerReadTimeoutError.timedOut) {
+            try await ref.getDocument(source: .server)
         }
     }
 
@@ -2081,19 +2076,8 @@ class FirebaseBackend: ObservableObject {
         _ collection: Query,
         timeoutSeconds: Double
     ) async throws -> QuerySnapshot {
-        try await withThrowingTaskGroup(of: QuerySnapshot.self) { group in
-            group.addTask {
-                try await collection.getDocuments(source: .server)
-            }
-            group.addTask {
-                try await Task.sleep(nanoseconds: UInt64(timeoutSeconds * 1_000_000_000))
-                throw ServerReadTimeoutError.timedOut
-            }
-            defer { group.cancelAll() }
-            guard let value = try await group.next() else {
-                throw ServerReadTimeoutError.timedOut
-            }
-            return value
+        try await FirestoreWriteAck.answer(timeoutSeconds: timeoutSeconds, timeoutError: ServerReadTimeoutError.timedOut) {
+            try await collection.getDocuments(source: .server)
         }
     }
     
@@ -2678,6 +2662,8 @@ class FirebaseBackend: ObservableObject {
             }
             if cached.documents.isEmpty {
                 print("🔥🔥🔥 DEBUG: Empty Firestore cache after server failure — not treating as a successful empty list")
+                // No copy on this phone to show meanwhile: a slow answer is still waited for, as it always was.
+                if timedOut { return try await collection.getDocuments(source: .server) }
                 throw error
             }
             return cached
@@ -2690,7 +2676,10 @@ class FirebaseBackend: ObservableObject {
         let plan = jobReadSources(organizationId: orgId, collection: collection)
         if plan.sources.count == 1, case let .query(query, _) = plan.sources[0].kind, let whole = query as? CollectionReference {
             let snapshot = try await getDocumentsPreferringServer(whole)
-            if snapshot.metadata.isFromCache {
+            // A read the store stopped waiting for says nothing about the read that came after it.
+            if Task.isCancelled {
+                print("🔥🔥🔥 DEBUG: [LOAD] \(collection) answered after its limit; not noted")
+            } else if snapshot.metadata.isFromCache {
                 jobCollectionsReadFromCache.insert(collection)
             } else {
                 jobCollectionsReadFromCache.remove(collection)
@@ -5634,8 +5623,13 @@ class FirebaseBackend: ObservableObject {
     }
 
     private nonisolated static func membershipSnapshot(_ ref: DocumentReference) async -> DocumentSnapshot? {
-        if let server = try? await readDocumentFromServer(ref, timeoutSeconds: 4) { return server }
-        return try? await ref.getDocument(source: .cache)
+        do {
+            return try await readDocumentFromServer(ref, timeoutSeconds: 4)
+        } catch {
+            if let copy = try? await ref.getDocument(source: .cache) { return copy }
+            // As `getDocumentWithServerTimeoutAndCacheFallback`: a slow answer is still waited for.
+            return error is ServerReadTimeoutError ? try? await ref.getDocument(source: .server) : nil
+        }
     }
 
     /// Somebody's own document, read by itself, as the open company has them (`asOpenCompanyHasThem`). `staff` is what the
@@ -9203,6 +9197,8 @@ class FirebaseBackend: ObservableObject {
             guard timedOut || isFirestorePermissionDenied(error) || isOfflineNetworkError(error) else { throw error }
             let cached = try await query.getDocuments(source: .cache)
             if cached.documents.isEmpty {
+                // No copy on this phone to show meanwhile: a slow answer is still waited for, as it always was.
+                if timedOut { return try await query.getDocuments(source: .server) }
                 throw error
             }
             return cached
