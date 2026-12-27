@@ -352,6 +352,12 @@ enum TimesheetExportMessages {
     /// Web `EXPORT_RECOVER_HINT`.
     static let exportRecoverHint = "Open Exported to download any timesheet again."
 
+    /// True for a message about an export or a download that did not happen: shown in red.
+    static func isProblem(_ message: String) -> Bool {
+        message.contains("Failed")
+            || ["Pay history could not", "Couldn't", "Can't", "Export stopped"].contains { message.hasPrefix($0) }
+    }
+
     /// RULEBOOK 1.43.0 (review r318): the Exported tab's Download PDF of a sheet exported before signed copies were kept
     /// (no stored `weeklyReportOverride`) is rebuilt from today's bookings and rates; asked first and marked on the PDF.
     static let rebuiltExportConfirmMessage = "This timesheet was exported before signed copies were kept, so this PDF is rebuilt from today's bookings and rates and may differ from the one sent at the time."

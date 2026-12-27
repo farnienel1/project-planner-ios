@@ -51,7 +51,7 @@ final class Audit3NoticeTests: XCTestCase {
         let backend = try source("FirebaseBackend.swift")
         let save = try part(from: "    func saveNotification(\n        _ notification: AppNotification,", to: "[FIREBASE SAVE NOTIFICATION OK]", in: backend)
         XCTAssertTrue(save.contains("let ackSeconds = Self.noticeAckSeconds(online: SmartCacheService.lastKnownOnline)"))
-        XCTAssertTrue(save.contains("readDocumentFromServer(ref, timeoutSeconds: ackSeconds)"), "the look for a row that stands already")
+        XCTAssertTrue(save.contains("boundedServerRead(ref, timeoutSeconds: ackSeconds)"), "the look for a row that stands already")
         XCTAssertFalse(save.contains("ref.getDocument())"), "no read without a limit")
         XCTAssertTrue(save.contains("FirestoreWriteAck.run(timeoutSeconds: ackSeconds)"))
         XCTAssertEqual(save.components(separatedBy: "ref.setData(").count - 1, 1)
@@ -69,6 +69,24 @@ final class Audit3NoticeTests: XCTestCase {
         let page = try part(from: "private func saveAllMaterials()", to: "Feedback.saved(savedCount > 0)", in: source("Views/MaterialsView.swift"))
         XCTAssertTrue(page.contains("Task {\n                        await notifier.notifyMaterialAdded("))
         XCTAssertEqual(page.components(separatedBy: "notifyMaterialAdded(").count - 1, 1)
+    }
+
+    /// Notices that go on after the page belong to the company the save was made in, also when another one is open by then.
+    func testALateNoticeStaysInItsCompany() throws {
+        for page in ["Views/MaterialsView.swift", "Views/MaterialsAddWithCatalogueSheet.swift"] {
+            XCTAssertTrue(try source(page).contains("inOrganizationId: organizationId"), page)
+        }
+        XCTAssertTrue(try source("Core/NotificationService.swift").contains("await saveNotification(notification, organizationId: organizationId)"))
+        XCTAssertEqual(try source("Views/BookLabourFlowView.swift").components(separatedBy: "organizationId: bookedIn").count - 1, 2)
+        XCTAssertTrue(try source("Views/ProjectDetailView.swift").contains("organizationId: bookedIn"))
+    }
+
+    /// An export that did not happen is shown in red, and names no button this page does not have.
+    func testAStoppedExportIsShownAsAProblem() {
+        for text in ["Failed: no organisation.", PayInputsLoad.historyFailedMessage, TimesheetDraftStore.exportStoppedMessage, TimesheetDraftStore.periodReadFailedMessage] {
+            XCTAssertTrue(TimesheetExportMessages.isProblem(text), text)
+        }
+        XCTAssertFalse(TimesheetExportMessages.isProblem("Exported 2 timesheets."))
     }
 
     // MARK: 3. The phone's own alerts go with the person and the company

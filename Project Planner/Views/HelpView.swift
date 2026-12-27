@@ -354,8 +354,6 @@ enum HelpCategory: String, Identifiable, CaseIterable {
             return [
                 HelpStep(title: "Access Settings", description: "Go to the 'More' menu (three dots), then tap 'Settings'."),
                 HelpStep(title: "View Account Info", description: "See your email and organization information at the top of the Settings page."),
-                HelpStep(title: "Diagnose Missing Data", description: "If data is missing, tap 'Diagnose Missing Data' to get a detailed report of what's wrong and how to fix it."),
-                HelpStep(title: "Force Reload Data", description: "Tap 'Force Reload Data' to manually reload all data if something seems out of sync."),
                 HelpStep(title: "Manually Link Organization", description: "If automatic organization linking fails, use 'Manually Link Organization' and enter your Organization ID to link your account."),
                 HelpStep(title: "Sign Out", description: "Tap 'Sign Out' at the bottom of the Account section to log out of your account.")
             ]
@@ -446,7 +444,7 @@ extension HelpView {
             ),
             FAQ(
                 question: "Why can't I see my projects or operatives?",
-                answer: "First, check that you're logged in and your organization is linked. If data is missing, go to Settings > Diagnose Missing Data. You can also try Settings > Force Reload Data. If issues persist, use Settings > Manually Link Organization with your Organization ID."
+                answer: "First, check that you're logged in and have a signal. Then close the app completely and open it again. If issues persist, use Settings > Manually Link Organization with your Organization ID."
             ),
             FAQ(
                 question: "How do I add qualifications to an operative?",
@@ -470,7 +468,7 @@ extension HelpView {
             ),
             FAQ(
                 question: "My data isn't saving. What should I do?",
-                answer: "Check your internet connection first. If online, go to Settings > Diagnose Missing Data to check for organization linking issues. Try Settings > Force Reload Data. If problems persist, ensure your account is properly linked to an organization using the Manual Link option."
+                answer: "Check your internet connection first. If online, close the app completely and open it again. If problems persist, ensure your account is properly linked to an organization using the Manual Link option."
             )
         ]
     }

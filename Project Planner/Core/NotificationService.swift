@@ -909,10 +909,11 @@ class NotificationService: ObservableObject {
         addedByUserId: String?,
         extraRecipientUserIds: [String],
         rulebookRecipientUserIds: [String]? = nil,
-        isSmallWorks: Bool? = nil
+        isSmallWorks: Bool? = nil,
+        // The company the line was saved in: these notices go on after the page, and another company may be open by then.
+        inOrganizationId: String
     ) async {
-        guard let firebaseBackend = firebaseBackend,
-              let organizationId = firebaseBackend.currentOrganization?.firestoreDocumentId else { return }
+        let organizationId = inOrganizationId
         // RULEBOOK §13: `materialOrderRecipients` (the job's managers only), then `excludeActor`. There is no
         // "all admins" fallback: a job with no managers, or no answer from the script, notifies nobody.
         guard let rulebookRecipientUserIds else {
@@ -934,7 +935,7 @@ class NotificationService: ObservableObject {
                 relatedKey: JobKeys.storedJobId(for: projectId),
                 catalogue: isSmallWorks.map { $0 ? "smallWorks" : "projects" }
             )
-            await saveNotification(notification)
+            await saveNotification(notification, organizationId: organizationId)
         }
     }
 

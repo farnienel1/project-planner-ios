@@ -1873,6 +1873,7 @@ struct ProjectDetailView: View {
             let projectId = project.id
             let catalogue = project.isSmallWorksDocument ? "smallWorks" : "projects"
             let recipients: [NotificationService.BookedUserRecipient] = [.init(operativeId: operative.id, dates: [request.day], bookingIds: [bookingId])]
+            let bookedIn = firebaseBackend.currentOrganization?.firestoreDocumentId
             // RULEBOOK §37: a refused booking tells nobody (as Scheduling); one kept for later does.
             if saveResult.keepsBooking {
                 Task {
@@ -1881,7 +1882,8 @@ struct ProjectDetailView: View {
                         bookedBy: bookedByName,
                         recipients: recipients,
                         projectId: projectId,
-                        catalogue: catalogue
+                        catalogue: catalogue,
+                        organizationId: bookedIn
                     )
                 }
             }

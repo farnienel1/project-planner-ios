@@ -2222,13 +2222,15 @@ struct BookLabourFlowView: View {
                     // the next person's booking and kept Save turning.
                     let service = notificationService
                     let bookedDay = day
+                    let bookedIn = firebaseBackend.currentOrganization?.firestoreDocumentId
                     Task {
                         await service.notifyBookedUsers(
                             projectName: project.siteName,
                             bookedBy: bookedByName,
                             recipients: [.init(operativeId: op.id, dates: [bookedDay], bookingIds: [bookingId])],
                             projectId: project.id,
-                            catalogue: project.isSmallWorksDocument ? "smallWorks" : "projects"
+                            catalogue: project.isSmallWorksDocument ? "smallWorks" : "projects",
+                            organizationId: bookedIn
                         )
                     }
                 } else {
@@ -2417,6 +2419,7 @@ struct BookLabourFlowView: View {
                 // On its own task, as Scheduling: the page never waits for the notice.
                 let service = notificationService
                 let bookedDay = day
+                let bookedIn = firebaseBackend.currentOrganization?.firestoreDocumentId
                 let bookedByName = userStore.currentUser?.fullName ?? userStore.currentUser?.email ?? "Unknown User"
                 Task {
                     await service.notifyBookedUsers(
@@ -2424,7 +2427,8 @@ struct BookLabourFlowView: View {
                         bookedBy: bookedByName,
                         recipients: [.init(operativeId: operative.id, dates: [bookedDay], bookingIds: [bookingId])],
                         projectId: project.id,
-                        catalogue: project.isSmallWorksDocument ? "smallWorks" : "projects"
+                        catalogue: project.isSmallWorksDocument ? "smallWorks" : "projects",
+                        organizationId: bookedIn
                     )
                 }
             }

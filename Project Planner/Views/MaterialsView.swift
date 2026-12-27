@@ -774,7 +774,8 @@ struct AddMaterialView: View {
                             addedByUserId: addedByUserId,
                             extraRecipientUserIds: managerUserIds,
                             rulebookRecipientUserIds: rulebookRecipients,
-                            isSmallWorks: isSmallWorks
+                            isSmallWorks: isSmallWorks,
+                            inOrganizationId: organizationId
                         )
                     }
                 } catch {

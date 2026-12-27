@@ -7942,7 +7942,7 @@ class FirebaseBackend: ObservableObject {
         // Bounded as the write below: on a signal that is there only in name, one read could take ten seconds. The copy on
         // this phone answers when the server does not.
         let ackSeconds = Self.noticeAckSeconds(online: SmartCacheService.lastKnownOnline)
-        var stored = try? await Self.readDocumentFromServer(ref, timeoutSeconds: ackSeconds)
+        var stored = try? await Self.boundedServerRead(ref, timeoutSeconds: ackSeconds)
         if stored == nil { stored = try? await ref.getDocument(source: .cache) }
         let storedExists = stored?.exists == true
         if storedExists { return false }

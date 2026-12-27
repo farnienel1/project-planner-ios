@@ -773,7 +773,8 @@ struct MaterialsAddWithCatalogueSheet: View {
                         addedByUserId: ownerUid,
                         extraRecipientUserIds: managerUserIds,
                         rulebookRecipientUserIds: rulebookRecipients,
-                        isSmallWorks: isSmallWorks
+                        isSmallWorks: isSmallWorks,
+                        inOrganizationId: organizationId
                     )
                 }
             }

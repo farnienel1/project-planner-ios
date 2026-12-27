@@ -5621,7 +5621,7 @@ struct OperativeTimesheetsView: View {
                 if let exportMessage {
                     Text(exportMessage)
                         .font(.caption)
-                        .foregroundStyle(exportMessage.contains("Failed") ? .red : .green)
+                        .foregroundStyle(TimesheetExportMessages.isProblem(exportMessage) ? .red : .green)
                 }
 
                 VStack(spacing: 0) {
@@ -6370,7 +6370,8 @@ struct OperativeTimesheetsView: View {
         // sheet without its frozen figures is priced now, and a rate may have changed since this list was opened.
         await loadDayRateHistory()
         if let blocked = payInputsBlockMessage {
-            exportMessage = blocked
+            // Only the person's own sheet has a Retry button; here the same button is pressed again.
+            exportMessage = blocked.replacingOccurrences(of: "tap Retry", with: "try again")
             return
         }
 
