@@ -117,6 +117,18 @@ final class OrgComplianceTests: XCTestCase {
         XCTAssertEqual(OrgComplianceShareClient.endpointURL("share-links/revoke")?.absoluteString, "https://projectplanner.us/api/compliance/share-links/revoke")
     }
 
+    /// No signal and nothing read before: this phone's empty copy never reads as "there are none".
+    func testAnEmptyCopyOfThisPhoneIsNotAnAnswer() throws {
+        XCTAssertFalse(OrgComplianceStore.isAnswer(exists: false, fromCache: true))
+        XCTAssertTrue(OrgComplianceStore.isAnswer(exists: true, fromCache: true), "read before: shown without a signal")
+        XCTAssertTrue(OrgComplianceStore.isAnswer(exists: false, fromCache: false), "the server says there are none")
+        XCTAssertTrue(OrgComplianceStore.isAnswer(exists: true, fromCache: false))
+        // Without the metadata changes that answer of the server is not heard after an empty copy, and the page loads forever.
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let source = try String(contentsOf: root.appendingPathComponent("Project Planner/Core/FirebaseBackend+OrgCompliance.swift"), encoding: .utf8)
+        XCTAssertTrue(source.contains("ref.addSnapshotListener(includeMetadataChanges: true)"))
+    }
+
     func testZipWorkFoldersAreRemoved() throws {
         let work = OrgComplianceZipFiles.newWorkFolder()
         try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)

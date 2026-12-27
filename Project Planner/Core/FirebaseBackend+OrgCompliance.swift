@@ -279,8 +279,10 @@ final class OrgComplianceStore: ObservableObject {
         stop()
         self.organizationId = organizationId
         let ref = db.collection("organizations").document(organizationId).collection("orgCompliance").document("documents")
-        listener = ref.addSnapshotListener { [weak self] snapshot, error in
+        // With metadata changes: after an empty copy of this phone, the server's "there are none" is heard as well.
+        listener = ref.addSnapshotListener(includeMetadataChanges: true) { [weak self] snapshot, error in
             let failed = error != nil
+            if let snapshot, !OrgComplianceStore.isAnswer(exists: snapshot.exists, fromCache: snapshot.metadata.isFromCache) { return }
             let parsed = failed ? nil : CanonicalBusinessEngine.parseOrgComplianceDocuments(data: snapshot?.data(), organizationId: organizationId)
             Task { @MainActor [weak self] in
                 // Never show another organisation's documents after a switch.
@@ -294,6 +296,9 @@ final class OrgComplianceStore: ObservableObject {
             }
         }
     }
+
+    /// An empty copy out of this phone is not an answer: with no signal nothing has been read yet, so the page keeps loading.
+    nonisolated static func isAnswer(exists: Bool, fromCache: Bool) -> Bool { exists || !fromCache }
 
     func stop() {
         listener?.remove()

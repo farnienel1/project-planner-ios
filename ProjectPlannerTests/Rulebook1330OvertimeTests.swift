@@ -365,6 +365,39 @@ final class Rulebook1330OvertimeTests: XCTestCase {
         XCTAssertFalse(OvertimeBookingChangedMeanwhile.isWritten(by: removed, stored: sunday))
     }
 
+    /// The answer to a Return is lost and its steps run again: the request as this press left it is saved, with the answer of
+    /// the first run; somebody else's decision, or a request still waiting, is not taken for it (web `returnOvertimeRequest`).
+    func testAReturnWhoseAnswerWasLostIsNotSomebodyElsesDecision() throws {
+        let b1 = booking("TEST-B1", "2026-11-04", "07:30", "18:00")
+        let built = CanonicalBusinessEngine.overtimeSubmitLines(
+            lines: CanonicalBusinessEngine.payeOvertimeLines(
+                personIds: ["TEST-sam"], bookings: [b1], organization: org, range: range, reviews: [], requests: []
+            ),
+            choices: ["TEST-B1": OvertimeChoice(mark: "tick", edit: nil)], bookings: [b1], organization: org, personIds: ["TEST-sam"]
+        )
+        var waiting = try XCTUnwrap(CanonicalBusinessEngine.overtimeRequestWriteFields(
+            userId: "TEST-sam", rangeStart: range.start, rangeEnd: range.end, lines: built.lines, personIds: ["TEST-sam"], bookings: [b1]
+        ))
+        waiting["createdAt"] = 1
+        let plan = try XCTUnwrap(CanonicalBusinessEngine.overtimeReturnWrites(
+            request: try XCTUnwrap(CanonicalBusinessEngine.parseOvertimeRequestDocument(docId: "TEST-R1", data: waiting)),
+            decisions: ["TEST-B1": .approve], bookings: ["TEST-B1": b1],
+            organization: org, deciderId: "TEST-lm", requesterIds: ["TEST-sam"], unreadableBookingIds: []
+        ))
+        XCTAssertTrue(plan.ok)
+        let returned = waiting.merging(plan.requestFields) { _, new in new }
+
+        let attempt = OvertimeReturnAttempt()
+        XCTAssertNil(attempt.savedAnswer(stored: returned), "nothing was written by this press yet")
+        attempt.wrote(plan.requestFields, answer: ["message": plan.message])
+        XCTAssertEqual(attempt.savedAnswer(stored: returned)?["message"] as? String, plan.message)
+        XCTAssertNil(attempt.savedAnswer(stored: waiting))
+        XCTAssertNil(attempt.savedAnswer(stored: returned.merging(["decidedBy": "TEST-other"]) { _, new in new }))
+        let otherPhone: [String: Any] = ["decisions": ["TEST-B1": ["action": "strike"]]]
+        XCTAssertNil(attempt.savedAnswer(stored: returned.merging(otherPhone) { _, new in new }), "their own other decision, from another phone")
+        XCTAssertNil(attempt.savedAnswer(stored: [:]))
+    }
+
     /// RULEBOOK 1.159.0 (P573): the same queued change replayed twice gives the same row, so nobody is told twice.
     func testAReplayedChangeGivesTheSameReopenRow() throws {
         let b1 = booking("TEST-B1", "2026-11-04", "06:30", "14:00")
