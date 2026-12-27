@@ -1,8 +1,8 @@
 {
-  "rulebookVersion": "1.201.0",
-  "rulebookSha256": "b68744ea33c74536baae49f03caff4e3b3778200f9ac2573dd153f2c4b6a0c99",
-  "bundleSha256": "f9b64d5e2f62a5f27005d0316dc05ec0b9dba7f8b5e8d62936a945718ad5468a",
-  "crossPlatformContractSha256": "d32165407c3c0b1b1f9c71397f508734ed4f4177cdba63f7069130ba2d097745",
+  "rulebookVersion": "1.201.1",
+  "rulebookSha256": "e0d7335b3167051f5e64f652624ffc6d6adac9b4f25809b828a38a6a47812b63",
+  "bundleSha256": "913f55c5517b110c0e1a2c879ddc21de9bdca8f8e4255175825b5fec59aa1bde",
+  "crossPlatformContractSha256": "71ff4e6924183859b48ed732e6c40c8ec8a69abb3db961158f9fee9d1d27089b",
   "dataParityFixtureSha256": "c2db4a64c22f36ddda48453c0d26da28fc802df9c8c93c0d876e8097a9eb176f",
   "exports": [
     "ACCOUNT_DELETE_WITH_COMPANY_MESSAGE",
@@ -2160,6 +2160,7 @@
     "livePayRate",
     "lockedPermissionFields",
     "mainMenuRowDetails",
+    "manageableOperative",
     "managerBookingJobId",
     "managerClashCards",
     "managerClashGroups",
@@ -3633,6 +3634,7 @@
     "visibleJobsFor",
     "visibleNotificationPreferenceKeys",
     "visibleTasksForViewer",
+    "visitingOperativesManagerAccess",
     "waitingChangesKeptText",
     "waitingChangesPlan",
     "warningCard",
