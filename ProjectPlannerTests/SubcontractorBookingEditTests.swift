@@ -25,7 +25,7 @@ final class SubcontractorBookingEditTests: XCTestCase {
     private func opened(_ booking: SubcontractorBooking) -> (start: String, end: String) {
         OperativeCustomHoursSheet.openingTimes(
             policy: policy,
-            referenceDay: Date(),
+            referenceDay: booking.date,
             initialChoice: SubcontractorBookingHoursEdit.openingChoice(for: booking, policy: policy)
         )
     }

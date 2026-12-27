@@ -814,13 +814,12 @@ struct OperativeCustomHoursSheet: View {
             && CanonicalBusinessEngine.revisedPayrollLineTimesError(startTime: start, endTime: end) == nil
     }
 
-    /// The Unpaid break state the sheet opens with: an existing booking's own stored state (`isBreakRemoved`), on for
-    /// a new booking (web `breakRemoved` false), and off only when the sheet shows no break controls at all (a
-    /// subcontractor, a timesheet overtime line). Save writes `isBreakRemoved = !breakIncluded`, so a booking opened
-    /// and saved unchanged keeps its stored break.
+    /// The Unpaid break state the sheet opens with: an existing booking's own stored state (`isBreakRemoved`), also when
+    /// the sheet shows no break controls (a timesheet overtime line, whose Save keeps the stored break: the hours and
+    /// the amount on screen are the ones saved), and on for a new booking (web `breakRemoved` false). Save writes
+    /// `isBreakRemoved = !breakIncluded`, so a booking opened and saved unchanged keeps its stored break.
     static func initialBreakIncluded(initialChoice: OperativeDayBookingChoice?, showsBreakControls: Bool) -> Bool {
-        guard showsBreakControls else { return false }
-        guard let initialChoice else { return true }
+        guard let initialChoice else { return showsBreakControls }
         return !initialChoice.isBreakRemoved
     }
 

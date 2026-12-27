@@ -129,6 +129,8 @@ struct SubcontractorBookingEditSheet: View {
             }
             OperativeCustomHoursSheet(
                 policy: payrollTimePolicy,
+                // The working hours in effect on the booking's own day (it was today's).
+                referenceDay: booking.date,
                 title: "Edit booking",
                 subtitle: booking.date.organizationText(date: .abbreviated, time: .omitted),
                 headerName: subName,
@@ -201,10 +203,9 @@ struct SubcontractorBookingEditSheet: View {
     private func saveBooking(start: String, end: String) {
         if isSaving { return }
         isSaving = true
-        // The sheet is given no day, so it opens on today's working hours (its own default).
         let openedTimes = OperativeCustomHoursSheet.openingTimes(
             policy: payrollTimePolicy,
-            referenceDay: Date(),
+            referenceDay: booking.date,
             initialChoice: initialChoice
         )
         var updated = SubcontractorBookingHoursEdit.edited(booking, start: start, end: end, openedTimes: openedTimes)

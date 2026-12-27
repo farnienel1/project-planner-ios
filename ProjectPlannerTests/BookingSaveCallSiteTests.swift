@@ -40,6 +40,9 @@ final class BookingSaveCallSiteTests: XCTestCase {
         let save = try function("private func saveBooking(", in: sheet)
         XCTAssertTrue(save.contains("SubcontractorBookingHoursEdit.edited(booking, start: start, end: end, openedTimes: openedTimes)"))
         XCTAssertFalse(save.contains(".timeSlot ="), "the slot is decided there only")
+        // The working hours of the booking's own day, on the sheet and at Save; both took today's.
+        XCTAssertEqual(sheet.components(separatedBy: "referenceDay: booking.date,").count - 1, 2)
+        XCTAssertFalse(sheet.contains("referenceDay: Date()"))
     }
 
     /// RULEBOOK 1.160.0 §1, §4.3: neither unchanged hours nor unchanged people are written.
