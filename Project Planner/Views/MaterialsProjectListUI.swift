@@ -203,6 +203,8 @@ struct OperativeMaterialsPanel: View {
     @EnvironmentObject var smartCache: SmartCacheService
 
     let project: Project
+    /// This job's materials could not be read: an empty day says that, never that there is nothing.
+    let listNotRead: Bool
     @Binding var selectedDate: Date
     @Binding var currentWeek: Date
     @Binding var materials: [MaterialItem]
@@ -277,8 +279,11 @@ struct OperativeMaterialsPanel: View {
                 ScrollView {
                     VStack(spacing: 10) {
                         if dayMaterials.isEmpty {
-                            Text("No materials for this day")
+                            Text(listNotRead
+                                ? "\(ListNotRead.title("", list: "materials", notRead: true))\n\(ListNotRead.message("", notRead: true))"
+                                : "No materials for this day")
                                 .font(.subheadline)
+                                .multilineTextAlignment(.center)
                                 .foregroundStyle(.secondary)
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 40)

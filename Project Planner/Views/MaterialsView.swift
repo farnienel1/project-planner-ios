@@ -20,6 +20,8 @@ struct MaterialsView: View {
     @State private var currentWeek: Date = Date()
     @State private var materials: [MaterialItem] = []
     @State private var isLoading = false
+    /// The last read failed, or found nothing without the server: an empty day then says so, never "No materials".
+    @State private var listNotRead = false
     @State private var materialsListener: ListenerRegistration?
     @State private var showMaterialsRetentionNotice = false
     
@@ -31,6 +33,7 @@ struct MaterialsView: View {
             } else if userStore.isOperativeMode() {
                 OperativeMaterialsPanel(
                     project: project,
+                    listNotRead: listNotRead,
                     selectedDate: $selectedDate,
                     currentWeek: $currentWeek,
                     materials: $materials
@@ -40,6 +43,7 @@ struct MaterialsView: View {
             } else {
                 AdminManagerMaterialsView(
                     project: project,
+                    listNotRead: listNotRead,
                     selectedDate: $selectedDate,
                     currentWeek: $currentWeek,
                     materials: $materials
@@ -137,7 +141,8 @@ struct MaterialsView: View {
         
         print("📦 [MaterialsView] Loading materials for project: \(project.id) (org: \(organizationId)) initial=\(isInitial)")
         do {
-            let loadedMaterials = try await firebaseBackend.loadMaterialItems(organizationId: organizationId, projectId: project.id)
+            let read = try await firebaseBackend.loadMaterialItemsReportingServer(organizationId: organizationId, projectId: project.id)
+            let loadedMaterials = read.items
             let merged = MaterialOfflineService.mergedMaterials(
                 organizationId: organizationId,
                 projectId: project.id,
@@ -145,6 +150,7 @@ struct MaterialsView: View {
             )
             await MainActor.run {
                 materials = merged
+                listNotRead = ListNotRead.notRead(rows: merged.count, fromServer: read.fromServer)
                 print("✅ [MaterialsView] Loaded \(loadedMaterials.count) materials and updated @State")
                 if merged.isEmpty {
                     print("   ⚠️ WARNING: No materials found in Firebase for this project!")
@@ -165,6 +171,7 @@ struct MaterialsView: View {
         } catch {
             logAndReportError("❌ [MaterialsView] Error loading materials: \(error.localizedDescription)")
             await MainActor.run {
+                listNotRead = materials.isEmpty
                 if isInitial {
                     isLoading = false
                 }
@@ -193,6 +200,7 @@ struct MaterialsView: View {
                     projectId: project.id,
                     remote: updated
                 )
+                listNotRead = false
             }
         }
     }

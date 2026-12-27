@@ -11,6 +11,8 @@ struct AdminManagerMaterialsView: View {
     @EnvironmentObject var smartCache: SmartCacheService
 
     let project: Project
+    /// This job's materials could not be read: an empty day says that, never that there is nothing.
+    let listNotRead: Bool
     @Binding var selectedDate: Date
     @Binding var currentWeek: Date
     @Binding var materials: [MaterialItem]
@@ -214,11 +216,11 @@ struct AdminManagerMaterialsView: View {
     private var emptyDay: some View {
         VStack(spacing: 14) {
             PPIconTile(symbol: "shippingbox.fill", family: .trade, size: PPMetrics.quickActionIcon, lifted: true)
-            Text("No materials for \(formattedDate(selectedDate))")
+            Text(ListNotRead.title("No materials for \(formattedDate(selectedDate))", list: "materials", notRead: listNotRead))
                 .font(.system(.title3, design: .rounded))
                 .fontWeight(.bold)
                 .multilineTextAlignment(.center)
-            Text("Add what you need delivered on this day.")
+            Text(ListNotRead.message("Add what you need delivered on this day.", notRead: listNotRead))
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)

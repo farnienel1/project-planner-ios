@@ -11285,6 +11285,16 @@ extension FirebaseBackend {
     /// The warnings scan resolves the organisation once for every job it reads (owner, 8 Dec: Warnings load speed);
     /// it used to re-read the organisation document from the server before every job's lines and records.
     func loadMaterialItems(readableOrganizationId orgId: String, projectId: UUID) async throws -> [MaterialItem] {
+        try await loadMaterialItemsReportingServer(readableOrganizationId: orgId, projectId: projectId).items
+    }
+
+    /// `loadMaterialItems`, and whether the server answered (not this phone's own copy).
+    func loadMaterialItemsReportingServer(organizationId: String, projectId: UUID) async throws -> (items: [MaterialItem], fromServer: Bool) {
+        let orgId = try await resolveOrganizationIdForMaterials(preferredOrganizationId: organizationId)
+        return try await loadMaterialItemsReportingServer(readableOrganizationId: orgId, projectId: projectId)
+    }
+
+    private func loadMaterialItemsReportingServer(readableOrganizationId orgId: String, projectId: UUID) async throws -> (items: [MaterialItem], fromServer: Bool) {
         // RULEBOOK 1.8.0 §1 "Job keys": lines store the job's document id as stored; older iOS lines on a
         // lower-case job stored the upper-case UUID, so both spellings are matched.
         let materialsQuery = db.collection("organizations").document(orgId)
@@ -11312,7 +11322,7 @@ extension FirebaseBackend {
         }
         
         print("✅ [FirebaseBackend] Returning \(materials.count) materials")
-        return materials
+        return (materials, !snapshot.metadata.isFromCache)
     }
 
     func loadAllMaterialItemsForOrganization(organizationId: String) async throws -> [MaterialItem] {
