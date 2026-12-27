@@ -15,15 +15,6 @@ enum BookingHMTimePickerSupport {
     static let hourRange = 0...23
     static let dayMinutes = 24 * 60
 
-    static func parse(_ hhmm: String) -> (hour: Int, minute: Int)? {
-        let t = hhmm.trimmingCharacters(in: .whitespacesAndNewlines)
-        let parts = t.split(separator: ":")
-        guard parts.count == 2,
-              let h = Int(parts[0]), let m = Int(parts[1]),
-              h >= 0, h < 24, minuteChoices.contains(m) else { return nil }
-        return (h, m)
-    }
-
     static func format(hour: Int, minute: Int) -> String {
         String(format: "%02d:%02d", hour, minute)
     }
@@ -32,10 +23,27 @@ enum BookingHMTimePickerSupport {
         hour * 60 + minute
     }
 
-    static func clampToQuarterHour(_ hhmm: String, fallbackHour: Int, fallbackMinute: Int) -> (hour: Int, minute: Int) {
-        if let p = parse(hhmm) { return p }
-        let m = minuteChoices.min(by: { abs($0 - fallbackMinute) < abs($1 - fallbackMinute) }) ?? 0
-        return (fallbackHour, m)
+    /// The clock time exactly as stored, on a quarter hour or not (24:00 for a booking up to midnight); nil when it is
+    /// missing or unreadable. `bookingClock` reads the older forms ("7:30 AM").
+    static func clock(_ stored: String) -> (hour: Int, minute: Int)? {
+        let text = stored.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        if text == "24:00" { return (24, 0) }
+        let minutes = ManagerScheduleInterval.parseMinutes(text)
+            ?? (CanonicalBusinessEngine.callJSON("bookingClock", arguments: [text]) as? String).flatMap(ManagerScheduleInterval.parseMinutes)
+        return minutes.map { ($0 / 60, $0 % 60) }
+    }
+
+    /// A start and a finish exactly as stored; 08:00 / 16:30 (`bookingWheelTimes`) only where there is no time.
+    static func clocks(start: String, end: String) -> (start: (hour: Int, minute: Int), end: (hour: Int, minute: Int)) {
+        (clock(start) ?? (8, 0), clock(end) ?? (16, 30))
+    }
+
+    /// RULEBOOK §37 `bookingWheelTimes`: the row the quarter-hour wheels show for a time, the nearest quarter hour to it.
+    /// Drawing only: a wheel nobody touches keeps the stored time.
+    static func onWheel(hour: Int, minute: Int) -> (hour: Int, minute: Int) {
+        let row = BookLabourClockWheels.nearestRow(minutes(hour: hour, minute: minute))
+        return (row / 60, row % 60)
     }
 
     static func roundDateToQuarterHour(_ date: Date, calendar: Calendar = OrganizationRulebookContext.calendar) -> Date {
@@ -739,7 +747,8 @@ struct OperativeCustomHoursSheet: View {
         initialOtRate = otm
     }
 
-    /// The start and finish the sheet opens on (quarter-hour wheels): the booking's own clock times, else the day's
+    /// The start and finish the sheet opens on: the booking's own clock times exactly as stored (the wheels draw the
+    /// nearest quarter hour, `onWheel`; RULEBOOK §37: a wheel nobody touched keeps the stored time), else the day's
     /// default (`customHoursPrefillForDays`, a set-window weekend day's window, the standard day). `policy` is the one in
     /// effect on `referenceDay`. 1.33.1: shared with `openingTimes`, so a caller can tell whether Save changed them.
     static func openingHoursAndMinutes(
@@ -768,16 +777,10 @@ struct OperativeCustomHoursSheet: View {
             let s = ic.workStartTime?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             let e = ic.workEndTime?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             if !s.isEmpty, !e.isEmpty {
-                return (
-                    BookingHMTimePickerSupport.clampToQuarterHour(s, fallbackHour: 8, fallbackMinute: 0),
-                    BookingHMTimePickerSupport.clampToQuarterHour(e, fallbackHour: 16, fallbackMinute: 30)
-                )
+                return BookingHMTimePickerSupport.clocks(start: s, end: e)
             }
         }
-        return (
-            BookingHMTimePickerSupport.clampToQuarterHour(defaultStart, fallbackHour: 8, fallbackMinute: 0),
-            BookingHMTimePickerSupport.clampToQuarterHour(defaultEnd, fallbackHour: 16, fallbackMinute: 30)
-        )
+        return BookingHMTimePickerSupport.clocks(start: defaultStart, end: defaultEnd)
     }
 
     /// `openingHoursAndMinutes` as the "HH:mm" text Save hands back, for the policy the caller passes the sheet
@@ -794,6 +797,28 @@ struct OperativeCustomHoursSheet: View {
             BookingHMTimePickerSupport.format(hour: opening.start.0, minute: opening.start.1),
             BookingHMTimePickerSupport.format(hour: opening.end.0, minute: opening.end.1)
         )
+    }
+
+    /// `choice` for a stored AM or PM booking with no times of its own: it opens on its own half of its day, as on the
+    /// website (`editSlotOpenedTimes`), not on the whole day. Every other choice as it is.
+    static func openedOnItsHalf(
+        _ choice: OperativeDayBookingChoice, stored: TimeSlot, on day: Date, policy: OrgPayrollTimePolicy
+    ) -> OperativeDayBookingChoice {
+        let hasOwnTimes = [choice.workStartTime, choice.workEndTime].allSatisfy {
+            !($0 ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        guard stored == .morning || stored == .afternoon, !hasOwnTimes,
+              let half = CanonicalBusinessEngine.editSlotOpenedTimes(
+                  storedTimeSlot: stored.rawValue,
+                  workStartTime: nil,
+                  workEndTime: nil,
+                  on: day,
+                  fallbackPolicy: policy
+              ) else { return choice }
+        var opened = choice
+        opened.workStartTime = half.start
+        opened.workEndTime = half.end
+        return opened
     }
 
     /// An older booking that runs past midnight (22:00–06:00) is saved as it is while its times stay the ones the sheet
@@ -1383,14 +1408,7 @@ struct OperativeCustomHoursSheet: View {
             case .afternoon: window = windows.pm
             default: window = windows.day
             }
-            let start = BookingHMTimePickerSupport.clampToQuarterHour(
-                ManagerScheduleInterval.formatMinutes(window.start), fallbackHour: 8, fallbackMinute: 0)
-            let end = BookingHMTimePickerSupport.clampToQuarterHour(
-                ManagerScheduleInterval.formatMinutes(window.end), fallbackHour: 16, fallbackMinute: 30)
-            return (
-                BookingHMTimePickerSupport.format(hour: start.hour, minute: start.minute),
-                BookingHMTimePickerSupport.format(hour: end.hour, minute: end.minute)
-            )
+            return (ManagerScheduleInterval.formatMinutes(window.start), ManagerScheduleInterval.formatMinutes(window.end))
         }
         return Self.openingTimes(policy: policy, referenceDay: rulebookDay, initialChoice: .legacy(slot))
     }
@@ -1402,8 +1420,7 @@ struct OperativeCustomHoursSheet: View {
         var named = onScreen
         if slot != .customHours {
             let times = namedSlotTimes(slot)
-            let start = BookingHMTimePickerSupport.clampToQuarterHour(times.start, fallbackHour: 8, fallbackMinute: 0)
-            let end = BookingHMTimePickerSupport.clampToQuarterHour(times.end, fallbackHour: 16, fallbackMinute: 30)
+            let (start, end) = BookingHMTimePickerSupport.clocks(start: times.start, end: times.end)
             named = BookingWheelTimesOnScreen(
                 startHour: start.hour, startMinute: start.minute, endHour: end.hour, endMinute: end.minute
             )
@@ -1512,31 +1529,35 @@ struct OperativeCustomHoursSheet: View {
         .ppBookingCard(padding: 12)
     }
 
+    private var startOnWheel: (hour: Int, minute: Int) { BookingHMTimePickerSupport.onWheel(hour: startHour, minute: startMinute) }
+    private var endOnWheel: (hour: Int, minute: Int) { BookingHMTimePickerSupport.onWheel(hour: endHour, minute: endMinute) }
+
+    // A wheel that reports the row it already shows was not touched: a stored 07:40 stays 07:40.
     private var startHourBinding: Binding<Int> {
         Binding(
-            get: { startHour },
-            set: { applyStartChange(hour: $0, minute: startMinute) }
+            get: { startOnWheel.hour },
+            set: { if $0 != startOnWheel.hour { applyStartChange(hour: $0, minute: startOnWheel.minute) } }
         )
     }
 
     private var startMinuteBinding: Binding<Int> {
         Binding(
-            get: { startMinute },
-            set: { applyStartChange(hour: startHour, minute: $0) }
+            get: { startOnWheel.minute },
+            set: { if $0 != startOnWheel.minute { applyStartChange(hour: startOnWheel.hour, minute: $0) } }
         )
     }
 
     private var endHourBinding: Binding<Int> {
         Binding(
-            get: { endHour },
-            set: { applyEndChange(hour: $0, minute: endMinute) }
+            get: { endOnWheel.hour },
+            set: { if $0 != endOnWheel.hour { applyEndChange(hour: $0, minute: endOnWheel.minute) } }
         )
     }
 
     private var endMinuteBinding: Binding<Int> {
         Binding(
-            get: { endMinute },
-            set: { applyEndChange(hour: endHour, minute: $0) }
+            get: { endOnWheel.minute },
+            set: { if $0 != endOnWheel.minute { applyEndChange(hour: endOnWheel.hour, minute: $0) } }
         )
     }
 

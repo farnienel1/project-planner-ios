@@ -50,6 +50,24 @@ nonisolated enum BookLabourClockWheels {
         return answer?["midnightFinish"] as? Bool ?? false
     }
 
+    /// `bookingWheelTimes`: the row a quarter-hour wheel shows for a time, the nearest quarter hour to it and never past
+    /// the last. Drawing only: a wheel nobody touches keeps its own time. The script is asked only about a time that has
+    /// no row of its own.
+    static func nearestRow(_ minute: Int) -> Int {
+        guard minute % step != 0 || minute > latest else { return minute }
+        let time = String(format: "%02d:%02d", max(0, minute) / 60, max(0, minute) % 60)
+        let answer = CanonicalBusinessEngine.callJSON("bookingWheelTimes", arguments: [time, time]) as? [String: Any]
+        return ManagerScheduleInterval.parseMinutes(answer?["end"] as? String ?? "") ?? min(latest, minute / step * step)
+    }
+
+    /// `nearestRow` among the rows a wheel lists in its range.
+    static func nearestRow(_ minute: Int, in range: ClosedRange<Int>) -> Int {
+        let rows = offered(in: range)
+        guard !rows.contains(minute) else { return minute }
+        let nearest = nearestRow(minute)
+        return rows.min { abs($0 - nearest) < abs($1 - nearest) } ?? minute
+    }
+
     /// The times a wheel lists inside its range.
     static func offered(in range: ClosedRange<Int>) -> [Int] {
         (minutes + [minutesInDay]).filter(range.contains)

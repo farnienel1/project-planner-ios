@@ -1848,6 +1848,10 @@ struct HolidayView: View {
             return
         }
 
+        // The days as counted above the button: one AM is 0.5 days.
+        let daysText = AnnualLeaveDateFormat.dayCount(selectedDays.reduce(0.0) { sum, day in
+            sum + (selectedDaySlots[calendar.startOfDay(for: day)] ?? selectedHolidayTimeSlot).dayValue
+        })
         isSaving = true
         errorMessage = nil
         Feedback.prepare()
@@ -1900,7 +1904,7 @@ struct HolidayView: View {
                     }
                     let requestPending = created.contains { holidayStore.isPendingSync($0) }
                     await MainActor.run {
-                        successMessage = "Annual leave request submitted for \(selectedDays.count) day\(selectedDays.count == 1 ? "" : "s")."
+                        successMessage = "Annual leave request submitted for \(daysText)."
                         showSuccess = true
                         Feedback.play(FeedbackDecision.leaveEvent(pendingSync: requestPending, success: .leaveRequested))
                     }
@@ -1943,9 +1947,9 @@ struct HolidayView: View {
                     let savedPending = created.contains { holidayStore.isPendingSync($0) }
                     await MainActor.run {
                         if isManagerRequestMode {
-                            successMessage = "Annual leave request submitted for \(selectedDays.count) day\(selectedDays.count == 1 ? "" : "s")."
+                            successMessage = "Annual leave request submitted for \(daysText)."
                         } else {
-                            successMessage = "Annual leave booked for \(selectedDays.count) day\(selectedDays.count == 1 ? "" : "s")."
+                            successMessage = "Annual leave booked for \(daysText)."
                         }
                         showSuccess = true
                         // Owner decision 5: approved leave saved directly plays leaveBooked; a request leaveRequested.

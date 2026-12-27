@@ -47,7 +47,7 @@ final class EditBookingUnchangedSaveTests: XCTestCase {
             LogicFixtures.booking(on: monday, slot: .fullDay, breakRemoved: true),
             LogicFixtures.booking(on: monday, slot: .fullDay, start: "07:30", end: "18:00"),
             LogicFixtures.booking(on: monday, slot: .customHours, start: "08:00", end: "12:00"),
-            // Not on a quarter hour: the wheels show 08:00 to 16:30, which must not be written.
+            // Not on a quarter hour: the wheels draw 07:45 to 16:15, which must not be written.
             LogicFixtures.booking(on: monday, slot: .customHours, start: "07:40", end: "16:10"),
             LogicFixtures.booking(on: monday, slot: .customHours),
             LogicFixtures.booking(on: monday, slot: .evening),
@@ -89,9 +89,9 @@ final class EditBookingUnchangedSaveTests: XCTestCase {
         XCTAssertEqual(BookingWritePatch.changedManagerFields(from: custom, to: saved), [])
     }
 
-    /// Custom hours off the quarter hour ask about leave when a person changed something, as when the times on the wheels
-    /// were always written; a save with nothing changed skips it.
-    func testAnyChangeStillAsksAboutLeave() throws {
+    /// Only new times ask about leave: custom hours off the quarter hour open on their own times since 27 Dec, so a change
+    /// of the break or the rate alone asks nothing, as on a quarter hour.
+    func testOnlyNewTimesAskAboutLeave() throws {
         let monday = try day("2026-11-02")
         let policy = OrgPayrollTimePolicy.default
         func asks(_ stored: Booking, breakRemoved: Bool? = nil, rate: Double? = nil) -> Bool {
@@ -110,11 +110,13 @@ final class EditBookingUnchangedSaveTests: XCTestCase {
         for slot in TimeSlot.allCases where slot != .customHours {
             XCTAssertFalse(asks(LogicFixtures.booking(on: monday, slot: slot), breakRemoved: true), slot.rawValue)
         }
-        // Custom hours off the quarter hour opened, and were saved, on other times: every screen asked.
         let offQuarter = LogicFixtures.booking(on: monday, slot: .customHours, start: "07:40", end: "16:10")
-        XCTAssertTrue(asks(offQuarter, breakRemoved: true))
-        XCTAssertTrue(asks(offQuarter, rate: 2))
+        XCTAssertFalse(asks(offQuarter, breakRemoved: true))
+        XCTAssertFalse(asks(offQuarter, rate: 2))
         XCTAssertFalse(asks(offQuarter), "nothing changed")
+        var later = offQuarter
+        later.workEndTime = "18:00"
+        XCTAssertTrue(ScheduleBookingEditSave.asksAboutLeave(offQuarter, saved: later, start: "07:40", end: "18:00"))
         let onQuarter = LogicFixtures.booking(on: monday, slot: .customHours, start: "08:00", end: "12:00")
         XCTAssertFalse(asks(onQuarter, breakRemoved: true), "the same times, as before")
         let manager = ManagerSiteBooking(userId: "TEST-manager", date: monday, timeSlot: .fullDay, locationType: .project, locationId: UUID())
@@ -152,7 +154,7 @@ final class EditBookingUnchangedSaveTests: XCTestCase {
             custom, start: opened.start, end: "18:00", isBreakRemoved: false, otMultiplierOverride: nil, openedTimes: opened
         )
         XCTAssertEqual(longer.timeSlot, .customHours)
-        XCTAssertEqual(longer.workStartTime, opened.start)
+        XCTAssertEqual(longer.workStartTime, "07:40", "the start nobody touched is kept as stored")
         XCTAssertEqual(longer.workEndTime, "18:00")
         // Another slot: an AM made a Full day, and an Evening made a Full day.
         for slot in [TimeSlot.morning, .evening] {
@@ -165,6 +167,91 @@ final class EditBookingUnchangedSaveTests: XCTestCase {
         XCTAssertNil(ScheduleBookingEditSave.openedTimes(
             storedTimeSlot: TimeSlot.fullDay.rawValue, policy: policy, referenceDay: monday, initialChoice: nil
         ))
+    }
+
+    /// RULEBOOK §37 `bookingWheelTimes`: the wheels draw the nearest quarter hour and a wheel nobody touched keeps the
+    /// stored time. 07:40 opened on 08:00 and 18:10 on 16:30, so changing one of them, or the rate, rewrote the other.
+    func testATimeOffTheQuarterHourIsKeptAndDrawnOnTheNearestOne() throws {
+        let monday = try day("2026-11-02")
+        let policy = OrgPayrollTimePolicy.default
+        func opened(_ start: String?, _ end: String?) -> [String] {
+            let times = OperativeCustomHoursSheet.openingTimes(
+                policy: policy, referenceDay: monday,
+                initialChoice: OperativeDayBookingChoice(timeSlot: .customHours, workStartTime: start, workEndTime: end)
+            )
+            return [times.start, times.end]
+        }
+        XCTAssertEqual(opened("07:40", "18:10"), ["07:40", "18:10"])
+        XCTAssertEqual(opened("20:00", "24:00"), ["20:00", "24:00"])
+        XCTAssertEqual(opened("7:30 AM", "4:10 PM"), ["07:30", "16:10"])
+        XCTAssertEqual(opened("later", "?"), ["08:00", "16:30"])
+        func row(_ hour: Int, _ minute: Int) -> [Int] {
+            let shown = BookingHMTimePickerSupport.onWheel(hour: hour, minute: minute)
+            return [shown.hour, shown.minute]
+        }
+        XCTAssertEqual(row(7, 40), [7, 45])
+        XCTAssertEqual(row(18, 10), [18, 15])
+        XCTAssertEqual(row(7, 55), [8, 0])
+        XCTAssertEqual(row(24, 0), [23, 45])
+        XCTAssertEqual(row(8, 30), [8, 30])
+        // Working hours from 07:20: the sheet opens on the company's own day.
+        var early = policy
+        early.standardDayStart = "07:20"
+        early.standardDayEnd = "15:50"
+        let day = OperativeCustomHoursSheet.openingTimes(policy: early, referenceDay: monday, initialChoice: nil)
+        XCTAssertEqual([day.start, day.end], ["07:20", "15:50"])
+    }
+
+    /// The wheels' bindings show the nearest row and leave the time alone while that row stays.
+    func testAWheelThatIsNotTurnedChangesNothing() throws {
+        let sheet = try source("Views/BookingHoursEditSheet.swift")
+        for wheel in ["startOnWheel.hour", "startOnWheel.minute", "endOnWheel.hour", "endOnWheel.minute"] {
+            XCTAssertTrue(sheet.contains("get: { \(wheel) }"), wheel)
+            XCTAssertTrue(sheet.contains("set: { if $0 != \(wheel) {"), wheel)
+        }
+    }
+
+    /// Timesheet Edit Hours on a booking of 07:40 to 18:10: a new rate is all that is written.
+    func testARateChangedOnATimesheetKeepsTheTimesOffTheQuarterHour() throws {
+        let monday = try day("2026-11-02")
+        let policy = OrgPayrollTimePolicy.default
+        let opened = OperativeCustomHoursSheet.openingTimes(
+            policy: policy, referenceDay: monday,
+            initialChoice: OperativeDayBookingChoice(timeSlot: .customHours, workStartTime: "07:40", workEndTime: "18:10")
+        )
+        guard case let .write(_, _, set, remove, changed)? = CanonicalBusinessEngine.timesheetReviewBookingEditWrites(
+            booking: [
+                "id": "B1", "collection": "bookings", "timeSlot": "CUSTOM_HOURS", "workStartTime": "07:40", "workEndTime": "18:10",
+                "isBreakRemoved": false, "date": "2026-11-02", "status": "Confirmed",
+            ],
+            startTime: opened.start, endTime: opened.end, isBreakRemoved: false,
+            overtimeRate: (typed: 2, opened: 1.5, organizationMultiplier: 1.5), slotWindow: opened
+        ) else { return XCTFail("expected a write") }
+        XCTAssertTrue(changed)
+        XCTAssertEqual(Array(set.keys), ["otMultiplierOverride"])
+        XCTAssertEqual(remove, [])
+    }
+
+    /// A stored AM or PM with no times opens on its own half on a timesheet as well; it opened on the whole day, so a
+    /// later finish wrote a day from 07:30.
+    func testAStoredHalfDayOpensOnItsHalfOnATimesheet() throws {
+        let monday = try day("2026-11-02")
+        let policy = OrgPayrollTimePolicy.default
+        for slot in [TimeSlot.morning, .afternoon] {
+            let booking = LogicFixtures.booking(on: monday, slot: slot)
+            let half = try XCTUnwrap(CanonicalBusinessEngine.editSlotOpenedTimes(
+                storedTimeSlot: slot.rawValue, workStartTime: nil, workEndTime: nil, on: monday, fallbackPolicy: policy
+            ))
+            let choice = OperativeCustomHoursSheet.openedOnItsHalf(
+                OperativeDayBookingChoice(from: booking), stored: slot, on: monday, policy: policy
+            )
+            XCTAssertEqual([choice.workStartTime, choice.workEndTime], [half.start, half.end], slot.rawValue)
+            XCTAssertNotEqual([half.start, half.end], [policy.standardDayStart, policy.standardDayEnd])
+        }
+        let fullDay = OperativeDayBookingChoice(from: LogicFixtures.booking(on: monday, slot: .fullDay))
+        XCTAssertEqual(OperativeCustomHoursSheet.openedOnItsHalf(fullDay, stored: .fullDay, on: monday, policy: policy), fullDay)
+        let support = try source("Views/TimesheetManagerReviewSupport.swift")
+        XCTAssertEqual(support.components(separatedBy: "OperativeCustomHoursSheet.openedOnItsHalf(").count - 1, 2)
     }
 
     /// Every Edit booking screen saves through `ScheduleBookingEditSave`, and none writes custom hours itself.

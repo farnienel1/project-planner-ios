@@ -62,4 +62,14 @@ final class BookLabourClockWheelTests: XCTestCase {
             XCTAssertTrue(answer is NSNull, "\(clock(start)) to \(clock(end))")
         }
     }
+
+    /// Working hours from 07:20: the time has no row, so the wheel showed its first one (00:00). The nearest is shown.
+    func testATimeOffTheQuarterHourShowsItsNearestRow() {
+        let starts = BookLabourClockWheels.startRange(end: 15 * 60 + 50)
+        XCTAssertEqual(BookLabourClockWheels.nearestRow(7 * 60 + 20, in: starts), 7 * 60 + 15)
+        XCTAssertEqual(BookLabourClockWheels.nearestRow(7 * 60 + 30, in: starts), 7 * 60 + 30)
+        let ends = BookLabourClockWheels.endRange(start: 7 * 60 + 20, end: 15 * 60 + 50)
+        XCTAssertEqual(BookLabourClockWheels.nearestRow(15 * 60 + 50, in: ends), 15 * 60 + 45)
+        XCTAssertTrue(BookLabourClockWheels.offered(in: ends).contains(BookLabourClockWheels.nearestRow(7 * 60 + 21, in: ends)))
+    }
 }

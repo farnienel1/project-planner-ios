@@ -1614,7 +1614,9 @@ struct BookLabourFlowView: View {
                 .font(.system(size: 10, weight: .medium))
                 .foregroundStyle(ProjectWorksRevampColors.muted)
             Picker(title, selection: Binding(
-                get: { safeValue },
+                // A time off the quarter hour (working hours from 07:20) has no row: the nearest one is shown, and the time
+                // is kept while nobody turns the wheel.
+                get: { BookLabourClockWheels.nearestRow(safeValue, in: allowedRange) },
                 set: { onChange($0) }
             )) {
                 // RULEBOOK §37: quarter hours, 00:00 to 23:45 (`BOOKING_TIME_STEP_MINUTES`, `BOOKING_WHEEL_LATEST`), and

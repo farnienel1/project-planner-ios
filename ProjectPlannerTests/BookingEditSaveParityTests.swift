@@ -31,8 +31,7 @@ final class BookingEditSaveParityTests: XCTestCase {
     /// current `OperativeCustomHoursSheet.initialBreakIncluded`. Times and rate open exactly as the sheet's init does.
     private func saveArguments(_ booking: Booking, showsBreakControls: Bool, oldOpening: Bool) -> SaveArguments {
         let choice = OperativeDayBookingChoice(from: booking)
-        let start = BookingHMTimePickerSupport.clampToQuarterHour(choice.workStartTime ?? "", fallbackHour: 8, fallbackMinute: 0)
-        let end = BookingHMTimePickerSupport.clampToQuarterHour(choice.workEndTime ?? "", fallbackHour: 16, fallbackMinute: 30)
+        let (start, end) = BookingHMTimePickerSupport.clocks(start: choice.workStartTime ?? "", end: choice.workEndTime ?? "")
         let breakIncluded = oldOpening
             ? (showsBreakControls ? !choice.isBreakRemoved : false)
             : OperativeCustomHoursSheet.initialBreakIncluded(initialChoice: choice, showsBreakControls: showsBreakControls)

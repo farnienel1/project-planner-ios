@@ -443,16 +443,21 @@ enum TimesheetPayrollLineBookingLookup {
         policy: OrgPayrollTimePolicy
     ) -> OperativeDayBookingChoice? {
         if let booking = operativeBooking {
-            return OperativeDayBookingChoice(from: booking)
+            return OperativeCustomHoursSheet.openedOnItsHalf(
+                OperativeDayBookingChoice(from: booking), stored: booking.timeSlot, on: booking.date, policy: policy
+            )
         }
         if let booking = managerBooking {
-            return OperativeDayBookingChoice(
+            let choice = OperativeDayBookingChoice(
                 timeSlot: .customHours,
                 workStartTime: booking.workStartTime,
                 workEndTime: booking.workEndTime,
                 isBreakRemoved: booking.isBreakRemoved,
                 // RULEBOOK 1.72.0: the editor opens on the booking's own rate, so a rate nobody changed is never written.
                 otMultiplierOverride: booking.otMultiplierOverride
+            )
+            return OperativeCustomHoursSheet.openedOnItsHalf(
+                choice, stored: ScheduleBookingEditSave.labourTimeSlot(booking.timeSlot), on: booking.date, policy: policy
             )
         }
         // RULEBOOK 1.43.0: a line's details show only its own part (standard or overtime times), so the booking's whole

@@ -12,30 +12,14 @@ enum SubcontractorBookingHoursEdit {
     /// What the sheet opens on. An AM or PM booking with no times of its own opens on its own half of its day, as on the
     /// website (`editSlotOpenedTimes`); it opened on the whole day (24 Dec, fault 5). Every other booking opens as before.
     static func openingChoice(for booking: SubcontractorBooking, policy: OrgPayrollTimePolicy) -> OperativeDayBookingChoice {
-        var choice = OperativeDayBookingChoice(
+        let choice = OperativeDayBookingChoice(
             timeSlot: booking.timeSlot,
             workStartTime: booking.workStartTime,
             workEndTime: booking.workEndTime,
             isBreakRemoved: true,
             otMultiplierOverride: nil
         )
-        let hasOwnTimes = [booking.workStartTime, booking.workEndTime].allSatisfy {
-            !($0 ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        }
-        guard booking.timeSlot == .morning || booking.timeSlot == .afternoon, !hasOwnTimes,
-              let half = CanonicalBusinessEngine.editSlotOpenedTimes(
-                  storedTimeSlot: booking.timeSlot.rawValue,
-                  workStartTime: nil,
-                  workEndTime: nil,
-                  on: booking.date,
-                  fallbackPolicy: policy
-              ),
-              // The wheels go in quarter hours; a half they cannot show opens as before.
-              BookingHMTimePickerSupport.parse(half.start) != nil,
-              BookingHMTimePickerSupport.parse(half.end) != nil else { return choice }
-        choice.workStartTime = half.start
-        choice.workEndTime = half.end
-        return choice
+        return OperativeCustomHoursSheet.openedOnItsHalf(choice, stored: booking.timeSlot, on: booking.date, policy: policy)
     }
 
     /// `booking` with the hours on Save (`editHoursOnlySave`): untouched wheels keep its slot, times and break.
