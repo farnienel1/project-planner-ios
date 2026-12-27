@@ -75,6 +75,10 @@ import XCTest
 /// New baseline (RULEBOOK 1.194.2): an email somebody here already has is refused in the rulebook's one sentence
 /// (`EMAIL_ALREADY_USED_MESSAGE`). Who is refused and what is saved are unchanged. `createUser()` and
 /// `createUserInvitation` were recomputed. Every other recorded hash is unchanged.
+///
+/// New baseline (audit of 26 Dec — words only): when the server refuses to add somebody, `inviteUser` says "You can't add
+/// people in this company. Ask an admin." instead of a text for developers. Who is refused and what is saved are
+/// unchanged. The hash is the one this test itself worked out. Every other recorded hash is unchanged.
 final class AddUserSavedDataGuardTests: XCTestCase {
     private var repoRoot: URL {
         URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
@@ -119,7 +123,7 @@ final class AddUserSavedDataGuardTests: XCTestCase {
         ("Project Planner/Views/AddUserView.swift", ".onChange(of: utrNumber) { _, newValue in", "8afb250c477bd0f7c77cc43adfdb2ea6ef1fa5742986d583dda31625a679fdb2"),
         ("Project Planner/FirebaseBackend.swift", "func createUserInvitation(email: String,", "77676a4fc37f5cb0bb4f779be3c93edf4a4d883b62293eb7f9a783cdd46df7d8"), // owner decision 26 Dec, point 59: with leave off no leave figures are stored
         ("Project Planner/FirebaseBackend.swift", "static func inviteUserRateFields(dayRate: Double?) -> InviteUserRateFields? {", "d048aab66526037ceaf3e3e6e90702c98ffc043e60b942f63a1bd7d19d1feffa"),
-        ("Project Planner/Core/UserStore.swift", "func inviteUser(firstName: String,", "927d9f01c137a0514c103e22ab76de0a7f8906caf2ded75cf8e6f9e868dd2d13"), // mass-assignment audit 17 Nov (#263): one check, the inviter's level in the open organisation
+        ("Project Planner/Core/UserStore.swift", "func inviteUser(firstName: String,", "e5e2e503122684e9660b680948232c76db79b4c4747c7fbf13989ecf08b785e5"), // mass-assignment audit 17 Nov (#263): one check, the inviter's level in the open organisation
         ("Project Planner/Core/AddUserPermissionSeeding.swift", "static func select(", "18c09df467b70a01b69c82b87b9025dff0b3e6ab8864ed2e6af52d0a1322dc23"),
     ]
 
