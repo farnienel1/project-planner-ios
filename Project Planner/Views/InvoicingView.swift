@@ -3063,6 +3063,8 @@ struct MyTimesheetView: View {
     @State private var deletingLateExtraId: String?
     /// A server copy of this sheet arrived while an edit sheet was open; it loads when that sheet closes.
     @State private var serverTimesheetChangedWhileEditing = false
+    /// This page is showing: only then does it listen again after a reload (the listener's key is shared by every such page).
+    @State private var isTimesheetOnScreen = false
     /// The "Note to manager" box has the keyboard. Each keystroke saves, and the live listener would
     /// otherwise reload the server copy over the box mid-typing and drop what was just typed.
     @FocusState private var managerNoteFocused: Bool
@@ -4281,10 +4283,16 @@ struct MyTimesheetView: View {
         .task { if holidayStore.bookings.isEmpty { await holidayStore.loadData() } }
         // Live sheet while open: a line manager's sign-off or review on web shows here. An edit sheet that is
         // open is never overwritten — the server copy loads when it closes.
-        .task(id: week.start) { listenToServerTimesheet() }
+        .task(id: week.start) {
+            isTimesheetOnScreen = true
+            listenToServerTimesheet()
+        }
         // RULEBOOK 1.183.0 §8: their other timesheets, only while this pay run holds a day booked while they were a manager.
         .task(id: ownSheetsKey) { await readOwnSheets(ownSheetsKey) }
-        .onDisappear { firebaseBackend.stopLiveListener(key: Self.liveTimesheetKey) }
+        .onDisappear {
+            isTimesheetOnScreen = false
+            firebaseBackend.stopTimesheetListener(key: Self.liveTimesheetKey)
+        }
         // A page opened again while the signature was on its way takes it at once, also while a note is being typed (the
         // copy on this phone has the note): its next save would otherwise send the sheet without it.
         .onChange(of: signatureSaving) { _, saving in if !saving { showSignatureSavedMeanwhile() } }
@@ -4292,7 +4300,7 @@ struct MyTimesheetView: View {
             if !editing && serverTimesheetChangedWhileEditing {
                 serverTimesheetChangedWhileEditing = false
                 showSignatureSavedMeanwhile()
-                Task { await refreshDraftFromCloud() }
+                Task { await refreshDraftAndListen() }
             }
         }
         .confirmationDialog(
@@ -4942,9 +4950,15 @@ struct MyTimesheetView: View {
             if isEditingTimesheet {
                 serverTimesheetChangedWhileEditing = true
             } else {
-                Task { await refreshDraftFromCloud() }
+                Task { await refreshDraftAndListen() }
             }
         }
+    }
+
+    /// The page may show another version after a reload (a revision started or taken back), so it listens again to that one.
+    private func refreshDraftAndListen() async {
+        await refreshDraftFromCloud()
+        if isTimesheetOnScreen { listenToServerTimesheet() }
     }
 
     private func markTimesheetSigned(signatureImageData: Data) {
@@ -7390,6 +7404,8 @@ private struct OperativeTimesheetReviewView: View {
     @State private var editingLateExtraId: String?
     /// A server copy of this sheet arrived while the reviewer was editing; it loads when they finish.
     @State private var serverTimesheetChangedWhileEditing = false
+    /// This page is showing: only then does it listen again after a reload (the listener's key is shared by every such page).
+    @State private var isTimesheetOnScreen = false
     @State private var showExtrasReviewRequiredAlert = false
     /// The sheet read again once the presses on their way are with Firestore (`refreshDraftFromCloud`).
     @State private var heldRefresh = TimesheetHeldRefresh()
@@ -7900,12 +7916,18 @@ private struct OperativeTimesheetReviewView: View {
             .task { if holidayStore.bookings.isEmpty { await holidayStore.loadData() } }
             // Live sheet while open: the person's own edit or another reviewer's decision on web shows here.
             // An entry being edited, or the sign sheet, is never overwritten — the server copy loads after.
-            .task(id: week.start) { listenToServerTimesheet() }
-            .onDisappear { firebaseBackend.stopLiveListener(key: Self.liveTimesheetKey) }
+            .task(id: week.start) {
+                isTimesheetOnScreen = true
+                listenToServerTimesheet()
+            }
+            .onDisappear {
+                isTimesheetOnScreen = false
+                firebaseBackend.stopTimesheetListener(key: Self.liveTimesheetKey)
+            }
             .onChange(of: isEditingReview) { _, editing in
                 if !editing && serverTimesheetChangedWhileEditing {
                     serverTimesheetChangedWhileEditing = false
-                    Task { await refreshDraftFromCloud() }
+                    Task { await refreshDraftAndListen() }
                 }
             }
             .sheet(isPresented: Binding(get: { editingLateExtraId != nil }, set: { if !$0 { editingLateExtraId = nil } })) {
@@ -9254,9 +9276,15 @@ private struct OperativeTimesheetReviewView: View {
             if isEditingReview {
                 serverTimesheetChangedWhileEditing = true
             } else {
-                Task { await refreshDraftFromCloud() }
+                Task { await refreshDraftAndListen() }
             }
         }
+    }
+
+    /// The page may show another version after a reload (a revision started or taken back), so it listens again to that one.
+    private func refreshDraftAndListen() async {
+        await refreshDraftFromCloud()
+        if isTimesheetOnScreen { listenToServerTimesheet() }
     }
 
     private func refreshDraftFromCloud() async {

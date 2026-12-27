@@ -12483,7 +12483,9 @@ extension FirebaseBackend {
     /// the screen stops it with `stopLiveListener(key:)` when it closes.
     /// RULEBOOK 1.55.0 §8: listens to the pay run's LATEST version (`timesheetLatestVersion` — a revision once one
     /// exists), never also the frozen original. `documentId` is the version the screen loaded (`versionDocumentId`);
-    /// without it the version chain is read first.
+    /// without it the version chain is read first. The next revision is a document of its own, so it is listened to as well
+    /// (`nextTimesheetListenerKey`): one started, sent or taken back elsewhere shows without reopening the page.
+    /// Stopped with `stopTimesheetListener(key:)`.
     func listenTimesheetState(
         key: String,
         organizationId: String,
@@ -12511,14 +12513,37 @@ extension FirebaseBackend {
         documentId: String,
         onServerChange: @escaping @MainActor () -> Void
     ) {
+        let version = CanonicalBusinessEngine.parseTimesheetRevisionDocId(documentId)
         listenOrganizationDocument(
             key: key,
             organizationId: organizationId,
             document: { $0.collection("settings").document(documentId) }
         ) { data, fromCache, pending in
+            // A revision the server says is gone was taken back; an original that is not there yet is a new sheet.
+            guard data != nil || version.map({ $0.revision > 0 }) == true, !fromCache, !pending else { return }
+            onServerChange()
+        }
+        guard let version,
+              let nextId = CanonicalBusinessEngine.timesheetRevisionDocId(baseDocumentId: version.baseDocumentId, revision: version.revision + 1) else {
+            stopLiveListener(key: Self.nextTimesheetListenerKey(key))
+            return
+        }
+        listenOrganizationDocument(
+            key: Self.nextTimesheetListenerKey(key),
+            organizationId: organizationId,
+            document: { $0.collection("settings").document(nextId) }
+        ) { data, fromCache, pending in
             guard data != nil, !fromCache, !pending else { return }
             onServerChange()
         }
+    }
+
+    nonisolated static func nextTimesheetListenerKey(_ key: String) -> String { "\(key).next" }
+
+    /// Stops `listenTimesheetState`: the version shown and the one after it.
+    func stopTimesheetListener(key: String) {
+        stopLiveListener(key: key)
+        stopLiveListener(key: Self.nextTimesheetListenerKey(key))
     }
 
     /// RULEBOOK 1.55.0 §8: the pay run's LATEST version (`timesheetLatestVersion`): the canonical
