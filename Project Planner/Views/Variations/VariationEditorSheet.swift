@@ -2179,6 +2179,8 @@ struct VariationEditorSheet: View {
                 )
             }
         } catch {
+            // Saved by an earlier press and removed since: the next press adds what was typed as a variation of its own.
+            if creating, error is RecordDeletedElsewhereError { variationId = UUID().uuidString }
             errorMessage = error.localizedDescription
             isSaving = false
             Feedback.saved(false)

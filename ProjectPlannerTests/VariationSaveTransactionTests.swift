@@ -200,6 +200,28 @@ final class VariationSaveTransactionTests: XCTestCase {
         XCTAssertTrue(editor.contains("if uploadError == RecordDeletedElsewhereError.message { savedNow.isDeleted = true }"))
     }
 
+    /// A new variation saved by a press whose answer was lost, then removed: refused once, and the next press adds what was
+    /// typed under a new id. The removed one keeps its number.
+    func testTheNextPressAddsARemovedNewVariationAsItsOwn() throws {
+        let editor = try source("Project Planner/Views/Variations/VariationEditorSheet.swift")
+        let newId = try XCTUnwrap(editor.range(of: "if creating, error is RecordDeletedElsewhereError { variationId = UUID().uuidString }"))
+        let open = try XCTUnwrap(editor.range(of: "let uploadError = await uploadQueuedEvidence(orgId: orgId)"))
+        XCTAssertLessThan(newId.lowerBound, open.lowerBound)
+        XCTAssertTrue(editor.contains("newVariationNumberChoice(shownVoNumber, excludingId: variationId, alsoStored: stored)"))
+        let removed = (id: "TEST-V1", voNumber: "VO-001", formerNumbers: [String]())
+        XCTAssertNotNil(CanonicalBusinessEngine.newVariationNumberChoice("VO-001", existing: [removed])?.error)
+        XCTAssertEqual(CanonicalBusinessEngine.nextVariationNumber(
+            existing: [(voNumber: removed.voNumber, formerNumbers: removed.formerNumbers)], prefix: "VO-", padding: 3
+        ), "VO-002")
+    }
+
+    /// The renumber of a job and the clearing of an old lock are not asked: one removed meanwhile never stops them here.
+    func testRenumberingIsNotStoppedByTheRefusal() throws {
+        for function in ["func runVariationOrderTransaction(", "func runVariationStaleLockClear(", "func runVariationTrackerUnlock("] {
+            XCTAssertFalse(try declaration(function).contains("removedVariationRefusal("), function)
+        }
+    }
+
     // MARK: - Two people in one variation (rulebook 1.198.0 §22)
 
     private func line(_ id: String, _ trade: String, _ hours: Double) -> [String: Any] {
