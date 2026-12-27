@@ -76,10 +76,12 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
         await load(firebaseBackend: firebaseBackend, userStore: userStore)
     }
 
-    func load(firebaseBackend: FirebaseBackend, userStore: UserStore) async {
+    /// Returns whether the stored copy was read.
+    @discardableResult
+    func load(firebaseBackend: FirebaseBackend, userStore: UserStore) async -> Bool {
         guard let orgId = organizationId(firebaseBackend: firebaseBackend, userStore: userStore) else {
             errorMessage = "Organization is unavailable."
-            return
+            return false
         }
         lastOrganizationId = orgId
         isLoading = true
@@ -91,10 +93,24 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
             libraryTalks = ToolboxTalkLibrary.listed(stored: data.talks)
             updateLibraryOrder()
             applyPendingSignatures(organizationId: orgId)
+            return true
         } catch {
             errorMessage = error.localizedDescription
+            return false
         }
     }
+
+    /// Why the last save was refused, for the form it was pressed in: that form stays open and shows it. Closed
+    /// meanwhile, the page does.
+    func refusal(formIsOpen: Bool) -> String {
+        let reason = errorMessage ?? "Your change was not saved. Try again."
+        errorMessage = formIsOpen ? nil : reason
+        return reason
+    }
+
+    /// Files already sent up by a press whose save was refused, by the file chosen in the form: the next press uses
+    /// them, never sends them twice.
+    private var sentFiles: [URL: String] = [:]
 
     /// RULEBOOK 1.162.0 §39 `toolboxTalkPicker`, asked again only when the job's own talks changed.
     private func updateLibraryOrder() {
@@ -195,9 +211,11 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
         return await saveToolboxChange(change, issueId: issueId, firebaseBackend: firebaseBackend, userStore: userStore)?.saved
     }
 
-    /// Returns whether the upload and the save went through.
+    /// Returns whether the upload and the save went through. `id`: made when the form opened, so a second press after a
+    /// refused save never adds a second one (`addRams` and `addOtherDoc` the same).
     @discardableResult
     func addUploadedTalk(
+        id: String,
         title: String,
         trade: String,
         purpose: String,
@@ -213,7 +231,9 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
         let persisted = localFileURL.flatMap { HSImportedFile.persist($0) }
         let fileURL = persisted?.url ?? localFileURL
         let fileName = persisted?.name ?? originalFileName ?? localFileURL?.lastPathComponent
-        if let fileURL,
+        if let sent = localFileURL.flatMap({ sentFiles[$0] }) {
+            uploadedURL = sent
+        } else if let fileURL,
            let orgId = organizationId(firebaseBackend: firebaseBackend, userStore: userStore) {
             do {
                 uploadedURL = try await firebaseBackend.uploadHealthSafetyFile(
@@ -223,6 +243,7 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
                     category: StorageUploadPolicy.healthSafetyTalksFolder,
                     fileName: fileName ?? fileURL.lastPathComponent
                 )
+                if let localFileURL { sentFiles[localFileURL] = uploadedURL }
             } catch {
                 errorMessage = error.localizedDescription
                 return false
@@ -233,7 +254,7 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
             return false
         }
         let upload = HealthSafetyUpload.talk(
-            id: "TBT-UP-\(UUID().uuidString.prefix(8))",
+            id: id,
             title: title,
             category: (isGeneral ? HSToolboxTalkCategory.general : .trade).rawValue,
             general: isGeneral,
@@ -260,19 +281,35 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
         case .otherDocument: listed = data.otherDocuments.map { ["id": $0.id, "title": $0.title] }
         case .talk: listed = data.talks.map { ["id": $0.id, "title": $0.title] }
         }
-        guard let answer = CanonicalBusinessEngine.healthSafetyUploadRow(upload, stored: listed), let row = answer,
-              let new = FirebaseBackend.healthSafetyData(
-                  fromStored: [upload.kind.field: [row]], jobId: project.documentId, fallbackProjectId: project.id
-              ) else {
+        guard let answer = CanonicalBusinessEngine.healthSafetyUploadRow(upload, stored: listed) else {
             errorMessage = CanonicalWriteUnavailableError(function: upload.kind.function).localizedDescription
             return false
         }
-        data.ramsDocuments.insert(contentsOf: new.ramsDocuments, at: 0)
-        data.otherDocuments.insert(contentsOf: new.otherDocuments, at: 0)
-        data.talks.insert(contentsOf: new.talks, at: 0)
-        libraryTalks.insert(contentsOf: new.talks, at: 0)
-        updateLibraryOrder()
+        // No row: an earlier press of the same form has put it on screen already. It is saved again, not listed twice.
+        if let row = answer {
+            guard let new = FirebaseBackend.healthSafetyData(
+                fromStored: [upload.kind.field: [row]], jobId: project.documentId, fallbackProjectId: project.id
+            ) else {
+                errorMessage = CanonicalWriteUnavailableError(function: upload.kind.function).localizedDescription
+                return false
+            }
+            data.ramsDocuments.insert(contentsOf: new.ramsDocuments, at: 0)
+            data.otherDocuments.insert(contentsOf: new.otherDocuments, at: 0)
+            data.talks.insert(contentsOf: new.talks, at: 0)
+            libraryTalks.insert(contentsOf: new.talks, at: 0)
+            updateLibraryOrder()
+        }
         return await saveChange(.upload(upload), firebaseBackend: firebaseBackend, userStore: userStore)
+    }
+
+    /// Whether the job's lists hold this upload.
+    private func holds(_ upload: HealthSafetyUpload) -> Bool {
+        guard let id = upload.input.object["id"] as? String else { return false }
+        switch upload.kind {
+        case .rams: return data.ramsDocuments.contains { $0.id == id }
+        case .otherDocument: return data.otherDocuments.contains { $0.id == id }
+        case .talk: return data.talks.contains { $0.id == id }
+        }
     }
 
     /// Saves the signature first and shows it as signed only once the save succeeded, so a failed save never leaves a
@@ -503,6 +540,9 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
     /// Sending a talk to more people that got no answer, by issue: it may be stored, so the next try says so
     /// (`earlierTry`) and whoever it put on the talk is told.
     private var unansweredAdds: [String: ToolboxAddTry] = [:]
+    /// The talks whose added people were not saved. They may still be on screen when the stored copy could not be read
+    /// back, and the next press must save them all the same.
+    private var notSavedAdds: Set<String> = []
     /// The same for "Send for signatures", by RAMS: every press opens the sheet anew.
     private var unansweredRamsPresses: [String: ToolboxAddTry] = [:]
 
@@ -547,7 +587,7 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
             }
         }
         let earlierTry = unansweredAdds[issueId]
-        guard didAdd || earlierTry != nil else { return nil }
+        guard didAdd || earlierTry != nil || notSavedAdds.contains(issueId) else { return nil }
         issue.recipientUserIds = Array(allRecipients)
         data.issues[issueIdx] = issue
         recalculateIssueStatuses()
@@ -560,11 +600,13 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
             now: pressedAt,
             earlierTry: earlierTry
         )
-        return await saveToolboxChange(change, issueId: issueId, firebaseBackend: firebaseBackend, userStore: userStore) { failure in
+        let result = await saveToolboxChange(change, issueId: issueId, firebaseBackend: firebaseBackend, userStore: userStore) { failure in
             self.unansweredAdds[issueId] = failure.flatMap {
                 ToolboxAddTry.kept(earlierTry, at: pressedAt, userIds: recipientIds, after: $0)
             }
         }
+        if result?.saved == false { notSavedAdds.insert(issueId) } else { notSavedAdds.remove(issueId) }
+        return result
     }
 
     private func toolboxJob(userStore: UserStore) -> [String: Any] {
@@ -660,6 +702,7 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
     /// save went through.
     @discardableResult
     func addRams(
+        id: String,
         title: String,
         trade: String,
         reviewDate: Date?,
@@ -673,7 +716,9 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
         let persisted = localFileURL.flatMap { HSImportedFile.persist($0) }
         let fileURL = persisted?.url ?? localFileURL
         let fileName = persisted?.name ?? originalFileName ?? localFileURL?.lastPathComponent
-        if let fileURL,
+        if let sent = localFileURL.flatMap({ sentFiles[$0] }) {
+            uploadedURL = sent
+        } else if let fileURL,
            let orgId = organizationId(firebaseBackend: firebaseBackend, userStore: userStore) {
             do {
                 uploadedURL = try await firebaseBackend.uploadHealthSafetyFile(
@@ -683,6 +728,7 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
                     category: "rams",
                     fileName: fileName ?? fileURL.lastPathComponent
                 )
+                if let localFileURL { sentFiles[localFileURL] = uploadedURL }
             } catch {
                 errorMessage = error.localizedDescription
                 return false
@@ -693,7 +739,7 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
             return false
         }
         let upload = HealthSafetyUpload.rams(
-            id: UUID().uuidString,
+            id: id,
             title: title,
             trade: trade,
             reviewDate: reviewDate,
@@ -756,6 +802,7 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
     /// Returns whether the upload and the save went through.
     @discardableResult
     func addOtherDoc(
+        id: String,
         title: String,
         trade: String?,
         category: String,
@@ -769,7 +816,9 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
         let persisted = localFileURL.flatMap { HSImportedFile.persist($0) }
         let fileURL = persisted?.url ?? localFileURL
         let fileName = persisted?.name ?? originalFileName ?? localFileURL?.lastPathComponent
-        if let fileURL,
+        if let sent = localFileURL.flatMap({ sentFiles[$0] }) {
+            uploadedURL = sent
+        } else if let fileURL,
            let orgId = organizationId(firebaseBackend: firebaseBackend, userStore: userStore) {
             do {
                 uploadedURL = try await firebaseBackend.uploadHealthSafetyFile(
@@ -779,6 +828,7 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
                     category: StorageUploadPolicy.healthSafetyOtherFolder,
                     fileName: fileName ?? fileURL.lastPathComponent
                 )
+                if let localFileURL { sentFiles[localFileURL] = uploadedURL }
             } catch {
                 errorMessage = error.localizedDescription
                 return false
@@ -789,7 +839,7 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
             return false
         }
         let upload = HealthSafetyUpload.otherDocument(
-            id: UUID().uuidString,
+            id: id,
             title: title,
             trade: trade,
             siteWide: category == "site_wide",
@@ -856,7 +906,9 @@ private final class ProjectHealthSafetyViewModel: ObservableObject {
             // The next signature on the job works every status out again.
             if case .issueStatuses = change { return false }
             let reason = HealthSafetyPageFull.text(for: error) ?? "Your change was not saved. \(error.localizedDescription) Try again."
-            await load(firebaseBackend: firebaseBackend, userStore: userStore)
+            let readBack = await load(firebaseBackend: firebaseBackend, userStore: userStore)
+            // Only the answer was lost: the stored copy holds the upload, so it is saved.
+            if readBack, case .upload(let upload) = change, holds(upload) { return true }
             errorMessage = reason
             return false
         }
@@ -1272,16 +1324,16 @@ struct ProjectHealthSafetyView: View {
                 liveRecipientUserIds: liveRecipientUserIds,
                 ramsJob: issue.ramsDocumentId == nil ? nil : ramsJob
             ) { selectedUserIds in
-                Task {
-                    guard let added = await vm.addRecipients(
-                        issueId: issue.id,
-                        recipientIds: selectedUserIds,
-                        firebaseBackend: firebaseBackend,
-                        userStore: userStore
-                    ) else { return }
-                    Feedback.saved(added.saved)
-                    if added.saved { await notifyToolboxTalkRecipientsAdded(issue: issue, added: added) }
-                }
+                guard let added = await vm.addRecipients(
+                    issueId: issue.id,
+                    recipientIds: selectedUserIds,
+                    firebaseBackend: firebaseBackend,
+                    userStore: userStore
+                ) else { return nil }
+                Feedback.saved(added.saved)
+                guard added.saved else { return vm.refusal(formIsOpen: selectedIssueToAddRecipients?.id == issue.id) }
+                Task { await notifyToolboxTalkRecipientsAdded(issue: issue, added: added) }
+                return nil
             }
             .environmentObject(userStore)
         }
@@ -1293,22 +1345,21 @@ struct ProjectHealthSafetyView: View {
                 offlineBlockedMessage: (smartCache.isOnline || OfflinePolicy.isEnabled(.signToolboxTalk, isOnline: false))
                     ? nil : ProjectHealthSafetyViewModel.offlineSignRefusedMessage
             ) { base64Signature in
-                Task {
-                    let signed = await vm.signTalk(
-                        issueId: issue.id,
-                        userId: userStore.currentUser?.id ?? "",
-                        myIdKeys: myIdKeys,
-                        readConfirmed: true,
-                        signatureImageBase64: base64Signature,
-                        isOnline: smartCache.isOnline,
-                        firebaseBackend: firebaseBackend,
-                        userStore: userStore
-                    )
-                    // Signed offline: kept on this phone and synced later (`savedOffline`), read from the view
-                    // model's own Pending sync list.
-                    let queued = vm.signatures(for: issue.id).contains { vm.isPendingSync($0) }
-                    Feedback.saved(signed, pendingSync: queued)
-                }
+                let signed = await vm.signTalk(
+                    issueId: issue.id,
+                    userId: userStore.currentUser?.id ?? "",
+                    myIdKeys: myIdKeys,
+                    readConfirmed: true,
+                    signatureImageBase64: base64Signature,
+                    isOnline: smartCache.isOnline,
+                    firebaseBackend: firebaseBackend,
+                    userStore: userStore
+                )
+                // Signed offline: kept on this phone and synced later (`savedOffline`), read from the view
+                // model's own Pending sync list.
+                let queued = vm.signatures(for: issue.id).contains { vm.isPendingSync($0) }
+                Feedback.saved(signed, pendingSync: queued)
+                return signed ? nil : vm.refusal(formIsOpen: selectedIssueToSign?.id == issue.id)
             }
         }
         .sheet(item: $selectedIssueToView) { issue in
@@ -1354,19 +1405,19 @@ struct ProjectHealthSafetyView: View {
                 liveRecipientUserIds: [],
                 ramsJob: ramsJob
             ) { selectedUserIds in
-                Task {
-                    let issued = await vm.issueRams(
-                        document: rams.document,
-                        issueId: rams.issueId,
-                        recipients: selectedUserIds,
-                        issuedByUserId: userStore.currentUser?.id ?? "unknown",
-                        firebaseBackend: firebaseBackend,
-                        userStore: userStore
-                    )
-                    guard let issued else { return }
-                    Feedback.saved(issued.saved)
-                    if issued.saved { await notificationService.writeToolboxNotices(issued.notices, isSmallWorks: project.isSmallWorksDocument) }
-                }
+                let issued = await vm.issueRams(
+                    document: rams.document,
+                    issueId: rams.issueId,
+                    recipients: selectedUserIds,
+                    issuedByUserId: userStore.currentUser?.id ?? "unknown",
+                    firebaseBackend: firebaseBackend,
+                    userStore: userStore
+                )
+                guard let issued else { return nil }
+                Feedback.saved(issued.saved)
+                guard issued.saved else { return vm.refusal(formIsOpen: selectedRamsToSend?.id == rams.id) }
+                Task { await notificationService.writeToolboxNotices(issued.notices, isSmallWorks: project.isSmallWorksDocument) }
+                return nil
             }
             .environmentObject(userStore)
         }
@@ -1417,54 +1468,54 @@ struct ProjectHealthSafetyView: View {
             .environmentObject(userStore)
         }
         .sheet(isPresented: $showingUploadTalkSheet) {
-            HSUploadTalkSheet { title, trade, purpose, keyPoints, localFileURL, originalFileName in
-                Task {
-                    let uploaded = await vm.addUploadedTalk(
-                        title: title,
-                        trade: trade,
-                        purpose: purpose,
-                        keyPoints: keyPoints,
-                        localFileURL: localFileURL,
-                        originalFileName: originalFileName,
-                        firebaseBackend: firebaseBackend,
-                        userStore: userStore
-                    )
-                    Feedback.saved(uploaded)
-                }
+            HSUploadTalkSheet { id, title, trade, purpose, keyPoints, localFileURL, originalFileName in
+                let uploaded = await vm.addUploadedTalk(
+                    id: id,
+                    title: title,
+                    trade: trade,
+                    purpose: purpose,
+                    keyPoints: keyPoints,
+                    localFileURL: localFileURL,
+                    originalFileName: originalFileName,
+                    firebaseBackend: firebaseBackend,
+                    userStore: userStore
+                )
+                Feedback.saved(uploaded)
+                return uploaded ? nil : vm.refusal(formIsOpen: showingUploadTalkSheet)
             }
         }
         .sheet(isPresented: $showingAddRams) {
-            HSRamsUploadSheet { title, trade, reviewDate, attachedDocTitles, localFileURL, originalFileName in
-                Task {
-                    let uploaded = await vm.addRams(
-                        title: title,
-                        trade: trade ?? "General",
-                        reviewDate: reviewDate,
-                        attachedDocTitles: attachedDocTitles,
-                        localFileURL: localFileURL,
-                        originalFileName: originalFileName,
-                        firebaseBackend: firebaseBackend,
-                        userStore: userStore
-                    )
-                    Feedback.saved(uploaded)
-                }
+            HSRamsUploadSheet { id, title, trade, reviewDate, attachedDocTitles, localFileURL, originalFileName in
+                let uploaded = await vm.addRams(
+                    id: id,
+                    title: title,
+                    trade: trade ?? "General",
+                    reviewDate: reviewDate,
+                    attachedDocTitles: attachedDocTitles,
+                    localFileURL: localFileURL,
+                    originalFileName: originalFileName,
+                    firebaseBackend: firebaseBackend,
+                    userStore: userStore
+                )
+                Feedback.saved(uploaded)
+                return uploaded ? nil : vm.refusal(formIsOpen: showingAddRams)
             }
         }
         .sheet(isPresented: $showingAddOtherDoc) {
-            HSOtherDocumentUploadSheet { title, trade, category, issuableToClient, localFileURL, originalFileName in
-                Task {
-                    let uploaded = await vm.addOtherDoc(
-                        title: title,
-                        trade: trade,
-                        category: category ?? "trade",
-                        issuableToClient: issuableToClient,
-                        localFileURL: localFileURL,
-                        originalFileName: originalFileName,
-                        firebaseBackend: firebaseBackend,
-                        userStore: userStore
-                    )
-                    Feedback.saved(uploaded)
-                }
+            HSOtherDocumentUploadSheet { id, title, trade, category, issuableToClient, localFileURL, originalFileName in
+                let uploaded = await vm.addOtherDoc(
+                    id: id,
+                    title: title,
+                    trade: trade,
+                    category: category ?? "trade",
+                    issuableToClient: issuableToClient,
+                    localFileURL: localFileURL,
+                    originalFileName: originalFileName,
+                    firebaseBackend: firebaseBackend,
+                    userStore: userStore
+                )
+                Feedback.saved(uploaded)
+                return uploaded ? nil : vm.refusal(formIsOpen: showingAddOtherDoc)
             }
         }
     }
@@ -2864,13 +2915,16 @@ private struct HSAddRecipientsSheet: View {
     /// Who is booked on the job, when it is a RAMS that is sent: the list is then the rulebook's `ramsRecipientChoices`,
     /// people who can sign. Nil for a toolbox talk.
     var ramsJob: RulebookJSONBox? = nil
-    let onSave: ([String]) -> Void
+    /// Nil when it was saved, else why not: the form then stays open.
+    let onSave: ([String]) async -> String?
 
     @EnvironmentObject var userStore: UserStore
     @Environment(\.dismiss) private var dismiss
     @State private var selectedTrade = "All"
     @State private var searchText = ""
     @State private var selectedRecipientIds: Set<String> = []
+    @State private var isSaving = false
+    @State private var saveRefusal: String?
 
     /// The chips and the people under the chosen one.
     private var choices: RulebookRamsRecipients {
@@ -2991,16 +3045,24 @@ private struct HSAddRecipientsSheet: View {
                     }
 
                     Button {
-                        onSave(Array(selectedRecipientIds))
-                        dismiss()
+                        guard !isSaving else { return }
+                        isSaving = true
+                        Task {
+                            saveRefusal = await onSave(Array(selectedRecipientIds))
+                            isSaving = false
+                            if saveRefusal == nil { dismiss() }
+                        }
                     } label: {
-                        Text("Add \(selectedRecipientIds.count) recipient\(selectedRecipientIds.count == 1 ? "" : "s")")
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 14)
+                        HStack(spacing: 8) {
+                            if isSaving { ProgressView().tint(.white) }
+                            Text("Add \(selectedRecipientIds.count) recipient\(selectedRecipientIds.count == 1 ? "" : "s")")
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 14)
                     }
                     .accessibilityIdentifier("hsAddRecipients.addRecipient")
                     .buttonStyle(FilledButtonStyle(tone: .teal))
-                    .disabled(selectedRecipientIds.isEmpty)
+                    .disabled(selectedRecipientIds.isEmpty || isSaving)
                     .opacity(selectedRecipientIds.isEmpty ? 0.5 : 1)
                 }
                 .padding(16)
@@ -3016,6 +3078,7 @@ private struct HSAddRecipientsSheet: View {
                         .accessibilityIdentifier("hsAddRecipients.cancel")
                 }
             }
+            .hsNotSavedAlert($saveRefusal, identifier: "hsAddRecipients.notSavedOk")
         }
     }
 }
@@ -3162,10 +3225,13 @@ private struct HSSignTalkView: View {
     var rams: HSRamsDocument? = nil
     /// Set while signing cannot be saved now (offline, RULEBOOK §2): Submit is off and this says why.
     var offlineBlockedMessage: String? = nil
-    let onSubmit: (String) -> Void
+    /// Nil when it was saved, else why not: the form then stays open with the drawn signature.
+    let onSubmit: (String) async -> String?
     @Environment(\.dismiss) private var dismiss
     @State private var readConfirmed = false
     @State private var signatureImageData: Data?
+    @State private var isSaving = false
+    @State private var saveRefusal: String?
     @State private var documentPreview: HSDocumentPreviewItem?
     @State private var shareURL: IdentifiableURL?
     @State private var presentedReport: FileReportTarget?
@@ -3296,16 +3362,23 @@ private struct HSSignTalkView: View {
                     }
 
                     Button {
-                        guard let signatureImageData else { return }
-                        onSubmit(signatureImageData.base64EncodedString())
-                        dismiss()
+                        guard let signatureImageData, !isSaving else { return }
+                        isSaving = true
+                        Task {
+                            saveRefusal = await onSubmit(signatureImageData.base64EncodedString())
+                            isSaving = false
+                            if saveRefusal == nil { dismiss() }
+                        }
                     } label: {
-                        Label("Submit signature", systemImage: "checkmark.seal.fill")
-                            .frame(maxWidth: .infinity)
+                        HStack(spacing: 8) {
+                            if isSaving { ProgressView().tint(.white) }
+                            Label("Submit signature", systemImage: "checkmark.seal.fill")
+                        }
+                        .frame(maxWidth: .infinity)
                     }
                     .accessibilityIdentifier("hsSignTalk.submitSignature")
                     .buttonStyle(HSFilledButton(tone: .teal))
-                    .disabled(!canSubmit)
+                    .disabled(!canSubmit || isSaving)
                     .opacity(canSubmit ? 1 : 0.45)
                 }
                 .padding(16)
@@ -3321,6 +3394,7 @@ private struct HSSignTalkView: View {
                         .accessibilityIdentifier("hsSignTalk.cancel")
                 }
             }
+            .hsNotSavedAlert($saveRefusal, identifier: "hsSignTalk.notSavedOk")
             .sheet(item: $documentPreview) { item in
                 InAppRemoteDocumentViewer(source: item.source, title: item.title, noun: item.noun)
             }
@@ -3420,8 +3494,13 @@ private struct HSSignedTalkView: View {
 }
 
 private struct HSUploadTalkSheet: View {
-    let onSave: (String, String, String, [String], URL?, String?) -> Void
+    /// Nil when it was saved, else why not: the form then stays open. First the id of the new talk.
+    let onSave: (String, String, String, String, [String], URL?, String?) async -> String?
     @Environment(\.dismiss) private var dismiss
+    /// One talk per open form: pressing again after a refused save never adds a second one.
+    @State private var newTalkId = "TBT-UP-\(UUID().uuidString.prefix(8))"
+    @State private var isSaving = false
+    @State private var saveRefusal: String?
     @State private var title = ""
     @State private var trade = "General"
     @State private var purpose = ""
@@ -3480,23 +3559,31 @@ private struct HSUploadTalkSheet: View {
                     }
 
                     Button {
-                        guard canSave else { return }
-                        onSave(
-                            title.trimmingCharacters(in: .whitespacesAndNewlines),
-                            trade.trimmingCharacters(in: .whitespacesAndNewlines),
-                            purpose.trimmingCharacters(in: .whitespacesAndNewlines),
-                            [],
-                            selectedFileURL,
-                            selectedFileName
-                        )
-                        dismiss()
+                        guard canSave, !isSaving else { return }
+                        isSaving = true
+                        Task {
+                            saveRefusal = await onSave(
+                                newTalkId,
+                                title.trimmingCharacters(in: .whitespacesAndNewlines),
+                                trade.trimmingCharacters(in: .whitespacesAndNewlines),
+                                purpose.trimmingCharacters(in: .whitespacesAndNewlines),
+                                [],
+                                selectedFileURL,
+                                selectedFileName
+                            )
+                            isSaving = false
+                            if saveRefusal == nil { dismiss() }
+                        }
                     } label: {
-                        Label("Save to library", systemImage: "checkmark")
-                            .frame(maxWidth: .infinity)
+                        HStack(spacing: 8) {
+                            if isSaving { ProgressView().tint(.white) }
+                            Label("Save to library", systemImage: "checkmark")
+                        }
+                        .frame(maxWidth: .infinity)
                     }
                     .accessibilityIdentifier("hsUploadTalk.saveToLibrary")
                     .buttonStyle(HSFilledButton(tone: .teal))
-                    .disabled(!canSave)
+                    .disabled(!canSave || isSaving)
                     .opacity(canSave ? 1 : 0.45)
                 }
                 .padding(16)
@@ -3509,6 +3596,7 @@ private struct HSUploadTalkSheet: View {
                         .accessibilityIdentifier("hsUploadTalk.cancel")
                 }
             }
+            .hsNotSavedAlert($saveRefusal, identifier: "hsUploadTalk.notSavedOk")
             .fileImporter(
                 isPresented: $showFileImporter,
                 allowedContentTypes: [.pdf],
@@ -3529,8 +3617,13 @@ private struct HSUploadTalkSheet: View {
 }
 
 private struct HSRamsUploadSheet: View {
-    let onSave: (String, String?, Date?, [String], URL?, String?) -> Void
+    /// Nil when it was saved, else why not: the form then stays open. First the id of the new RAMS.
+    let onSave: (String, String, String?, Date?, [String], URL?, String?) async -> String?
     @Environment(\.dismiss) private var dismiss
+    /// One RAMS per open form: pressing again after a refused save never publishes a second one.
+    @State private var newRamsId = UUID().uuidString
+    @State private var isSaving = false
+    @State private var saveRefusal: String?
     @State private var docTitle = ""
     @State private var trade: String = ""
     @State private var reviewDate = Date()
@@ -3581,23 +3674,32 @@ private struct HSRamsUploadSheet: View {
                     .hsCard()
 
                     Button {
+                        guard !isSaving else { return }
+                        isSaving = true
                         let cleanTrade = trade.trimmingCharacters(in: .whitespacesAndNewlines)
-                        onSave(
-                            docTitle.trimmingCharacters(in: .whitespacesAndNewlines),
-                            cleanTrade.isEmpty ? nil : cleanTrade,
-                            reviewDate,
-                            [],
-                            selectedFileURL,
-                            selectedFileName
-                        )
-                        dismiss()
+                        Task {
+                            saveRefusal = await onSave(
+                                newRamsId,
+                                docTitle.trimmingCharacters(in: .whitespacesAndNewlines),
+                                cleanTrade.isEmpty ? nil : cleanTrade,
+                                reviewDate,
+                                [],
+                                selectedFileURL,
+                                selectedFileName
+                            )
+                            isSaving = false
+                            if saveRefusal == nil { dismiss() }
+                        }
                     } label: {
-                        Label("Publish RAMS", systemImage: "checkmark")
-                            .frame(maxWidth: .infinity)
+                        HStack(spacing: 8) {
+                            if isSaving { ProgressView().tint(.white) }
+                            Label("Publish RAMS", systemImage: "checkmark")
+                        }
+                        .frame(maxWidth: .infinity)
                     }
                     .accessibilityIdentifier("hsRamsUpload.publishRAMS")
                     .buttonStyle(HSFilledButton(tone: .blue))
-                    .disabled(docTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(docTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSaving)
                     .opacity(docTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0.45 : 1)
                 }
                 .padding(16)
@@ -3605,6 +3707,7 @@ private struct HSRamsUploadSheet: View {
             .hsScreen()
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }
                 .accessibilityIdentifier("hsRamsUpload.cancel") } }
+            .hsNotSavedAlert($saveRefusal, identifier: "hsRamsUpload.notSavedOk")
             .fileImporter(
                 isPresented: $showFileImporter,
                 allowedContentTypes: StorageUploadPolicy.workFileContentTypes,
@@ -3625,8 +3728,13 @@ private struct HSRamsUploadSheet: View {
 }
 
 private struct HSOtherDocumentUploadSheet: View {
-    let onSave: (String, String?, String?, Bool, URL?, String?) -> Void
+    /// Nil when it was saved, else why not: the form then stays open. First the id of the new document.
+    let onSave: (String, String, String?, String?, Bool, URL?, String?) async -> String?
     @Environment(\.dismiss) private var dismiss
+    /// One document per open form: pressing again after a refused save never adds a second one.
+    @State private var newDocumentId = UUID().uuidString
+    @State private var isSaving = false
+    @State private var saveRefusal: String?
     @State private var docTitle = ""
     @State private var trade = ""
     @State private var category = "trade"
@@ -3669,24 +3777,33 @@ private struct HSOtherDocumentUploadSheet: View {
                     .hsCard()
 
                     Button {
+                        guard !isSaving else { return }
+                        isSaving = true
                         let cleanTrade = trade.trimmingCharacters(in: .whitespacesAndNewlines)
                         let cleanCategory = category.trimmingCharacters(in: .whitespacesAndNewlines)
-                        onSave(
-                            docTitle.trimmingCharacters(in: .whitespacesAndNewlines),
-                            cleanTrade.isEmpty ? nil : cleanTrade,
-                            cleanCategory.isEmpty ? nil : cleanCategory,
-                            issuableToClient,
-                            selectedFileURL,
-                            selectedFileName
-                        )
-                        dismiss()
+                        Task {
+                            saveRefusal = await onSave(
+                                newDocumentId,
+                                docTitle.trimmingCharacters(in: .whitespacesAndNewlines),
+                                cleanTrade.isEmpty ? nil : cleanTrade,
+                                cleanCategory.isEmpty ? nil : cleanCategory,
+                                issuableToClient,
+                                selectedFileURL,
+                                selectedFileName
+                            )
+                            isSaving = false
+                            if saveRefusal == nil { dismiss() }
+                        }
                     } label: {
-                        Label("Save document", systemImage: "checkmark")
-                            .frame(maxWidth: .infinity)
+                        HStack(spacing: 8) {
+                            if isSaving { ProgressView().tint(.white) }
+                            Label("Save document", systemImage: "checkmark")
+                        }
+                        .frame(maxWidth: .infinity)
                     }
                     .accessibilityIdentifier("hsOtherDocumentUpload.saveDocument")
                     .buttonStyle(HSFilledButton(tone: .blue))
-                    .disabled(docTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(docTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSaving)
                     .opacity(docTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0.45 : 1)
                 }
                 .padding(16)
@@ -3694,6 +3811,7 @@ private struct HSOtherDocumentUploadSheet: View {
             .hsScreen()
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }
                 .accessibilityIdentifier("hsOtherDocumentUpload.cancel") } }
+            .hsNotSavedAlert($saveRefusal, identifier: "hsOtherDocumentUpload.notSavedOk")
             .fileImporter(
                 isPresented: $showFileImporter,
                 allowedContentTypes: StorageUploadPolicy.workFileContentTypes,
@@ -3709,6 +3827,21 @@ private struct HSOtherDocumentUploadSheet: View {
                     }
                 }
             }
+        }
+    }
+}
+
+private extension View {
+    /// Why a form's save was refused. The form stays open behind it with everything in it.
+    func hsNotSavedAlert(_ refusal: Binding<String?>, identifier: String) -> some View {
+        alert("Not saved", isPresented: Binding(
+            get: { refusal.wrappedValue != nil },
+            set: { if !$0 { refusal.wrappedValue = nil } }
+        )) {
+            Button("OK", role: .cancel) { refusal.wrappedValue = nil }
+                .accessibilityIdentifier(identifier)
+        } message: {
+            Text(refusal.wrappedValue ?? "")
         }
     }
 }
