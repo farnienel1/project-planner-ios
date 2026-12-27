@@ -2899,41 +2899,8 @@ class UserStore: ObservableObject {
                 if nsError.domain == "FIRFirestoreErrorDomain" {
                     switch nsError.code {
                     case 7: // Permission denied
-                        // Get current user info for better error message
-                        if let currentUserId = firebaseBackend.currentUser?.uid,
-                           let currentUserData = try? await firebaseBackend.getUserData(userId: currentUserId) {
-                            let hasSuperAdmin = currentUserData.isSuperAdmin
-                            let hasAdminAccess = currentUserData.permissions.adminAccess
-                            let hasAdminRole = currentUserData.role == .admin
-                            
-                            var diagnosticInfo = "\n\nYour current permissions:\n"
-                            diagnosticInfo += "• isSuperAdmin: \(hasSuperAdmin ? "✅ true" : "❌ false")\n"
-                            diagnosticInfo += "• adminAccess: \(hasAdminAccess ? "✅ true" : "❌ false")\n"
-                            diagnosticInfo += "• role: \(currentUserData.role.rawValue) \(hasAdminRole ? "✅" : "❌")\n\n"
-                            
-                            if !hasSuperAdmin && !hasAdminAccess && !hasAdminRole {
-                                diagnosticInfo += "⚠️ You don't have admin permissions.\n\n"
-                                diagnosticInfo += "To fix this:\n"
-                                diagnosticInfo += "1. Go to Firebase Console → Firestore Database → users collection\n"
-                                diagnosticInfo += "2. Find your user document (ID: \(currentUserId))\n"
-                                diagnosticInfo += "3. Set these fields:\n"
-                                diagnosticInfo += "   - isSuperAdmin: true (boolean, not string)\n"
-                                diagnosticInfo += "   - adminAccess: true (boolean, not string)\n"
-                                diagnosticInfo += "   - role: \"admin\" (string)\n\n"
-                                diagnosticInfo += "OR contact an administrator to grant you permissions."
-                            } else {
-                                diagnosticInfo += "You have admin permissions, but Firestore rules are still blocking the create operation.\n\n"
-                                diagnosticInfo += "This could mean:\n"
-                                diagnosticInfo += "1. Rules are not deployed correctly\n"
-                                diagnosticInfo += "2. Rules are cached (wait 2-3 minutes after deploying)\n"
-                                diagnosticInfo += "3. The isAdminOrSuperAdmin() function is failing during CREATE operations\n\n"
-                                diagnosticInfo += "Check Firebase Console → Firestore → Rules to verify the 'allow create' rule is deployed."
-                            }
-                            
-                            errorMessage = "Permission denied when creating user.\(diagnosticInfo)"
-                        } else {
-                            errorMessage = "Permission denied. Your user document may not exist or you may not have admin permissions. Please check Firebase Console."
-                        }
+                        print("🔥🔥🔥 DEBUG: Adding a person was refused by the server. isSuperAdmin: \(currentUser?.isSuperAdmin ?? false), adminAccess: \(currentUser?.permissions.adminAccess ?? false), role: \(currentUser?.role.rawValue ?? "unknown")")
+                        errorMessage = "You can't add people in this company. Ask an admin."
                     case 14: // Unavailable
                         errorMessage = "Service temporarily unavailable. Please check your internet connection and try again."
                     default:

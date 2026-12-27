@@ -471,7 +471,7 @@ class OperativeStore: ObservableObject {
                 if isLoading && loadGeneration == generation {
                     print("🔥🔥🔥 DEBUG: ⚠️ OperativeStore load timeout - forcing completion")
                     isLoading = false
-                    errorMessage = "Loading timed out. Please try 'Force Reload Data' in Settings."
+                    errorMessage = "Loading took too long. Check your connection and try again."
                 }
             }
             
@@ -1083,7 +1083,7 @@ class OperativeStore: ObservableObject {
                 guard let firebaseBackend = self.firebaseBackend,
                       firebaseBackend.isAuthenticated,
                       let organizationId = firebaseBackend.currentOrganization?.firestoreDocumentId else {
-                    throw NSError(domain: "OperativeStore", code: -1, userInfo: [NSLocalizedDescriptionKey: "Firebase not available"])
+                    throw NSError(domain: "OperativeStore", code: -1, userInfo: [NSLocalizedDescriptionKey: FirebaseBackend.companyNotOpenedMessage])
                 }
                 try await firebaseBackend.saveOperative(operative, organizationId: organizationId, mode: mode, previous: previous)
             },
@@ -1109,7 +1109,7 @@ class OperativeStore: ObservableObject {
                 guard let firebaseBackend = self.firebaseBackend,
                       firebaseBackend.isAuthenticated,
                       let organizationId = firebaseBackend.currentOrganization?.firestoreDocumentId else {
-                    throw NSError(domain: "OperativeStore", code: -1, userInfo: [NSLocalizedDescriptionKey: "Firebase not available"])
+                    throw NSError(domain: "OperativeStore", code: -1, userInfo: [NSLocalizedDescriptionKey: FirebaseBackend.companyNotOpenedMessage])
                 }
                 try await firebaseBackend.saveManager(manager, organizationId: organizationId, mode: mode, previous: previous)
             },

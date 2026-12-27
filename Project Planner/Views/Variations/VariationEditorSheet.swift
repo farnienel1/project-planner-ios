@@ -2040,7 +2040,7 @@ struct VariationEditorSheet: View {
             preferredFallback: firebaseBackend.currentOrganization?.firestoreDocumentId
         )) ?? ""
         guard !orgId.isEmpty else {
-            errorMessage = "Organization ID is missing. Open Settings → Force Reload Data, then retry."
+            errorMessage = FirebaseBackend.companyNotOpenedMessage
             isSaving = false
             return
         }

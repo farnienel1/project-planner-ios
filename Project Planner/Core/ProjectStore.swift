@@ -238,7 +238,7 @@ class ProjectStore: ObservableObject {
                 if isLoading && loadGeneration == generation {
                     print("🔥🔥🔥 DEBUG: ⚠️ ProjectStore load timeout - forcing completion")
                     isLoading = false
-                    errorMessage = "Loading timed out. Please try 'Force Reload Data' in Settings."
+                    errorMessage = "Loading took too long. Check your connection and try again."
                 }
             }
             

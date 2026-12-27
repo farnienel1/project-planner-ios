@@ -244,7 +244,7 @@ extension FirebaseBackend {
             throw NSError(
                 domain: "FirebaseBackend",
                 code: 400,
-                userInfo: [NSLocalizedDescriptionKey: "Organization ID is missing. Open Settings → Force Reload Data, then retry."]
+                userInfo: [NSLocalizedDescriptionKey: Self.companyNotOpenedMessage]
             )
         }
         let orgId: String
@@ -863,7 +863,7 @@ extension FirebaseBackend {
         organizationId: String
     ) async throws -> VariationOrderSaveOutcome {
         let orgId = normalizedOrganizationId(organizationId)
-        guard !orgId.isEmpty else { throw VariationOrderSaveError.refused("Organization ID is missing.") }
+        guard !orgId.isEmpty else { throw VariationOrderSaveError.refused(Self.companyNotOpenedMessage) }
         let uid = currentUser?.uid ?? ""
         let collection = variationsCollection(organizationId: orgId)
         // A variation added since the screen loaded is not in `baseRows` (web: `readCollectionVariations`, a read
@@ -977,7 +977,7 @@ extension FirebaseBackend {
         organizationId: String
     ) async throws -> VariationNumberChangeOutcome {
         let orgId = normalizedOrganizationId(organizationId)
-        guard !orgId.isEmpty else { throw VariationNumberChangeError.refused("Organization ID is missing.") }
+        guard !orgId.isEmpty else { throw VariationNumberChangeError.refused(Self.companyNotOpenedMessage) }
         let uid = currentUser?.uid ?? ""
         let collection = variationsCollection(organizationId: orgId)
         let trackerRef = variationTrackerDocument(organizationId: orgId, parentId: parentId)
@@ -1427,7 +1427,7 @@ extension FirebaseBackend {
             throw NSError(
                 domain: "FirebaseBackend",
                 code: 400,
-                userInfo: [NSLocalizedDescriptionKey: "Organization ID is missing. Open Settings → Force Reload Data, then retry."]
+                userInfo: [NSLocalizedDescriptionKey: Self.companyNotOpenedMessage]
             )
         }
         do {
@@ -1472,7 +1472,7 @@ extension FirebaseBackend {
         throw lastError ?? NSError(
             domain: "FirebaseBackend",
             code: 403,
-            userInfo: [NSLocalizedDescriptionKey: "Could not upload evidence to Firebase Storage."]
+            userInfo: [NSLocalizedDescriptionKey: "Could not upload the evidence. Check your connection and try again."]
         )
     }
 

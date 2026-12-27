@@ -314,7 +314,7 @@ enum HelpCategory: String, Identifiable, CaseIterable {
         case .smallWorks:
             return [
                 HelpStep(title: "Access Small Works", description: "Tap 'Small Works' in the bottom menu bar to view all small works jobs."),
-                HelpStep(title: "Create Small Works", description: "Tap the + button to create a new small works job. These are separate from regular projects and have their own collection."),
+                HelpStep(title: "Create Small Works", description: "Tap the + button to create a new small works job. These are separate from regular projects and have their own list."),
                 HelpStep(title: "Select Job Type", description: "Choose a job type for display (e.g., 'CAT A', 'CAT B'). If no job type is selected, 'N/A' will be shown on the card."),
                 HelpStep(title: "Manage Small Works", description: "View, edit, and delete small works jobs just like regular projects. They appear in their own separate list.")
             ]
@@ -355,7 +355,7 @@ enum HelpCategory: String, Identifiable, CaseIterable {
                 HelpStep(title: "Access Settings", description: "Go to the 'More' menu (three dots), then tap 'Settings'."),
                 HelpStep(title: "View Account Info", description: "See your email and organization information at the top of the Settings page."),
                 HelpStep(title: "Diagnose Missing Data", description: "If data is missing, tap 'Diagnose Missing Data' to get a detailed report of what's wrong and how to fix it."),
-                HelpStep(title: "Force Reload Data", description: "Tap 'Force Reload Data' to manually reload all data from Firebase if something seems out of sync."),
+                HelpStep(title: "Force Reload Data", description: "Tap 'Force Reload Data' to manually reload all data if something seems out of sync."),
                 HelpStep(title: "Manually Link Organization", description: "If automatic organization linking fails, use 'Manually Link Organization' and enter your Organization ID to link your account."),
                 HelpStep(title: "Sign Out", description: "Tap 'Sign Out' at the bottom of the Account section to log out of your account.")
             ]
@@ -438,7 +438,7 @@ extension HelpView {
             ),
             FAQ(
                 question: "What's the difference between Projects and Small Works?",
-                answer: "Projects and Small Works are separate collections. Small Works are typically smaller jobs that you want to track separately. Both function similarly but are stored in different Firebase collections for better organization."
+                answer: "Projects and Small Works are separate lists. Small Works are typically smaller jobs that you want to track separately. Both work in the same way."
             ),
             FAQ(
                 question: "How do I schedule an operative to a project?",
@@ -458,7 +458,7 @@ extension HelpView {
             ),
             FAQ(
                 question: "How do I change my job type selection?",
-                answer: "Job types are optional. When creating or editing a project/small works, select a job type from the dropdown, or leave it empty to show 'N/A'. Changing job type does not move the item between Projects and Small Works - those are determined by which collection it was created in."
+                answer: "Job types are optional. When creating or editing a project/small works, select a job type from the dropdown, or leave it empty to show 'N/A'. Changing job type does not move the item between Projects and Small Works - those are determined by which list it was created in."
             ),
             FAQ(
                 question: "What if I see 'Custom Manager' on a project card?",

@@ -1574,7 +1574,7 @@ struct SiteAuditCreateFlowView: View {
             guard let orgId, !orgId.isEmpty else {
                 isSubmitting = false
                 submitStatusMessage = ""
-                errorMessage = "Could not resolve your organization. Open Settings, tap Force Reload Data, wait until projects load, then try again."
+                errorMessage = FirebaseBackend.companyNotOpenedMessage
                 Feedback.saved(false)
                 return
             }

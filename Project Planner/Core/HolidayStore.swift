@@ -547,7 +547,7 @@ class HolidayStore: ObservableObject {
             let nsError = error as NSError
             print("🔥🔥🔥 DEBUG: HolidayStore loadData failed: \(error.localizedDescription)")
             if nsError.domain == "FIRFirestoreErrorDomain" && nsError.code == 7 {
-                errorMessage = "Annual leave sync is currently blocked by Firebase permissions. Existing cached data may still be shown."
+                errorMessage = "Annual leave could not be read. What is shown may be out of date."
             } else {
                 errorMessage = error.localizedDescription
             }

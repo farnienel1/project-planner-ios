@@ -4246,7 +4246,7 @@ struct EditUserView: View {
                     activeStatusMessage = newValue ? "✅ User reactivated." : "✅ User deactivated."
                     dismiss()
                 } else {
-                    activeStatusMessage = userStore.errorMessage ?? "❌ Could not update status. Check connection or Firestore rules."
+                    activeStatusMessage = userStore.errorMessage ?? "❌ Could not update the status. Check your connection and try again."
                 }
                 Feedback.saved(ok)
             }

@@ -107,6 +107,31 @@ final class PayAndTimesheetWords26DecTests: XCTestCase {
         for old in ["\"Pending approval\"", "\"Rejected\"", "\"Cancellation requested\""] { XCTAssertFalse(view.contains(old), old) }
     }
 
+    // MARK: Words only a developer can use
+
+    /// A refused "add a person" listed the account's flags and sent the person to a developer's page; others asked for new rules, or
+    /// for a "Force Reload Data" button that Settings does not have.
+    func testNobodyIsSentToADevelopersPage() throws {
+        let app = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Project Planner")
+        let files = try XCTUnwrap(FileManager.default.enumerator(at: app, includingPropertiesForKeys: nil))
+        let words = ["Firebase Console", "Firestore rules", "Firebase permissions", "report in console", "Force Reload", "Organization ID is", "Firebase not available"]
+        var read = 0
+        for case let file as URL in files where file.pathExtension == "swift" {
+            read += 1
+            let lines = try String(contentsOf: file, encoding: .utf8).components(separatedBy: "\n")
+            for (index, line) in lines.enumerated() where ["rrorMessage = ", "NSLocalizedDescriptionKey:", "Message = ", "Text(\""].contains(where: line.contains) {
+                for word in words { XCTAssertFalse(line.contains(word), "\(file.lastPathComponent):\(index + 1) \(word)") }
+            }
+        }
+        XCTAssertGreaterThan(read, 100)
+        XCTAssertTrue(try source("Core/UserStore.swift").contains("errorMessage = \"You can't add people in this company. Ask an admin.\""))
+        XCTAssertEqual(FirebaseBackend.companyNotOpenedMessage, "This company could not be opened. Check your connection and try again.")
+        XCTAssertFalse(ManageUsersLeaveCopy.changeUserTypeIntro.contains("Firestore"))
+        // Both company loads leave the recovery alone while the words say offline (`recoverMissingOrganizationLink`).
+        XCTAssertTrue(try source("FirebaseBackend.swift").contains("errorMessage = \"This phone appears to be offline. Reconnect and try again.\""))
+        XCTAssertFalse(FirebaseBackend.companyNotOpenedMessage.lowercased().contains("offline"))
+    }
+
     // MARK: 147. Before a signed timesheet is changed
 
     func testChangingASignedTimesheetAsksWithTheWebsitesSentence() throws {

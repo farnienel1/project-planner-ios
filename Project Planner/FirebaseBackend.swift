@@ -172,6 +172,8 @@ class FirebaseBackend: ObservableObject {
     private var payHistoryRead = PayHistoryRead()
     @Published var isLoading = false
     @Published var errorMessage: String?
+    /// What a person reads when the open company could not be read or is not known yet; the cause goes to the print.
+    nonisolated static let companyNotOpenedMessage = "This company could not be opened. Check your connection and try again."
     /// Why the last Add User invitation email was not sent (nil when it was): the invitation itself is created, so
     /// Add User says the email failed instead of "An invitation email has been sent" (review of #242).
     @Published var lastInviteEmailProblem: String?
@@ -340,7 +342,7 @@ class FirebaseBackend: ObservableObject {
             throw NSError(
                 domain: "FirebaseBackend",
                 code: 400,
-                userInfo: [NSLocalizedDescriptionKey: "Organization ID is empty. Please Force Reload in Settings."]
+                userInfo: [NSLocalizedDescriptionKey: Self.companyNotOpenedMessage]
             )
         }
         do {
@@ -2108,7 +2110,7 @@ class FirebaseBackend: ObservableObject {
                 print("🔥🔥🔥 DEBUG: ❌ User document missing or empty at users/\(userId) — keeping this device's company")
                 errorMessage = userDoc.exists
                     ? "User data is empty. Please contact support."
-                    : "User document not found. Attempting recovery..."
+                    : "Your profile could not be found. Trying again…"
                 userData = [:]
             }
             
@@ -2212,7 +2214,7 @@ class FirebaseBackend: ObservableObject {
             }
             if isOfflineNetworkError(error) {
                 print("🔥🔥🔥 DEBUG: 🌐 Network offline while loading organization")
-                errorMessage = "Internet connection appears offline. Reconnect and tap Force Reload."
+                errorMessage = "This phone appears to be offline. Reconnect and try again."
                 return
             }
             let nsError = error as NSError
@@ -2264,7 +2266,7 @@ class FirebaseBackend: ObservableObject {
                     }
                 }
                 
-                errorMessage = "Permission error reading your organization. Deploy the latest Firestore rules from the app repo (fixes circular org read), then try again or use Force Reload in Settings."
+                errorMessage = Self.companyNotOpenedMessage
             } else {
                 print("🔥🔥🔥 DEBUG: ❌ Error loading organization: \(error.localizedDescription)")
                 print("🔥🔥🔥 DEBUG: Full error: \(error)")
@@ -2713,7 +2715,7 @@ class FirebaseBackend: ObservableObject {
             throw NSError(
                 domain: "FirebaseBackend",
                 code: 400,
-                userInfo: [NSLocalizedDescriptionKey: "Organization ID is missing. Open Settings → Force Reload Data, then retry."]
+                userInfo: [NSLocalizedDescriptionKey: Self.companyNotOpenedMessage]
             )
         }
         let orgId = try await ensureReadableOrganization(resolved)
@@ -2944,7 +2946,7 @@ class FirebaseBackend: ObservableObject {
             throw NSError(
                 domain: "FirebaseBackend",
                 code: 400,
-                userInfo: [NSLocalizedDescriptionKey: "Organization ID is missing. Open Settings → Force Reload Data, then retry."]
+                userInfo: [NSLocalizedDescriptionKey: Self.companyNotOpenedMessage]
             )
         }
         let orgId = try await ensureReadableOrganization(resolved)
@@ -10310,7 +10312,7 @@ class FirebaseBackend: ObservableObject {
     func validateOrganizationExists(_ organizationId: String) async throws -> Bool {
         let trimmed = normalizedOrganizationId(organizationId)
         guard !trimmed.isEmpty else {
-            throw NSError(domain: "FirebaseBackend", code: 400, userInfo: [NSLocalizedDescriptionKey: "Organization ID is empty"])
+            throw NSError(domain: "FirebaseBackend", code: 400, userInfo: [NSLocalizedDescriptionKey: Self.companyNotOpenedMessage])
         }
         do {
             let doc = try await db.collection("organizations").document(trimmed).getDocument(source: .server)
@@ -10495,7 +10497,7 @@ class FirebaseBackend: ObservableObject {
                     print("🔥🔥🔥 DEBUG: ✅ Retry recovery successful!")
                     broadcastOrganizationDidLoadIfNeeded()
                 } else {
-                    errorMessage = "Organization not found. Tap 'Force Reload' in Settings to try again."
+                    errorMessage = Self.companyNotOpenedMessage
                 }
             }
         } else if currentOrganization != nil {
@@ -10560,7 +10562,7 @@ class FirebaseBackend: ObservableObject {
         } else {
             let diagnostic = await diagnoseMissingData()
             print("🔥🔥🔥 DEBUG: ❌ Force reload failed. Diagnostic:\n\(diagnostic)")
-            errorMessage = "Could not recover organization. Check diagnostic report in console."
+            errorMessage = Self.companyNotOpenedMessage
         }
     }
     
@@ -11038,7 +11040,7 @@ extension FirebaseBackend {
             throw NSError(
                 domain: "FirebaseBackend",
                 code: 400,
-                userInfo: [NSLocalizedDescriptionKey: "Organization ID is missing. Open Settings → Force Reload Data, then retry."]
+                userInfo: [NSLocalizedDescriptionKey: Self.companyNotOpenedMessage]
             )
         }
         return try await ensureReadableOrganization(target)
@@ -11365,7 +11367,7 @@ extension FirebaseBackend {
                 throw NSError(
                     domain: "FirebaseBackend",
                     code: 403,
-                    userInfo: [NSLocalizedDescriptionKey: "This older material needs its owner recorded before it can be deleted. Please deploy the updated Firestore rules, then try again."]
+                    userInfo: [NSLocalizedDescriptionKey: "This older material could not be deleted. Try again, or ask an admin to delete it."]
                 )
             }
         }
@@ -11428,7 +11430,7 @@ extension FirebaseBackend {
             throw NSError(
                 domain: "FirebaseBackend",
                 code: 400,
-                userInfo: [NSLocalizedDescriptionKey: "Organization ID is missing. Open Settings → Force Reload Data, then retry."]
+                userInfo: [NSLocalizedDescriptionKey: Self.companyNotOpenedMessage]
             )
         }
         let orgId = try await ensureReadableOrganization(resolved)
@@ -11436,7 +11438,7 @@ extension FirebaseBackend {
             throw NSError(
                 domain: "FirebaseBackend",
                 code: 400,
-                userInfo: [NSLocalizedDescriptionKey: "Organization ID is missing. Open Settings or sign in again, then retry."]
+                userInfo: [NSLocalizedDescriptionKey: Self.companyNotOpenedMessage]
             )
         }
         do {
@@ -12169,7 +12171,7 @@ extension FirebaseBackend {
             throw NSError(
                 domain: "FirebaseBackend",
                 code: 400,
-                userInfo: [NSLocalizedDescriptionKey: "Organization ID is missing. Open Settings → Force Reload Data, then retry."]
+                userInfo: [NSLocalizedDescriptionKey: Self.companyNotOpenedMessage]
             )
         }
         let orgId = try await ensureReadableOrganization(resolved)
@@ -13621,7 +13623,7 @@ extension FirebaseBackend {
             if loaded[path] == nil {
                 let orgId = normalizedOrganizationId(currentOrganization?.firestoreDocumentId ?? "")
                 guard !orgId.isEmpty else {
-                    throw NSError(domain: "FirebaseBackend", code: 400, userInfo: [NSLocalizedDescriptionKey: "Organization ID is missing."])
+                    throw NSError(domain: "FirebaseBackend", code: 400, userInfo: [NSLocalizedDescriptionKey: Self.companyNotOpenedMessage])
                 }
                 let document = try await db.document("organizations/\(orgId)/\(path)").getDocument()
                 loaded[path] = document.data()?["signatureImageBase64"] as? String ?? ""
@@ -13647,7 +13649,7 @@ extension FirebaseBackend {
             throw NSError(
                 domain: "FirebaseBackend",
                 code: 400,
-                userInfo: [NSLocalizedDescriptionKey: "Organization ID is missing. Open Settings -> Force Reload Data, then retry."]
+                userInfo: [NSLocalizedDescriptionKey: Self.companyNotOpenedMessage]
             )
         }
         let orgId = try await ensureReadableOrganization(resolved)
@@ -13832,7 +13834,7 @@ extension FirebaseBackend {
     ) throws {
         let orgId = normalizedOrganizationId(organizationId)
         guard !orgId.isEmpty else {
-            throw NSError(domain: "FirebaseBackend", code: 400, userInfo: [NSLocalizedDescriptionKey: "Organization ID is missing."])
+            throw NSError(domain: "FirebaseBackend", code: 400, userInfo: [NSLocalizedDescriptionKey: Self.companyNotOpenedMessage])
         }
         let writes = try ([signature] + others).map { try Self.healthSafetySignatureWrite($0) }
         let update = Self.healthSafetySignatureUpdate(writes, userId: currentUser?.uid)
@@ -14067,7 +14069,7 @@ extension FirebaseBackend {
             throw NSError(
                 domain: "FirebaseBackend",
                 code: 400,
-                userInfo: [NSLocalizedDescriptionKey: "Organization ID is missing. Open Settings -> Force Reload Data, then retry."]
+                userInfo: [NSLocalizedDescriptionKey: Self.companyNotOpenedMessage]
             )
         }
         let orgId = try await ensureReadableOrganization(resolved)

@@ -124,7 +124,7 @@ final class MaterialCatalogStore: ObservableObject {
             throw NSError(
                 domain: "MaterialCatalogStore",
                 code: 400,
-                userInfo: [NSLocalizedDescriptionKey: "Organization ID is missing. Open Settings → Force Reload Data, then retry."]
+                userInfo: [NSLocalizedDescriptionKey: FirebaseBackend.companyNotOpenedMessage]
             )
         }
 

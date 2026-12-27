@@ -21,7 +21,7 @@ struct PasswordResetView: View {
                     Text("Reset Password")
                         .font(.largeTitle.weight(.bold))
 
-                    Text("Enter your email and we’ll send a link from Firebase to reset your password. Check spam if you don’t see it.")
+                    Text("Enter your email and we’ll send a link to reset your password. Check spam if you don’t see it.")
                         .multilineTextAlignment(.center)
                         .foregroundColor(.secondary)
                         .font(.subheadline)
