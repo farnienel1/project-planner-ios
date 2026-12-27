@@ -144,12 +144,20 @@ final class Rulebook1181Tests: XCTestCase {
         func question(_ first: String, _ surname: String, _ email: String, _ manages: Bool? = nil) -> String {
             CanonicalBusinessEngine.deleteUserQuestionText(firstName: first, surname: surname, email: email, actorManagesOperatives: manages)
         }
-        let fromToday = "Their bookings from today on are removed; past ones stay. This cannot be undone."
+        let elsewhere = "If they also work for another company on Project Planner, they lose their access there too."
+        let fromToday = "Their bookings from today on are removed; past ones stay. \(elsewhere) This cannot be undone."
         XCTAssertEqual(question("Sam", "Lee", "sam@site.example"), "Delete Sam Lee? \(fromToday)")
         XCTAssertEqual(question("Sam", "Lee", "sam@site.example", false), "Delete Sam Lee? \(fromToday)")
         XCTAssertEqual(
             question("Sam", "Lee", "sam@site.example", true),
-            "Delete Sam Lee? Their bookings from tomorrow on are removed; today's and past ones stay. This cannot be undone."
+            "Delete Sam Lee? Their bookings from tomorrow on are removed; today's and past ones stay. \(elsewhere) This cannot be undone."
+        )
+        // 1.200.0: their account stays when their own company is another one, or when only the Operatives entry goes.
+        XCTAssertEqual(
+            CanonicalBusinessEngine.deleteUserQuestionText(
+                firstName: "Sam", surname: "Lee", email: "sam@site.example", actorManagesOperatives: false, onlyLeavesThisCompany: true
+            ),
+            "Delete Sam Lee? Their bookings from today on are removed; past ones stay. This cannot be undone."
         )
         XCTAssertEqual(question("", "", "sam@site.example"), "Delete sam@site.example? \(fromToday)")
         XCTAssertEqual(question("Sam", "", ""), "Delete Sam? \(fromToday)", "a person without an email")

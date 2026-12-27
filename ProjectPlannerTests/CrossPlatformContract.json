@@ -35027,6 +35027,57 @@
         "kind": "savedWithProblem",
         "title": "Some bookings not saved",
         "message": "Not allowed.",
+        "clearsSelection": false,
+        "closesScreen": false
+      }
+    },
+    {
+      "function": "bookingSaveOutcome",
+      "name": "1.200.0 one refused, with names",
+      "input": {
+        "results": [
+          {
+            "status": "saved",
+            "label": "Ann Admin"
+          },
+          {
+            "status": "refused",
+            "message": "Not allowed",
+            "label": "Ben Bell"
+          },
+          {
+            "status": "queued",
+            "label": "Cat Cole"
+          }
+        ]
+      },
+      "expected": {
+        "kind": "savedWithProblem",
+        "title": "Some bookings not saved",
+        "message": "Ben Bell: Not allowed. Already saved: Ann Admin; Cat Cole. The rest were not saved.",
+        "clearsSelection": false,
+        "closesScreen": false
+      }
+    },
+    {
+      "function": "bookingSaveOutcome",
+      "name": "1.200.0 one refused in an edit",
+      "input": {
+        "results": [
+          {
+            "status": "saved"
+          },
+          {
+            "status": "refused",
+            "message": "Not allowed."
+          }
+        ],
+        "edit": true
+      },
+      "expected": {
+        "kind": "savedWithProblem",
+        "title": "Booking not saved",
+        "message": "Not allowed.",
         "clearsSelection": true,
         "closesScreen": true
       }
@@ -42372,6 +42423,60 @@
         "level": "manager",
         "membersRole": "admin",
         "repair": "manager"
+      }
+    },
+    {
+      "function": "accountTypeSyncState",
+      "name": "an admin without an entry is not flagged",
+      "input": null,
+      "args": [
+        {
+          "person": {
+            "id": "U",
+            "organizationId": "org1",
+            "role": "admin",
+            "adminAccess": true
+          },
+          "organizationId": "org1",
+          "members": {
+            "A": "admin"
+          },
+          "membership": {
+            "role": "admin"
+          }
+        }
+      ],
+      "expected": {
+        "inSync": true,
+        "level": "admin",
+        "membersRole": null,
+        "repair": null
+      }
+    },
+    {
+      "function": "accountTypeSyncState",
+      "name": "no entry, the membership says another type",
+      "input": null,
+      "args": [
+        {
+          "person": {
+            "id": "U",
+            "organizationId": "org1",
+            "role": "admin",
+            "adminAccess": true
+          },
+          "organizationId": "org1",
+          "members": {},
+          "membership": {
+            "role": "operative"
+          }
+        }
+      ],
+      "expected": {
+        "inSync": false,
+        "level": "admin",
+        "membersRole": null,
+        "repair": "admin"
       }
     },
     {
@@ -138656,6 +138761,89 @@
     },
     {
       "function": "qualificationExpiryReminders",
+      "name": "1.200.0 a visitor on the address this company gave them",
+      "args": [
+        {
+          "viewer": {
+            "id": "U-LM",
+            "email": "lm@x.test",
+            "displayName": "Lou Manager",
+            "isActive": true,
+            "role": "manager"
+          },
+          "people": [
+            {
+              "id": "U-A",
+              "email": "pat@home-company.test",
+              "firstName": "Pat",
+              "surname": "Lee",
+              "isActive": true,
+              "role": "operative",
+              "operativeMode": true,
+              "assignedManagerUserIds": [
+                "U-LM"
+              ]
+            },
+            {
+              "id": "U-LM",
+              "email": "lm@x.test",
+              "displayName": "Lou Manager",
+              "isActive": true,
+              "role": "manager"
+            }
+          ],
+          "operatives": [
+            {
+              "id": "R-A",
+              "email": "pat@x.test",
+              "isActive": true,
+              "qualifications": [
+                {
+                  "id": "Q1",
+                  "name": "IPAF"
+                }
+              ],
+              "qualificationExpiryDates": {
+                "Q1": "2026-10-26T00:00:00.000Z"
+              }
+            }
+          ],
+          "nowMs": 1791633600000,
+          "timeZone": "Europe/London",
+          "emailClaims": {
+            "pat@x.test": "U-A"
+          }
+        }
+      ],
+      "expected": [
+        {
+          "key": "r-a-q1-1w-lm",
+          "audience": "lineManager",
+          "personId": "U-A",
+          "qualificationId": "Q1",
+          "window": "1w",
+          "expiryDayKey": "2026-10-26",
+          "title": "Qualification expiring in 1 week",
+          "body": "Pat Lee: IPAF expires on 26 Oct 2026.",
+          "fireAtMs": 1792396800000,
+          "endsAtMs": 1792918800000
+        },
+        {
+          "key": "r-a-q1-1d-lm",
+          "audience": "lineManager",
+          "personId": "U-A",
+          "qualificationId": "Q1",
+          "window": "1d",
+          "expiryDayKey": "2026-10-26",
+          "title": "Qualification expiring in 1 day",
+          "body": "Pat Lee: IPAF expires on 26 Oct 2026.",
+          "fireAtMs": 1792918800000,
+          "endsAtMs": 1793059200000
+        }
+      ]
+    },
+    {
+      "function": "qualificationExpiryReminders",
       "name": "New York: the expiry day and 09:00 are New York days",
       "args": [
         {
@@ -178198,7 +178386,7 @@
       },
       "expected": {
         "title": "Delete user?",
-        "message": "Delete Sam Lee? Their bookings from today on are removed; past ones stay. This cannot be undone.",
+        "message": "Delete Sam Lee? Their bookings from today on are removed; past ones stay. If they also work for another company on Project Planner, they lose their access there too. This cannot be undone.",
         "cancel": "Cancel",
         "confirm": "Delete"
       }
@@ -178212,7 +178400,7 @@
       },
       "expected": {
         "title": "Delete user?",
-        "message": "Delete Sam? Their bookings from today on are removed; past ones stay. This cannot be undone.",
+        "message": "Delete Sam? Their bookings from today on are removed; past ones stay. If they also work for another company on Project Planner, they lose their access there too. This cannot be undone.",
         "cancel": "Cancel",
         "confirm": "Delete"
       }
@@ -178226,7 +178414,7 @@
       },
       "expected": {
         "title": "Delete user?",
-        "message": "Delete Lee? Their bookings from today on are removed; past ones stay. This cannot be undone.",
+        "message": "Delete Lee? Their bookings from today on are removed; past ones stay. If they also work for another company on Project Planner, they lose their access there too. This cannot be undone.",
         "cancel": "Cancel",
         "confirm": "Delete"
       }
@@ -178237,7 +178425,7 @@
       "input": {},
       "expected": {
         "title": "Delete user?",
-        "message": "Delete this person? Their bookings from today on are removed; past ones stay. This cannot be undone.",
+        "message": "Delete this person? Their bookings from today on are removed; past ones stay. If they also work for another company on Project Planner, they lose their access there too. This cannot be undone.",
         "cancel": "Cancel",
         "confirm": "Delete"
       }
@@ -178250,7 +178438,7 @@
       },
       "expected": {
         "title": "Delete user?",
-        "message": "Delete sam@site.example? Their bookings from today on are removed; past ones stay. This cannot be undone.",
+        "message": "Delete sam@site.example? Their bookings from today on are removed; past ones stay. If they also work for another company on Project Planner, they lose their access there too. This cannot be undone.",
         "cancel": "Cancel",
         "confirm": "Delete"
       }
@@ -178285,7 +178473,42 @@
       ],
       "expected": {
         "title": "Delete user?",
-        "message": "Delete Sam Lee? Their bookings from tomorrow on are removed; today's and past ones stay. This cannot be undone.",
+        "message": "Delete Sam Lee? Their bookings from tomorrow on are removed; today's and past ones stay. If they also work for another company on Project Planner, they lose their access there too. This cannot be undone.",
+        "cancel": "Cancel",
+        "confirm": "Delete"
+      }
+    },
+    {
+      "function": "deleteUserQuestion",
+      "name": "somebody whose own company is another one",
+      "input": null,
+      "args": [
+        {
+          "id": "U-SAM",
+          "firstName": "Sam",
+          "surname": "Lee",
+          "email": "u-sam@site.example",
+          "isActive": true,
+          "passwordSet": true,
+          "role": {
+            "isSuperAdmin": false,
+            "isAdmin": false,
+            "isManager": false,
+            "isOperativeMode": true
+          },
+          "assignedManagerUserIds": [
+            "U-ANN",
+            "U-BEN",
+            "U-CAT"
+          ]
+        },
+        {
+          "ownCompanyIsAnother": true
+        }
+      ],
+      "expected": {
+        "title": "Delete user?",
+        "message": "Delete Sam Lee? Their bookings from today on are removed; past ones stay. This cannot be undone.",
         "cancel": "Cancel",
         "confirm": "Delete"
       }
@@ -213944,6 +214167,164 @@
         }
       ],
       "expected": "Not saved: the photo “riser.jpg” on “Risers”, your change to an expense, your decision on “Risers”. Somebody else changed this timesheet at the same time. Check it, then try again."
+    },
+    {
+      "function": "serverErrorReason",
+      "name": "permission-denied",
+      "input": "permission-denied",
+      "expected": "The server refused it."
+    },
+    {
+      "function": "serverErrorReason",
+      "name": "PERMISSION_DENIED",
+      "input": "PERMISSION_DENIED",
+      "expected": "The server refused it."
+    },
+    {
+      "function": "serverErrorReason",
+      "name": "storage/unauthorized",
+      "input": "storage/unauthorized",
+      "expected": "The server refused it."
+    },
+    {
+      "function": "serverErrorReason",
+      "name": "unavailable",
+      "input": "unavailable",
+      "expected": "Check your connection and try again."
+    },
+    {
+      "function": "serverErrorReason",
+      "name": "DEADLINE_EXCEEDED",
+      "input": "DEADLINE_EXCEEDED",
+      "expected": "Check your connection and try again."
+    },
+    {
+      "function": "serverErrorReason",
+      "name": "auth/network-request-failed",
+      "input": "auth/network-request-failed",
+      "expected": "Check your connection and try again."
+    },
+    {
+      "function": "serverErrorReason",
+      "name": "unauthenticated",
+      "input": "unauthenticated",
+      "expected": "Sign in again, then try once more."
+    },
+    {
+      "function": "serverErrorReason",
+      "name": "ERROR_USER_TOKEN_EXPIRED",
+      "input": "ERROR_USER_TOKEN_EXPIRED",
+      "expected": "Sign in again, then try once more."
+    },
+    {
+      "function": "serverErrorReason",
+      "name": "auth/requires-recent-login",
+      "input": "auth/requires-recent-login",
+      "expected": "Sign in again, then try once more."
+    },
+    {
+      "function": "serverErrorReason",
+      "name": "auth/wrong-password",
+      "input": "auth/wrong-password",
+      "expected": "The password is not right."
+    },
+    {
+      "function": "serverErrorReason",
+      "name": "ERROR_WRONG_PASSWORD",
+      "input": "ERROR_WRONG_PASSWORD",
+      "expected": "The password is not right."
+    },
+    {
+      "function": "serverErrorReason",
+      "name": "ERROR_INVALID_CREDENTIAL",
+      "input": "ERROR_INVALID_CREDENTIAL",
+      "expected": "The password is not right."
+    },
+    {
+      "function": "serverErrorReason",
+      "name": "auth/too-many-requests",
+      "input": "auth/too-many-requests",
+      "expected": "Too many tries. Wait a few minutes, then try again."
+    },
+    {
+      "function": "serverErrorReason",
+      "name": "ERROR_USER_DISABLED",
+      "input": "ERROR_USER_DISABLED",
+      "expected": "This login is switched off."
+    },
+    {
+      "function": "serverErrorReason",
+      "name": "internal",
+      "input": "internal",
+      "expected": null
+    },
+    {
+      "function": "serverErrorReason",
+      "name": "resource-exhausted",
+      "input": "resource-exhausted",
+      "expected": null
+    },
+    {
+      "function": "serverErrorReason",
+      "name": "empty",
+      "input": "",
+      "expected": null
+    },
+    {
+      "function": "serverErrorReason",
+      "name": "none",
+      "input": null,
+      "expected": null
+    },
+    {
+      "function": "failureMessage",
+      "name": "Could not save this client (permission-denied)",
+      "input": null,
+      "args": [
+        "Could not save this client",
+        "The server refused it."
+      ],
+      "expected": "Could not save this client. The server refused it."
+    },
+    {
+      "function": "failureMessage",
+      "name": "Could not save this client. Try again. (unavailable)",
+      "input": null,
+      "args": [
+        "Could not save this client. Try again.",
+        "Check your connection and try again."
+      ],
+      "expected": "Could not save this client. Check your connection and try again."
+    },
+    {
+      "function": "failureMessage",
+      "name": "The save was refused. (permission-denied)",
+      "input": null,
+      "args": [
+        "The save was refused.",
+        "The server refused it."
+      ],
+      "expected": "The save was refused."
+    },
+    {
+      "function": "failureMessage",
+      "name": "unknown error (permission-denied)",
+      "input": null,
+      "args": [
+        "unknown error",
+        "The server refused it."
+      ],
+      "expected": "The server refused it"
+    },
+    {
+      "function": "failureMessage",
+      "name": "Could not save this client. Try again. (internal)",
+      "input": null,
+      "args": [
+        "Could not save this client. Try again.",
+        null
+      ],
+      "expected": "Could not save this client. Try again."
     },
     {
       "function": "ownCompanyIsAnother",

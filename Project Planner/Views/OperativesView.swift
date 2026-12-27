@@ -562,8 +562,10 @@ struct OperativesView: View {
                 } message: {
                     if let op = operativeToDelete {
                         // RULEBOOK 1.181.0 §11 (P483) `deleteUserQuestion`: a delete here removes the bookings from today on,
-                        // whoever does it, so no `actorManagesOperatives`.
-                        Text(CanonicalBusinessEngine.deleteUserQuestionText(firstName: op.firstName, surname: op.lastName, email: op.email))
+                        // whoever does it, so no `actorManagesOperatives`. Only the Operatives entry goes; a login account stays.
+                        Text(CanonicalBusinessEngine.deleteUserQuestionText(
+                            firstName: op.firstName, surname: op.lastName, email: op.email, onlyLeavesThisCompany: true
+                        ))
                     } else {
                         Text("")
                     }
@@ -1072,7 +1074,7 @@ struct EditOperativeView: View {
         } message: {
             // RULEBOOK 1.181.0 §11 (P483) `deleteUserQuestion`, as on the Operatives list.
             Text(CanonicalBusinessEngine.deleteUserQuestionText(
-                firstName: operative.firstName, surname: operative.lastName, email: operative.email
+                firstName: operative.firstName, surname: operative.lastName, email: operative.email, onlyLeavesThisCompany: true
             ))
         }
     }

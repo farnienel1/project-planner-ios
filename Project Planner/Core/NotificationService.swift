@@ -430,7 +430,11 @@ class NotificationService: ObservableObject {
         operatives: [Operative],
         roster: [AppUser]
     ) -> (personKey: String, items: [QualificationReminderItem])? {
-        guard let rows = CanonicalBusinessEngine.operativeRowsForPerson(person: person, operatives: operatives, roster: roster) else {
+        guard let rows = CanonicalBusinessEngine.operativeRowsForPerson(
+            person: person, operatives: operatives, roster: roster,
+            // 1.200.0: also the rows on an email this company gave them, as the qualifications page shows them.
+            emailClaims: RulebookRosterSnapshot.emailClaimsHere(firebaseBackend?.currentOrganization?.firestoreDocumentId)
+        ) else {
             return nil
         }
         let active = rows.filter(\.isActive)

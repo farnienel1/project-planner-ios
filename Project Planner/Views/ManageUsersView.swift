@@ -213,7 +213,8 @@ struct ManageUsersView: View {
                         // RULEBOOK 1.181.0 §11 (P483) `deleteUserQuestion`, with what `userDeleteWrites` does to their bookings.
                         Text(CanonicalBusinessEngine.deleteUserQuestionText(
                             firstName: user.firstName, surname: user.surname, email: user.email,
-                            actorManagesOperatives: userStore.actorManagesOperativesOnly
+                            actorManagesOperatives: userStore.actorManagesOperativesOnly,
+                            onlyLeavesThisCompany: userStore.ownCompanyIsAnother(user)
                         ))
                     }
                 }
@@ -1439,7 +1440,8 @@ private struct EditUserDialogModifier: ViewModifier {
     private var deleteUserAlertMessage: some View {
         Text(CanonicalBusinessEngine.deleteUserQuestionText(
             firstName: user.firstName, surname: user.surname, email: user.email,
-            actorManagesOperatives: userStore.actorManagesOperativesOnly
+            actorManagesOperatives: userStore.actorManagesOperativesOnly,
+            onlyLeavesThisCompany: userStore.ownCompanyIsAnother(user)
         ))
     }
 

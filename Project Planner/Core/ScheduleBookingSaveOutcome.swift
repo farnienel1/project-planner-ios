@@ -73,18 +73,12 @@ enum ScheduleBookingSaveOutcome: Equatable {
         return .confirmed
     }
 
-    /// Some were saved and some were not: why, then who or which days are saved, in the website's words
-    /// (`partialSaveMessage`). While nobody knows whether a Replace went through, not that the rest were not saved.
+    /// RULEBOOK 1.200.0 §2 `partialSaveMessage(message, saved)`: some were saved and some were not: why, then who or which
+    /// days are saved. While nobody knows whether a Replace went through, not that the rest were not saved.
     static func partlySavedMessage(_ message: String, saved: [String]) -> String {
         guard !saved.isEmpty else { return message }
-        var stopped = message
-        for (phrase, instead) in [("\\s*—\\s*nothing was saved\\.?", "."), ("\\s*Nothing was saved\\.?", "")] {
-            stopped = stopped.replacingOccurrences(of: phrase, with: instead, options: [.regularExpression, .caseInsensitive])
-        }
-        stopped = stopped.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let last = stopped.last, !".!?".contains(last) { stopped += "." }
-        let rest = message.contains(BookingReplaceMessages.notConfirmed) ? "" : " The rest were not saved."
-        return "\(stopped) Already saved: \(saved.joined(separator: "; ")).\(rest)"
+        return CanonicalBusinessEngine.callJSON("partialSaveMessage", arguments: [message, saved]) as? String
+            ?? "\(message) Already saved: \(saved.joined(separator: "; "))."
     }
 
     /// Whether the screen's choices are cleared (they are kept only when nothing saved, so the booker can try again).

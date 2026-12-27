@@ -5352,7 +5352,7 @@ class UserStore: ObservableObject {
     }
     
     /// `ownCompanyIsAnother` for the open company: the rate on this person's account is another company's.
-    private func ownCompanyIsAnother(_ user: AppUser) -> Bool {
+    func ownCompanyIsAnother(_ user: AppUser) -> Bool {
         CanonicalBusinessEngine.ownCompanyIsAnother(
             organizationId: firebaseBackend?.currentOrganization?.firestoreDocumentId,
             homeOrganizationId: user.storedOrganizationId

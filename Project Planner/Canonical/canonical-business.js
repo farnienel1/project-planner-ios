@@ -234,6 +234,7 @@ var ProjectPlannerCanonical = (() => {
     DELETED_DATA_RETENTION_NOTICE: () => DELETED_DATA_RETENTION_NOTICE,
     DELETED_PEOPLE_COLLECTION: () => DELETED_PEOPLE_COLLECTION,
     DELETED_USER_DISPLAY_NAME: () => DELETED_USER_DISPLAY_NAME,
+    DELETE_USER_OTHER_COMPANIES_SENTENCE: () => DELETE_USER_OTHER_COMPANIES_SENTENCE,
     DELETION_RESTORE_DAYS: () => DELETION_RESTORE_DAYS,
     DEVELOPER_PASSWORD_MIN_LENGTH: () => DEVELOPER_PASSWORD_MIN_LENGTH,
     DEVICE_PUSH_NOTIFICATION_TYPES: () => DEVICE_PUSH_NOTIFICATION_TYPES,
@@ -428,6 +429,7 @@ var ProjectPlannerCanonical = (() => {
     LINK_BOOKING_PERSON_PAY_WARNING: () => LINK_BOOKING_PERSON_PAY_WARNING,
     LINK_BOOKING_PERSON_SELF_NOTE: () => LINK_BOOKING_PERSON_SELF_NOTE,
     LIVE_COLLECTIONS: () => LIVE_COLLECTIONS,
+    LOGIN_OFF_REASON: () => LOGIN_OFF_REASON,
     MAIN_MENU_DETAIL_ROW_IDS: () => MAIN_MENU_DETAIL_ROW_IDS,
     MANAGER_CLASH_WARNING_TITLE: () => MANAGER_CLASH_WARNING_TITLE,
     MANAGER_LOCATION_TYPES: () => MANAGER_LOCATION_TYPES,
@@ -530,6 +532,7 @@ var ProjectPlannerCanonical = (() => {
     NOTIFICATION_PREFERENCE_KEYS: () => NOTIFICATION_PREFERENCE_KEYS,
     NOTIFICATION_RELATED_ID: () => NOTIFICATION_RELATED_ID,
     NOTIFICATION_TOGGLE_HIDES_INBOX_ROW: () => NOTIFICATION_TOGGLE_HIDES_INBOX_ROW,
+    NO_CONNECTION_REASON: () => NO_CONNECTION_REASON,
     NO_LINE_MANAGER_HELP: () => NO_LINE_MANAGER_HELP,
     NO_LINE_MANAGER_LABEL: () => NO_LINE_MANAGER_LABEL,
     OFFLINE_ACTIONS: () => OFFLINE_ACTIONS,
@@ -863,6 +866,7 @@ var ProjectPlannerCanonical = (() => {
     SENSITIVE_PROFILE_DOC_ID: () => SENSITIVE_PROFILE_DOC_ID,
     SENSITIVE_PROFILE_FIELDS: () => SENSITIVE_PROFILE_FIELDS,
     SENSITIVE_VALUE_MAX: () => SENSITIVE_VALUE_MAX,
+    SERVER_REFUSED_REASON: () => SERVER_REFUSED_REASON,
     SETTINGS_CLOCK_OPTIONS: () => SETTINGS_CLOCK_OPTIONS,
     SIGNED_TIMESHEET_ADDITION_WINDOW_MS: () => SIGNED_TIMESHEET_ADDITION_WINDOW_MS,
     SIGNED_TIMESHEET_CHANGED_COUNTERSIGN_MESSAGE: () => SIGNED_TIMESHEET_CHANGED_COUNTERSIGN_MESSAGE,
@@ -875,6 +879,7 @@ var ProjectPlannerCanonical = (() => {
     SIGNED_TIMESHEET_PAY_CHANGED_COUNTERSIGN_MESSAGE: () => SIGNED_TIMESHEET_PAY_CHANGED_COUNTERSIGN_MESSAGE,
     SIGNED_TIMESHEET_PAY_CHANGED_MESSAGE: () => SIGNED_TIMESHEET_PAY_CHANGED_MESSAGE,
     SIGNED_TIMESHEET_PAY_CHANGED_REVIEWER_MESSAGE: () => SIGNED_TIMESHEET_PAY_CHANGED_REVIEWER_MESSAGE,
+    SIGN_IN_AGAIN_REASON: () => SIGN_IN_AGAIN_REASON,
     SIGN_IN_EMAIL_INVALID_MESSAGE: () => SIGN_IN_EMAIL_INVALID_MESSAGE,
     SIGN_IN_EMAIL_REQUIRED_MESSAGE: () => SIGN_IN_EMAIL_REQUIRED_MESSAGE,
     SIGN_IN_PASSWORD_REQUIRED_MESSAGE: () => SIGN_IN_PASSWORD_REQUIRED_MESSAGE,
@@ -1197,6 +1202,7 @@ var ProjectPlannerCanonical = (() => {
     TOOLBOX_TALK_PICKER_COPY: () => TOOLBOX_TALK_PICKER_COPY,
     TOOLBOX_TALK_STATUS_TEXT: () => TOOLBOX_TALK_STATUS_TEXT,
     TOOLBOX_TALK_UPLOADED_TEXT: () => TOOLBOX_TALK_UPLOADED_TEXT,
+    TOO_MANY_TRIES_REASON: () => TOO_MANY_TRIES_REASON,
     TRADE_TYPE_INVENTORY_DOCUMENT_ID: () => TRADE_TYPE_INVENTORY_DOCUMENT_ID,
     TRIAL_BLOCKED_LOGIN_MESSAGE: () => TRIAL_BLOCKED_LOGIN_MESSAGE,
     TYPED_MONEY_UNCLEAR_MESSAGE: () => TYPED_MONEY_UNCLEAR_MESSAGE,
@@ -1335,6 +1341,7 @@ var ProjectPlannerCanonical = (() => {
     WRITE_PLATFORMS: () => WRITE_PLATFORMS,
     WRITE_TIMED_OUT_MESSAGE: () => WRITE_TIMED_OUT_MESSAGE,
     WRITE_TIMINGS: () => WRITE_TIMINGS,
+    WRONG_PASSWORD_REASON: () => WRONG_PASSWORD_REASON,
     acceptedClashWriteFields: () => acceptedClashWriteFields,
     accessProbeFromReadError: () => accessProbeFromReadError,
     accountDeletionOutcome: () => accountDeletionOutcome,
@@ -1797,6 +1804,7 @@ var ProjectPlannerCanonical = (() => {
     exportIncludesSensitiveFields: () => exportIncludesSensitiveFields,
     exportedTimesheetHistorySubjects: () => exportedTimesheetHistorySubjects,
     extractUkPostcode: () => extractUkPostcode,
+    failureMessage: () => failureMessage,
     fileDeletePermission: () => fileDeletePermission,
     fileNameSafeText: () => fileNameSafeText,
     fileReportAllowed: () => fileReportAllowed,
@@ -2695,6 +2703,7 @@ var ProjectPlannerCanonical = (() => {
     parseWarningsSortDirection: () => parseWarningsSortDirection,
     parseWeekendCoverage: () => parseWeekendCoverage,
     parseWholesalerDocument: () => parseWholesalerDocument,
+    partialSaveMessage: () => partialSaveMessage,
     partitionMaterialsForResend: () => partitionMaterialsForResend,
     passwordMinLength: () => passwordMinLength,
     passwordPolicyError: () => passwordPolicyError,
@@ -2994,6 +3003,7 @@ var ProjectPlannerCanonical = (() => {
     sensitiveProfileChangeFields: () => sensitiveProfileChangeFields,
     sensitiveProfileDocPath: () => sensitiveProfileDocPath,
     sensitiveProfileWriteFields: () => sensitiveProfileWriteFields,
+    serverErrorReason: () => serverErrorReason,
     sessionMembershipIds: () => sessionMembershipIds,
     settingsHeaderText: () => settingsHeaderText,
     settingsWithMyChanges: () => settingsWithMyChanges,
@@ -5175,7 +5185,7 @@ var ProjectPlannerCanonical = (() => {
     const rawEntry = found?.[1];
     const membersRole = typeof rawEntry === "string" && rawEntry.trim() ? rawEntry.trim().toLowerCase() : null;
     const explicit = (role) => role === "admin" || role === "manager" || role === "operative";
-    let inSync = membersRole === "admin" === (level === "admin");
+    let inSync = membersRole === null || membersRole === "admin" === (level === "admin");
     if (inSync && explicit(membersRole) && membersRole !== level) inSync = false;
     const membershipRole = input.membership && typeof input.membership.role === "string" ? input.membership.role.trim().toLowerCase() : null;
     if (inSync && explicit(membershipRole) && membershipRole !== level) inSync = false;
@@ -8000,7 +8010,6 @@ var ProjectPlannerCanonical = (() => {
     "sunday"
   ];
   var MONTH_CYCLE = 31;
-  var GRACE_DAYS_AFTER_PAYMENT = 7;
   function pad22(value) {
     return String(value).padStart(2, "0");
   }
@@ -8233,12 +8242,12 @@ var ProjectPlannerCanonical = (() => {
     }
     return dayKeyInZone(pay, zone3);
   }
-  function relatedMonthDayToPayment(paymentDayKey, relatedDay, timeZone) {
+  function relatedMonthDayToPayment(paymentDayKey, paymentDay, relatedDay, timeZone) {
     const payment = dateFromDayKeyInZone(paymentDayKey, timeZone);
     const { y, m, d } = partsInZone(payment, timeZone);
     const day2 = monthDayOrZero(relatedDay);
     if (day2 <= 0) return paymentDayKey;
-    if (day2 <= d) return clampMonthDayInZone(y, m, day2, timeZone);
+    if (day2 <= Math.max(d, paymentDay)) return clampMonthDayInZone(y, m, day2, timeZone);
     const prev = shiftYearMonth(y, m, -1);
     return clampMonthDayInZone(prev.y, prev.m, day2, timeZone);
   }
@@ -8254,7 +8263,7 @@ var ProjectPlannerCanonical = (() => {
   function instantOnDay(dayKey, hour, minute, timeZone) {
     return wallTimeInZone(dayKey, hour, minute, timeZone);
   }
-  function resolveDateRangeInstants(paymentDayKey, settings, timeZone) {
+  function resolveDateRangeInstants(paymentDayKey, paymentDay, settings, timeZone) {
     const payment = dateFromDayKeyInZone(paymentDayKey, timeZone);
     if (!settings.notifyCustomised) {
       return {
@@ -8263,8 +8272,8 @@ var ProjectPlannerCanonical = (() => {
       };
     }
     return {
-      deadlineDayKey: relatedMonthDayToPayment(paymentDayKey, settings.timesheetDeadlineDay, timeZone),
-      notifyDayKey: relatedMonthDayToPayment(paymentDayKey, settings.notifyDay, timeZone)
+      deadlineDayKey: relatedMonthDayToPayment(paymentDayKey, paymentDay, settings.timesheetDeadlineDay, timeZone),
+      notifyDayKey: relatedMonthDayToPayment(paymentDayKey, paymentDay, settings.notifyDay, timeZone)
     };
   }
   function resolveRecurringInstants(paymentDayKey, settings, timeZone) {
@@ -8284,7 +8293,7 @@ var ProjectPlannerCanonical = (() => {
   }
   function noticeFromInstants(input) {
     const paymentDay = partsInZone(dateFromDayKeyInZone(input.paymentDayKey, input.timeZone), input.timeZone).d;
-    const deadlineDay = monthDayOrZero(input.settings.timesheetDeadlineDay) || partsInZone(dateFromDayKeyInZone(input.deadlineDayKey, input.timeZone), input.timeZone).d;
+    const deadlineDay = partsInZone(dateFromDayKeyInZone(input.deadlineDayKey, input.timeZone), input.timeZone).d;
     const message = timesheetSubmissionNoticeCopy({
       mode: input.mode,
       deadlineDay,
@@ -8308,10 +8317,10 @@ var ProjectPlannerCanonical = (() => {
       message
     };
   }
-  function isDue(now, notifyAt, paymentDayKey, timeZone) {
+  function isDue(now, notifyAt, deadlineAt, paymentDayKey, timeZone) {
     if (now.getTime() < notifyAt.getTime()) return false;
-    const latest = addDaysInZone(dateFromDayKeyInZone(paymentDayKey, timeZone), GRACE_DAYS_AFTER_PAYMENT, timeZone);
-    return dayKeyInZone(now, timeZone) <= dayKeyInZone(latest, timeZone);
+    if (deadlineAt.getTime() > notifyAt.getTime()) return now.getTime() <= deadlineAt.getTime();
+    return dayKeyInZone(now, timeZone) <= paymentDayKey;
   }
   function dueTimesheetSubmissionNotices(input) {
     const timeZone = zoneOrLondon(input.timeZone);
@@ -8320,15 +8329,17 @@ var ProjectPlannerCanonical = (() => {
     const found = /* @__PURE__ */ new Map();
     const consider = (notice, settings) => {
       const notifyAt = instantOnDay(notice.notifyDayKey, settings.notifyHour, settings.notifyMinute, timeZone);
-      if (!isDue(now, notifyAt, notice.paymentDayKey, timeZone)) return;
+      const deadlineAt = instantOnDay(notice.deadlineDayKey, notice.deadlineHour, notice.deadlineMinute, timeZone);
+      if (!isDue(now, notifyAt, deadlineAt, notice.paymentDayKey, timeZone)) return;
       found.set(notice.occurrenceKey, notice);
     };
     if (input.paymentRunMode === "recurring_timeframe") {
       const settings = input.timesheetSubmission?.[0] ?? defaultTimesheetSubmissionFromPaymentWeekday(input.recurringPaymentDay || "friday");
       const anchors = [
         now,
-        addDaysInZone(now, -8, timeZone),
-        addDaysInZone(now, 8, timeZone)
+        // Exactly a week each way: 8 days back the day after a period ends was in the period before the one just ended.
+        addDaysInZone(now, -7, timeZone),
+        addDaysInZone(now, 7, timeZone)
       ];
       for (const anchor of anchors) {
         const period = invoicingPeriod({
@@ -8371,7 +8382,7 @@ var ProjectPlannerCanonical = (() => {
         const paymentDayKey = paymentDateAfterPeriodEnd(periodEnd, [paymentDay], timeZone);
         if (!paymentDayKey) return;
         const settings = input.timesheetSubmission?.[index] ?? defaultTimesheetSubmissionFromPaymentDay(paymentDay);
-        const instants = resolveDateRangeInstants(paymentDayKey, settings, timeZone);
+        const instants = resolveDateRangeInstants(paymentDayKey, paymentDay, settings, timeZone);
         consider(
           noticeFromInstants({
             runIndex: index,
@@ -24201,11 +24212,13 @@ Replace the booking anyway?`,
   function canDeleteUser(actor, target, options) {
     return userDeleteRefusal(actor, target, options) === null;
   }
+  var DELETE_USER_OTHER_COMPANIES_SENTENCE = "If they also work for another company on Project Planner, they lose their access there too.";
   function deleteUserQuestion(person, options) {
     const spaced = (value) => value.replace(/\s+/g, " ").trim();
     const name = spaced(`${person?.firstName ?? ""} ${person?.surname ?? ""}`) || spaced(person?.email ?? "") || "this person";
     const bookings = options?.actorManagesOperatives === true ? "Their bookings from tomorrow on are removed; today's and past ones stay." : "Their bookings from today on are removed; past ones stay.";
-    return { title: "Delete user?", message: `Delete ${name}? ${bookings} This cannot be undone.`, cancel: "Cancel", confirm: "Delete" };
+    const elsewhere2 = options?.ownCompanyIsAnother === true ? "" : ` ${DELETE_USER_OTHER_COMPANIES_SENTENCE}`;
+    return { title: "Delete user?", message: `Delete ${name}? ${bookings}${elsewhere2} This cannot be undone.`, cancel: "Cancel", confirm: "Delete" };
   }
   function personRosterRowBelongs(row4, person) {
     const email = key3(person.email);
@@ -27000,8 +27013,8 @@ Replace the booking anyway?`,
   // lib/canonical/rulebookStamp.ts
   function rulebookStamp() {
     return {
-      version: true ? "1.199.0" : "",
-      sha256: true ? "4307884363950fc5ac058cc70f59160c35f328ab92b65d731c03a11927028ea8" : ""
+      version: true ? "1.200.0" : "",
+      sha256: true ? "4942b6775851b67eecd788d95f0849ff9004b55661367963d8527976ab78046b" : ""
     };
   }
   function rulebookVersionLabel(version) {
@@ -31121,7 +31134,7 @@ Replace the booking anyway?`,
     const others = rows5.filter((row4) => {
       const id2 = text46(row4?.id).toLowerCase();
       if (!id2 || own.has(id2)) return false;
-      return rosterSegment(row4) === "active";
+      return !isGhostUser(row4) && rosterSegment(row4) === "active";
     });
     return others.length > 0 ? "handover_required" : "delete_with_company";
   }
@@ -44203,6 +44216,45 @@ Replace the booking anyway?`,
     return { text: joined(title, detail, warning), title, detail, warning };
   }
 
+  // lib/canonical/subcontractorBookingRepeat.ts
+  var filled2 = (values, key11) => (values ?? []).filter((value) => typeof value === "string" && value.trim() !== "").map(key11).sort();
+  var peopleOn = (row4) => ({
+    ids: [...new Set(filled2(row4.bookedContactIds, normalizeRecordId))],
+    names: filled2(row4.bookedOperativeNames, (name) => name.trim().toLowerCase())
+  });
+  var sameList = (a, b) => a.length === b.length && a.every((value, at4) => value === b[at4]);
+  function samePeople(a, b) {
+    const [one, other] = [peopleOn(a), peopleOn(b)];
+    if (one.ids.length > 0 && other.ids.length > 0) return sameList(one.ids, other.ids);
+    if (one.names.length < one.ids.length || other.names.length < other.ids.length) return false;
+    return sameList(one.names, other.names);
+  }
+  function isSameSubcontractorBooking(a, b) {
+    const request = (row4) => ({
+      personId: row4.subcontractorId,
+      locationId: row4.projectId,
+      dayKey: row4.dayKey,
+      timeSlot: row4.timeSlot,
+      workStartTime: row4.workStartTime,
+      workEndTime: row4.workEndTime
+    });
+    return Boolean(a && b) && isSameBookingRequest(request(a), request(b)) && samePeople(a, b);
+  }
+  var SUBCONTRACTOR_BOOKING_REPEAT_MESSAGE = "This sub contractor is already booked on this job at these times.";
+  var SUBCONTRACTOR_BOOKING_UNKNOWN_MESSAGE = "It is not known yet whether this booking was saved. Check your connection, then confirm it again: the same booking is never made twice.";
+  function subcontractorBookingSavePlan(input) {
+    const existing = (input?.existing ?? []).filter(Boolean);
+    const plan = { create: [], alreadySaved: [], skipSame: [], message: null };
+    for (const request of (input?.requests ?? []).filter(Boolean)) {
+      const isRepeat = (row4) => (!String(row4.status ?? "").trim() || bookingOccupiesDay(row4.status)) && isSameSubcontractorBooking(request, row4);
+      if (existing.some((row4) => idsMatch(row4.id, request.id))) plan.alreadySaved.push(request.id);
+      else if (existing.some(isRepeat)) plan.skipSame.push(request.id);
+      else plan.create.push(request.id);
+    }
+    const nothingNew = plan.create.length === 0 && plan.alreadySaved.length === 0 && plan.skipSame.length > 0;
+    return nothingNew ? { ...plan, message: SUBCONTRACTOR_BOOKING_REPEAT_MESSAGE } : plan;
+  }
+
   // lib/canonical/bookingSaveText.ts
   function text71(value) {
     return typeof value === "string" ? value.trim() : "";
@@ -44255,13 +44307,33 @@ Replace the booking anyway?`,
     notSaved: "Booking not saved",
     nothingToSave: "Nothing to save"
   };
+  function partialSaveMessage(message, saved) {
+    const names = (Array.isArray(saved) ? saved : []).map((label) => text71(label)).filter(Boolean);
+    if (names.length === 0) return message;
+    const stopped = whyNotSaved(message);
+    const unknown = [BOOKING_REPLACE_NOT_CONFIRMED_MESSAGE, SUBCONTRACTOR_BOOKING_UNKNOWN_MESSAGE].some((words2) => stopped.includes(words2));
+    return `${stopped}${/[.!?]$/.test(stopped) ? "" : "."} Already saved: ${names.join("; ")}.${unknown ? "" : " The rest were not saved."}`;
+  }
+  function whyNotSaved(message) {
+    return text71(message).replace(/\s*—\s*nothing was saved\.?/i, ".").replace(/\s*Nothing was saved\.?/i, "").trim().replace(/(^|:)$/, (end) => `${end ? ": " : ""}${BOOKING_NOT_SAVED_MESSAGE}`);
+  }
+  function refusedText(refused2, partly) {
+    const reasons = /* @__PURE__ */ new Map();
+    for (const result2 of refused2) {
+      const stored = text71(result2.message) || BOOKING_NOT_SAVED_MESSAGE;
+      const reason = partly ? whyNotSaved(stored) : stored;
+      const who = text71(result2.label);
+      reasons.set(reason, [...reasons.get(reason) ?? [], ...who ? [who] : []]);
+    }
+    return [...reasons].map(([reason, names]) => `${names.length > 0 ? `${names.join("; ")}: ` : ""}${reason}`).join(" ");
+  }
   function bookingSaveOutcome(input) {
     const all = (Array.isArray(input?.results) ? input.results : []).filter(Boolean);
     const results = all.filter((result2) => result2.status !== "alreadySaving");
     if (all.length > 0 && results.length === 0) return null;
     const edit = input?.edit === true;
     const kept = results.filter((result2) => result2.status === "saved" || result2.status === "queued").length;
-    const refused2 = results.find((result2) => result2.status === "refused");
+    const refused2 = results.filter((result2) => result2.status === "refused");
     const queued = results.find((result2) => result2.status === "queued");
     let kind;
     let message;
@@ -44270,10 +44342,13 @@ Replace the booking anyway?`,
       message = input?.everyClashingDayDropped === true ? BOOKING_ALL_DROPPED_MESSAGE : BOOKING_NOTHING_TO_SAVE_MESSAGE;
     } else if (kept === 0) {
       kind = "notSaved";
-      message = text71(refused2?.message) || BOOKING_NOT_SAVED_MESSAGE;
-    } else if (refused2) {
+      message = refused2.length > 1 ? refusedText(refused2, false) : text71(refused2[0]?.message) || BOOKING_NOT_SAVED_MESSAGE;
+    } else if (refused2.length > 0) {
       kind = "savedWithProblem";
-      message = text71(refused2.message) || BOOKING_NOT_SAVED_MESSAGE;
+      message = edit ? text71(refused2[0].message) || BOOKING_NOT_SAVED_MESSAGE : partialSaveMessage(
+        refusedText(refused2, true),
+        results.filter((result2) => result2.status === "saved" || result2.status === "queued").map((result2) => text71(result2.label))
+      );
     } else if (queued) {
       kind = "pendingSync";
       message = text71(queued.message) || PENDING_SYNC_MESSAGE;
@@ -44284,12 +44359,13 @@ Replace the booking anyway?`,
     if (edit && (kind === "confirmed" || kind === "nothingToSave" && input?.everyClashingDayDropped !== true)) {
       return { kind: "confirmed", title: "Booking saved", message: BOOKING_EDIT_SAVED_MESSAGE, clearsSelection: true, closesScreen: true };
     }
+    const closes = kind !== "notSaved" && (kind !== "savedWithProblem" || edit);
     return {
       kind,
       title: edit && kind === "savedWithProblem" ? OUTCOME_TITLES.notSaved : OUTCOME_TITLES[kind],
       message,
-      clearsSelection: kind !== "notSaved",
-      closesScreen: kind !== "notSaved"
+      clearsSelection: closes,
+      closesScreen: closes
     };
   }
   var BOOKING_REPLACE_REFUSED_MESSAGE = "Not replaced \u2014 you can no longer remove the existing booking.";
@@ -48926,6 +49002,7 @@ ${lines.map((line) => `\u2022 ${line}`).join("\n")}`] : [];
     const people = (input.people || []).filter((person) => person && person.id);
     const roster = people;
     const operatives = input.operatives || [];
+    const emailClaims = input.emailClaims;
     const forPerson = (person, audience2, personRows) => {
       const rows5 = personRows.filter((row4) => row4.isActive !== false);
       if (rows5.length === 0) return null;
@@ -48960,10 +49037,10 @@ ${lines.map((line) => `\u2022 ${line}`).join("\n")}`] : [];
       return { rowsKey, reminders };
     };
     if (permissionLevelOf(viewer) === "operative") {
-      return forPerson(viewer, "own", operativeRowsForPerson({ person: viewer, operatives, roster }))?.reminders ?? [];
+      return forPerson(viewer, "own", operativeRowsForPerson({ person: viewer, operatives, roster, emailClaims }))?.reminders ?? [];
     }
     const viewerIds = new Set(personIdSet(viewer, roster).map(idKey));
-    const rowsOf11 = operativeRowsByPerson({ operatives, roster });
+    const rowsOf11 = operativeRowsByPerson({ operatives, roster, emailClaims });
     const seen = /* @__PURE__ */ new Set();
     const out = [];
     for (const person of people) {
@@ -53518,7 +53595,7 @@ Add: ${secondBookingTimeLabel(request)}?`
   }
 
   // lib/canonical/subcontractorBookingPeople.ts
-  var samePeople = (picked, stored) => {
+  var samePeople2 = (picked, stored) => {
     const known2 = stored.filter((id2) => typeof id2 === "string" && id2.trim() !== "");
     return picked.every((id2) => known2.some((other) => idsMatch(id2, other))) && known2.every((id2) => picked.some((other) => idsMatch(id2, other)));
   };
@@ -53539,7 +53616,7 @@ Add: ${secondBookingTimeLabel(request)}?`
   }
   function subcontractorBookingPeopleWriteFields(contactIds, subcontractor, stored) {
     const bookedContactIds = (contactIds ?? []).filter((id2) => typeof id2 === "string" && id2.trim() !== "").filter((id2, index, all) => all.findIndex((other) => idsMatch(other, id2)) === index);
-    if (stored && samePeople(bookedContactIds, stored.bookedContactIds ?? [])) return {};
+    if (stored && samePeople2(bookedContactIds, stored.bookedContactIds ?? [])) return {};
     if (bookedContactIds.length === 0 || !subcontractor) return { bookedContactIds, bookedOperativeNames: [] };
     const contacts = subcontractor.contacts ?? [];
     const names = contacts.filter((contact) => contact && bookedContactIds.some((id2) => idsMatch(id2, contact.id))).map(contactName);
@@ -69048,43 +69125,40 @@ Add: ${secondBookingTimeLabel(request)}?`
     return said + next;
   }
 
-  // lib/canonical/subcontractorBookingRepeat.ts
-  var filled2 = (values, key11) => (values ?? []).filter((value) => typeof value === "string" && value.trim() !== "").map(key11).sort();
-  var peopleOn = (row4) => ({
-    ids: [...new Set(filled2(row4.bookedContactIds, normalizeRecordId))],
-    names: filled2(row4.bookedOperativeNames, (name) => name.trim().toLowerCase())
-  });
-  var sameList = (a, b) => a.length === b.length && a.every((value, at4) => value === b[at4]);
-  function samePeople2(a, b) {
-    const [one, other] = [peopleOn(a), peopleOn(b)];
-    if (one.ids.length > 0 && other.ids.length > 0) return sameList(one.ids, other.ids);
-    if (one.names.length < one.ids.length || other.names.length < other.ids.length) return false;
-    return sameList(one.names, other.names);
+  // lib/canonical/serverErrorReason.ts
+  var SERVER_REFUSED_REASON = "The server refused it.";
+  var NO_CONNECTION_REASON = "Check your connection and try again.";
+  var SIGN_IN_AGAIN_REASON = "Sign in again, then try once more.";
+  var WRONG_PASSWORD_REASON = "The password is not right.";
+  var TOO_MANY_TRIES_REASON = "Too many tries. Wait a few minutes, then try again.";
+  var LOGIN_OFF_REASON = "This login is switched off.";
+  var REASONS = {
+    "permission-denied": SERVER_REFUSED_REASON,
+    unauthorized: SERVER_REFUSED_REASON,
+    unavailable: NO_CONNECTION_REASON,
+    "deadline-exceeded": NO_CONNECTION_REASON,
+    "retry-limit-exceeded": NO_CONNECTION_REASON,
+    "network-request-failed": NO_CONNECTION_REASON,
+    unauthenticated: SIGN_IN_AGAIN_REASON,
+    "user-token-expired": SIGN_IN_AGAIN_REASON,
+    "requires-recent-login": SIGN_IN_AGAIN_REASON,
+    "wrong-password": WRONG_PASSWORD_REASON,
+    "invalid-credential": WRONG_PASSWORD_REASON,
+    "too-many-requests": TOO_MANY_TRIES_REASON,
+    "user-disabled": LOGIN_OFF_REASON
+  };
+  function serverErrorReason(code) {
+    if (typeof code !== "string") return null;
+    const key11 = code.trim().toLowerCase().replace(/_/g, "-").replace(/^[a-z]+\//, "").replace(/^error-/, "");
+    return Object.prototype.hasOwnProperty.call(REASONS, key11) ? REASONS[key11] : null;
   }
-  function isSameSubcontractorBooking(a, b) {
-    const request = (row4) => ({
-      personId: row4.subcontractorId,
-      locationId: row4.projectId,
-      dayKey: row4.dayKey,
-      timeSlot: row4.timeSlot,
-      workStartTime: row4.workStartTime,
-      workEndTime: row4.workEndTime
-    });
-    return Boolean(a && b) && isSameBookingRequest(request(a), request(b)) && samePeople2(a, b);
-  }
-  var SUBCONTRACTOR_BOOKING_REPEAT_MESSAGE = "This sub contractor is already booked on this job at these times.";
-  var SUBCONTRACTOR_BOOKING_UNKNOWN_MESSAGE = "It is not known yet whether this booking was saved. Check your connection, then confirm it again: the same booking is never made twice.";
-  function subcontractorBookingSavePlan(input) {
-    const existing = (input?.existing ?? []).filter(Boolean);
-    const plan = { create: [], alreadySaved: [], skipSame: [], message: null };
-    for (const request of (input?.requests ?? []).filter(Boolean)) {
-      const isRepeat = (row4) => (!String(row4.status ?? "").trim() || bookingOccupiesDay(row4.status)) && isSameSubcontractorBooking(request, row4);
-      if (existing.some((row4) => idsMatch(row4.id, request.id))) plan.alreadySaved.push(request.id);
-      else if (existing.some(isRepeat)) plan.skipSame.push(request.id);
-      else plan.create.push(request.id);
-    }
-    const nothingNew = plan.create.length === 0 && plan.alreadySaved.length === 0 && plan.skipSame.length > 0;
-    return nothingNew ? { ...plan, message: SUBCONTRACTOR_BOOKING_REPEAT_MESSAGE } : plan;
+  function failureMessage(sentence2, reason) {
+    const said = sentence2 ?? "";
+    if (!reason || !said) return said;
+    if (!/^[A-Z]/.test(said)) return said.endsWith(".") ? reason : reason.replace(/\.$/, "");
+    if (reason === SERVER_REFUSED_REASON && /refused/i.test(said)) return said;
+    const once = said.replace(/([.!?])\s+(Please )?try again\.?$/i, "$1");
+    return `${/[.!?]$/.test(once) ? once : `${once}.`} ${reason}`;
   }
 
   // lib/canonical/taskEdit.ts
