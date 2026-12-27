@@ -757,16 +757,26 @@ struct AddMaterialView: View {
                         adder: userStore.currentUser,
                         adderUserId: material.addedByUserId
                     )
-                    await notificationService.notifyMaterialAdded(
-                        projectId: project.id,
-                        siteName: project.siteName,
-                        materialName: material.material,
-                        addedByName: addedBy,
-                        addedByUserId: material.addedByUserId,
-                        extraRecipientUserIds: managerUserIds,
-                        rulebookRecipientUserIds: rulebookRecipients,
-                        isSmallWorks: project.isSmallWorksDocument
-                    )
+                    // The line is saved: its notices go on their own, as in the catalogue sheet, and hold up neither the next
+                    // line nor the page.
+                    let notifier = notificationService
+                    let projectId = project.id
+                    let siteName = project.siteName
+                    let isSmallWorks = project.isSmallWorksDocument
+                    let materialName = material.material
+                    let addedByUserId = material.addedByUserId
+                    Task {
+                        await notifier.notifyMaterialAdded(
+                            projectId: projectId,
+                            siteName: siteName,
+                            materialName: materialName,
+                            addedByName: addedBy,
+                            addedByUserId: addedByUserId,
+                            extraRecipientUserIds: managerUserIds,
+                            rulebookRecipientUserIds: rulebookRecipients,
+                            isSmallWorks: isSmallWorks
+                        )
+                    }
                 } catch {
                     logAndReportError("❌ Error saving material: \(error.localizedDescription)")
                     if firstError == nil {

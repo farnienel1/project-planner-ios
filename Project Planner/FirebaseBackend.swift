@@ -7939,7 +7939,12 @@ class FirebaseBackend: ObservableObject {
         // (the write is a create of the same deterministic id). `preserveExistingReadState` is kept for callers; the
         // rule now always keeps the stored row.
         _ = preserveExistingReadState
-        let storedExists = (try? await ref.getDocument())?.exists == true
+        // Bounded as the write below: on a signal that is there only in name, one read could take ten seconds. The copy on
+        // this phone answers when the server does not.
+        let ackSeconds = Self.noticeAckSeconds(online: SmartCacheService.lastKnownOnline)
+        var stored = try? await Self.readDocumentFromServer(ref, timeoutSeconds: ackSeconds)
+        if stored == nil { stored = try? await ref.getDocument(source: .cache) }
+        let storedExists = stored?.exists == true
         if storedExists { return false }
         guard let data = CanonicalBusinessEngine.notificationCreateFields(
             organizationId: notification.organizationId,
@@ -7972,7 +7977,7 @@ class FirebaseBackend: ObservableObject {
             // Firestore holds the row from here on and sends it when the signal is back, also after the app was closed. The
             // wait is bounded: without a signal it held up the next person's notice, and any page that waited for it.
             do {
-                try await FirestoreWriteAck.run(timeoutSeconds: Self.noticeAckSeconds(online: SmartCacheService.lastKnownOnline)) {
+                try await FirestoreWriteAck.run(timeoutSeconds: ackSeconds) {
                     try await ref.setData(data)
                 }
             } catch where !waitsForServer && FirestoreWriteAck.isPendingInSDK(error) {

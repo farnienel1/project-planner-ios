@@ -50,7 +50,10 @@ final class Audit3NoticeTests: XCTestCase {
         XCTAssertLessThanOrEqual(FirebaseBackend.noticeAckSeconds(online: false), 1)
         let backend = try source("FirebaseBackend.swift")
         let save = try part(from: "    func saveNotification(\n        _ notification: AppNotification,", to: "[FIREBASE SAVE NOTIFICATION OK]", in: backend)
-        XCTAssertTrue(save.contains("FirestoreWriteAck.run(timeoutSeconds: Self.noticeAckSeconds("))
+        XCTAssertTrue(save.contains("let ackSeconds = Self.noticeAckSeconds(online: SmartCacheService.lastKnownOnline)"))
+        XCTAssertTrue(save.contains("readDocumentFromServer(ref, timeoutSeconds: ackSeconds)"), "the look for a row that stands already")
+        XCTAssertFalse(save.contains("ref.getDocument())"), "no read without a limit")
+        XCTAssertTrue(save.contains("FirestoreWriteAck.run(timeoutSeconds: ackSeconds)"))
         XCTAssertEqual(save.components(separatedBy: "ref.setData(").count - 1, 1)
         // What the wait throws when the server stays silent is the error the write takes as "kept".
         do {
@@ -59,6 +62,13 @@ final class Audit3NoticeTests: XCTestCase {
         } catch {
             XCTAssertTrue(FirestoreWriteAck.isPendingInSDK(error))
         }
+    }
+
+    /// Add materials with several lines: a line's notices hold up neither the next line nor the page.
+    func testAddMaterialsDoesNotWaitForItsNotices() throws {
+        let page = try part(from: "private func saveAllMaterials()", to: "Feedback.saved(savedCount > 0)", in: source("Views/MaterialsView.swift"))
+        XCTAssertTrue(page.contains("Task {\n                        await notifier.notifyMaterialAdded("))
+        XCTAssertEqual(page.components(separatedBy: "notifyMaterialAdded(").count - 1, 1)
     }
 
     // MARK: 3. The phone's own alerts go with the person and the company
