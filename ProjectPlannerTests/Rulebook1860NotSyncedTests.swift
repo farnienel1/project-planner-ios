@@ -109,6 +109,27 @@ final class Rulebook1860NotSyncedTests: XCTestCase {
         XCTAssertTrue(later.contains("guard bookingSaveIsCreate(entry) != nil else { return }"), "a change refused after a weak signal is listed too")
     }
 
+    /// The booking whose change was refused (or discarded) is still on the server: before, it left this phone's schedule
+    /// and nothing brought it back, because nothing had changed there.
+    func testABookingWhoseChangeWasRefusedIsReadAgain() async throws {
+        let store = BookingStore()
+        let kept = Booking(operativeId: UUID(), projectId: UUID(), date: Date(), timeSlot: .fullDay, bookedBy: "TEST-u1")
+        let refused = Booking(operativeId: UUID(), projectId: UUID(), date: Date(), timeSlot: .fullDay, bookedBy: "TEST-u1")
+        store.bookings = [kept, refused]
+        NotificationCenter.default.post(name: .offlineBookingReplayRefused, object: nil, userInfo: [
+            "bookingId": refused.id.uuidString, "collection": "bookings", "operation": OfflineOutboxEntry.Operation.saveBooking.rawValue,
+        ])
+        for _ in 0..<50 where store.bookings.count > 1 { try await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertEqual(store.bookings.map(\.id), [kept.id], "this phone's copy goes first")
+
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Project Planner/Core")
+        let labour = try String(contentsOf: root.appendingPathComponent("BookingStore.swift"), encoding: .utf8)
+        let drop = try XCTUnwrap(AddUserSavedDataGuardTests.declaration(startingAt: "func dropRefusedBooking(", in: labour))
+        XCTAssertTrue(drop.contains("dropLocalCopyAfterLateRefusal(documentId: dropped.documentKey)"), "drops it and reads it again, under its stored spelling")
+        let manager = try String(contentsOf: root.appendingPathComponent("ManagerScheduleStore.swift"), encoding: .utf8)
+        XCTAssertTrue(manager.contains("self.dropLocalBooking(id: id)\n                // One that is still there comes back with the server's values, as after a late refusal below.\n                if shown { self.loadData(force: true) }"))
+    }
+
     /// The day in the booking's own company, whatever the open company's clock says, and that company's job name.
     func testARefusedNewBookingIsShownAsItsOwnCompanyCallsIt() throws {
         let midnight = try XCTUnwrap(OrganizationWeekSupport.midnight(dayKey: "2026-12-28", timeZone: "Africa/Johannesburg"))

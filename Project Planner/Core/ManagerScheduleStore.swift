@@ -79,7 +79,10 @@ class ManagerScheduleStore: ObservableObject {
                 guard let self, collection == "managerSiteBookings", let bookingId,
                       operation == OfflineOutboxEntry.Operation.saveManagerSiteBooking.rawValue,
                       let id = UUID(uuidString: bookingId) else { return }
+                let shown = self.managerSiteBookings.contains { $0.id == id }
                 self.dropLocalBooking(id: id)
+                // One that is still there comes back with the server's values, as after a late refusal below.
+                if shown { self.loadData(force: true) }
             }
         }
 

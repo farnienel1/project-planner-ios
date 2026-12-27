@@ -768,18 +768,14 @@ class BookingStore: ObservableObject {
         return queuesWhileOffline ? .outbox : .firestore
     }
 
-    /// A queued save the server refused for good (tombstone / cancelled elsewhere): the row goes.
-    /// A refused delete leaves the row to come back from the server listener.
+    /// A queued save the server refused for good, or one the person discarded: this phone's copy goes and the booking is
+    /// read again, so one that is still there is back with the server's values (nothing changed there, so the listener
+    /// has nothing to say). A refused delete leaves the row to come back from the server listener.
     private func dropRefusedBooking(bookingId: String, operation: String?) {
         guard operation == OfflineOutboxEntry.Operation.saveBooking.rawValue else { return }
         let key = bookingId.uppercased()
-        let before = bookings.count
-        bookings.removeAll { $0.id.uuidString.uppercased() == key || $0.documentKey.uppercased() == key }
-        guard bookings.count != before else { return }
-        smartCache?.cacheBookings(bookings)
-        let snapshot = bookings
-        Task { try? await persistenceService.saveBookingData(bookings: snapshot) }
-        ScheduleChangeNotifier.postBookingStoreDidChange()
+        guard let dropped = bookings.first(where: { $0.id.uuidString.uppercased() == key || $0.documentKey.uppercased() == key }) else { return }
+        dropLocalCopyAfterLateRefusal(documentId: dropped.documentKey)
     }
     
     /// A deleted person's bookings to remove, from the rulebook's `bookingsToRemoveOnOperativeDelete` (web calls it too):
