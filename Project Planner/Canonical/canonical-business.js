@@ -1442,6 +1442,7 @@ var ProjectPlannerCanonical = (() => {
     bookingClashRowText: () => bookingClashRowText,
     bookingClashTimeText: () => bookingClashTimeText,
     bookingClock: () => bookingClock,
+    bookingConflictAnswerHolds: () => bookingConflictAnswerHolds,
     bookingCreateDocument: () => bookingCreateDocument,
     bookingCreatedNotice: () => bookingCreatedNotice,
     bookingCreatedNotices: () => bookingCreatedNotices,
@@ -1809,6 +1810,7 @@ var ProjectPlannerCanonical = (() => {
     failureMessage: () => failureMessage,
     fileDeletePermission: () => fileDeletePermission,
     fileNameSafeText: () => fileNameSafeText,
+    fileNameWithin: () => fileNameWithin,
     fileReportAllowed: () => fileReportAllowed,
     fileReportCollectionPath: () => fileReportCollectionPath,
     fileReportFileName: () => fileReportFileName,
@@ -8706,9 +8708,16 @@ var ProjectPlannerCanonical = (() => {
   function fileNameSafeText(value) {
     return String(value ?? "").replace(/[/\\:?%*|<>"]/g, "-");
   }
+  function fileNameWithin(name, max) {
+    if (name.length <= max) return name;
+    const dot = name.lastIndexOf(".");
+    const ending = dot > 0 && name.length - dot <= 10 ? name.slice(dot) : "";
+    const base = name.slice(0, Math.max(0, Math.min(dot > 0 && ending ? dot : name.length, max - ending.length)));
+    return `${base.replace(/[\ud800-\udbff]$/, "").trimEnd()}${ending}`;
+  }
   function timesheetExportStoragePath(organizationId, fileName, stampSeconds, uploaderUid) {
     const org = trimmed2(organizationId);
-    const safe = fileNameSafeText(trimmed2(fileName)).replace(/\s+/g, "_");
+    const safe = fileNameSafeText(trimmed2(fileName) || "timesheet.pdf").replace(/\s+/g, "_").replace(/\.{2,}/g, ".");
     const stamp = Math.max(0, Math.floor(Number(stampSeconds) || 0));
     const uid = trimmed2(uploaderUid ?? "");
     const prefix = uid && !/[/_\s]/.test(uid) ? `${uid}_` : "";
@@ -8812,18 +8821,19 @@ var ProjectPlannerCanonical = (() => {
     const current = timesheetPeriodFromInvoicing(input);
     const periods = input.includeCurrent === false ? [] : [current];
     let cursor = current.startDayKey;
-    const back = -paymentRunStepBackDays(input.paymentRunMode);
+    const back = paymentRunStepBackDays(input.paymentRunMode);
+    const runBefore = (days) => invoicingPeriod({
+      referenceIso: addDaysInZone(dateFromDayKeyInZone(cursor, timeZone), -days, timeZone).toISOString(),
+      timeZone,
+      paymentRunMode: input.paymentRunMode,
+      ranges: input.ranges,
+      recurringRunStartDay: input.recurringRunStartDay,
+      recurringRunEndDay: input.recurringRunEndDay
+    });
     for (let step = 0; step < lookback; step += 1) {
-      const previousRef = addDaysInZone(dateFromDayKeyInZone(cursor, timeZone), back, timeZone);
-      const previous = invoicingPeriod({
-        referenceIso: previousRef.toISOString(),
-        timeZone,
-        paymentRunMode: input.paymentRunMode,
-        ranges: input.ranges,
-        recurringRunStartDay: input.recurringRunStartDay,
-        recurringRunEndDay: input.recurringRunEndDay
-      });
-      if (previous.startDayKey === cursor) break;
+      let previous = runBefore(back);
+      for (let days = back + 1; previous.startDayKey >= cursor && days <= 31; days += 1) previous = runBefore(days);
+      if (previous.startDayKey >= cursor) break;
       periods.push(previous);
       cursor = previous.startDayKey;
     }
@@ -8904,6 +8914,24 @@ var ProjectPlannerCanonical = (() => {
       if (left.startDayKey !== right.startDayKey) return right.startDayKey.localeCompare(left.startDayKey);
       return right.endDayKey.localeCompare(left.endDayKey);
     });
+  }
+  function signedRunsHoldRun(run, signedRuns, timeZone) {
+    return !firstDayOnNoRun(run, signedRuns.filter((other) => timesheetPeriodKey(other) !== timesheetPeriodKey(run)), timeZone);
+  }
+  function timesheetPaymentRunsInRange(input) {
+    const { startDayKey, endDayKey } = input.range;
+    if (!isDayKey(startDayKey) || !isDayKey(endDayKey) || endDayKey < startDayKey) return [];
+    const stored = (input.storedRuns ?? []).filter((run) => isDayKey(run.startDayKey) && isDayKey(run.endDayKey) && run.endDayKey >= run.startDayKey);
+    const storedKeys = new Set(stored.map(timesheetPeriodKey));
+    const weeks = Math.ceil((Date.parse(endDayKey) - Date.parse(startDayKey)) / (7 * 864e5));
+    return selectableTimesheetPaymentRunPeriods({
+      current: input.current,
+      historicalWindows: input.historicalWindows,
+      observedPeriods: stored,
+      referenceDayKey: endDayKey,
+      lookbackCount: weeks + 3,
+      timeZone: input.timeZone
+    }).filter((run) => run.endDayKey >= startDayKey && run.startDayKey <= endDayKey).filter((run) => storedKeys.has(timesheetPeriodKey(run)) || firstDayOnNoRun(run, stored, zoneOf2(input.timeZone)) !== "").map((run) => ({ startDayKey: run.startDayKey, endDayKey: run.endDayKey })).reverse();
   }
   function dayKeyAfter(dayKey, days, timeZone) {
     return dayKeyInZone(addDaysInZone(dateFromDayKeyInZone(dayKey, timeZone), days, timeZone), timeZone);
@@ -13768,9 +13796,9 @@ Replace the booking anyway?`,
     const reviews = parseTimesheetEntryReviews(sheet);
     const status = parseTimesheetStatusFields(sheet || {});
     const staleReview = (review) => {
-      const declined = review.decision === "declined" || review.decision === "pending" && review.revisedAmount === 0;
+      const declined2 = review.decision === "declined" || review.decision === "pending" && review.revisedAmount === 0;
       const settled = status.managerSignedAtMs != null || status.exportedAtMs != null || timesheetSheetIsRevision(sheet) || signedCopyPaysEntry(sheet, id2);
-      return { decision: "pending", revisedAmount: declined && !settled ? 0 : null, source: "stale-review" };
+      return { decision: "pending", revisedAmount: declined2 && !settled ? 0 : null, source: "stale-review" };
     };
     let base;
     if (reviews == null) {
@@ -22158,7 +22186,7 @@ Replace the booking anyway?`,
     const bookingDeletes = [];
     const reviewWrites = [];
     const applied = [];
-    const declined = [];
+    const declined2 = [];
     const stale = [];
     const removed = [];
     const deleted = [];
@@ -22215,7 +22243,7 @@ Replace the booking anyway?`,
       if (decision.action === "strike") {
         reviewWrites.push(review(line, "declined", overtimeBookingFingerprint(booking)));
         storedDecisions[line.bookingId] = storedDecision(decision);
-        declined.push(line.bookingId);
+        declined2.push(line.bookingId);
         applied.push(line.bookingId);
         outcomes[line.bookingId] = "declined";
         continue;
@@ -22291,7 +22319,7 @@ Replace the booking anyway?`,
       bookingDeletes,
       reviewWrites,
       appliedBookingIds: applied,
-      declinedBookingIds: declined,
+      declinedBookingIds: declined2,
       staleBookingIds: stale,
       deletedBookingIds: removed,
       droppedBookingIds: newlyDropped,
@@ -22629,7 +22657,7 @@ Replace the booking anyway?`,
     const table = snapshot.lines.flatMap((raw) => {
       const line = raw;
       const declinedBy = overtimeReportLineDeclinedBy(line);
-      const declined = declinedBy != null;
+      const declined2 = declinedBy != null;
       const parts3 = options?.organization != null ? overtimeReportLineParts(line, options.organization, options.timeZone) : null;
       const booked = line.start && line.end ? `${line.start}\u2013${line.end}` : "";
       const row4 = {
@@ -22637,9 +22665,9 @@ Replace the booking anyway?`,
         day: text27(line.dayLabel) || (line.dayKey ? formatPaymentRunDay(line.dayKey) : ""),
         job: [text27(line.jobNumber), text27(line.jobName)].filter(Boolean).join(" "),
         time: booked && options?.organization != null ? `${OVERTIME_REPORT_BOOKED_PREFIX} ${booked}` : booked,
-        overtime: declined ? hoursText(0) : text27(line.text),
-        note: declined ? declinedBy ? `${OVERTIME_REPORT_DECLINED_PREFIX} ${declinedBy}` : OVERTIME_REPORT_DECLINED_PREFIX.replace(/ by$/, "") : "",
-        declined
+        overtime: declined2 ? hoursText(0) : text27(line.text),
+        note: declined2 ? declinedBy ? `${OVERTIME_REPORT_DECLINED_PREFIX} ${declinedBy}` : OVERTIME_REPORT_DECLINED_PREFIX.replace(/ by$/, "") : "",
+        declined: declined2
       };
       return parts3 ? parts3.map((part) => ({ ...row4, time: `${part.start}\u2013${part.end}`, overtime: part.text })) : [row4];
     });
@@ -24166,8 +24194,8 @@ Replace the booking anyway?`,
     const reviewed = new Set(allReviews.map(([id2]) => normalizeDocumentId(id2)));
     const undecided = ({ id: id2, row: row4 }) => !reviewed.has(id2) && row4.managerDecision !== "declined" && !timesheetEntryDeclinedWaiting(row4);
     const again = has2.filter((entry) => hadIds.has(entry.id) ? undecided(entry) && deletedNow.includes(likeness(entry)) : gone.has(likeness(entry)));
-    const declined = new Set(had.filter(({ row: row4 }) => row4.managerDecision === "declined").map(({ id: id2 }) => id2));
-    const changed2 = timesheetSelfSigned(subject) ? has2.filter(({ id: id2, row: row4 }) => declined.has(id2) && timesheetEntryDeclinedWaiting(row4)) : [];
+    const declined2 = new Set(had.filter(({ row: row4 }) => row4.managerDecision === "declined").map(({ id: id2 }) => id2));
+    const changed2 = timesheetSelfSigned(subject) ? has2.filter(({ id: id2, row: row4 }) => declined2.has(id2) && timesheetEntryDeclinedWaiting(row4)) : [];
     const sheet = {
       type: TIMESHEET_PENDING_NOTICE_TYPE,
       deepLinkUserId: subjectId,
@@ -26129,7 +26157,7 @@ Replace the booking anyway?`,
   function fileReportFileName(storagePath) {
     const path = trimmed5(storagePath);
     const last = path.split("/").pop() || "";
-    return last.slice(0, FILE_REPORT_FILE_NAME_MAX);
+    return fileNameWithin(last, FILE_REPORT_FILE_NAME_MAX);
   }
   function fileReportWriteFields(input) {
     const organizationId = trimmed5(input.organizationId);
@@ -26146,7 +26174,7 @@ Replace the booking anyway?`,
     if (!isFileReportSurface(surface)) return { ok: false, error: "bad_surface" };
     if (!parentId) return { ok: false, error: "missing_parent" };
     if (!isFileReportReason(reason)) return { ok: false, error: "bad_reason" };
-    const fileName = (trimmed5(input.fileName) || fileReportFileName(storagePath)).slice(0, FILE_REPORT_FILE_NAME_MAX);
+    const fileName = fileNameWithin(trimmed5(input.fileName) || fileReportFileName(storagePath), FILE_REPORT_FILE_NAME_MAX);
     return {
       ok: true,
       fields: {
@@ -26796,8 +26824,8 @@ Replace the booking anyway?`,
     const ordered = indexed.map((row4) => row4.line);
     if (!hide) return ordered;
     const effectiveAmount = effective ? (line) => effective(line) : null;
-    const declined = options?.isDeclined ? (line) => options.isDeclined(line) : null;
-    return ordered.filter((line) => !timesheetLineIsEmptyStandardPart(line, all, effectiveAmount, declined));
+    const declined2 = options?.isDeclined ? (line) => options.isDeclined(line) : null;
+    return ordered.filter((line) => !timesheetLineIsEmptyStandardPart(line, all, effectiveAmount, declined2));
   }
 
   // lib/canonical/reportPay.ts
@@ -27113,7 +27141,7 @@ Replace the booking anyway?`,
   function rulebookStamp() {
     return {
       version: true ? "1.201.0" : "",
-      sha256: true ? "5d26aa95c26b21ca9c2d5c427de8754d6f9e7fe85dea1a04538c591068450ac0" : ""
+      sha256: true ? "b68744ea33c74536baae49f03caff4e3b3778200f9ac2573dd153f2c4b6a0c99" : ""
     };
   }
   function rulebookVersionLabel(version) {
@@ -32583,25 +32611,25 @@ Replace the booking anyway?`,
         }
         continue;
       }
-      const declined = declinedByInvoice(line);
+      const declined2 = declinedByInvoice(line);
       if (withBookingFigures) {
         const key11 = groupOf(line);
         const group = bookingGroups.get(key11) ?? { hours: 0, overtime: 0, minusHours: 0, minusOvertime: 0 };
         if (line.isOvertimeLine === true) {
-          if (declined) {
+          if (declined2) {
             group.minusHours += paid * (finite5(line.otMultiplier) > 0 ? finite5(line.otMultiplier) : 1);
             group.minusOvertime += line.otClockHours != null ? finite5(line.otClockHours) : paid;
           }
         } else {
           group.hours += line.bookingPaidHours != null ? finite5(line.bookingPaidHours) : paid;
           group.overtime += finite5(line.bookingOvertimeHours);
-          if (declined) group.minusHours += paid;
+          if (declined2) group.minusHours += paid;
           else standardHours += paid;
         }
         bookingGroups.set(key11, group);
         continue;
       }
-      if (declined) continue;
+      if (declined2) continue;
       if (line.isOvertimeLine === true) {
         overtimeHours += line.otClockHours != null ? finite5(line.otClockHours) : paid;
         const multiplier = finite5(line.otMultiplier) > 0 ? finite5(line.otMultiplier) : 1;
@@ -32740,7 +32768,7 @@ Replace the booking anyway?`,
   }
   function labourIdentity(line, zone3) {
     const bookingId = String(line.bookingId ?? "").trim();
-    if (bookingId) return `booking:${bookingId}`;
+    if (bookingId) return `booking:${bookingId}|${line.isOvertime === true ? "overtime" : "normal"}`;
     return [
       "row",
       dayKeyOf2(line.date, zone3),
@@ -32803,6 +32831,8 @@ Replace the booking anyway?`,
       }
       merged.push({
         ...primary,
+        // 1.201.0: two runs with one first day (a payment run setting changed in between): the days of both.
+        weekEnd: group.reduce((last, week) => dayKeyOf2(week.weekEnd, zone3) > dayKeyOf2(last.weekEnd, zone3) ? week : last, primary).weekEnd,
         override: {
           ...primary.override,
           lines: unionByIdentity(group.map((week) => week.override.lines || []), (line) => labourIdentity(line, zone3)),
@@ -36768,6 +36798,137 @@ Replace the booking anyway?`,
     return ref && ref.revision > 0 ? `timesheetRevision|${ref.documentId}` : null;
   }
 
+  // lib/canonical/userTimesheetQueue.ts
+  var DAY_KEY13 = /^\d{4}-\d{2}-\d{2}$/;
+  function idKey9(value) {
+    return typeof value === "string" ? value.trim().toLowerCase() : "";
+  }
+  function text59(value) {
+    return typeof value === "string" ? value.trim() : "";
+  }
+  function sheetOwnerKey(sheet) {
+    return idKey9(sheet.userId) || idKey9(timesheetDocumentSubjectId(sheet.documentId ?? ""));
+  }
+  function filled(value) {
+    if (value == null || value === false) return false;
+    if (typeof value === "string") return value.trim().length > 0;
+    if (typeof value === "number") return Number.isFinite(value) && value !== 0;
+    if (Array.isArray(value)) return value.length > 0;
+    return true;
+  }
+  function timesheetSheetHasActivity(data) {
+    const sheet = data && typeof data === "object" ? data : {};
+    return [
+      "operativeSignedAt",
+      "managerSignedAt",
+      "exportedAt",
+      "expenseEntries",
+      "priceWorkEntries",
+      "lateExtras",
+      "managerNote",
+      "weeklyReportOverride"
+    ].some((key11) => filled(sheet[key11]));
+  }
+  function timesheetIsEmptyDraft(documentId3, data) {
+    const sheet = data && typeof data === "object" ? data : {};
+    const decided = (value) => filled(value) && (typeof value !== "object" || Object.keys(value).length > 0);
+    return !timesheetSheetHasActivity(sheet) && !["approvedAt", "payrollLineReviews", "extraEntryReviews", "revisionOf", "revisionDraft"].some((key11) => decided(sheet[key11])) && !(parseTimesheetRevisionDocId(documentId3)?.revision ?? 0);
+  }
+  function sheetEnd(sheet) {
+    const end = text59(sheet.endDayKey);
+    return DAY_KEY13.test(end) ? end : text59(sheet.startDayKey);
+  }
+  function userTimesheetQueue(input) {
+    const members = (input?.members ?? []).filter((member) => member && idKey9(member.id));
+    const sheets = input?.sheets ?? [];
+    const timeZone = input?.timeZone ?? null;
+    const viewer = input?.viewer;
+    if (!viewer) return [];
+    const subjectIds = new Set(userTimesheetSubjects({ viewer, members }).map((row4) => idKey9(row4.userId)));
+    const subjects = members.filter((member) => subjectIds.has(idKey9(member.id)));
+    if (subjects.length === 0) return [];
+    const viewerKeys = new Set(
+      personIdSet(
+        { id: viewer.id, formerUserIds: [...viewer.formerIds ?? []], sameEmailUserIds: [...viewer.aliasIds ?? []] },
+        members
+      ).map(idKey9)
+    );
+    for (const id2 of [viewer.id, ...viewer.formerIds ?? [], ...viewer.aliasIds ?? []]) if (idKey9(id2)) viewerKeys.add(idKey9(id2));
+    const people = [];
+    for (const member of subjects) {
+      const keys = new Set(personIdSet(member, members).map(idKey9).filter(Boolean));
+      keys.add(idKey9(member.id));
+      for (const key11 of viewerKeys) keys.delete(key11);
+      const meeting = people.filter((person) => [...keys].some((key11) => person.keys.has(key11)));
+      const target = meeting[0] ?? { members: [], keys: /* @__PURE__ */ new Set() };
+      if (meeting.length === 0) people.push(target);
+      for (const other of meeting.slice(1)) {
+        target.members.push(...other.members);
+        for (const key11 of other.keys) target.keys.add(key11);
+        people.splice(people.indexOf(other), 1);
+      }
+      target.members.push(member);
+      for (const key11 of keys) target.keys.add(key11);
+    }
+    const rows5 = [];
+    people.forEach((person, personOrder) => {
+      const own = sheets.map((sheet, index) => ({ sheet, index })).filter(({ sheet }) => {
+        const owner = sheetOwnerKey(sheet);
+        return owner && !viewerKeys.has(owner) && person.keys.has(owner) && DAY_KEY13.test(text59(sheet.startDayKey));
+      });
+      if (own.length === 0) return;
+      const candidates = own.map(({ sheet }) => ({
+        startDayKey: text59(sheet.startDayKey),
+        endDayKey: DAY_KEY13.test(text59(sheet.endDayKey)) ? text59(sheet.endDayKey) : null,
+        hasActivity: typeof sheet.hasActivity === "boolean" ? sheet.hasActivity : timesheetSheetHasActivity(sheet.data),
+        documentId: text59(sheet.documentId) || null
+      }));
+      const runs = /* @__PURE__ */ new Map();
+      for (const { sheet } of own) {
+        const run = { startDayKey: text59(sheet.startDayKey), endDayKey: sheetEnd(sheet) };
+        runs.set(`${run.startDayKey}|${run.endDayKey}`, run);
+      }
+      const picked = /* @__PURE__ */ new Set();
+      for (const run of runs.values()) {
+        const at4 = pickTimesheetRowForPeriod(candidates, run);
+        if (at4 < 0 || picked.has(at4)) continue;
+        picked.add(at4);
+        const { sheet, index } = own[at4];
+        const sheetKey = sheetOwnerKey(sheet);
+        const member = person.members.find((row4) => idKey9(row4.id) === sheetKey) ?? person.members[0];
+        if (!showsMyTimesheets(member, run, timeZone)) continue;
+        const status = sheet.status ?? parseTimesheetStatusFields(sheet.data ?? {});
+        const selfSigned = typeof member.timesheetSelfSigned === "boolean" ? member.timesheetSelfSigned : timesheetSelfSigned(member);
+        const change = signedTimesheetChangesWithPayMarker(
+          sheet.bookingsChange ?? (sheet.data ? timesheetChangesWithLateExtras(null, timesheetLateExtrasSummary(sheet.data, { sheetDocId: text59(sheet.documentId) || null })) : null),
+          sheet.data ?? null,
+          { selfSigned }
+        );
+        const bucket = timesheetListBucket(status, !selfSigned, change);
+        rows5.push({
+          key: `${member.id}|${run.startDayKey}|${run.endDayKey}`,
+          personId: member.id,
+          sheetUserId: text59(sheet.userId) || timesheetDocumentSubjectId(sheet.documentId ?? ""),
+          startDayKey: run.startDayKey,
+          endDayKey: run.endDayKey,
+          documentId: text59(sheet.documentId),
+          sheetIndex: index,
+          bucket,
+          order: personOrder
+        });
+      }
+    });
+    rows5.sort((a, b) => a.startDayKey === b.startDayKey ? a.order - b.order : a.startDayKey < b.startDayKey ? 1 : -1);
+    return rows5.map(({ order: _order, ...row4 }) => row4);
+  }
+  function userTimesheetQueueCounts(input) {
+    const rows5 = userTimesheetQueue(input);
+    return {
+      awaiting: rows5.filter((row4) => row4.bucket === "awaiting").length,
+      signed: rows5.filter((row4) => row4.bucket === "signed").length
+    };
+  }
+
   // lib/canonical/payrunSnapshot.ts
   var PAYRUN_SNAPSHOT_LABEL = "Payrun Snapshot";
   var PAYRUN_SNAPSHOT_COLUMNS = ["Name", "User level", "Employment type", "Timesheet", "Overtime", "Expenses", "Price work"];
@@ -36804,16 +36965,16 @@ Replace the booking anyway?`,
     reportOutOfDate: "Report generated: No (out of date)",
     noItems: "No items"
   };
-  var DAY_KEY13 = /^\d{4}-\d{2}-\d{2}$/;
-  function text59(value) {
+  var DAY_KEY14 = /^\d{4}-\d{2}-\d{2}$/;
+  function text60(value) {
     return value == null ? "" : String(value).trim();
   }
   function record19(value) {
     return value && typeof value === "object" && !Array.isArray(value) ? value : null;
   }
   function overlaps(range, start, end) {
-    if (!DAY_KEY13.test(start)) return false;
-    const last = DAY_KEY13.test(end) ? end : start;
+    if (!DAY_KEY14.test(start)) return false;
+    const last = DAY_KEY14.test(end) ? end : start;
     return start <= range.end && last >= range.start;
   }
   function rangeText(start, end) {
@@ -36830,12 +36991,12 @@ Replace the booking anyway?`,
   function linkAccess(input, roster) {
     if (input.viewer === void 0) return null;
     const viewer = input.viewer;
-    if (!viewer || !text59(viewer.id)) return "none";
-    const byKey = (ids) => new Map(ids.filter((id2) => text59(id2)).map((id2) => [idKey(id2), text59(id2)]));
+    if (!viewer || !text60(viewer.id)) return "none";
+    const byKey = (ids) => new Map(ids.filter((id2) => text60(id2)).map((id2) => [idKey(id2), text60(id2)]));
     return {
       self: new Set(personIdSet(viewer, roster).map(idKey)),
       ownOvertime: overtimeHubAccess({ viewer, roster }).mine,
-      viewerId: text59(viewer.id),
+      viewerId: text60(viewer.id),
       overtimeSubjects: byKey(overtimeUserSubjects(viewer, roster)),
       timesheetSubjects: byKey([...input.timesheetSubjectIds ?? []])
     };
@@ -36858,7 +37019,7 @@ Replace the booking anyway?`,
     const paye = run ? { kind: "paye", start: run.start, end: run.end, label: payePayrunLabel(run) } : null;
     let paymentRun = null;
     const invoicing = invoicingOf2(input.organization);
-    if (invoicing && DAY_KEY13.test(text59(input.todayKey))) {
+    if (invoicing && DAY_KEY14.test(text60(input.todayKey))) {
       const midday = new Date(dateFromDayKeyInZone(input.todayKey, zone3).getTime() + 12 * 36e5);
       const summary = activePaymentRunSummary(invoicing, midday, zone3);
       if (!summary.notConfigured) paymentRun = { kind: "paymentRun", start: summary.start, end: summary.end, label: `Payment run: ${summary.label}` };
@@ -36875,56 +37036,51 @@ Replace the booking anyway?`,
     return range ? { kind: "custom", start: range.start, end: range.end, label: `Custom: ${rangeText(range.start, range.end)}` } : null;
   }
   function parsePayrunSnapshotSheet(docId, data, timeZone) {
-    if (!text59(docId).startsWith("timesheet_")) return null;
+    if (!text60(docId).startsWith("timesheet_")) return null;
     const row4 = record19(data) ?? {};
-    const userId = text59(row4.userId);
-    const startKey = text59(row4.weekStartKey);
-    const startDayKey = DAY_KEY13.test(startKey) ? startKey : timesheetStoredStartDayKey(row4.weekStart, timeZone);
-    if (!userId || !DAY_KEY13.test(startDayKey)) return null;
-    const endKey = text59(row4.weekEndKey);
-    const endDayKey = DAY_KEY13.test(endKey) ? endKey : timesheetStoredStartDayKey(row4.weekEnd, timeZone);
-    return { userId, startDayKey, endDayKey: DAY_KEY13.test(endDayKey) ? endDayKey : "", status: parseTimesheetStatusFields(row4), documentId: text59(docId), signedOff: timesheetVersionSignedOff(row4), ...timesheetRevisionIsDraft(row4) ? { revisionDraft: true } : {} };
+    const userId = text60(row4.userId);
+    const startKey = text60(row4.weekStartKey);
+    const startDayKey = DAY_KEY14.test(startKey) ? startKey : timesheetStoredStartDayKey(row4.weekStart, timeZone);
+    if (!userId || !DAY_KEY14.test(startDayKey)) return null;
+    const endKey = text60(row4.weekEndKey);
+    const endDayKey = DAY_KEY14.test(endKey) ? endKey : timesheetStoredStartDayKey(row4.weekEnd, timeZone);
+    return { userId, startDayKey, endDayKey: DAY_KEY14.test(endDayKey) ? endDayKey : "", status: parseTimesheetStatusFields(row4), documentId: text60(docId), signedOff: timesheetVersionSignedOff(row4), ...timesheetRevisionIsDraft(row4) ? { revisionDraft: true } : {}, ...timesheetIsEmptyDraft(text60(docId), row4) ? { emptyDraft: true } : {} };
   }
   var TIMESHEET_ORDER = { notStarted: 0, submitted: 1, signed: 2 };
   function payRunsInPeriod(organization, period, sheets, timeZone) {
-    const out = [];
-    const seen = /* @__PURE__ */ new Set();
-    const add = (startDayKey, endDayKey) => {
-      const key11 = `${startDayKey}|${endDayKey}`;
-      if (seen.has(key11) || !overlaps(period, startDayKey, endDayKey)) return;
-      seen.add(key11);
-      out.push({ startDayKey, endDayKey });
-    };
+    const storedRuns = sheets.flatMap(({ startDayKey, endDayKey }) => endDayKey ? [{ startDayKey, endDayKey }] : []);
     const invoicing = invoicingOf2(organization);
-    if (invoicing) {
-      const settings = parseInvoicing(invoicing);
-      const runs = timesheetPaymentRunPeriodsFromWindow({
+    if (!invoicing) {
+      const runs = new Map(storedRuns.filter((run) => overlaps(period, run.startDayKey, run.endDayKey)).map((run) => [timesheetPeriodKey(run), run]));
+      return [...runs.values()].sort((a, b) => a.startDayKey.localeCompare(b.startDayKey));
+    }
+    const settings = parseInvoicing(invoicing);
+    return timesheetPaymentRunsInRange({
+      range: { startDayKey: period.start, endDayKey: period.end },
+      current: {
         paymentRunMode: settings.paymentRunMode,
         ranges: settings.paymentRunDateRanges,
         recurringRunStartDay: settings.recurringRunStartDay,
-        recurringRunEndDay: settings.recurringRunEndDay,
-        referenceDayKey: period.end,
-        lookbackCount: 120,
-        timeZone
-      });
-      for (const run of runs) {
-        if (run.endDayKey < period.start) break;
-        add(run.startDayKey, run.endDayKey);
-      }
-    }
-    for (const sheet of sheets) if (sheet.endDayKey) add(sheet.startDayKey, sheet.endDayKey);
-    return out.sort((a, b) => a.startDayKey.localeCompare(b.startDayKey));
+        recurringRunEndDay: settings.recurringRunEndDay
+      },
+      historicalWindows: settings.paymentRunHistory,
+      storedRuns,
+      timeZone
+    });
   }
-  function timesheetCell(person, ids, roster, sheets, runs, period) {
+  function timesheetCell(person, ids, roster, sheets, runs, period, timeZone) {
     const theirs = sheets.filter((sheet) => ids.has(idKey(sheet.userId)));
     const lineManager = hasActiveLineManager(person, roster);
     const selfSigned = timesheetSelfSigned(person);
-    const states = runs.map((run) => {
-      const index = pickTimesheetRowForPeriod(
-        // 1.55.0: of an original and its revisions, the latest version.
-        theirs.map((sheet2) => ({ startDayKey: sheet2.startDayKey, endDayKey: sheet2.endDayKey || null, documentId: sheet2.documentId ?? null })),
-        run
-      );
+    const candidates = theirs.map((sheet) => ({ startDayKey: sheet.startDayKey, endDayKey: sheet.endDayKey || null, documentId: sheet.documentId ?? null }));
+    const sheetOf = (run) => pickTimesheetRowForPeriod(candidates, run);
+    const isSigned2 = (run) => ["signed", "exported"].includes(timesheetListBucket(theirs[sheetOf(run)].status, lineManager));
+    const waitedFor = runs.filter((run) => {
+      const index = sheetOf(run);
+      return index < 0 || !theirs[index].emptyDraft || !signedRunsHoldRun(run, theirs.filter((sheet) => sheet.endDayKey && isSigned2(sheet)), timeZone);
+    });
+    const states = waitedFor.map((run) => {
+      const index = sheetOf(run);
       const reportChange = index < 0 ? null : signedTimesheetChangeForReports(theirs[index].bookingsChange);
       const bucket = index < 0 ? "unsigned" : timesheetListBucket(theirs[index].status, lineManager, reportChange);
       let state = bucket === "signed" || bucket === "exported" ? "signed" : bucket === "awaiting" ? "submitted" : "notStarted";
@@ -36944,7 +37100,7 @@ Replace the booking anyway?`,
         sheet?.revisionDraft === true ? "lineManager" : personSigned ? selfSigned ? null : "lineManager" : "person",
         person.firstName || person.name || person.displayName
       ) : revision?.label ?? "";
-      const documentId3 = text59(sheet?.documentId) || void 0;
+      const documentId3 = text60(sheet?.documentId) || void 0;
       return { run, state, revisionLabel, revisionOpen, waiting, documentId: documentId3 };
     });
     const link = (run, documentId3) => ({
@@ -36966,11 +37122,11 @@ Replace the booking anyway?`,
     return cell(least.state, label, tone, link(least.run, least.documentId));
   }
   function requestReturned(status) {
-    const value = text59(status).toLowerCase();
+    const value = text60(status).toLowerCase();
     return value === "approved" || value === "returned";
   }
   function requestWaiting(status) {
-    const value = text59(status).toLowerCase();
+    const value = text60(status).toLowerCase();
     return value === "pending" || value === "submitted";
   }
   function overtimeCell(person, ids, roster, requests, reports, period, reportOutOfDate) {
@@ -37015,7 +37171,7 @@ Replace the booking anyway?`,
   }
   function hasRecords(ids, input, period) {
     const mine = (userId) => ids.has(idKey(userId));
-    return (input.sheets ?? []).some((sheet) => mine(sheet.userId) && overlaps(period, sheet.startDayKey, sheet.endDayKey)) || (input.overtimeRequests ?? []).some((row4) => mine(row4.userId) && text59(row4.status).toLowerCase() !== "withdrawn" && overlaps(period, row4.rangeStart, row4.rangeEnd)) || (input.overtimeReports ?? []).some((row4) => mine(row4.userId) && overlaps(period, row4.rangeStart, row4.rangeEnd)) || (input.payeClaimReports ?? []).some((row4) => mine(row4.userId) && overlaps(period, row4.rangeStart, row4.rangeEnd)) || payeClaimsInRange([...input.priceWork ?? [], ...input.expenses ?? []].filter((item) => mine(item.userId)), period).length > 0;
+    return (input.sheets ?? []).some((sheet) => mine(sheet.userId) && overlaps(period, sheet.startDayKey, sheet.endDayKey)) || (input.overtimeRequests ?? []).some((row4) => mine(row4.userId) && text60(row4.status).toLowerCase() !== "withdrawn" && overlaps(period, row4.rangeStart, row4.rangeEnd)) || (input.overtimeReports ?? []).some((row4) => mine(row4.userId) && overlaps(period, row4.rangeStart, row4.rangeEnd)) || (input.payeClaimReports ?? []).some((row4) => mine(row4.userId) && overlaps(period, row4.rangeStart, row4.rangeEnd)) || payeClaimsInRange([...input.priceWork ?? [], ...input.expenses ?? []].filter((item) => mine(item.userId)), period).length > 0;
   }
   function rosterActive(person) {
     return !isAnonymisedDeletedProfile(person) && rosterSegment(person) === "active";
@@ -37024,7 +37180,7 @@ Replace the booking anyway?`,
     const period = input.period ? payeCustomRange(input.period.start, input.period.end) : null;
     if (!period) return [];
     const zone3 = zoneOrLondon(input.timeZone);
-    const roster = (input.roster ?? []).filter((person) => person && text59(person.id));
+    const roster = (input.roster ?? []).filter((person) => person && text60(person.id));
     const ordered = [...roster].sort((a, b) => Number(rosterActive(b)) - Number(rosterActive(a)));
     const used = /* @__PURE__ */ new Set();
     const sheets = input.sheets ?? [];
@@ -37059,7 +37215,7 @@ Replace the booking anyway?`,
         expenses: claimCell("expense", person, ids, input.payeClaimReports ?? [], input.expenses ?? [], period),
         priceWork: claimCell("priceWork", person, ids, input.payeClaimReports ?? [], input.priceWork ?? [], period)
       } : {
-        timesheet: isGhostUser(person) ? cell("notApplicable", PAYRUN_SNAPSHOT_GHOST_CELL, "neutral", null) : timesheetCell(person, ids, roster, theirSheets, payRunsInPeriod(input.organization, period, theirSheets, zone3), period),
+        timesheet: isGhostUser(person) ? cell("notApplicable", PAYRUN_SNAPSHOT_GHOST_CELL, "neutral", null) : timesheetCell(person, ids, roster, theirSheets, payRunsInPeriod(input.organization, period, theirSheets, zone3), period, zone3),
         overtime: blocked(selfEmployedCell),
         expenses: blocked(selfEmployedCell),
         priceWork: blocked(selfEmployedCell)
@@ -37067,8 +37223,8 @@ Replace the booking anyway?`,
       const viewed = (value) => ({ ...value, link: linkForViewer(value.link, idList9, access) });
       const cells = { timesheet: viewed(built.timesheet), overtime: viewed(built.overtime), expenses: viewed(built.expenses), priceWork: viewed(built.priceWork) };
       out.push({
-        personId: text59(person.id),
-        name: rosterPersonName(person) || text59(person.email) || "Unknown person",
+        personId: text60(person.id),
+        name: rosterPersonName(person) || text60(person.email) || "Unknown person",
         level,
         levelLabel,
         employment: paye ? "paye" : "selfEmployed",
@@ -37803,7 +37959,7 @@ Replace the booking anyway?`,
   function rowsOf4(value) {
     return Array.isArray(value) ? value : [];
   }
-  function text60(value) {
+  function text61(value) {
     return typeof value === "string" ? value : "";
   }
   function reviewerPreviewFields(sheet, exported) {
@@ -37875,8 +38031,8 @@ Replace the booking anyway?`,
     };
     return {
       approvedAtMs: raw.approvedAtMs ?? toMs(raw.approvedAt),
-      approvedByUserId: text60(raw.approvedByUserId),
-      approvedByName: text60(raw.approvedByName),
+      approvedByUserId: text61(raw.approvedByUserId),
+      approvedByName: text61(raw.approvedByName),
       selfSigned: raw.selfSigned === true,
       lines: rowsOf4(raw.lines).map((row4) => dated(row4, "date")),
       priceWork: rowsOf4(raw.priceWork).map((row4) => dated(row4, "date")),
@@ -37886,12 +38042,12 @@ Replace the booking anyway?`,
   function statusFieldsOf(sheet) {
     return {
       operativeSignedAtMs: timesheetTimestampMs(sheet.operativeSignedAt),
-      operativeSignedByName: text60(sheet.operativeSignedByName),
-      operativeSignatureImageBase64: text60(sheet.operativeSignatureImageBase64),
+      operativeSignedByName: text61(sheet.operativeSignedByName),
+      operativeSignatureImageBase64: text61(sheet.operativeSignatureImageBase64),
       managerSignedAtMs: timesheetTimestampMs(sheet.managerSignedAt),
-      managerSignedByName: text60(sheet.managerSignedByName),
-      managerSignedByUserId: text60(sheet.managerSignedByUserId),
-      managerSignatureImageBase64: text60(sheet.managerSignatureImageBase64),
+      managerSignedByName: text61(sheet.managerSignedByName),
+      managerSignedByUserId: text61(sheet.managerSignedByUserId),
+      managerSignatureImageBase64: text61(sheet.managerSignatureImageBase64),
       exportedAtMs: timesheetTimestampMs(sheet.exportedAt)
     };
   }
@@ -37941,8 +38097,8 @@ Replace the booking anyway?`,
     const money2 = moneyRows(sheet, exported, input.approvedAtMs);
     return {
       approvedAtMs: toMs(sheet.managerSignedAt) ?? toMs(sheet.operativeSignedAt) ?? input.approvedAtMs,
-      approvedByUserId: text60(sheet.managerSignedByUserId) || input.approver?.userId || input.person.id,
-      approvedByName: text60(sheet.managerSignedByName) || text60(sheet.operativeSignedByName) || input.approver?.name || input.person.name,
+      approvedByUserId: text61(sheet.managerSignedByUserId) || input.approver?.userId || input.person.id,
+      approvedByName: text61(sheet.managerSignedByName) || text61(sheet.operativeSignedByName) || input.approver?.name || input.person.name,
       selfSigned: input.selfSigned,
       lines: out,
       priceWork: money2.priceWork,
@@ -38036,8 +38192,8 @@ Replace the booking anyway?`,
     });
     return {
       approvedAtMs: toMs(sheet.managerSignedAt) ?? toMs(sheet.operativeSignedAt) ?? existing.approvedAtMs,
-      approvedByUserId: text60(sheet.managerSignedByUserId) || input.approver?.userId || existing.approvedByUserId,
-      approvedByName: text60(sheet.managerSignedByName) || text60(sheet.operativeSignedByName) || input.approver?.name || existing.approvedByName,
+      approvedByUserId: text61(sheet.managerSignedByUserId) || input.approver?.userId || existing.approvedByUserId,
+      approvedByName: text61(sheet.managerSignedByName) || text61(sheet.operativeSignedByName) || input.approver?.name || existing.approvedByName,
       selfSigned: input.selfSigned,
       lines: lines.map(flagged),
       priceWork: signedMoneyRows(existing.priceWork, money2.priceWork, input.refreshSignedMoney === true, input.selfSigned && !exported),
@@ -38280,7 +38436,7 @@ Replace the booking anyway?`,
   // lib/canonical/timesheetEntryRows.ts
   var isRow4 = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
   var rowsOf5 = (value) => Array.isArray(value) ? value.filter(isRow4) : [];
-  var text61 = (value) => typeof value === "string" ? value.trim() : "";
+  var text62 = (value) => typeof value === "string" ? value.trim() : "";
   var DECISION_FIELDS = ["managerDecision", "managerRevisedAmount"];
   var READER_FIELDS = ["id", "kind", "reviewFingerprint", "idStored"];
   function timesheetDecisionKey(row4) {
@@ -38297,8 +38453,8 @@ Replace the booking anyway?`,
   function keysOf(rows5) {
     const seen = /* @__PURE__ */ new Map();
     return rows5.map((row4) => {
-      const id2 = normalizeDocumentId(text61(row4.id));
-      const key11 = `${text61(row4.kind)}|${id2 || lateExtraRowKey(row4)}`;
+      const id2 = normalizeDocumentId(text62(row4.id));
+      const key11 = `${text62(row4.kind)}|${id2 || lateExtraRowKey(row4)}`;
       const nth = seen.get(key11) ?? 0;
       seen.set(key11, nth + 1);
       return `${key11}|${nth}`;
@@ -38326,8 +38482,8 @@ Replace the booking anyway?`,
       if (at4 < 0) return mine.length > 0 ? out.push(asGiven(index)) : void 0;
       const changedThere = fieldsBetween(before, stored[at4]).filter((field) => !(["date", "startDate"].includes(field) && stored[at4][field] == null));
       const storedFields2 = changedThere.filter((field) => !mine.includes(field));
-      const known2 = new Set([before, row4].flatMap((held) => rowsOf5(held.evidence)).map((file2) => text61(file2.path)));
-      const storedFiles = changedThere.includes("evidence") && mine.includes("evidence") ? rowsOf5(stored[at4].evidence).flatMap((file2, n) => known2.has(text61(file2.path)) ? [] : [n]) : [];
+      const known2 = new Set([before, row4].flatMap((held) => rowsOf5(held.evidence)).map((file2) => text62(file2.path)));
+      const storedFiles = changedThere.includes("evidence") && mine.includes("evidence") ? rowsOf5(stored[at4].evidence).flatMap((file2, n) => known2.has(text62(file2.path)) ? [] : [n]) : [];
       const decidedHere = timesheetDecisionKey(before) !== timesheetDecisionKey(row4);
       const waits = decidedHere && storedFields2.length + storedFiles.length > 0 && !["approved", "pending"].includes(timesheetDecisionKey(row4));
       if (!decidedHere && mine.length === 0 && timesheetDecisionKey(before) !== timesheetDecisionKey(stored[at4])) storedFields2.push(...DECISION_FIELDS);
@@ -38368,16 +38524,16 @@ Replace the booking anyway?`,
     const out = { saved: [], notSaved: [] };
     for (const [key11, row4] of byKey(input.next)) {
       const [was, is] = [before.get(key11), after.get(key11)];
-      const said = { kind: input.kind, title: text61(row4.title) };
+      const said = { kind: input.kind, title: text62(row4.title) };
       const mine = was ? comparedFields(was, row4) : null;
       const kept = mine ? mine.every((field) => is && sameFirestoreValue(is[field] ?? null, row4[field] ?? null)) : is != null;
       if (!mine || mine.length > 0) out[kept ? "saved" : "notSaved"].push({ ...said, what: "line" });
       if (kept) {
-        const paths = (held) => new Set(rowsOf5(held?.evidence).map((file2) => text61(file2.path)));
+        const paths = (held) => new Set(rowsOf5(held?.evidence).map((file2) => text62(file2.path)));
         const [had, has2] = [paths(was), paths(is)];
         for (const file2 of rowsOf5(row4.evidence)) {
-          const path = text61(file2.path);
-          if (path && !had.has(path)) out[has2.has(path) ? "saved" : "notSaved"].push({ ...said, what: "photo", photo: text61(file2.name) });
+          const path = text62(file2.path);
+          if (path && !had.has(path)) out[has2.has(path) ? "saved" : "notSaved"].push({ ...said, what: "photo", photo: text62(file2.name) });
         }
       }
       const decided = input.decisions && was != null && timesheetDecisionKey(was) !== timesheetDecisionKey(row4);
@@ -38387,7 +38543,7 @@ Replace the booking anyway?`,
     return out;
   }
   function timesheetNotSavedAfter(shown, lists) {
-    const same = (a, b) => a.kind === b.kind && a.what === b.what && text61(a.title).toLowerCase() === text61(b.title).toLowerCase() && (!text61(a.photo) || text61(a.photo) === text61(b.photo));
+    const same = (a, b) => a.kind === b.kind && a.what === b.what && text62(a.title).toLowerCase() === text62(b.title).toLowerCase() && (!text62(a.photo) || text62(a.photo) === text62(b.photo));
     const notSaved = lists.flatMap((list5) => list5.notSaved);
     const done = [...lists.flatMap((list5) => list5.saved), ...notSaved];
     return [...(shown ?? []).filter((item) => !done.some((other) => same(item, other))), ...notSaved];
@@ -38413,7 +38569,7 @@ Replace the booking anyway?`,
   var TIMESHEET_REVIEWER_REVIEW_RECORD_PREFIX = "review__extra__";
   var RECREATE_DROP_FIELDS = ["id", "createdAt", "updatedAt", "updatedBy", "updatedFrom", "deletedAt", "deletedBy"];
   var MATCH_MS = 1e3;
-  function text62(value) {
+  function text63(value) {
     return typeof value === "string" ? value.trim() : value == null ? "" : String(value).trim();
   }
   function record20(value) {
@@ -38453,12 +38609,12 @@ Replace the booking anyway?`,
     const session = timesheetReviewerSession(row4);
     const out = [];
     const lateIds = new Set(
-      (Array.isArray(row4.lateExtras) ? row4.lateExtras : []).map((entry) => normalizeDocumentId(text62(record20(entry).id))).filter(Boolean)
+      (Array.isArray(row4.lateExtras) ? row4.lateExtras : []).map((entry) => normalizeDocumentId(text63(record20(entry).id))).filter(Boolean)
     );
     for (const [key11, raw] of Object.entries(record20(row4.reviewerBookingEdits))) {
       const value = record20(raw);
-      if (text62(value.restoredAs) || text62(value.restoredFrom)) continue;
-      if (value.kind === "extraReview" && (value.lateExtra === true || lateIds.has(normalizeDocumentId(text62(value.entryId))))) continue;
+      if (text63(value.restoredAs) || text63(value.restoredFrom)) continue;
+      if (value.kind === "extraReview" && (value.lateExtra === true || lateIds.has(normalizeDocumentId(text63(value.entryId))))) continue;
       const inSession = session.draft ? value.forRevisionDraft === true : session.forManagerSignedAtMs > 0 && Math.abs(recordMs(value.forSignedAtMs) - session.forSignedAtMs) <= MATCH_MS && Math.abs(recordMs(value.forManagerSignedAtMs) - session.forManagerSignedAtMs) <= MATCH_MS;
       if (!inSession) continue;
       out.push({ key: key11, kind: value.kind === "extraReview" ? "review" : "booking", value });
@@ -38478,16 +38634,16 @@ Replace the booking anyway?`,
     if (resolveTimesheetExportedAtMs(row4) != null) return null;
     const session = timesheetReviewerSession(row4);
     if (!session.draft && session.forManagerSignedAtMs === 0) return null;
-    const id2 = text62(input.entryId);
+    const id2 = text63(input.entryId);
     if (!id2) return null;
     if (record20(input.after).lateExtra === true || record20(input.before).lateExtra === true) return null;
-    const lateIds = (Array.isArray(row4.lateExtras) ? row4.lateExtras : []).map((entry) => normalizeDocumentId(text62(record20(entry).id)));
+    const lateIds = (Array.isArray(row4.lateExtras) ? row4.lateExtras : []).map((entry) => normalizeDocumentId(text63(record20(entry).id)));
     if (lateIds.includes(normalizeDocumentId(id2))) return null;
     if (!session.draft && input.makingChanges !== true && timesheetReviewerSessionRecords(row4).length === 0) return null;
     const key11 = `${TIMESHEET_REVIEWER_REVIEW_RECORD_PREFIX}${normalizeDocumentId(id2)}`.replace(/[^A-Za-z0-9_-]/g, "_");
     const existing = record20(record20(row4.reviewerBookingEdits)[key11]);
     if (Object.keys(existing).length > 0 && timesheetReviewerSessionRecords(row4).some((r) => r.key === key11)) return null;
-    const copies = storedEntries(row4, id2, text62(input.sheetDocId)).map((entry) => ({ managerDecision: entry.row.managerDecision ?? null, managerRevisedAmount: entry.row.managerRevisedAmount ?? null }));
+    const copies = storedEntries(row4, id2, text63(input.sheetDocId)).map((entry) => ({ managerDecision: entry.row.managerDecision ?? null, managerRevisedAmount: entry.row.managerRevisedAmount ?? null }));
     return {
       key: key11,
       value: {
@@ -38497,7 +38653,7 @@ Replace the booking anyway?`,
         ...copies.length > 0 ? { beforeEntry: copies[0] } : {},
         ...copies.length > 1 ? { beforeEntries: copies } : {},
         ...parseTimesheetEntryReviews(row4) == null ? { beforeReviews: false } : {},
-        editedBy: text62(input.editedBy),
+        editedBy: text63(input.editedBy),
         forSignedAtMs: session.forSignedAtMs,
         forManagerSignedAtMs: session.forManagerSignedAtMs,
         ...session.draft ? { forRevisionDraft: true } : {}
@@ -38510,7 +38666,7 @@ Replace the booking anyway?`,
     return ENTRY_LISTS2.flatMap(
       (list5) => (Array.isArray(sheet[list5]) ? sheet[list5] : []).flatMap((stored, index) => {
         const row4 = record20(stored);
-        const own = text62(row4.id) || (sheetDocId ? timesheetEntryId(sheetDocId, list5 === "priceWorkEntries" ? "priceWork" : "expense", index, row4) : "");
+        const own = text63(row4.id) || (sheetDocId ? timesheetEntryId(sheetDocId, list5 === "priceWorkEntries" ? "priceWork" : "expense", index, row4) : "");
         return normalizeDocumentId(own) === wanted ? [{ list: list5, index, row: row4 }] : [];
       })
     );
@@ -38523,7 +38679,7 @@ Replace the booking anyway?`,
     if (copies > 1 && Array.isArray(value.beforeEntries) && value.beforeEntries.length === copies) return value.beforeEntries.map((row4) => entryDecision(record20(row4)));
     if (value.beforeEntry && typeof value.beforeEntry === "object") return [entryDecision(value.beforeEntry)];
     const { decision, revisedAmount } = record20(value.before);
-    return text62(decision) ? [{ managerDecision: decision, managerRevisedAmount: revisedAmount ?? null }] : [];
+    return text63(decision) ? [{ managerDecision: decision, managerRevisedAmount: revisedAmount ?? null }] : [];
   }
   function timesheetReviewerUndoPlan(input) {
     const records = timesheetReviewerSessionRecords(input?.sheet);
@@ -38541,7 +38697,7 @@ Replace the booking anyway?`,
     for (const entry of records) {
       const value = entry.value;
       if (entry.kind === "review") {
-        const entryId = text62(value.entryId);
+        const entryId = text63(value.entryId);
         if (!entryId) continue;
         const before2 = value.before && typeof value.before === "object" ? value.before : null;
         if (before2) set[`extraEntryReviews.${entryId}`] = before2;
@@ -38556,8 +38712,8 @@ Replace the booking anyway?`,
         removeRecordKeys.push(entry.key);
         continue;
       }
-      const collection = text62(value.collection) || "bookings";
-      const bookingId = text62(value.bookingId);
+      const collection = text63(value.collection) || "bookings";
+      const bookingId = text63(value.bookingId);
       if (!bookingId) continue;
       const refuse = (reason, message) => actions.push({ kind: "refuse", key: entry.key, collection, bookingId, reason, message });
       const before = value.before && typeof value.before === "object" ? value.before : null;
@@ -38572,7 +38728,7 @@ Replace the booking anyway?`,
           continue;
         }
         const personField = collection === "managerSiteBookings" ? "userId" : "operativeId";
-        if (!text62(before[personField]) || before.date == null || text62(before.date) === "") {
+        if (!text63(before[personField]) || before.date == null || text63(before.date) === "") {
           refuse("incomplete", TIMESHEET_REVIEWER_UNDO_INCOMPLETE_MESSAGE);
           continue;
         }
@@ -38599,7 +38755,7 @@ Replace the booking anyway?`,
     }
     const refusedCount = actions.filter((a) => a.kind === "refuse").length;
     const kept = Object.keys(record20(record20(input?.sheet)[TIMESHEET_ENTRY_REVIEWS_FIELD])).filter((id2) => !remove.includes(`${TIMESHEET_ENTRY_REVIEWS_FIELD}.${id2}`));
-    const ids = ENTRY_LISTS2.flatMap((list5) => (Array.isArray(record20(input?.sheet)[list5]) ? record20(input?.sheet)[list5] : []).map((row4) => normalizeDocumentId(text62(record20(row4).id))));
+    const ids = ENTRY_LISTS2.flatMap((list5) => (Array.isArray(record20(input?.sheet)[list5]) ? record20(input?.sheet)[list5] : []).map((row4) => normalizeDocumentId(text63(record20(row4).id))));
     const allPutBack = ids.every((id2, at4) => timesheetEntryReviewKeyUsable(id2) && (ids.indexOf(id2) === at4 || copiesPutBack.has(id2)));
     if (allPutBack && kept.length === 0 && Object.keys(set).length === 0 && records.some((entry) => entry.value.beforeReviews === false)) {
       remove.splice(0, remove.length, TIMESHEET_ENTRY_REVIEWS_FIELD);
@@ -38621,10 +38777,10 @@ Replace the booking anyway?`,
           fingerprint: timesheetReviewerBookingFingerprint(doc),
           place: signedTimesheetBookingPlace(doc),
           deleted: false,
-          editedBy: text62(input.editedBy),
+          editedBy: text63(input.editedBy),
           forSignedAtMs: session.forSignedAtMs,
           forManagerSignedAtMs: session.forManagerSignedAtMs,
-          restoredFrom: text62(input.oldRecord.bookingId)
+          restoredFrom: text63(input.oldRecord.bookingId)
         }
       }
     };
@@ -39659,24 +39815,18 @@ Replace the booking anyway?`,
   // lib/canonical/weeklyReportTimesheets.ts
   var WEEKLY_REPORT_TIMESHEET_LIMIT = 80;
   function payRunsOverlapping(input) {
-    const zone3 = zoneOrLondon(input.timeZone);
-    const runs = [];
-    let cursor = input.range.startDayKey;
-    for (let guard = 0; cursor <= input.range.endDayKey && guard < 80; guard += 1) {
-      const { startDayKey, endDayKey } = invoicingPeriod({
-        referenceIso: dateFromDayKeyInZone(cursor, zone3).toISOString(),
-        timeZone: zone3,
-        paymentRunMode: input.invoicing.paymentRunMode,
+    return timesheetPaymentRunsInRange({
+      range: input.range,
+      current: {
+        paymentRunMode: input.invoicing.paymentRunMode ?? "date_ranges",
         ranges: parsePaymentRunDateRanges({ paymentRunDateRanges: input.invoicing.paymentRunDateRanges }),
         recurringRunStartDay: input.invoicing.recurringRunStartDay,
         recurringRunEndDay: input.invoicing.recurringRunEndDay
-      });
-      if (!runs.some((run) => run.startDayKey === startDayKey)) runs.push({ startDayKey, endDayKey });
-      const next = dayKeyInZone(addDaysInZone(dateFromDayKeyInZone(endDayKey, zone3), 1, zone3), zone3);
-      if (next <= cursor) break;
-      cursor = next;
-    }
-    return runs;
+      },
+      historicalWindows: parsePaymentRunHistory(input.invoicing.paymentRunHistory),
+      storedRuns: input.storedRuns,
+      timeZone: zoneOrLondon(input.timeZone)
+    });
   }
   function takesPart(user, run, zone3) {
     return timesheetParticipant({ ...user, name: `${user.firstName ?? ""} ${user.surname ?? ""}`.trim() }, run, zone3);
@@ -39686,7 +39836,12 @@ Replace the booking anyway?`,
     const runs = payRunsOverlapping(input);
     return input.users.filter((user) => runs.some((run) => takesPart(user, run, zone3))).map((user) => ({ personId: user.id, userIds: [user.id], limit: WEEKLY_REPORT_TIMESHEET_LIMIT }));
   }
-  function sheetsByRunStart(stored, read, zone3, nowMs2) {
+  function storedLastDay(data, startDayKey, zone3) {
+    const key11 = String(data.weekEndKey ?? "").trim();
+    const day2 = isPlainCalendarDay(key11) ? key11 : documentDayKey(data.weekEnd, zone3) ?? "";
+    return day2 > startDayKey ? day2 : "";
+  }
+  function storedRunSheets(stored, read, zone3, nowMs2) {
     const rows5 = stored.flatMap((sheet) => {
       if (!sheet.id.startsWith("timesheet_") || !read.userIds.includes(sheet.data.userId)) return [];
       const startMs = documentInstantMs(sheet.data.weekStart);
@@ -39694,12 +39849,19 @@ Replace the booking anyway?`,
     });
     rows5.sort((a, b) => a.documentId < b.documentId ? -1 : a.documentId > b.documentId ? 1 : 0);
     const latest = new Set(timesheetVersionsForPeriod(rows5).map((chain) => timesheetLatestVersion(chain)?.documentId));
-    return new Map(
-      rows5.filter((row4) => latest.has(row4.documentId) || !parseTimesheetRevisionDocId(row4.documentId)).sort((a, b) => b.startMs - a.startMs).slice(0, Math.max(1, read.limit)).map((row4) => [
-        documentDayKey(row4.data.weekStart, zone3) ?? "",
-        timesheetLoadedSheet(row4.data, { documentId: row4.documentId, timeZone: zone3, includeSignatures: false, nowMs: nowMs2 })
-      ])
-    );
+    return rows5.filter((row4) => latest.has(row4.documentId) || !parseTimesheetRevisionDocId(row4.documentId)).sort((a, b) => b.startMs - a.startMs).slice(0, Math.max(1, read.limit)).map((row4) => {
+      const startDayKey = documentDayKey(row4.data.weekStart, zone3) ?? "";
+      return {
+        startDayKey,
+        endDayKey: storedLastDay(row4.data, startDayKey, zone3),
+        emptyDraft: timesheetIsEmptyDraft(row4.documentId, row4.data),
+        sheet: timesheetLoadedSheet(row4.data, { documentId: row4.documentId, timeZone: zone3, includeSignatures: false, nowMs: nowMs2 })
+      };
+    });
+  }
+  function sheetOfRun(stored, run) {
+    const sameStart = stored.filter((row4) => row4.startDayKey === run.startDayKey);
+    return sameStart.filter((row4) => row4.endDayKey === run.endDayKey).at(-1) ?? sameStart.filter((row4) => !row4.endDayKey).at(-1) ?? null;
   }
   function iso2(ms) {
     return new Date(ms).toISOString();
@@ -39788,19 +39950,115 @@ Replace the booking anyway?`,
       payChangeMarked: change.payChangeMarked ?? null
     };
   }
+  function partsOf(line, key11) {
+    const row4 = line;
+    const [normal, overtime] = [`${key11}|normal`, `${key11}|overtime`];
+    return row4.isOvertime === true || row4.isOvertimeLine === true ? { part: overtime, otherPart: normal } : { part: normal, otherPart: overtime };
+  }
+  var declined = (row4) => row4.decision === "declined";
+  function countedOnRun({ run, row: row4, week }, zone3) {
+    const copy = week?.override ?? row4.sheet?.weeklyReportOverride;
+    const labour = copy ? copy.lines.map((line) => ({ line, key: signedTimesheetLineBookingKey(line), dayKey: documentDayKey(line.date, zone3) ?? "" })) : (row4.payrollLines ?? []).map((line) => ({ line, key: signedTimesheetLineBookingKey(line), dayKey: String(line.dayKey ?? "") }));
+    const [refused2, counted2] = [labour.filter(({ line }) => declined(line)), labour.filter(({ line }) => !declined(line))];
+    const daysWithoutBooking = (rows5) => new Set(rows5.filter((line) => !line.key).map((line) => line.dayKey));
+    const partsIn = (rows5) => new Set(rows5.filter((line) => line.key).map((line) => partsOf(line.line, line.key).part));
+    return {
+      run,
+      signed: week !== null,
+      bookings: new Set(counted2.map((line) => line.key).filter(Boolean)),
+      days: new Set(counted2.map((line) => line.dayKey)),
+      daysWithoutBooking: daysWithoutBooking(counted2),
+      parts: partsIn(counted2),
+      allParts: partsIn(labour),
+      declinedParts: partsIn(refused2),
+      declinedDays: daysWithoutBooking(refused2),
+      entries: new Set([...copy?.priceWork ?? [], ...copy?.expenses ?? []].filter((entry) => !declined(entry)).map((entry) => normalizeDocumentId(entry.id)).filter(Boolean))
+    };
+  }
+  function countedOnce(figures, zone3) {
+    const out = [...figures];
+    const order = figures.flatMap((entry, at4) => entry.row.sheet ? [at4] : []).sort((a, b) => Number(!figures[a].week) - Number(!figures[b].week) || (figures[a].run.startDayKey < figures[b].run.startDayKey ? -1 : figures[a].run.startDayKey > figures[b].run.startDayKey ? 1 : a - b));
+    const sharingDays = ({ person, run }, among) => among.map((index) => out[index]).filter((other) => other.person === person && timesheetPeriodKey(other.run) !== timesheetPeriodKey(run) && other.run.startDayKey <= run.endDayKey && other.run.endDayKey >= run.startDayKey).map((other) => countedOnRun(other, zone3));
+    order.forEach((at4, place) => {
+      const { person, run, row: row4, week } = figures[at4];
+      const others = sharingDays(figures[at4], order.slice(0, place));
+      if (others.length === 0) return;
+      const own = countedOnRun(figures[at4], zone3);
+      const labourLeft = (line, dayKey) => {
+        const key11 = signedTimesheetLineBookingKey(line);
+        const { part, otherPart } = partsOf(line, key11);
+        return !others.some((other) => {
+          if (dayKey < other.run.startDayKey || dayKey > other.run.endDayKey) return false;
+          if (!key11) return other.days.has(dayKey);
+          const extra = other.declinedParts.has(part) || other.bookings.has(key11) && !other.parts.has(part) && own.allParts.has(otherPart);
+          if (extra) return other.signed && !week;
+          return other.bookings.has(key11) || other.daysWithoutBooking.has(dayKey) || other.signed && !week && other.declinedDays.has(dayKey);
+        });
+      };
+      const entryLeft = (entry) => !others.some((other) => other.entries.has(normalizeDocumentId(entry.id)));
+      const left = (copy) => ({
+        ...copy,
+        lines: copy.lines.filter((line) => labourLeft(line, documentDayKey(line.date, zone3) ?? "")),
+        priceWork: copy.priceWork.filter(entryLeft),
+        expenses: copy.expenses.filter(entryLeft)
+      });
+      const signedCopy = row4.sheet?.weeklyReportOverride;
+      out[at4] = {
+        person,
+        run,
+        row: {
+          ...row4,
+          sheet: signedCopy ? { ...row4.sheet, weeklyReportOverride: left(signedCopy) } : row4.sheet,
+          payrollLines: (row4.payrollLines ?? []).filter((line) => labourLeft(line, String(line.dayKey ?? "")))
+        },
+        week: week && { ...week, override: left(week.override) }
+      };
+    });
+    return out.map((entry) => {
+      const copy = entry.week?.override;
+      if (!copy || ![...copy.lines, ...copy.priceWork, ...copy.expenses].some(declined)) return entry;
+      const others = sharingDays(entry, order);
+      if (others.length === 0) return entry;
+      const lineStays = (line) => {
+        const key11 = signedTimesheetLineBookingKey(line);
+        return !declined(line) || !others.some((other) => key11 ? other.bookings.has(key11) : other.days.has(documentDayKey(line.date, zone3) ?? ""));
+      };
+      const entryStays = (row4) => !declined(row4) || !others.some((other) => other.entries.has(normalizeDocumentId(row4.id)));
+      return { ...entry, week: { ...entry.week, override: { ...copy, lines: copy.lines.filter(lineStays), priceWork: copy.priceWork.filter(entryStays), expenses: copy.expenses.filter(entryStays) } } };
+    });
+  }
   function weeklyReportTimesheetInputs(input) {
     const zone3 = zoneOrLondon(input.timeZone);
     const { users, operatives, nowMs: nowMs2 } = input;
-    const runs = payRunsOverlapping(input);
+    const settingsRuns = payRunsOverlapping(input);
+    const settingsRunKeys = new Set(settingsRuns.map(timesheetPeriodKey));
+    const days = [input.range.startDayKey, input.range.endDayKey, ...settingsRuns.flatMap((run) => [run.startDayKey, run.endDayKey])].sort();
     const usersById = new Map([...users].reverse().map((user) => [user.id, user]));
-    const weeks = [];
-    const sheets = [];
+    const figures = [];
     const evidenceCounts = {};
     const emailKey10 = (user) => String(user.email ?? "").trim().toLowerCase();
-    for (const read of weeklyReportTimesheetReads(input)) {
+    const personOf = (user) => emailKey10(user) || user.id;
+    const people = weeklyReportTimesheetReads(input).flatMap((read) => {
       const user = usersById.get(read.personId);
-      if (!user) continue;
-      const stored = sheetsByRunStart(input.storedSheets, read, zone3, nowMs2);
+      return user ? [{ user, person: personOf(user), stored: storedRunSheets(input.storedSheets, read, zone3, nowMs2) }] : [];
+    });
+    const runsByPerson = /* @__PURE__ */ new Map();
+    const runsOf = (person) => {
+      const known2 = runsByPerson.get(person);
+      if (known2) return known2;
+      const theirs = people.filter((row4) => row4.person === person);
+      const storedRuns = theirs.flatMap((row4) => row4.stored).filter((sheet) => sheet.endDayKey && sheet.endDayKey >= days[0] && sheet.startDayKey <= days[days.length - 1]);
+      const all = storedRuns.every((run) => settingsRunKeys.has(timesheetPeriodKey(run))) ? settingsRuns : payRunsOverlapping({ ...input, storedRuns });
+      const lineManager = theirs.some(({ user }) => hasActiveLineManager(user, input.users));
+      const signedRuns = theirs.flatMap((row4) => row4.stored).filter((sheet) => sheet.endDayKey && ["signed", "exported"].includes(timesheetListBucket(statusFields(sheet.sheet), lineManager)));
+      const runs = all.filter((run) => {
+        const sheets = theirs.flatMap(({ stored }) => sheetOfRun(stored, run) ?? []);
+        return sheets.length === 0 || !sheets.every((sheet) => sheet.emptyDraft) || !signedRunsHoldRun(run, signedRuns, zone3);
+      });
+      runsByPerson.set(person, runs);
+      return runs;
+    };
+    for (const { user, person, stored } of people) {
       const { operative } = weeklyReportUserAndOperative(users, operatives, { userId: user.id });
       const selfSigned = typeof user.timesheetSelfSigned === "boolean" ? user.timesheetSelfSigned : timesheetSelfSigned(user);
       const linesInput = {
@@ -39815,9 +40073,9 @@ Replace the booking anyway?`,
         timeZone: zone3
       };
       const aliasUserIds = users.filter((row4) => emailKey10(row4) === emailKey10(user)).map((row4) => row4.id);
-      for (const run of runs) {
+      for (const run of runsOf(person)) {
         if (!takesPart(user, run, zone3)) continue;
-        const sheet = stored.get(run.startDayKey) ?? null;
+        const sheet = sheetOfRun(stored, run)?.sheet ?? null;
         const fingerprints = sheet ? entryFingerprints(sheet) : null;
         const change = sheet ? signedTimesheetChangeForPeriod({
           ...linesInput,
@@ -39835,7 +40093,7 @@ Replace the booking anyway?`,
           sheet,
           change
         });
-        sheets.push({
+        const row4 = {
           personId: user.id,
           ...run,
           sheet: sheet ? sheetFields2(withCurrentLateRows(sheet, fingerprints)) : null,
@@ -39846,7 +40104,9 @@ Replace the booking anyway?`,
           entryFingerprints: fingerprints,
           // Rulebook 1.55.0: the check line reads "· REV N", "Revision due" or "REV N waiting for signature".
           revision: sheet?.revision ?? 0
-        });
+        };
+        const figure = { person, run, row: row4, week: null };
+        figures.push(figure);
         if (!sheet || !isTimesheetFullySigned(statusFields(sheet), timesheetRequiresManagerCounterSign(!selfSigned))) continue;
         if (!weeklyReportFeedKeepsSignedWeek({ revision: sheet.revision ?? 0, exported: Boolean(sheet.exportedAt), change })) continue;
         let signed = sheet;
@@ -39869,7 +40129,7 @@ Replace the booking anyway?`,
           const count2 = entry.evidence?.length ?? 0;
           if (count2 > 0) evidenceCounts[normalizeDocumentId(entry.id)] = count2;
         }
-        weeks.push({
+        figure.week = {
           userId: user.id,
           personName: weeklyReportPersonName(user, operative),
           role: weeklyReportPersonRole(user, operative),
@@ -39878,19 +40138,21 @@ Replace the booking anyway?`,
           weekEnd: dateFromDayKeyInZone(run.endDayKey, zone3).toISOString(),
           override: withCurrentLateRows(signed, fingerprints).weeklyReportOverride,
           evidenceCounts
-        });
+        };
       }
     }
-    return { weeks: weeklyReportFeedWeeks({ weeks, users, timeZone: zone3 }), sheets };
+    const counted2 = countedOnce(figures, zone3);
+    const weeks = counted2.flatMap((entry) => entry.week ? [entry.week] : []);
+    return { weeks: weeklyReportFeedWeeks({ weeks, users, timeZone: zone3 }), sheets: counted2.map((entry) => entry.row) };
   }
 
   // lib/canonical/payrunSnapshotChanges.ts
   var PAYRUN_SNAPSHOT_SHEET_UNREAD_NOTE = "One timesheet could not be checked for booking changes, so its stored sign-off is shown.";
   var PAYRUN_SNAPSHOT_ROWS_FAILED_MESSAGE = "The snapshot could not be worked out for this period. Nothing has been changed. Try another period, or reload the page.";
   var PAYRUN_SNAPSHOT_NO_RUN_ERROR = "Payrun Snapshot: a timesheet has no readable pay run";
-  var DAY_KEY14 = /^\d{4}-\d{2}-\d{2}$/;
+  var DAY_KEY15 = /^\d{4}-\d{2}-\d{2}$/;
   function realDayKey(key11) {
-    if (!DAY_KEY14.test(key11)) return "";
+    if (!DAY_KEY15.test(key11)) return "";
     const [year, month, day2] = key11.split("-").map(Number);
     const at4 = new Date(Date.UTC(year, month - 1, day2));
     return Number.isNaN(at4.getTime()) ? "" : at4.toISOString().slice(0, 10);
@@ -39916,7 +40178,7 @@ Replace the booking anyway?`,
   }
   function payrunSnapshotSheetRun(input) {
     const startKey = String(input.sheet.startDayKey ?? "").trim();
-    if (!DAY_KEY14.test(startKey)) return null;
+    if (!DAY_KEY15.test(startKey)) return null;
     const stored = input.invoicing;
     const settings = parseInvoicing(stored && typeof stored === "object" && !Array.isArray(stored) ? stored : void 0);
     const live = timesheetPeriodFromInvoicing({
@@ -39967,7 +40229,8 @@ Replace the booking anyway?`,
       status: sheet.status,
       documentId: sheet.documentId ?? null,
       signedOff: sheet.signedOff ?? null,
-      revisionDraft: sheet.revisionDraft ?? null
+      revisionDraft: sheet.revisionDraft ?? null,
+      ...sheet.emptyDraft ? { emptyDraft: true } : {}
     };
     return change ? { ...parsed, bookingsChange: reportChangeFields(change) } : parsed;
   }
@@ -40787,15 +41050,24 @@ Replace the booking anyway?`,
 
   // lib/canonical/bookingReplace.ts
   var BOOKING_CONFLICT_DECISIONS = ["confirm", "drop", "replace"];
+  function bookingConflictAnswerHolds(input) {
+    if (input?.value === "drop") return true;
+    if (input?.value !== "confirm" && input?.value !== "replace") return false;
+    const keys = (ids) => new Set((Array.isArray(ids) ? ids : []).map(idKey).filter(Boolean));
+    const answered = keys(input.answeredFor);
+    const now = keys(input.clashBookingIds);
+    if (![...now].every((id2) => answered.has(id2))) return false;
+    return input.value === "confirm" || now.size === answered.size;
+  }
   var BOOKING_REPLACE_LABEL = "Replace";
   var BOOKING_REPLACE_HELP = "Replace the existing booking with this one";
   var BOOKING_REPLACE_CHOSEN_TEXT = "replaces the existing booking";
   var BOOKING_REPLACE_COLLECTIONS = ["bookings", "managerSiteBookings"];
-  function text63(value) {
+  function text64(value) {
     return typeof value === "string" ? value.trim() : "";
   }
   function isReplaceCollection(value) {
-    return BOOKING_REPLACE_COLLECTIONS.includes(text63(value));
+    return BOOKING_REPLACE_COLLECTIONS.includes(text64(value));
   }
   function refKey(collection, bookingId) {
     return `${collection}/${bookingId.toLowerCase()}`;
@@ -40806,8 +41078,8 @@ Replace the booking anyway?`,
     const rows5 = input?.clashing || [];
     if (rows5.length === 0) return { offered: false, bookings: [] };
     for (const row4 of rows5) {
-      const bookingId = text63(row4?.bookingId);
-      const collection = text63(row4?.collection);
+      const bookingId = text64(row4?.bookingId);
+      const collection = text64(row4?.collection);
       if (!row4 || !bookingId || bookingId.includes("/") || !isReplaceCollection(collection) || row4.mayDelete !== true) {
         return { offered: false, bookings: [] };
       }
@@ -40819,9 +41091,9 @@ Replace the booking anyway?`,
     return { offered: out.length > 0, bookings: out };
   }
   function bookingReplaceWrites(input) {
-    const organizationId = text63(input?.organizationId);
-    const bookingCollection = text63(input?.booking?.collection);
-    const bookingId = text63(input?.booking?.bookingId);
+    const organizationId = text64(input?.organizationId);
+    const bookingCollection = text64(input?.booking?.collection);
+    const bookingId = text64(input?.booking?.bookingId);
     if (!organizationId || organizationId.includes("/") || !bookingId || bookingId.includes("/")) return null;
     if (!isReplaceCollection(bookingCollection)) return null;
     const rows5 = input?.replaced || [];
@@ -40829,8 +41101,8 @@ Replace the booking anyway?`,
     const deletes = [];
     const seen = /* @__PURE__ */ new Set();
     for (const row4 of rows5) {
-      const collection = text63(row4?.collection);
-      const id2 = text63(row4?.bookingId);
+      const collection = text64(row4?.collection);
+      const id2 = text64(row4?.bookingId);
       if (!isReplaceCollection(collection) || !id2) return null;
       if (id2.toLowerCase() === bookingId.toLowerCase()) return null;
       const key11 = refKey(collection, id2);
@@ -40905,7 +41177,7 @@ Replace the booking anyway?`,
   function round27(value) {
     return Math.round((Number(value) || 0) * 100) / 100;
   }
-  function idKey9(value) {
+  function idKey10(value) {
     return normalizeDocumentId(value);
   }
   function parts2(dayKey) {
@@ -40980,12 +41252,12 @@ Replace the booking anyway?`,
   }
   var storedSheet = (row4) => Boolean(row4.sheet || row4.status);
   function sheetsByRun(person, input) {
-    const ownId = idKey9(person.id);
-    const ids = new Set([person.id, ...person.ids ?? []].map(idKey9).filter(Boolean));
+    const ownId = idKey10(person.id);
+    const ids = new Set([person.id, ...person.ids ?? []].map(idKey10).filter(Boolean));
     const runs = /* @__PURE__ */ new Map();
-    const rank = (row4) => (storedSheet(row4) ? 0 : 2) + (idKey9(row4.personId) === ownId ? 0 : 1);
+    const rank = (row4) => (storedSheet(row4) ? 0 : 2) + (idKey10(row4.personId) === ownId ? 0 : 1);
     for (const row4 of input.sheets || []) {
-      if (!row4 || !ids.has(idKey9(row4.personId)) || row4.endDayKey < input.range.start || row4.startDayKey > input.range.end) continue;
+      if (!row4 || !ids.has(idKey10(row4.personId)) || row4.endDayKey < input.range.start || row4.startDayKey > input.range.end) continue;
       const key11 = `${row4.startDayKey}|${row4.endDayKey}`;
       const held = runs.get(key11);
       if (!held || rank(row4) < rank(held)) runs.set(key11, row4);
@@ -41023,25 +41295,25 @@ Replace the booking anyway?`,
   function weeklyReportPricedPeople(input) {
     const owner = /* @__PURE__ */ new Map();
     for (const person of input.people || []) {
-      if (!person || !idKey9(person.id)) continue;
+      if (!person || !idKey10(person.id)) continue;
       for (const id2 of [person.id, ...person.ids ?? []]) {
-        const key11 = idKey9(id2);
+        const key11 = idKey10(id2);
         if (key11 && !owner.has(key11)) owner.set(key11, person);
       }
     }
     const catalogueKeys = new Set(
-      catalogueOperativePaySubjects(input.operatives, input.users).map((subject) => idKey9(subject.id))
+      catalogueOperativePaySubjects(input.operatives, input.users).map((subject) => idKey10(subject.id))
     );
     const userIds = [];
     const catalogueOperativeIds = [];
     const seen = /* @__PURE__ */ new Set();
     const note = (id2) => {
-      const person = owner.get(idKey9(id2));
+      const person = owner.get(idKey10(id2));
       if (!person || seen.has(person.id)) return;
       if (person.user) {
         seen.add(person.id);
         userIds.push(person.id);
-      } else if (person.operative && catalogueKeys.has(idKey9(person.id))) {
+      } else if (person.operative && catalogueKeys.has(idKey10(person.id))) {
         seen.add(person.id);
         catalogueOperativeIds.push(person.id);
       }
@@ -41058,17 +41330,17 @@ Replace the booking anyway?`,
     const end = String(input.range?.end || "");
     const days = eachDayKey(start, end, zone3, PAY_REPORT_MAX_DAYS);
     const inRange2 = (dayKey) => Boolean(dayKey) && dayKey >= start && dayKey <= end;
-    const people = (input.people || []).filter((person) => person && idKey9(person.id));
+    const people = (input.people || []).filter((person) => person && idKey10(person.id));
     const byId2 = /* @__PURE__ */ new Map();
     for (const person of people) {
       for (const id2 of [person.id, ...person.ids ?? []]) {
-        const key11 = idKey9(id2);
+        const key11 = idKey10(id2);
         if (key11 && !byId2.has(key11)) byId2.set(key11, person);
       }
     }
     const idsOf2 = (person) => [person.id, ...person.ids ?? []].map(String).filter(Boolean);
     const weeks = input.timesheetWeeks || [];
-    const weekOwner = (week) => byId2.get(idKey9(week.userId)) ?? null;
+    const weekOwner = (week) => byId2.get(idKey10(week.userId)) ?? null;
     const periodsOf = /* @__PURE__ */ new Map();
     const periodsFor = (person) => {
       let found = periodsOf.get(person.id);
@@ -41145,7 +41417,7 @@ Replace the booking anyway?`,
     for (const booking of input.bookings || []) {
       const dayKey = String(booking?.dayKey || "");
       if (!booking || !inRange2(dayKey) || !bookingOccupiesDay(booking.status ?? "Confirmed")) continue;
-      const person = byId2.get(idKey9(booking.personId)) ?? null;
+      const person = byId2.get(idKey10(booking.personId)) ?? null;
       if (person && timesheetFeedCovers(weeks, idsOf2(person), dayKey, zone3)) continue;
       const policy = policyFor(input.organization, dayKey);
       const hours3 = payrollHoursResult({
@@ -41341,7 +41613,8 @@ Replace the booking anyway?`,
           labourByDay: labourByDay.get(person.id) ?? /* @__PURE__ */ new Map(),
           claimsByDay: claimsByDay.get(person.id) ?? /* @__PURE__ */ new Map(),
           signedDays: signedDays.get(person.id) ?? /* @__PURE__ */ new Set(),
-          approvedRun: (run) => timesheetFeedCovers(weeks, idsOf2(person), run.startDayKey, zone3) && timesheetFeedCovers(weeks, idsOf2(person), run.endDayKey, zone3)
+          // 1.201.0: by its own first day, so a run inside another signed run is not taken for signed itself.
+          approvedRun: (run) => weeks.some((week) => idsOf2(person).includes(week.userId) && documentDayKey(week.weekStart, zone3) === run.startDayKey && (documentDayKey(week.weekEnd, zone3) ?? "") >= run.endDayKey)
         })
       });
     }
@@ -41374,6 +41647,9 @@ Replace the booking anyway?`,
     const counted2 = new Set(selfEmployedDays);
     const money2 = (value) => formatMoney(value, currency);
     const sum = (byDay, days) => days.reduce((total, day2) => total + (byDay.get(day2) ?? 0), 0);
+    const labourDays = /* @__PURE__ */ new Set();
+    const claimDays = /* @__PURE__ */ new Set();
+    const notYetIn = (seen, days) => days.filter((day2) => !seen.has(day2) && seen.add(day2));
     let invoice = 0;
     let report = 0;
     let awaitingPriceWork = 0;
@@ -41425,7 +41701,7 @@ Replace the booking anyway?`,
         else if (invoiceRow.kind === "priceWork") awaitingPriceWork += invoiceRow.amount;
         else awaitingExpenses += invoiceRow.amount;
       }
-      report += sum(ctx.labourByDay, days) + (approved ? sum(ctx.claimsByDay, days) : 0);
+      report += sum(ctx.labourByDay, notYetIn(labourDays, days)) + (approved ? sum(ctx.claimsByDay, notYetIn(claimDays, days)) : 0);
       compared = true;
     }
     if (states.length === 0) states.push("notStarted");
@@ -41503,7 +41779,7 @@ Replace the booking anyway?`,
         });
         const stored = String(record26.userName ?? "").trim();
         const name = former ? formerPersonLabel(former.displayName) : stored || `${WEEKLY_REPORT_PERSON_NOT_FOUND} (id ${missingId})`;
-        const key11 = former ? `former:${idKey9(former.id)}` : `missing:${idKey9(missingId)}`;
+        const key11 = former ? `former:${idKey10(former.id)}` : `missing:${idKey10(missingId)}`;
         const row5 = rows5.get(key11) ?? { personId: null, person: name, role: "\u2014", days: 0, type: "Approved", found: false };
         row5.days = round27(row5.days + days);
         rows5.set(key11, row5);
@@ -41521,11 +41797,11 @@ Replace the booking anyway?`,
     for (const person of people || []) {
       if (!person) continue;
       for (const id2 of [person.id, ...person.ids ?? [], person.email ?? ""]) {
-        const key11 = idKey9(id2);
+        const key11 = idKey10(id2);
         if (key11 && !byId2.has(key11)) byId2.set(key11, person);
       }
     }
-    return (record26) => byId2.get(idKey9(record26.userId)) ?? byId2.get(idKey9(record26.operativeId)) ?? null;
+    return (record26) => byId2.get(idKey10(record26.userId)) ?? byId2.get(idKey10(record26.operativeId)) ?? null;
   }
   function leaveRecordFormerPerson(record26, formerPeople) {
     if (!record26 || !formerPeople?.length) return null;
@@ -41625,7 +41901,7 @@ Replace the booking anyway?`,
   var TIMESHEET_BOOKINGS_CHANGED_NOTICE_TYPE = "timesheet_bookings_changed";
   var TIMESHEET_BOOKINGS_CHANGED_NOTICE_TITLE = "Your signed timesheet has changed";
   var TIMESHEET_BOOKINGS_CHANGED_NOTICE_MESSAGE = "A booking on your signed timesheet has changed. Please review and sign again, or speak to your line manager if something isn't correct.";
-  function text64(value) {
+  function text65(value) {
     return typeof value === "string" ? value.trim() : value == null ? "" : String(value).trim();
   }
   function realMs4(value) {
@@ -41639,28 +41915,28 @@ Replace the booking anyway?`,
     const fingerprint = overtimeBookingFingerprint({
       id: doc.bookingId,
       personId: "",
-      dayKey: text64(doc.dayKey),
-      timeSlot: text64(doc.timeSlot),
-      workStartTime: text64(doc.workStartTime) || void 0,
-      workEndTime: text64(doc.workEndTime) || void 0,
+      dayKey: text65(doc.dayKey),
+      timeSlot: text65(doc.timeSlot),
+      workStartTime: text65(doc.workStartTime) || void 0,
+      workEndTime: text65(doc.workEndTime) || void 0,
       isBreakRemoved: doc.isBreakRemoved === true,
       otMultiplierOverride: typeof doc.otMultiplierOverride === "number" ? doc.otMultiplierOverride : null
     });
     return overtimeFingerprintKey(fingerprint).split("|").slice(0, 6).join("|");
   }
   function occupies(doc) {
-    const status = text64(doc.status);
+    const status = text65(doc.status);
     return status === "" || bookingOccupiesDay(status);
   }
   function timesheetBookingSheetTest(input) {
-    const ids = new Set((input.personIds ?? []).map((id2) => normalizeDocumentId(text64(id2))).filter(Boolean));
-    const start = text64(input.periodStartDayKey);
-    const end = text64(input.periodEndDayKey);
+    const ids = new Set((input.personIds ?? []).map((id2) => normalizeDocumentId(text65(id2))).filter(Boolean));
+    const start = text65(input.periodStartDayKey);
+    const end = text65(input.periodEndDayKey);
     const selfEmployedDays = input.person ? new Set(timesheetDaysForPerson(input.person, { startDayKey: start, endDayKey: end }, input.timeZone)) : null;
     return (doc) => {
       if (!doc) return "no-person";
-      if (!ids.has(normalizeDocumentId(text64(doc.personId)))) return "no-person";
-      const day2 = text64(doc.dayKey);
+      if (!ids.has(normalizeDocumentId(text65(doc.personId)))) return "no-person";
+      const day2 = text65(doc.dayKey);
       if (!day2 || day2 < start || day2 > end) return "no-period";
       if (selfEmployedDays && !selfEmployedDays.has(day2)) return "no-paye";
       return occupies(doc) ? "yes" : "no-period";
@@ -41670,20 +41946,20 @@ Replace the booking anyway?`,
     const onSheet = timesheetBookingSheetTest(input);
     const lines = [];
     for (const doc of input.bookings ?? []) {
-      if (!doc || !text64(doc.bookingId) || onSheet(doc) !== "yes") continue;
-      const collection = text64(doc.collection) || "bookings";
+      if (!doc || !text65(doc.bookingId) || onSheet(doc) !== "yes") continue;
+      const collection = text65(doc.collection) || "bookings";
       const fingerprint = overtimeBookingFingerprint({
-        id: text64(doc.bookingId),
+        id: text65(doc.bookingId),
         personId: "",
-        dayKey: text64(doc.dayKey),
-        timeSlot: text64(doc.timeSlot),
-        workStartTime: text64(doc.workStartTime) || void 0,
-        workEndTime: text64(doc.workEndTime) || void 0,
+        dayKey: text65(doc.dayKey),
+        timeSlot: text65(doc.timeSlot),
+        workStartTime: text65(doc.workStartTime) || void 0,
+        workEndTime: text65(doc.workEndTime) || void 0,
         isBreakRemoved: doc.isBreakRemoved === true,
         otMultiplierOverride: typeof doc.otMultiplierOverride === "number" ? doc.otMultiplierOverride : null
       });
       lines.push({
-        bookingId: text64(doc.bookingId),
+        bookingId: text65(doc.bookingId),
         bookingCollection: collection,
         bookingFingerprint: fingerprint,
         isPayeDay: false,
@@ -41698,7 +41974,7 @@ Replace the booking anyway?`,
     if (!before || !after) return Boolean(before || after);
     if (core(before) !== core(after)) return true;
     if (signedTimesheetBookingPlace(before) !== signedTimesheetBookingPlace(after)) return true;
-    if (normalizeDocumentId(text64(before.personId)) !== normalizeDocumentId(text64(after.personId))) return true;
+    if (normalizeDocumentId(text65(before.personId)) !== normalizeDocumentId(text65(after.personId))) return true;
     return occupies(before) !== occupies(after);
   }
   function timesheetBookingChangeNotice(input) {
@@ -41737,17 +42013,17 @@ Replace the booking anyway?`,
     return { notify: true, ...exported ? { exported: true } : {}, reason: decision.kind === "added" ? "booking-added" : "signed-booking-changed" };
   }
   function timesheetBookingsChangedRecipients(subject, actor, roster) {
-    const id2 = typeof subject === "string" ? text64(subject) : text64(subject?.id);
+    const id2 = typeof subject === "string" ? text65(subject) : text65(subject?.id);
     return id2 ? excludeActor([id2], actor, roster) : [];
   }
   function timesheetBookingsChangedNoticeId(sheetDocId, sheet) {
-    const id2 = text64(sheetDocId);
+    const id2 = text65(sheetDocId);
     const signedMs = realMs4(sheet?.operativeSignedAt) ?? realMs4(sheet?.operativeSignedAtMs) ?? realMs4(sheet?.managerSignedAt) ?? realMs4(sheet?.approvedAt);
     if (!id2 || signedMs == null) return null;
     return derivedDocumentId(`timesheetBookingsChanged|${id2}|${signedMs}`);
   }
   function timesheetRevisionDueNoticeId(sheetDocId, sheet) {
-    const id2 = text64(sheetDocId);
+    const id2 = text65(sheetDocId);
     const exportedMs = realMs4(sheet?.exportedAt) ?? realMs4(sheet?.exportedAtMs);
     if (!id2 || exportedMs == null) return null;
     return derivedDocumentId(`timesheetRevisionDue|${id2}|${exportedMs}`);
@@ -41755,7 +42031,7 @@ Replace the booking anyway?`,
   var TIMESHEET_PAY_CHANGED_NOTICE_TITLE = "Your timesheet pay has changed";
   var TIMESHEET_PAY_CHANGED_REVIEWER_NOTICE_TITLE = "Timesheet needs signing off again";
   function timesheetPayChangedReviewerNoticeText(personName) {
-    const name = text64(personName);
+    const name = text65(personName);
     return `${name ? `${name}'s` : "Their"} pay changed after you signed off their timesheet. Open it to sign it off again.`;
   }
   function timesheetPayRateChangeNotice(input) {
@@ -41776,23 +42052,23 @@ Replace the booking anyway?`,
     const skip = timesheetPayCompareSkippedBookingKeys(data, null, { signedOff: counterSigned });
     for (const row4 of record26) {
       if (!row4 || typeof row4.amountPence !== "number") continue;
-      if (skip.has(`${text64(row4.collection) || "bookings"}|${normalizeDocumentId(text64(row4.bookingId))}`)) continue;
-      const day2 = text64(row4.fingerprint).split("|")[0];
+      if (skip.has(`${text65(row4.collection) || "bookings"}|${normalizeDocumentId(text65(row4.bookingId))}`)) continue;
+      const day2 = text65(row4.fingerprint).split("|")[0];
       if (/^\d{4}-\d{2}-\d{2}$/.test(day2)) signedDays.add(day2);
     }
     if (signedDays.size === 0) return no("no-amounts");
-    const newId = text64(input.newRowId);
+    const newId = text65(input.newRowId);
     const history = input.history ?? [];
-    const newRow2 = history.find((row4) => row4 && text64(row4.id) === newId);
+    const newRow2 = history.find((row4) => row4 && text65(row4.id) === newId);
     if (!newRow2) return no("no-row");
     const effectiveMs = timesheetTimestampMs(newRow2.effectiveAt);
     if (effectiveMs == null) return no("no-row");
     const personIds2 = new Set(personIdSet(input.person, input.roster ?? []).map((id2) => normalizeDocumentId(id2)));
-    const own = history.filter((row4) => row4 && (personIds2.has(normalizeDocumentId(text64(row4.userId))) || text64(row4.operativeId) && personIds2.has(normalizeDocumentId(text64(row4.operativeId)))));
-    if (own.some((row4) => text64(row4.id) !== newId && (timesheetTimestampMs(row4.effectiveAt) ?? -Infinity) > effectiveMs)) return no("not-latest");
+    const own = history.filter((row4) => row4 && (personIds2.has(normalizeDocumentId(text65(row4.userId))) || text65(row4.operativeId) && personIds2.has(normalizeDocumentId(text65(row4.operativeId)))));
+    if (own.some((row4) => text65(row4.id) !== newId && (timesheetTimestampMs(row4.effectiveAt) ?? -Infinity) > effectiveMs)) return no("not-latest");
     const effectiveDay = dayKeyInZone(new Date(effectiveMs), input.timeZone);
     if (effectiveDay > input.periodEndDayKey) return no("outside-period");
-    const without = history.filter((row4) => row4 && text64(row4.id) !== newId);
+    const without = history.filter((row4) => row4 && text65(row4.id) !== newId);
     const changedDays = [];
     for (const day2 of [...signedDays].sort()) {
       if (day2 < effectiveDay || day2 < input.periodStartDayKey || day2 > input.periodEndDayKey) continue;
@@ -41806,18 +42082,18 @@ Replace the booking anyway?`,
     return { notify: true, waitingFor: counterSigned ? "lineManager" : "person", reason: "changed", dayKeys: changedDays };
   }
   function timesheetPayChangedNoticeId(sheetDocId, sheet, recipientId) {
-    const id2 = text64(sheetDocId);
+    const id2 = text65(sheetDocId);
     const signedMs = realMs4(sheet?.operativeSignedAt) ?? realMs4(sheet?.operativeSignedAtMs);
     const managerMs = realMs4(sheet?.managerSignedAt) ?? realMs4(sheet?.approvedAt) ?? 0;
-    if (!id2 || signedMs == null || !text64(recipientId)) return null;
-    return derivedDocumentId(`timesheetPayChanged|${id2}|${signedMs}|${managerMs}|${text64(recipientId)}`);
+    if (!id2 || signedMs == null || !text65(recipientId)) return null;
+    return derivedDocumentId(`timesheetPayChanged|${id2}|${signedMs}|${managerMs}|${text65(recipientId)}`);
   }
   function bookingPayPence(doc, state, rate, timeZone) {
-    const dayKey = text64(doc.dayKey);
+    const dayKey = text65(doc.dayKey);
     const policy = payrollTimePolicyForDayFromState(state, dayKey);
     const hours3 = payrollHoursResult({
       booking: {
-        timeSlot: text64(doc.timeSlot) || null,
+        timeSlot: text65(doc.timeSlot) || null,
         // As the apps read clock times (a Timestamp, "7:00 AM", "07:00:00"; review of #483).
         workStartTime: bookingClock(doc.workStartTime, timeZone) ?? null,
         workEndTime: bookingClock(doc.workEndTime, timeZone) ?? null,
@@ -41850,7 +42126,7 @@ Replace the booking anyway?`,
     const recordSignedMs = realMs4(data.operativeSignedBookingsSignedAt);
     const record26 = Array.isArray(data.operativeSignedBookings) ? data.operativeSignedBookings : [];
     if (recordSignedMs == null || Math.abs(recordSignedMs - signedMs) > 1e3) return no("no-amounts");
-    const signed = record26.filter((row4) => row4 && typeof row4.amountPence === "number" && text64(row4.bookingId));
+    const signed = record26.filter((row4) => row4 && typeof row4.amountPence === "number" && text65(row4.bookingId));
     if (signed.length === 0) return no("no-amounts");
     const before = isPayrollTimePolicyState(input.before) ? input.before : parsePayrollTimePolicyState(input.before, input.timeZone);
     const after = isPayrollTimePolicyState(input.after) ? input.after : parsePayrollTimePolicyState(input.after, input.timeZone);
@@ -41869,15 +42145,15 @@ Replace the booking anyway?`,
     });
     const docs = /* @__PURE__ */ new Map();
     for (const doc of input.bookings ?? []) {
-      if (doc && text64(doc.bookingId) && onSheet(doc) === "yes") docs.set(`${text64(doc.collection) || "bookings"}|${normalizeDocumentId(text64(doc.bookingId))}`, doc);
+      if (doc && text65(doc.bookingId) && onSheet(doc) === "yes") docs.set(`${text65(doc.collection) || "bookings"}|${normalizeDocumentId(text65(doc.bookingId))}`, doc);
     }
     if (docs.size === 0) return no("no-bookings");
     const changedDays = /* @__PURE__ */ new Set();
     for (const row4 of signed) {
-      const key11 = `${text64(row4.collection) || "bookings"}|${normalizeDocumentId(text64(row4.bookingId))}`;
+      const key11 = `${text65(row4.collection) || "bookings"}|${normalizeDocumentId(text65(row4.bookingId))}`;
       const doc = docs.get(key11);
       if (!doc || skip.has(key11)) continue;
-      const day2 = text64(doc.dayKey);
+      const day2 = text65(doc.dayKey);
       if (day2 < fromDay) continue;
       const rate = payRateOnDay({ user: input.person, person: input.person, roster: input.roster ?? [], history: input.history ?? [], dayKey: day2, timeZone: input.timeZone });
       if (rate.isPaye || !rate.hasRate) continue;
@@ -41891,22 +42167,22 @@ Replace the booking anyway?`,
   var TIMESHEETS_HALF_SIGNED_HEADING = "Timesheets half signed";
   var TIMESHEETS_HALF_SIGNED_HELP = "The line manager signed these timesheets but the person\u2019s own signature is missing (an older app cleared it when price work or expenses were added). They show as not signed and cannot be generated or exported. Ask the person to open the timesheet and sign it again \u2014 their line manager\u2019s signature is kept.";
   var TIMESHEETS_HALF_SIGNED_NONE = "No timesheet is missing the person\u2019s signature.";
-  function text65(value) {
+  function text66(value) {
     return typeof value === "string" ? value.trim() : "";
   }
   function timesheetsHalfSigned(sheets) {
     const rows5 = [];
     for (const sheet of sheets) {
-      if (!sheet || !text65(sheet.id).startsWith("timesheet_")) continue;
+      if (!sheet || !text66(sheet.id).startsWith("timesheet_")) continue;
       const data = sheet.data && typeof sheet.data === "object" ? sheet.data : {};
       const status = parseTimesheetStatusFields(data);
       if (status.exportedAtMs != null) continue;
       if (status.operativeSignedAtMs != null || status.managerSignedAtMs == null) continue;
       rows5.push({
         sheetId: sheet.id,
-        userId: text65(data.userId) || timesheetDocumentSubjectId(sheet.id),
-        startDayKey: text65(data.weekStartKey),
-        endDayKey: text65(data.weekEndKey),
+        userId: text66(data.userId) || timesheetDocumentSubjectId(sheet.id),
+        startDayKey: text66(data.weekStartKey),
+        endDayKey: text66(data.weekEndKey),
         managerSignedAtMs: status.managerSignedAtMs,
         managerSignedByName: status.managerSignedByName
       });
@@ -42227,28 +42503,28 @@ Replace the booking anyway?`,
     return TASK_EDIT_STATUS_OPTIONS.includes(next) ? next : current;
   }
   var TASK_LEGACY_PRIMARY_ITEM_ID = "00000000-0000-4000-8000-000000000001";
-  function idKey10(value) {
+  function idKey11(value) {
     return String(value ?? "").trim().toLowerCase();
   }
   function taskItemTicked(task, itemId) {
-    const key11 = idKey10(itemId);
-    return Boolean(key11) && (task?.completedItemIds || []).some((id2) => idKey10(id2) === key11);
+    const key11 = idKey11(itemId);
+    return Boolean(key11) && (task?.completedItemIds || []).some((id2) => idKey11(id2) === key11);
   }
   function taskToggleChecklistItem(completedItemIds, itemId) {
-    const key11 = idKey10(itemId);
+    const key11 = idKey11(itemId);
     const list5 = (completedItemIds || []).map((id2) => String(id2 ?? "").trim()).filter(Boolean);
     if (!key11) return list5;
-    if (list5.some((id2) => idKey10(id2) === key11)) return list5.filter((id2) => idKey10(id2) !== key11);
+    if (list5.some((id2) => idKey11(id2) === key11)) return list5.filter((id2) => idKey11(id2) !== key11);
     return [...list5, String(itemId).trim()];
   }
   function taskChecklistAfterEdit(input) {
-    const keep = new Set((input?.items || []).map((item) => idKey10(item?.id)).filter(Boolean));
-    keep.add(idKey10(TASK_LEGACY_PRIMARY_ITEM_ID));
+    const keep = new Set((input?.items || []).map((item) => idKey11(item?.id)).filter(Boolean));
+    keep.add(idKey11(TASK_LEGACY_PRIMARY_ITEM_ID));
     const seen = /* @__PURE__ */ new Set();
     const out = [];
     for (const raw of input?.completedItemIds || []) {
       const id2 = String(raw ?? "").trim();
-      const key11 = idKey10(id2);
+      const key11 = idKey11(id2);
       if (!key11 || !keep.has(key11) || seen.has(key11)) continue;
       seen.add(key11);
       out.push(id2);
@@ -42256,8 +42532,8 @@ Replace the booking anyway?`,
     return out;
   }
   function taskCompleteStep(task) {
-    const items = (task?.items || []).map((item) => idKey10(item?.id)).filter(Boolean);
-    const ticked = new Set((task?.completedItemIds || []).map(idKey10));
+    const items = (task?.items || []).map((item) => idKey11(item?.id)).filter(Boolean);
+    const ticked = new Set((task?.completedItemIds || []).map(idKey11));
     const done = items.filter((id2) => ticked.has(id2)).length;
     const remaining = items.length - done;
     return {
@@ -42620,132 +42896,6 @@ Replace the booking anyway?`,
     }
   }
 
-  // lib/canonical/userTimesheetQueue.ts
-  var DAY_KEY15 = /^\d{4}-\d{2}-\d{2}$/;
-  function idKey11(value) {
-    return typeof value === "string" ? value.trim().toLowerCase() : "";
-  }
-  function text66(value) {
-    return typeof value === "string" ? value.trim() : "";
-  }
-  function sheetOwnerKey(sheet) {
-    return idKey11(sheet.userId) || idKey11(timesheetDocumentSubjectId(sheet.documentId ?? ""));
-  }
-  function filled(value) {
-    if (value == null || value === false) return false;
-    if (typeof value === "string") return value.trim().length > 0;
-    if (typeof value === "number") return Number.isFinite(value) && value !== 0;
-    if (Array.isArray(value)) return value.length > 0;
-    return true;
-  }
-  function timesheetSheetHasActivity(data) {
-    const sheet = data && typeof data === "object" ? data : {};
-    return [
-      "operativeSignedAt",
-      "managerSignedAt",
-      "exportedAt",
-      "expenseEntries",
-      "priceWorkEntries",
-      "lateExtras",
-      "managerNote",
-      "weeklyReportOverride"
-    ].some((key11) => filled(sheet[key11]));
-  }
-  function sheetEnd(sheet) {
-    const end = text66(sheet.endDayKey);
-    return DAY_KEY15.test(end) ? end : text66(sheet.startDayKey);
-  }
-  function userTimesheetQueue(input) {
-    const members = (input?.members ?? []).filter((member) => member && idKey11(member.id));
-    const sheets = input?.sheets ?? [];
-    const timeZone = input?.timeZone ?? null;
-    const viewer = input?.viewer;
-    if (!viewer) return [];
-    const subjectIds = new Set(userTimesheetSubjects({ viewer, members }).map((row4) => idKey11(row4.userId)));
-    const subjects = members.filter((member) => subjectIds.has(idKey11(member.id)));
-    if (subjects.length === 0) return [];
-    const viewerKeys = new Set(
-      personIdSet(
-        { id: viewer.id, formerUserIds: [...viewer.formerIds ?? []], sameEmailUserIds: [...viewer.aliasIds ?? []] },
-        members
-      ).map(idKey11)
-    );
-    for (const id2 of [viewer.id, ...viewer.formerIds ?? [], ...viewer.aliasIds ?? []]) if (idKey11(id2)) viewerKeys.add(idKey11(id2));
-    const people = [];
-    for (const member of subjects) {
-      const keys = new Set(personIdSet(member, members).map(idKey11).filter(Boolean));
-      keys.add(idKey11(member.id));
-      for (const key11 of viewerKeys) keys.delete(key11);
-      const meeting = people.filter((person) => [...keys].some((key11) => person.keys.has(key11)));
-      const target = meeting[0] ?? { members: [], keys: /* @__PURE__ */ new Set() };
-      if (meeting.length === 0) people.push(target);
-      for (const other of meeting.slice(1)) {
-        target.members.push(...other.members);
-        for (const key11 of other.keys) target.keys.add(key11);
-        people.splice(people.indexOf(other), 1);
-      }
-      target.members.push(member);
-      for (const key11 of keys) target.keys.add(key11);
-    }
-    const rows5 = [];
-    people.forEach((person, personOrder) => {
-      const own = sheets.map((sheet, index) => ({ sheet, index })).filter(({ sheet }) => {
-        const owner = sheetOwnerKey(sheet);
-        return owner && !viewerKeys.has(owner) && person.keys.has(owner) && DAY_KEY15.test(text66(sheet.startDayKey));
-      });
-      if (own.length === 0) return;
-      const candidates = own.map(({ sheet }) => ({
-        startDayKey: text66(sheet.startDayKey),
-        endDayKey: DAY_KEY15.test(text66(sheet.endDayKey)) ? text66(sheet.endDayKey) : null,
-        hasActivity: typeof sheet.hasActivity === "boolean" ? sheet.hasActivity : timesheetSheetHasActivity(sheet.data),
-        documentId: text66(sheet.documentId) || null
-      }));
-      const runs = /* @__PURE__ */ new Map();
-      for (const { sheet } of own) {
-        const run = { startDayKey: text66(sheet.startDayKey), endDayKey: sheetEnd(sheet) };
-        runs.set(`${run.startDayKey}|${run.endDayKey}`, run);
-      }
-      const picked = /* @__PURE__ */ new Set();
-      for (const run of runs.values()) {
-        const at4 = pickTimesheetRowForPeriod(candidates, run);
-        if (at4 < 0 || picked.has(at4)) continue;
-        picked.add(at4);
-        const { sheet, index } = own[at4];
-        const sheetKey = sheetOwnerKey(sheet);
-        const member = person.members.find((row4) => idKey11(row4.id) === sheetKey) ?? person.members[0];
-        if (!showsMyTimesheets(member, run, timeZone)) continue;
-        const status = sheet.status ?? parseTimesheetStatusFields(sheet.data ?? {});
-        const selfSigned = typeof member.timesheetSelfSigned === "boolean" ? member.timesheetSelfSigned : timesheetSelfSigned(member);
-        const change = signedTimesheetChangesWithPayMarker(
-          sheet.bookingsChange ?? (sheet.data ? timesheetChangesWithLateExtras(null, timesheetLateExtrasSummary(sheet.data, { sheetDocId: text66(sheet.documentId) || null })) : null),
-          sheet.data ?? null,
-          { selfSigned }
-        );
-        const bucket = timesheetListBucket(status, !selfSigned, change);
-        rows5.push({
-          key: `${member.id}|${run.startDayKey}|${run.endDayKey}`,
-          personId: member.id,
-          sheetUserId: text66(sheet.userId) || timesheetDocumentSubjectId(sheet.documentId ?? ""),
-          startDayKey: run.startDayKey,
-          endDayKey: run.endDayKey,
-          documentId: text66(sheet.documentId),
-          sheetIndex: index,
-          bucket,
-          order: personOrder
-        });
-      }
-    });
-    rows5.sort((a, b) => a.startDayKey === b.startDayKey ? a.order - b.order : a.startDayKey < b.startDayKey ? 1 : -1);
-    return rows5.map(({ order: _order, ...row4 }) => row4);
-  }
-  function userTimesheetQueueCounts(input) {
-    const rows5 = userTimesheetQueue(input);
-    return {
-      awaiting: rows5.filter((row4) => row4.bucket === "awaiting").length,
-      signed: rows5.filter((row4) => row4.bucket === "signed").length
-    };
-  }
-
   // lib/canonical/timesheetReviewerChanges.ts
   var TIMESHEET_REVIEWER_CHANGES_HEADING = "Changed by your line manager";
   var TIMESHEET_REVIEWER_CHANGES_REMOVED_UNKNOWN = "A booking was removed (details not recorded)";
@@ -43103,19 +43253,21 @@ Replace the booking anyway?`,
       const data = row4?.data && typeof row4.data === "object" ? row4.data : null;
       if (!documentId3.startsWith("timesheet_") || !data) continue;
       const startDayKey = sheetDayKey(data, "weekStartKey", "weekStart", timeZone);
-      const endDayKey = sheetDayKey(data, "weekEndKey", "weekEnd", timeZone) || end;
-      if (startDayKey !== start || endDayKey !== end) continue;
+      const storedEnd = sheetDayKey(data, "weekEndKey", "weekEnd", timeZone);
+      const known2 = Boolean(startDayKey) && storedEnd > startDayKey;
+      if (known2 ? storedEnd < start || storedEnd > end : startDayKey !== start) continue;
+      const endDayKey = known2 ? storedEnd : end;
       const userId = text68(data.userId) || null;
       const sheet = { documentId: documentId3, data, userId, startDayKey, endDayKey };
-      if (readBookings) {
+      if (readBookings && startDayKey >= start) {
         const member = rosterMemberFor(userId || timesheetDocumentSubjectId(documentId3), roster);
         if (member) {
           const personIds2 = sheetPersonIds(member, roster, input?.operatives);
           const liveLines = timesheetLiveLinesFromBookings({
             bookings,
             personIds: personIds2,
-            periodStartDayKey: start,
-            periodEndDayKey: end,
+            periodStartDayKey: startDayKey,
+            periodEndDayKey: endDayKey,
             person: member,
             timeZone
           });
@@ -43148,6 +43300,11 @@ Replace the booking anyway?`,
     if (DAY_KEY16.test(stored)) return stored;
     return documentDayKey(data[instantField], timeZone) ?? "";
   }
+  function awaitingRows(viewer, roster, sheets, timeZone) {
+    const at4 = new Map(roster.map((member, index) => [idKey(member.id), index]));
+    const place = (personId2) => at4.get(idKey(personId2)) ?? roster.length;
+    return userTimesheetQueue({ viewer, members: roster, sheets, timeZone }).filter((row4) => row4.bucket === "awaiting").sort((left, right) => place(left.personId) - place(right.personId));
+  }
   function timesheetSignOffReminderRecipients(input) {
     const timeZone = zoneOrLondon(input?.timeZone);
     const roster = (input?.roster ?? []).filter((member) => member && text68(member.id));
@@ -43171,15 +43328,15 @@ Replace the booking anyway?`,
       if (!account || !reviewerIds.has(idKey(account)) || done.has(idKey(account))) continue;
       done.add(idKey(account));
       const reviewer = byKey.get(idKey(account)) ?? member;
-      const rows5 = userTimesheetQueue({ viewer: viewerOf(reviewer, roster), members: roster, sheets, timeZone }).filter((row4) => row4.bucket === "awaiting" && row4.startDayKey === start && row4.endDayKey === end);
+      const rows5 = awaitingRows(viewerOf(reviewer, roster), roster, sheets, timeZone);
       const names = [];
       const personIds2 = [];
       for (const row4 of rows5) {
         const person = byKey.get(idKey(row4.personId));
         if (!person) continue;
         if (!reviewersOf.get(idKey(person.id))?.has(idKey(account))) continue;
+        if (!personIds2.includes(person.id)) names.push(person.displayName || person.id);
         personIds2.push(person.id);
-        names.push(person.displayName || person.id);
       }
       if (personIds2.length > 0) out.push({ userId: account, count: personIds2.length, names, personIds: personIds2 });
     }
@@ -43202,16 +43359,14 @@ Replace the booking anyway?`,
       if (!account || done.has(idKey(account))) continue;
       done.add(idKey(account));
       const admin = byKey.get(idKey(account)) ?? member;
-      const rows5 = userTimesheetQueue({ viewer: viewerOf(admin, roster), members: roster, sheets, timeZone }).filter(
-        (row4) => row4.bucket === "awaiting" && row4.startDayKey === start && row4.endDayKey === end
-      );
+      const rows5 = awaitingRows(viewerOf(admin, roster), roster, sheets, timeZone);
       const names = [];
       const personIds2 = [];
       for (const row4 of rows5) {
         const person = byKey.get(idKey(row4.personId));
         if (!person) continue;
+        if (!personIds2.includes(person.id)) names.push(person.displayName || person.id);
         personIds2.push(person.id);
-        names.push(person.displayName || person.id);
       }
       if (personIds2.length > 0) out.push({ userId: account, count: personIds2.length, names, personIds: personIds2 });
     }
@@ -44068,7 +44223,7 @@ Replace the booking anyway?`,
       const base = ownExt ? picked.slice(0, picked.length - ownExt.length - 1) : picked;
       name = `${base}.${storedExt}`;
     }
-    return Array.from(name).slice(0, 200).join("");
+    return fileNameWithin(name, 200);
   }
   function orgComplianceReminder(counts) {
     const expired = counts?.expired ?? 0;
@@ -44094,7 +44249,7 @@ Replace the booking anyway?`,
     const used = /* @__PURE__ */ new Set();
     return entries.map((entry) => {
       const raw = text70(entry.fileName) || text70(entry.title) || "Document";
-      const safe = raw.replace(/[\u0000-\u001f\u007f/\\:*?"<>|]/g, "_").replace(/^\.+/, "_").slice(0, 150) || "Document";
+      const safe = fileNameWithin(raw.replace(/[\u0000-\u001f\u007f/\\:*?"<>|]/g, "_").replace(/^\.+/, "_"), 150) || "Document";
       const dot = safe.lastIndexOf(".");
       const base = dot > 0 ? safe.slice(0, dot) : safe;
       const ext = dot > 0 ? safe.slice(dot) : "";
@@ -48268,8 +48423,11 @@ ${lines.map((line) => `\u2022 ${line}`).join("\n")}`] : [];
         create.push(request);
         continue;
       }
-      const raw = decisions[request.requestId];
-      const decision = raw === "confirm" || raw === "drop" || raw === "replace" && offer.offered ? raw : null;
+      const answer = decisions[request.requestId];
+      const given3 = answer && typeof answer === "object" ? answer : null;
+      const raw = given3 ? given3.value : answer;
+      const holds = !given3 || bookingConflictAnswerHolds({ value: raw, answeredFor: given3.bookingIds, clashBookingIds });
+      const decision = holds && (raw === "confirm" || raw === "drop" || raw === "replace" && offer.offered) ? raw : null;
       rows5.push({
         requestId: request.requestId,
         personId: request.personId,
@@ -51774,7 +51932,8 @@ Add: ${secondBookingTimeLabel(request)}?`
   }
   function timesheetGeneratedFileName(personName, generatedAtMs, extension = "pdf") {
     const cleaned = fileNameSafeText(personName).replace(/\s+/g, "_").trim() || "Timesheet";
-    return `Timesheet-${cleaned}-${Math.floor(generatedAtMs / 1e3)}.${extension}`;
+    const rest = `-${Math.floor(generatedAtMs / 1e3)}.${extension}`;
+    return `${fileNameWithin(`Timesheet-${cleaned}`, TIMESHEET_EXPORT_FILE_NAME_MAX - rest.length)}${rest}`;
   }
   function timesheetExportRunGroups(sheets) {
     return timesheetExportEmailBatches(sheets).map((batch) => ({ ...batch, paymentRunStamp: timesheetPaymentRunStamp(batch.startDayKey, batch.endDayKey) }));
@@ -52424,8 +52583,7 @@ Add: ${secondBookingTimeLabel(request)}?`
     const mergedWorks = workDocuments(input.projects, input.smallWorks);
     const projectsById = jobsByIdAnyCase(mergedWorks.map((project) => [project.id, project]));
     const invoicing = orgDetails?.invoicing;
-    const run = invoicing ? invoicingPeriod({
-      // The run holding the report's last day.
+    const run = invoicing ? payRunsOverlapping({ range: { startDayKey: endDayKey, endDayKey }, invoicing, timeZone }).at(-1) ?? invoicingPeriod({
       referenceIso: dateFromDayKeyInZone(endDayKey, timeZone).toISOString(),
       timeZone,
       paymentRunMode: invoicing.paymentRunMode,

@@ -33177,6 +33177,555 @@
     },
     {
       "function": "bookingSavePlan",
+      "name": "✓ given for the booking still there",
+      "input": {
+        "requests": [
+          {
+            "requestId": "r1",
+            "personId": "U-1",
+            "dayKey": "2026-12-14",
+            "timeSlot": "CUSTOM_HOURS",
+            "workStartTime": "07:00",
+            "workEndTime": "16:00",
+            "locationId": "job-1"
+          },
+          {
+            "requestId": "r2",
+            "personId": "U-1",
+            "dayKey": "2026-12-15",
+            "timeSlot": "CUSTOM_HOURS",
+            "workStartTime": "07:00",
+            "workEndTime": "16:00",
+            "locationId": "job-1"
+          }
+        ],
+        "existing": [
+          {
+            "id": "B-9",
+            "collection": "bookings",
+            "personId": "u-1",
+            "dayKey": "2026-12-14",
+            "timeSlot": "CUSTOM_HOURS",
+            "workStartTime": "08:00",
+            "workEndTime": "12:00",
+            "locationId": "job-2",
+            "mayDelete": true
+          }
+        ],
+        "decisions": {
+          "r1": {
+            "value": "confirm",
+            "bookingIds": [
+              "B-9"
+            ]
+          }
+        }
+      },
+      "expected": {
+        "canBook": true,
+        "rows": [
+          {
+            "requestId": "r1",
+            "personId": "U-1",
+            "dayKey": "2026-12-14",
+            "clashBookingIds": [
+              "B-9"
+            ],
+            "leave": [],
+            "replaceOffered": true,
+            "replaceRefs": [
+              {
+                "collection": "bookings",
+                "bookingId": "B-9"
+              }
+            ],
+            "decision": "confirm",
+            "resolved": true
+          }
+        ],
+        "unresolvedRequestIds": [],
+        "blocks": [],
+        "create": [
+          {
+            "requestId": "r1",
+            "personId": "U-1",
+            "dayKey": "2026-12-14",
+            "timeSlot": "CUSTOM_HOURS",
+            "workStartTime": "07:00",
+            "workEndTime": "16:00",
+            "locationId": "job-1"
+          },
+          {
+            "requestId": "r2",
+            "personId": "U-1",
+            "dayKey": "2026-12-15",
+            "timeSlot": "CUSTOM_HOURS",
+            "workStartTime": "07:00",
+            "workEndTime": "16:00",
+            "locationId": "job-1"
+          }
+        ],
+        "skipSame": [],
+        "droppedDays": [],
+        "everyClashingDayDropped": false,
+        "replace": [],
+        "bookedBy": "Unknown User",
+        "bookingGroupId": null
+      }
+    },
+    {
+      "function": "bookingSavePlan",
+      "name": "✓, then another booking came in: asked again",
+      "input": {
+        "requests": [
+          {
+            "requestId": "r1",
+            "personId": "U-1",
+            "dayKey": "2026-12-14",
+            "timeSlot": "CUSTOM_HOURS",
+            "workStartTime": "07:00",
+            "workEndTime": "16:00",
+            "locationId": "job-1"
+          },
+          {
+            "requestId": "r2",
+            "personId": "U-1",
+            "dayKey": "2026-12-15",
+            "timeSlot": "CUSTOM_HOURS",
+            "workStartTime": "07:00",
+            "workEndTime": "16:00",
+            "locationId": "job-1"
+          }
+        ],
+        "existing": [
+          {
+            "id": "B-9",
+            "collection": "bookings",
+            "personId": "u-1",
+            "dayKey": "2026-12-14",
+            "timeSlot": "CUSTOM_HOURS",
+            "workStartTime": "08:00",
+            "workEndTime": "12:00",
+            "locationId": "job-2",
+            "mayDelete": true
+          },
+          {
+            "id": "came-in",
+            "collection": "bookings",
+            "personId": "u-1",
+            "dayKey": "2026-12-14",
+            "timeSlot": "CUSTOM_HOURS",
+            "workStartTime": "08:00",
+            "workEndTime": "12:00",
+            "locationId": "job-2",
+            "mayDelete": true
+          }
+        ],
+        "decisions": {
+          "r1": {
+            "value": "confirm",
+            "bookingIds": [
+              "B-9"
+            ]
+          }
+        }
+      },
+      "expected": {
+        "canBook": false,
+        "rows": [
+          {
+            "requestId": "r1",
+            "personId": "U-1",
+            "dayKey": "2026-12-14",
+            "clashBookingIds": [
+              "B-9",
+              "came-in"
+            ],
+            "leave": [],
+            "replaceOffered": true,
+            "replaceRefs": [
+              {
+                "collection": "bookings",
+                "bookingId": "B-9"
+              },
+              {
+                "collection": "bookings",
+                "bookingId": "came-in"
+              }
+            ],
+            "decision": null,
+            "resolved": false
+          }
+        ],
+        "unresolvedRequestIds": [
+          "r1"
+        ],
+        "blocks": [],
+        "create": [
+          {
+            "requestId": "r2",
+            "personId": "U-1",
+            "dayKey": "2026-12-15",
+            "timeSlot": "CUSTOM_HOURS",
+            "workStartTime": "07:00",
+            "workEndTime": "16:00",
+            "locationId": "job-1"
+          }
+        ],
+        "skipSame": [],
+        "droppedDays": [],
+        "everyClashingDayDropped": false,
+        "replace": [],
+        "bookedBy": "Unknown User",
+        "bookingGroupId": null
+      }
+    },
+    {
+      "function": "bookingSavePlan",
+      "name": "✓ given for two, one went again",
+      "input": {
+        "requests": [
+          {
+            "requestId": "r1",
+            "personId": "U-1",
+            "dayKey": "2026-12-14",
+            "timeSlot": "CUSTOM_HOURS",
+            "workStartTime": "07:00",
+            "workEndTime": "16:00",
+            "locationId": "job-1"
+          },
+          {
+            "requestId": "r2",
+            "personId": "U-1",
+            "dayKey": "2026-12-15",
+            "timeSlot": "CUSTOM_HOURS",
+            "workStartTime": "07:00",
+            "workEndTime": "16:00",
+            "locationId": "job-1"
+          }
+        ],
+        "existing": [
+          {
+            "id": "B-9",
+            "collection": "bookings",
+            "personId": "u-1",
+            "dayKey": "2026-12-14",
+            "timeSlot": "CUSTOM_HOURS",
+            "workStartTime": "08:00",
+            "workEndTime": "12:00",
+            "locationId": "job-2",
+            "mayDelete": true
+          }
+        ],
+        "decisions": {
+          "r1": {
+            "value": "confirm",
+            "bookingIds": [
+              "B-9",
+              "came-in"
+            ]
+          }
+        }
+      },
+      "expected": {
+        "canBook": true,
+        "rows": [
+          {
+            "requestId": "r1",
+            "personId": "U-1",
+            "dayKey": "2026-12-14",
+            "clashBookingIds": [
+              "B-9"
+            ],
+            "leave": [],
+            "replaceOffered": true,
+            "replaceRefs": [
+              {
+                "collection": "bookings",
+                "bookingId": "B-9"
+              }
+            ],
+            "decision": "confirm",
+            "resolved": true
+          }
+        ],
+        "unresolvedRequestIds": [],
+        "blocks": [],
+        "create": [
+          {
+            "requestId": "r1",
+            "personId": "U-1",
+            "dayKey": "2026-12-14",
+            "timeSlot": "CUSTOM_HOURS",
+            "workStartTime": "07:00",
+            "workEndTime": "16:00",
+            "locationId": "job-1"
+          },
+          {
+            "requestId": "r2",
+            "personId": "U-1",
+            "dayKey": "2026-12-15",
+            "timeSlot": "CUSTOM_HOURS",
+            "workStartTime": "07:00",
+            "workEndTime": "16:00",
+            "locationId": "job-1"
+          }
+        ],
+        "skipSame": [],
+        "droppedDays": [],
+        "everyClashingDayDropped": false,
+        "replace": [],
+        "bookedBy": "Unknown User",
+        "bookingGroupId": null
+      }
+    },
+    {
+      "function": "bookingSavePlan",
+      "name": "Replace, then another booking came in: asked again, nothing removed",
+      "input": {
+        "requests": [
+          {
+            "requestId": "r1",
+            "personId": "U-1",
+            "dayKey": "2026-12-14",
+            "timeSlot": "CUSTOM_HOURS",
+            "workStartTime": "07:00",
+            "workEndTime": "16:00",
+            "locationId": "job-1"
+          },
+          {
+            "requestId": "r2",
+            "personId": "U-1",
+            "dayKey": "2026-12-15",
+            "timeSlot": "CUSTOM_HOURS",
+            "workStartTime": "07:00",
+            "workEndTime": "16:00",
+            "locationId": "job-1"
+          }
+        ],
+        "existing": [
+          {
+            "id": "B-9",
+            "collection": "bookings",
+            "personId": "u-1",
+            "dayKey": "2026-12-14",
+            "timeSlot": "CUSTOM_HOURS",
+            "workStartTime": "08:00",
+            "workEndTime": "12:00",
+            "locationId": "job-2",
+            "mayDelete": true
+          },
+          {
+            "id": "came-in",
+            "collection": "bookings",
+            "personId": "u-1",
+            "dayKey": "2026-12-14",
+            "timeSlot": "CUSTOM_HOURS",
+            "workStartTime": "08:00",
+            "workEndTime": "12:00",
+            "locationId": "job-2",
+            "mayDelete": true
+          }
+        ],
+        "decisions": {
+          "r1": {
+            "value": "replace",
+            "bookingIds": [
+              "B-9"
+            ]
+          }
+        }
+      },
+      "expected": {
+        "canBook": false,
+        "rows": [
+          {
+            "requestId": "r1",
+            "personId": "U-1",
+            "dayKey": "2026-12-14",
+            "clashBookingIds": [
+              "B-9",
+              "came-in"
+            ],
+            "leave": [],
+            "replaceOffered": true,
+            "replaceRefs": [
+              {
+                "collection": "bookings",
+                "bookingId": "B-9"
+              },
+              {
+                "collection": "bookings",
+                "bookingId": "came-in"
+              }
+            ],
+            "decision": null,
+            "resolved": false
+          }
+        ],
+        "unresolvedRequestIds": [
+          "r1"
+        ],
+        "blocks": [],
+        "create": [
+          {
+            "requestId": "r2",
+            "personId": "U-1",
+            "dayKey": "2026-12-15",
+            "timeSlot": "CUSTOM_HOURS",
+            "workStartTime": "07:00",
+            "workEndTime": "16:00",
+            "locationId": "job-1"
+          }
+        ],
+        "skipSame": [],
+        "droppedDays": [],
+        "everyClashingDayDropped": false,
+        "replace": [],
+        "bookedBy": "Unknown User",
+        "bookingGroupId": null
+      }
+    },
+    {
+      "function": "bookingSavePlan",
+      "name": "✕ holds whatever came in",
+      "input": {
+        "requests": [
+          {
+            "requestId": "r1",
+            "personId": "U-1",
+            "dayKey": "2026-12-14",
+            "timeSlot": "CUSTOM_HOURS",
+            "workStartTime": "07:00",
+            "workEndTime": "16:00",
+            "locationId": "job-1"
+          },
+          {
+            "requestId": "r2",
+            "personId": "U-1",
+            "dayKey": "2026-12-15",
+            "timeSlot": "CUSTOM_HOURS",
+            "workStartTime": "07:00",
+            "workEndTime": "16:00",
+            "locationId": "job-1"
+          }
+        ],
+        "existing": [
+          {
+            "id": "B-9",
+            "collection": "bookings",
+            "personId": "u-1",
+            "dayKey": "2026-12-14",
+            "timeSlot": "CUSTOM_HOURS",
+            "workStartTime": "08:00",
+            "workEndTime": "12:00",
+            "locationId": "job-2",
+            "mayDelete": true
+          },
+          {
+            "id": "came-in",
+            "collection": "bookings",
+            "personId": "u-1",
+            "dayKey": "2026-12-14",
+            "timeSlot": "CUSTOM_HOURS",
+            "workStartTime": "08:00",
+            "workEndTime": "12:00",
+            "locationId": "job-2",
+            "mayDelete": true
+          }
+        ],
+        "decisions": {
+          "r1": {
+            "value": "drop",
+            "bookingIds": [
+              "B-9"
+            ]
+          }
+        }
+      },
+      "expected": {
+        "canBook": true,
+        "rows": [
+          {
+            "requestId": "r1",
+            "personId": "U-1",
+            "dayKey": "2026-12-14",
+            "clashBookingIds": [
+              "B-9",
+              "came-in"
+            ],
+            "leave": [],
+            "replaceOffered": true,
+            "replaceRefs": [
+              {
+                "collection": "bookings",
+                "bookingId": "B-9"
+              },
+              {
+                "collection": "bookings",
+                "bookingId": "came-in"
+              }
+            ],
+            "decision": "drop",
+            "resolved": true
+          }
+        ],
+        "unresolvedRequestIds": [],
+        "blocks": [],
+        "create": [
+          {
+            "requestId": "r2",
+            "personId": "U-1",
+            "dayKey": "2026-12-15",
+            "timeSlot": "CUSTOM_HOURS",
+            "workStartTime": "07:00",
+            "workEndTime": "16:00",
+            "locationId": "job-1"
+          }
+        ],
+        "skipSame": [],
+        "droppedDays": [
+          {
+            "requestId": "r1",
+            "personId": "U-1",
+            "dayKey": "2026-12-14"
+          }
+        ],
+        "everyClashingDayDropped": false,
+        "replace": [],
+        "bookedBy": "Unknown User",
+        "bookingGroupId": null
+      }
+    },
+    {
+      "function": "bookingConflictAnswerHolds",
+      "name": "Replace given for two, one went again",
+      "input": {
+        "value": "replace",
+        "answeredFor": [
+          "A",
+          "b"
+        ],
+        "clashBookingIds": [
+          "a"
+        ]
+      },
+      "expected": false
+    },
+    {
+      "function": "bookingConflictAnswerHolds",
+      "name": "✓ with no list of bookings",
+      "input": {
+        "value": "confirm",
+        "answeredFor": null,
+        "clashBookingIds": [
+          "a"
+        ]
+      },
+      "expected": false
+    },
+    {
+      "function": "bookingSavePlan",
       "name": "exact repeat skipped, cancelled booking ignored",
       "input": {
         "requests": [
@@ -71924,6 +72473,46 @@
         1791187620000
       ],
       "expected": "Timesheet-_A-B-_D_-1791187620.pdf"
+    },
+    {
+      "function": "timesheetGeneratedFileName",
+      "name": "a very long name: the time and the ending stay",
+      "input": null,
+      "args": [
+        "Ada Booked Ada Booked Ada Booked Ada Booked Ada Booked Ada Booked Ada Booked Ada Booked Ada Booked Ada Booked Ada Booked Ada Booked Ada Booked Ada Booked Ada Booked Ada Booked Ada Booked Ada Booked Ada Booked Ada Booked Ada Booked Ada Booked Ada Booked Ada Booked Ada Booked Ada Booked Ada Booked Ada Booked Ada Booked Ada Booked ",
+        1791187620000
+      ],
+      "expected": "Timesheet-Ada_Booked_Ada_Booked_Ada_Booked_Ada_Booked_Ada_Booked_Ada_Booked_Ada_Booked_Ada_Booked_Ada_Booked_Ada_Booked_Ada_Booked_Ada_Booked_Ada_Booked_Ada_Booked_Ada_Booked_Ada_Booked-1791187620.pdf"
+    },
+    {
+      "function": "fileNameWithin",
+      "name": "a long name keeps its ending",
+      "input": null,
+      "args": [
+        "Insurance Insurance Insurance Insurance Insurance Insurance Insurance Insurance Insurance Insurance Insurance Insurance Insurance Insurance Insurance Insurance Insurance Insurance Insurance Insurance Insurance Insurance Insurance Insurance Insurance Insurance Insurance Insurance Insurance Insurance .pdf",
+        200
+      ],
+      "expected": "Insurance Insurance Insurance Insurance Insurance Insurance Insurance Insurance Insurance Insurance Insurance Insurance Insurance Insurance Insurance Insurance Insurance Insurance Insurance Insura.pdf"
+    },
+    {
+      "function": "fileNameWithin",
+      "name": "a long name without an ending",
+      "input": null,
+      "args": [
+        "Insurance Insurance Insurance Insurance Insurance Insurance Insurance Insurance Insurance Insurance Insurance Insurance Insurance Insurance Insurance Insurance Insurance Insurance Insurance Insurance Insurance Insurance Insurance Insurance Insurance Insurance Insurance Insurance Insurance Insurance ",
+        150
+      ],
+      "expected": "Insurance Insurance Insurance Insurance Insurance Insurance Insurance Insurance Insurance Insurance Insurance Insurance Insurance Insurance Insurance"
+    },
+    {
+      "function": "fileNameWithin",
+      "name": "a name that fits",
+      "input": null,
+      "args": [
+        "PL 2026.pdf",
+        200
+      ],
+      "expected": "PL 2026.pdf"
     },
     {
       "function": "timesheetExportRecipientCheck",
@@ -239288,6 +239877,4041 @@
           "recurringRunStartDay": "monday",
           "recurringRunEndDay": "sunday",
           "recordedAtDayKey": "2026-02-10"
+        }
+      ]
+    },
+    {
+      "function": "payRunsOverlapping",
+      "name": "the runs of the setting before the change and after it",
+      "input": {
+        "range": {
+          "startDayKey": "2026-01-10",
+          "endDayKey": "2026-02-20"
+        },
+        "invoicing": {
+          "paymentRunMode": "recurring_timeframe",
+          "recurringRunStartDay": "monday",
+          "recurringRunEndDay": "sunday",
+          "paymentRunHistory": [
+            {
+              "paymentRunMode": "date_ranges",
+              "ranges": [
+                {
+                  "startDay": 1,
+                  "endDay": 15
+                },
+                {
+                  "startDay": 16,
+                  "endDay": 31
+                }
+              ],
+              "recurringRunStartDay": "monday",
+              "recurringRunEndDay": "sunday",
+              "recordedAtDayKey": "2026-02-10"
+            }
+          ]
+        },
+        "timeZone": "America/New_York"
+      },
+      "expected": [
+        {
+          "startDayKey": "2026-01-01",
+          "endDayKey": "2026-01-15"
+        },
+        {
+          "startDayKey": "2026-01-16",
+          "endDayKey": "2026-01-31"
+        },
+        {
+          "startDayKey": "2026-01-26",
+          "endDayKey": "2026-02-01"
+        },
+        {
+          "startDayKey": "2026-02-02",
+          "endDayKey": "2026-02-08"
+        },
+        {
+          "startDayKey": "2026-02-09",
+          "endDayKey": "2026-02-15"
+        },
+        {
+          "startDayKey": "2026-02-16",
+          "endDayKey": "2026-02-22"
+        }
+      ]
+    },
+    {
+      "function": "payRunsOverlapping",
+      "name": "one person with sheets stored for 1 to 10 and 11 to 15",
+      "input": {
+        "range": {
+          "startDayKey": "2026-02-01",
+          "endDayKey": "2026-02-15"
+        },
+        "invoicing": {
+          "paymentRunMode": "date_ranges",
+          "ranges": [
+            {
+              "startDay": 1,
+              "endDay": 15
+            },
+            {
+              "startDay": 16,
+              "endDay": 31
+            }
+          ],
+          "paymentRunDateRanges": [
+            {
+              "startDay": 1,
+              "endDay": 15
+            },
+            {
+              "startDay": 16,
+              "endDay": 31
+            }
+          ],
+          "paymentRunHistory": [
+            {
+              "paymentRunMode": "date_ranges",
+              "ranges": [
+                {
+                  "startDay": 1,
+                  "endDay": 10
+                },
+                {
+                  "startDay": 11,
+                  "endDay": 31
+                }
+              ],
+              "recurringRunStartDay": "monday",
+              "recurringRunEndDay": "sunday",
+              "recordedAtDayKey": "2026-02-12"
+            }
+          ]
+        },
+        "timeZone": "Europe/London",
+        "storedRuns": [
+          {
+            "startDayKey": "2026-02-01",
+            "endDayKey": "2026-02-10"
+          },
+          {
+            "startDayKey": "2026-02-11",
+            "endDayKey": "2026-02-15"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "startDayKey": "2026-02-01",
+          "endDayKey": "2026-02-10"
+        },
+        {
+          "startDayKey": "2026-02-11",
+          "endDayKey": "2026-02-15"
+        }
+      ]
+    },
+    {
+      "function": "payRunsOverlapping",
+      "name": "date ranges with days between them",
+      "input": {
+        "range": {
+          "startDayKey": "2026-01-10",
+          "endDayKey": "2026-02-20"
+        },
+        "invoicing": {
+          "paymentRunMode": "date_ranges",
+          "paymentRunDateRanges": [
+            {
+              "startDay": 1,
+              "endDay": 7
+            },
+            {
+              "startDay": 15,
+              "endDay": 22
+            }
+          ]
+        },
+        "timeZone": "Europe/London"
+      },
+      "expected": [
+        {
+          "startDayKey": "2026-01-15",
+          "endDayKey": "2026-01-22"
+        },
+        {
+          "startDayKey": "2026-02-01",
+          "endDayKey": "2026-02-07"
+        },
+        {
+          "startDayKey": "2026-02-15",
+          "endDayKey": "2026-02-22"
+        }
+      ]
+    },
+    {
+      "function": "weeklyReportTimesheetInputs",
+      "name": "sheets stored for 1 to 10 and 11 to 15 beside a run of 1 to 15",
+      "input": {
+        "users": [
+          {
+            "id": "jo",
+            "firstName": "Jo",
+            "surname": "Lee",
+            "email": "jo@site.test",
+            "role": "operative",
+            "operativeMode": true,
+            "passwordSet": true,
+            "isActive": true,
+            "employmentType": "self_employed",
+            "payBasis": "day",
+            "dayRate": 200,
+            "timesheetSelfSigned": false
+          }
+        ],
+        "operatives": [],
+        "storedSheets": [
+          {
+            "id": "timesheet_jo_1769904000",
+            "data": {
+              "userId": "jo",
+              "weekStart": "2026-02-01T00:00:00.000Z",
+              "weekEnd": "2026-02-10T00:00:00.000Z",
+              "weekStartKey": "2026-02-01",
+              "weekEndKey": "2026-02-10",
+              "operativeSignedAt": "2026-02-20T18:00:00.000Z",
+              "operativeSignedByName": "Jo Lee",
+              "operativeSignatureImageBase64": "c2ln",
+              "expenseEntries": [
+                {
+                  "id": "e-2026-02-01-2026-02-10",
+                  "title": "Parking",
+                  "details": "",
+                  "jobNumber": "J-1",
+                  "amount": 10,
+                  "date": "2026-02-10T00:00:00.000Z"
+                }
+              ],
+              "managerSignedAt": "2026-02-21T09:00:00.000Z",
+              "managerSignedByName": "Pat Hall",
+              "managerSignedByUserId": "mgr",
+              "managerSignatureImageBase64": "bWdy",
+              "weeklyReportOverride": {
+                "approvedAt": "2026-02-21T09:00:00.000Z",
+                "approvedByName": "Pat Hall",
+                "approvedByUserId": "mgr",
+                "lines": [
+                  {
+                    "id": "op-b2026-02-02-normal",
+                    "bookingId": "b2026-02-02",
+                    "bookingCollection": "bookings",
+                    "date": "2026-02-02T00:00:00.000Z",
+                    "projectName": "Station Rd",
+                    "jobNumber": "J-1",
+                    "details": "FULL DAY",
+                    "days": 1,
+                    "paidHours": 8,
+                    "amount": 200,
+                    "isPayeDay": false,
+                    "isLeave": false,
+                    "isOvertimeLine": false,
+                    "otMultiplier": 1
+                  },
+                  {
+                    "id": "op-b2026-02-10-normal",
+                    "bookingId": "b2026-02-10",
+                    "bookingCollection": "bookings",
+                    "date": "2026-02-10T00:00:00.000Z",
+                    "projectName": "Station Rd",
+                    "jobNumber": "J-1",
+                    "details": "FULL DAY",
+                    "days": 1,
+                    "paidHours": 8,
+                    "amount": 200,
+                    "isPayeDay": false,
+                    "isLeave": false,
+                    "isOvertimeLine": false,
+                    "otMultiplier": 1
+                  }
+                ],
+                "priceWork": [],
+                "expenses": [
+                  {
+                    "id": "e-2026-02-01-2026-02-10",
+                    "title": "Parking",
+                    "details": "",
+                    "jobNumber": "J-1",
+                    "amount": 10,
+                    "date": "2026-02-10T00:00:00.000Z"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "timesheet_jo_1770768000",
+            "data": {
+              "userId": "jo",
+              "weekStart": "2026-02-11T00:00:00.000Z",
+              "weekEnd": "2026-02-15T00:00:00.000Z",
+              "weekStartKey": "2026-02-11",
+              "weekEndKey": "2026-02-15",
+              "operativeSignedAt": "2026-02-20T18:00:00.000Z",
+              "operativeSignedByName": "Jo Lee",
+              "operativeSignatureImageBase64": "c2ln",
+              "expenseEntries": [
+                {
+                  "id": "e-2026-02-11-2026-02-15",
+                  "title": "Parking",
+                  "details": "",
+                  "jobNumber": "J-1",
+                  "amount": 25,
+                  "date": "2026-02-15T00:00:00.000Z"
+                }
+              ],
+              "managerSignedAt": "2026-02-21T09:00:00.000Z",
+              "managerSignedByName": "Pat Hall",
+              "managerSignedByUserId": "mgr",
+              "managerSignatureImageBase64": "bWdy",
+              "weeklyReportOverride": {
+                "approvedAt": "2026-02-21T09:00:00.000Z",
+                "approvedByName": "Pat Hall",
+                "approvedByUserId": "mgr",
+                "lines": [
+                  {
+                    "id": "op-b2026-02-12-normal",
+                    "bookingId": "b2026-02-12",
+                    "bookingCollection": "bookings",
+                    "date": "2026-02-12T00:00:00.000Z",
+                    "projectName": "Station Rd",
+                    "jobNumber": "J-1",
+                    "details": "FULL DAY",
+                    "days": 1,
+                    "paidHours": 8,
+                    "amount": 200,
+                    "isPayeDay": false,
+                    "isLeave": false,
+                    "isOvertimeLine": false,
+                    "otMultiplier": 1
+                  }
+                ],
+                "priceWork": [],
+                "expenses": [
+                  {
+                    "id": "e-2026-02-11-2026-02-15",
+                    "title": "Parking",
+                    "details": "",
+                    "jobNumber": "J-1",
+                    "amount": 25,
+                    "date": "2026-02-15T00:00:00.000Z"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "bookings": [
+          {
+            "id": "b2026-02-02",
+            "operativeId": "jo",
+            "projectId": "job-1",
+            "date": "2026-02-02T00:00:00.000Z",
+            "timeSlot": "FULL DAY",
+            "status": "Confirmed",
+            "createdAt": "2026-01-20T09:00:00.000Z",
+            "updatedAt": "2026-01-20T09:00:00.000Z"
+          },
+          {
+            "id": "b2026-02-10",
+            "operativeId": "jo",
+            "projectId": "job-1",
+            "date": "2026-02-10T00:00:00.000Z",
+            "timeSlot": "FULL DAY",
+            "status": "Confirmed",
+            "createdAt": "2026-01-20T09:00:00.000Z",
+            "updatedAt": "2026-01-20T09:00:00.000Z"
+          },
+          {
+            "id": "b2026-02-12",
+            "operativeId": "jo",
+            "projectId": "job-1",
+            "date": "2026-02-12T00:00:00.000Z",
+            "timeSlot": "FULL DAY",
+            "status": "Confirmed",
+            "createdAt": "2026-01-20T09:00:00.000Z",
+            "updatedAt": "2026-01-20T09:00:00.000Z"
+          },
+          {
+            "id": "b2026-02-18",
+            "operativeId": "jo",
+            "projectId": "job-1",
+            "date": "2026-02-18T00:00:00.000Z",
+            "timeSlot": "FULL DAY",
+            "status": "Confirmed",
+            "createdAt": "2026-01-20T09:00:00.000Z",
+            "updatedAt": "2026-01-20T09:00:00.000Z"
+          }
+        ],
+        "managerSiteBookings": [],
+        "jobs": [
+          {
+            "id": "job-1",
+            "jobNumber": "J-1",
+            "siteName": "Station Rd"
+          }
+        ],
+        "payRateHistory": [],
+        "policyState": {
+          "current": {
+            "standardDayStart": "07:30",
+            "standardDayEnd": "16:00",
+            "unpaidBreakMinutes": 30,
+            "breakWindowStart": "12:00",
+            "breakWindowEnd": "12:30",
+            "standardPaidHours": 8,
+            "weekdayOvertimeMultiplier": 1.5
+          },
+          "prior": null,
+          "effectiveFrom": null,
+          "scheduled": null
+        },
+        "invoicing": {
+          "paymentRunMode": "date_ranges",
+          "ranges": [
+            {
+              "startDay": 1,
+              "endDay": 15
+            },
+            {
+              "startDay": 16,
+              "endDay": 31
+            }
+          ],
+          "paymentRunDateRanges": [
+            {
+              "startDay": 1,
+              "endDay": 15
+            },
+            {
+              "startDay": 16,
+              "endDay": 31
+            }
+          ],
+          "paymentRunHistory": [
+            {
+              "paymentRunMode": "date_ranges",
+              "ranges": [
+                {
+                  "startDay": 1,
+                  "endDay": 10
+                },
+                {
+                  "startDay": 11,
+                  "endDay": 31
+                }
+              ],
+              "recurringRunStartDay": "monday",
+              "recurringRunEndDay": "sunday",
+              "recordedAtDayKey": "2026-02-12"
+            }
+          ]
+        },
+        "range": {
+          "startDayKey": "2026-02-01",
+          "endDayKey": "2026-02-15"
+        },
+        "timeZone": "Europe/London",
+        "bookingsCoverFromDayKey": "",
+        "nowMs": 1772020800000
+      },
+      "expected": {
+        "weeks": [
+          {
+            "userId": "jo",
+            "personName": "Jo Lee",
+            "role": "Operative",
+            "trade": "General",
+            "weekStart": "2026-02-01T00:00:00.000Z",
+            "weekEnd": "2026-02-10T00:00:00.000Z",
+            "override": {
+              "approvedAt": "2026-02-21T09:00:00.000Z",
+              "approvedByUserId": "mgr",
+              "approvedByName": "Pat Hall",
+              "selfSigned": false,
+              "lines": [
+                {
+                  "id": "op-b2026-02-02-normal",
+                  "date": "2026-02-02T00:00:00.000Z",
+                  "jobNumber": "J-1",
+                  "projectName": "Station Rd",
+                  "locationKind": "project",
+                  "details": "FULL DAY",
+                  "paidHours": 8,
+                  "days": 1,
+                  "amount": 200,
+                  "isPayeDay": false,
+                  "isLeave": false,
+                  "isOvertime": false,
+                  "otMultiplier": 1,
+                  "decision": "approved",
+                  "bookingId": "b2026-02-02"
+                },
+                {
+                  "id": "op-b2026-02-10-normal",
+                  "date": "2026-02-10T00:00:00.000Z",
+                  "jobNumber": "J-1",
+                  "projectName": "Station Rd",
+                  "locationKind": "project",
+                  "details": "FULL DAY",
+                  "paidHours": 8,
+                  "days": 1,
+                  "amount": 200,
+                  "isPayeDay": false,
+                  "isLeave": false,
+                  "isOvertime": false,
+                  "otMultiplier": 1,
+                  "decision": "approved",
+                  "bookingId": "b2026-02-10"
+                }
+              ],
+              "priceWork": [],
+              "expenses": [
+                {
+                  "id": "e-2026-02-01-2026-02-10",
+                  "title": "Parking",
+                  "details": "",
+                  "jobNumber": "J-1",
+                  "date": "2026-02-10T00:00:00.000Z",
+                  "amount": 10,
+                  "decision": "approved"
+                }
+              ]
+            },
+            "evidenceCounts": {}
+          },
+          {
+            "userId": "jo",
+            "personName": "Jo Lee",
+            "role": "Operative",
+            "trade": "General",
+            "weekStart": "2026-02-11T00:00:00.000Z",
+            "weekEnd": "2026-02-15T00:00:00.000Z",
+            "override": {
+              "approvedAt": "2026-02-21T09:00:00.000Z",
+              "approvedByUserId": "mgr",
+              "approvedByName": "Pat Hall",
+              "selfSigned": false,
+              "lines": [
+                {
+                  "id": "op-b2026-02-12-normal",
+                  "date": "2026-02-12T00:00:00.000Z",
+                  "jobNumber": "J-1",
+                  "projectName": "Station Rd",
+                  "locationKind": "project",
+                  "details": "FULL DAY",
+                  "paidHours": 8,
+                  "days": 1,
+                  "amount": 200,
+                  "isPayeDay": false,
+                  "isLeave": false,
+                  "isOvertime": false,
+                  "otMultiplier": 1,
+                  "decision": "approved",
+                  "bookingId": "b2026-02-12"
+                }
+              ],
+              "priceWork": [],
+              "expenses": [
+                {
+                  "id": "e-2026-02-11-2026-02-15",
+                  "title": "Parking",
+                  "details": "",
+                  "jobNumber": "J-1",
+                  "date": "2026-02-15T00:00:00.000Z",
+                  "amount": 25,
+                  "decision": "approved"
+                }
+              ]
+            },
+            "evidenceCounts": {}
+          }
+        ],
+        "sheets": [
+          {
+            "personId": "jo",
+            "startDayKey": "2026-02-01",
+            "endDayKey": "2026-02-10",
+            "sheet": {
+              "weeklyReportOverride": {
+                "approvedAt": "2026-02-21T09:00:00.000Z",
+                "approvedByUserId": "mgr",
+                "approvedByName": "Pat Hall",
+                "selfSigned": false,
+                "lines": [
+                  {
+                    "id": "op-b2026-02-02-normal",
+                    "date": "2026-02-02T00:00:00.000Z",
+                    "jobNumber": "J-1",
+                    "projectName": "Station Rd",
+                    "locationKind": "project",
+                    "details": "FULL DAY",
+                    "paidHours": 8,
+                    "days": 1,
+                    "amount": 200,
+                    "isPayeDay": false,
+                    "isLeave": false,
+                    "isOvertime": false,
+                    "otMultiplier": 1,
+                    "decision": "approved",
+                    "bookingId": "b2026-02-02"
+                  },
+                  {
+                    "id": "op-b2026-02-10-normal",
+                    "date": "2026-02-10T00:00:00.000Z",
+                    "jobNumber": "J-1",
+                    "projectName": "Station Rd",
+                    "locationKind": "project",
+                    "details": "FULL DAY",
+                    "paidHours": 8,
+                    "days": 1,
+                    "amount": 200,
+                    "isPayeDay": false,
+                    "isLeave": false,
+                    "isOvertime": false,
+                    "otMultiplier": 1,
+                    "decision": "approved",
+                    "bookingId": "b2026-02-10"
+                  }
+                ],
+                "priceWork": [],
+                "expenses": [
+                  {
+                    "id": "e-2026-02-01-2026-02-10",
+                    "title": "Parking",
+                    "details": "",
+                    "jobNumber": "J-1",
+                    "date": "2026-02-10T00:00:00.000Z",
+                    "amount": 10,
+                    "decision": "approved"
+                  }
+                ]
+              },
+              "payrollLineReviews": {},
+              "extraEntryReviews": null,
+              "priceWorkEntries": [],
+              "expenseEntries": [
+                {
+                  "id": "e-2026-02-01-2026-02-10",
+                  "title": "Parking",
+                  "details": "",
+                  "jobNumber": "J-1",
+                  "date": "2026-02-10T00:00:00.000Z",
+                  "amount": 10,
+                  "receiptName": null,
+                  "evidence": [],
+                  "reviewFingerprint": "[\"expense\",\"Parking\",\"\",\"J-1\",\"\",\"1770681600000\",\"\",\"\",\"10.00\",[]]",
+                  "managerDecision": "approved",
+                  "managerRevisedAmount": null
+                }
+              ],
+              "managerSignedAt": "2026-02-21T09:00:00.000Z"
+            },
+            "status": {
+              "operativeSignedAtMs": 1771610400000,
+              "operativeSignedByName": "Jo Lee",
+              "operativeSignatureImageBase64": "",
+              "managerSignedAtMs": 1771664400000,
+              "managerSignedByName": "Pat Hall",
+              "managerSignedByUserId": "mgr",
+              "managerSignatureImageBase64": "",
+              "exportedAtMs": null
+            },
+            "change": {
+              "reopened": false,
+              "waitingFor": null,
+              "changed": false,
+              "exported": false,
+              "snapshotGapOnly": false,
+              "lateExtrasWaiting": false,
+              "bookingsChanged": false,
+              "changedBookingIds": [],
+              "addedBookingIds": [],
+              "removedBookingIds": [],
+              "snapshotGapBookingIds": [],
+              "payChangedBookingIds": [],
+              "payChangeMarked": null
+            },
+            "payrollLines": [
+              {
+                "id": "op-b2026-02-02-normal",
+                "jobNumber": "J-1",
+                "projectName": "Station Rd",
+                "details": "FULL DAY",
+                "paidHours": 8,
+                "payrollBasis": "dayRate",
+                "dayRate": 200,
+                "hourlyRate": null,
+                "standardDayHours": 8,
+                "bookingPaidHours": 8,
+                "bookingOvertimeHours": 0,
+                "amount": 200,
+                "isPayeDay": false,
+                "isOvertimeLine": false,
+                "hasRate": true,
+                "bookingId": "op-b2026-02-02",
+                "bookingFingerprint": "2026-02-02|FULL DAY|||||confirmed",
+                "bookingCollection": "bookings",
+                "dayKey": "2026-02-02",
+                "isOverlapping": false,
+                "bookingHasOvertimeLine": false,
+                "date": "2026-02-02T00:00:00.000Z",
+                "bookingCreatedAt": "2026-01-20T09:00:00.000Z",
+                "bookingUpdatedAt": "2026-01-20T09:00:00.000Z"
+              },
+              {
+                "id": "op-b2026-02-10-normal",
+                "jobNumber": "J-1",
+                "projectName": "Station Rd",
+                "details": "FULL DAY",
+                "paidHours": 8,
+                "payrollBasis": "dayRate",
+                "dayRate": 200,
+                "hourlyRate": null,
+                "standardDayHours": 8,
+                "bookingPaidHours": 8,
+                "bookingOvertimeHours": 0,
+                "amount": 200,
+                "isPayeDay": false,
+                "isOvertimeLine": false,
+                "hasRate": true,
+                "bookingId": "op-b2026-02-10",
+                "bookingFingerprint": "2026-02-10|FULL DAY|||||confirmed",
+                "bookingCollection": "bookings",
+                "dayKey": "2026-02-10",
+                "isOverlapping": false,
+                "bookingHasOvertimeLine": false,
+                "date": "2026-02-10T00:00:00.000Z",
+                "bookingCreatedAt": "2026-01-20T09:00:00.000Z",
+                "bookingUpdatedAt": "2026-01-20T09:00:00.000Z"
+              }
+            ],
+            "entryFingerprints": {
+              "e-2026-02-01-2026-02-10": "[\"expense\",\"Parking\",\"\",\"J-1\",\"\",\"1770681600000\",\"\",\"\",\"10.00\",[]]"
+            },
+            "revision": 0
+          },
+          {
+            "personId": "jo",
+            "startDayKey": "2026-02-11",
+            "endDayKey": "2026-02-15",
+            "sheet": {
+              "weeklyReportOverride": {
+                "approvedAt": "2026-02-21T09:00:00.000Z",
+                "approvedByUserId": "mgr",
+                "approvedByName": "Pat Hall",
+                "selfSigned": false,
+                "lines": [
+                  {
+                    "id": "op-b2026-02-12-normal",
+                    "date": "2026-02-12T00:00:00.000Z",
+                    "jobNumber": "J-1",
+                    "projectName": "Station Rd",
+                    "locationKind": "project",
+                    "details": "FULL DAY",
+                    "paidHours": 8,
+                    "days": 1,
+                    "amount": 200,
+                    "isPayeDay": false,
+                    "isLeave": false,
+                    "isOvertime": false,
+                    "otMultiplier": 1,
+                    "decision": "approved",
+                    "bookingId": "b2026-02-12"
+                  }
+                ],
+                "priceWork": [],
+                "expenses": [
+                  {
+                    "id": "e-2026-02-11-2026-02-15",
+                    "title": "Parking",
+                    "details": "",
+                    "jobNumber": "J-1",
+                    "date": "2026-02-15T00:00:00.000Z",
+                    "amount": 25,
+                    "decision": "approved"
+                  }
+                ]
+              },
+              "payrollLineReviews": {},
+              "extraEntryReviews": null,
+              "priceWorkEntries": [],
+              "expenseEntries": [
+                {
+                  "id": "e-2026-02-11-2026-02-15",
+                  "title": "Parking",
+                  "details": "",
+                  "jobNumber": "J-1",
+                  "date": "2026-02-15T00:00:00.000Z",
+                  "amount": 25,
+                  "receiptName": null,
+                  "evidence": [],
+                  "reviewFingerprint": "[\"expense\",\"Parking\",\"\",\"J-1\",\"\",\"1771113600000\",\"\",\"\",\"25.00\",[]]",
+                  "managerDecision": "approved",
+                  "managerRevisedAmount": null
+                }
+              ],
+              "managerSignedAt": "2026-02-21T09:00:00.000Z"
+            },
+            "status": {
+              "operativeSignedAtMs": 1771610400000,
+              "operativeSignedByName": "Jo Lee",
+              "operativeSignatureImageBase64": "",
+              "managerSignedAtMs": 1771664400000,
+              "managerSignedByName": "Pat Hall",
+              "managerSignedByUserId": "mgr",
+              "managerSignatureImageBase64": "",
+              "exportedAtMs": null
+            },
+            "change": {
+              "reopened": false,
+              "waitingFor": null,
+              "changed": false,
+              "exported": false,
+              "snapshotGapOnly": false,
+              "lateExtrasWaiting": false,
+              "bookingsChanged": false,
+              "changedBookingIds": [],
+              "addedBookingIds": [],
+              "removedBookingIds": [],
+              "snapshotGapBookingIds": [],
+              "payChangedBookingIds": [],
+              "payChangeMarked": null
+            },
+            "payrollLines": [
+              {
+                "id": "op-b2026-02-12-normal",
+                "jobNumber": "J-1",
+                "projectName": "Station Rd",
+                "details": "FULL DAY",
+                "paidHours": 8,
+                "payrollBasis": "dayRate",
+                "dayRate": 200,
+                "hourlyRate": null,
+                "standardDayHours": 8,
+                "bookingPaidHours": 8,
+                "bookingOvertimeHours": 0,
+                "amount": 200,
+                "isPayeDay": false,
+                "isOvertimeLine": false,
+                "hasRate": true,
+                "bookingId": "op-b2026-02-12",
+                "bookingFingerprint": "2026-02-12|FULL DAY|||||confirmed",
+                "bookingCollection": "bookings",
+                "dayKey": "2026-02-12",
+                "isOverlapping": false,
+                "bookingHasOvertimeLine": false,
+                "date": "2026-02-12T00:00:00.000Z",
+                "bookingCreatedAt": "2026-01-20T09:00:00.000Z",
+                "bookingUpdatedAt": "2026-01-20T09:00:00.000Z"
+              }
+            ],
+            "entryFingerprints": {
+              "e-2026-02-11-2026-02-15": "[\"expense\",\"Parking\",\"\",\"J-1\",\"\",\"1771113600000\",\"\",\"\",\"25.00\",[]]"
+            },
+            "revision": 0
+          }
+        ]
+      }
+    },
+    {
+      "function": "weeklyReportTimesheetInputs",
+      "name": "two sheets that hold the same days",
+      "input": {
+        "users": [
+          {
+            "id": "jo",
+            "firstName": "Jo",
+            "surname": "Lee",
+            "email": "jo@site.test",
+            "role": "operative",
+            "operativeMode": true,
+            "passwordSet": true,
+            "isActive": true,
+            "employmentType": "self_employed",
+            "payBasis": "day",
+            "dayRate": 200,
+            "timesheetSelfSigned": false
+          }
+        ],
+        "operatives": [],
+        "storedSheets": [
+          {
+            "id": "timesheet_jo_1769904000",
+            "data": {
+              "userId": "jo",
+              "weekStart": "2026-02-01T00:00:00.000Z",
+              "weekEnd": "2026-02-15T00:00:00.000Z",
+              "weekStartKey": "2026-02-01",
+              "weekEndKey": "2026-02-15",
+              "operativeSignedAt": "2026-02-20T18:00:00.000Z",
+              "operativeSignedByName": "Jo Lee",
+              "operativeSignatureImageBase64": "c2ln",
+              "expenseEntries": [
+                {
+                  "id": "e-2026-02-01-2026-02-15",
+                  "title": "Parking",
+                  "details": "",
+                  "jobNumber": "J-1",
+                  "amount": 10,
+                  "date": "2026-02-15T00:00:00.000Z"
+                }
+              ],
+              "managerSignedAt": "2026-02-21T09:00:00.000Z",
+              "managerSignedByName": "Pat Hall",
+              "managerSignedByUserId": "mgr",
+              "managerSignatureImageBase64": "bWdy",
+              "weeklyReportOverride": {
+                "approvedAt": "2026-02-21T09:00:00.000Z",
+                "approvedByName": "Pat Hall",
+                "approvedByUserId": "mgr",
+                "lines": [
+                  {
+                    "id": "op-b2026-02-02-normal",
+                    "bookingId": "b2026-02-02",
+                    "bookingCollection": "bookings",
+                    "date": "2026-02-02T00:00:00.000Z",
+                    "projectName": "Station Rd",
+                    "jobNumber": "J-1",
+                    "details": "FULL DAY",
+                    "days": 1,
+                    "paidHours": 8,
+                    "amount": 200,
+                    "isPayeDay": false,
+                    "isLeave": false,
+                    "isOvertimeLine": false,
+                    "otMultiplier": 1
+                  },
+                  {
+                    "id": "op-b2026-02-10-normal",
+                    "bookingId": "b2026-02-10",
+                    "bookingCollection": "bookings",
+                    "date": "2026-02-10T00:00:00.000Z",
+                    "projectName": "Station Rd",
+                    "jobNumber": "J-1",
+                    "details": "FULL DAY",
+                    "days": 1,
+                    "paidHours": 8,
+                    "amount": 200,
+                    "isPayeDay": false,
+                    "isLeave": false,
+                    "isOvertimeLine": false,
+                    "otMultiplier": 1
+                  },
+                  {
+                    "id": "op-b2026-02-12-normal",
+                    "bookingId": "b2026-02-12",
+                    "bookingCollection": "bookings",
+                    "date": "2026-02-12T00:00:00.000Z",
+                    "projectName": "Station Rd",
+                    "jobNumber": "J-1",
+                    "details": "FULL DAY",
+                    "days": 1,
+                    "paidHours": 8,
+                    "amount": 200,
+                    "isPayeDay": false,
+                    "isLeave": false,
+                    "isOvertimeLine": false,
+                    "otMultiplier": 1
+                  }
+                ],
+                "priceWork": [],
+                "expenses": [
+                  {
+                    "id": "e-2026-02-01-2026-02-15",
+                    "title": "Parking",
+                    "details": "",
+                    "jobNumber": "J-1",
+                    "amount": 10,
+                    "date": "2026-02-15T00:00:00.000Z"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "timesheet_jo_1770595200",
+            "data": {
+              "userId": "jo",
+              "weekStart": "2026-02-09T00:00:00.000Z",
+              "weekEnd": "2026-02-15T00:00:00.000Z",
+              "weekStartKey": "2026-02-09",
+              "weekEndKey": "2026-02-15",
+              "operativeSignedAt": "2026-02-20T18:00:00.000Z",
+              "operativeSignedByName": "Jo Lee",
+              "operativeSignatureImageBase64": "c2ln",
+              "expenseEntries": [
+                {
+                  "id": "e-2026-02-09-2026-02-15",
+                  "title": "Parking",
+                  "details": "",
+                  "jobNumber": "J-1",
+                  "amount": 25,
+                  "date": "2026-02-15T00:00:00.000Z"
+                }
+              ],
+              "managerSignedAt": "2026-02-21T09:00:00.000Z",
+              "managerSignedByName": "Pat Hall",
+              "managerSignedByUserId": "mgr",
+              "managerSignatureImageBase64": "bWdy",
+              "weeklyReportOverride": {
+                "approvedAt": "2026-02-21T09:00:00.000Z",
+                "approvedByName": "Pat Hall",
+                "approvedByUserId": "mgr",
+                "lines": [
+                  {
+                    "id": "op-b2026-02-10-normal",
+                    "bookingId": "b2026-02-10",
+                    "bookingCollection": "bookings",
+                    "date": "2026-02-10T00:00:00.000Z",
+                    "projectName": "Station Rd",
+                    "jobNumber": "J-1",
+                    "details": "FULL DAY",
+                    "days": 1,
+                    "paidHours": 8,
+                    "amount": 200,
+                    "isPayeDay": false,
+                    "isLeave": false,
+                    "isOvertimeLine": false,
+                    "otMultiplier": 1
+                  },
+                  {
+                    "id": "op-b2026-02-12-normal",
+                    "bookingId": "b2026-02-12",
+                    "bookingCollection": "bookings",
+                    "date": "2026-02-12T00:00:00.000Z",
+                    "projectName": "Station Rd",
+                    "jobNumber": "J-1",
+                    "details": "FULL DAY",
+                    "days": 1,
+                    "paidHours": 8,
+                    "amount": 200,
+                    "isPayeDay": false,
+                    "isLeave": false,
+                    "isOvertimeLine": false,
+                    "otMultiplier": 1
+                  }
+                ],
+                "priceWork": [],
+                "expenses": [
+                  {
+                    "id": "e-2026-02-09-2026-02-15",
+                    "title": "Parking",
+                    "details": "",
+                    "jobNumber": "J-1",
+                    "amount": 25,
+                    "date": "2026-02-15T00:00:00.000Z"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "bookings": [
+          {
+            "id": "b2026-02-02",
+            "operativeId": "jo",
+            "projectId": "job-1",
+            "date": "2026-02-02T00:00:00.000Z",
+            "timeSlot": "FULL DAY",
+            "status": "Confirmed",
+            "createdAt": "2026-01-20T09:00:00.000Z",
+            "updatedAt": "2026-01-20T09:00:00.000Z"
+          },
+          {
+            "id": "b2026-02-10",
+            "operativeId": "jo",
+            "projectId": "job-1",
+            "date": "2026-02-10T00:00:00.000Z",
+            "timeSlot": "FULL DAY",
+            "status": "Confirmed",
+            "createdAt": "2026-01-20T09:00:00.000Z",
+            "updatedAt": "2026-01-20T09:00:00.000Z"
+          },
+          {
+            "id": "b2026-02-12",
+            "operativeId": "jo",
+            "projectId": "job-1",
+            "date": "2026-02-12T00:00:00.000Z",
+            "timeSlot": "FULL DAY",
+            "status": "Confirmed",
+            "createdAt": "2026-01-20T09:00:00.000Z",
+            "updatedAt": "2026-01-20T09:00:00.000Z"
+          },
+          {
+            "id": "b2026-02-18",
+            "operativeId": "jo",
+            "projectId": "job-1",
+            "date": "2026-02-18T00:00:00.000Z",
+            "timeSlot": "FULL DAY",
+            "status": "Confirmed",
+            "createdAt": "2026-01-20T09:00:00.000Z",
+            "updatedAt": "2026-01-20T09:00:00.000Z"
+          }
+        ],
+        "managerSiteBookings": [],
+        "jobs": [
+          {
+            "id": "job-1",
+            "jobNumber": "J-1",
+            "siteName": "Station Rd"
+          }
+        ],
+        "payRateHistory": [],
+        "policyState": {
+          "current": {
+            "standardDayStart": "07:30",
+            "standardDayEnd": "16:00",
+            "unpaidBreakMinutes": 30,
+            "breakWindowStart": "12:00",
+            "breakWindowEnd": "12:30",
+            "standardPaidHours": 8,
+            "weekdayOvertimeMultiplier": 1.5
+          },
+          "prior": null,
+          "effectiveFrom": null,
+          "scheduled": null
+        },
+        "invoicing": {
+          "paymentRunMode": "recurring_timeframe",
+          "recurringRunStartDay": "monday",
+          "recurringRunEndDay": "sunday",
+          "paymentRunHistory": [
+            {
+              "paymentRunMode": "date_ranges",
+              "ranges": [
+                {
+                  "startDay": 1,
+                  "endDay": 15
+                },
+                {
+                  "startDay": 16,
+                  "endDay": 31
+                }
+              ],
+              "recurringRunStartDay": "monday",
+              "recurringRunEndDay": "sunday",
+              "recordedAtDayKey": "2026-02-10"
+            }
+          ]
+        },
+        "range": {
+          "startDayKey": "2026-02-01",
+          "endDayKey": "2026-02-15"
+        },
+        "timeZone": "Europe/London",
+        "bookingsCoverFromDayKey": "",
+        "nowMs": 1772020800000
+      },
+      "expected": {
+        "weeks": [
+          {
+            "userId": "jo",
+            "personName": "Jo Lee",
+            "role": "Operative",
+            "trade": "General",
+            "weekStart": "2026-02-01T00:00:00.000Z",
+            "weekEnd": "2026-02-15T00:00:00.000Z",
+            "override": {
+              "approvedAt": "2026-02-21T09:00:00.000Z",
+              "approvedByUserId": "mgr",
+              "approvedByName": "Pat Hall",
+              "selfSigned": false,
+              "lines": [
+                {
+                  "id": "op-b2026-02-02-normal",
+                  "date": "2026-02-02T00:00:00.000Z",
+                  "jobNumber": "J-1",
+                  "projectName": "Station Rd",
+                  "locationKind": "project",
+                  "details": "FULL DAY",
+                  "paidHours": 8,
+                  "days": 1,
+                  "amount": 200,
+                  "isPayeDay": false,
+                  "isLeave": false,
+                  "isOvertime": false,
+                  "otMultiplier": 1,
+                  "decision": "approved",
+                  "bookingId": "b2026-02-02"
+                },
+                {
+                  "id": "op-b2026-02-10-normal",
+                  "date": "2026-02-10T00:00:00.000Z",
+                  "jobNumber": "J-1",
+                  "projectName": "Station Rd",
+                  "locationKind": "project",
+                  "details": "FULL DAY",
+                  "paidHours": 8,
+                  "days": 1,
+                  "amount": 200,
+                  "isPayeDay": false,
+                  "isLeave": false,
+                  "isOvertime": false,
+                  "otMultiplier": 1,
+                  "decision": "approved",
+                  "bookingId": "b2026-02-10"
+                },
+                {
+                  "id": "op-b2026-02-12-normal",
+                  "date": "2026-02-12T00:00:00.000Z",
+                  "jobNumber": "J-1",
+                  "projectName": "Station Rd",
+                  "locationKind": "project",
+                  "details": "FULL DAY",
+                  "paidHours": 8,
+                  "days": 1,
+                  "amount": 200,
+                  "isPayeDay": false,
+                  "isLeave": false,
+                  "isOvertime": false,
+                  "otMultiplier": 1,
+                  "decision": "approved",
+                  "bookingId": "b2026-02-12"
+                }
+              ],
+              "priceWork": [],
+              "expenses": [
+                {
+                  "id": "e-2026-02-01-2026-02-15",
+                  "title": "Parking",
+                  "details": "",
+                  "jobNumber": "J-1",
+                  "date": "2026-02-15T00:00:00.000Z",
+                  "amount": 10,
+                  "decision": "approved"
+                }
+              ]
+            },
+            "evidenceCounts": {}
+          },
+          {
+            "userId": "jo",
+            "personName": "Jo Lee",
+            "role": "Operative",
+            "trade": "General",
+            "weekStart": "2026-02-09T00:00:00.000Z",
+            "weekEnd": "2026-02-15T00:00:00.000Z",
+            "override": {
+              "approvedAt": "2026-02-21T09:00:00.000Z",
+              "approvedByUserId": "mgr",
+              "approvedByName": "Pat Hall",
+              "selfSigned": false,
+              "lines": [],
+              "priceWork": [],
+              "expenses": [
+                {
+                  "id": "e-2026-02-09-2026-02-15",
+                  "title": "Parking",
+                  "details": "",
+                  "jobNumber": "J-1",
+                  "date": "2026-02-15T00:00:00.000Z",
+                  "amount": 25,
+                  "decision": "approved"
+                }
+              ]
+            },
+            "evidenceCounts": {}
+          }
+        ],
+        "sheets": [
+          {
+            "personId": "jo",
+            "startDayKey": "2026-02-01",
+            "endDayKey": "2026-02-15",
+            "sheet": {
+              "weeklyReportOverride": {
+                "approvedAt": "2026-02-21T09:00:00.000Z",
+                "approvedByUserId": "mgr",
+                "approvedByName": "Pat Hall",
+                "selfSigned": false,
+                "lines": [
+                  {
+                    "id": "op-b2026-02-02-normal",
+                    "date": "2026-02-02T00:00:00.000Z",
+                    "jobNumber": "J-1",
+                    "projectName": "Station Rd",
+                    "locationKind": "project",
+                    "details": "FULL DAY",
+                    "paidHours": 8,
+                    "days": 1,
+                    "amount": 200,
+                    "isPayeDay": false,
+                    "isLeave": false,
+                    "isOvertime": false,
+                    "otMultiplier": 1,
+                    "decision": "approved",
+                    "bookingId": "b2026-02-02"
+                  },
+                  {
+                    "id": "op-b2026-02-10-normal",
+                    "date": "2026-02-10T00:00:00.000Z",
+                    "jobNumber": "J-1",
+                    "projectName": "Station Rd",
+                    "locationKind": "project",
+                    "details": "FULL DAY",
+                    "paidHours": 8,
+                    "days": 1,
+                    "amount": 200,
+                    "isPayeDay": false,
+                    "isLeave": false,
+                    "isOvertime": false,
+                    "otMultiplier": 1,
+                    "decision": "approved",
+                    "bookingId": "b2026-02-10"
+                  },
+                  {
+                    "id": "op-b2026-02-12-normal",
+                    "date": "2026-02-12T00:00:00.000Z",
+                    "jobNumber": "J-1",
+                    "projectName": "Station Rd",
+                    "locationKind": "project",
+                    "details": "FULL DAY",
+                    "paidHours": 8,
+                    "days": 1,
+                    "amount": 200,
+                    "isPayeDay": false,
+                    "isLeave": false,
+                    "isOvertime": false,
+                    "otMultiplier": 1,
+                    "decision": "approved",
+                    "bookingId": "b2026-02-12"
+                  }
+                ],
+                "priceWork": [],
+                "expenses": [
+                  {
+                    "id": "e-2026-02-01-2026-02-15",
+                    "title": "Parking",
+                    "details": "",
+                    "jobNumber": "J-1",
+                    "date": "2026-02-15T00:00:00.000Z",
+                    "amount": 10,
+                    "decision": "approved"
+                  }
+                ]
+              },
+              "payrollLineReviews": {},
+              "extraEntryReviews": null,
+              "priceWorkEntries": [],
+              "expenseEntries": [
+                {
+                  "id": "e-2026-02-01-2026-02-15",
+                  "title": "Parking",
+                  "details": "",
+                  "jobNumber": "J-1",
+                  "date": "2026-02-15T00:00:00.000Z",
+                  "amount": 10,
+                  "receiptName": null,
+                  "evidence": [],
+                  "reviewFingerprint": "[\"expense\",\"Parking\",\"\",\"J-1\",\"\",\"1771113600000\",\"\",\"\",\"10.00\",[]]",
+                  "managerDecision": "approved",
+                  "managerRevisedAmount": null
+                }
+              ],
+              "managerSignedAt": "2026-02-21T09:00:00.000Z"
+            },
+            "status": {
+              "operativeSignedAtMs": 1771610400000,
+              "operativeSignedByName": "Jo Lee",
+              "operativeSignatureImageBase64": "",
+              "managerSignedAtMs": 1771664400000,
+              "managerSignedByName": "Pat Hall",
+              "managerSignedByUserId": "mgr",
+              "managerSignatureImageBase64": "",
+              "exportedAtMs": null
+            },
+            "change": {
+              "reopened": false,
+              "waitingFor": null,
+              "changed": false,
+              "exported": false,
+              "snapshotGapOnly": false,
+              "lateExtrasWaiting": false,
+              "bookingsChanged": false,
+              "changedBookingIds": [],
+              "addedBookingIds": [],
+              "removedBookingIds": [],
+              "snapshotGapBookingIds": [],
+              "payChangedBookingIds": [],
+              "payChangeMarked": null
+            },
+            "payrollLines": [
+              {
+                "id": "op-b2026-02-02-normal",
+                "jobNumber": "J-1",
+                "projectName": "Station Rd",
+                "details": "FULL DAY",
+                "paidHours": 8,
+                "payrollBasis": "dayRate",
+                "dayRate": 200,
+                "hourlyRate": null,
+                "standardDayHours": 8,
+                "bookingPaidHours": 8,
+                "bookingOvertimeHours": 0,
+                "amount": 200,
+                "isPayeDay": false,
+                "isOvertimeLine": false,
+                "hasRate": true,
+                "bookingId": "op-b2026-02-02",
+                "bookingFingerprint": "2026-02-02|FULL DAY|||||confirmed",
+                "bookingCollection": "bookings",
+                "dayKey": "2026-02-02",
+                "isOverlapping": false,
+                "bookingHasOvertimeLine": false,
+                "date": "2026-02-02T00:00:00.000Z",
+                "bookingCreatedAt": "2026-01-20T09:00:00.000Z",
+                "bookingUpdatedAt": "2026-01-20T09:00:00.000Z"
+              },
+              {
+                "id": "op-b2026-02-10-normal",
+                "jobNumber": "J-1",
+                "projectName": "Station Rd",
+                "details": "FULL DAY",
+                "paidHours": 8,
+                "payrollBasis": "dayRate",
+                "dayRate": 200,
+                "hourlyRate": null,
+                "standardDayHours": 8,
+                "bookingPaidHours": 8,
+                "bookingOvertimeHours": 0,
+                "amount": 200,
+                "isPayeDay": false,
+                "isOvertimeLine": false,
+                "hasRate": true,
+                "bookingId": "op-b2026-02-10",
+                "bookingFingerprint": "2026-02-10|FULL DAY|||||confirmed",
+                "bookingCollection": "bookings",
+                "dayKey": "2026-02-10",
+                "isOverlapping": false,
+                "bookingHasOvertimeLine": false,
+                "date": "2026-02-10T00:00:00.000Z",
+                "bookingCreatedAt": "2026-01-20T09:00:00.000Z",
+                "bookingUpdatedAt": "2026-01-20T09:00:00.000Z"
+              },
+              {
+                "id": "op-b2026-02-12-normal",
+                "jobNumber": "J-1",
+                "projectName": "Station Rd",
+                "details": "FULL DAY",
+                "paidHours": 8,
+                "payrollBasis": "dayRate",
+                "dayRate": 200,
+                "hourlyRate": null,
+                "standardDayHours": 8,
+                "bookingPaidHours": 8,
+                "bookingOvertimeHours": 0,
+                "amount": 200,
+                "isPayeDay": false,
+                "isOvertimeLine": false,
+                "hasRate": true,
+                "bookingId": "op-b2026-02-12",
+                "bookingFingerprint": "2026-02-12|FULL DAY|||||confirmed",
+                "bookingCollection": "bookings",
+                "dayKey": "2026-02-12",
+                "isOverlapping": false,
+                "bookingHasOvertimeLine": false,
+                "date": "2026-02-12T00:00:00.000Z",
+                "bookingCreatedAt": "2026-01-20T09:00:00.000Z",
+                "bookingUpdatedAt": "2026-01-20T09:00:00.000Z"
+              }
+            ],
+            "entryFingerprints": {
+              "e-2026-02-01-2026-02-15": "[\"expense\",\"Parking\",\"\",\"J-1\",\"\",\"1771113600000\",\"\",\"\",\"10.00\",[]]"
+            },
+            "revision": 0
+          },
+          {
+            "personId": "jo",
+            "startDayKey": "2026-02-09",
+            "endDayKey": "2026-02-15",
+            "sheet": {
+              "weeklyReportOverride": {
+                "approvedAt": "2026-02-21T09:00:00.000Z",
+                "approvedByUserId": "mgr",
+                "approvedByName": "Pat Hall",
+                "selfSigned": false,
+                "lines": [],
+                "priceWork": [],
+                "expenses": [
+                  {
+                    "id": "e-2026-02-09-2026-02-15",
+                    "title": "Parking",
+                    "details": "",
+                    "jobNumber": "J-1",
+                    "date": "2026-02-15T00:00:00.000Z",
+                    "amount": 25,
+                    "decision": "approved"
+                  }
+                ]
+              },
+              "payrollLineReviews": {},
+              "extraEntryReviews": null,
+              "priceWorkEntries": [],
+              "expenseEntries": [
+                {
+                  "id": "e-2026-02-09-2026-02-15",
+                  "title": "Parking",
+                  "details": "",
+                  "jobNumber": "J-1",
+                  "date": "2026-02-15T00:00:00.000Z",
+                  "amount": 25,
+                  "receiptName": null,
+                  "evidence": [],
+                  "reviewFingerprint": "[\"expense\",\"Parking\",\"\",\"J-1\",\"\",\"1771113600000\",\"\",\"\",\"25.00\",[]]",
+                  "managerDecision": "approved",
+                  "managerRevisedAmount": null
+                }
+              ],
+              "managerSignedAt": "2026-02-21T09:00:00.000Z"
+            },
+            "status": {
+              "operativeSignedAtMs": 1771610400000,
+              "operativeSignedByName": "Jo Lee",
+              "operativeSignatureImageBase64": "",
+              "managerSignedAtMs": 1771664400000,
+              "managerSignedByName": "Pat Hall",
+              "managerSignedByUserId": "mgr",
+              "managerSignatureImageBase64": "",
+              "exportedAtMs": null
+            },
+            "change": {
+              "reopened": false,
+              "waitingFor": null,
+              "changed": false,
+              "exported": false,
+              "snapshotGapOnly": false,
+              "lateExtrasWaiting": false,
+              "bookingsChanged": false,
+              "changedBookingIds": [],
+              "addedBookingIds": [],
+              "removedBookingIds": [],
+              "snapshotGapBookingIds": [],
+              "payChangedBookingIds": [],
+              "payChangeMarked": null
+            },
+            "payrollLines": [],
+            "entryFingerprints": {
+              "e-2026-02-09-2026-02-15": "[\"expense\",\"Parking\",\"\",\"J-1\",\"\",\"1771113600000\",\"\",\"\",\"25.00\",[]]"
+            },
+            "revision": 0
+          }
+        ]
+      }
+    },
+    {
+      "function": "weeklyReportPayRows",
+      "name": "two sheets that hold the same days count once",
+      "input": {
+        "people": [
+          {
+            "id": "jo",
+            "name": "Jo Lee",
+            "ids": [
+              "jo"
+            ],
+            "user": {
+              "id": "jo",
+              "firstName": "Jo",
+              "surname": "Lee",
+              "email": "jo@site.test",
+              "role": "operative",
+              "operativeMode": true,
+              "passwordSet": true,
+              "isActive": true,
+              "employmentType": "self_employed",
+              "payBasis": "day",
+              "dayRate": 200,
+              "timesheetSelfSigned": false
+            },
+            "hasLineManager": true
+          }
+        ],
+        "bookings": [],
+        "timesheetWeeks": [
+          {
+            "userId": "jo",
+            "personName": "Jo Lee",
+            "role": "Operative",
+            "trade": "General",
+            "weekStart": "2026-02-01T00:00:00.000Z",
+            "weekEnd": "2026-02-15T00:00:00.000Z",
+            "override": {
+              "approvedAt": "2026-02-21T09:00:00.000Z",
+              "approvedByUserId": "mgr",
+              "approvedByName": "Pat Hall",
+              "selfSigned": false,
+              "lines": [
+                {
+                  "id": "op-b2026-02-02-normal",
+                  "date": "2026-02-02T00:00:00.000Z",
+                  "jobNumber": "J-1",
+                  "projectName": "Station Rd",
+                  "locationKind": "project",
+                  "details": "FULL DAY",
+                  "paidHours": 8,
+                  "days": 1,
+                  "amount": 200,
+                  "isPayeDay": false,
+                  "isLeave": false,
+                  "isOvertime": false,
+                  "otMultiplier": 1,
+                  "decision": "approved",
+                  "bookingId": "b2026-02-02"
+                },
+                {
+                  "id": "op-b2026-02-10-normal",
+                  "date": "2026-02-10T00:00:00.000Z",
+                  "jobNumber": "J-1",
+                  "projectName": "Station Rd",
+                  "locationKind": "project",
+                  "details": "FULL DAY",
+                  "paidHours": 8,
+                  "days": 1,
+                  "amount": 200,
+                  "isPayeDay": false,
+                  "isLeave": false,
+                  "isOvertime": false,
+                  "otMultiplier": 1,
+                  "decision": "approved",
+                  "bookingId": "b2026-02-10"
+                },
+                {
+                  "id": "op-b2026-02-12-normal",
+                  "date": "2026-02-12T00:00:00.000Z",
+                  "jobNumber": "J-1",
+                  "projectName": "Station Rd",
+                  "locationKind": "project",
+                  "details": "FULL DAY",
+                  "paidHours": 8,
+                  "days": 1,
+                  "amount": 200,
+                  "isPayeDay": false,
+                  "isLeave": false,
+                  "isOvertime": false,
+                  "otMultiplier": 1,
+                  "decision": "approved",
+                  "bookingId": "b2026-02-12"
+                }
+              ],
+              "priceWork": [],
+              "expenses": [
+                {
+                  "id": "e-2026-02-01-2026-02-15",
+                  "title": "Parking",
+                  "details": "",
+                  "jobNumber": "J-1",
+                  "date": "2026-02-15T00:00:00.000Z",
+                  "amount": 10,
+                  "decision": "approved"
+                }
+              ]
+            },
+            "evidenceCounts": {}
+          },
+          {
+            "userId": "jo",
+            "personName": "Jo Lee",
+            "role": "Operative",
+            "trade": "General",
+            "weekStart": "2026-02-09T00:00:00.000Z",
+            "weekEnd": "2026-02-15T00:00:00.000Z",
+            "override": {
+              "approvedAt": "2026-02-21T09:00:00.000Z",
+              "approvedByUserId": "mgr",
+              "approvedByName": "Pat Hall",
+              "selfSigned": false,
+              "lines": [],
+              "priceWork": [],
+              "expenses": [
+                {
+                  "id": "e-2026-02-09-2026-02-15",
+                  "title": "Parking",
+                  "details": "",
+                  "jobNumber": "J-1",
+                  "date": "2026-02-15T00:00:00.000Z",
+                  "amount": 25,
+                  "decision": "approved"
+                }
+              ]
+            },
+            "evidenceCounts": {}
+          }
+        ],
+        "sheets": [
+          {
+            "personId": "jo",
+            "startDayKey": "2026-02-01",
+            "endDayKey": "2026-02-15",
+            "sheet": {
+              "weeklyReportOverride": {
+                "approvedAt": "2026-02-21T09:00:00.000Z",
+                "approvedByUserId": "mgr",
+                "approvedByName": "Pat Hall",
+                "selfSigned": false,
+                "lines": [
+                  {
+                    "id": "op-b2026-02-02-normal",
+                    "date": "2026-02-02T00:00:00.000Z",
+                    "jobNumber": "J-1",
+                    "projectName": "Station Rd",
+                    "locationKind": "project",
+                    "details": "FULL DAY",
+                    "paidHours": 8,
+                    "days": 1,
+                    "amount": 200,
+                    "isPayeDay": false,
+                    "isLeave": false,
+                    "isOvertime": false,
+                    "otMultiplier": 1,
+                    "decision": "approved",
+                    "bookingId": "b2026-02-02"
+                  },
+                  {
+                    "id": "op-b2026-02-10-normal",
+                    "date": "2026-02-10T00:00:00.000Z",
+                    "jobNumber": "J-1",
+                    "projectName": "Station Rd",
+                    "locationKind": "project",
+                    "details": "FULL DAY",
+                    "paidHours": 8,
+                    "days": 1,
+                    "amount": 200,
+                    "isPayeDay": false,
+                    "isLeave": false,
+                    "isOvertime": false,
+                    "otMultiplier": 1,
+                    "decision": "approved",
+                    "bookingId": "b2026-02-10"
+                  },
+                  {
+                    "id": "op-b2026-02-12-normal",
+                    "date": "2026-02-12T00:00:00.000Z",
+                    "jobNumber": "J-1",
+                    "projectName": "Station Rd",
+                    "locationKind": "project",
+                    "details": "FULL DAY",
+                    "paidHours": 8,
+                    "days": 1,
+                    "amount": 200,
+                    "isPayeDay": false,
+                    "isLeave": false,
+                    "isOvertime": false,
+                    "otMultiplier": 1,
+                    "decision": "approved",
+                    "bookingId": "b2026-02-12"
+                  }
+                ],
+                "priceWork": [],
+                "expenses": [
+                  {
+                    "id": "e-2026-02-01-2026-02-15",
+                    "title": "Parking",
+                    "details": "",
+                    "jobNumber": "J-1",
+                    "date": "2026-02-15T00:00:00.000Z",
+                    "amount": 10,
+                    "decision": "approved"
+                  }
+                ]
+              },
+              "payrollLineReviews": {},
+              "extraEntryReviews": null,
+              "priceWorkEntries": [],
+              "expenseEntries": [
+                {
+                  "id": "e-2026-02-01-2026-02-15",
+                  "title": "Parking",
+                  "details": "",
+                  "jobNumber": "J-1",
+                  "date": "2026-02-15T00:00:00.000Z",
+                  "amount": 10,
+                  "receiptName": null,
+                  "evidence": [],
+                  "reviewFingerprint": "[\"expense\",\"Parking\",\"\",\"J-1\",\"\",\"1771113600000\",\"\",\"\",\"10.00\",[]]",
+                  "managerDecision": "approved",
+                  "managerRevisedAmount": null
+                }
+              ],
+              "managerSignedAt": "2026-02-21T09:00:00.000Z"
+            },
+            "status": {
+              "operativeSignedAtMs": 1771610400000,
+              "operativeSignedByName": "Jo Lee",
+              "operativeSignatureImageBase64": "",
+              "managerSignedAtMs": 1771664400000,
+              "managerSignedByName": "Pat Hall",
+              "managerSignedByUserId": "mgr",
+              "managerSignatureImageBase64": "",
+              "exportedAtMs": null
+            },
+            "change": {
+              "reopened": false,
+              "waitingFor": null,
+              "changed": false,
+              "exported": false,
+              "snapshotGapOnly": false,
+              "lateExtrasWaiting": false,
+              "bookingsChanged": false,
+              "changedBookingIds": [],
+              "addedBookingIds": [],
+              "removedBookingIds": [],
+              "snapshotGapBookingIds": [],
+              "payChangedBookingIds": [],
+              "payChangeMarked": null
+            },
+            "payrollLines": [
+              {
+                "id": "op-b2026-02-02-normal",
+                "jobNumber": "J-1",
+                "projectName": "Station Rd",
+                "details": "FULL DAY",
+                "paidHours": 8,
+                "payrollBasis": "dayRate",
+                "dayRate": 200,
+                "hourlyRate": null,
+                "standardDayHours": 8,
+                "bookingPaidHours": 8,
+                "bookingOvertimeHours": 0,
+                "amount": 200,
+                "isPayeDay": false,
+                "isOvertimeLine": false,
+                "hasRate": true,
+                "bookingId": "op-b2026-02-02",
+                "bookingFingerprint": "2026-02-02|FULL DAY|||||confirmed",
+                "bookingCollection": "bookings",
+                "dayKey": "2026-02-02",
+                "isOverlapping": false,
+                "bookingHasOvertimeLine": false,
+                "date": "2026-02-02T00:00:00.000Z",
+                "bookingCreatedAt": "2026-01-20T09:00:00.000Z",
+                "bookingUpdatedAt": "2026-01-20T09:00:00.000Z"
+              },
+              {
+                "id": "op-b2026-02-10-normal",
+                "jobNumber": "J-1",
+                "projectName": "Station Rd",
+                "details": "FULL DAY",
+                "paidHours": 8,
+                "payrollBasis": "dayRate",
+                "dayRate": 200,
+                "hourlyRate": null,
+                "standardDayHours": 8,
+                "bookingPaidHours": 8,
+                "bookingOvertimeHours": 0,
+                "amount": 200,
+                "isPayeDay": false,
+                "isOvertimeLine": false,
+                "hasRate": true,
+                "bookingId": "op-b2026-02-10",
+                "bookingFingerprint": "2026-02-10|FULL DAY|||||confirmed",
+                "bookingCollection": "bookings",
+                "dayKey": "2026-02-10",
+                "isOverlapping": false,
+                "bookingHasOvertimeLine": false,
+                "date": "2026-02-10T00:00:00.000Z",
+                "bookingCreatedAt": "2026-01-20T09:00:00.000Z",
+                "bookingUpdatedAt": "2026-01-20T09:00:00.000Z"
+              },
+              {
+                "id": "op-b2026-02-12-normal",
+                "jobNumber": "J-1",
+                "projectName": "Station Rd",
+                "details": "FULL DAY",
+                "paidHours": 8,
+                "payrollBasis": "dayRate",
+                "dayRate": 200,
+                "hourlyRate": null,
+                "standardDayHours": 8,
+                "bookingPaidHours": 8,
+                "bookingOvertimeHours": 0,
+                "amount": 200,
+                "isPayeDay": false,
+                "isOvertimeLine": false,
+                "hasRate": true,
+                "bookingId": "op-b2026-02-12",
+                "bookingFingerprint": "2026-02-12|FULL DAY|||||confirmed",
+                "bookingCollection": "bookings",
+                "dayKey": "2026-02-12",
+                "isOverlapping": false,
+                "bookingHasOvertimeLine": false,
+                "date": "2026-02-12T00:00:00.000Z",
+                "bookingCreatedAt": "2026-01-20T09:00:00.000Z",
+                "bookingUpdatedAt": "2026-01-20T09:00:00.000Z"
+              }
+            ],
+            "entryFingerprints": {
+              "e-2026-02-01-2026-02-15": "[\"expense\",\"Parking\",\"\",\"J-1\",\"\",\"1771113600000\",\"\",\"\",\"10.00\",[]]"
+            },
+            "revision": 0
+          },
+          {
+            "personId": "jo",
+            "startDayKey": "2026-02-09",
+            "endDayKey": "2026-02-15",
+            "sheet": {
+              "weeklyReportOverride": {
+                "approvedAt": "2026-02-21T09:00:00.000Z",
+                "approvedByUserId": "mgr",
+                "approvedByName": "Pat Hall",
+                "selfSigned": false,
+                "lines": [],
+                "priceWork": [],
+                "expenses": [
+                  {
+                    "id": "e-2026-02-09-2026-02-15",
+                    "title": "Parking",
+                    "details": "",
+                    "jobNumber": "J-1",
+                    "date": "2026-02-15T00:00:00.000Z",
+                    "amount": 25,
+                    "decision": "approved"
+                  }
+                ]
+              },
+              "payrollLineReviews": {},
+              "extraEntryReviews": null,
+              "priceWorkEntries": [],
+              "expenseEntries": [
+                {
+                  "id": "e-2026-02-09-2026-02-15",
+                  "title": "Parking",
+                  "details": "",
+                  "jobNumber": "J-1",
+                  "date": "2026-02-15T00:00:00.000Z",
+                  "amount": 25,
+                  "receiptName": null,
+                  "evidence": [],
+                  "reviewFingerprint": "[\"expense\",\"Parking\",\"\",\"J-1\",\"\",\"1771113600000\",\"\",\"\",\"25.00\",[]]",
+                  "managerDecision": "approved",
+                  "managerRevisedAmount": null
+                }
+              ],
+              "managerSignedAt": "2026-02-21T09:00:00.000Z"
+            },
+            "status": {
+              "operativeSignedAtMs": 1771610400000,
+              "operativeSignedByName": "Jo Lee",
+              "operativeSignatureImageBase64": "",
+              "managerSignedAtMs": 1771664400000,
+              "managerSignedByName": "Pat Hall",
+              "managerSignedByUserId": "mgr",
+              "managerSignatureImageBase64": "",
+              "exportedAtMs": null
+            },
+            "change": {
+              "reopened": false,
+              "waitingFor": null,
+              "changed": false,
+              "exported": false,
+              "snapshotGapOnly": false,
+              "lateExtrasWaiting": false,
+              "bookingsChanged": false,
+              "changedBookingIds": [],
+              "addedBookingIds": [],
+              "removedBookingIds": [],
+              "snapshotGapBookingIds": [],
+              "payChangedBookingIds": [],
+              "payChangeMarked": null
+            },
+            "payrollLines": [],
+            "entryFingerprints": {
+              "e-2026-02-09-2026-02-15": "[\"expense\",\"Parking\",\"\",\"J-1\",\"\",\"1771113600000\",\"\",\"\",\"25.00\",[]]"
+            },
+            "revision": 0
+          }
+        ],
+        "organization": {
+          "standardDayStart": "07:30",
+          "standardDayEnd": "16:00",
+          "unpaidBreakMinutes": 30,
+          "breakWindowStart": "12:00",
+          "breakWindowEnd": "12:30",
+          "standardPaidHours": 8,
+          "weekdayOvertimeMultiplier": 1.5
+        },
+        "payRateHistory": [],
+        "range": {
+          "start": "2026-02-01",
+          "end": "2026-02-15"
+        },
+        "timeZone": "Europe/London",
+        "currency": "GBP",
+        "showAllPay": true
+      },
+      "expected": {
+        "people": [
+          {
+            "personId": "jo",
+            "person": "Jo Lee",
+            "lines": [
+              {
+                "kind": "weekdayStandard",
+                "payBasis": "day",
+                "dates": "1–15 Feb",
+                "startDayKey": "2026-02-01",
+                "endDayKey": "2026-02-15",
+                "line": "Weekday standard · signed timesheet",
+                "hours": 24,
+                "days": 3,
+                "daysExact": 3,
+                "rate": 200,
+                "rateText": "£200.00/day",
+                "pay": 600,
+                "isPaye": false,
+                "source": "signed",
+                "divisor": 8,
+                "multiplier": null
+              },
+              {
+                "kind": "expenses",
+                "payBasis": null,
+                "dates": "15 Feb",
+                "startDayKey": "2026-02-15",
+                "endDayKey": "2026-02-15",
+                "line": "Expenses",
+                "hours": 0,
+                "days": 0,
+                "daysExact": 0,
+                "rate": 0,
+                "rateText": "",
+                "pay": 35,
+                "isPaye": false,
+                "source": "claim",
+                "divisor": null,
+                "multiplier": null
+              }
+            ],
+            "personTotal": 635,
+            "personTotalLabel": null,
+            "paySubject": null,
+            "check": {
+              "state": "signed",
+              "stateLabel": "Timesheet: Signed · 2 of 2 signed",
+              "label": "Timesheet: Signed · 2 of 2 signed · Timesheet £635.00 ✓",
+              "tone": "good",
+              "invoiceTotal": 635,
+              "reportTotal": 635,
+              "awaitingClaims": null,
+              "matches": true,
+              "changedSinceSigned": false,
+              "partialRun": false,
+              "showingSignedFigures": false,
+              "awaitingResign": false
+            }
+          }
+        ],
+        "grandTotal": 635,
+        "hiddenPeople": 0,
+        "paidDays": [
+          {
+            "personId": "jo",
+            "bookingPersonId": "jo",
+            "dayKey": "2026-02-02",
+            "jobId": null,
+            "jobNumber": "J-1",
+            "jobName": "Station Rd",
+            "locationKind": "project",
+            "hours": 8,
+            "days": 1,
+            "source": "signed",
+            "bookingId": "b2026-02-02",
+            "time": "FULL DAY"
+          },
+          {
+            "personId": "jo",
+            "bookingPersonId": "jo",
+            "dayKey": "2026-02-10",
+            "jobId": null,
+            "jobNumber": "J-1",
+            "jobName": "Station Rd",
+            "locationKind": "project",
+            "hours": 8,
+            "days": 1,
+            "source": "signed",
+            "bookingId": "b2026-02-10",
+            "time": "FULL DAY"
+          },
+          {
+            "personId": "jo",
+            "bookingPersonId": "jo",
+            "dayKey": "2026-02-12",
+            "jobId": null,
+            "jobNumber": "J-1",
+            "jobName": "Station Rd",
+            "locationKind": "project",
+            "hours": 8,
+            "days": 1,
+            "source": "signed",
+            "bookingId": "b2026-02-12",
+            "time": "FULL DAY"
+          }
+        ],
+        "unmatchedBookingIds": []
+      }
+    },
+    {
+      "function": "weeklyReportTimesheetInputs",
+      "name": "what one sheet declined counts on the one that approved it",
+      "input": {
+        "users": [
+          {
+            "id": "jo",
+            "firstName": "Jo",
+            "surname": "Lee",
+            "email": "jo@site.test",
+            "role": "operative",
+            "operativeMode": true,
+            "passwordSet": true,
+            "isActive": true,
+            "employmentType": "self_employed",
+            "payBasis": "day",
+            "dayRate": 200,
+            "timesheetSelfSigned": false
+          }
+        ],
+        "operatives": [],
+        "storedSheets": [
+          {
+            "id": "timesheet_jo_1769904000",
+            "data": {
+              "userId": "jo",
+              "weekStart": "2026-02-01T00:00:00.000Z",
+              "weekEnd": "2026-02-15T00:00:00.000Z",
+              "weekStartKey": "2026-02-01",
+              "weekEndKey": "2026-02-15",
+              "operativeSignedAt": "2026-02-20T18:00:00.000Z",
+              "operativeSignedByName": "Jo Lee",
+              "operativeSignatureImageBase64": "c2ln",
+              "expenseEntries": [
+                {
+                  "id": "e-same",
+                  "title": "Parking",
+                  "details": "",
+                  "jobNumber": "J-1",
+                  "amount": 10,
+                  "date": "2026-02-15T00:00:00.000Z",
+                  "managerDecision": "declined"
+                }
+              ],
+              "extraEntryReviews": {
+                "e-same": {
+                  "decision": "declined",
+                  "revisedAmount": null,
+                  "reviewedAmount": 10,
+                  "reviewedByUserId": "mgr",
+                  "reviewedAtMs": 1771660800000
+                }
+              },
+              "managerSignedAt": "2026-02-21T09:00:00.000Z",
+              "managerSignedByName": "Pat Hall",
+              "managerSignedByUserId": "mgr",
+              "managerSignatureImageBase64": "bWdy",
+              "weeklyReportOverride": {
+                "approvedAt": "2026-02-21T09:00:00.000Z",
+                "approvedByName": "Pat Hall",
+                "approvedByUserId": "mgr",
+                "lines": [
+                  {
+                    "id": "op-b2026-02-02-normal",
+                    "bookingId": "b2026-02-02",
+                    "bookingCollection": "bookings",
+                    "date": "2026-02-02T00:00:00.000Z",
+                    "projectName": "Station Rd",
+                    "jobNumber": "J-1",
+                    "details": "FULL DAY",
+                    "days": 1,
+                    "paidHours": 8,
+                    "amount": 200,
+                    "isPayeDay": false,
+                    "isLeave": false,
+                    "isOvertimeLine": false,
+                    "otMultiplier": 1
+                  },
+                  {
+                    "id": "op-b2026-02-10-normal",
+                    "bookingId": "b2026-02-10",
+                    "bookingCollection": "bookings",
+                    "date": "2026-02-10T00:00:00.000Z",
+                    "projectName": "Station Rd",
+                    "jobNumber": "J-1",
+                    "details": "FULL DAY",
+                    "days": 0,
+                    "paidHours": 8,
+                    "amount": 0,
+                    "isPayeDay": false,
+                    "isLeave": false,
+                    "isOvertimeLine": false,
+                    "otMultiplier": 1,
+                    "decision": "declined"
+                  },
+                  {
+                    "id": "op-b2026-02-12-normal",
+                    "bookingId": "b2026-02-12",
+                    "bookingCollection": "bookings",
+                    "date": "2026-02-12T00:00:00.000Z",
+                    "projectName": "Station Rd",
+                    "jobNumber": "J-1",
+                    "details": "FULL DAY",
+                    "days": 0,
+                    "paidHours": 8,
+                    "amount": 0,
+                    "isPayeDay": false,
+                    "isLeave": false,
+                    "isOvertimeLine": false,
+                    "otMultiplier": 1,
+                    "decision": "declined"
+                  }
+                ],
+                "priceWork": [],
+                "expenses": [
+                  {
+                    "id": "e-same",
+                    "title": "Parking",
+                    "details": "",
+                    "jobNumber": "J-1",
+                    "amount": 0,
+                    "date": "2026-02-15T00:00:00.000Z",
+                    "decision": "declined"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "timesheet_jo_1770595200",
+            "data": {
+              "userId": "jo",
+              "weekStart": "2026-02-09T00:00:00.000Z",
+              "weekEnd": "2026-02-15T00:00:00.000Z",
+              "weekStartKey": "2026-02-09",
+              "weekEndKey": "2026-02-15",
+              "operativeSignedAt": "2026-02-20T18:00:00.000Z",
+              "operativeSignedByName": "Jo Lee",
+              "operativeSignatureImageBase64": "c2ln",
+              "expenseEntries": [
+                {
+                  "id": "e-same",
+                  "title": "Parking",
+                  "details": "",
+                  "jobNumber": "J-1",
+                  "amount": 25,
+                  "date": "2026-02-15T00:00:00.000Z"
+                }
+              ],
+              "priceWorkEntries": [
+                {
+                  "id": "w-same",
+                  "title": "Tiling",
+                  "details": "",
+                  "jobNumber": "J-1",
+                  "amount": 40,
+                  "startDate": "2026-02-15T00:00:00.000Z",
+                  "endDate": "2026-02-15T00:00:00.000Z"
+                }
+              ],
+              "managerSignedAt": "2026-02-21T09:00:00.000Z",
+              "managerSignedByName": "Pat Hall",
+              "managerSignedByUserId": "mgr",
+              "managerSignatureImageBase64": "bWdy",
+              "weeklyReportOverride": {
+                "approvedAt": "2026-02-21T09:00:00.000Z",
+                "approvedByName": "Pat Hall",
+                "approvedByUserId": "mgr",
+                "lines": [
+                  {
+                    "id": "op-b2026-02-10-normal",
+                    "bookingId": "b2026-02-10",
+                    "bookingCollection": "bookings",
+                    "date": "2026-02-10T00:00:00.000Z",
+                    "projectName": "Station Rd",
+                    "jobNumber": "J-1",
+                    "details": "FULL DAY",
+                    "days": 1,
+                    "paidHours": 8,
+                    "amount": 200,
+                    "isPayeDay": false,
+                    "isLeave": false,
+                    "isOvertimeLine": false,
+                    "otMultiplier": 1
+                  },
+                  {
+                    "id": "op-b2026-02-12-normal",
+                    "bookingId": "b2026-02-12",
+                    "bookingCollection": "bookings",
+                    "date": "2026-02-12T00:00:00.000Z",
+                    "projectName": "Station Rd",
+                    "jobNumber": "J-1",
+                    "details": "FULL DAY",
+                    "days": 1,
+                    "paidHours": 8,
+                    "amount": 200,
+                    "isPayeDay": false,
+                    "isLeave": false,
+                    "isOvertimeLine": false,
+                    "otMultiplier": 1
+                  }
+                ],
+                "priceWork": [
+                  {
+                    "id": "w-same",
+                    "title": "Tiling",
+                    "details": "",
+                    "jobNumber": "J-1",
+                    "amount": 40,
+                    "date": "2026-02-15T00:00:00.000Z"
+                  }
+                ],
+                "expenses": [
+                  {
+                    "id": "e-same",
+                    "title": "Parking",
+                    "details": "",
+                    "jobNumber": "J-1",
+                    "amount": 25,
+                    "date": "2026-02-15T00:00:00.000Z"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "bookings": [
+          {
+            "id": "b2026-02-02",
+            "operativeId": "jo",
+            "projectId": "job-1",
+            "date": "2026-02-02T00:00:00.000Z",
+            "timeSlot": "FULL DAY",
+            "status": "Confirmed",
+            "createdAt": "2026-01-20T09:00:00.000Z",
+            "updatedAt": "2026-01-20T09:00:00.000Z"
+          },
+          {
+            "id": "b2026-02-10",
+            "operativeId": "jo",
+            "projectId": "job-1",
+            "date": "2026-02-10T00:00:00.000Z",
+            "timeSlot": "FULL DAY",
+            "status": "Confirmed",
+            "createdAt": "2026-01-20T09:00:00.000Z",
+            "updatedAt": "2026-01-20T09:00:00.000Z"
+          },
+          {
+            "id": "b2026-02-12",
+            "operativeId": "jo",
+            "projectId": "job-1",
+            "date": "2026-02-12T00:00:00.000Z",
+            "timeSlot": "FULL DAY",
+            "status": "Confirmed",
+            "createdAt": "2026-01-20T09:00:00.000Z",
+            "updatedAt": "2026-01-20T09:00:00.000Z"
+          },
+          {
+            "id": "b2026-02-18",
+            "operativeId": "jo",
+            "projectId": "job-1",
+            "date": "2026-02-18T00:00:00.000Z",
+            "timeSlot": "FULL DAY",
+            "status": "Confirmed",
+            "createdAt": "2026-01-20T09:00:00.000Z",
+            "updatedAt": "2026-01-20T09:00:00.000Z"
+          }
+        ],
+        "managerSiteBookings": [],
+        "jobs": [
+          {
+            "id": "job-1",
+            "jobNumber": "J-1",
+            "siteName": "Station Rd"
+          }
+        ],
+        "payRateHistory": [],
+        "policyState": {
+          "current": {
+            "standardDayStart": "07:30",
+            "standardDayEnd": "16:00",
+            "unpaidBreakMinutes": 30,
+            "breakWindowStart": "12:00",
+            "breakWindowEnd": "12:30",
+            "standardPaidHours": 8,
+            "weekdayOvertimeMultiplier": 1.5
+          },
+          "prior": null,
+          "effectiveFrom": null,
+          "scheduled": null
+        },
+        "invoicing": {
+          "paymentRunMode": "recurring_timeframe",
+          "recurringRunStartDay": "monday",
+          "recurringRunEndDay": "sunday",
+          "paymentRunHistory": [
+            {
+              "paymentRunMode": "date_ranges",
+              "ranges": [
+                {
+                  "startDay": 1,
+                  "endDay": 15
+                },
+                {
+                  "startDay": 16,
+                  "endDay": 31
+                }
+              ],
+              "recurringRunStartDay": "monday",
+              "recurringRunEndDay": "sunday",
+              "recordedAtDayKey": "2026-02-10"
+            }
+          ]
+        },
+        "range": {
+          "startDayKey": "2026-02-01",
+          "endDayKey": "2026-02-15"
+        },
+        "timeZone": "Europe/London",
+        "bookingsCoverFromDayKey": "",
+        "nowMs": 1772020800000
+      },
+      "expected": {
+        "weeks": [
+          {
+            "userId": "jo",
+            "personName": "Jo Lee",
+            "role": "Operative",
+            "trade": "General",
+            "weekStart": "2026-02-01T00:00:00.000Z",
+            "weekEnd": "2026-02-15T00:00:00.000Z",
+            "override": {
+              "approvedAt": "2026-02-21T09:00:00.000Z",
+              "approvedByUserId": "mgr",
+              "approvedByName": "Pat Hall",
+              "selfSigned": false,
+              "lines": [
+                {
+                  "id": "op-b2026-02-02-normal",
+                  "date": "2026-02-02T00:00:00.000Z",
+                  "jobNumber": "J-1",
+                  "projectName": "Station Rd",
+                  "locationKind": "project",
+                  "details": "FULL DAY",
+                  "paidHours": 8,
+                  "days": 1,
+                  "amount": 200,
+                  "isPayeDay": false,
+                  "isLeave": false,
+                  "isOvertime": false,
+                  "otMultiplier": 1,
+                  "decision": "approved",
+                  "bookingId": "b2026-02-02"
+                }
+              ],
+              "priceWork": [],
+              "expenses": []
+            },
+            "evidenceCounts": {}
+          },
+          {
+            "userId": "jo",
+            "personName": "Jo Lee",
+            "role": "Operative",
+            "trade": "General",
+            "weekStart": "2026-02-09T00:00:00.000Z",
+            "weekEnd": "2026-02-15T00:00:00.000Z",
+            "override": {
+              "approvedAt": "2026-02-21T09:00:00.000Z",
+              "approvedByUserId": "mgr",
+              "approvedByName": "Pat Hall",
+              "selfSigned": false,
+              "lines": [
+                {
+                  "id": "op-b2026-02-10-normal",
+                  "date": "2026-02-10T00:00:00.000Z",
+                  "jobNumber": "J-1",
+                  "projectName": "Station Rd",
+                  "locationKind": "project",
+                  "details": "FULL DAY",
+                  "paidHours": 8,
+                  "days": 1,
+                  "amount": 200,
+                  "isPayeDay": false,
+                  "isLeave": false,
+                  "isOvertime": false,
+                  "otMultiplier": 1,
+                  "decision": "approved",
+                  "bookingId": "b2026-02-10"
+                },
+                {
+                  "id": "op-b2026-02-12-normal",
+                  "date": "2026-02-12T00:00:00.000Z",
+                  "jobNumber": "J-1",
+                  "projectName": "Station Rd",
+                  "locationKind": "project",
+                  "details": "FULL DAY",
+                  "paidHours": 8,
+                  "days": 1,
+                  "amount": 200,
+                  "isPayeDay": false,
+                  "isLeave": false,
+                  "isOvertime": false,
+                  "otMultiplier": 1,
+                  "decision": "approved",
+                  "bookingId": "b2026-02-12"
+                }
+              ],
+              "priceWork": [
+                {
+                  "id": "w-same",
+                  "title": "Tiling",
+                  "details": "",
+                  "jobNumber": "J-1",
+                  "date": "2026-02-15T00:00:00.000Z",
+                  "amount": 40,
+                  "decision": "approved"
+                }
+              ],
+              "expenses": [
+                {
+                  "id": "e-same",
+                  "title": "Parking",
+                  "details": "",
+                  "jobNumber": "J-1",
+                  "date": "2026-02-15T00:00:00.000Z",
+                  "amount": 25,
+                  "decision": "approved"
+                }
+              ]
+            },
+            "evidenceCounts": {}
+          }
+        ],
+        "sheets": [
+          {
+            "personId": "jo",
+            "startDayKey": "2026-02-01",
+            "endDayKey": "2026-02-15",
+            "sheet": {
+              "weeklyReportOverride": {
+                "approvedAt": "2026-02-21T09:00:00.000Z",
+                "approvedByUserId": "mgr",
+                "approvedByName": "Pat Hall",
+                "selfSigned": false,
+                "lines": [
+                  {
+                    "id": "op-b2026-02-02-normal",
+                    "date": "2026-02-02T00:00:00.000Z",
+                    "jobNumber": "J-1",
+                    "projectName": "Station Rd",
+                    "locationKind": "project",
+                    "details": "FULL DAY",
+                    "paidHours": 8,
+                    "days": 1,
+                    "amount": 200,
+                    "isPayeDay": false,
+                    "isLeave": false,
+                    "isOvertime": false,
+                    "otMultiplier": 1,
+                    "decision": "approved",
+                    "bookingId": "b2026-02-02"
+                  },
+                  {
+                    "id": "op-b2026-02-10-normal",
+                    "date": "2026-02-10T00:00:00.000Z",
+                    "jobNumber": "J-1",
+                    "projectName": "Station Rd",
+                    "locationKind": "project",
+                    "details": "FULL DAY",
+                    "paidHours": 8,
+                    "days": 0,
+                    "amount": 0,
+                    "isPayeDay": false,
+                    "isLeave": false,
+                    "isOvertime": false,
+                    "otMultiplier": 1,
+                    "decision": "declined",
+                    "bookingId": "b2026-02-10"
+                  },
+                  {
+                    "id": "op-b2026-02-12-normal",
+                    "date": "2026-02-12T00:00:00.000Z",
+                    "jobNumber": "J-1",
+                    "projectName": "Station Rd",
+                    "locationKind": "project",
+                    "details": "FULL DAY",
+                    "paidHours": 8,
+                    "days": 0,
+                    "amount": 0,
+                    "isPayeDay": false,
+                    "isLeave": false,
+                    "isOvertime": false,
+                    "otMultiplier": 1,
+                    "decision": "declined",
+                    "bookingId": "b2026-02-12"
+                  }
+                ],
+                "priceWork": [],
+                "expenses": [
+                  {
+                    "id": "e-same",
+                    "title": "Parking",
+                    "details": "",
+                    "jobNumber": "J-1",
+                    "date": "2026-02-15T00:00:00.000Z",
+                    "amount": 0,
+                    "decision": "declined"
+                  }
+                ]
+              },
+              "payrollLineReviews": {},
+              "extraEntryReviews": {
+                "e-same": {
+                  "decision": "declined",
+                  "revisedAmount": null,
+                  "reviewedAmount": 10,
+                  "reviewedByUserId": "mgr",
+                  "reviewedAtMs": 1771660800000,
+                  "reviewedFingerprint": null,
+                  "lateExtra": false
+                }
+              },
+              "priceWorkEntries": [],
+              "expenseEntries": [
+                {
+                  "id": "e-same",
+                  "title": "Parking",
+                  "details": "",
+                  "jobNumber": "J-1",
+                  "date": "2026-02-15T00:00:00.000Z",
+                  "amount": 10,
+                  "receiptName": null,
+                  "evidence": [],
+                  "reviewFingerprint": "[\"expense\",\"Parking\",\"\",\"J-1\",\"\",\"1771113600000\",\"\",\"\",\"10.00\",[]]",
+                  "managerDecision": "declined",
+                  "managerRevisedAmount": null
+                }
+              ],
+              "managerSignedAt": "2026-02-21T09:00:00.000Z"
+            },
+            "status": {
+              "operativeSignedAtMs": 1771610400000,
+              "operativeSignedByName": "Jo Lee",
+              "operativeSignatureImageBase64": "",
+              "managerSignedAtMs": 1771664400000,
+              "managerSignedByName": "Pat Hall",
+              "managerSignedByUserId": "mgr",
+              "managerSignatureImageBase64": "",
+              "exportedAtMs": null
+            },
+            "change": {
+              "reopened": false,
+              "waitingFor": null,
+              "changed": false,
+              "exported": false,
+              "snapshotGapOnly": false,
+              "lateExtrasWaiting": false,
+              "bookingsChanged": false,
+              "changedBookingIds": [],
+              "addedBookingIds": [],
+              "removedBookingIds": [],
+              "snapshotGapBookingIds": [],
+              "payChangedBookingIds": [],
+              "payChangeMarked": null
+            },
+            "payrollLines": [
+              {
+                "id": "op-b2026-02-02-normal",
+                "jobNumber": "J-1",
+                "projectName": "Station Rd",
+                "details": "FULL DAY",
+                "paidHours": 8,
+                "payrollBasis": "dayRate",
+                "dayRate": 200,
+                "hourlyRate": null,
+                "standardDayHours": 8,
+                "bookingPaidHours": 8,
+                "bookingOvertimeHours": 0,
+                "amount": 200,
+                "isPayeDay": false,
+                "isOvertimeLine": false,
+                "hasRate": true,
+                "bookingId": "op-b2026-02-02",
+                "bookingFingerprint": "2026-02-02|FULL DAY|||||confirmed",
+                "bookingCollection": "bookings",
+                "dayKey": "2026-02-02",
+                "isOverlapping": false,
+                "bookingHasOvertimeLine": false,
+                "date": "2026-02-02T00:00:00.000Z",
+                "bookingCreatedAt": "2026-01-20T09:00:00.000Z",
+                "bookingUpdatedAt": "2026-01-20T09:00:00.000Z"
+              },
+              {
+                "id": "op-b2026-02-10-normal",
+                "jobNumber": "J-1",
+                "projectName": "Station Rd",
+                "details": "FULL DAY",
+                "paidHours": 8,
+                "payrollBasis": "dayRate",
+                "dayRate": 200,
+                "hourlyRate": null,
+                "standardDayHours": 8,
+                "bookingPaidHours": 8,
+                "bookingOvertimeHours": 0,
+                "amount": 200,
+                "isPayeDay": false,
+                "isOvertimeLine": false,
+                "hasRate": true,
+                "bookingId": "op-b2026-02-10",
+                "bookingFingerprint": "2026-02-10|FULL DAY|||||confirmed",
+                "bookingCollection": "bookings",
+                "dayKey": "2026-02-10",
+                "isOverlapping": false,
+                "bookingHasOvertimeLine": false,
+                "date": "2026-02-10T00:00:00.000Z",
+                "bookingCreatedAt": "2026-01-20T09:00:00.000Z",
+                "bookingUpdatedAt": "2026-01-20T09:00:00.000Z"
+              },
+              {
+                "id": "op-b2026-02-12-normal",
+                "jobNumber": "J-1",
+                "projectName": "Station Rd",
+                "details": "FULL DAY",
+                "paidHours": 8,
+                "payrollBasis": "dayRate",
+                "dayRate": 200,
+                "hourlyRate": null,
+                "standardDayHours": 8,
+                "bookingPaidHours": 8,
+                "bookingOvertimeHours": 0,
+                "amount": 200,
+                "isPayeDay": false,
+                "isOvertimeLine": false,
+                "hasRate": true,
+                "bookingId": "op-b2026-02-12",
+                "bookingFingerprint": "2026-02-12|FULL DAY|||||confirmed",
+                "bookingCollection": "bookings",
+                "dayKey": "2026-02-12",
+                "isOverlapping": false,
+                "bookingHasOvertimeLine": false,
+                "date": "2026-02-12T00:00:00.000Z",
+                "bookingCreatedAt": "2026-01-20T09:00:00.000Z",
+                "bookingUpdatedAt": "2026-01-20T09:00:00.000Z"
+              }
+            ],
+            "entryFingerprints": {
+              "e-same": "[\"expense\",\"Parking\",\"\",\"J-1\",\"\",\"1771113600000\",\"\",\"\",\"10.00\",[]]"
+            },
+            "revision": 0
+          },
+          {
+            "personId": "jo",
+            "startDayKey": "2026-02-09",
+            "endDayKey": "2026-02-15",
+            "sheet": {
+              "weeklyReportOverride": {
+                "approvedAt": "2026-02-21T09:00:00.000Z",
+                "approvedByUserId": "mgr",
+                "approvedByName": "Pat Hall",
+                "selfSigned": false,
+                "lines": [
+                  {
+                    "id": "op-b2026-02-10-normal",
+                    "date": "2026-02-10T00:00:00.000Z",
+                    "jobNumber": "J-1",
+                    "projectName": "Station Rd",
+                    "locationKind": "project",
+                    "details": "FULL DAY",
+                    "paidHours": 8,
+                    "days": 1,
+                    "amount": 200,
+                    "isPayeDay": false,
+                    "isLeave": false,
+                    "isOvertime": false,
+                    "otMultiplier": 1,
+                    "decision": "approved",
+                    "bookingId": "b2026-02-10"
+                  },
+                  {
+                    "id": "op-b2026-02-12-normal",
+                    "date": "2026-02-12T00:00:00.000Z",
+                    "jobNumber": "J-1",
+                    "projectName": "Station Rd",
+                    "locationKind": "project",
+                    "details": "FULL DAY",
+                    "paidHours": 8,
+                    "days": 1,
+                    "amount": 200,
+                    "isPayeDay": false,
+                    "isLeave": false,
+                    "isOvertime": false,
+                    "otMultiplier": 1,
+                    "decision": "approved",
+                    "bookingId": "b2026-02-12"
+                  }
+                ],
+                "priceWork": [
+                  {
+                    "id": "w-same",
+                    "title": "Tiling",
+                    "details": "",
+                    "jobNumber": "J-1",
+                    "date": "2026-02-15T00:00:00.000Z",
+                    "amount": 40,
+                    "decision": "approved"
+                  }
+                ],
+                "expenses": [
+                  {
+                    "id": "e-same",
+                    "title": "Parking",
+                    "details": "",
+                    "jobNumber": "J-1",
+                    "date": "2026-02-15T00:00:00.000Z",
+                    "amount": 25,
+                    "decision": "approved"
+                  }
+                ]
+              },
+              "payrollLineReviews": {},
+              "extraEntryReviews": null,
+              "priceWorkEntries": [
+                {
+                  "id": "w-same",
+                  "title": "Tiling",
+                  "details": "",
+                  "jobNumber": "J-1",
+                  "agreedManagerName": "Manager",
+                  "startDate": "2026-02-15T00:00:00.000Z",
+                  "endDate": "2026-02-15T00:00:00.000Z",
+                  "amount": 40,
+                  "evidence": [],
+                  "reviewFingerprint": "[\"priceWork\",\"Tiling\",\"\",\"J-1\",\"\",\"\",\"1771113600000\",\"1771113600000\",\"40.00\",[]]",
+                  "managerDecision": "approved",
+                  "managerRevisedAmount": null
+                }
+              ],
+              "expenseEntries": [
+                {
+                  "id": "e-same",
+                  "title": "Parking",
+                  "details": "",
+                  "jobNumber": "J-1",
+                  "date": "2026-02-15T00:00:00.000Z",
+                  "amount": 25,
+                  "receiptName": null,
+                  "evidence": [],
+                  "reviewFingerprint": "[\"expense\",\"Parking\",\"\",\"J-1\",\"\",\"1771113600000\",\"\",\"\",\"25.00\",[]]",
+                  "managerDecision": "approved",
+                  "managerRevisedAmount": null
+                }
+              ],
+              "managerSignedAt": "2026-02-21T09:00:00.000Z"
+            },
+            "status": {
+              "operativeSignedAtMs": 1771610400000,
+              "operativeSignedByName": "Jo Lee",
+              "operativeSignatureImageBase64": "",
+              "managerSignedAtMs": 1771664400000,
+              "managerSignedByName": "Pat Hall",
+              "managerSignedByUserId": "mgr",
+              "managerSignatureImageBase64": "",
+              "exportedAtMs": null
+            },
+            "change": {
+              "reopened": false,
+              "waitingFor": null,
+              "changed": false,
+              "exported": false,
+              "snapshotGapOnly": false,
+              "lateExtrasWaiting": false,
+              "bookingsChanged": false,
+              "changedBookingIds": [],
+              "addedBookingIds": [],
+              "removedBookingIds": [],
+              "snapshotGapBookingIds": [],
+              "payChangedBookingIds": [],
+              "payChangeMarked": null
+            },
+            "payrollLines": [
+              {
+                "id": "op-b2026-02-10-normal",
+                "jobNumber": "J-1",
+                "projectName": "Station Rd",
+                "details": "FULL DAY",
+                "paidHours": 8,
+                "payrollBasis": "dayRate",
+                "dayRate": 200,
+                "hourlyRate": null,
+                "standardDayHours": 8,
+                "bookingPaidHours": 8,
+                "bookingOvertimeHours": 0,
+                "amount": 200,
+                "isPayeDay": false,
+                "isOvertimeLine": false,
+                "hasRate": true,
+                "bookingId": "op-b2026-02-10",
+                "bookingFingerprint": "2026-02-10|FULL DAY|||||confirmed",
+                "bookingCollection": "bookings",
+                "dayKey": "2026-02-10",
+                "isOverlapping": false,
+                "bookingHasOvertimeLine": false,
+                "date": "2026-02-10T00:00:00.000Z",
+                "bookingCreatedAt": "2026-01-20T09:00:00.000Z",
+                "bookingUpdatedAt": "2026-01-20T09:00:00.000Z"
+              },
+              {
+                "id": "op-b2026-02-12-normal",
+                "jobNumber": "J-1",
+                "projectName": "Station Rd",
+                "details": "FULL DAY",
+                "paidHours": 8,
+                "payrollBasis": "dayRate",
+                "dayRate": 200,
+                "hourlyRate": null,
+                "standardDayHours": 8,
+                "bookingPaidHours": 8,
+                "bookingOvertimeHours": 0,
+                "amount": 200,
+                "isPayeDay": false,
+                "isOvertimeLine": false,
+                "hasRate": true,
+                "bookingId": "op-b2026-02-12",
+                "bookingFingerprint": "2026-02-12|FULL DAY|||||confirmed",
+                "bookingCollection": "bookings",
+                "dayKey": "2026-02-12",
+                "isOverlapping": false,
+                "bookingHasOvertimeLine": false,
+                "date": "2026-02-12T00:00:00.000Z",
+                "bookingCreatedAt": "2026-01-20T09:00:00.000Z",
+                "bookingUpdatedAt": "2026-01-20T09:00:00.000Z"
+              }
+            ],
+            "entryFingerprints": {
+              "w-same": "[\"priceWork\",\"Tiling\",\"\",\"J-1\",\"\",\"\",\"1771113600000\",\"1771113600000\",\"40.00\",[]]",
+              "e-same": "[\"expense\",\"Parking\",\"\",\"J-1\",\"\",\"1771113600000\",\"\",\"\",\"25.00\",[]]"
+            },
+            "revision": 0
+          }
+        ]
+      }
+    },
+    {
+      "function": "payrunSnapshotRows",
+      "name": "an empty sheet is not waited for where signed sheets hold its days",
+      "input": {
+        "roster": [
+          {
+            "id": "jo",
+            "firstName": "Jo",
+            "surname": "Lee",
+            "email": "jo@site.test",
+            "role": "operative",
+            "operativeMode": true,
+            "passwordSet": true,
+            "isActive": true,
+            "employmentType": "self_employed",
+            "payBasis": "day",
+            "dayRate": 200,
+            "timesheetSelfSigned": false
+          }
+        ],
+        "organization": {
+          "invoicing": {
+            "paymentRunMode": "recurring_timeframe",
+            "recurringRunStartDay": "monday",
+            "recurringRunEndDay": "sunday",
+            "paymentRunHistory": [
+              {
+                "paymentRunMode": "date_ranges",
+                "ranges": [
+                  {
+                    "startDay": 1,
+                    "endDay": 15
+                  },
+                  {
+                    "startDay": 16,
+                    "endDay": 31
+                  }
+                ],
+                "recurringRunStartDay": "monday",
+                "recurringRunEndDay": "sunday",
+                "recordedAtDayKey": "2026-02-10"
+              }
+            ]
+          }
+        },
+        "period": {
+          "start": "2026-02-01",
+          "end": "2026-02-15"
+        },
+        "timeZone": "Europe/London",
+        "sheets": [
+          {
+            "userId": "jo",
+            "startDayKey": "2026-02-01",
+            "endDayKey": "2026-02-15",
+            "status": {
+              "operativeSignedAtMs": null,
+              "operativeSignedByName": "",
+              "operativeSignatureImageBase64": "",
+              "managerSignedAtMs": null,
+              "managerSignedByName": "",
+              "managerSignedByUserId": "",
+              "managerSignatureImageBase64": "",
+              "exportedAtMs": null
+            },
+            "documentId": "timesheet_jo_1769904000",
+            "signedOff": false,
+            "emptyDraft": true
+          },
+          {
+            "userId": "jo",
+            "startDayKey": "2026-01-26",
+            "endDayKey": "2026-02-01",
+            "status": {
+              "operativeSignedAtMs": 1771610400000,
+              "operativeSignedByName": "Jo Lee",
+              "operativeSignatureImageBase64": "c2ln",
+              "managerSignedAtMs": 1771664400000,
+              "managerSignedByName": "Pat Hall",
+              "managerSignedByUserId": "mgr",
+              "managerSignatureImageBase64": "bWdy",
+              "exportedAtMs": null
+            },
+            "documentId": "timesheet_jo_1769385600",
+            "signedOff": true
+          },
+          {
+            "userId": "jo",
+            "startDayKey": "2026-02-02",
+            "endDayKey": "2026-02-08",
+            "status": {
+              "operativeSignedAtMs": 1771610400000,
+              "operativeSignedByName": "Jo Lee",
+              "operativeSignatureImageBase64": "c2ln",
+              "managerSignedAtMs": 1771664400000,
+              "managerSignedByName": "Pat Hall",
+              "managerSignedByUserId": "mgr",
+              "managerSignatureImageBase64": "bWdy",
+              "exportedAtMs": null
+            },
+            "documentId": "timesheet_jo_1769990400",
+            "signedOff": true
+          },
+          {
+            "userId": "jo",
+            "startDayKey": "2026-02-09",
+            "endDayKey": "2026-02-15",
+            "status": {
+              "operativeSignedAtMs": 1771610400000,
+              "operativeSignedByName": "Jo Lee",
+              "operativeSignatureImageBase64": "c2ln",
+              "managerSignedAtMs": 1771664400000,
+              "managerSignedByName": "Pat Hall",
+              "managerSignedByUserId": "mgr",
+              "managerSignatureImageBase64": "bWdy",
+              "exportedAtMs": null
+            },
+            "documentId": "timesheet_jo_1770595200",
+            "signedOff": true
+          }
+        ]
+      },
+      "expected": [
+        {
+          "personId": "jo",
+          "name": "Jo Lee",
+          "level": "operative",
+          "levelLabel": "Operative",
+          "employment": "selfEmployed",
+          "employmentLabel": "Self-employed",
+          "employmentNote": "",
+          "active": true,
+          "cells": {
+            "timesheet": {
+              "state": "signed",
+              "label": "Signed · 3 of 3 signed",
+              "tone": "good",
+              "link": {
+                "kind": "timesheet",
+                "scope": "users",
+                "personId": "jo",
+                "start": "2026-01-26",
+                "end": "2026-02-01",
+                "documentId": "timesheet_jo_1769385600"
+              }
+            },
+            "overtime": {
+              "state": "notApplicable",
+              "label": "Self Employed",
+              "tone": "blocked",
+              "link": null
+            },
+            "expenses": {
+              "state": "notApplicable",
+              "label": "Self Employed",
+              "tone": "blocked",
+              "link": null
+            },
+            "priceWork": {
+              "state": "notApplicable",
+              "label": "Self Employed",
+              "tone": "blocked",
+              "link": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "function": "payrunSnapshotRows",
+      "name": "an empty sheet with a day on no signed sheet is waited for",
+      "input": {
+        "roster": [
+          {
+            "id": "jo",
+            "firstName": "Jo",
+            "surname": "Lee",
+            "email": "jo@site.test",
+            "role": "operative",
+            "operativeMode": true,
+            "passwordSet": true,
+            "isActive": true,
+            "employmentType": "self_employed",
+            "payBasis": "day",
+            "dayRate": 200,
+            "timesheetSelfSigned": false
+          }
+        ],
+        "organization": {
+          "invoicing": {
+            "paymentRunMode": "recurring_timeframe",
+            "recurringRunStartDay": "monday",
+            "recurringRunEndDay": "sunday",
+            "paymentRunHistory": [
+              {
+                "paymentRunMode": "date_ranges",
+                "ranges": [
+                  {
+                    "startDay": 1,
+                    "endDay": 15
+                  },
+                  {
+                    "startDay": 16,
+                    "endDay": 31
+                  }
+                ],
+                "recurringRunStartDay": "monday",
+                "recurringRunEndDay": "sunday",
+                "recordedAtDayKey": "2026-02-10"
+              }
+            ]
+          }
+        },
+        "period": {
+          "start": "2026-02-01",
+          "end": "2026-02-15"
+        },
+        "timeZone": "Europe/London",
+        "sheets": [
+          {
+            "userId": "jo",
+            "startDayKey": "2026-02-01",
+            "endDayKey": "2026-02-15",
+            "status": {
+              "operativeSignedAtMs": null,
+              "operativeSignedByName": "",
+              "operativeSignatureImageBase64": "",
+              "managerSignedAtMs": null,
+              "managerSignedByName": "",
+              "managerSignedByUserId": "",
+              "managerSignatureImageBase64": "",
+              "exportedAtMs": null
+            },
+            "documentId": "timesheet_jo_1769904000",
+            "signedOff": false,
+            "emptyDraft": true
+          },
+          {
+            "userId": "jo",
+            "startDayKey": "2026-02-02",
+            "endDayKey": "2026-02-08",
+            "status": {
+              "operativeSignedAtMs": 1771610400000,
+              "operativeSignedByName": "Jo Lee",
+              "operativeSignatureImageBase64": "c2ln",
+              "managerSignedAtMs": 1771664400000,
+              "managerSignedByName": "Pat Hall",
+              "managerSignedByUserId": "mgr",
+              "managerSignatureImageBase64": "bWdy",
+              "exportedAtMs": null
+            },
+            "documentId": "timesheet_jo_1769990400",
+            "signedOff": true
+          },
+          {
+            "userId": "jo",
+            "startDayKey": "2026-02-09",
+            "endDayKey": "2026-02-15",
+            "status": {
+              "operativeSignedAtMs": 1771610400000,
+              "operativeSignedByName": "Jo Lee",
+              "operativeSignatureImageBase64": "c2ln",
+              "managerSignedAtMs": 1771664400000,
+              "managerSignedByName": "Pat Hall",
+              "managerSignedByUserId": "mgr",
+              "managerSignatureImageBase64": "bWdy",
+              "exportedAtMs": null
+            },
+            "documentId": "timesheet_jo_1770595200",
+            "signedOff": true
+          }
+        ]
+      },
+      "expected": [
+        {
+          "personId": "jo",
+          "name": "Jo Lee",
+          "level": "operative",
+          "levelLabel": "Operative",
+          "employment": "selfEmployed",
+          "employmentLabel": "Self-employed",
+          "employmentNote": "",
+          "active": true,
+          "cells": {
+            "timesheet": {
+              "state": "notStarted",
+              "label": "Not started · 2 of 3 signed",
+              "tone": "neutral",
+              "link": {
+                "kind": "timesheet",
+                "scope": "users",
+                "personId": "jo",
+                "start": "2026-02-01",
+                "end": "2026-02-15",
+                "documentId": "timesheet_jo_1769904000"
+              }
+            },
+            "overtime": {
+              "state": "notApplicable",
+              "label": "Self Employed",
+              "tone": "blocked",
+              "link": null
+            },
+            "expenses": {
+              "state": "notApplicable",
+              "label": "Self Employed",
+              "tone": "blocked",
+              "link": null
+            },
+            "priceWork": {
+              "state": "notApplicable",
+              "label": "Self Employed",
+              "tone": "blocked",
+              "link": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "function": "weeklyReportTimesheetInputs",
+      "name": "an empty sheet is not waited for where signed sheets hold its days",
+      "input": {
+        "users": [
+          {
+            "id": "jo",
+            "firstName": "Jo",
+            "surname": "Lee",
+            "email": "jo@site.test",
+            "role": "operative",
+            "operativeMode": true,
+            "passwordSet": true,
+            "isActive": true,
+            "employmentType": "self_employed",
+            "payBasis": "day",
+            "dayRate": 200,
+            "timesheetSelfSigned": false
+          }
+        ],
+        "operatives": [],
+        "storedSheets": [
+          {
+            "id": "timesheet_jo_1769904000",
+            "data": {
+              "userId": "jo",
+              "weekStart": "2026-02-01T00:00:00.000Z",
+              "weekEnd": "2026-02-15T00:00:00.000Z",
+              "weekStartKey": "2026-02-01",
+              "weekEndKey": "2026-02-15",
+              "expenseEntries": []
+            }
+          },
+          {
+            "id": "timesheet_jo_1769385600",
+            "data": {
+              "userId": "jo",
+              "weekStart": "2026-01-26T00:00:00.000Z",
+              "weekEnd": "2026-02-01T00:00:00.000Z",
+              "weekStartKey": "2026-01-26",
+              "weekEndKey": "2026-02-01",
+              "operativeSignedAt": "2026-02-20T18:00:00.000Z",
+              "operativeSignedByName": "Jo Lee",
+              "operativeSignatureImageBase64": "c2ln",
+              "expenseEntries": [],
+              "managerSignedAt": "2026-02-21T09:00:00.000Z",
+              "managerSignedByName": "Pat Hall",
+              "managerSignedByUserId": "mgr",
+              "managerSignatureImageBase64": "bWdy",
+              "weeklyReportOverride": {
+                "approvedAt": "2026-02-21T09:00:00.000Z",
+                "approvedByName": "Pat Hall",
+                "approvedByUserId": "mgr",
+                "lines": [],
+                "priceWork": [],
+                "expenses": []
+              }
+            }
+          },
+          {
+            "id": "timesheet_jo_1769990400",
+            "data": {
+              "userId": "jo",
+              "weekStart": "2026-02-02T00:00:00.000Z",
+              "weekEnd": "2026-02-08T00:00:00.000Z",
+              "weekStartKey": "2026-02-02",
+              "weekEndKey": "2026-02-08",
+              "operativeSignedAt": "2026-02-20T18:00:00.000Z",
+              "operativeSignedByName": "Jo Lee",
+              "operativeSignatureImageBase64": "c2ln",
+              "expenseEntries": [],
+              "managerSignedAt": "2026-02-21T09:00:00.000Z",
+              "managerSignedByName": "Pat Hall",
+              "managerSignedByUserId": "mgr",
+              "managerSignatureImageBase64": "bWdy",
+              "weeklyReportOverride": {
+                "approvedAt": "2026-02-21T09:00:00.000Z",
+                "approvedByName": "Pat Hall",
+                "approvedByUserId": "mgr",
+                "lines": [],
+                "priceWork": [],
+                "expenses": []
+              }
+            }
+          },
+          {
+            "id": "timesheet_jo_1770595200",
+            "data": {
+              "userId": "jo",
+              "weekStart": "2026-02-09T00:00:00.000Z",
+              "weekEnd": "2026-02-15T00:00:00.000Z",
+              "weekStartKey": "2026-02-09",
+              "weekEndKey": "2026-02-15",
+              "operativeSignedAt": "2026-02-20T18:00:00.000Z",
+              "operativeSignedByName": "Jo Lee",
+              "operativeSignatureImageBase64": "c2ln",
+              "expenseEntries": [],
+              "managerSignedAt": "2026-02-21T09:00:00.000Z",
+              "managerSignedByName": "Pat Hall",
+              "managerSignedByUserId": "mgr",
+              "managerSignatureImageBase64": "bWdy",
+              "weeklyReportOverride": {
+                "approvedAt": "2026-02-21T09:00:00.000Z",
+                "approvedByName": "Pat Hall",
+                "approvedByUserId": "mgr",
+                "lines": [],
+                "priceWork": [],
+                "expenses": []
+              }
+            }
+          }
+        ],
+        "bookings": [
+          {
+            "id": "b2026-02-02",
+            "operativeId": "jo",
+            "projectId": "job-1",
+            "date": "2026-02-02T00:00:00.000Z",
+            "timeSlot": "FULL DAY",
+            "status": "Confirmed",
+            "createdAt": "2026-01-20T09:00:00.000Z",
+            "updatedAt": "2026-01-20T09:00:00.000Z"
+          },
+          {
+            "id": "b2026-02-10",
+            "operativeId": "jo",
+            "projectId": "job-1",
+            "date": "2026-02-10T00:00:00.000Z",
+            "timeSlot": "FULL DAY",
+            "status": "Confirmed",
+            "createdAt": "2026-01-20T09:00:00.000Z",
+            "updatedAt": "2026-01-20T09:00:00.000Z"
+          },
+          {
+            "id": "b2026-02-12",
+            "operativeId": "jo",
+            "projectId": "job-1",
+            "date": "2026-02-12T00:00:00.000Z",
+            "timeSlot": "FULL DAY",
+            "status": "Confirmed",
+            "createdAt": "2026-01-20T09:00:00.000Z",
+            "updatedAt": "2026-01-20T09:00:00.000Z"
+          },
+          {
+            "id": "b2026-02-18",
+            "operativeId": "jo",
+            "projectId": "job-1",
+            "date": "2026-02-18T00:00:00.000Z",
+            "timeSlot": "FULL DAY",
+            "status": "Confirmed",
+            "createdAt": "2026-01-20T09:00:00.000Z",
+            "updatedAt": "2026-01-20T09:00:00.000Z"
+          }
+        ],
+        "managerSiteBookings": [],
+        "jobs": [
+          {
+            "id": "job-1",
+            "jobNumber": "J-1",
+            "siteName": "Station Rd"
+          }
+        ],
+        "payRateHistory": [],
+        "policyState": {
+          "current": {
+            "standardDayStart": "07:30",
+            "standardDayEnd": "16:00",
+            "unpaidBreakMinutes": 30,
+            "breakWindowStart": "12:00",
+            "breakWindowEnd": "12:30",
+            "standardPaidHours": 8,
+            "weekdayOvertimeMultiplier": 1.5
+          },
+          "prior": null,
+          "effectiveFrom": null,
+          "scheduled": null
+        },
+        "invoicing": {
+          "paymentRunMode": "recurring_timeframe",
+          "recurringRunStartDay": "monday",
+          "recurringRunEndDay": "sunday",
+          "paymentRunHistory": [
+            {
+              "paymentRunMode": "date_ranges",
+              "ranges": [
+                {
+                  "startDay": 1,
+                  "endDay": 15
+                },
+                {
+                  "startDay": 16,
+                  "endDay": 31
+                }
+              ],
+              "recurringRunStartDay": "monday",
+              "recurringRunEndDay": "sunday",
+              "recordedAtDayKey": "2026-02-10"
+            }
+          ]
+        },
+        "range": {
+          "startDayKey": "2026-02-01",
+          "endDayKey": "2026-02-15"
+        },
+        "timeZone": "Europe/London",
+        "bookingsCoverFromDayKey": "",
+        "nowMs": 1772020800000
+      },
+      "expected": {
+        "weeks": [
+          {
+            "userId": "jo",
+            "personName": "Jo Lee",
+            "role": "Operative",
+            "trade": "General",
+            "weekStart": "2026-01-26T00:00:00.000Z",
+            "weekEnd": "2026-02-01T00:00:00.000Z",
+            "override": {
+              "approvedAt": "2026-02-21T09:00:00.000Z",
+              "approvedByUserId": "mgr",
+              "approvedByName": "Pat Hall",
+              "selfSigned": false,
+              "lines": [],
+              "priceWork": [],
+              "expenses": []
+            },
+            "evidenceCounts": {}
+          },
+          {
+            "userId": "jo",
+            "personName": "Jo Lee",
+            "role": "Operative",
+            "trade": "General",
+            "weekStart": "2026-02-02T00:00:00.000Z",
+            "weekEnd": "2026-02-08T00:00:00.000Z",
+            "override": {
+              "approvedAt": "2026-02-21T09:00:00.000Z",
+              "approvedByUserId": "mgr",
+              "approvedByName": "Pat Hall",
+              "selfSigned": false,
+              "lines": [],
+              "priceWork": [],
+              "expenses": []
+            },
+            "evidenceCounts": {}
+          },
+          {
+            "userId": "jo",
+            "personName": "Jo Lee",
+            "role": "Operative",
+            "trade": "General",
+            "weekStart": "2026-02-09T00:00:00.000Z",
+            "weekEnd": "2026-02-15T00:00:00.000Z",
+            "override": {
+              "approvedAt": "2026-02-21T09:00:00.000Z",
+              "approvedByUserId": "mgr",
+              "approvedByName": "Pat Hall",
+              "selfSigned": false,
+              "lines": [],
+              "priceWork": [],
+              "expenses": []
+            },
+            "evidenceCounts": {}
+          }
+        ],
+        "sheets": [
+          {
+            "personId": "jo",
+            "startDayKey": "2026-01-26",
+            "endDayKey": "2026-02-01",
+            "sheet": {
+              "weeklyReportOverride": {
+                "approvedAt": "2026-02-21T09:00:00.000Z",
+                "approvedByUserId": "mgr",
+                "approvedByName": "Pat Hall",
+                "selfSigned": false,
+                "lines": [],
+                "priceWork": [],
+                "expenses": []
+              },
+              "payrollLineReviews": {},
+              "extraEntryReviews": null,
+              "priceWorkEntries": [],
+              "expenseEntries": [],
+              "managerSignedAt": "2026-02-21T09:00:00.000Z"
+            },
+            "status": {
+              "operativeSignedAtMs": 1771610400000,
+              "operativeSignedByName": "Jo Lee",
+              "operativeSignatureImageBase64": "",
+              "managerSignedAtMs": 1771664400000,
+              "managerSignedByName": "Pat Hall",
+              "managerSignedByUserId": "mgr",
+              "managerSignatureImageBase64": "",
+              "exportedAtMs": null
+            },
+            "change": {
+              "reopened": false,
+              "waitingFor": null,
+              "changed": false,
+              "exported": false,
+              "snapshotGapOnly": false,
+              "lateExtrasWaiting": false,
+              "bookingsChanged": false,
+              "changedBookingIds": [],
+              "addedBookingIds": [],
+              "removedBookingIds": [],
+              "snapshotGapBookingIds": [],
+              "payChangedBookingIds": [],
+              "payChangeMarked": null
+            },
+            "payrollLines": [],
+            "entryFingerprints": {},
+            "revision": 0
+          },
+          {
+            "personId": "jo",
+            "startDayKey": "2026-02-02",
+            "endDayKey": "2026-02-08",
+            "sheet": {
+              "weeklyReportOverride": {
+                "approvedAt": "2026-02-21T09:00:00.000Z",
+                "approvedByUserId": "mgr",
+                "approvedByName": "Pat Hall",
+                "selfSigned": false,
+                "lines": [],
+                "priceWork": [],
+                "expenses": []
+              },
+              "payrollLineReviews": {},
+              "extraEntryReviews": null,
+              "priceWorkEntries": [],
+              "expenseEntries": [],
+              "managerSignedAt": "2026-02-21T09:00:00.000Z"
+            },
+            "status": {
+              "operativeSignedAtMs": 1771610400000,
+              "operativeSignedByName": "Jo Lee",
+              "operativeSignatureImageBase64": "",
+              "managerSignedAtMs": 1771664400000,
+              "managerSignedByName": "Pat Hall",
+              "managerSignedByUserId": "mgr",
+              "managerSignatureImageBase64": "",
+              "exportedAtMs": null
+            },
+            "change": {
+              "reopened": false,
+              "waitingFor": null,
+              "changed": false,
+              "exported": false,
+              "snapshotGapOnly": false,
+              "lateExtrasWaiting": false,
+              "bookingsChanged": false,
+              "changedBookingIds": [],
+              "addedBookingIds": [],
+              "removedBookingIds": [],
+              "snapshotGapBookingIds": [],
+              "payChangedBookingIds": [],
+              "payChangeMarked": null
+            },
+            "payrollLines": [
+              {
+                "id": "op-b2026-02-02-normal",
+                "jobNumber": "J-1",
+                "projectName": "Station Rd",
+                "details": "FULL DAY",
+                "paidHours": 8,
+                "payrollBasis": "dayRate",
+                "dayRate": 200,
+                "hourlyRate": null,
+                "standardDayHours": 8,
+                "bookingPaidHours": 8,
+                "bookingOvertimeHours": 0,
+                "amount": 200,
+                "isPayeDay": false,
+                "isOvertimeLine": false,
+                "hasRate": true,
+                "bookingId": "op-b2026-02-02",
+                "bookingFingerprint": "2026-02-02|FULL DAY|||||confirmed",
+                "bookingCollection": "bookings",
+                "dayKey": "2026-02-02",
+                "isOverlapping": false,
+                "bookingHasOvertimeLine": false,
+                "date": "2026-02-02T00:00:00.000Z",
+                "bookingCreatedAt": "2026-01-20T09:00:00.000Z",
+                "bookingUpdatedAt": "2026-01-20T09:00:00.000Z"
+              }
+            ],
+            "entryFingerprints": {},
+            "revision": 0
+          },
+          {
+            "personId": "jo",
+            "startDayKey": "2026-02-09",
+            "endDayKey": "2026-02-15",
+            "sheet": {
+              "weeklyReportOverride": {
+                "approvedAt": "2026-02-21T09:00:00.000Z",
+                "approvedByUserId": "mgr",
+                "approvedByName": "Pat Hall",
+                "selfSigned": false,
+                "lines": [],
+                "priceWork": [],
+                "expenses": []
+              },
+              "payrollLineReviews": {},
+              "extraEntryReviews": null,
+              "priceWorkEntries": [],
+              "expenseEntries": [],
+              "managerSignedAt": "2026-02-21T09:00:00.000Z"
+            },
+            "status": {
+              "operativeSignedAtMs": 1771610400000,
+              "operativeSignedByName": "Jo Lee",
+              "operativeSignatureImageBase64": "",
+              "managerSignedAtMs": 1771664400000,
+              "managerSignedByName": "Pat Hall",
+              "managerSignedByUserId": "mgr",
+              "managerSignatureImageBase64": "",
+              "exportedAtMs": null
+            },
+            "change": {
+              "reopened": false,
+              "waitingFor": null,
+              "changed": false,
+              "exported": false,
+              "snapshotGapOnly": false,
+              "lateExtrasWaiting": false,
+              "bookingsChanged": false,
+              "changedBookingIds": [],
+              "addedBookingIds": [],
+              "removedBookingIds": [],
+              "snapshotGapBookingIds": [],
+              "payChangedBookingIds": [],
+              "payChangeMarked": null
+            },
+            "payrollLines": [
+              {
+                "id": "op-b2026-02-10-normal",
+                "jobNumber": "J-1",
+                "projectName": "Station Rd",
+                "details": "FULL DAY",
+                "paidHours": 8,
+                "payrollBasis": "dayRate",
+                "dayRate": 200,
+                "hourlyRate": null,
+                "standardDayHours": 8,
+                "bookingPaidHours": 8,
+                "bookingOvertimeHours": 0,
+                "amount": 200,
+                "isPayeDay": false,
+                "isOvertimeLine": false,
+                "hasRate": true,
+                "bookingId": "op-b2026-02-10",
+                "bookingFingerprint": "2026-02-10|FULL DAY|||||confirmed",
+                "bookingCollection": "bookings",
+                "dayKey": "2026-02-10",
+                "isOverlapping": false,
+                "bookingHasOvertimeLine": false,
+                "date": "2026-02-10T00:00:00.000Z",
+                "bookingCreatedAt": "2026-01-20T09:00:00.000Z",
+                "bookingUpdatedAt": "2026-01-20T09:00:00.000Z"
+              },
+              {
+                "id": "op-b2026-02-12-normal",
+                "jobNumber": "J-1",
+                "projectName": "Station Rd",
+                "details": "FULL DAY",
+                "paidHours": 8,
+                "payrollBasis": "dayRate",
+                "dayRate": 200,
+                "hourlyRate": null,
+                "standardDayHours": 8,
+                "bookingPaidHours": 8,
+                "bookingOvertimeHours": 0,
+                "amount": 200,
+                "isPayeDay": false,
+                "isOvertimeLine": false,
+                "hasRate": true,
+                "bookingId": "op-b2026-02-12",
+                "bookingFingerprint": "2026-02-12|FULL DAY|||||confirmed",
+                "bookingCollection": "bookings",
+                "dayKey": "2026-02-12",
+                "isOverlapping": false,
+                "bookingHasOvertimeLine": false,
+                "date": "2026-02-12T00:00:00.000Z",
+                "bookingCreatedAt": "2026-01-20T09:00:00.000Z",
+                "bookingUpdatedAt": "2026-01-20T09:00:00.000Z"
+              }
+            ],
+            "entryFingerprints": {},
+            "revision": 0
+          }
+        ]
+      }
+    },
+    {
+      "function": "payrunSnapshotRows",
+      "name": "no run is waited for that a stored sheet took the place of",
+      "input": {
+        "roster": [
+          {
+            "id": "jo",
+            "firstName": "Jo",
+            "surname": "Lee",
+            "email": "jo@site.test",
+            "role": "operative",
+            "operativeMode": true,
+            "passwordSet": true,
+            "isActive": true,
+            "employmentType": "self_employed",
+            "payBasis": "day",
+            "dayRate": 200,
+            "timesheetSelfSigned": false
+          }
+        ],
+        "organization": {
+          "invoicing": {
+            "paymentRunMode": "date_ranges",
+            "ranges": [
+              {
+                "startDay": 1,
+                "endDay": 15
+              },
+              {
+                "startDay": 16,
+                "endDay": 31
+              }
+            ],
+            "paymentRunDateRanges": [
+              {
+                "startDay": 1,
+                "endDay": 15
+              },
+              {
+                "startDay": 16,
+                "endDay": 31
+              }
+            ],
+            "paymentRunHistory": [
+              {
+                "paymentRunMode": "date_ranges",
+                "ranges": [
+                  {
+                    "startDay": 1,
+                    "endDay": 10
+                  },
+                  {
+                    "startDay": 11,
+                    "endDay": 31
+                  }
+                ],
+                "recurringRunStartDay": "monday",
+                "recurringRunEndDay": "sunday",
+                "recordedAtDayKey": "2026-02-12"
+              }
+            ]
+          }
+        },
+        "period": {
+          "start": "2026-02-01",
+          "end": "2026-02-15"
+        },
+        "timeZone": "Europe/London",
+        "sheets": [
+          {
+            "userId": "jo",
+            "startDayKey": "2026-02-01",
+            "endDayKey": "2026-02-10",
+            "status": {
+              "operativeSignedAtMs": 1771610400000,
+              "operativeSignedByName": "Jo Lee",
+              "operativeSignatureImageBase64": "c2ln",
+              "managerSignedAtMs": 1771664400000,
+              "managerSignedByName": "Pat Hall",
+              "managerSignedByUserId": "mgr",
+              "managerSignatureImageBase64": "bWdy",
+              "exportedAtMs": null
+            },
+            "documentId": "timesheet_jo_1769904000",
+            "signedOff": true
+          },
+          {
+            "userId": "jo",
+            "startDayKey": "2026-02-11",
+            "endDayKey": "2026-02-15",
+            "status": {
+              "operativeSignedAtMs": 1771610400000,
+              "operativeSignedByName": "Jo Lee",
+              "operativeSignatureImageBase64": "c2ln",
+              "managerSignedAtMs": 1771664400000,
+              "managerSignedByName": "Pat Hall",
+              "managerSignedByUserId": "mgr",
+              "managerSignatureImageBase64": "bWdy",
+              "exportedAtMs": null
+            },
+            "documentId": "timesheet_jo_1770768000",
+            "signedOff": true
+          }
+        ]
+      },
+      "expected": [
+        {
+          "personId": "jo",
+          "name": "Jo Lee",
+          "level": "operative",
+          "levelLabel": "Operative",
+          "employment": "selfEmployed",
+          "employmentLabel": "Self-employed",
+          "employmentNote": "",
+          "active": true,
+          "cells": {
+            "timesheet": {
+              "state": "signed",
+              "label": "Signed · 2 of 2 signed",
+              "tone": "good",
+              "link": {
+                "kind": "timesheet",
+                "scope": "users",
+                "personId": "jo",
+                "start": "2026-02-01",
+                "end": "2026-02-10",
+                "documentId": "timesheet_jo_1769904000"
+              }
+            },
+            "overtime": {
+              "state": "notApplicable",
+              "label": "Self Employed",
+              "tone": "blocked",
+              "link": null
+            },
+            "expenses": {
+              "state": "notApplicable",
+              "label": "Self Employed",
+              "tone": "blocked",
+              "link": null
+            },
+            "priceWork": {
+              "state": "notApplicable",
+              "label": "Self Employed",
+              "tone": "blocked",
+              "link": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "function": "timesheetSignOffReminderRecipients",
+      "name": "the sheets that end in the run",
+      "input": {
+        "payRun": {
+          "startDayKey": "2026-02-01",
+          "endDayKey": "2026-02-15"
+        },
+        "timeZone": "Europe/London",
+        "sheets": [
+          {
+            "documentId": "timesheet_jo_1769904000",
+            "data": {
+              "userId": "jo",
+              "weekStart": "2026-02-01T00:00:00.000Z",
+              "weekEnd": "2026-02-10T00:00:00.000Z",
+              "weekStartKey": "2026-02-01",
+              "weekEndKey": "2026-02-10",
+              "operativeSignedAt": "2026-02-20T18:00:00.000Z",
+              "operativeSignedByName": "Jo Lee",
+              "operativeSignatureImageBase64": "c2ln",
+              "expenseEntries": [
+                {
+                  "id": "e-2026-02-01-2026-02-10",
+                  "title": "Parking",
+                  "details": "",
+                  "jobNumber": "J-1",
+                  "amount": 10,
+                  "date": "2026-02-10T00:00:00.000Z"
+                }
+              ]
+            }
+          },
+          {
+            "documentId": "timesheet_jo_1770768000",
+            "data": {
+              "userId": "jo",
+              "weekStart": "2026-02-11T00:00:00.000Z",
+              "weekEnd": "2026-02-15T00:00:00.000Z",
+              "weekStartKey": "2026-02-11",
+              "weekEndKey": "2026-02-15",
+              "operativeSignedAt": "2026-02-20T18:00:00.000Z",
+              "operativeSignedByName": "Jo Lee",
+              "operativeSignatureImageBase64": "c2ln",
+              "expenseEntries": [
+                {
+                  "id": "e-2026-02-11-2026-02-15",
+                  "title": "Parking",
+                  "details": "",
+                  "jobNumber": "J-1",
+                  "amount": 25,
+                  "date": "2026-02-15T00:00:00.000Z"
+                }
+              ]
+            }
+          }
+        ],
+        "roster": [
+          {
+            "id": "jo",
+            "email": "jo@site.test",
+            "isActive": true,
+            "passwordSet": true,
+            "ghost": false,
+            "formerUserIds": [],
+            "sameEmailUserIds": [],
+            "assignedManagerUserIds": [
+              "pat"
+            ],
+            "assignedManagerUserId": null,
+            "hasNoLineManager": false,
+            "employmentType": null,
+            "employmentTypeTransitionFrom": null,
+            "employmentTypeEffectiveAt": null,
+            "displayName": "Jo Lee",
+            "role": {
+              "isSuperAdmin": false,
+              "isAdmin": false,
+              "isManager": false,
+              "isOperativeMode": true
+            },
+            "organizationSuperAdmin": false,
+            "annualLeaveSelfBook": null,
+            "timesheetSelfSign": null,
+            "operativeMode": true,
+            "adminAccess": null,
+            "isSuperAdmin": null,
+            "permissions": {
+              "annualLeaveSelfBook": null,
+              "timesheetSelfSign": null,
+              "operativeMode": null,
+              "adminAccess": null,
+              "isSuperAdmin": null
+            }
+          },
+          {
+            "id": "pat",
+            "email": "pat@site.test",
+            "isActive": true,
+            "passwordSet": true,
+            "ghost": false,
+            "formerUserIds": [],
+            "sameEmailUserIds": [],
+            "assignedManagerUserIds": [],
+            "assignedManagerUserId": null,
+            "hasNoLineManager": false,
+            "employmentType": null,
+            "employmentTypeTransitionFrom": null,
+            "employmentTypeEffectiveAt": null,
+            "displayName": "Pat Hall",
+            "role": {
+              "isSuperAdmin": false,
+              "isAdmin": false,
+              "isManager": true,
+              "isOperativeMode": false
+            },
+            "organizationSuperAdmin": false,
+            "annualLeaveSelfBook": null,
+            "timesheetSelfSign": null,
+            "operativeMode": null,
+            "adminAccess": null,
+            "isSuperAdmin": null,
+            "permissions": {
+              "annualLeaveSelfBook": null,
+              "timesheetSelfSign": null,
+              "operativeMode": null,
+              "adminAccess": null,
+              "isSuperAdmin": null
+            }
+          }
+        ]
+      },
+      "expected": [
+        {
+          "userId": "pat",
+          "count": 2,
+          "names": [
+            "Jo Lee"
+          ],
+          "personIds": [
+            "jo",
+            "jo"
+          ]
         }
       ]
     },
