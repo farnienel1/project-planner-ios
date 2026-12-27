@@ -288,6 +288,17 @@ final class EditBookingUnchangedSaveTests: XCTestCase {
             XCTAssertEqual(try hours(untouched, start, end, breakIncluded: false), [4, 4], "a half is paid the same without its break")
             XCTAssertEqual(try hours(.customHours, start, end), [asCustom, asCustom], "what the sheet showed")
             XCTAssertEqual(slot(start, "17:00", openedTimes: (start: start, end: end)), .customHours)
+            // The tile under the header says the same hours as the header.
+            let tiles = CanonicalBusinessEngine.bookingHoursTiles(
+                on: monday, timeSlot: untouched.rawValue, start: start, end: end, isBreakRemoved: false, fallbackPolicy: policy
+            )
+            XCTAssertEqual(tiles.map(\.value), ["4"])
+            // A manager's own booking comes to a timesheet as custom hours and names its half here.
+            let manager = OperativeCustomHoursSheet.openedOnItsHalf(
+                OperativeDayBookingChoice(timeSlot: .customHours, workStartTime: start, workEndTime: end),
+                stored: stored, on: monday, policy: policy
+            )
+            XCTAssertEqual(manager.timeSlot, stored)
         }
         // A Full day and Custom are asked as the times on screen, as before.
         XCTAssertEqual(OperativeCustomHoursSheet.figuresSlot(saved: .fullDay), .customHours)
@@ -307,7 +318,7 @@ final class EditBookingUnchangedSaveTests: XCTestCase {
         let body = String(sheet[start.lowerBound..<end.lowerBound])
         XCTAssertFalse(body.contains("timeSlot: .customHours"))
         XCTAssertFalse(body.contains("CUSTOM_HOURS"))
-        XCTAssertEqual(body.components(separatedBy: "timeSlot: figuresSlot").count - 1, 5)
+        XCTAssertEqual(body.components(separatedBy: "timeSlot: figuresSlot").count - 1, 6)
         XCTAssertEqual(body.components(separatedBy: "\"\\(figuresSlot.rawValue)|").count - 1, 2, "the figures are asked again when the slot changes")
         XCTAssertTrue(try source("Views/TimesheetManagerReviewSupport.swift").contains("OperativeCustomHoursSheet.untouchedHalf(of: initialChoice"))
     }

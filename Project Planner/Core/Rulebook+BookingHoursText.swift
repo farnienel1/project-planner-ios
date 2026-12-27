@@ -167,6 +167,7 @@ extension CanonicalBusinessEngine {
     /// it, overtime). `[]` when nothing answered.
     nonisolated static func bookingHoursTiles(
         on date: Date,
+        timeSlot: String = "CUSTOM_HOURS",
         start: String,
         end: String,
         isBreakRemoved: Bool,
@@ -176,7 +177,7 @@ extension CanonicalBusinessEngine {
     ) -> [RulebookBookingHoursTile] {
         guard let policy = dayPolicyArgument(fallbackPolicy: fallbackPolicy, timeZone: timeZone) else { return [] }
         var booking: [String: Any] = [
-            "timeSlot": "CUSTOM_HOURS", "workStartTime": start, "workEndTime": end, "isBreakRemoved": isBreakRemoved,
+            "timeSlot": timeSlot, "workStartTime": start, "workEndTime": end, "isBreakRemoved": isBreakRemoved,
         ]
         if let otMultiplierOverride { booking["otMultiplierOverride"] = otMultiplierOverride }
         let rows = memoCallJSON("bookingHoursTiles", arguments: [policy, bookingDayKey(date), booking, timeZone]) as? [Any] ?? []

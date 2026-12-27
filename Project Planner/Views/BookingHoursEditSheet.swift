@@ -1182,6 +1182,7 @@ struct OperativeCustomHoursSheet: View {
     private func glanceStats(_ bd: BookingEditHoursBreakdown) -> [PPStatItem] {
         let tiles = CanonicalBusinessEngine.bookingHoursTiles(
             on: rulebookDay,
+            timeSlot: figuresSlot.rawValue,
             start: startText,
             end: endText,
             isBreakRemoved: !breakIncluded,
