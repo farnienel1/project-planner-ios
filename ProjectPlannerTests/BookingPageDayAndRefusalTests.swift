@@ -75,6 +75,11 @@ final class BookingPageDayAndRefusalTests: XCTestCase {
             said("TEST-Bob: \(OfflinePolicy.onlineOnlyMessage)", ["TEST-Ann"]),
             "TEST-Bob: \(OfflinePolicy.onlineOnlyMessage). Already saved: TEST-Ann. The rest were not saved."
         )
+        // A Replace without an answer may have gone through: only what is known is said.
+        XCTAssertEqual(
+            said("TEST-Bob: \(BookingReplaceMessages.notConfirmed)", ["TEST-Ann"]),
+            "TEST-Bob: \(BookingReplaceMessages.notConfirmed) Already saved: TEST-Ann."
+        )
     }
 
     /// One saved and one refused: with both still in the group the next press was stopped by the saved one's own new
