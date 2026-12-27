@@ -187,6 +187,7 @@ extension CanonicalBusinessEngine {
     /// deducted 11:30–12:00", "15 mins deducted (11:30–11:45 covered)"; nil when nothing comes off.
     nonisolated static func bookingBreakDeductionText(
         on date: Date,
+        timeSlot: String = "CUSTOM_HOURS",
         start: String,
         end: String,
         isBreakRemoved: Bool,
@@ -195,7 +196,7 @@ extension CanonicalBusinessEngine {
     ) -> String? {
         guard let policy = dayPolicyArgument(fallbackPolicy: fallbackPolicy, timeZone: timeZone) else { return nil }
         let booking: [String: Any] = [
-            "timeSlot": "CUSTOM_HOURS", "workStartTime": start, "workEndTime": end, "isBreakRemoved": isBreakRemoved,
+            "timeSlot": timeSlot, "workStartTime": start, "workEndTime": end, "isBreakRemoved": isBreakRemoved,
         ]
         return memoCallJSON("bookingBreakDeductionText", arguments: [policy, bookingDayKey(date), booking, timeZone]) as? String
     }

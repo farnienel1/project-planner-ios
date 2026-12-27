@@ -687,7 +687,14 @@ struct TimesheetPayrollLineEditHoursSheet: View {
             onCancel: { dismiss() }
         )
         .withAmountPreview(allowsOvernight: true) { start, end, breakRemoved, otMult in
-            edit(start, end, breakRemoved, otMult).amounts.map { OrgMoney.format($0.total) }
+            let priced = edit(start, end, breakRemoved, otMult)
+            // An AM or PM whose times nobody changed stays that half on Save, so its amount is its line's own, as on the
+            // website (`bookingLinesAmount`; a half has no overtime line).
+            let opened = OperativeCustomHoursSheet.openingTimes(policy: policy, referenceDay: row.date, initialChoice: initialChoice)
+            if OperativeCustomHoursSheet.untouchedHalf(of: initialChoice, openedTimes: opened, start: start, end: end) != nil {
+                return OrgMoney.format((priced.standardLine ?? row).amount)
+            }
+            return priced.amounts.map { OrgMoney.format($0.total) }
         }
         // RULEBOOK 1.72.0 §8: "Save to booking" and `TIMESHEET_REVIEW_EDIT_BOOKING_NOTE`.
         .withSaveToBooking(title: "Save to booking", note: CanonicalBusinessEngine.timesheetReviewEditBookingNote)

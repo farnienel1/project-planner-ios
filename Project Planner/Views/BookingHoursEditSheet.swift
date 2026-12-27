@@ -594,6 +594,9 @@ struct OperativeCustomHoursSheet: View {
     /// `TIMESHEET_REVIEW_EDIT_BOOKING_NOTE`). Nil elsewhere (the usual title, no note).
     var saveTitleOverride: String? = nil
     var saveNote: String? = nil
+    /// Save writes to the stored booking itself, so an AM or PM whose times nobody changed stays that half
+    /// (`untouchedHalf`). Set with `withSaveToBooking`.
+    var keepsUntouchedHalf: Bool = false
     /// Owner 23 Nov ("Full day can't be chosen when editing a booking"): the slot the edited booking stores. Set with
     /// `withSlotChoice`; the sheet then shows the slots `CanonicalBusinessEngine.slotOffered` allows on the day (Full day
     /// and Custom Monday–Friday, Custom on Saturday and Sunday, a stored AM / PM keeps its own) and saves a named slot
@@ -624,6 +627,8 @@ struct OperativeCustomHoursSheet: View {
     @State private var otRate: Double?
     /// The rate the sheet opened with, so an untouched older rate outside the 1–3 steps is never refused or rewritten.
     private let initialOtRate: Double?
+    /// The start and finish the sheet opened on.
+    private let openedTimes: (start: String, end: String)
     @State private var errorMessage: String?
     @State private var timeValidationBanner: String?
     @State private var bannerDismissTask: Task<Void, Never>?
@@ -745,6 +750,10 @@ struct OperativeCustomHoursSheet: View {
         _breakIncluded = State(initialValue: included)
         _otRate = State(initialValue: otm)
         initialOtRate = otm
+        openedTimes = (
+            BookingHMTimePickerSupport.format(hour: startHM.0, minute: startHM.1),
+            BookingHMTimePickerSupport.format(hour: endHM.0, minute: endHM.1)
+        )
     }
 
     /// The start and finish the sheet opens on: the booking's own clock times exactly as stored (the wheels draw the
@@ -799,26 +808,54 @@ struct OperativeCustomHoursSheet: View {
         )
     }
 
-    /// `choice` for a stored AM or PM booking with no times of its own: it opens on its own half of its day, as on the
-    /// website (`editSlotOpenedTimes`), not on the whole day. Every other choice as it is.
+    /// `choice` for a stored AM or PM booking: it names its half, and one with no times of its own opens on that half of
+    /// its day, as on the website (`editSlotOpenedTimes`), not on the whole day. Every other choice as it is.
     static func openedOnItsHalf(
         _ choice: OperativeDayBookingChoice, stored: TimeSlot, on day: Date, policy: OrgPayrollTimePolicy
     ) -> OperativeDayBookingChoice {
         let hasOwnTimes = [choice.workStartTime, choice.workEndTime].allSatisfy {
             !($0 ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
-        guard stored == .morning || stored == .afternoon, !hasOwnTimes,
+        guard stored == .morning || stored == .afternoon else { return choice }
+        var opened = choice
+        opened.timeSlot = stored
+        guard !hasOwnTimes,
               let half = CanonicalBusinessEngine.editSlotOpenedTimes(
                   storedTimeSlot: stored.rawValue,
                   workStartTime: nil,
                   workEndTime: nil,
                   on: day,
                   fallbackPolicy: policy
-              ) else { return choice }
-        var opened = choice
+              ) else { return opened }
         opened.workStartTime = half.start
         opened.workEndTime = half.end
         return opened
+    }
+
+    /// The stored AM or PM that a Save to the booking leaves as it is: the half `choice` names, while the times are the
+    /// ones the sheet opened on (`timesheetReviewBookingEditWrites`: only other times make it custom hours, a changed
+    /// break does not). Nil for everything else.
+    static func untouchedHalf(
+        of choice: OperativeDayBookingChoice?, openedTimes: (start: String, end: String), start: String, end: String
+    ) -> TimeSlot? {
+        guard let slot = choice?.timeSlot, slot == .morning || slot == .afternoon,
+              openedTimes.start == start, openedTimes.end == end else { return nil }
+        return slot
+    }
+
+    /// The slot the figures on screen are asked with, for the slot a Save leaves: an AM or PM is paid as its half,
+    /// whatever its times or break. A Full day and Custom are asked as the times on screen.
+    static func figuresSlot(saved: TimeSlot?) -> TimeSlot {
+        guard let saved, saved == .morning || saved == .afternoon else { return .customHours }
+        return saved
+    }
+
+    private var figuresSlot: TimeSlot {
+        if onSaveNamedSlot != nil { return Self.figuresSlot(saved: currentSlot) }
+        guard keepsUntouchedHalf else { return .customHours }
+        return Self.figuresSlot(
+            saved: Self.untouchedHalf(of: initialChoice, openedTimes: openedTimes, start: startText, end: endText)
+        )
     }
 
     /// An older booking that runs past midnight (22:00–06:00) is saved as it is while its times stay the ones the sheet
@@ -869,7 +906,7 @@ struct OperativeCustomHoursSheet: View {
         return otRate
     }
 
-    /// `overtimeRateControl` for the times on screen (the booking's day, custom hours).
+    /// `overtimeRateControl` for the times on screen (the booking's day, `figuresSlot`).
     private var overtimeRateControl: OvertimeRateControl? {
         CanonicalBusinessEngine.overtimeRateControl(
             OvertimeBookingInput(
@@ -877,7 +914,7 @@ struct OperativeCustomHoursSheet: View {
                 collection: "bookings",
                 personId: "",
                 dayKey: CanonicalBusinessEngine.bookingDayKey(rulebookDay),
-                timeSlot: "CUSTOM_HOURS",
+                timeSlot: figuresSlot.rawValue,
                 workStartTime: startText,
                 workEndTime: endText,
                 isBreakRemoved: !breakIncluded,
@@ -913,7 +950,7 @@ struct OperativeCustomHoursSheet: View {
 
     private var probeBooking: Booking {
         OperativeDayBookingChoice(
-            timeSlot: .customHours,
+            timeSlot: figuresSlot,
             workStartTime: startText,
             workEndTime: endText,
             isBreakRemoved: !breakIncluded,
@@ -973,7 +1010,8 @@ struct OperativeCustomHoursSheet: View {
     /// RULEBOOK 1.39.0 `bookingBreakDeductionText` for the times on screen (`payrollHoursResult.unpaidBreakHours`).
     private var bookingBreakDeduction: String? {
         CanonicalBusinessEngine.bookingBreakDeductionText(
-            on: rulebookDay, start: startText, end: endText, isBreakRemoved: !breakIncluded, fallbackPolicy: policy
+            on: rulebookDay, timeSlot: figuresSlot.rawValue, start: startText, end: endText,
+            isBreakRemoved: !breakIncluded, fallbackPolicy: policy
         )
     }
 
@@ -1315,6 +1353,7 @@ struct OperativeCustomHoursSheet: View {
         var copy = self
         copy.saveTitleOverride = title
         copy.saveNote = note
+        copy.keepsUntouchedHalf = true
         return copy
     }
 
@@ -1761,7 +1800,7 @@ struct OperativeCustomHoursSheet: View {
 
     /// What the per-rate figures depend on; they are re-run only when it changes (memoised, never per redraw).
     private var rateFiguresInput: String {
-        "\(startText)|\(endText)|\(breakIncluded)|\(allowsOtMultiplierOverride)"
+        "\(figuresSlot.rawValue)|\(startText)|\(endText)|\(breakIncluded)|\(allowsOtMultiplierOverride)"
     }
 
     /// Re-runs the existing probe (`OperativeDayBookingChoice.bookingProbe` → `PayrollHoursEngine.compute`, the
@@ -1776,7 +1815,7 @@ struct OperativeCustomHoursSheet: View {
         var out: [Double?: OvertimeRateFigure] = [:]
         for rate in rates {
             let probe = OperativeDayBookingChoice(
-                timeSlot: .customHours,
+                timeSlot: figuresSlot,
                 workStartTime: startText,
                 workEndTime: endText,
                 isBreakRemoved: !breakIncluded,
@@ -1886,7 +1925,7 @@ struct OperativeCustomHoursSheet: View {
 
     /// What the weekend rows depend on; they are recomputed only when it changes.
     private var weekendBreakdownInput: String {
-        "\(startText)|\(endText)|\(breakIncluded)|\(otRate.map { String($0) } ?? "org")"
+        "\(figuresSlot.rawValue)|\(startText)|\(endText)|\(breakIncluded)|\(otRate.map { String($0) } ?? "org")"
     }
 
     /// RULEBOOK 1.62.0 §4.3 `bookingHoursBreakdownDays`: "How the hours add up" for every booked day (not when the times
@@ -1900,6 +1939,7 @@ struct OperativeCustomHoursSheet: View {
         }
         hoursBreakdown = CanonicalBusinessEngine.hoursBreakdown(
             on: noteDays,
+            timeSlot: figuresSlot.rawValue,
             start: startText,
             end: endText,
             isBreakRemoved: !breakIncluded,
