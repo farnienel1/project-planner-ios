@@ -98,6 +98,24 @@ final class Audit3LeaveWarningsTests: XCTestCase {
         XCTAssertTrue(try source("Core/WarningResolutionStore.swift").contains("Task { @MainActor in onRefused?() }"))
     }
 
+    // MARK: "Do the days fit" is only asked of figures that have loaded
+
+    func testDaysAreCheckedOnlyAgainstLoadedFigures() throws {
+        let view = try source("Views/HolidayView.swift")
+        func body(_ start: String) throws -> Substring {
+            let from = try XCTUnwrap(view.range(of: start), start)
+            let to = try XCTUnwrap(view.range(of: "\n    }\n", range: from.upperBound..<view.endIndex), start)
+            return view[from.lowerBound..<to.lowerBound]
+        }
+        XCTAssertTrue(try body("private var annualLeaveSummary: ").contains("leaveFiguresLoaded(for: u) else { return nil }"))
+        XCTAssertTrue(try body("private func allowanceViolationForProposedSelection(").contains("leaveFiguresLoaded(for: u) else { return nil }"), "no warning yet")
+        XCTAssertTrue(view.contains("return leaveFiguresWaitMessage(for: u) ?? AnnualLeavePolicy.slotIncreaseRefusal("))
+        // Not a dead end: a failed read, or no signal, never waits, and a list opened before the company asks again.
+        let wait = try body("private func leaveFiguresWaitMessage(")
+        XCTAssertTrue(wait.contains("guard smartCache.isOnline, !leaveFiguresLoaded(for: u), !adjustmentsModel.failed(for: ownerIds) else { return nil }"))
+        XCTAssertTrue(wait.contains("adjustmentsModel.listen(backend: firebaseBackend, userIds: adjustmentUserIds)"))
+    }
+
     // MARK: Changing the day part of one's own leave (RULEBOOK 1.198.0)
 
     func testAHalfDayOpensTheEditorOnlyWhereTheRulebookAllowsIt() throws {

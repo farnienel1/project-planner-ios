@@ -113,11 +113,9 @@ struct HolidayView: View {
     }
 
     private var annualLeaveSummary: AnnualLeaveUsageSummary? {
-        guard let u = holidayProfileUser else { return nil }
-        // Review r306 #2 / #9: no figure until the pay record and the adjustments have loaded.
+        guard let u = holidayProfileUser, leaveFiguresLoaded(for: u) else { return nil }
         let ownerIds = RulebookPeople.ownerIds(for: u, users: userStore.organizationUsers)
         let employment = employmentModel.employment(for: u, backend: firebaseBackend)
-        guard employment.ready, adjustmentsModel.isLoaded(for: ownerIds) else { return nil }
         let oid = currentOperative?.id
         let org = firebaseBackend.currentOrganization?.settings.annualLeaveDefaults ?? .default
         return AnnualLeavePolicy.usageSummary(
@@ -140,6 +138,21 @@ struct HolidayView: View {
             employment: employment.employment,
             adjustments: adjustmentsModel.rows(for: ownerIds)
         )
+    }
+
+    /// Review r306 #2 / #9: no figure, and no check against one, until the pay record and the adjustments have loaded.
+    private func leaveFiguresLoaded(for u: AppUser) -> Bool {
+        employmentModel.employment(for: u, backend: firebaseBackend).ready
+            && adjustmentsModel.isLoaded(for: RulebookPeople.ownerIds(for: u, users: userStore.organizationUsers))
+    }
+
+    /// Why a longer day cannot be checked yet, else nil. As the website's "Save change": it waits while the figures load,
+    /// never for a read that failed (or without a signal), when it is checked against what is known.
+    private func leaveFiguresWaitMessage(for u: AppUser) -> String? {
+        let ownerIds = RulebookPeople.ownerIds(for: u, users: userStore.organizationUsers)
+        guard smartCache.isOnline, !leaveFiguresLoaded(for: u), !adjustmentsModel.failed(for: ownerIds) else { return nil }
+        adjustmentsModel.listen(backend: firebaseBackend, userIds: adjustmentUserIds)
+        return "Your annual leave figures are still loading. Try again in a moment."
     }
 
     /// The same figures as `annualLeaveSummary` for the checks of what fits in them (`leaveSlotIncreaseCheck`,
@@ -500,7 +513,7 @@ struct HolidayView: View {
                     Task {
                         let slotViolation: String? = await MainActor.run {
                             guard let u = holidayProfileUser else { return nil }
-                            return AnnualLeavePolicy.slotIncreaseRefusal(
+                            return leaveFiguresWaitMessage(for: u) ?? AnnualLeavePolicy.slotIncreaseRefusal(
                                 booking: booking,
                                 newTimeSlot: updated.timeSlot,
                                 bookings: holidayStore.myBookings(account: u, operatives: operativeStore.allOperatives, operativeId: currentOperative?.id),
@@ -1805,8 +1818,7 @@ struct HolidayView: View {
 
     /// Validates selected calendar days + duration against current/pending usage (per leave year).
     private func allowanceViolationForProposedSelection(_ startOfDays: Set<Date>) -> String? {
-        guard let u = holidayProfileUser else { return nil }
-        guard !startOfDays.isEmpty else { return nil }
+        guard !startOfDays.isEmpty, let u = holidayProfileUser, leaveFiguresLoaded(for: u) else { return nil }
         return AnnualLeavePolicy.requestWarning(
             daySlots: Dictionary(startOfDays.map { day in
                 (day, selectedDaySlots[day] ?? selectedHolidayTimeSlot)
