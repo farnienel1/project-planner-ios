@@ -141,7 +141,11 @@ final class CompanyDayChoicesTests: XCTestCase {
                 XCTAssertEqual(TimesheetSheetTarget.startDayKey(of: ["weekStart": "2026-07-16"]), "2026-07-16", zone)
             }
         }
-        XCTAssertNil(firestoreDate("2026-02-30"))
+        // A day that does not exist is the day the rulebook makes of it (30 February is 2 March), as on the website.
+        let noSuchDay = CanonicalBusinessEngine.callJSON("documentDayKey", arguments: ["2026-02-30", OrganizationRulebookContext.timeZoneIdentifier]) as? String
+        XCTAssertEqual(noSuchDay, "2026-03-02")
+        XCTAssertEqual(firestoreDate("2026-02-30").map { OrganizationRulebookContext.dayKey($0) }, noSuchDay)
+        XCTAssertNil(firestoreDate("not a day"))
         // An instant stays the instant it is.
         XCTAssertEqual(firestoreDate("2026-07-15T04:00:00Z"), CanonicalBusinessEngine.date(fromIso: "2026-07-15T04:00:00Z"))
     }

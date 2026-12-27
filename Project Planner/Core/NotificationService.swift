@@ -2076,11 +2076,12 @@ class NotificationService: ObservableObject {
               let currentUser = userStore?.currentUser else { return }
 
         removeLegacyLocalInboxState(userId: currentUser.id)
-        let fetched = try? await firebaseBackend.loadNotifications(
+        let read = try? await firebaseBackend.loadNotifications(
             organizationId: organizationId,
             userId: currentUser.id,
             limit: 150
         )
+        let fetched = read?.rows
         let allNotifications = fetched ?? notifications
         print("🔥🔥🔥 DEBUG: [NOTIFY LOAD] currentUser=\(currentUser.id) totalLoaded=\(allNotifications.count)")
         // A read that failed says nothing about the rows still to come.
@@ -2095,7 +2096,7 @@ class NotificationService: ObservableObject {
             self.notifications = listed
             // Only a fetch that answered counts as loaded (review of #285): a failed fetch never sets the icon to 0.
             if fetched != nil { self.hasLoadedNotificationsThisSession = true }
-            self.inboxNotRead = fetched == nil
+            self.inboxNotRead = read.map { ListNotRead.notRead(rows: $0.rows.count, fromServer: $0.fromServer) } ?? true
             self.setUnreadCount(from: self.notifications)
             // Catch-up path: if app was closed/backgrounded and new notifications arrived,
             // alert once for notifications newer than the last processed timestamp.
@@ -2350,7 +2351,7 @@ class NotificationService: ObservableObject {
                     self.notifications = listed
                     // Set first: the icon follows the unread count only once the inbox has loaded (RULEBOOK 1.79.0).
                     self.hasLoadedNotificationsThisSession = true
-                    self.inboxNotRead = false
+                    if answered { self.inboxNotRead = false }
                     self.setUnreadCount(from: listed)
                     if !self.didPrimeNotificationStream {
                         if let cutoff = self.lastProcessedNotificationAt {

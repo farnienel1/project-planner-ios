@@ -2788,7 +2788,8 @@ class FirebaseBackend: ObservableObject {
         ]
     }
 
-    func loadClients(organizationId: String) async throws -> [Client] {
+    /// The clients, and whether the server answered (not this phone's own copy).
+    func loadClients(organizationId: String) async throws -> (clients: [Client], fromServer: Bool) {
         let orgId = try await ensureReadableOrganization(organizationId)
         print("🔥🔥🔥 DEBUG: loadClients called for organization: \(orgId)")
         let snapshot: QuerySnapshot
@@ -2809,7 +2810,7 @@ class FirebaseBackend: ObservableObject {
         // Recorded only: an empty result keeps the clients on screen (`ProjectStore.loadData`); an error there
         // would replace them with the clients named on jobs.
         _ = LiveSnapshotMerge.loadYieldedNothing(collection: "clients", documentIds: snapshot.documents.map(\.documentID), parsedCount: clients.count)
-        return clients
+        return (clients, !snapshot.metadata.isFromCache)
     }
     
     /// RULEBOOK 1.6.0 §1 "Document readers": `clients/{id}` are read only through the rulebook's
@@ -8022,9 +8023,10 @@ class FirebaseBackend: ObservableObject {
         return CanonicalBusinessEngine.notificationRelatedId(type: type, ids: ids)
     }
 
-    func loadNotifications(organizationId: String, userId: String, limit: Int = 50) async throws -> [AppNotification] {
+    /// The inbox rows, and whether the server answered (not this phone's own copy).
+    func loadNotifications(organizationId: String, userId: String, limit: Int = 50) async throws -> (rows: [AppNotification], fromServer: Bool) {
         let owner = userId.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !owner.isEmpty else { return [] }
+        guard !owner.isEmpty else { return ([], true) }
         let notificationsRef = db.collection("organizations").document(organizationId).collection("notifications")
             .whereField("userId", isEqualTo: owner)
         // Newest first (RULEBOOK §1 bounded downloads); the userId + createdAt index ships in web firestore.indexes.json.
@@ -8053,9 +8055,10 @@ class FirebaseBackend: ObservableObject {
         }
         
         // RULEBOOK 1.8.0 §13: `parseNotificationDocument` (never a random id; unknown types kept).
-        return snapshot.documents.compactMap {
+        let rows = snapshot.documents.compactMap {
             Self.appNotification(documentId: $0.documentID, data: $0.data(with: .estimate), organizationId: organizationId)
         }
+        return (rows, !snapshot.metadata.isFromCache)
     }
 
     /// One inbox row through `parseNotificationDocument`. Nil only without a document id or a type.
@@ -11706,10 +11709,15 @@ extension FirebaseBackend {
     /// RULEBOOK 1.8.0 §1: wholesalers through `parseWholesalerDocument` (a firm with no `updatedAt`, a contact with a
     /// non-UUID id or without one is kept; exactly one primary contact).
     func loadWholesalers(organizationId: String) async throws -> [Wholesaler] {
+        try await loadWholesalersReportingServer(organizationId: organizationId).wholesalers
+    }
+
+    /// `loadWholesalers`, and whether the server answered (not this phone's own copy).
+    func loadWholesalersReportingServer(organizationId: String) async throws -> (wholesalers: [Wholesaler], fromServer: Bool) {
         let snapshot = try await db.collection("organizations").document(organizationId)
             .collection("wholesalers")
             .getDocuments()
-        return snapshot.documents.compactMap { Self.wholesaler(documentId: $0.documentID, data: $0.data()) }
+        return (snapshot.documents.compactMap { Self.wholesaler(documentId: $0.documentID, data: $0.data()) }, !snapshot.metadata.isFromCache)
     }
 
     static func wholesaler(documentId: String, data: [String: Any]) -> Wholesaler? {

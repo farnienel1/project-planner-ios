@@ -42,11 +42,11 @@ struct WholesalersListContent: View {
 
     var presentedAsSheet: Bool = false
     @Binding var wholesalers: [Wholesaler]
+    /// The last read failed: an empty list says so, never "No wholesalers yet".
+    @Binding var listNotRead: Bool
     @State private var searchText = ""
     @State private var showingAdd = false
     @State private var sendRecords: [MaterialSendRecord] = []
-    /// The last read failed: an empty list says so, never "No wholesalers yet".
-    @State private var listNotRead = false
 
     private var filtered: [Wholesaler] { Wholesaler.shown(wholesalers, query: searchText) }
 
@@ -138,8 +138,9 @@ struct WholesalersListContent: View {
     func reload() async {
         guard let organizationId = firebaseBackend.currentOrganization?.firestoreDocumentId else { return }
         do {
-            wholesalers = try await firebaseBackend.loadWholesalers(organizationId: organizationId)
-            listNotRead = false
+            let read = try await firebaseBackend.loadWholesalersReportingServer(organizationId: organizationId)
+            wholesalers = read.wholesalers
+            listNotRead = ListNotRead.notRead(rows: read.wholesalers.count, fromServer: read.fromServer)
             await reloadSendRecords()
         } catch {
             listNotRead = true

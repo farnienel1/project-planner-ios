@@ -165,7 +165,9 @@ struct ScheduleSubcontractorView: View {
                 .padding(.vertical, 1)
             }
             if subcontractorStore.subcontractors.isEmpty {
-                Text("No sub contractors available. Add one first.")
+                Text(subcontractorStore.listNotRead
+                    ? "Couldn\u{2019}t load sub contractors. Check your connection and try again."
+                    : "No sub contractors available. Add one first.")
                     .foregroundStyle(.secondary)
             } else if filteredSubcontractors.isEmpty {
                 Text("No sub contractors match this search/filter.")

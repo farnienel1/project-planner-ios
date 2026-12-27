@@ -415,10 +415,11 @@ class ProjectStore: ObservableObject {
                         // Load clients separately from Firebase (not from projects)
                         let existingClientsBeforeLoad = self.clients
                         do {
-                            let firebaseClients = try await withTimeout(seconds: 10) {
+                            let (firebaseClients, fromServer) = try await withTimeout(seconds: 10) {
                                 try await firebaseBackend.loadClients(organizationId: organizationId)
                             }
-                            clientsNotRead = false
+                            guard loadGeneration == generation else { return }
+                            clientsNotRead = ListNotRead.notRead(rows: firebaseClients.count, fromServer: fromServer)
                             if firebaseClients.isEmpty {
                                 // Avoid wiping in-memory clients on transient empty reads.
                                 let inferred = extractClientsFromProjects(merged)
@@ -436,6 +437,7 @@ class ProjectStore: ObservableObject {
                         } catch {
                             print("🔥🔥🔥 DEBUG: Error loading clients from Firebase, extracting from projects: \(error.localizedDescription)")
                             // Fallback: extract clients from all loaded work items
+                            guard loadGeneration == generation else { return }
                             clientsNotRead = true
                             let inferred = extractClientsFromProjects(merged)
                             self.clients = inferred.isEmpty ? existingClientsBeforeLoad : inferred
@@ -589,6 +591,7 @@ class ProjectStore: ObservableObject {
         ) { [weak self] rows, fromCache in
             guard let self else { return }
             let incoming = FirebaseBackend.clients(fromDocuments: rows)
+            if !ListNotRead.notRead(rows: incoming.count, fromServer: !fromCache), self.clientsNotRead { self.clientsNotRead = false }
             guard var next = LiveSnapshotMerge.apply(
                 existing: self.clients,
                 incoming: incoming,

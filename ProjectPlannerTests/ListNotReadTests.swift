@@ -10,6 +10,12 @@ final class ListNotReadTests: XCTestCase {
         XCTAssertEqual(ListNotRead.message("Add your first wholesaler.", notRead: true), "Check your connection and try again.")
     }
 
+    func testNothingFromThePhonesOwnCopyIsNotAnAnswer() {
+        XCTAssertTrue(ListNotRead.notRead(rows: 0, fromServer: false))
+        XCTAssertFalse(ListNotRead.notRead(rows: 0, fromServer: true))
+        XCTAssertFalse(ListNotRead.notRead(rows: 3, fromServer: false))
+    }
+
     func testRowsHiddenByTheSearchAreNotMissing() {
         XCTAssertEqual(
             ListNotRead.title("No sub contractors yet", list: "sub contractors", notRead: true, hidden: true),

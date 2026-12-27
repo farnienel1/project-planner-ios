@@ -61,6 +61,7 @@ class SubcontractorStore: ObservableObject {
                     copy.contacts = firm.contacts.filter { seen.insert($0.id).inserted }
                     return copy
                 }
+            if !ListNotRead.notRead(rows: firms.count, fromServer: !fromCache), self.listNotRead { self.listNotRead = false }
             guard let next = LiveSnapshotMerge.apply(existing: self.subcontractors, incoming: firms, fromCache: fromCache, rowCount: LiveSnapshotMerge.readableRowCount(rows), collection: "subcontractors"),
                   next != self.subcontractors else { return }
             self.subcontractors = next
@@ -122,7 +123,7 @@ class SubcontractorStore: ObservableObject {
                 copy.contacts = firm.contacts.filter { seen.insert($0.id).inserted }
                 return copy
             }
-            listNotRead = false
+            listNotRead = ListNotRead.notRead(rows: subcontractors.count, fromServer: firms.fromServer)
             bookings = firmBookings.bookings
             serverReadOrganizationId = firmBookings.fromServer ? orgId : nil
             print("🔥🔥🔥 DEBUG: SubcontractorStore.loadData finished — \(subcontractors.count) firms, \(bookings.count) bookings")

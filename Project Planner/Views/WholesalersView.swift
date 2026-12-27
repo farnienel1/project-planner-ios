@@ -12,10 +12,11 @@ struct WholesalersView: View {
 
     var presentedAsSheet: Bool = false
     @State private var wholesalers: [Wholesaler] = []
+    @State private var listNotRead = false
 
     var body: some View {
         NavigationStack {
-            WholesalersListContent(presentedAsSheet: presentedAsSheet, wholesalers: $wholesalers)
+            WholesalersListContent(presentedAsSheet: presentedAsSheet, wholesalers: $wholesalers, listNotRead: $listNotRead)
                 .environmentObject(userStore)
                 .environmentObject(firebaseBackend)
         }
@@ -36,8 +37,11 @@ struct WholesalersView: View {
     private func loadWholesalers() async {
         guard let organizationId = firebaseBackend.currentOrganization?.firestoreDocumentId else { return }
         do {
-            wholesalers = try await firebaseBackend.loadWholesalers(organizationId: organizationId)
+            let read = try await firebaseBackend.loadWholesalersReportingServer(organizationId: organizationId)
+            wholesalers = read.wholesalers
+            listNotRead = ListNotRead.notRead(rows: read.wholesalers.count, fromServer: read.fromServer)
         } catch {
+            listNotRead = true
             logAndReportError("Error loading wholesalers: \(error.localizedDescription)")
         }
     }
