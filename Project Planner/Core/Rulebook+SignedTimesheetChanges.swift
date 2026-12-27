@@ -924,10 +924,12 @@ final class SignedTimesheetChangeContext {
     /// for a signed sheet to sign again (1.47.0), `TIMESHEET_REVISION_DUE_MESSAGE` for a revision due (1.55.0). The
     /// newest pay run decides when both occur.
     func ownSheetTriangleMessage(user: AppUser, settings: OrganizationInvoicingSettings) -> String? {
-        let periods = hubPeriods(settings: settings)
-        for period in periods {
-            let draft = TimesheetDraftStore.load(userId: user.id, weekStart: period.start)
+        for run in hubPeriods(settings: settings) {
+            let draft = TimesheetDraftStore.load(userId: user.id, weekStart: run.start)
             guard SignedTimesheetChanges.isSigned(draft) else { continue }
+            // RULEBOOK 1.201.0 §4.5: the days of the sheet as it is stored, as on its row in My Timesheets.
+            let storedEnd = TimesheetDraftStore.storedPeriodEnd(userId: user.id, weekStart: run.start)
+            let period = TimesheetPayrollPolicy.runAsStored(run, storedEnd: storedEnd, settings: settings)
             if TimesheetApprovalPolicy.isExported(draft) {
                 let due = revisionDue(draft: draft, user: user, period: period)
                 if due.due { return due.message ?? CanonicalBusinessEngine.timesheetRevisionDueMessage }

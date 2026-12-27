@@ -177,6 +177,30 @@ enum TimesheetPayrollPolicy {
         return listed.first { $0.start <= day && $0.end >= day } ?? present
     }
 
+    /// RULEBOOK 1.201.0 §4.5: the run of a stored sheet in the list. A sheet stored without its last day is listed as a run of
+    /// one day; a sheet is filed by its first day, so it is the sheet of the other listed run with that first day. `run` itself
+    /// when there is none.
+    static func runOfSheet(_ run: WeekRange, listed: [WeekRange]) -> WeekRange {
+        guard run.start == run.end else { return run }
+        return listed.first { $0.start == run.start && $0.end != run.end } ?? run
+    }
+
+    /// The listed runs beside the current one, each sheet once (`runOfSheet`).
+    static func pastRuns(listed: [WeekRange], current: WeekRange) -> [WeekRange] {
+        let runs = [current] + listed
+        return listed.filter { run in
+            guard run.start != current.start || run.end != current.end else { return false }
+            return runOfSheet(run, listed: runs) == run
+        }
+    }
+
+    /// `run` of the payment run settings with the last day (`storedEnd`) the sheet of its first day is stored with: it may be
+    /// one of an earlier setting. `run` itself for a sheet stored without its last day, or none.
+    static func runAsStored(_ run: WeekRange, storedEnd: Date?, settings: OrganizationInvoicingSettings) -> WeekRange {
+        guard let storedEnd, storedEnd > run.start else { return run }
+        return periodMatchingStoredStart(run.start, storedEnd: storedEnd, settings: settings)
+    }
+
     /// RULEBOOK 1.201.0 §4.5 "A first day alone does not say which run" (website `payRunOfFirstDay`): the run a link means
     /// that carries the first day only. The run of the person's stored sheet (`stored`) first: it may be one of an earlier
     /// setting. Then the run the link names itself (`namedRun`: Payrun Snapshot), the listed run with that first day, or the
@@ -199,6 +223,26 @@ enum TimesheetPayrollPolicy {
         }
         let around = payPeriodContaining(referenceDate: start, settings: settings, calendar: calendar)
         return stored == nil ? around : WeekRange.titled(start: start, end: around.end, calendar: calendar)
+    }
+
+    /// `payRunOfFirstDay` with the person's stored sheet, asked under every id in `ids` (`read`: one id, one first day). With no
+    /// sheet for the first day of the link the run may begin on another day (the setting was changed): a sheet stored for that
+    /// day is the one that opens, so it is asked for as well.
+    static func payRunOfLink(
+        _ firstDay: Date,
+        ids: [String],
+        namedRun: WeekRange? = nil,
+        settings: OrganizationInvoicingSettings,
+        referenceDate: Date = Date(),
+        read: @escaping (String, Date) async throws -> [String: Any]?
+    ) async throws -> (run: WeekRange, sheet: TimesheetSheetTarget.StoredSheet?) {
+        let sheet = try await TimesheetSheetTarget.storedSheet(ids: ids) { try await read($0, firstDay) }
+        let run = payRunOfFirstDay(firstDay, stored: sheet, namedRun: namedRun, settings: settings, referenceDate: referenceDate)
+        guard sheet == nil, run.start != CanonicalBusinessEngine.businessCalendar.startOfDay(for: firstDay),
+              let other = try await TimesheetSheetTarget.storedSheet(ids: ids, read: { try await read($0, run.start) }) else {
+            return (run, sheet)
+        }
+        return (payRunOfFirstDay(run.start, stored: other, namedRun: run, settings: settings, referenceDate: referenceDate), other)
     }
 
     /// RULEBOOK 1.200.0 §4.5 `paymentRunStepBackDays`: a weekly run of fewer than seven days leaves the day before it on

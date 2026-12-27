@@ -206,19 +206,161 @@ final class SchedulePeriodTests: XCTestCase {
         XCTAssertEqual(days(TimesheetPayrollPolicy.openPayRun(present: present, listed: listed, today: today)), "2026-10-08|2026-10-15")
     }
 
-    /// My Timesheets hands the stored sheets to the list and adds none itself.
-    func testMyTimesheetsListsTheRunsOfTheRulebookOnly() throws {
-        let view = try String(
+    private func source(_ path: String, from first: String, to last: String) throws -> String {
+        let file = try String(
             contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-                .appendingPathComponent("Project Planner/Views/InvoicingView.swift"),
+                .appendingPathComponent(path),
             encoding: .utf8
         )
-        let start = try XCTUnwrap(view.range(of: "private struct MyTimesheetsHubView: View {"))
-        let end = try XCTUnwrap(view.range(of: "\nstruct MyTimesheetView: View {", range: start.upperBound..<view.endIndex))
-        let hub = view[start.lowerBound..<end.lowerBound]
+        let start = try XCTUnwrap(file.range(of: first), first)
+        let end = try XCTUnwrap(file.range(of: last, range: start.upperBound..<file.endIndex), last)
+        return String(file[start.lowerBound..<end.lowerBound])
+    }
+
+    private func myTimesheetsSource() throws -> String {
+        try source(
+            "Project Planner/Views/InvoicingView.swift",
+            from: "private struct MyTimesheetsHubView: View {", to: "\nstruct MyTimesheetView: View {"
+        )
+    }
+
+    /// Fails unless every one of `steps` stands in `text`, one after the other.
+    private func assertInOrder(_ steps: [String], in text: String, line: UInt = #line) {
+        var from = text.startIndex
+        for step in steps {
+            guard let found = text.range(of: step, range: from..<text.endIndex) else {
+                return XCTFail("missing or out of order: \(step)", line: line)
+            }
+            from = found.upperBound
+        }
+    }
+
+    /// My Timesheets hands the stored sheets to the list and adds none itself.
+    func testMyTimesheetsListsTheRunsOfTheRulebookOnly() throws {
+        let hub = try myTimesheetsSource()
         XCTAssertEqual(hub.components(separatedBy: "selectablePayPeriods(\n").count, 2, "one list")
         XCTAssertTrue(hub.contains("observed: stored.compactMap"))
         XCTAssertFalse(hub.contains("previousPayPeriods"), "Pending follows the list")
+    }
+
+    /// A sheet stored without its last day is a run of one day in the list. Beside the run with that first day it is the same
+    /// sheet, so it is neither listed nor counted twice; alone it keeps its row.
+    func testASheetStoredWithoutItsLastDayIsListedOnce() throws {
+        let settings = try halfMonthsMadeWeeks()
+        let today = try day("2026-06-16")
+        let current = TimesheetPayrollPolicy.payPeriodContaining(referenceDate: today, settings: settings)
+        XCTAssertEqual(days(current), "2026-06-15|2026-06-21")
+        let listed = TimesheetPayrollPolicy.selectablePayPeriods(
+            settings: settings,
+            observed: ["2026-06-15", "2026-05-04", "2026-05-06"].map { StoredRun(startDayKey: $0, endDayKey: $0) },
+            referenceDate: today
+        )
+        XCTAssertTrue(listed.map { days($0) }.contains("2026-05-04|2026-05-04"), "the rulebook lists both")
+        XCTAssertEqual(TimesheetPayrollPolicy.openPayRun(present: current, listed: listed, today: today), current)
+
+        let past = TimesheetPayrollPolicy.pastRuns(listed: listed, current: current).map { days($0) }
+        XCTAssertEqual(past.filter { $0.hasPrefix("2026-05-04") }, ["2026-05-04|2026-05-10"])
+        XCTAssertEqual(past.filter { $0.hasPrefix("2026-05-06") }, ["2026-05-06|2026-05-06"], "no other run has its first day")
+        XCTAssertEqual(past.filter { $0.hasPrefix("2026-06-15") }, [], "the sheet of the current run")
+        XCTAssertEqual(past.count, listed.count - 3)
+
+        // Whoever opens the week opens that sheet, also when it is filed under a former login.
+        func oneDay(_ key: String) throws -> WeekRange { WeekRange.titled(start: try day(key), end: try day(key)) }
+        XCTAssertEqual(days(TimesheetPayrollPolicy.runOfSheet(try oneDay("2026-05-04"), listed: listed)), "2026-05-04|2026-05-10")
+        XCTAssertEqual(days(TimesheetPayrollPolicy.runOfSheet(try oneDay("2026-05-06"), listed: listed)), "2026-05-06|2026-05-06")
+        XCTAssertEqual(TimesheetPayrollPolicy.runOfSheet(current, listed: listed), current)
+    }
+
+    /// The triangle of the My Timesheets card looks at the days its row there has: those the sheet is stored with.
+    func testTheTriangleReadsTheDaysTheSheetIsStoredWith() throws {
+        let settings = try halfMonthsMadeWeeks()
+        let week = WeekRange.titled(start: try day("2026-02-16"), end: try day("2026-02-22"))
+        func run(_ storedEnd: String?) throws -> String {
+            days(TimesheetPayrollPolicy.runAsStored(week, storedEnd: try storedEnd.map { try day($0) }, settings: settings))
+        }
+        XCTAssertEqual(try run("2026-02-28"), "2026-02-16|2026-02-28", "a half month of the earlier setting")
+        XCTAssertEqual(try run("2026-02-22"), "2026-02-16|2026-02-22")
+        XCTAssertEqual(try run(nil), "2026-02-16|2026-02-22", "no last day known")
+        XCTAssertEqual(try run("2026-02-16"), "2026-02-16|2026-02-22", "stored without its last day, never a single day")
+
+        let triangle = try source(
+            "Project Planner/Core/Rulebook+SignedTimesheetChanges.swift",
+            from: "func ownSheetTriangleMessage(", to: "\n    }\n"
+        )
+        assertInOrder([
+            "storedPeriodEnd(userId: user.id, weekStart: run.start)", "runAsStored(run, storedEnd: storedEnd",
+            "revisionDue(draft: draft, user: user, period: period)", "change(draft: draft, user: user, period: period)",
+        ], in: triangle)
+    }
+
+    /// My Timesheets while the sheets are read: another company's are not kept under the open one, what this phone knew of a
+    /// former login's sheet outlives a read that failed, and a timesheet opened meanwhile keeps its row.
+    func testMyTimesheetsStaysAsItIsUnderAnOpenTimesheet() throws {
+        let hub = try myTimesheetsSource()
+        let load = try source(
+            "Project Planner/Views/InvoicingView.swift",
+            from: "private func loadPastWeeks(changed: Bool = false) async {", to: "\n    }\n"
+        )
+        assertInOrder([
+            "await firebaseBackend.listPersonTimesheetStates(",
+            "guard organizationIdsMatch(organizationId, orgId) else { return }",
+            "TimesheetDraftStore.rememberBounds(", "TimesheetDraftStore.save(",
+            ".merging(onPhone.otherIds) { read, _ in read }",
+            "if isOnScreen {", "aliasSheetIds = sheetIds", "listedRuns = runs", "}",
+            "TimesheetDraftStore.refreshFromCloud(", "userId: sheetIds[periodIdentity(week)] ?? userId",
+        ], in: load)
+        XCTAssertEqual(load.components(separatedBy: "listedRuns = ").count, 2, "drawn once, before the sheets are read one by one")
+        XCTAssertEqual(load.components(separatedBy: "aliasSheetIds = ").count, 2)
+
+        XCTAssertTrue(hub.contains("destination().onAppear { isOnScreen = false }"))
+        assertInOrder(["if week == openPendingRun { return true }", "ForEach(pending, id: \\.self)", ".onAppear { openPendingRun = week }",
+                       "openPendingRun = nil"], in: hub)
+    }
+
+    /// The setting was changed after the notice was sent: no sheet is stored for its first day, and the run that opens begins on
+    /// another one. The sheet stored for that day is opened with its own days and id, never blank.
+    func testALinkAsksForTheSheetOfTheRunItOpens() async throws {
+        let settings = try halfMonthsMadeWeeks()
+        let today = try day("2026-06-16")
+        typealias Sheets = [String: [String: [String: Any]]]
+        func open(_ first: String, _ sheets: Sheets, failing: String? = nil) async throws -> (run: String, userId: String?, asked: [String]) {
+            var asked: [String] = []
+            let linked = try await TimesheetPayrollPolicy.payRunOfLink(
+                try day(first), ids: ["U1", "INVITE-1"], settings: settings, referenceDate: today
+            ) { id, start in
+                let key = OrganizationRulebookContext.dayKey(start)
+                asked.append("\(id) \(key)")
+                if key == failing { throw NSError(domain: "FIRFirestoreErrorDomain", code: 14) }
+                return sheets[id]?[key]
+            }
+            return (days(linked.run), linked.sheet?.userId, asked)
+        }
+        let halfMonth: [String: Any] = ["weekEndKey": "2026-02-15"]
+
+        let stored = try await open("2026-02-01", ["U1": ["2026-02-01": halfMonth]])
+        XCTAssertEqual(stored.run, "2026-02-01|2026-02-15")
+        XCTAssertEqual(stored.asked, ["U1 2026-02-01"], "found at once")
+
+        // 4 February: the week of the 2nd opens.
+        let before = try await open("2026-02-04", ["INVITE-1": ["2026-02-02": halfMonth]])
+        XCTAssertEqual(before.run, "2026-02-02|2026-02-15")
+        XCTAssertEqual(before.userId, "INVITE-1")
+        XCTAssertEqual(before.asked, ["U1 2026-02-04", "INVITE-1 2026-02-04", "U1 2026-02-02", "INVITE-1 2026-02-02"])
+        let noLastDay = try await open("2026-02-04", ["U1": ["2026-02-02": [:]]])
+        XCTAssertEqual(noLastDay.run, "2026-02-02|2026-02-08")
+        XCTAssertEqual(noLastDay.userId, "U1")
+
+        let none = try await open("2026-02-04", [:])
+        XCTAssertEqual(none.run, "2026-02-02|2026-02-08")
+        XCTAssertNil(none.userId)
+        let sameDay = try await open("2026-02-16", [:])
+        XCTAssertEqual(sameDay.run, "2026-02-16|2026-02-22")
+        XCTAssertEqual(sameDay.asked.count, 2, "asked once")
+
+        do {
+            _ = try await open("2026-02-04", [:], failing: "2026-02-02")
+            XCTFail("a sheet that could not be read was taken for none")
+        } catch {}
     }
 
     /// A notification carries the first day only. The stored sheet says which run it is; without one the listed run with that
