@@ -43,6 +43,17 @@ struct OrgSitesMapView: View {
                 mapControlsBar
                 OSMMapView(region: $region, pins: pins, selectedPinId: $selectedPinId)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    // OpenStreetMap asks for this line wherever its map is shown; the website has it too.
+                    .overlay(alignment: .bottomTrailing) {
+                        if let credit = URL(string: "https://www.openstreetmap.org/copyright") {
+                            Link("© OpenStreetMap contributors", destination: credit)
+                                .font(.caption2)
+                                .foregroundStyle(.primary)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 3)
+                                .background(.thinMaterial)
+                        }
+                    }
 
                 if let selectedPin {
                     infoCard(for: selectedPin)
