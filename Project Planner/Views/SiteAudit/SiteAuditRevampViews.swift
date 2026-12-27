@@ -254,7 +254,7 @@ struct SiteAuditAuditListCard: View {
                         .multilineTextAlignment(.leading)
                     HStack(spacing: 10) {
                         Label(audit.authorName, systemImage: "person.fill")
-                        Label("\(audit.items.count) items", systemImage: "cube.box")
+                        Label("\(audit.items.count) item\(audit.items.count == 1 ? "" : "s")", systemImage: "cube.box")
                     }
                     .font(.footnote)
                     .foregroundStyle(SiteAuditColors.textSecondary)

@@ -26,7 +26,7 @@ struct MaterialsWeekNavigator: View {
                         .foregroundStyle(.white)
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
-                    Text("\(weekItemCount) items this week")
+                    Text("\(weekItemCount) item\(weekItemCount == 1 ? "" : "s") this week")
                         .font(.footnote)
                         .monospacedDigit()
                         .foregroundStyle(PPColor.onNavySecondary)
@@ -332,7 +332,7 @@ struct OperativeMaterialsPanel: View {
     }
 
     private var dayTitle: String {
-        "\(MaterialsDay.formatter("d MMM").string(from: selectedDate)) · \(dayMaterials.count) items"
+        "\(MaterialsDay.formatter("d MMM").string(from: selectedDate)) · \(dayMaterials.count) item\(dayMaterials.count == 1 ? "" : "s")"
     }
 
     private func deleteMaterial(_ material: MaterialItem) {

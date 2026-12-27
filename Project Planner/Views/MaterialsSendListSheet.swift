@@ -207,7 +207,7 @@ struct MaterialsSendListSheet: View {
                             .accessibilityIdentifier("materialsSendList.row.\(material.id).checkmarkSquareFill")
                     }
                 } label: {
-                    Text("\(selectedMaterialIds.count) items")
+                    Text("\(selectedMaterialIds.count) item\(selectedMaterialIds.count == 1 ? "" : "s")")
                         .font(.system(size: 10, weight: .medium))
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2)
@@ -474,7 +474,7 @@ struct MaterialsSendListSheet: View {
             .accessibilityIdentifier("materialsSendList.sendMaterialListInPlainText")
             .tint(MaterialsOrderingTheme.primary)
             HStack {
-                Text("\(selectedMaterialIds.count) items · \(recipientCount) recipients")
+                Text("\(selectedMaterialIds.count) item\(selectedMaterialIds.count == 1 ? "" : "s") · \(recipientCount) recipient\(recipientCount == 1 ? "" : "s")")
                     .font(.system(size: 11))
                     .foregroundStyle(MaterialsOrderingTheme.muted)
                 Spacer()

@@ -2397,7 +2397,7 @@ struct SiteAuditDetailView: View {
                 HStack(spacing: 8) {
                     PPOnNavyPill(text: displayAudit.authorName, symbol: "person.fill")
                     PPOnNavyPill(text: displayAudit.date.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, timeZone: OrganizationRulebookContext.timeZone)), symbol: "calendar")
-                    PPOnNavyPill(text: "\(displayAudit.items.count) items", symbol: "cube.box")
+                    PPOnNavyPill(text: "\(displayAudit.items.count) item\(displayAudit.items.count == 1 ? "" : "s")", symbol: "cube.box")
                 }
             }
             .padding(.top, 14)

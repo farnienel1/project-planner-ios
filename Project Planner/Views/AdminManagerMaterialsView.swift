@@ -159,7 +159,7 @@ struct AdminManagerMaterialsView: View {
     }
 
     private var dayTitle: String {
-        "\(MaterialsDay.formatter("d MMM").string(from: selectedDate)) · \(dayMaterials.count) items"
+        "\(MaterialsDay.formatter("d MMM").string(from: selectedDate)) · \(dayMaterials.count) item\(dayMaterials.count == 1 ? "" : "s")"
     }
 
     @ViewBuilder

@@ -5895,7 +5895,7 @@ struct OperativeTimesheetsView: View {
                         Task { await exportSignedTimesheets() }
                     } label: {
                         Label(
-                            isExporting ? "Sending timesheets…" : "Email and export \(signedRows.count) timesheets",
+                            isExporting ? "Sending timesheets…" : "Email and export \(signedRows.count) timesheet\(signedRows.count == 1 ? "" : "s")",
                             systemImage: "envelope.fill"
                         )
                             .font(.body.weight(.semibold))
