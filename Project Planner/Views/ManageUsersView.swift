@@ -3512,7 +3512,11 @@ struct EditUserView: View {
                     .accessibilityIdentifier("editUser.payChangedElsewhere")
                     ManageUserCardDivider()
                 } else if userStore.canViewPay(of: displayedUser, context: .profile, asksCompany: false) {
-                ManageUserDayRateEditRow(dayRateText: payRateFieldText, currencySymbol: localeCurrencySymbol())
+                ManageUserDayRateEditRow(
+                    dayRateText: payRateFieldText,
+                    currencySymbol: localeCurrencySymbol(),
+                    isHourly: UserStore.storedPay(of: payBaselineUser).basis == "hourly"
+                )
                     .onChange(of: dayRateText) { _, newValue in
                         payRateFieldError = nil
                         guard employmentTypeDraft == .paye else { return }
