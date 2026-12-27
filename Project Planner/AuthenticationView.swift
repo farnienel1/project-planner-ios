@@ -33,7 +33,8 @@ struct AuthenticationView: View {
     @State private var password = ""
     @State private var showingForgotPassword = false
     @State private var showPassword = false
-    @FocusState private var focusedField: Field?
+    /// The field with the keyboard. Plain state: the fields are UIKit ones, which `@FocusState` never reaches.
+    @State private var focusedField: Field?
     /// The app's root ignores the safe area (Project_PlannerApp), so the logo is pushed below the status bar /
     /// Dynamic Island by this much, measured as Home does (`StatusBarOverlap`). UI only.
     @State private var statusBarPadding: CGFloat = 0
@@ -186,6 +187,7 @@ struct AuthenticationView: View {
             fieldGroup(label: "Email") {
                 LoginAutofillField(
                     text: $email,
+                    isFocused: focus(on: .email),
                     placeholder: "your@email.com",
                     isSecure: false,
                     contentType: .username,
@@ -202,6 +204,7 @@ struct AuthenticationView: View {
                 HStack(spacing: 0) {
                     LoginAutofillField(
                         text: $password,
+                        isFocused: focus(on: .password),
                         placeholder: "Enter your password",
                         isSecure: !showPassword,
                         contentType: .password,
@@ -220,6 +223,7 @@ struct AuthenticationView: View {
                             .foregroundStyle(showPassword ? LoginBrand.cyan : LoginBrand.textMuted)
                             .frame(width: 40, height: 52)
                     }
+                    .accessibilityLabel(showPassword ? "Hide password" : "Show password")
                     .accessibilityIdentifier("signIn.button")
                     .buttonStyle(.plain)
                 }
@@ -336,6 +340,20 @@ struct AuthenticationView: View {
         }
     }
 
+    /// True while `field` has the keyboard. A field that loses it after the other one got it changes nothing.
+    private func focus(on field: Field) -> Binding<Bool> {
+        Binding(
+            get: { focusedField == field },
+            set: { hasKeyboard in
+                if hasKeyboard {
+                    focusedField = field
+                } else if focusedField == field {
+                    focusedField = nil
+                }
+            }
+        )
+    }
+
     private func fieldGroup<Content: View>(label: String, @ViewBuilder content: () -> Content) -> some View {
         let isFocused: Bool = {
             switch label {
@@ -424,8 +442,10 @@ struct AuthenticationView: View {
 }
 
 /// UIKit fields so iOS Passwords / Keychain AutoFill can write into login (SwiftUI TextField + SecureField swaps often swallow the fill).
-private struct LoginAutofillField: UIViewRepresentable {
+struct LoginAutofillField: UIViewRepresentable {
     @Binding var text: String
+    /// Follows the keyboard; set to true, the field takes it.
+    @Binding var isFocused: Bool
     var placeholder: String
     var isSecure: Bool
     var contentType: UITextContentType
@@ -435,7 +455,7 @@ private struct LoginAutofillField: UIViewRepresentable {
     var accessibilityIdentifier: String = "field"
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(text: $text, onSubmit: onSubmit)
+        Coordinator(text: $text, isFocused: $isFocused, onSubmit: onSubmit)
     }
 
     func makeUIView(context: Context) -> UITextField {
@@ -464,6 +484,7 @@ private struct LoginAutofillField: UIViewRepresentable {
     func updateUIView(_ field: UITextField, context: Context) {
         context.coordinator.onSubmit = onSubmit
         context.coordinator.text = $text
+        context.coordinator.isFocused = $isFocused
         // Never push the binding back into the field while the person is typing in it: keyboard
         // predictions, autofill and the Simulator keyboard can change the field without an
         // .editingChanged event, and overwriting it then throws away what was typed.
@@ -472,6 +493,13 @@ private struct LoginAutofillField: UIViewRepresentable {
         }
         applyChrome(to: field)
         field.accessibilityIdentifier = accessibilityIdentifier
+        if isFocused, !field.isFirstResponder {
+            // After this update: taking the keyboard ends editing in the other field, which writes to this screen's state.
+            DispatchQueue.main.async { [weak field, coordinator = context.coordinator] in
+                guard let field, coordinator.isFocused.wrappedValue, !field.isFirstResponder else { return }
+                field.becomeFirstResponder()
+            }
+        }
     }
 
     private func applyChrome(to field: UITextField) {
@@ -487,10 +515,12 @@ private struct LoginAutofillField: UIViewRepresentable {
 
     final class Coordinator: NSObject, UITextFieldDelegate {
         var text: Binding<String>
+        var isFocused: Binding<Bool>
         var onSubmit: () -> Void
 
-        init(text: Binding<String>, onSubmit: @escaping () -> Void) {
+        init(text: Binding<String>, isFocused: Binding<Bool>, onSubmit: @escaping () -> Void) {
             self.text = text
+            self.isFocused = isFocused
             self.onSubmit = onSubmit
         }
 
@@ -503,8 +533,13 @@ private struct LoginAutofillField: UIViewRepresentable {
             sync(textField)
         }
 
+        func textFieldDidBeginEditing(_ textField: UITextField) {
+            if !isFocused.wrappedValue { isFocused.wrappedValue = true }
+        }
+
         func textFieldDidEndEditing(_ textField: UITextField) {
             sync(textField)
+            if isFocused.wrappedValue { isFocused.wrappedValue = false }
         }
 
         private func sync(_ field: UITextField) {
