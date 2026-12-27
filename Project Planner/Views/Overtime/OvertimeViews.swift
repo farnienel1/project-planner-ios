@@ -12,7 +12,7 @@
 //  RULEBOOK 1.33.0 (§25): Send → Return. ✓ ✕ ⚙ through `overtimeChoiceAfter` / `overtimeChoiceView` (person and decider);
 //  Send for approval (`overtimeSubmitReady`, `overtimeSubmitLines`), Return overtime (`overtimeReturnReady`,
 //  `overtimeReturnWrites`) and Generate overtime report (`overtimeGenerateReady`); saved reports marked Out of date
-//  (`overtimeReportOutOfDate`); a notice opens the payrun it names (`overtimeNotificationRange`).
+//  (`overtimeReportCheck`); a notice opens the payrun it names (`overtimeNotificationRange`).
 //
 
 import SwiftUI
@@ -122,6 +122,270 @@ enum OvertimeScreenSupport {
             generatedByName: generatorName(generatedBy, users: users),
             now: nil
         ).generated
+    }
+
+    /// Whose overtime to read, and under which ids. `own`: the person is looking at their own.
+    static func readingTarget(
+        subjectId: String,
+        subject: AppUser?,
+        own: Bool,
+        organization: Organization?,
+        users: [AppUser],
+        operatives: [Operative]
+    ) -> PersonOvertimeTarget {
+        PersonOvertimeTarget(
+            organizationId: organization?.firestoreDocumentId ?? "",
+            subjectId: subjectId,
+            personIds: subject.map { personIds(for: $0, users: users, operatives: operatives) } ?? [subjectId],
+            managerSiteIds: subject.map { managerSiteIds(for: $0, users: users) } ?? [],
+            managerBookingsMayBeNone: subject.map { isAtOperativeLevel($0) } ?? false,
+            timeZone: OrganizationRulebookContext.timeZoneIdentifier,
+            unreadMessage: subject.flatMap {
+                CanonicalBusinessEngine.employmentTypeChangeUnread($0) ? PrivatePayOverlayReadiness.typeUnreadMessage($0, own: own) : nil
+            }
+        )
+    }
+
+    /// `overtimeReportCheck` `reads`: the working hours of the open company and the lists that tell a person's ids, as
+    /// the server gave them.
+    static func companyReads(
+        firebaseBackend: FirebaseBackend,
+        userStore: UserStore,
+        operativeStore: OperativeStore
+    ) -> OvertimeReportReads {
+        var reads = OvertimeReportReads()
+        guard let open = firebaseBackend.currentOrganization?.firestoreDocumentId, !open.isEmpty else { return reads }
+        let clock = LiveListenerClock.shared
+        if organizationIdsMatch(firebaseBackend.warningSettingsLoadedOrganizationId, open),
+           clock.serverHasAnswered(key: "organization", organizationId: open) {
+            reads.workingHours = .read
+        }
+        if operativeStore.operativesConfirmedByServer,
+           userStore.organizationUsersListenerAttached(organizationId: open),
+           clock.serverHasAnswered(key: "users", organizationId: open) {
+            reads.people = .read
+        }
+        return reads
+    }
+}
+
+/// Whose overtime is read: the answers for one never count for another person, company or set of ids.
+struct PersonOvertimeTarget: Equatable {
+    var organizationId: String
+    var subjectId: String
+    /// `overtimePersonIds`.
+    var personIds: [String]
+    var managerSiteIds: [String]
+    var managerBookingsMayBeNone: Bool
+    var timeZone: String
+    /// RULEBOOK 1.190.0 §1: which type a day had is not known, so no overtime is read, worked out or sent.
+    var unreadMessage: String?
+
+    func isSamePerson(as other: PersonOvertimeTarget?) -> Bool {
+        organizationId == other?.organizationId && subjectId == other?.subjectId
+    }
+}
+
+/// One person's live overtime (bookings on every id they go by, requests, reviews) while a page is open, and whether their
+/// saved reports still match it (web `usePersonOvertime`): for the page of one range and for Past PAYE payruns.
+@MainActor
+final class PersonOvertimeReads: ObservableObject {
+    /// How long a saved report waits for its reads before the page says it could not be checked (web `READ_WAIT_MS`).
+    private static let waitSeconds: Double = 10
+
+    @Published private(set) var bookings: [OvertimeBookingInput] = [] { didSet { checked = [:] } }
+    @Published private(set) var reviews: [OvertimeReviewRecord] = [] { didSet { checked = [:] } }
+    @Published private(set) var requests: [OvertimeRequestRecord] = [] { didSet { checked = [:] } }
+    @Published private(set) var loadError: String?
+    @Published private var own = OvertimeReportReads()
+    @Published private var waited = false
+
+    private var target: PersonOvertimeTarget?
+    private var isOpen = false
+    private var round = 0
+    private let listeners = OvertimeListeners()
+    private var wait: Task<Void, Never>?
+    /// The answers for the rows above, so that a redraw does not work every report out again.
+    private var checked: [String: OvertimeReportCheck] = [:]
+    private var checkedWith: NSDictionary?
+
+    /// The page opened. Nil: there is nothing to read for (no saved reports).
+    func open(_ next: PersonOvertimeTarget?, firebaseBackend: FirebaseBackend, jobs: @escaping () -> [Project] = { [] }) {
+        isOpen = true
+        start(next, firebaseBackend: firebaseBackend, jobs: jobs)
+    }
+
+    /// The person, the company or their ids changed; a page that is not open waits for `open`.
+    func follow(_ next: PersonOvertimeTarget?, firebaseBackend: FirebaseBackend, jobs: @escaping () -> [Project] = { [] }) {
+        guard isOpen else { return }
+        start(next, firebaseBackend: firebaseBackend, jobs: jobs)
+    }
+
+    func close() {
+        isOpen = false
+        round += 1
+        listeners.stop()
+        wait?.cancel()
+        wait = nil
+    }
+
+    private func start(_ next: PersonOvertimeTarget?, firebaseBackend: FirebaseBackend, jobs: @escaping () -> [Project]) {
+        listeners.stop()
+        round += 1
+        own = OvertimeReportReads()
+        loadError = nil
+        checked = [:]
+        let samePerson = next?.isSamePerson(as: target) ?? false
+        target = next
+        if !samePerson {
+            bookings = []
+            reviews = []
+            requests = []
+        }
+        // Once per person, never again when their ids arrive.
+        if !samePerson || wait == nil {
+            wait?.cancel()
+            wait = nil
+            waited = false
+            if next != nil {
+                wait = Task { [weak self] in
+                    try? await Task.sleep(nanoseconds: UInt64(Self.waitSeconds * 1_000_000_000))
+                    if !Task.isCancelled { self?.waited = true }
+                }
+            }
+        }
+        guard let next, !next.organizationId.isEmpty else { return }
+        if let message = next.unreadMessage {
+            loadError = message
+            own = own.afterWaiting
+            return
+        }
+        // An answer still on its way for the person, company or ids before is not taken.
+        let mine = round
+        let take: (@escaping (PersonOvertimeReads) -> Void) -> Void = { [weak self] change in
+            guard let self, self.round == mine else { return }
+            change(self)
+        }
+        let onError: (Error) -> Void = { error in take { $0.loadError = error.localizedDescription } }
+        firebaseBackend.listenPersonOvertimeBookings(
+            operativeIds: next.personIds,
+            userIds: next.managerSiteIds,
+            managerBookingsMayBeNone: next.managerBookingsMayBeNone,
+            jobs: jobs,
+            into: listeners,
+            onChange: { rows in take { $0.bookings = rows } },
+            onReads: { bookings, managerSiteBookings in
+                take {
+                    $0.own.bookings = bookings
+                    $0.own.managerSiteBookings = managerSiteBookings
+                }
+            },
+            onError: onError
+        )
+        if let registration = firebaseBackend.listenOvertimeReviews(
+            userId: next.subjectId,
+            onChange: { rows in take { $0.reviews = rows } },
+            onRead: { state in take { $0.own.reviews = state } },
+            onError: onError
+        ) {
+            listeners.add(registration)
+        }
+        if let registration = firebaseBackend.listenOvertimeRequests(
+            userId: next.subjectId,
+            onChange: { rows in take { $0.requests = rows } },
+            onRead: { state in take { $0.own.requests = state } },
+            onError: onError
+        ) {
+            listeners.add(registration)
+        }
+    }
+
+    /// How far everything has come. `company`: `OvertimeScreenSupport.companyReads`. A later answer still counts.
+    func reads(for asked: PersonOvertimeTarget, company: OvertimeReportReads) -> OvertimeReportReads {
+        guard asked == target else { return OvertimeReportReads() }
+        var reads = own
+        reads.workingHours = company.workingHours
+        reads.people = company.people
+        return waited ? reads.afterWaiting : reads
+    }
+
+    /// `overtimeReportCheck` for one saved report, over that report's own range.
+    func check(
+        _ report: OvertimeReportRecord,
+        for asked: PersonOvertimeTarget,
+        company: OvertimeReportReads,
+        organization: [String: Any]
+    ) -> OvertimeReportCheck {
+        let reads = self.reads(for: asked, company: company)
+        // Until everything is read the rule answers from `reads` and the report alone.
+        guard reads.allRead else {
+            return CanonicalBusinessEngine.overtimeReportCheck(
+                report, reads: reads, personIds: [], bookings: [], reviews: [], requests: [], organization: [:]
+            )
+        }
+        let with = organization as NSDictionary
+        if checkedWith != with {
+            checkedWith = with
+            checked = [:]
+        }
+        if let answer = checked[report.id] { return answer }
+        let answer = CanonicalBusinessEngine.overtimeReportCheck(
+            report, reads: reads, personIds: asked.personIds, bookings: bookings, reviews: reviews, requests: requests, organization: organization
+        )
+        checked[report.id] = answer
+        return answer
+    }
+}
+
+/// Saved overtime reports under `heading`: when each was made and Share PDF, "Out of date" when the rule says so
+/// (`overtimeReportCheck`); while the bookings are being read Share waits (web `savedReportLine`, `OutOfDatePill`).
+struct OvertimeSavedReports: View {
+    let heading: String
+    let reports: [OvertimeReportRecord]
+    let title: (OvertimeReportRecord) -> String
+    let details: (OvertimeReportRecord) -> String
+    let check: (OvertimeReportRecord) -> OvertimeReportCheck
+    let share: (OvertimeReportRecord) -> Void
+
+    var body: some View {
+        let rows = reports.map { (report: $0, check: check($0)) }
+        Text(heading)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .padding(.top, 8)
+        if rows.contains(where: { $0.check == .unread }) {
+            Text(CanonicalBusinessEngine.payePagesText(
+                "savedReportsUnchecked",
+                fallback: "We could not check whether bookings have changed since these reports were made. You can still download them."
+            ))
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier("overtime.report.unchecked")
+        }
+        ForEach(rows, id: \.report.id) { row in
+            Button {
+                share(row.report)
+            } label: {
+                VStack(alignment: .leading, spacing: 6) {
+                    OvertimeTile(title: title(row.report), subtitle: "\(details(row.report)) · \(action(row.check))")
+                    if row.check == .outOfDate {
+                        OvertimePill(
+                            text: CanonicalBusinessEngine.overtimeText("OVERTIME_REPORT_OUT_OF_DATE_LABEL", fallback: "Out of date"),
+                            color: .orange
+                        )
+                        .padding(.leading, 14)
+                        .accessibilityIdentifier("overtime.report.outOfDate")
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+            .disabled(row.check == .checking)
+        }
+    }
+
+    private func action(_ check: OvertimeReportCheck) -> String {
+        check == .checking ? CanonicalBusinessEngine.payePagesText("savedReportChecking", fallback: "Checking for changes…") : "Share PDF"
     }
 }
 
@@ -511,14 +775,34 @@ struct OvertimeRangesView: View {
 struct OvertimePastPayrunsView: View {
     @EnvironmentObject var firebaseBackend: FirebaseBackend
     @EnvironmentObject var userStore: UserStore
+    @EnvironmentObject var operativeStore: OperativeStore
     let subjectId: String
     let scope: OvertimeScope
 
     @State private var reports: [OvertimeReportRecord] = []
+    /// The person and company `reports` are of.
+    @State private var reportsOf: String?
     @State private var reportsError = false
     @State private var shareURL: URL?
+    /// What tells whether the saved reports still match the bookings: read once for all of them, and only when there are any.
+    @StateObject private var live = PersonOvertimeReads()
+
+    private var subject: AppUser? { userStore.organizationUsers.first { $0.id == subjectId } ?? (userStore.displayUser?.id == subjectId ? userStore.displayUser : nil) }
+    private var reportsKey: String { "\(firebaseBackend.currentOrganization?.firestoreDocumentId ?? "")/\(subjectId)" }
+    private var companyReads: OvertimeReportReads {
+        OvertimeScreenSupport.companyReads(firebaseBackend: firebaseBackend, userStore: userStore, operativeStore: operativeStore)
+    }
+    private var target: PersonOvertimeTarget {
+        OvertimeScreenSupport.readingTarget(
+            subjectId: subjectId, subject: subject, own: scope == .mine, organization: firebaseBackend.currentOrganization,
+            users: userStore.organizationUsers, operatives: operativeStore.allOperatives
+        )
+    }
 
     var body: some View {
+        let saved = reportsOf == reportsKey ? reports : []
+        let target = saved.isEmpty ? nil : self.target
+        let company = companyReads
         let today = OvertimeScreenSupport.todayKey()
         let org = OvertimeOrganizationDocument.document(firebaseBackend.currentOrganization)
         let past = CanonicalBusinessEngine.payePastPayruns(org, todayKey: today)
@@ -544,40 +828,50 @@ struct OvertimePastPayrunsView: View {
             if reportsError {
                 Text("Saved reports could not be loaded.").font(.footnote).foregroundStyle(.secondary)
             }
-            if !reports.isEmpty {
-                Text("SAVED OVERTIME REPORTS")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .padding(.top, 8)
-                ForEach(reports) { report in
-                    Button {
-                        Task { await share(report) }
-                    } label: {
-                        OvertimeTile(
-                            title: OvertimeScreenSupport.rangeTitle(OvertimeDayRange(start: report.rangeStart, end: report.rangeEnd)),
-                            subtitle: "\(OvertimeScreenSupport.hours(report.overtimeHours)) overtime · \(OvertimeScreenSupport.generatedText(report, users: userStore.organizationUsers)) · Share PDF"
-                        )
-                    }
-                    .buttonStyle(.plain)
-                }
+            if let target {
+                OvertimeSavedReports(
+                    heading: "SAVED OVERTIME REPORTS",
+                    reports: saved,
+                    title: { OvertimeScreenSupport.rangeTitle(OvertimeDayRange(start: $0.rangeStart, end: $0.rangeEnd)) },
+                    details: {
+                        "\(OvertimeScreenSupport.hours($0.overtimeHours)) overtime · \(OvertimeScreenSupport.generatedText($0, users: userStore.organizationUsers))"
+                    },
+                    check: { live.check($0, for: target, company: company, organization: org) },
+                    share: { report in Task { await share(report) } }
+                )
             }
         }
-        .task {
-            do {
-                reports = try await firebaseBackend.loadOvertimeReports(userId: subjectId).rows
-            } catch {
-                reportsError = true
-            }
-        }
+        .onAppear { live.open(target, firebaseBackend: firebaseBackend) }
+        .onChange(of: target) { _, next in live.follow(next, firebaseBackend: firebaseBackend) }
+        .onDisappear { live.close() }
+        .task(id: reportsKey) { await loadReports() }
         .sheet(item: Binding(get: { shareURL.map(OvertimeShareItem.init) }, set: { shareURL = $0?.url })) { item in
             HSDocumentActivityView(activityItems: [item.url])
         }
     }
 
+    private func loadReports() async {
+        let key = reportsKey
+        if reportsOf != key {
+            reports = []
+            reportsOf = key
+            reportsError = false
+        }
+        let loaded = try? await firebaseBackend.loadOvertimeReports(userId: subjectId)
+        guard key == reportsKey else { return }
+        if let loaded { reports = loaded.rows }
+        reportsError = loaded == nil
+    }
+
     private func share(_ report: OvertimeReportRecord) async {
+        // As the list said when it was pressed.
+        let outOfDate = live.check(
+            report, for: target, company: companyReads, organization: OvertimeOrganizationDocument.document(firebaseBackend.currentOrganization)
+        ) == .outOfDate
         let logo = await OvertimeReportPDF.loadLogo(firebaseBackend.currentOrganization?.companyLogoURL)
         shareURL = OvertimeReportPDF.makeFile(
-            report: report, logo: logo, users: userStore.organizationUsers, organization: firebaseBackend.currentOrganization
+            report: report, logo: logo, users: userStore.organizationUsers, organization: firebaseBackend.currentOrganization,
+            outOfDate: outOfDate
         )
     }
 }
@@ -643,14 +937,11 @@ struct OvertimeLinesView: View {
     let scope: OvertimeScope
     let range: OvertimeDayRange
 
-    @State private var bookings: [OvertimeBookingInput] = []
-    @State private var reviews: [OvertimeReviewRecord] = []
-    @State private var requests: [OvertimeRequestRecord] = []
+    @StateObject private var live = PersonOvertimeReads()
     @State private var reports: [OvertimeReportRecord] = []
     /// The person and company `reports` are of, and how far they have come (`overtimeGenerateReady`).
     @State private var reportsOf: String?
     @State private var reportsState = OvertimeReportsState.reading
-    @State private var loadError: String?
     /// RULEBOOK 1.33.0 (Q-A7): the person's ✓ ✕ ⚙ before sending, and the decider's before returning, stay on this
     /// screen only (`overtimeChoiceAfter`).
     @State private var choices: [String: OvertimeChoice] = [:]
@@ -663,7 +954,10 @@ struct OvertimeLinesView: View {
     @State private var earlyWarning: OvertimeReportEarlyWarning?
     @State private var asksEarly = false
     @State private var shareURL: URL?
-    @State private var listeners = OvertimeListeners()
+
+    private var bookings: [OvertimeBookingInput] { live.bookings }
+    private var reviews: [OvertimeReviewRecord] { live.reviews }
+    private var requests: [OvertimeRequestRecord] { live.requests }
 
     /// Explicit, so other files (`PayrunSnapshotView`) can open it while the screen's state stays private.
     init(subjectId: String, scope: OvertimeScope, range: OvertimeDayRange) {
@@ -678,9 +972,15 @@ struct OvertimeLinesView: View {
     private var viewerUser: AppUser? { userStore.displayUser }
     private var organization: [String: Any] { OvertimeOrganizationDocument.document(firebaseBackend.currentOrganization) }
     private var jobs: [Project] { projectStore.projects + projectStore.smallWorks }
-    private var personIds: [String] {
-        guard let subject else { return [subjectId] }
-        return OvertimeScreenSupport.personIds(for: subject, users: userStore.organizationUsers, operatives: operativeStore.allOperatives)
+    private var target: PersonOvertimeTarget {
+        OvertimeScreenSupport.readingTarget(
+            subjectId: subjectId, subject: subject, own: scope == .mine, organization: firebaseBackend.currentOrganization,
+            users: userStore.organizationUsers, operatives: operativeStore.allOperatives
+        )
+    }
+    private var personIds: [String] { target.personIds }
+    private var companyReads: OvertimeReportReads {
+        OvertimeScreenSupport.companyReads(firebaseBackend: firebaseBackend, userStore: userStore, operativeStore: operativeStore)
     }
     private var roster: [[String: Any]] { RulebookPeople.roster(userStore.organizationUsers) }
     private var isOnline: Bool { smartCache.isOnline }
@@ -700,7 +1000,9 @@ struct OvertimeLinesView: View {
 
     var body: some View {
         let org = organization
-        let ids = personIds
+        let target = self.target
+        let ids = target.personIds
+        let company = companyReads
         let lines = currentLines(organization: org, personIds: ids)
         let bookingById = Dictionary(bookings.map { ($0.id.lowercased(), $0) }, uniquingKeysWith: { first, _ in first })
         let pending = CanonicalBusinessEngine.overtimePendingRequests(requests, range: (range.start, range.end))
@@ -717,7 +1019,7 @@ struct OvertimeLinesView: View {
         let generate = generateReadiness(lines)
 
         OvertimeScreenScaffold(title: "Overtime · \(OvertimeScreenSupport.rangeTitle(range))") {
-            if let loadError {
+            if let loadError = live.loadError {
                 Text("Some overtime data could not be loaded: \(loadError)")
                     .font(.footnote)
                     .foregroundStyle(PPColor.danger)
@@ -725,8 +1027,11 @@ struct OvertimeLinesView: View {
             if !isOnline {
                 Text(OfflinePolicy.onlineOnlyMessage).font(.footnote).foregroundStyle(.secondary)
             }
-            if lines.isEmpty {
-                Text(CanonicalBusinessEngine.overtimeText("OVERTIME_NO_LINES_MESSAGE", fallback: "There is no overtime in this range."))
+            // Said only once everything has answered; beside an error nobody can say.
+            if lines.isEmpty, live.loadError == nil {
+                Text(live.reads(for: target, company: company).emptyMeansNoOvertime
+                    ? CanonicalBusinessEngine.overtimeText("OVERTIME_NO_LINES_MESSAGE", fallback: "There is no overtime in this range.")
+                    : "Loading…")
                     .foregroundStyle(.secondary)
             }
             ForEach(lines) { line in
@@ -781,11 +1086,19 @@ struct OvertimeLinesView: View {
                 Text(message).font(.footnote)
             }
             if !rangeReports.isEmpty {
-                savedReports(rangeReports, lines: lines)
+                OvertimeSavedReports(
+                    heading: "SAVED REPORTS FOR THIS RANGE",
+                    reports: rangeReports,
+                    title: { "\(OvertimeScreenSupport.hours($0.overtimeHours)) overtime" },
+                    details: { OvertimeScreenSupport.generatedText($0, users: userStore.organizationUsers) },
+                    check: { live.check($0, for: target, company: company, organization: org) },
+                    share: { report in Task { await share(report) } }
+                )
             }
         }
-        .onAppear(perform: startListening)
-        .onDisappear { listeners.stop() }
+        .onAppear { live.open(target, firebaseBackend: firebaseBackend, jobs: currentJobs) }
+        .onChange(of: target) { _, next in live.follow(next, firebaseBackend: firebaseBackend, jobs: currentJobs) }
+        .onDisappear { live.close() }
         .task(id: reportsKey) { await loadReports() }
         .reloadsOnForeground { await loadReports() }
         .sheet(item: $cog) { target in
@@ -1007,42 +1320,15 @@ struct OvertimeLinesView: View {
             .foregroundStyle(.white)
     }
 
-    // MARK: Saved reports of this range (1.33.0: Out of date)
-
-    @ViewBuilder
-    private func savedReports(_ rangeReports: [OvertimeReportRecord], lines: [OvertimeLine]) -> some View {
-        Text("SAVED REPORTS FOR THIS RANGE")
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(.secondary)
-            .padding(.top, 8)
-        ForEach(rangeReports) { report in
-            let outOfDate = CanonicalBusinessEngine.overtimeReportOutOfDate(report, lines: lines)
-            Button {
-                Task { await share(report) }
-            } label: {
-                VStack(alignment: .leading, spacing: 6) {
-                    OvertimeTile(
-                        title: "\(OvertimeScreenSupport.hours(report.overtimeHours)) overtime",
-                        subtitle: "\(OvertimeScreenSupport.generatedText(report, users: userStore.organizationUsers)) · Share PDF"
-                    )
-                    if outOfDate {
-                        OvertimePill(
-                            text: CanonicalBusinessEngine.overtimeText("OVERTIME_REPORT_OUT_OF_DATE_LABEL", fallback: "Out of date"),
-                            color: .orange
-                        )
-                        .padding(.leading, 14)
-                        .accessibilityIdentifier("overtime.report.outOfDate")
-                    }
-                }
-            }
-            .buttonStyle(.plain)
-        }
-    }
+    // MARK: Saved reports of this range (1.194.2: Out of date)
 
     private func share(_ report: OvertimeReportRecord) async {
+        // As the list said when it was pressed.
+        let outOfDate = live.check(report, for: target, company: companyReads, organization: organization) == .outOfDate
         let logo = await OvertimeReportPDF.loadLogo(firebaseBackend.currentOrganization?.companyLogoURL)
         shareURL = OvertimeReportPDF.makeFile(
-            report: report, logo: logo, users: userStore.organizationUsers, organization: firebaseBackend.currentOrganization
+            report: report, logo: logo, users: userStore.organizationUsers, organization: firebaseBackend.currentOrganization,
+            outOfDate: outOfDate
         )
     }
 
@@ -1222,33 +1508,10 @@ struct OvertimeLinesView: View {
 
     // MARK: Actions
 
-    private func startListening() {
-        listeners.stop()
-        loadError = nil
-        // RULEBOOK 1.190.0 §1: which type a day had is not known, so no overtime is worked out or sent.
-        if let subject, CanonicalBusinessEngine.employmentTypeChangeUnread(subject) {
-            loadError = PrivatePayOverlayReadiness.typeUnreadMessage(subject, own: scope == .mine)
-            return
-        }
-        let onError: (Error) -> Void = { error in loadError = error.localizedDescription }
-        let ids = personIds
-        let managerIds = subject.map { OvertimeScreenSupport.managerSiteIds(for: $0, users: userStore.organizationUsers) } ?? []
+    /// The jobs held when the bookings answer, which name their lines.
+    private var currentJobs: () -> [Project] {
         let store = projectStore
-        firebaseBackend.listenPersonOvertimeBookings(
-            operativeIds: ids,
-            userIds: managerIds,
-            managerBookingsMayBeNone: subject.map { OvertimeScreenSupport.isAtOperativeLevel($0) } ?? false,
-            jobs: { store.projects + store.smallWorks },
-            into: listeners,
-            onChange: { bookings = $0 },
-            onError: onError
-        )
-        if let registration = firebaseBackend.listenOvertimeReviews(userId: subjectId, onChange: { reviews = $0 }, onError: onError) {
-            listeners.add(registration)
-        }
-        if let registration = firebaseBackend.listenOvertimeRequests(userId: subjectId, onChange: { requests = $0 }, onError: onError) {
-            listeners.add(registration)
-        }
+        return { store.projects + store.smallWorks }
     }
 
     /// The person in the company that is open: an answer for another one never counts here.
@@ -1490,7 +1753,8 @@ struct OvertimeLinesView: View {
             reports.insert(report, at: 0)
             let logo = await OvertimeReportPDF.loadLogo(firebaseBackend.currentOrganization?.companyLogoURL)
             shareURL = OvertimeReportPDF.makeFile(
-                report: report, logo: logo, users: userStore.organizationUsers, organization: firebaseBackend.currentOrganization
+                report: report, logo: logo, users: userStore.organizationUsers, organization: firebaseBackend.currentOrganization,
+                outOfDate: live.check(report, for: target, company: companyReads, organization: organization) == .outOfDate
             )
             message = "Report saved. Send it to payroll yourself."
             // Guide §4 `timesheetSaved`: the OT report is saved.
@@ -1753,12 +2017,18 @@ enum OvertimeReportPDF {
     }
 
     @MainActor
-    static func makeFile(report: OvertimeReportRecord, logo: UIImage?, users: [AppUser], organization: Organization?) -> URL? {
+    static func makeFile(
+        report: OvertimeReportRecord,
+        logo: UIImage?,
+        users: [AppUser],
+        organization: Organization?,
+        outOfDate: Bool
+    ) -> URL? {
         let generatorName = OvertimeScreenSupport.generatorName(report.raw["generatedBy"] as? String, users: users)
         // Nil while the organisation is not open yet, never an empty document (`overtimeReportRows`).
         let document = organization.map { OvertimeOrganizationDocument.document($0) }
         guard let rows = CanonicalBusinessEngine.overtimeReportRows(
-            report.raw, generatedByName: generatorName, organization: document
+            report.raw, generatedByName: generatorName, organization: document, outOfDate: outOfDate
         ) else { return nil }
         let data = OvertimeReportPDFBuilder.makeData(OvertimeReportPDFBuilder.Content(rows, logo: logo))
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("overtime-\(report.rangeStart)-\(report.rangeEnd).pdf")

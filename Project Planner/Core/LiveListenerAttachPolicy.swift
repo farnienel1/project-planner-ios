@@ -193,6 +193,14 @@ nonisolated final class LiveListenerClock: @unchecked Sendable {
         return server[Self.slot(key, organizationId)]
     }
 
+    /// The server, never the phone's own copy, has answered the listener attached last.
+    func serverHasAnswered(key: String, organizationId: String) -> Bool {
+        let slot = Self.slot(key, organizationId)
+        lock.lock(); defer { lock.unlock() }
+        guard let attachedAt = attached[slot], let answeredAt = server[slot] else { return false }
+        return answeredAt >= attachedAt
+    }
+
     func reset() {
         lock.lock(); attached.removeAll(); server.removeAll(); failures.removeAll(); lock.unlock()
     }

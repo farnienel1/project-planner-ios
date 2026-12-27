@@ -599,8 +599,8 @@ nonisolated enum IOSLiveListenerCoverage {
         "skills": notShownOnIOS + " (the skills catalogue is retired on iOS)",
         "qualifications": "OperativeStore.startLiveUpdates (key qualifications)",
         // RULEBOOK 1.29.0 §25: while the Overtime screens are open (CanonicalBusinessEngine.liveCollections).
-        "overtimeRequests": "OvertimeRangesView / OvertimeLinesView (FirebaseBackend.listenOvertimeRequests, userId ==)",
-        "overtimeReviews": "OvertimeLinesView (FirebaseBackend.listenOvertimeReviews, userId ==)",
+        "overtimeRequests": "OvertimeRangesView / OvertimeLinesView / OvertimePastPayrunsView (FirebaseBackend.listenOvertimeRequests, userId ==)",
+        "overtimeReviews": "OvertimeLinesView / OvertimePastPayrunsView (FirebaseBackend.listenOvertimeReviews, userId ==)",
         // RULEBOOK 1.30.0 §26.
         "priceWorkItems": "PayeClaimsRangeView (FirebaseBackend.listenPayeClaims, userId ==)",
         "expenseItems": "PayeClaimsRangeView (FirebaseBackend.listenPayeClaims, userId ==)",

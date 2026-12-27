@@ -66,9 +66,24 @@ nonisolated struct OvertimeReturnResult: Sendable {
     var deletedBookings: [OvertimeBookingInput] = []
 }
 
-/// The person's booking rows per query, joined on every snapshot.
+/// The person's booking rows per query, joined on every snapshot, and how far each query has come.
 final class OvertimeBookingParts {
     var parts: [String: [OvertimeBookingInput]] = [:]
+    var labour: [String: OvertimeReportsState] = [:]
+    var managerSite: [String: OvertimeReportsState] = [:]
+}
+
+/// What one listener has given so far (its snapshots come one at a time).
+nonisolated private final class OvertimeListenerState: @unchecked Sendable {
+    private var delivered = false
+    /// The last rows could not be read.
+    var unreadable = false
+
+    /// The first snapshot, and every one with a changed document; the others only say where the rows came from.
+    func carriesRows(_ snapshot: QuerySnapshot) -> Bool {
+        defer { delivered = true }
+        return !delivered || !snapshot.documentChanges.isEmpty
+    }
 }
 
 /// Live listeners the Overtime screens hold while open. `stop()` removes them all.
@@ -97,49 +112,91 @@ extension FirebaseBackend {
 
     // MARK: Reads (LIVE_COLLECTIONS overtimeRequests / overtimeReviews listen while the screen is open)
 
+    /// One listener (web `listenRows`): its rows whenever they change, and in `onRead` how far it has come. Rows out of the
+    /// phone's own copy may be only some of them: they are given, but only the server's own answer counts as read
+    /// (`overtimeReportCheck`). Rows `parse` cannot read are said, never left out.
+    private func listenOvertimeRows<Row>(
+        _ query: Query,
+        parse: @escaping ([QueryDocumentSnapshot]) throws -> [Row],
+        onChange: @escaping ([Row]) -> Void,
+        onRead: @escaping (OvertimeReportsState) -> Void,
+        onError: @escaping (Error) -> Void
+    ) -> ListenerRegistration {
+        let state = OvertimeListenerState()
+        return query.addSnapshotListener(includeMetadataChanges: true) { snapshot, error in
+            if let error {
+                Task { @MainActor in
+                    onRead(.failed)
+                    onError(error)
+                }
+                return
+            }
+            guard let snapshot else { return }
+            let fromServer = !snapshot.metadata.isFromCache
+            guard state.carriesRows(snapshot) else {
+                if fromServer, !state.unreadable { Task { @MainActor in onRead(.read) } }
+                return
+            }
+            do {
+                let rows = try parse(snapshot.documents)
+                state.unreadable = false
+                Task { @MainActor in
+                    onChange(rows)
+                    if fromServer { onRead(.read) }
+                }
+            } catch {
+                state.unreadable = true
+                Task { @MainActor in
+                    onRead(.failed)
+                    onError(error)
+                }
+            }
+        }
+    }
+
     /// Live overtime requests of one person (`parseOvertimeRequestDocument`), newest first.
     func listenOvertimeRequests(
         userId: String,
         onChange: @escaping ([OvertimeRequestRecord]) -> Void,
+        onRead: @escaping (OvertimeReportsState) -> Void = { _ in },
         onError: @escaping (Error) -> Void
     ) -> ListenerRegistration? {
         guard let org = try? overtimeOrganizationRef() else { return nil }
-        return org.collection("overtimeRequests").whereField("userId", isEqualTo: userId).addSnapshotListener { snapshot, error in
-            if let error {
-                Task { @MainActor in onError(error) }
-                return
-            }
-            let rows = (snapshot?.documents ?? []).compactMap { doc in
-                CanonicalBusinessEngine.parseOvertimeRequestDocument(
-                    docId: doc.documentID,
-                    data: FirebaseBackend.firestoreJSON(doc.data()) as? [String: Any] ?? [:]
-                )
-            }
-            let sorted = rows.sorted { ($0.createdAtMs ?? 0) > ($1.createdAtMs ?? 0) }
-            Task { @MainActor in onChange(sorted) }
-        }
+        return listenOvertimeRows(
+            org.collection("overtimeRequests").whereField("userId", isEqualTo: userId),
+            parse: { documents in
+                documents.compactMap { doc in
+                    CanonicalBusinessEngine.parseOvertimeRequestDocument(
+                        docId: doc.documentID,
+                        data: FirebaseBackend.firestoreJSON(doc.data()) as? [String: Any] ?? [:]
+                    )
+                }
+                .sorted { ($0.createdAtMs ?? 0) > ($1.createdAtMs ?? 0) }
+            },
+            onChange: onChange, onRead: onRead, onError: onError
+        )
     }
 
     /// Live approved lines of one person (`parseOvertimeReviewDocument`).
     func listenOvertimeReviews(
         userId: String,
         onChange: @escaping ([OvertimeReviewRecord]) -> Void,
+        onRead: @escaping (OvertimeReportsState) -> Void = { _ in },
         onError: @escaping (Error) -> Void
     ) -> ListenerRegistration? {
         guard let org = try? overtimeOrganizationRef() else { return nil }
-        return org.collection("overtimeReviews").whereField("userId", isEqualTo: userId).addSnapshotListener { snapshot, error in
-            if let error {
-                Task { @MainActor in onError(error) }
-                return
-            }
-            let rows = (snapshot?.documents ?? []).compactMap { doc in
-                CanonicalBusinessEngine.parseOvertimeReviewDocument(
-                    docId: doc.documentID,
-                    data: FirebaseBackend.firestoreJSON(doc.data()) as? [String: Any] ?? [:]
-                )
-            }
-            Task { @MainActor in onChange(rows) }
-        }
+        return listenOvertimeRows(
+            org.collection("overtimeReviews").whereField("userId", isEqualTo: userId),
+            parse: { documents in
+                documents.compactMap { doc in
+                    CanonicalBusinessEngine.parseOvertimeReviewDocument(
+                        docId: doc.documentID,
+                        data: FirebaseBackend.firestoreJSON(doc.data()) as? [String: Any] ?? [:]
+                    )
+                }
+            },
+            onChange: onChange, onRead: onRead, onError: onError
+        )
     }
 
     /// Saved reports of one person (`parseOvertimeReportDocument`), newest first, and whether the server gave them.
@@ -162,7 +219,8 @@ extension FirebaseBackend {
     /// each of their ids (`operativeId ==`, one query per id, as the read rules require) and their manager site bookings
     /// (`userId ==`), read through `parseBookingDocument` / `parseManagerSiteBookingDocument`. Job number and name come
     /// from `jobs`. `managerBookingsMayBeNone` (RULEBOOK 1.183.0 §25, web `isOperative`): the person is at operative level,
-    /// so the manager site bookings are from when they were a manager; when they cannot be read they count as none.
+    /// so the manager site bookings are from when they were a manager; a refused read of them counts as none. `onReads`:
+    /// how far the bookings and the manager site bookings have come, each over all of their ids.
     func listenPersonOvertimeBookings(
         operativeIds: [String],
         userIds: [String],
@@ -170,10 +228,18 @@ extension FirebaseBackend {
         jobs: @escaping () -> [Project],
         into listeners: OvertimeListeners,
         onChange: @escaping ([OvertimeBookingInput]) -> Void,
+        onReads: @escaping (_ bookings: OvertimeReportsState, _ managerSiteBookings: OvertimeReportsState) -> Void,
         onError: @escaping (Error) -> Void
     ) {
         guard let org = try? overtimeOrganizationRef() else { return }
+        let labourIds = Array(Set(operativeIds.filter { !$0.isEmpty })).sorted()
+        let managerIds = Array(Set(userIds.filter { !$0.isEmpty })).sorted()
         let box = OvertimeBookingParts()
+        box.labour = Dictionary(uniqueKeysWithValues: labourIds.map { ($0, .reading) })
+        box.managerSite = Dictionary(uniqueKeysWithValues: managerIds.map { ($0, .reading) })
+        let said: @MainActor () -> Void = {
+            onReads(.together(Array(box.labour.values)), .together(Array(box.managerSite.values)))
+        }
         let emit: @MainActor () -> Void = {
             var seen = Set<String>()
             var out: [OvertimeBookingInput] = []
@@ -182,59 +248,52 @@ extension FirebaseBackend {
             }
             onChange(OvertimeBookingInputs.withJobs(out, jobs: jobs()))
         }
-        for id in Array(Set(operativeIds.filter { !$0.isEmpty })).sorted() {
-            let key = "b:\(id)"
-            listeners.add(org.collection("bookings").whereField("operativeId", isEqualTo: id).addSnapshotListener { snapshot, error in
-                if let error {
-                    Task { @MainActor in onError(error) }
-                    return
-                }
-                // RULEBOOK 1.190.0 §1: the screen adds these up and reports them, so one whose day is on no calendar is
-                // said, never left out.
-                let unread = FigureDates.unread("bookings", (snapshot?.documents ?? []).map { $0.data() })
-                guard unread.isEmpty else {
-                    Task { @MainActor in onError(FigureDates.unreadError(unread)) }
-                    return
-                }
-                let payload: [[String: Any]] = (snapshot?.documents ?? []).map {
-                    ["id": $0.documentID, "data": FirebaseBackend.firestoreJSON($0.data())]
-                }
-                let rows = (CanonicalBusinessEngine.parseBookingDocuments(payload) ?? []).map { OvertimeBookingInputs.labour($0) }
-                Task { @MainActor in
-                    box.parts[key] = rows
-                    emit()
-                }
-            })
+        // RULEBOOK 1.190.0 §1: the screen adds these up and reports them, so one whose day is on no calendar is said,
+        // never left out.
+        func payload(_ collection: String, _ documents: [QueryDocumentSnapshot]) throws -> [[String: Any]] {
+            let unread = FigureDates.unread(collection, documents.map { $0.data() })
+            guard unread.isEmpty else { throw FigureDates.unreadError(unread) }
+            return documents.map { ["id": $0.documentID, "data": FirebaseBackend.firestoreJSON($0.data())] }
         }
-        for id in Array(Set(userIds.filter { !$0.isEmpty })).sorted() {
-            let key = "m:\(id)"
-            listeners.add(org.collection("managerSiteBookings").whereField("userId", isEqualTo: id).addSnapshotListener { snapshot, error in
-                if let error {
-                    guard managerBookingsMayBeNone else {
-                        Task { @MainActor in onError(error) }
-                        return
-                    }
-                    NSLog("OWN_MANAGER_BOOKINGS_OVERTIME_READ_FAILED error=%@", error.localizedDescription)
-                    Task { @MainActor in
-                        box.parts[key] = []
-                        emit()
-                    }
-                    return
-                }
-                let unread = FigureDates.unread("managerSiteBookings", (snapshot?.documents ?? []).map { $0.data() })
-                guard unread.isEmpty else {
-                    Task { @MainActor in onError(FigureDates.unreadError(unread)) }
-                    return
-                }
-                let payload: [[String: Any]] = (snapshot?.documents ?? []).map {
-                    ["id": $0.documentID, "data": FirebaseBackend.firestoreJSON($0.data())]
-                }
-                let rows = OvertimeBookingInputs.managerSite(documents: payload)
-                Task { @MainActor in
-                    box.parts[key] = rows
+        for id in labourIds {
+            listeners.add(listenOvertimeRows(
+                org.collection("bookings").whereField("operativeId", isEqualTo: id),
+                parse: { documents in
+                    (CanonicalBusinessEngine.parseBookingDocuments(try payload("bookings", documents)) ?? [])
+                        .map { OvertimeBookingInputs.labour($0) }
+                },
+                onChange: { rows in
+                    box.parts["b:\(id)"] = rows
                     emit()
+                },
+                onRead: { state in
+                    box.labour[id] = state
+                    said()
+                },
+                onError: onError
+            ))
+        }
+        for id in managerIds {
+            let takeRows: ([OvertimeBookingInput]) -> Void = { rows in
+                box.parts["m:\(id)"] = rows
+                emit()
+            }
+            let takeState: (OvertimeReportsState) -> Void = { state in
+                box.managerSite[id] = state
+                said()
+            }
+            listeners.add(listenOvertimeRows(
+                org.collection("managerSiteBookings").whereField("userId", isEqualTo: id),
+                parse: { documents in OvertimeBookingInputs.managerSite(documents: try payload("managerSiteBookings", documents)) },
+                onChange: takeRows,
+                onRead: takeState,
+                onError: { error in
+                    guard managerBookingsMayBeNone, FirebaseBackend.isPermissionDenied(error) else { return onError(error) }
+                    NSLog("OWN_MANAGER_BOOKINGS_OVERTIME_READ_REFUSED error=%@", error.localizedDescription)
+                    takeRows([])
+                    takeState(.read)
                 }
-            })
+            ))
         }
     }
 

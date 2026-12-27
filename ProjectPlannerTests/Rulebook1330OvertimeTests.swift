@@ -4,7 +4,7 @@ import XCTest
 /// RULEBOOK 1.33.0 iOS follow-on (web hand-off v1.33.0, items 1–3 and 9): PAYE overtime Send → Return
 /// (`overtimeChoiceAfter`, `overtimeChoiceView`, `overtimeLineChoice`, `overtimeChoiceDecision`, `overtimeSubmitReady`,
 /// `overtimeSubmitLines`, `overtimeReturnReady`, `overtimeReturnWrites`, `overtimeGenerateReady`,
-/// `overtimeReportOutOfDate`, `overtimeRequestsSuperseded`, `overtimeDirectWrites` delete), the notices
+/// `overtimeReportCheck`, `overtimeRequestsSuperseded`, `overtimeDirectWrites` delete), the notices
 /// (`overtimeRequestSubmittedMessage`, `overtimeReturnedMessage`, `overtimeDeciderIsLineManager`,
 /// `overtimeReturnedRecipients`, `overtimeLineReopened`, `overtimeReopenedRecipients`, `overtimeReopenedMessage`,
 /// `overtimeNotificationRange`), the report fields (`overtimeReportRows`, `reportGeneratedText`) and the Payrun Snapshot
@@ -67,7 +67,7 @@ final class Rulebook1330OvertimeTests: XCTestCase {
         let exports = Set(CanonicalBusinessEngine.exportNames())
         for name in [
             "overtimeChoiceAfter", "overtimeChoiceView", "overtimeLineChoice", "overtimeChoiceDecision", "overtimeSubmitReady",
-            "overtimeSubmitLines", "overtimeReturnReady", "overtimeReturnWrites", "overtimeGenerateReady", "overtimeReportOutOfDate",
+            "overtimeSubmitLines", "overtimeReturnReady", "overtimeReturnWrites", "overtimeGenerateReady", "overtimeReportCheck",
             "overtimeRequestsSuperseded", "overtimeReturnedMessage", "overtimeReturnedRecipients", "overtimeDeciderIsLineManager",
             "overtimeRequestSubmittedMessage", "overtimeLineReopened", "overtimeReopenedRecipients", "overtimeReopenedMessage",
             "overtimeNotificationRange", "reportGeneratedText", "payrunSnapshotPeriods", "payrunSnapshotCustomPeriod",
@@ -255,7 +255,14 @@ final class Rulebook1330OvertimeTests: XCTestCase {
         ))
         snapshot["generatedAt"] = 1_762_437_900_000.0
         let report = try XCTUnwrap(CanonicalBusinessEngine.parseOvertimeReportDocument(docId: "TEST-REP", data: snapshot))
-        XCTAssertFalse(CanonicalBusinessEngine.overtimeReportOutOfDate(report, lines: after))
+        func matches(_ bookings: [OvertimeBookingInput]) -> OvertimeReportCheck {
+            CanonicalBusinessEngine.overtimeReportCheck(
+                report, reads: OvertimeReportReads(
+                    workingHours: .read, people: .read, bookings: .read, managerSiteBookings: .read, requests: .read, reviews: .read
+                ), personIds: ["TEST-sam"], bookings: bookings, reviews: reviews, requests: [returned], organization: org
+            )
+        }
+        XCTAssertEqual(matches([b1, b2]), .upToDate)
         XCTAssertFalse(CanonicalBusinessEngine.overtimeGenerateReady(lines: after, hasLineManager: true, choices: [:], reports: [report]).ready)
         let rows = try XCTUnwrap(CanonicalBusinessEngine.overtimeReportRows(report.raw))
         XCTAssertEqual(rows.documentTitle, "Overtime report")
@@ -271,10 +278,7 @@ final class Rulebook1330OvertimeTests: XCTestCase {
         // A manager changes B1: the line reopens and the saved report is out of date.
         var moved = b1
         moved.workEndTime = "15:00"
-        let reopened = CanonicalBusinessEngine.payeOvertimeLines(
-            personIds: ["TEST-sam"], bookings: [moved, b2], organization: org, range: range, reviews: reviews, requests: [returned]
-        )
-        XCTAssertTrue(CanonicalBusinessEngine.overtimeReportOutOfDate(report, lines: reopened))
+        XCTAssertEqual(matches([moved, b2]), .outOfDate)
     }
 
     /// The server takes every new report, so a second one for the range is kept out by looking: the saved reports are read

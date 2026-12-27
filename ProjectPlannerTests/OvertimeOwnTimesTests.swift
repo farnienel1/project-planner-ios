@@ -143,13 +143,114 @@ final class OvertimeOwnTimesTests: XCTestCase {
     func testThePDFPrintsTheOvertimesOwnTimes() throws {
         var organization = Organization(firestoreDocumentId: "TEST-ORG-1194", name: "TEST-Company 1194")
         organization.payrollPolicyStateJSON = PayrollTimePolicyCatalog.payrollStateJSON(fromOrganizationData: policy(end: "16:00"))
-        let url = try XCTUnwrap(OvertimeReportPDF.makeFile(report: savedReport(), logo: nil, users: [], organization: organization))
-        defer { try? FileManager.default.removeItem(at: url) }
-        let text = try XCTUnwrap(PDFDocument(url: url)?.string)
+        func printed(outOfDate: Bool) throws -> String {
+            let url = try XCTUnwrap(OvertimeReportPDF.makeFile(
+                report: savedReport(), logo: nil, users: [], organization: organization, outOfDate: outOfDate
+            ))
+            defer { try? FileManager.default.removeItem(at: url) }
+            return try XCTUnwrap(PDFDocument(url: url)?.string)
+        }
+        let text = try printed(outOfDate: false)
         XCTAssertTrue(text.contains("06:15–07:00"), text)
         XCTAssertTrue(text.contains("16:00–20:00"), text)
         XCTAssertFalse(text.contains("06:15–20:00"), text)
         XCTAssertTrue(text.contains("10.13h"), text)
+        // The note stands on the PDF when the rule says the report is out of date (`overtimeReportCheck`), and only then.
+        let note = "Out of date"
+        XCTAssertFalse(text.localizedCaseInsensitiveContains(note), text)
+        let old = try printed(outOfDate: true)
+        XCTAssertTrue(old.localizedCaseInsensitiveContains(note), old)
+    }
+
+    // MARK: Does a saved report still match the bookings (`overtimeReportCheck`, the website's samples)
+
+    private func samples() throws -> [[String: Any]] {
+        let url = Bundle(for: Self.self).url(forResource: "CrossPlatformContract", withExtension: "json")
+            ?? URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("CrossPlatformContract.json")
+        let contract = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        return try XCTUnwrap(contract["ruleCalls"] as? [[String: Any]]).filter { $0["function"] as? String == "overtimeReportCheck" }
+    }
+
+    private func reads(_ stored: Any?) throws -> OvertimeReportReads {
+        let row = try XCTUnwrap(stored as? [String: String])
+        func state(_ key: String) throws -> OvertimeReportsState { try XCTUnwrap(OvertimeReportsState(rawValue: XCTUnwrap(row[key]))) }
+        return try OvertimeReportReads(
+            workingHours: state("workingHours"), people: state("people"), bookings: state("bookings"),
+            managerSiteBookings: state("managerSiteBookings"), requests: state("requests"), reviews: state("reviews")
+        )
+    }
+
+    func testASavedReportIsCheckedAsOnTheWebsite() throws {
+        var answers = Set<String>()
+        for sample in try samples() {
+            let name = sample["name"] as? String ?? ""
+            let input = try XCTUnwrap(sample["input"] as? [String: Any], name)
+            var stored = try XCTUnwrap(input["report"] as? [String: Any], name)
+            stored["id"] = "TEST-REP"
+            stored["generatedAtMs"] = NSNull()
+            let report = try XCTUnwrap(OvertimeReportRecord(raw: stored), name)
+            let bookings = try XCTUnwrap(input["bookings"] as? [[String: Any]], name).map { row in
+                func text(_ key: String) -> String { row[key] as? String ?? "" }
+                return OvertimeBookingInput(
+                    id: text("id"), collection: text("collection"), personId: text("personId"), dayKey: text("dayKey"),
+                    timeSlot: text("timeSlot"), workStartTime: row["workStartTime"] as? String, workEndTime: row["workEndTime"] as? String,
+                    isBreakRemoved: false, otMultiplierOverride: nil, status: row["status"] as? String, jobId: row["jobId"] as? String,
+                    jobNumber: text("jobNumber"), jobName: text("jobName")
+                )
+            }
+            let answer = try CanonicalBusinessEngine.overtimeReportCheck(
+                report,
+                reads: reads(input["reads"]),
+                personIds: XCTUnwrap(input["personIds"] as? [String]),
+                bookings: bookings,
+                reviews: XCTUnwrap(input["reviews"] as? [Any]).map { try XCTUnwrap(OvertimeReviewRecord(raw: $0)) },
+                requests: [],
+                organization: XCTUnwrap(input["organization"] as? [String: Any])
+            )
+            XCTAssertEqual(answer.rawValue, sample["expected"] as? String, name)
+            answers.insert(answer.rawValue)
+        }
+        XCTAssertEqual(answers, ["outOfDate", "upToDate", "checking", "unread"], "every answer has a sample")
+        XCTAssertEqual(CanonicalBusinessEngine.payePagesText("savedReportChecking", fallback: ""), "Checking for changes…")
+        XCTAssertTrue(CanonicalBusinessEngine.payePagesText("savedReportsUnchecked", fallback: "").hasPrefix("We could not check"))
+    }
+
+    // MARK: How far the reads have come
+
+    func testAListReadInPartsIsReadOnlyWhenEveryPartIs() {
+        XCTAssertEqual(OvertimeReportsState.together([.read, .read]), .read)
+        XCTAssertEqual(OvertimeReportsState.together([.read, .reading]), .reading)
+        XCTAssertEqual(OvertimeReportsState.together([.reading, .failed, .read]), .failed)
+        XCTAssertEqual(OvertimeReportsState.together([]), .read, "nobody to ask for: nothing is missing")
+    }
+
+    func testNoOvertimeIsSaidOnlyOnceEverythingHasAnswered() {
+        var reads = OvertimeReportReads()
+        XCTAssertFalse(reads.emptyMeansNoOvertime, "nothing has answered")
+        reads.people = .read
+        reads.bookings = .read
+        reads.managerSiteBookings = .read
+        reads.requests = .read
+        XCTAssertFalse(reads.emptyMeansNoOvertime, "the reviews are still on their way")
+        reads.reviews = .failed
+        XCTAssertFalse(reads.emptyMeansNoOvertime, "the reviews could not be read")
+        reads.reviews = .read
+        XCTAssertTrue(reads.emptyMeansNoOvertime)
+        reads.people = .reading
+        XCTAssertFalse(reads.emptyMeansNoOvertime, "bookings under another of their ids may follow")
+    }
+
+    func testWhatHasNotAnsweredAfterTheWaitCountsAsNotRead() {
+        var reads = OvertimeReportReads()
+        reads.workingHours = .read
+        reads.reviews = .failed
+        XCTAssertFalse(reads.allRead)
+        let settled = reads.afterWaiting
+        XCTAssertEqual(settled.workingHours, .read, "an answer that came stays")
+        XCTAssertEqual([settled.people, settled.bookings, settled.managerSiteBookings, settled.requests, settled.reviews], Array(repeating: .failed, count: 5))
+        XCTAssertTrue(OvertimeReportReads(
+            workingHours: .read, people: .read, bookings: .read, managerSiteBookings: .read, requests: .read, reviews: .read
+        ).allRead)
     }
 
     // MARK: Generate while the range is still running (owner, 26 Dec: "Add the warning")
