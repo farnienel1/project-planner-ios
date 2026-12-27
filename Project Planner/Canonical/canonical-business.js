@@ -844,6 +844,7 @@ var ProjectPlannerCanonical = (() => {
     QUALIFICATION_ROW_OF_COLLEAGUE_MESSAGE: () => QUALIFICATION_ROW_OF_COLLEAGUE_MESSAGE,
     RAMS_SIGNATURE_COPY: () => RAMS_SIGNATURE_COPY,
     READ_TIMED_OUT_MESSAGE: () => READ_TIMED_OUT_MESSAGE,
+    RECURRING_RUN_WHOLE_WEEK_MESSAGE: () => RECURRING_RUN_WHOLE_WEEK_MESSAGE,
     REPORT_CHECKS_COLLECTION: () => REPORT_CHECKS_COLLECTION,
     REPORT_PAY_FAILED_MESSAGE: () => REPORT_PAY_FAILED_MESSAGE,
     RESEND_INVITATION_REFUSALS: () => RESEND_INVITATION_REFUSALS,
@@ -2748,6 +2749,7 @@ var ProjectPlannerCanonical = (() => {
     payeClaimReviewState: () => payeClaimReviewState,
     payeClaimReviewWrites: () => payeClaimReviewWrites,
     payeClaimsInRange: () => payeClaimsInRange,
+    payeClaimsLaterText: () => payeClaimsLaterText,
     payeClaimsTotal: () => payeClaimsTotal,
     payeCustomRange: () => payeCustomRange,
     payeOvertimeLines: () => payeOvertimeLines,
@@ -2782,6 +2784,7 @@ var ProjectPlannerCanonical = (() => {
     paymentRunScheduleRows: () => paymentRunScheduleRows,
     paymentRunSettingsAfterModeChange: () => paymentRunSettingsAfterModeChange,
     paymentRunShowsMonthCoverage: () => paymentRunShowsMonthCoverage,
+    paymentRunStepBackDays: () => paymentRunStepBackDays,
     paymentWeekdayAfterPeriodEnd: () => paymentWeekdayAfterPeriodEnd,
     payrollBreakMinutesOnStep: () => payrollBreakMinutesOnStep,
     payrollBreakOnDay: () => payrollBreakOnDay,
@@ -2857,6 +2860,7 @@ var ProjectPlannerCanonical = (() => {
     preferBookableAccount: () => preferBookableAccount,
     preferredOperativeRow: () => preferredOperativeRow,
     priceWorkApproverCandidates: () => priceWorkApproverCandidates,
+    priceWorkFinishedDayKey: () => priceWorkFinishedDayKey,
     priceWorkJobNumberError: () => priceWorkJobNumberError,
     priceWorkJobNumberText: () => priceWorkJobNumberText,
     priceWorkUpdateWriteFields: () => priceWorkUpdateWriteFields,
@@ -2915,6 +2919,7 @@ var ProjectPlannerCanonical = (() => {
     receivesJobNotification: () => receivesJobNotification,
     recordDatesOffCalendar: () => recordDatesOffCalendar,
     recordsToSave: () => recordsToSave,
+    recurringRunIsWholeWeek: () => recurringRunIsWholeWeek,
     redactClientErrorTokens: () => redactClientErrorTokens,
     rememberedOrganizationSurvivesSignOut: () => rememberedOrganizationSurvivesSignOut,
     removedEvidenceHeading: () => removedEvidenceHeading,
@@ -4520,6 +4525,7 @@ var ProjectPlannerCanonical = (() => {
     const value = String(timeZone || "").trim();
     return value || LONDON_TIME_ZONE;
   }
+  var PAY_REPORT_MAX_DAYS = 3660;
   function eachDayKey(startKey, endKey, timeZone, cap2 = 400) {
     if (!startKey || !endKey || startKey > endKey) return [];
     const keys = [];
@@ -8794,8 +8800,11 @@ var ProjectPlannerCanonical = (() => {
       recordedAtDayKey: trimmed2(input.recordedAtDayKey)
     };
     const fingerprint = paymentRunWindowFingerprint(snapshot);
-    const rest = existing.filter((row4) => paymentRunWindowFingerprint(row4) !== fingerprint);
-    return [snapshot, ...rest].slice(0, 24);
+    const known2 = existing.some((row4) => row4.recordedAtDayKey === snapshot.recordedAtDayKey && paymentRunWindowFingerprint(row4) === fingerprint);
+    return (known2 ? existing : [snapshot, ...existing]).slice(0, 24);
+  }
+  function paymentRunStepBackDays(paymentRunMode) {
+    return paymentRunMode === "recurring_timeframe" ? 7 : 1;
   }
   function timesheetPaymentRunPeriodsFromWindow(input) {
     const timeZone = zoneOf2(input.timeZone);
@@ -8803,8 +8812,9 @@ var ProjectPlannerCanonical = (() => {
     const current = timesheetPeriodFromInvoicing(input);
     const periods = input.includeCurrent === false ? [] : [current];
     let cursor = current.startDayKey;
+    const back = -paymentRunStepBackDays(input.paymentRunMode);
     for (let step = 0; step < lookback; step += 1) {
-      const previousRef = addDaysInZone(dateFromDayKeyInZone(cursor, timeZone), -1, timeZone);
+      const previousRef = addDaysInZone(dateFromDayKeyInZone(cursor, timeZone), back, timeZone);
       const previous = invoicingPeriod({
         referenceIso: previousRef.toISOString(),
         timeZone,
@@ -8830,27 +8840,40 @@ var ProjectPlannerCanonical = (() => {
       seen.add(key11);
       periods.push({ startDayKey: period.startDayKey, endDayKey: period.endDayKey, source });
     };
+    let coveredTo = "";
+    let lastChange = "";
+    const historical = [];
+    const windows = [...input.historicalWindows ?? []].reverse().sort((left, right) => changeDayOf(left).localeCompare(changeDayOf(right)));
+    for (const window of windows) {
+      const changedOn = changeDayOf(window);
+      if (changedOn && changedOn === lastChange) continue;
+      lastChange = changedOn;
+      const runs = timesheetPaymentRunPeriodsFromWindow({
+        paymentRunMode: window.paymentRunMode,
+        ranges: window.ranges,
+        recurringRunStartDay: window.recurringRunStartDay,
+        recurringRunEndDay: window.recurringRunEndDay,
+        referenceDayKey: changedOn && changedOn < input.referenceDayKey ? changedOn : input.referenceDayKey,
+        lookbackCount: lookback,
+        timeZone: input.timeZone
+      });
+      if (!changedOn) {
+        historical.push(...runs);
+        continue;
+      }
+      const own = runs.filter((run) => run.endDayKey < changedOn && run.endDayKey > coveredTo);
+      historical.push(...own);
+      for (const run of own) if (run.endDayKey > coveredTo) coveredTo = run.endDayKey;
+    }
     for (const period of timesheetPaymentRunPeriodsFromWindow({
       ...input.current,
       referenceDayKey: input.referenceDayKey,
       lookbackCount: lookback,
       timeZone: input.timeZone
     })) {
-      add(period, "current");
+      if (period.endDayKey > coveredTo) add(period, "current");
     }
-    for (const window of input.historicalWindows ?? []) {
-      for (const period of timesheetPaymentRunPeriodsFromWindow({
-        paymentRunMode: window.paymentRunMode,
-        ranges: window.ranges,
-        recurringRunStartDay: window.recurringRunStartDay,
-        recurringRunEndDay: window.recurringRunEndDay,
-        referenceDayKey: input.referenceDayKey,
-        lookbackCount: lookback,
-        timeZone: input.timeZone
-      })) {
-        add(period, "historical");
-      }
-    }
+    for (const period of historical) add(period, "historical");
     for (const period of input.observedPeriods ?? []) {
       add(period, "observed");
     }
@@ -8859,6 +8882,10 @@ var ProjectPlannerCanonical = (() => {
       return right.endDayKey.localeCompare(left.endDayKey);
     });
     return periods;
+  }
+  function changeDayOf(window) {
+    const dayKey = trimmed2(window.recordedAtDayKey);
+    return isDayKey(dayKey) ? dayKey : "";
   }
   function parsePaymentRunHistory(raw) {
     if (!Array.isArray(raw)) return [];
@@ -9736,6 +9763,13 @@ var ProjectPlannerCanonical = (() => {
     }
     return null;
   }
+  var RECURRING_RUN_WHOLE_WEEK_MESSAGE = "The payment run must cover all seven days, for example Monday to Sunday.";
+  var WEEKDAY_ORDER = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
+  function recurringRunIsWholeWeek(startDay, endDay) {
+    const start = WEEKDAY_ORDER.indexOf(String(startDay ?? "").trim().toLowerCase());
+    const end = WEEKDAY_ORDER.indexOf(String(endDay ?? "").trim().toLowerCase());
+    return start < 0 || end < 0 || (end - start + 7) % 7 === 6;
+  }
   function validateInvoicingSettings(settings) {
     if (settings.lineManagerReminderDaysBeforePayday != null) {
       const reminderError = lineManagerReminderDaysValidationError(settings.lineManagerReminderDaysBeforePayday);
@@ -9754,6 +9788,7 @@ var ProjectPlannerCanonical = (() => {
       if (!settings.recurringRunStartDay || !settings.recurringRunEndDay) {
         return "Choose a start day and end day for your recurring payment run.";
       }
+      if (!recurringRunIsWholeWeek(settings.recurringRunStartDay, settings.recurringRunEndDay)) return RECURRING_RUN_WHOLE_WEEK_MESSAGE;
       if (settings.paymentDateMode === "recurring_date" && !settings.recurringPaymentDay) {
         return "Choose a recurring payment date.";
       }
@@ -27043,7 +27078,7 @@ Replace the booking anyway?`,
   function rulebookStamp() {
     return {
       version: true ? "1.201.0" : "",
-      sha256: true ? "0bbf8dbf2041cb2da0e21b91c5f66f6fe73be777c0ef75866107703164d7feb2" : ""
+      sha256: true ? "8ffe93c09021224324e7720c94a62ba1917db0f8e73f890087216885d7b2ef95" : ""
     };
   }
   function rulebookVersionLabel(version) {
@@ -31816,17 +31851,31 @@ Replace the booking anyway?`,
   function payeClaimDayKey(item) {
     return item.kind === "expense" ? item.date : item.startDate;
   }
+  function priceWorkFinishedDayKey(item) {
+    if (!isDayKey3(item.startDate)) return "";
+    return isDayKey3(item.endDate) && item.endDate > item.startDate ? item.endDate : item.startDate;
+  }
   function payeClaimsInRange(items, range) {
     if (!range || !isDayKey3(range.start) || !isDayKey3(range.end)) return [];
     const out = (items || []).filter((item) => {
       if (item.kind === "expense") return isDayKey3(item.date) && item.date >= range.start && item.date <= range.end;
-      const start = item.startDate;
-      const end = item.endDate || start;
-      return isDayKey3(start) && start <= range.end && end >= range.start;
+      const finished = priceWorkFinishedDayKey(item);
+      return finished !== "" && finished >= range.start && finished <= range.end;
     });
     return out.sort(
       (a, b) => payeClaimDayKey(a).localeCompare(payeClaimDayKey(b)) || a.title.localeCompare(b.title, "en", { sensitivity: "base" }) || a.id.localeCompare(b.id)
     );
+  }
+  function payeClaimsLaterText(items, range) {
+    if (!range || !isDayKey3(range.start) || !isDayKey3(range.end)) return null;
+    const later = (items || []).filter((item) => {
+      if (item.kind === "expense") return false;
+      const finished = priceWorkFinishedDayKey(item);
+      return finished > range.end && item.startDate <= range.end;
+    });
+    if (later.length === 0) return null;
+    if (later.length > 1) return `${later.length} more end after these dates. Each counts in the payrun its last day is in.`;
+    return `\u201C${later[0].title || "Untitled"}\u201D ends on ${formatPaymentRunDay(priceWorkFinishedDayKey(later[0]))}, after these dates. It counts in the payrun that day is in.`;
   }
   function payeClaimsTotal(items) {
     return round23((items || []).reduce((sum, item) => sum + (Number(item.amount) || 0), 0));
@@ -40972,7 +41021,7 @@ Replace the booking anyway?`,
     const currency = String(input.currency || "GBP");
     const start = String(input.range?.start || "");
     const end = String(input.range?.end || "");
-    const days = eachDayKey(start, end, zone3);
+    const days = eachDayKey(start, end, zone3, PAY_REPORT_MAX_DAYS);
     const inRange2 = (dayKey) => Boolean(dayKey) && dayKey >= start && dayKey <= end;
     const people = (input.people || []).filter((person) => person && idKey9(person.id));
     const byId2 = /* @__PURE__ */ new Map();
@@ -41285,7 +41334,7 @@ Replace the booking anyway?`,
     const start = input.range.start;
     const end = input.range.end;
     const signedDays = ctx.signedDays ?? /* @__PURE__ */ new Set();
-    const selfEmployedDays = eachDayKey(start, end, zone3).filter((day2) => signedDays.has(day2) || !rateOn(person, input, zone3, day2).isPaye);
+    const selfEmployedDays = eachDayKey(start, end, zone3, PAY_REPORT_MAX_DAYS).filter((day2) => signedDays.has(day2) || !rateOn(person, input, zone3, day2).isPaye);
     if (selfEmployedDays.length === 0) return null;
     const counted2 = new Set(selfEmployedDays);
     const money2 = (value) => formatMoney(value, currency);
@@ -41327,7 +41376,7 @@ Replace the booking anyway?`,
       const waiting = timesheetReportWaiting(row4.change, { state: revisionState.state, personSigned: fields.operativeSignedAtMs != null, draft: timesheetRevisionIsDraft(row4.sheet ?? null) });
       if (waiting === "person") awaitingResign = true;
       else if (waiting === "lineManager") awaitingApproval = true;
-      const days = eachDayKey(row4.startDayKey, row4.endDayKey, zone3).filter((day2) => counted2.has(day2));
+      const days = eachDayKey(row4.startDayKey, row4.endDayKey, zone3, PAY_REPORT_MAX_DAYS).filter((day2) => counted2.has(day2));
       const approved = ctx.approvedRun(row4);
       const applyLabourReviews = fields.managerSignedAtMs != null || bucket === "signed" || bucket === "exported" ? null : false;
       const invoiceRows = timesheetInvoiceRows({ sheet: row4.sheet ?? null, payrollLines: row4.payrollLines ?? [], extrasMode: "decided", applyLabourReviews, timesheetDays: days, timeZone: zone3, entryFingerprints: row4.entryFingerprints ?? null });
