@@ -337,6 +337,20 @@ final class PersonOvertimeReads: ObservableObject {
     }
 }
 
+private extension View {
+    /// `live` reads `target`'s overtime while the page is open, and again when the person, the company or their ids change.
+    func readsOvertime(
+        _ live: PersonOvertimeReads,
+        of target: PersonOvertimeTarget?,
+        firebaseBackend: FirebaseBackend,
+        jobs: @escaping () -> [Project] = { [] }
+    ) -> some View {
+        onAppear { live.open(target, firebaseBackend: firebaseBackend, jobs: jobs) }
+            .onChange(of: target) { _, next in live.follow(next, firebaseBackend: firebaseBackend, jobs: jobs) }
+            .onDisappear { live.close() }
+    }
+}
+
 /// Saved overtime reports under `heading`: when each was made and Share PDF, "Out of date" when the rule says so
 /// (`overtimeReportCheck`); while the bookings are being read Share waits (web `savedReportLine`, `OutOfDatePill`).
 struct OvertimeSavedReports: View {
@@ -841,9 +855,7 @@ struct OvertimePastPayrunsView: View {
                 )
             }
         }
-        .onAppear { live.open(target, firebaseBackend: firebaseBackend) }
-        .onChange(of: target) { _, next in live.follow(next, firebaseBackend: firebaseBackend) }
-        .onDisappear { live.close() }
+        .readsOvertime(live, of: target, firebaseBackend: firebaseBackend)
         .task(id: reportsKey) { await loadReports() }
         .sheet(item: Binding(get: { shareURL.map(OvertimeShareItem.init) }, set: { shareURL = $0?.url })) { item in
             HSDocumentActivityView(activityItems: [item.url])
@@ -1002,7 +1014,6 @@ struct OvertimeLinesView: View {
         let org = organization
         let target = self.target
         let ids = target.personIds
-        let company = companyReads
         let lines = currentLines(organization: org, personIds: ids)
         let bookingById = Dictionary(bookings.map { ($0.id.lowercased(), $0) }, uniquingKeysWith: { first, _ in first })
         let pending = CanonicalBusinessEngine.overtimePendingRequests(requests, range: (range.start, range.end))
@@ -1027,12 +1038,8 @@ struct OvertimeLinesView: View {
             if !isOnline {
                 Text(OfflinePolicy.onlineOnlyMessage).font(.footnote).foregroundStyle(.secondary)
             }
-            // Said only once everything has answered; beside an error nobody can say.
-            if lines.isEmpty, live.loadError == nil {
-                Text(live.reads(for: target, company: company).emptyMeansNoOvertime
-                    ? CanonicalBusinessEngine.overtimeText("OVERTIME_NO_LINES_MESSAGE", fallback: "There is no overtime in this range.")
-                    : "Loading…")
-                    .foregroundStyle(.secondary)
+            if lines.isEmpty {
+                emptyNote(target)
             }
             ForEach(lines) { line in
                 lineCard(
@@ -1086,19 +1093,10 @@ struct OvertimeLinesView: View {
                 Text(message).font(.footnote)
             }
             if !rangeReports.isEmpty {
-                OvertimeSavedReports(
-                    heading: "SAVED REPORTS FOR THIS RANGE",
-                    reports: rangeReports,
-                    title: { "\(OvertimeScreenSupport.hours($0.overtimeHours)) overtime" },
-                    details: { OvertimeScreenSupport.generatedText($0, users: userStore.organizationUsers) },
-                    check: { live.check($0, for: target, company: company, organization: org) },
-                    share: { report in Task { await share(report) } }
-                )
+                savedReports(target, organization: org)
             }
         }
-        .onAppear { live.open(target, firebaseBackend: firebaseBackend, jobs: currentJobs) }
-        .onChange(of: target) { _, next in live.follow(next, firebaseBackend: firebaseBackend, jobs: currentJobs) }
-        .onDisappear { live.close() }
+        .readsOvertime(live, of: target, firebaseBackend: firebaseBackend, jobs: currentJobs)
         .task(id: reportsKey) { await loadReports() }
         .reloadsOnForeground { await loadReports() }
         .sheet(item: $cog) { target in
@@ -1320,7 +1318,31 @@ struct OvertimeLinesView: View {
             .foregroundStyle(.white)
     }
 
+    /// Said only once everything has answered; beside an error nobody can say.
+    @ViewBuilder
+    private func emptyNote(_ target: PersonOvertimeTarget) -> some View {
+        if live.loadError == nil {
+            let nothing = live.reads(for: target, company: companyReads).emptyMeansNoOvertime
+            Text(nothing
+                ? CanonicalBusinessEngine.overtimeText("OVERTIME_NO_LINES_MESSAGE", fallback: "There is no overtime in this range.")
+                : "Loading…")
+                .foregroundStyle(.secondary)
+        }
+    }
+
     // MARK: Saved reports of this range (1.194.2: Out of date)
+
+    private func savedReports(_ target: PersonOvertimeTarget, organization: [String: Any]) -> some View {
+        let company = companyReads
+        return OvertimeSavedReports(
+            heading: "SAVED REPORTS FOR THIS RANGE",
+            reports: rangeReports,
+            title: { "\(OvertimeScreenSupport.hours($0.overtimeHours)) overtime" },
+            details: { OvertimeScreenSupport.generatedText($0, users: userStore.organizationUsers) },
+            check: { live.check($0, for: target, company: company, organization: organization) },
+            share: { report in Task { await share(report) } }
+        )
+    }
 
     private func share(_ report: OvertimeReportRecord) async {
         // As the list said when it was pressed.
