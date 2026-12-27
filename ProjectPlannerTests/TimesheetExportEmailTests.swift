@@ -134,4 +134,22 @@ final class TimesheetExportEmailTests: XCTestCase {
         XCTAssertEqual(TimesheetExportEmailSend.status(of: try XCTUnwrap(second.error)), 403)
         XCTAssertEqual(refused.sends, 1)
     }
+
+    /// The rates were read once, when the list opened: a rate changed since then was not in a sheet priced at the export.
+    func testTheRatesAreReadAgainWhenExportIsPressed() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let view = try String(contentsOf: root.appendingPathComponent("Project Planner/Views/InvoicingView.swift"), encoding: .utf8)
+        func body(_ start: String) throws -> Substring {
+            let from = try XCTUnwrap(view.range(of: start), start)
+            let to = try XCTUnwrap(view.range(of: "\n    }\n", range: from.upperBound..<view.endIndex), start)
+            return view[from.lowerBound..<to.lowerBound]
+        }
+        let export = try body("private func exportSignedTimesheets() async {")
+        let held = try XCTUnwrap(export.range(of: "isExporting = true"))
+        let read = try XCTUnwrap(export.range(of: "\n        await loadDayRateHistory()\n"), "whatever was read before")
+        let asked = try XCTUnwrap(export.range(of: "if let blocked = payInputsBlockMessage {"))
+        XCTAssertLessThan(held.lowerBound, read.lowerBound, "a second press meanwhile does nothing")
+        XCTAssertLessThan(read.lowerBound, asked.lowerBound, "a failed read stops the export and says so")
+        XCTAssertTrue(try body("private func payInputsBlockForExportedPDF(").contains("|| row.draft.weeklyReportOverride == nil { await loadDayRateHistory() }"))
+    }
 }

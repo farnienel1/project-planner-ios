@@ -6363,15 +6363,16 @@ struct OperativeTimesheetsView: View {
 
     private func exportSignedTimesheets() async {
         guard !isExporting else { return }
-        // Nothing is exported (or frozen) until pay can be worked out from loaded inputs.
-        if payInputsState != .loaded { await loadDayRateHistory() }
+        isExporting = true
+        exportMessage = nil
+        defer { isExporting = false }
+        // Nothing is exported (or frozen) until pay can be worked out from loaded inputs. The rates are read again here: a
+        // sheet without its frozen figures is priced now, and a rate may have changed since this list was opened.
+        await loadDayRateHistory()
         if let blocked = payInputsBlockMessage {
             exportMessage = blocked
             return
         }
-        isExporting = true
-        exportMessage = nil
-        defer { isExporting = false }
 
         guard let exporter = userStore.displayUser else {
             exportMessage = "Failed: no signed-in manager/admin to receive the export email."
@@ -6734,7 +6735,8 @@ struct OperativeTimesheetsView: View {
 
     /// The pay inputs a rebuilt PDF needs: nil when they are loaded, else the message to show.
     private func payInputsBlockForExportedPDF(_ row: ExportedTimesheetHistoryRow) async -> String? {
-        if payInputsState != .loaded { await loadDayRateHistory() }
+        // A PDF rebuilt from today's rates reads them again; one drawn from the saved copy needs none.
+        if payInputsState != .loaded || row.draft.weeklyReportOverride == nil { await loadDayRateHistory() }
         PayInputsLoad.ensurePeriodBookings(
             firebaseBackend: firebaseBackend, bookingStore: bookingStore, managerScheduleStore: managerScheduleStore,
             from: row.week.start, retryFailed: true
