@@ -486,6 +486,12 @@ struct PayeClaimsRangeView: View {
             Text("Total \(OrgMoney.format(CanonicalBusinessEngine.payeClaimsTotal(amounts: inRange.map(\.amount))))")
                 .font(.subheadline.weight(.semibold))
         }
+        if loaded, loadError == nil,
+           let later = CanonicalBusinessEngine.payeClaimsLaterText(items, start: range.start, end: range.end) {
+            Text(later)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        }
         if scope != .mine {
             Text("\(OvertimeScreenSupport.name(subject)) adds these themselves.\(canReview ? " Tick or cross each item, then Approve." : "")")
                 .font(.footnote)

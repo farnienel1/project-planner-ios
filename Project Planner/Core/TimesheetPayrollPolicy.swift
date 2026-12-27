@@ -160,6 +160,12 @@ enum TimesheetPayrollPolicy {
         }
     }
 
+    /// RULEBOOK 1.200.0 §4.5 `paymentRunStepBackDays`: a weekly run of fewer than seven days leaves the day before it on
+    /// no run, so the run before is a whole week back. One day when the script did not answer, as before.
+    private static func stepBackDays(_ settings: OrganizationInvoicingSettings) -> Int {
+        CanonicalBusinessEngine.paymentRunStepBackDays(settings.paymentRunMode.rawValue) ?? 1
+    }
+
     /// Most recent **completed** pay run (in arrears). Used for invoice generation of finished periods.
     static func timesheetWeekRange(
         for settings: OrganizationInvoicingSettings,
@@ -170,7 +176,7 @@ enum TimesheetPayrollPolicy {
         let today = orgCalendar.startOfDay(for: referenceDate)
         let current = payPeriodContaining(referenceDate: today, settings: settings, calendar: orgCalendar)
         if current.end >= today {
-            guard let dayBefore = orgCalendar.date(byAdding: .day, value: -1, to: current.start) else {
+            guard let dayBefore = orgCalendar.date(byAdding: .day, value: -stepBackDays(settings), to: current.start) else {
                 return current
             }
             return payPeriodContaining(referenceDate: dayBefore, settings: settings, calendar: orgCalendar)
@@ -227,7 +233,7 @@ enum TimesheetPayrollPolicy {
         let current = payPeriodContaining(referenceDate: referenceDate, settings: settings, calendar: orgCalendar)
         var cursor = current.start
         for _ in 0..<max(1, count) {
-            guard let dayBefore = orgCalendar.date(byAdding: .day, value: -1, to: cursor) else { break }
+            guard let dayBefore = orgCalendar.date(byAdding: .day, value: -stepBackDays(settings), to: cursor) else { break }
             let previous = payPeriodContaining(referenceDate: dayBefore, settings: settings, calendar: orgCalendar)
             if periods.contains(where: { orgCalendar.isDate($0.start, inSameDayAs: previous.start) }) { break }
             if orgCalendar.isDate(previous.start, inSameDayAs: current.start),

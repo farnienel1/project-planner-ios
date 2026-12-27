@@ -214429,12 +214429,12 @@
         "paymentRunMode": "date_ranges",
         "ranges": [
           {
-            "from": 1,
-            "to": 15
+            "startDay": 1,
+            "endDay": 15
           },
           {
-            "from": 16,
-            "to": 31
+            "startDay": 16,
+            "endDay": 31
           }
         ],
         "lookbackCount": 3

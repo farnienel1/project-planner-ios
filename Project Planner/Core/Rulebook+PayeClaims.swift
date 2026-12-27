@@ -482,13 +482,19 @@ extension CanonicalBusinessEngine {
 
     // MARK: Ranges, totals, rows
 
-    /// `payeClaimsInRange(items, range)`: oldest first; expenses by date, price work by overlap.
+    /// `payeClaimsInRange(items, range)`: oldest first; expenses by date, price work by its last day (1.201.0).
     nonisolated static func payeClaimsInRange(_ items: [PayeClaimItem], start: String, end: String) -> [PayeClaimItem] {
         guard let list = RulebookJSON.object(items) else { return [] }
         return RulebookJSON.decode(
             [PayeClaimItem].self,
             from: callJSON("payeClaimsInRange", arguments: [list, ["start": start, "end": end]])
         ) ?? []
+    }
+
+    /// RULEBOOK 1.201.0 §26 `payeClaimsLaterText(items, range)`: the line under the list for price work that ends after it.
+    nonisolated static func payeClaimsLaterText(_ items: [PayeClaimItem], start: String, end: String) -> String? {
+        guard let list = RulebookJSON.object(items) else { return nil }
+        return callJSON("payeClaimsLaterText", arguments: [list, ["start": start, "end": end]]) as? String
     }
 
     /// `payeClaimsTotal(items)`: the amounts summed to the penny.

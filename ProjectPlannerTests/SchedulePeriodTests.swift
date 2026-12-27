@@ -132,6 +132,21 @@ final class SchedulePeriodTests: XCTestCase {
         XCTAssertEqual(calendar.component(.day, from: completed.end), 30)
     }
 
+    /// Rulebook 1.200.0: a weekly run of Monday to Friday has earlier runs too; the day before a Monday is on none of them.
+    func testShortWeeklyRunHasEarlierRuns() {
+        let calendar = CanonicalBusinessEngine.businessCalendar
+        var settings = OrganizationInvoicingSettings.default
+        settings.paymentRunMode = .recurringTimeframe
+        settings.recurringRunStartDay = .monday
+        settings.recurringRunEndDay = .friday
+        let wednesday = LogicFixtures.day(2026, 10, 28, calendar: calendar)
+        let earlier = TimesheetPayrollPolicy.previousPayPeriods(before: wednesday, count: 3, settings: settings)
+        XCTAssertEqual(earlier.map { calendar.dateComponents([.month, .day], from: $0.start) }.map { [$0.month, $0.day] }, [[10, 19], [10, 12], [10, 5]])
+        let completed = TimesheetPayrollPolicy.timesheetWeekRange(for: settings, referenceDate: wednesday)
+        XCTAssertEqual(calendar.component(.day, from: completed.start), 19)
+        XCTAssertEqual(calendar.component(.day, from: completed.end), 23)
+    }
+
     /// 1.36: quick select picks organisation-zone days (the days bookings are stored on), not the phone's days.
     func testQuickSelectSkipsWeekends() {
         var selected = Set<Date>()
