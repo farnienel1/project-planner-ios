@@ -728,9 +728,15 @@ struct ProjectPlannerRootView: View {
             }
         }
         .onChange(of: smartCache.isOnline) { _, online in
+            guard online else { return }
             // The connection is back: a company that could not be opened is asked again by itself.
-            guard online, firebaseBackend.companyOpening != .open else { return }
-            Task { await userStore.openCompanyAgain() }
+            guard firebaseBackend.companyOpening == .open else {
+                Task { await userStore.openCompanyAgain() }
+                return
+            }
+            // And bookings that could not be read are read again.
+            bookingStore.signalReturned()
+            managerScheduleStore.signalReturned()
         }
         .onChange(of: firebaseBackend.companyOpening) { before, now in
             guard before != .open, now == .open, firebaseBackend.isAuthenticated, !firebaseBackend.isSwitchingOrganization else { return }

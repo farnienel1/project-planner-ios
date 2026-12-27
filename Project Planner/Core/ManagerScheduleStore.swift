@@ -45,6 +45,8 @@ class ManagerScheduleStore: ObservableObject {
     private let didChangeNotificationName = Notification.Name("managerScheduleDidChange")
     private var lastLoadAt: Date?
     private let minReloadInterval: TimeInterval = 8
+    /// The signal came back while a load was out: it is read again if that load fails (`signalReturned`).
+    private var reloadIfCurrentLoadFails = false
 
     var currentUserId: String? { firebaseBackend?.currentUser?.uid }
 
@@ -237,6 +239,7 @@ class ManagerScheduleStore: ObservableObject {
     func discardInMemoryForOrganizationSwitch() {
         discardEpoch += 1
         isLoading = false
+        reloadIfCurrentLoadFails = false
         lastLoadFailed = false
         managerSiteBookings = []
         finishedLoadOrganizationId = nil
@@ -346,6 +349,24 @@ class ManagerScheduleStore: ObservableObject {
             }
             self.isLoading = false
             self.finishedLoadOrganizationId = orgId
+            if self.reloadIfCurrentLoadFails {
+                self.reloadIfCurrentLoadFails = false
+                if self.lastLoadFailed { self.loadData(force: true) }
+            }
+        }
+    }
+
+    /// As `BookingStore.signalReturned`. Opened without a signal this list came from the phone and nothing listens yet.
+    func signalReturned() {
+        switch BookingSignalReturn.decide(
+            launched: firebaseBackend?.hasBootstrappedOrgDataLoad == true,
+            isLoading: isLoading,
+            lastLoadFailed: lastLoadFailed,
+            listens: liveWindow != nil
+        ) {
+        case .nothing: break
+        case .readAgain: loadData(force: true)
+        case .readAgainIfThisFails: reloadIfCurrentLoadFails = true
         }
     }
 

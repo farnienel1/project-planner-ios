@@ -9191,7 +9191,8 @@ class FirebaseBackend: ObservableObject {
         if bookings.isEmpty {
             NSLog("BOOKINGS_EMPTY org=%@ start=%@ plan=%@ — no booking documents in range", orgId, start.map { CanonicalBusinessEngine.isoString(from: $0) } ?? "all", plan.signature)
         }
-        return (bookings, read.authoritative)
+        // Documents came but none could be read: not the server's "none" (the store then keeps its list).
+        return (bookings, read.authoritative && (!bookings.isEmpty || read.documents.isEmpty))
     }
 
     func getQueryPreferringServer(_ query: Query) async throws -> QuerySnapshot {
