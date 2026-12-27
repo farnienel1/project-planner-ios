@@ -576,6 +576,8 @@ struct ProjectPlannerRootView: View {
             // The warnings and the sub contractors go with the person, as the lists above do.
             WarningsService.shared.clearOnSignOut()
             subcontractorStore.discardInMemoryForOrganizationSwitch()
+            // A tapped push that never opened goes with the person as well.
+            NotificationDeepLink.waitingTap = nil
         }
         .onChange(of: legalCacheGraceKey) { _, _ in
             // A server copy, or another signed-in person, ends the cache-only phase: the next one waits afresh.

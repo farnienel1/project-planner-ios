@@ -149,11 +149,12 @@ nonisolated final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNoti
             if type == AppNotification.NotificationType.timesheetSubmissionReminder.rawValue {
                 NotificationCenter.default.post(name: .timesheetSubmissionNoticeFired, object: nil)
             }
-            NotificationCenter.default.post(
-                name: .openNotificationDeepLink,
-                object: nil,
-                userInfo: NotificationDeepLink.userInfo(from: info.value)
+            // Kept until the main screen and the person's own profile are there (`ContentView.openWaitingNotificationTap`).
+            NotificationDeepLink.waitingTap = (
+                FirebaseApp.app() == nil ? nil : Auth.auth().currentUser?.uid,
+                NotificationDeepLink.userInfo(from: info.value)
             )
+            NotificationCenter.default.post(name: .notificationTapWaiting, object: nil)
         }
         completionHandler()
     }

@@ -80,6 +80,49 @@ final class Audit4DataLayerTests: XCTestCase {
         XCTAssertTrue(without.contains("guard discardEpoch == epoch"), "never into another company")
     }
 
+    // MARK: 3. A push tapped with the app closed
+
+    func testATapWaitsForThePersonsOwnProfileAndCompany() {
+        func step(_ provisional: Bool?, _ company: String?, tappedBy: String? = "TEST-u1", now: String? = "TEST-u1") -> NotificationDeepLink.WaitingTapStep {
+            NotificationDeepLink.waitingTapStep(
+                tappedBy: tappedBy, signedInUserId: now, profileIsProvisional: provisional, openOrganizationId: company
+            )
+        }
+        XCTAssertEqual(step(nil, nil), .wait, "launch")
+        XCTAssertEqual(step(true, company), .wait, "the stand-in has an admin's rights")
+        XCTAssertEqual(step(false, nil), .wait)
+        XCTAssertEqual(step(false, company), .open)
+        XCTAssertEqual(step(false, company, now: "TEST-u2"), .drop, "somebody else signed in")
+        XCTAssertEqual(step(false, company, tappedBy: nil), .drop, "nobody was signed in")
+    }
+
+    func testOneTapOpensOnce() {
+        defer { NotificationDeepLink.waitingTap = nil }
+        func take(_ provisional: Bool) -> [String: Any]? {
+            NotificationDeepLink.takeWaitingTap(
+                signedInUserId: "TEST-u1", profileIsProvisional: provisional, openOrganizationId: company
+            )
+        }
+        NotificationDeepLink.waitingTap = ("TEST-u1", ["type": "booking_added"])
+        XCTAssertNil(take(true))
+        XCTAssertEqual(take(false)?["type"] as? String, "booking_added", "kept until then")
+        XCTAssertNil(take(false))
+        NotificationDeepLink.waitingTap = ("TEST-u2", ["type": "booking_added"])
+        XCTAssertNil(take(false))
+        XCTAssertNil(NotificationDeepLink.waitingTap)
+    }
+
+    func testTheTapIsKeptAndNotSyncedStillOpensItsOwnPage() throws {
+        let app = try source("Project_PlannerApp.swift")
+        let notSynced = try XCTUnwrap(app.range(of: "OfflineSyncResultNotification.pendingOpen = true"))
+        let kept = try XCTUnwrap(app.range(of: "NotificationDeepLink.waitingTap = ("))
+        XCTAssertLessThan(notSynced.upperBound, kept.lowerBound)
+        XCTAssertTrue(app[notSynced.upperBound..<kept.lowerBound].contains("return"))
+        let shell = try source("ContentView.swift")
+        XCTAssertTrue(shell.contains(".onAppear { openWaitingNotificationTap() }"))
+        XCTAssertTrue(shell.contains(".onChange(of: userStore.currentUser?.isProvisional) { _, _ in openWaitingNotificationTap() }"))
+    }
+
     // MARK: 4. The waiting limit
 
     private struct Limit: Error {}
