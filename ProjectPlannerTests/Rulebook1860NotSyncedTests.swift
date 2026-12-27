@@ -80,6 +80,35 @@ final class Rulebook1860NotSyncedTests: XCTestCase {
         XCTAssertEqual(CanonicalBusinessEngine.offlineBookingRefusedReason(member: nil, tombstoned: nil), "permission")
     }
 
+    /// A change kept without a signal and refused for lack of right while the booking is still there: before, the one-time
+    /// message said "cancelled or deleted on another device".
+    func testARefusedChangeIsOnlyCalledDeletedWhenTheBookingIsGone() throws {
+        func row(_ reason: String) -> RulebookOfflineSyncResultRow? {
+            let record = OfflineSyncResultRecord(
+                id: "e1", organizationId: "TEST-ORG", userId: "u1", kind: "edit", reason: reason, attempted: old, atMs: 1_795_529_100_000
+            )
+            return CanonicalBusinessEngine.offlineSyncResultRows([record.ruleInput], timeZone: "Europe/London").first
+        }
+        XCTAssertEqual(row("permission")?.title, "You tried to change Tue 24 Nov · J-1042 · Station Road · 07:00–16:00")
+        XCTAssertEqual(row(CanonicalBusinessEngine.offlineBookingRefusedReason(member: true, tombstoned: false))?.detail, "You no longer have permission")
+        XCTAssertEqual(row(CanonicalBusinessEngine.offlineBookingRefusedReason(member: true, tombstoned: true))?.detail, "Deleted on another device")
+        XCTAssertEqual(row(CanonicalBusinessEngine.offlineBookingRefusedReason(member: false, tombstoned: nil))?.detail, "You are no longer in that company")
+
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let coordinator = try String(contentsOf: root.appendingPathComponent("Project Planner/Core/OfflineSyncCoordinator.swift"), encoding: .utf8)
+        let process = try XCTUnwrap(AddUserSavedDataGuardTests.declaration(startingAt: "static func processOutbox(", in: coordinator))
+        // Only not-found is "gone" by itself; the message has the same words as the row.
+        XCTAssertTrue(process.contains("let gone = BookingWritePatch.firestoreErrorCode(error) == 5"))
+        XCTAssertTrue(process.contains("reason: gone ? \"missing\" : nil)"))
+        XCTAssertTrue(process.contains("handleRefused(entry: entry, outbox: outbox, message: said)"))
+        XCTAssertFalse(process.contains("handleRefused(entry: entry, outbox: outbox)"))
+        let record = try XCTUnwrap(AddUserSavedDataGuardTests.declaration(startingAt: "static func recordSaveRefused(", in: coordinator))
+        XCTAssertTrue(record.contains("offlineBookingRefusedReason("))
+        XCTAssertTrue(record.contains("kind: isCreate ? \"create\" : \"edit\""))
+        let later = try XCTUnwrap(AddUserSavedDataGuardTests.declaration(startingAt: "static func listIfRefusedLater(", in: coordinator))
+        XCTAssertTrue(later.contains("guard bookingSaveIsCreate(entry) != nil else { return }"), "a change refused after a weak signal is listed too")
+    }
+
     /// The day in the booking's own company, whatever the open company's clock says, and that company's job name.
     func testARefusedNewBookingIsShownAsItsOwnCompanyCallsIt() throws {
         let midnight = try XCTUnwrap(OrganizationWeekSupport.midnight(dayKey: "2026-12-28", timeZone: "Africa/Johannesburg"))
