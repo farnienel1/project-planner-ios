@@ -175,15 +175,15 @@ struct MaterialCatalogueRootView: View {
             }
             .sheet(isPresented: $showingAdd) {
                 MaterialCatalogueEditorSheet(mode: .create) { item in
-                    Task {
-                        do {
-                            try await store.save(item, opened: nil, mode: .create)
-                            showingAdd = false
-                            Feedback.saved(true)
-                        } catch {
-                            saveError = error.localizedDescription
-                            Feedback.saved(false)
-                        }
+                    do {
+                        try await store.save(item, opened: nil, mode: .create)
+                        Feedback.saved(true)
+                        return nil
+                    } catch {
+                        // The open form shows it; closed meanwhile, this page does.
+                        if !showingAdd { saveError = error.localizedDescription }
+                        Feedback.saved(false)
+                        return error.localizedDescription
                     }
                 }
                 .environmentObject(userStore)
@@ -199,15 +199,16 @@ struct MaterialCatalogueRootView: View {
                         }
                     },
                     onDelete: {
-                        Task {
-                            do {
-                                try await store.delete(item.id)
-                                selectedItem = nil
-                                Feedback.saved(true)
-                            } catch {
-                                deleteError = error.localizedDescription
-                                Feedback.saved(false)
-                            }
+                        do {
+                            try await store.delete(item.id)
+                            selectedItem = nil
+                            Feedback.saved(true)
+                            return nil
+                        } catch {
+                            // The open page of the item shows it; closed meanwhile, this page does.
+                            if selectedItem?.id != item.id { deleteError = error.localizedDescription }
+                            Feedback.saved(false)
+                            return error.localizedDescription
                         }
                     }
                 )
@@ -215,16 +216,15 @@ struct MaterialCatalogueRootView: View {
             }
             .sheet(item: $editItem) { item in
                 MaterialCatalogueEditorSheet(mode: .edit(item)) { updated in
-                    Task {
-                        do {
-                            try await store.save(updated, opened: item, mode: .update)
-                            editItem = nil
-                            if selectedItem?.id == updated.id { selectedItem = updated }
-                            Feedback.saved(true)
-                        } catch {
-                            saveError = error.localizedDescription
-                            Feedback.saved(false)
-                        }
+                    do {
+                        try await store.save(updated, opened: item, mode: .update)
+                        if selectedItem?.id == updated.id { selectedItem = updated }
+                        Feedback.saved(true)
+                        return nil
+                    } catch {
+                        if editItem?.id != item.id { saveError = error.localizedDescription }
+                        Feedback.saved(false)
+                        return error.localizedDescription
                     }
                 }
                 .environmentObject(userStore)
@@ -414,7 +414,13 @@ private struct MaterialCatalogueEditorSheet: View {
     @EnvironmentObject var firebaseBackend: FirebaseBackend
 
     let mode: MaterialCatalogueEditorMode
-    let onSave: (MaterialCatalogItem) -> Void
+    /// Nil when it was saved, else why not: the form then stays open with what was typed.
+    let onSave: (MaterialCatalogItem) async -> String?
+
+    /// One item per open form: pressing Save again after a refused save never makes a second one.
+    @State private var newItemId = UUID()
+    @State private var isSaving = false
+    @State private var saveRefusal: String?
 
     @State private var name = ""
     @State private var brand = ""
@@ -533,10 +539,16 @@ private struct MaterialCatalogueEditorSheet: View {
                         .accessibilityIdentifier("materialCatalogueEditor.cancel")
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") { attemptSave() }
+                    Button { attemptSave() } label: {
+                        if isSaving {
+                            ProgressView().tint(.white)
+                        } else {
+                            Text("Save")
+                        }
+                    }
                         .fontWeight(.semibold)
                         .accessibilityIdentifier("materialCatalogueEditor.save")
-                        .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .disabled(isSaving || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
             .onAppear {
@@ -560,10 +572,7 @@ private struct MaterialCatalogueEditorSheet: View {
                 }
                     .accessibilityIdentifier("materialCatalogueEditor.cancel2")
                 Button("Add anyway") {
-                    if let item = pendingSaveItem {
-                        onSave(item)
-                        dismiss()
-                    }
+                    if let item = pendingSaveItem { save(item) }
                 }
                     .accessibilityIdentifier("materialCatalogueEditor.addAnyway")
             } message: {
@@ -571,12 +580,32 @@ private struct MaterialCatalogueEditorSheet: View {
                     Text("“\(duplicateMatch.name)” with code “\(duplicateMatch.productCode ?? "—")” is already in your catalogue. Add this entry anyway?")
                 }
             }
+            .alert("Could not save material", isPresented: Binding(
+                get: { saveRefusal != nil },
+                set: { if !$0 { saveRefusal = nil } }
+            )) {
+                Button("OK", role: .cancel) { saveRefusal = nil }
+                    .accessibilityIdentifier("materialCatalogueEditor.notSavedOk")
+            } message: {
+                Text(saveRefusal ?? "")
+            }
         }
     }
 
     private var modeTitle: String {
         if case .edit = mode { return "Edit material" }
         return "New material"
+    }
+
+    /// The form closes once the item is saved. A refused save keeps it open with the reason.
+    private func save(_ item: MaterialCatalogItem) {
+        guard !isSaving else { return }
+        isSaving = true
+        Task {
+            saveRefusal = await onSave(item)
+            isSaving = false
+            if saveRefusal == nil { dismiss() }
+        }
     }
 
     private func attemptSave() {
@@ -604,7 +633,7 @@ private struct MaterialCatalogueEditorSheet: View {
         if case .edit(let item) = mode {
             existingId = item.id
         } else {
-            existingId = UUID()
+            existingId = newItemId
         }
 
         let model = quantityDraft.model
@@ -641,8 +670,7 @@ private struct MaterialCatalogueEditorSheet: View {
         )
 
         if case .edit = mode {
-            onSave(item)
-            dismiss()
+            save(item)
             return
         }
 
@@ -655,8 +683,7 @@ private struct MaterialCatalogueEditorSheet: View {
             pendingSaveItem = item
             showingDuplicateAlert = true
         } else {
-            onSave(item)
-            dismiss()
+            save(item)
         }
     }
 
@@ -727,9 +754,12 @@ private struct MaterialCatalogueDetailView: View {
     @Environment(\.dismiss) private var dismiss
     let item: MaterialCatalogItem
     let onEdit: () -> Void
-    let onDelete: () -> Void
+    /// Nil when it was removed, else why not.
+    let onDelete: () async -> String?
 
     @State private var showingDeleteConfirm = false
+    @State private var isDeleting = false
+    @State private var deleteRefusal: String?
 
     var body: some View {
         NavigationStack {
@@ -791,10 +821,26 @@ private struct MaterialCatalogueDetailView: View {
                 }
             }
             .confirmationDialog("Remove from catalogue?", isPresented: $showingDeleteConfirm) {
-                Button("Remove", role: .destructive, action: onDelete)
+                Button("Remove", role: .destructive) {
+                    guard !isDeleting else { return }
+                    isDeleting = true
+                    Task {
+                        deleteRefusal = await onDelete()
+                        isDeleting = false
+                    }
+                }
                     .accessibilityIdentifier("materialCatalogueDetail.remove")
                 Button("Cancel", role: .cancel) {}
                     .accessibilityIdentifier("materialCatalogueDetail.cancel")
+            }
+            .alert("Could not delete material", isPresented: Binding(
+                get: { deleteRefusal != nil },
+                set: { if !$0 { deleteRefusal = nil } }
+            )) {
+                Button("OK", role: .cancel) { deleteRefusal = nil }
+                    .accessibilityIdentifier("materialCatalogueDetail.notDeletedOk")
+            } message: {
+                Text(deleteRefusal ?? "")
             }
         }
     }

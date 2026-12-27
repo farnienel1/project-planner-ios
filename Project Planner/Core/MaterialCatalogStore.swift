@@ -90,11 +90,20 @@ final class MaterialCatalogStore: ObservableObject {
         }
     }
 
+    /// Nothing can be saved while no company is open, and that is said: the form would close as if it had been.
+    private static var companyNotOpened: NSError {
+        NSError(
+            domain: "MaterialCatalogStore",
+            code: 400,
+            userInfo: [NSLocalizedDescriptionKey: FirebaseBackend.companyNotOpenedMessage]
+        )
+    }
+
     /// `mode`: `.create` for a new catalogue item, `.update` for an edit (refused if the item was deleted elsewhere).
     /// `opened`: the item as the form opened it (nil for a new one).
     func save(_ item: MaterialCatalogItem, opened: MaterialCatalogItem?, mode: RecordSaveMode) async throws {
         guard let firebaseBackend,
-              let organizationId = firebaseBackend.currentOrganization?.firestoreDocumentId else { return }
+              let organizationId = firebaseBackend.currentOrganization?.firestoreDocumentId else { throw Self.companyNotOpened }
         try await firebaseBackend.saveMaterialCatalogueItem(item, opened: opened, organizationId: organizationId, mode: mode)
         if let index = items.firstIndex(where: { $0.id == item.id }) {
             items[index] = item
@@ -107,7 +116,7 @@ final class MaterialCatalogStore: ObservableObject {
 
     func delete(_ itemId: UUID) async throws {
         guard let firebaseBackend,
-              let organizationId = firebaseBackend.currentOrganization?.firestoreDocumentId else { return }
+              let organizationId = firebaseBackend.currentOrganization?.firestoreDocumentId else { throw Self.companyNotOpened }
         try await firebaseBackend.deleteMaterialCatalogueItem(itemId, organizationId: organizationId)
         items.removeAll { $0.id == itemId }
         noteCatalogueChanged()
@@ -121,11 +130,7 @@ final class MaterialCatalogStore: ObservableObject {
     ) async throws -> MaterialCatalogueCSVImportResult {
         guard let firebaseBackend,
               let organizationId = firebaseBackend.currentOrganization?.firestoreDocumentId else {
-            throw NSError(
-                domain: "MaterialCatalogStore",
-                code: 400,
-                userInfo: [NSLocalizedDescriptionKey: FirebaseBackend.companyNotOpenedMessage]
-            )
+            throw Self.companyNotOpened
         }
 
         importProgress = MaterialCatalogueImportProgress(completed: 0, total: 1, phase: "Preparing catalogue…")
