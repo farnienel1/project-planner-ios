@@ -1651,7 +1651,7 @@ struct WeeklyReportView: View {
         var map: [String: ProjectWorkRow] = [:]
         for day in days {
             let person = reportPerson(built, day)
-            let projectName = day.jobName.isEmpty ? "Unknown" : day.jobName
+            let projectName = day.projectName
             let jobNumber = day.jobNumber.isEmpty ? "N/A" : day.jobNumber
             let key = "\(projectName)|\(jobNumber)|\(day.personId ?? day.bookingPersonId)"
             var row = map[key] ?? ProjectWorkRow(
