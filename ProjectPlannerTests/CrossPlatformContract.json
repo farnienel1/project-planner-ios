@@ -237464,6 +237464,204 @@
       ]
     },
     {
+      "function": "applyEmploymentTypeChange",
+      "name": "a planned change taken back today",
+      "input": {
+        "previousType": "self_employed",
+        "previousTransitionFrom": "paye",
+        "previousEffectiveAt": "2027-01-05T00:00:00.000Z",
+        "nextType": "paye",
+        "effectiveAt": "immediate",
+        "now": "2026-12-20T09:30:00.000Z",
+        "timeZone": "Europe/London"
+      },
+      "expected": {
+        "employmentType": "paye",
+        "employmentTypeTransitionFrom": null,
+        "employmentTypeEffectiveAt": null
+      }
+    },
+    {
+      "function": "applyEmploymentTypeChange",
+      "name": "taken back with a date before the planned one",
+      "input": {
+        "previousType": "self_employed",
+        "previousTransitionFrom": "paye",
+        "previousEffectiveAt": "2027-01-05T00:00:00.000Z",
+        "nextType": "paye",
+        "effectiveAt": "2027-01-02T00:00:00.000Z",
+        "now": "2026-12-20T09:30:00.000Z",
+        "timeZone": "Europe/London"
+      },
+      "expected": {
+        "employmentType": "paye",
+        "employmentTypeTransitionFrom": null,
+        "employmentTypeEffectiveAt": null
+      }
+    },
+    {
+      "function": "applyEmploymentTypeChange",
+      "name": "taken back with the planned date itself",
+      "input": {
+        "previousType": "self_employed",
+        "previousTransitionFrom": "paye",
+        "previousEffectiveAt": "2027-01-05T00:00:00.000Z",
+        "nextType": "paye",
+        "effectiveAt": "2027-01-05T00:00:00.000Z",
+        "now": "2026-12-20T09:30:00.000Z",
+        "timeZone": "Europe/London"
+      },
+      "expected": {
+        "employmentType": "paye",
+        "employmentTypeTransitionFrom": null,
+        "employmentTypeEffectiveAt": null
+      }
+    },
+    {
+      "function": "applyEmploymentTypeChange",
+      "name": "a change of today corrected the same day",
+      "input": {
+        "previousType": "self_employed",
+        "previousTransitionFrom": "paye",
+        "previousEffectiveAt": "2026-12-20T00:00:00.000Z",
+        "nextType": "paye",
+        "effectiveAt": "immediate",
+        "now": "2026-12-20T09:30:00.000Z",
+        "timeZone": "Europe/London"
+      },
+      "expected": {
+        "employmentType": "paye",
+        "employmentTypeTransitionFrom": null,
+        "employmentTypeEffectiveAt": null
+      }
+    },
+    {
+      "function": "applyEmploymentTypeChange",
+      "name": "the other way round",
+      "input": {
+        "previousType": "paye",
+        "previousTransitionFrom": "self_employed",
+        "previousEffectiveAt": "2027-01-05T00:00:00.000Z",
+        "nextType": "self_employed",
+        "effectiveAt": "immediate",
+        "now": "2026-12-20T09:30:00.000Z",
+        "timeZone": "Europe/London"
+      },
+      "expected": {
+        "employmentType": "self_employed",
+        "employmentTypeTransitionFrom": null,
+        "employmentTypeEffectiveAt": null
+      }
+    },
+    {
+      "function": "applyEmploymentTypeChange",
+      "name": "words written differently",
+      "input": {
+        "previousType": "self_employed",
+        "previousTransitionFrom": " PAYE ",
+        "previousEffectiveAt": "2027-01-05T00:00:00.000Z",
+        "nextType": "paye",
+        "effectiveAt": "immediate",
+        "now": "2026-12-20T09:30:00.000Z",
+        "timeZone": "Europe/London"
+      },
+      "expected": {
+        "employmentType": "paye",
+        "employmentTypeTransitionFrom": null,
+        "employmentTypeEffectiveAt": null
+      }
+    },
+    {
+      "function": "applyEmploymentTypeChange",
+      "name": "today in New York, already stored in UTC",
+      "input": {
+        "previousType": "self_employed",
+        "previousTransitionFrom": "paye",
+        "previousEffectiveAt": "2026-12-20T05:00:00.000Z",
+        "nextType": "paye",
+        "effectiveAt": "immediate",
+        "now": "2026-12-20T09:30:00.000Z",
+        "timeZone": "America/New_York"
+      },
+      "expected": {
+        "employmentType": "paye",
+        "employmentTypeTransitionFrom": null,
+        "employmentTypeEffectiveAt": null
+      }
+    },
+    {
+      "function": "applyEmploymentTypeChange",
+      "name": "a change of yesterday",
+      "input": {
+        "previousType": "self_employed",
+        "previousTransitionFrom": "paye",
+        "previousEffectiveAt": "2026-12-19T00:00:00.000Z",
+        "nextType": "paye",
+        "effectiveAt": "immediate",
+        "now": "2026-12-20T09:30:00.000Z",
+        "timeZone": "Europe/London"
+      },
+      "expected": {
+        "employmentType": "paye",
+        "employmentTypeTransitionFrom": "self_employed",
+        "employmentTypeEffectiveAt": "2026-12-20T00:00:00.000Z"
+      }
+    },
+    {
+      "function": "applyEmploymentTypeChange",
+      "name": "back again later than the planned change",
+      "input": {
+        "previousType": "self_employed",
+        "previousTransitionFrom": "paye",
+        "previousEffectiveAt": "2027-01-05T00:00:00.000Z",
+        "nextType": "paye",
+        "effectiveAt": "2027-02-01T00:00:00.000Z",
+        "now": "2026-12-20T09:30:00.000Z",
+        "timeZone": "Europe/London"
+      },
+      "expected": {
+        "employmentType": "paye",
+        "employmentTypeTransitionFrom": "self_employed",
+        "employmentTypeEffectiveAt": "2027-02-01T00:00:00.000Z"
+      }
+    },
+    {
+      "function": "applyEmploymentTypeChange",
+      "name": "no change stored",
+      "input": {
+        "previousType": "self_employed",
+        "previousTransitionFrom": null,
+        "previousEffectiveAt": null,
+        "nextType": "paye",
+        "effectiveAt": "immediate",
+        "now": "2026-12-20T09:30:00.000Z",
+        "timeZone": "Europe/London"
+      },
+      "expected": {
+        "employmentType": "paye",
+        "employmentTypeTransitionFrom": "self_employed",
+        "employmentTypeEffectiveAt": "2026-12-20T00:00:00.000Z"
+      }
+    },
+    {
+      "function": "applyEmploymentTypeChange",
+      "name": "the same type saved again keeps the planned change",
+      "input": {
+        "previousType": "self_employed",
+        "previousTransitionFrom": "paye",
+        "previousEffectiveAt": "2027-01-05T00:00:00.000Z",
+        "nextType": "self_employed",
+        "effectiveAt": "immediate",
+        "now": "2026-12-20T09:30:00.000Z",
+        "timeZone": "Europe/London"
+      },
+      "expected": {
+        "employmentType": "self_employed",
+        "employmentTypeTransitionFrom": "paye",
+        "employmentTypeEffectiveAt": "2027-01-05T00:00:00.000Z"
+      }
+    },
+    {
       "function": "overtimeReopenedNotifications",
       "name": "with a change id: each row carries its id",
       "input": {

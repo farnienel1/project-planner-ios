@@ -4705,9 +4705,17 @@ var ProjectPlannerCanonical = (() => {
       };
     }
     const zone3 = zoneOrLondon(input.timeZone);
-    const todayKey3 = dayKeyInZone(input.now ?? /* @__PURE__ */ new Date(), zone3);
+    const todayKey3 = dayKeyInZone(validDay(input.now) ?? /* @__PURE__ */ new Date(), zone3);
     const when = input.effectiveAt === "immediate" ? void 0 : validDay(input.effectiveAt);
-    if (!when || dayKeyInZone(when, zone3) <= todayKey3) {
+    const wantedKey = when ? dayKeyInZone(when, zone3) : todayKey3;
+    const planned = employmentTypeTransition(
+      { employmentType: previous, employmentTypeTransitionFrom: input.previousTransitionFrom, employmentTypeEffectiveAt: input.previousEffectiveAt },
+      zone3
+    );
+    if (planned && planned.before === next && planned.effectiveDayKey >= todayKey3 && wantedKey <= planned.effectiveDayKey) {
+      return { employmentType: next, employmentTypeTransitionFrom: null, employmentTypeEffectiveAt: null };
+    }
+    if (!when || wantedKey <= todayKey3) {
       return { employmentType: next, employmentTypeTransitionFrom: previous, employmentTypeEffectiveAt: dateFromDayKeyInZone(todayKey3, zone3) };
     }
     return {
@@ -27036,7 +27044,7 @@ Replace the booking anyway?`,
   function rulebookStamp() {
     return {
       version: true ? "1.201.0" : "",
-      sha256: true ? "041a48094e3809a6e5f05dad25599cc65ab2cb6f0863141de5d8a36098e704f7" : ""
+      sha256: true ? "2379ce8b24c142916ddec1a906b902130820f3e4563fb77a6c0825b34300ba81" : ""
     };
   }
   function rulebookVersionLabel(version) {
