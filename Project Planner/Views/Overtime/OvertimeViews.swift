@@ -15,6 +15,7 @@
 //  (`overtimeReportCheck`); a notice opens the payrun it names (`overtimeNotificationRange`).
 //
 
+import Combine
 import SwiftUI
 import UIKit
 import FirebaseAuth
