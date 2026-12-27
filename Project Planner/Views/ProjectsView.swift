@@ -920,8 +920,9 @@ struct AddProjectView: View {
     @State private var siteName = ""
     @State private var siteAddress = ""
     @State private var selectedClient: Client?
-    @State private var startDate = Date()
-    @State private var endDate = Calendar.current.date(byAdding: .day, value: 30, to: Date()) ?? Date()
+    /// The company's days (`BookingDay.organizationToday`), as on Create project.
+    @State private var startDate = BookingDay.organizationToday()
+    @State private var endDate = BookingDay.organizationToday(plus: 30)
     @State private var selectedJobType: JobType = .catA
     @State private var selectedManager: ManagerLegacy = .farnie
     @State private var description = ""
@@ -960,9 +961,13 @@ struct AddProjectView: View {
                 Section("Schedule") {
                     DatePicker("Start Date", selection: $startDate, displayedComponents: .date)
                         .closesCalendarOnDayPick(startDate)
+                        .environment(\.calendar, OrganizationRulebookContext.calendar)
+                        .environment(\.timeZone, OrganizationRulebookContext.timeZone)
                         .accessibilityIdentifier("addProject.startDate")
                     DatePicker("End Date", selection: $endDate, displayedComponents: .date)
                         .closesCalendarOnDayPick(endDate)
+                        .environment(\.calendar, OrganizationRulebookContext.calendar)
+                        .environment(\.timeZone, OrganizationRulebookContext.timeZone)
                         .accessibilityIdentifier("addProject.endDate")
                     
                     Picker("Manager", selection: $selectedManager) {

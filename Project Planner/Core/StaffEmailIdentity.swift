@@ -160,25 +160,6 @@ enum StaffEmailIdentity {
         return operative
     }
 
-    static func holidayCovers(
-        day: Date,
-        userIds: Set<String>,
-        operativeIds: Set<UUID>,
-        holidays: [HolidayBooking],
-        calendar: Calendar = .current
-    ) -> Bool {
-        let dayStart = calendar.startOfDay(for: day)
-        return holidays.contains { holiday in
-            guard holiday.status == .approved else { return false }
-            let start = calendar.startOfDay(for: holiday.startDate)
-            let end = calendar.startOfDay(for: holiday.endDate)
-            guard dayStart >= start && dayStart <= end else { return false }
-            if let userId = holiday.userId, userIds.contains(userId) { return true }
-            if let operativeId = holiday.operativeId, operativeIds.contains(operativeId) { return true }
-            return false
-        }
-    }
-
     static func distinctPersonKeys(
         operativeIds: [UUID],
         userIds: [String],

@@ -600,8 +600,12 @@ struct OvertimeCustomRangeView: View {
         OvertimeScreenScaffold(title: "Custom date range") {
             DatePicker("Start", selection: $start, displayedComponents: .date)
                 .closesCalendarOnDayPick(start)
+                .environment(\.calendar, OrganizationRulebookContext.calendar)
+                .environment(\.timeZone, OrganizationRulebookContext.timeZone)
             DatePicker("End", selection: $end, displayedComponents: .date)
                 .closesCalendarOnDayPick(end)
+                .environment(\.calendar, OrganizationRulebookContext.calendar)
+                .environment(\.timeZone, OrganizationRulebookContext.timeZone)
             Button {
                 if let range = CanonicalBusinessEngine.payeCustomRange(
                     start: OrganizationRulebookContext.dayKey(start),

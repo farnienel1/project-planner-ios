@@ -593,13 +593,6 @@ struct InvoicingView: View {
         userStore.userTimesheetSubjectUsers()
     }
 
-    private var usersForManagerReview: [AppUser] {
-        let week = pendingReviewWeek ?? WeekRange.current(settings: settings)
-        return usersForManagerTimesheetScope.filter {
-            TimesheetPayrollPolicy.shouldAppearInOperativeTimesheetRoster(user: $0, week: week, settings: settings)
-        }
-    }
-
     private func managerReviewUsersIncludingPending() -> [AppUser] {
         var users = usersForManagerTimesheetScope
         if let extraId = pendingReviewUserId,
@@ -5454,7 +5447,7 @@ private struct TimesheetAutoOpenTarget: Identifiable, Hashable {
     let weekStart: Date
 
     var id: String {
-        "\(userId)|\(Int(Calendar.current.startOfDay(for: weekStart).timeIntervalSince1970))"
+        "\(userId)|\(OrganizationRulebookContext.dayKey(weekStart))"
     }
 }
 
@@ -5463,7 +5456,7 @@ private enum TimesheetSignoffDeepLinkGate {
     static var consumedKeys = Set<String>()
 
     static func consume(userId: String, weekStart: Date) -> Bool {
-        let key = "\(userId)|\(Int(Calendar.current.startOfDay(for: weekStart).timeIntervalSince1970))"
+        let key = "\(userId)|\(OrganizationRulebookContext.dayKey(weekStart))"
         return consumedKeys.insert(key).inserted
     }
 }
@@ -5577,7 +5570,7 @@ struct OperativeTimesheetsView: View {
 
     private var directReports: [AppUser] {
         var users = userStore.userTimesheetSubjectUsers().filter { user in
-            TimesheetPayrollPolicy.shouldAppearInOperativeTimesheetRoster(user: user, week: week, settings: settings)
+            TimesheetPayrollPolicy.shouldAppearInOperativeTimesheetRoster(user: user, week: week)
         }
         if let extra = extraReviewUser, !users.contains(where: { $0.id == extra.id }) {
             users.append(extra)

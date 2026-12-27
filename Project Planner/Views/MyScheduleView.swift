@@ -1355,6 +1355,8 @@ struct ManagerScheduleContentView: View {
                     displayedComponents: .date
                 )
                 .onDayPicked(selectedDate ?? Date()) { showingDayPicker = false }
+                .environment(\.calendar, OrganizationRulebookContext.calendar)
+                .environment(\.timeZone, OrganizationRulebookContext.timeZone)
                 .accessibilityIdentifier("managerScheduleContent.day")
                 .datePickerStyle(.graphical)
                 .padding()

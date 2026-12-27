@@ -3361,6 +3361,15 @@ private struct HSSignedTalkView: View {
     var isPendingSync: Bool = false
     @EnvironmentObject var userStore: UserStore
 
+    /// A talk is for its week; RAMS were sent on a day, in the rulebook's own words (`whenText`), as on their card.
+    private var whenText: String {
+        guard let ramsDocumentId = issue.ramsDocumentId else { return "W/C \(issue.weekCommencing.organisationText())" }
+        return CanonicalBusinessEngine.ramsSentText(
+            issueId: issue.id, ramsDocumentId: ramsDocumentId, issuedAt: issue.issuedAt,
+            timeZone: OrganizationRulebookContext.timeZoneIdentifier
+        ) ?? "Sent \(issue.issuedAt.organisationText())"
+    }
+
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -3368,7 +3377,7 @@ private struct HSSignedTalkView: View {
                     Text(talk?.title ?? rams?.title ?? "Sign-off")
                         .font(.system(size: 20, weight: .bold))
                         .foregroundStyle(HS.ink)
-                    Text("W/C \(issue.weekCommencing.organisationText())")
+                    Text(whenText)
                         .font(.system(size: 12))
                         .foregroundStyle(HS.slate)
                     HSStatusBadge(text: isPendingSync ? ProjectHealthSafetyViewModel.pendingSyncLabel : "Signed",

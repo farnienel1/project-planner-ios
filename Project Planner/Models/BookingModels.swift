@@ -276,42 +276,6 @@ nonisolated enum TimeSlot: String, CaseIterable, Identifiable, Codable {
         case .overtime: return 2 * 3600 // 2 hours
         }
     }
-    
-    var startTime: Date {
-        let calendar = Calendar.current
-        let components = calendar.dateComponents([.year, .month, .day], from: Date())
-        
-        switch self {
-        case .morning, .fullDay, .customHours:
-            return calendar.date(from: DateComponents(
-                year: components.year,
-                month: components.month,
-                day: components.day,
-                hour: 8
-            )) ?? Date()
-        case .afternoon:
-            return calendar.date(from: DateComponents(
-                year: components.year,
-                month: components.month,
-                day: components.day,
-                hour: 13
-            )) ?? Date()
-        case .evening:
-            return calendar.date(from: DateComponents(
-                year: components.year,
-                month: components.month,
-                day: components.day,
-                hour: 17
-            )) ?? Date()
-        case .overtime:
-            return calendar.date(from: DateComponents(
-                year: components.year,
-                month: components.month,
-                day: components.day,
-                hour: 17
-            )) ?? Date()
-        }
-    }
 }
 
 /// `nonisolated`: a plain value type the canonical booking readers use off the main actor (`init(rawValue:)`).

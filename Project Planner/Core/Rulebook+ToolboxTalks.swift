@@ -251,6 +251,25 @@ extension CanonicalBusinessEngine {
         return (count: count, signatureIds: signatureIds)
     }
 
+    /// `toolboxTalksToSign` `whenText` of one RAMS document that was sent: "Sent 14 Dec 2026", the day in `timeZone`
+    /// (RULEBOOK §39). The rulebook writes it on the row of a person who signed, so it is asked for one such row. Nil when
+    /// the script did not answer.
+    nonisolated static func ramsSentText(issueId: String, ramsDocumentId: String, issuedAt: Date, timeZone: String) -> String? {
+        let issues = toolboxIssueRows([(id: issueId, publishAt: nil, issuedAt: issuedAt)]).map { row in
+            row.merging(["ramsDocumentId": ramsDocumentId]) { _, new in new }
+        }
+        let input: [String: Any] = [
+            "issues": issues,
+            "signatures": toolboxSignatureRows([(id: "row", issueId: issueId, userId: "signer", status: "signed")]),
+            "personIds": ["signer"],
+            "nowMs": (issuedAt.timeIntervalSince1970 * 1000).rounded(),
+            "timeZone": timeZone,
+        ]
+        let answer = callJSON("toolboxTalksToSign", arguments: [input]) as? [String: Any]
+        let text = (answer?["assigned"] as? [[String: Any]])?.first?["whenText"] as? String
+        return text?.isEmpty == false ? text : nil
+    }
+
     /// `toolboxTalkAwaitingCount`: the signatures still waited for on the job's issued talks and RAMS, never on one that is
     /// not published yet (RULEBOOK 1.188.0 §39, point 135). Nil when the script did not answer.
     nonisolated static func toolboxTalkAwaitingCount(

@@ -96,7 +96,11 @@ nonisolated func firestoreDate(_ value: Any?) -> Date? {
         day.timeZone = TimeZone(secondsFromGMT: 0)
         for format in ["yyyy-MM-dd", "yyyy/MM/dd", "dd/MM/yyyy", "dd-MM-yyyy"] {
             day.dateFormat = format
-            if let parsed = day.date(from: trimmed) { return parsed }
+            guard let parsed = day.date(from: trimmed) else { continue }
+            // RULEBOOK §1 `documentDayKey` (1.166.0): a plain "2026-07-15" is that day in every time zone, so it is that
+            // day's midnight in the company's zone, as `timesheetStoredStartDayKey` reads a pay run's start. Midnight UTC
+            // is the day before there for a company in the Americas.
+            return format == "yyyy-MM-dd" ? OrganizationRulebookContext.date(fromDayKey: trimmed) ?? parsed : parsed
         }
     }
     return nil
@@ -5957,8 +5961,8 @@ class FirebaseBackend: ObservableObject {
     }
 
     /// Admin: queue a future working-hours change (`payrollTimePolicyScheduleWriteFields`; replaces any
-    /// pending change, promotes a due one first). `effectiveFrom` comes from a date picker, so its day is
-    /// read in the picker's (device) calendar and sent as that `YYYY-MM-DD` organisation day.
+    /// pending change, promotes a due one first). `effectiveFrom` comes from a date picker that shows the company's
+    /// days, so its day is read in the company's zone (`OrganizationRulebookContext.dayKey`).
     /// 1.19.0: in a transaction with the two-admin guard; history and revision as Apply from today.
     func scheduleOrganizationPayrollTimePolicyChange(
         _ policy: OrgPayrollTimePolicy,
@@ -5977,8 +5981,7 @@ class FirebaseBackend: ObservableObject {
         ) {
             throw Self.payrollWriteError(message)
         }
-        let picked = Calendar.current.dateComponents([.year, .month, .day], from: effectiveFrom)
-        let effectiveKey = String(format: "%04d-%02d-%02d", picked.year ?? 0, picked.month ?? 0, picked.day ?? 0)
+        let effectiveKey = OrganizationRulebookContext.dayKey(effectiveFrom)
         let merged = try await Self.runPayrollPolicyTransaction(
             db: db,
             orgId: orgId,
@@ -9107,7 +9110,7 @@ class FirebaseBackend: ObservableObject {
            let day = CanonicalBusinessEngine.date(fromDayKey: startKey) {
             return day
         }
-        // The script did not answer: the earlier of the warning start and the device week (as before).
+        // The script did not answer: the earlier of the warning start and the company's week.
         return LaunchStartupPolicy.launchBookingLowerBound(warningStart: bounds.start, weekStart: WeekRange.from(start: now).start)
     }
 

@@ -32,6 +32,23 @@ final class ToolboxTalksToSignTests: XCTestCase {
         XCTAssertEqual(answer.signatureIds, ["I1": "A2", "I2": "B1"])
     }
 
+    /// A signed RAMS document says the day it was sent, on the company's calendar, as its card and the website do. It said
+    /// "W/C", the week of a toolbox talk.
+    @MainActor
+    func testSignedRamsSaysWhenItWasSent() throws {
+        let sent = try XCTUnwrap(CanonicalBusinessEngine.date(fromIso: "2026-12-15T02:00:00Z"))
+        func words(_ timeZone: String) -> String? {
+            CanonicalBusinessEngine.ramsSentText(issueId: "I1", ramsDocumentId: "R1", issuedAt: sent, timeZone: timeZone)
+        }
+        XCTAssertEqual(words("Europe/London"), "Sent 15 Dec 2026")
+        XCTAssertEqual(words("America/New_York"), "Sent 14 Dec 2026")
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Project Planner/Views/ProjectHealthSafetyView.swift")
+        let view = try XCTUnwrap(String(contentsOf: file, encoding: .utf8).components(separatedBy: "private struct HSSignedTalkView: View {").last)
+        XCTAssertTrue(view.contains("Text(whenText)"))
+        XCTAssertTrue(view.contains("CanonicalBusinessEngine.ramsSentText("))
+    }
+
     /// Point 94: one signature signs every row of that person still to sign; nobody else's, and never one already signed.
     @MainActor
     func testOneSignatureSignsEveryRowOfThePerson() {

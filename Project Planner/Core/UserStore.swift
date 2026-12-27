@@ -4529,13 +4529,19 @@ class UserStore: ObservableObject {
                 let lineManagerChanged = mayChangeLineManager
                     && (Set(updatedUser.lineManagerUserIds) != Set(original.lineManagerUserIds)
                         || updatedUser.hasNoLineManager != original.hasNoLineManager)
-                guard dayRateChanged || lineManagerChanged else { return true }
+                // `user` holds the pay the page opened with (`payBaselineUser`), `original` the pay stored now.
+                let basisRefusal = updateDayRate ? Self.payBasisChangedRefusal(opened: user, stored: original) : nil
+                guard dayRateChanged || lineManagerChanged || basisRefusal != nil else { return true }
                 guard canChangePay(of: original) else {
                     errorMessage = Self.payChangeRefusedMessage
                     return false
                 }
                 if dayRateChanged, let refusal = OtherCompanyPay.saveRefusal(original) {
                     errorMessage = refusal
+                    return false
+                }
+                if let basisRefusal {
+                    errorMessage = basisRefusal
                     return false
                 }
                 // RULEBOOK 1.88.0 §8, §11 `orgLineManagerEditTarget`: in the person's home company the line manager is
@@ -4683,6 +4689,14 @@ class UserStore: ObservableObject {
         let basis = stored?.payBasis == "hourly" ? "hourly" : "day"
         let amount = basis == "hourly" ? stored?.hourlyRate : stored?.dayRate
         return (basis, amount)
+    }
+
+    /// Why a rate typed for `opened`, the person as the page opened with them, is not saved: a colleague has since changed
+    /// how they are paid (`stored`), so a day rate would be saved per hour, or an hourly one per day. The sentence is the
+    /// website's own in Edit user. Nil when the basis is the same.
+    static func payBasisChangedRefusal(opened: AppUser, stored: AppUser) -> String? {
+        guard storedPay(of: opened).basis != storedPay(of: stored).basis else { return nil }
+        return "Pay settings changed while this form was open and could not be reloaded. Reopen this person before saving."
     }
 
     /// `amount` as the person's rate, on the basis they have.
@@ -4869,7 +4883,8 @@ class UserStore: ObservableObject {
 
         var updatedUser = row
         let previousPay = Self.storedPay(of: updatedUser)
-        guard previousPay.amount != dayRate else { return true }
+        let basisRefusal = Self.payBasisChangedRefusal(opened: user, stored: row)
+        guard previousPay.amount != dayRate || basisRefusal != nil else { return true }
         // A manager's pay is changed by admins only, and nobody but an admin changes their own (§8).
         guard canChangePay(of: row) else {
             errorMessage = Self.payChangeRefusedMessage
@@ -4877,6 +4892,10 @@ class UserStore: ObservableObject {
         }
         if let refusal = OtherCompanyPay.saveRefusal(row) {
             errorMessage = refusal
+            return false
+        }
+        if let basisRefusal {
+            errorMessage = basisRefusal
             return false
         }
         Self.applyStoredPay(to: &updatedUser, basis: previousPay.basis, amount: dayRate)

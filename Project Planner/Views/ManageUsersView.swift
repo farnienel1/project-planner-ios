@@ -3517,7 +3517,7 @@ struct EditUserView: View {
                 ManageUserDayRateEditRow(
                     dayRateText: payRateFieldText,
                     currencySymbol: localeCurrencySymbol(),
-                    isHourly: UserStore.storedPay(of: payBaselineUser).basis == "hourly"
+                    isHourly: payRecordLoading ? nil : UserStore.storedPay(of: payBaselineUser).basis == "hourly"
                 )
                     .onChange(of: dayRateText) { _, newValue in
                         payRateFieldError = nil

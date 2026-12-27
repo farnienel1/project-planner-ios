@@ -38,7 +38,7 @@ enum BookingHMTimePickerSupport {
         return (fallbackHour, m)
     }
 
-    static func roundDateToQuarterHour(_ date: Date, calendar: Calendar = .current) -> Date {
+    static func roundDateToQuarterHour(_ date: Date, calendar: Calendar = OrganizationRulebookContext.calendar) -> Date {
         let hour = calendar.component(.hour, from: date)
         let minute = calendar.component(.minute, from: date)
         let rounded = minuteChoices.min(by: { abs($0 - minute) < abs($1 - minute) }) ?? 0

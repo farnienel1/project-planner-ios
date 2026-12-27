@@ -722,13 +722,6 @@ final class WarningResolutionStore: ObservableObject {
             }
     }
 
-    /// Previously pruned day-scoped unbooked dismissals outside the scan window, which made
-    /// dismissed warnings reappear the next day. Dismissals are now permanent for that key.
-    func pruneDismissedUnbookedKeys(from startDay: Date, through endDay: Date, calendar: Calendar = .current) {
-        // Intentionally a no-op — dismissed warnings must not return on later refreshes.
-        _ = (startDay, endDay, calendar)
-    }
-
     private func persistApproved() {
         guard let organizationId else { return }
         defaults.set(Array(approvedResolutionKeys), forKey: approvedStorageKey(organizationId))

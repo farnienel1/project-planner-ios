@@ -4,7 +4,7 @@ import XCTest
 @MainActor
 final class SchedulePeriodTests: XCTestCase {
     func testWeekStartsMondayAndSundayBelongsToThatWeek() {
-        let calendar = Calendar.current
+        let calendar = OrganizationRulebookContext.calendar
         let sunday = LogicFixtures.day(2026, 10, 11, hour: 15, calendar: calendar)
         XCTAssertEqual(calendar.component(.weekday, from: sunday), 1)
         let range = WeekRange.from(start: sunday)
@@ -15,7 +15,7 @@ final class SchedulePeriodTests: XCTestCase {
     }
 
     func testWeekContainingMonthEndStaysSevenDays() {
-        let calendar = Calendar.current
+        let calendar = OrganizationRulebookContext.calendar
         let saturday = LogicFixtures.day(2026, 10, 31, calendar: calendar)
         let sunday = LogicFixtures.day(2026, 11, 1, calendar: calendar)
         let fromSaturday = WeekRange.from(start: saturday)

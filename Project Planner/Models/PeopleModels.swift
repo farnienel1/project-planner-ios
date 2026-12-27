@@ -327,10 +327,6 @@ struct Operative: Identifiable, Codable {
         self.updatedAt = updatedAt
     }
     
-    var experienceYears: Int {
-        Calendar.current.dateComponents([.year], from: startDate, to: Date()).year ?? 0
-    }
-    
     var displaySkills: String {
         skills.joined(separator: ", ")
     }
