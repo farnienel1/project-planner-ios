@@ -110,7 +110,7 @@ final class OtherCompanyDetailsSaveTests: XCTestCase {
         let backend = FirebaseBackend()
         XCTAssertNil(backend.currentOrganization)
         XCTAssertNil(try backend.memberDetailsSplit(userId: "U-VIS", homeOrganizationId: open, payload: ["employmentStartDate": "2026-05-01"]))
-        try PersonSave.$organizationId.withValue(open) {
+        PersonSave.$organizationId.withValue(open) { () -> Void in
             XCTAssertThrowsError(
                 try backend.memberDetailsSplit(userId: "U-VIS", homeOrganizationId: open, payload: ["employmentStartDate": "2026-05-01"])
             ) { XCTAssertTrue($0 is PersonSave.OtherCompanyOpened) }
