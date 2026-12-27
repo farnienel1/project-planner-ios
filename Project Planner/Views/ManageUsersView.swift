@@ -1337,7 +1337,7 @@ private struct EditUserDialogModifier: ViewModifier {
                 }
                     .accessibilityIdentifier("editUserDialogModifier.confirmChange")
             } message: {
-                Text("You are changing employment type to \(employmentTypeDraft.title). This affects timesheet access and day-rate handling.")
+                Text("You are changing employment type to \(employmentTypeDraft.title). This affects timesheet access and rate handling.")
             }
             .alert("PAYE rate", isPresented: $showingPayeDayRateWarning) {
                 Button("OK", role: .cancel) {
