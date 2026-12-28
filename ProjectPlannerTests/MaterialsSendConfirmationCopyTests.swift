@@ -114,4 +114,27 @@ final class MaterialsSendConfirmationCopyTests: XCTestCase {
             XCTAssertEqual(text.components(separatedBy: "saveMaterialSendRecord(").count, 2, path)
         }
     }
+
+    /// After an order's email has gone a lost signal leaves no line on "Draft": the phone's own copy answers for the
+    /// server, no line ends the marking of the next, and no write is waited for without a limit. A quote is never decided
+    /// from that copy: it could take a colleague's "ordered" back.
+    func testEveryLineOfASentOrderIsMarkedAlsoWithoutASignal() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let text = try String(contentsOf: root.appendingPathComponent("Project Planner/FirebaseBackend.swift"), encoding: .utf8)
+        func body(from start: String, to end: String) throws -> String {
+            let from = try XCTUnwrap(text.range(of: start), start)
+            let until = try XCTUnwrap(text.range(of: end, range: from.upperBound..<text.endIndex), end)
+            return String(text[from.upperBound..<until.lowerBound])
+        }
+        let marking = try body(from: "func updateMaterialWorkflowStatuses(", to: "static func materialCatalogueItemInput(")
+        XCTAssertFalse(marking.contains("try await docRef.getDocument(source: .server)"))
+        let ownCopy = try XCTUnwrap(marking.range(of: "try? await docRef.getDocument(source: .cache)"))
+        let ordersOnly = try XCTUnwrap(marking.range(of: "guard requestType == .order else { continue }"))
+        XCTAssertLessThan(ordersOnly.lowerBound, ownCopy.lowerBound, "only an order may be decided from the phone's copy")
+        let write = try XCTUnwrap(marking.range(of: "try await docRef.updateData("))
+        XCTAssertTrue(marking[..<write.lowerBound].hasSuffix("{\n                    "), "written inside the bounded wait")
+        XCTAssertNotNil(marking.range(of: "} catch {", range: write.upperBound..<marking.endIndex), "a refused line is caught in the loop")
+        let record = try body(from: "func saveMaterialSendRecord(", to: "static func materialSendRecordPayload(")
+        XCTAssertTrue(record.contains("FirestoreWriteAck.run { try await ref.setData(stored) }"))
+    }
 }

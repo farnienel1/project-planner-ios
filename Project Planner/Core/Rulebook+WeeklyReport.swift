@@ -62,6 +62,14 @@ nonisolated struct RulebookWeeklyReportPaidDay: Hashable, Sendable {
     let source: String
     let bookingId: String
     let time: String
+    /// RULEBOOK 1.203.1 §7: the job's own name on a signed overtime line, whose `jobName` ends in " (Overtime)"; nil on others.
+    var breakdownName: String?
+
+    /// The job this row stands under in the Project Breakdown: one table for each job.
+    var projectName: String {
+        let name = breakdownName ?? jobName
+        return name.isEmpty ? "Unknown" : name
+    }
 }
 
 /// `weeklyReportPayRows(input)`.
@@ -167,7 +175,8 @@ extension CanonicalBusinessEngine {
                     days: wrNumber(row["days"]),
                     source: wrText(row["source"]),
                     bookingId: wrText(row["bookingId"]),
-                    time: wrText(row["time"])
+                    time: wrText(row["time"]),
+                    breakdownName: row["breakdownName"] as? String
                 )
             },
             unmatchedBookingIds: raw["unmatchedBookingIds"] as? [String] ?? []

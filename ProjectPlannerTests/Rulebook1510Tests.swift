@@ -85,6 +85,23 @@ final class Rulebook1510Tests: XCTestCase {
         ]
     }
 
+    /// RULEBOOK 1.203.1 §7: overtime of a signed timesheet stands in its own job's Project Breakdown table, never in a second one.
+    func testSignedOvertimeStandsUnderItsOwnJob() throws {
+        func line(_ id: String, _ name: String, _ isOvertime: Bool) -> [String: Any] {
+            ["id": id, "bookingId": "b02", "date": "2026-11-02", "jobNumber": "J-1", "projectName": name, "locationKind": "project",
+             "paidHours": 2, "days": 0.24, "amount": 50, "isOvertime": isOvertime, "payBasis": "day"]
+        }
+        var signed = try input(viewer: adminSubject)
+        let lines = [line("op-b02-normal", "Leaky Tap", false), line("op-b02-ot", "Leaky Tap (Overtime)", true), line("op-b02-n2", "Night (Overtime)", false)]
+        signed["timesheetWeeks"] = [[
+            "userId": "u-admin", "weekStart": "2026-11-01", "weekEnd": "2026-11-15",
+            "override": ["lines": lines, "priceWork": [[String: Any]](), "expenses": [[String: Any]]()] as [String: Any],
+        ] as [String: Any]]
+        let days = try XCTUnwrap(CanonicalBusinessEngine.weeklyReportPayRows(signed)).paidDays.filter { $0.source == "signed" }
+        XCTAssertEqual(days.map(\.jobName), ["Leaky Tap", "Leaky Tap (Overtime)", "Night (Overtime)"])
+        XCTAssertEqual(days.map(\.projectName), ["Leaky Tap", "Leaky Tap", "Night (Overtime)"])
+    }
+
     /// Web's owner fortnight: five rows, £3,141.76, the same text in every cell.
     func testTheOwnersFortnightRowsMatchWeb() throws {
         let report = try XCTUnwrap(CanonicalBusinessEngine.weeklyReportPayRows(try input(viewer: adminSubject)))

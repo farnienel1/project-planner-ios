@@ -12226,6 +12226,10 @@ extension FirebaseBackend {
         return orgId
     }
 
+    /// Marks the lines of a quote or an order whose email has gone. Each line stands on its own: one that cannot be marked
+    /// never leaves the lines after it on "Draft", where a colleague would order them again. When the server does not
+    /// answer, an order is marked from the line as this phone holds it, and Firestore keeps the change until there is a
+    /// signal. A quote is not: a colleague may have ordered the line, and "ordered" never goes back to "sent for quote".
     func updateMaterialWorkflowStatuses(
         materialIds: [UUID],
         status: MaterialWorkflowStatus,
@@ -12234,12 +12238,21 @@ extension FirebaseBackend {
     ) async throws {
         let orgId = try await resolveOrganizationIdForMaterials(preferredOrganizationId: organizationId)
         let now = Date()
+        var signalGone = false
         for id in materialIds {
             let docRef = db.collection("organizations").document(orgId)
                 .collection("materials")
                 .document(WorkDocumentKeys.storedId(for: id))
-            let snap = try await docRef.getDocument(source: .server)
-            guard snap.exists,
+            var snap: DocumentSnapshot?
+            if !signalGone {
+                snap = try? await Self.readDocumentFromServer(docRef, timeoutSeconds: requestType == .quote ? 15 : 4)
+                signalGone = snap == nil
+            }
+            if snap == nil {
+                guard requestType == .order else { continue }
+                snap = try? await docRef.getDocument(source: .cache)
+            }
+            guard let snap, snap.exists,
                   let data = snap.data(),
                   let row = CanonicalBusinessEngine.parseMaterialLineDocument(documentId: snap.documentID, data: data) else { continue }
             // RULEBOOK 1.8.0 §1: `materialSendStatusWriteFields` (Order → ordered; Quote → sentForQuote, an ordered
@@ -12250,12 +12263,19 @@ extension FirebaseBackend {
             ) else {
                 throw CanonicalWriteUnavailableError(function: "materialSendStatusWriteFields")
             }
-            try await docRef.updateData([
-                "status": next.status,
-                "lastSentAt": Timestamp(date: now),
-                "lastSentRequestType": next.lastSentRequestType,
-                "updatedAt": Timestamp(date: now)
-            ])
+            do {
+                try await FirestoreWriteAck.run(timeoutSeconds: signalGone ? 0.2 : FirestoreWriteAck.defaultTimeoutSeconds) {
+                    try await docRef.updateData([
+                        "status": next.status,
+                        "lastSentAt": Timestamp(date: now),
+                        "lastSentRequestType": next.lastSentRequestType,
+                        "updatedAt": Timestamp(date: now)
+                    ])
+                }
+            } catch {
+                if FirestoreWriteAck.isPendingInSDK(error) { signalGone = true }
+                print("🔥🔥🔥 DEBUG: [materials/send] line \(docRef.documentID) not confirmed: \(error.localizedDescription)")
+            }
         }
     }
 
@@ -12376,10 +12396,12 @@ extension FirebaseBackend {
             throw CanonicalWriteUnavailableError(function: "materialSendRecordCreateFields")
         }
         data = WriteMetadata.stamped(data, userId: currentUser?.uid)
-        try await db.collection("organizations").document(orgId)
+        let stored = data
+        let ref = db.collection("organizations").document(orgId)
             .collection("materialSendRecords")
             .document(WorkDocumentKeys.storedId(for: record.id))
-            .setData(data)
+        // The email has gone: without a signal Firestore keeps the record, and the sheet does not wait for ever.
+        try await FirestoreWriteAck.run { try await ref.setData(stored) }
     }
 
     /// The stored shape of a new send record from `materialSendRecordCreateFields`, instants as Timestamps.

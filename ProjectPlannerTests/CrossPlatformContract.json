@@ -148562,6 +148562,135 @@
       ]
     },
     {
+      "function": "offlineLookIsFinal",
+      "name": "a delete of a booking the server does not have, no tombstone, own writes on their way",
+      "input": {
+        "decision": "alreadyGone",
+        "missingWithoutTombstone": true,
+        "ownWritesLanded": false
+      },
+      "expected": false
+    },
+    {
+      "function": "offlineLookIsFinal",
+      "name": "the same once the own writes have landed",
+      "input": {
+        "decision": "alreadyGone",
+        "missingWithoutTombstone": true,
+        "ownWritesLanded": true
+      },
+      "expected": true
+    },
+    {
+      "function": "offlineLookIsFinal",
+      "name": "a delete of a booking with a tombstone",
+      "input": {
+        "decision": "alreadyGone",
+        "missingWithoutTombstone": false,
+        "ownWritesLanded": false
+      },
+      "expected": true
+    },
+    {
+      "function": "offlineLookIsFinal",
+      "name": "a delete that applies",
+      "input": {
+        "decision": "apply",
+        "missingWithoutTombstone": false,
+        "ownWritesLanded": false
+      },
+      "expected": true
+    },
+    {
+      "function": "offlineLookIsFinal",
+      "name": "a Replace that applies while one replaced booking is missing without a tombstone",
+      "input": {
+        "decision": "apply",
+        "missingWithoutTombstone": true,
+        "ownWritesLanded": false
+      },
+      "expected": false
+    },
+    {
+      "function": "offlineLookIsFinal",
+      "name": "a Replace whose replaced bookings are all missing without a tombstone",
+      "input": {
+        "decision": "createOnly",
+        "missingWithoutTombstone": true,
+        "ownWritesLanded": false
+      },
+      "expected": false
+    },
+    {
+      "function": "offlineLookIsFinal",
+      "name": "a Replace whose replaced bookings all have a tombstone",
+      "input": {
+        "decision": "createOnly",
+        "missingWithoutTombstone": false,
+        "ownWritesLanded": false
+      },
+      "expected": true
+    },
+    {
+      "function": "offlineLookIsFinal",
+      "name": "a booking that reads as changed, own writes on their way",
+      "input": {
+        "decision": "refuseChanged",
+        "missingWithoutTombstone": false,
+        "ownWritesLanded": false
+      },
+      "expected": false
+    },
+    {
+      "function": "offlineLookIsFinal",
+      "name": "a booking that reads as changed, own writes landed",
+      "input": {
+        "decision": "refuseChanged",
+        "missingWithoutTombstone": false,
+        "ownWritesLanded": true
+      },
+      "expected": true
+    },
+    {
+      "function": "offlineLookIsFinal",
+      "name": "permission lost",
+      "input": {
+        "decision": "refusePermission",
+        "missingWithoutTombstone": true,
+        "ownWritesLanded": false
+      },
+      "expected": true
+    },
+    {
+      "function": "offlineLookIsFinal",
+      "name": "a Replace an earlier try has saved",
+      "input": {
+        "decision": "alreadyApplied",
+        "missingWithoutTombstone": true,
+        "ownWritesLanded": false
+      },
+      "expected": true
+    },
+    {
+      "function": "offlineLookIsFinal",
+      "name": "a booking whose create was never given to Firestore",
+      "input": {
+        "decision": "dropLocal",
+        "missingWithoutTombstone": true,
+        "ownWritesLanded": false
+      },
+      "expected": true
+    },
+    {
+      "function": "offlineLookIsFinal",
+      "name": "not said whether a tombstone was read",
+      "input": {
+        "decision": "alreadyGone",
+        "ownWritesLanded": false
+      },
+      "expected": false
+    },
+    {
       "function": "timesheetEntryRowsForSave",
       "name": "nothing changed elsewhere: as the page has it",
       "input": {
@@ -244381,6 +244510,2007 @@
         }
       ],
       "expected": null
+    },
+    {
+      "function": "visitingOperativesManagerAccess",
+      "name": "1.201.1 an operative of this company: name and qualifications",
+      "input": {
+        "id": "ann",
+        "role": "manager",
+        "permissions": {
+          "manager": true,
+          "operatives": true,
+          "operativeMode": false,
+          "adminAccess": false
+        },
+        "isSuperAdmin": false,
+        "homeOrganizationId": "OWN"
+      },
+      "args": [
+        {
+          "id": "ann",
+          "role": "manager",
+          "permissions": {
+            "manager": true,
+            "operatives": true,
+            "operativeMode": false,
+            "adminAccess": false
+          },
+          "isSuperAdmin": false,
+          "homeOrganizationId": "OWN"
+        },
+        {
+          "id": "jo",
+          "role": "operative",
+          "permissions": {
+            "operativeMode": true
+          },
+          "homeOrganizationId": "ORG"
+        },
+        {
+          "organizationId": "ORG",
+          "creatorUserId": "cat"
+        }
+      ],
+      "expected": {
+        "visiting": true,
+        "editsName": true,
+        "editsQualifications": true
+      }
+    },
+    {
+      "function": "visitingOperativesManagerAccess",
+      "name": "1.201.1 an operative whose own company is a third one: the same",
+      "input": {
+        "id": "ann",
+        "role": "manager",
+        "permissions": {
+          "manager": true,
+          "operatives": true,
+          "operativeMode": false,
+          "adminAccess": false
+        },
+        "isSuperAdmin": false,
+        "homeOrganizationId": "OWN"
+      },
+      "args": [
+        {
+          "id": "ann",
+          "role": "manager",
+          "permissions": {
+            "manager": true,
+            "operatives": true,
+            "operativeMode": false,
+            "adminAccess": false
+          },
+          "isSuperAdmin": false,
+          "homeOrganizationId": "OWN"
+        },
+        {
+          "id": "jo",
+          "role": "operative",
+          "permissions": {
+            "operativeMode": true
+          },
+          "homeOrganizationId": "THIRD"
+        },
+        {
+          "organizationId": "ORG",
+          "creatorUserId": "cat"
+        }
+      ],
+      "expected": {
+        "visiting": true,
+        "editsName": true,
+        "editsQualifications": true
+      }
+    },
+    {
+      "function": "visitingOperativesManagerAccess",
+      "name": "1.201.1 an account that names no company, read with the open one: name and qualifications",
+      "input": {
+        "id": "ann",
+        "role": "manager",
+        "permissions": {
+          "manager": true,
+          "operatives": true,
+          "operativeMode": false,
+          "adminAccess": false
+        },
+        "isSuperAdmin": false,
+        "homeOrganizationId": "OWN"
+      },
+      "args": [
+        {
+          "id": "ann",
+          "role": "manager",
+          "permissions": {
+            "manager": true,
+            "operatives": true,
+            "operativeMode": false,
+            "adminAccess": false
+          },
+          "isSuperAdmin": false,
+          "homeOrganizationId": "OWN"
+        },
+        {
+          "id": "jo",
+          "role": "operative",
+          "permissions": {
+            "operativeMode": true
+          },
+          "organizationId": "ORG"
+        },
+        {
+          "organizationId": "ORG",
+          "creatorUserId": "cat"
+        }
+      ],
+      "expected": {
+        "visiting": true,
+        "editsName": true,
+        "editsQualifications": true
+      }
+    },
+    {
+      "function": "visitingOperativesManagerAccess",
+      "name": "1.201.1 the same without the open one: nothing",
+      "input": {
+        "id": "ann",
+        "role": "manager",
+        "permissions": {
+          "manager": true,
+          "operatives": true,
+          "operativeMode": false,
+          "adminAccess": false
+        },
+        "isSuperAdmin": false,
+        "homeOrganizationId": "OWN"
+      },
+      "args": [
+        {
+          "id": "ann",
+          "role": "manager",
+          "permissions": {
+            "manager": true,
+            "operatives": true,
+            "operativeMode": false,
+            "adminAccess": false
+          },
+          "isSuperAdmin": false,
+          "homeOrganizationId": "OWN"
+        },
+        {
+          "id": "jo",
+          "role": "operative",
+          "permissions": {
+            "operativeMode": true
+          }
+        },
+        {
+          "organizationId": "ORG",
+          "creatorUserId": "cat"
+        }
+      ],
+      "expected": {
+        "visiting": true,
+        "editsName": false,
+        "editsQualifications": false
+      }
+    },
+    {
+      "function": "visitingOperativesManagerAccess",
+      "name": "1.201.1 no person: only whether the viewer is one",
+      "input": {
+        "id": "ann",
+        "role": "manager",
+        "permissions": {
+          "manager": true,
+          "operatives": true,
+          "operativeMode": false,
+          "adminAccess": false
+        },
+        "isSuperAdmin": false,
+        "homeOrganizationId": "OWN"
+      },
+      "args": [
+        {
+          "id": "ann",
+          "role": "manager",
+          "permissions": {
+            "manager": true,
+            "operatives": true,
+            "operativeMode": false,
+            "adminAccess": false
+          },
+          "isSuperAdmin": false,
+          "homeOrganizationId": "OWN"
+        },
+        null,
+        {
+          "organizationId": "ORG",
+          "creatorUserId": "cat"
+        }
+      ],
+      "expected": {
+        "visiting": true,
+        "editsName": false,
+        "editsQualifications": false
+      }
+    },
+    {
+      "function": "visitingOperativesManagerAccess",
+      "name": "1.201.1 ids in other letters and as a path",
+      "input": {
+        "id": "ann",
+        "role": "manager",
+        "permissions": {
+          "manager": true,
+          "operatives": true,
+          "operativeMode": false,
+          "adminAccess": false
+        },
+        "isSuperAdmin": false,
+        "homeOrganizationId": "organizations/OWN"
+      },
+      "args": [
+        {
+          "id": "ann",
+          "role": "manager",
+          "permissions": {
+            "manager": true,
+            "operatives": true,
+            "operativeMode": false,
+            "adminAccess": false
+          },
+          "isSuperAdmin": false,
+          "homeOrganizationId": "organizations/OWN"
+        },
+        {
+          "id": "jo",
+          "role": "operative",
+          "permissions": {
+            "operativeMode": true
+          },
+          "homeOrganizationId": "organizations/org"
+        },
+        {
+          "organizationId": "ORG",
+          "creatorUserId": "cat"
+        }
+      ],
+      "expected": {
+        "visiting": true,
+        "editsName": true,
+        "editsQualifications": true
+      }
+    },
+    {
+      "function": "visitingOperativesManagerAccess",
+      "name": "1.201.1 a stored users document, its own company as organizationId",
+      "input": {
+        "id": "ann",
+        "manager": true,
+        "operatives": 1,
+        "organizationId": "OWN"
+      },
+      "args": [
+        {
+          "id": "ann",
+          "manager": true,
+          "operatives": 1,
+          "organizationId": "OWN"
+        },
+        {
+          "id": "jo",
+          "operativeMode": 1,
+          "organizationId": "ORG"
+        },
+        {
+          "organizationId": "ORG",
+          "creatorUserId": "cat"
+        }
+      ],
+      "expected": {
+        "visiting": true,
+        "editsName": true,
+        "editsQualifications": true
+      }
+    },
+    {
+      "function": "visitingOperativesManagerAccess",
+      "name": "1.201.1 a ghost operative",
+      "input": {
+        "id": "ann",
+        "role": "manager",
+        "permissions": {
+          "manager": true,
+          "operatives": true,
+          "operativeMode": false,
+          "adminAccess": false
+        },
+        "isSuperAdmin": false,
+        "homeOrganizationId": "OWN"
+      },
+      "args": [
+        {
+          "id": "ann",
+          "role": "manager",
+          "permissions": {
+            "manager": true,
+            "operatives": true,
+            "operativeMode": false,
+            "adminAccess": false
+          },
+          "isSuperAdmin": false,
+          "homeOrganizationId": "OWN"
+        },
+        {
+          "id": "jo",
+          "role": "operative",
+          "permissions": {
+            "operativeMode": true
+          },
+          "homeOrganizationId": "ORG",
+          "ghost": true,
+          "email": ""
+        },
+        {
+          "organizationId": "ORG",
+          "creatorUserId": "cat"
+        }
+      ],
+      "expected": {
+        "visiting": true,
+        "editsName": true,
+        "editsQualifications": true
+      }
+    },
+    {
+      "function": "visitingOperativesManagerAccess",
+      "name": "1.201.1 another manager: nothing",
+      "input": {
+        "id": "ann",
+        "role": "manager",
+        "permissions": {
+          "manager": true,
+          "operatives": true,
+          "operativeMode": false,
+          "adminAccess": false
+        },
+        "isSuperAdmin": false,
+        "homeOrganizationId": "OWN"
+      },
+      "args": [
+        {
+          "id": "ann",
+          "role": "manager",
+          "permissions": {
+            "manager": true,
+            "operatives": true,
+            "operativeMode": false,
+            "adminAccess": false
+          },
+          "isSuperAdmin": false,
+          "homeOrganizationId": "OWN"
+        },
+        {
+          "id": "bob",
+          "role": "manager",
+          "permissions": {
+            "manager": true
+          },
+          "homeOrganizationId": "ORG"
+        },
+        {
+          "organizationId": "ORG",
+          "creatorUserId": "cat"
+        }
+      ],
+      "expected": {
+        "visiting": true,
+        "editsName": false,
+        "editsQualifications": false
+      }
+    },
+    {
+      "function": "visitingOperativesManagerAccess",
+      "name": "1.201.1 an operative of this company stored with a manager flag: nothing",
+      "input": {
+        "id": "ann",
+        "role": "manager",
+        "permissions": {
+          "manager": true,
+          "operatives": true,
+          "operativeMode": false,
+          "adminAccess": false
+        },
+        "isSuperAdmin": false,
+        "homeOrganizationId": "OWN"
+      },
+      "args": [
+        {
+          "id": "ann",
+          "role": "manager",
+          "permissions": {
+            "manager": true,
+            "operatives": true,
+            "operativeMode": false,
+            "adminAccess": false
+          },
+          "isSuperAdmin": false,
+          "homeOrganizationId": "OWN"
+        },
+        {
+          "id": "jo",
+          "role": "operative",
+          "permissions": {
+            "operativeMode": true
+          },
+          "homeOrganizationId": "ORG",
+          "storedRole": "operative",
+          "storedPrivilegeFlags": {
+            "operativeMode": true,
+            "manager": true
+          }
+        },
+        {
+          "organizationId": "ORG",
+          "creatorUserId": "cat"
+        }
+      ],
+      "expected": {
+        "visiting": true,
+        "editsName": false,
+        "editsQualifications": false
+      }
+    },
+    {
+      "function": "visitingOperativesManagerAccess",
+      "name": "1.201.1 the same flag on an account of another company: name and qualifications",
+      "input": {
+        "id": "ann",
+        "role": "manager",
+        "permissions": {
+          "manager": true,
+          "operatives": true,
+          "operativeMode": false,
+          "adminAccess": false
+        },
+        "isSuperAdmin": false,
+        "homeOrganizationId": "OWN"
+      },
+      "args": [
+        {
+          "id": "ann",
+          "role": "manager",
+          "permissions": {
+            "manager": true,
+            "operatives": true,
+            "operativeMode": false,
+            "adminAccess": false
+          },
+          "isSuperAdmin": false,
+          "homeOrganizationId": "OWN"
+        },
+        {
+          "id": "jo",
+          "role": "operative",
+          "permissions": {
+            "operativeMode": true
+          },
+          "homeOrganizationId": "THIRD",
+          "storedPrivilegeFlags": {
+            "operativeMode": true,
+            "manager": true
+          }
+        },
+        {
+          "organizationId": "ORG",
+          "creatorUserId": "cat"
+        }
+      ],
+      "expected": {
+        "visiting": true,
+        "editsName": true,
+        "editsQualifications": true
+      }
+    },
+    {
+      "function": "visitingOperativesManagerAccess",
+      "name": "1.201.1 the creator of this company: nothing",
+      "input": {
+        "id": "ann",
+        "role": "manager",
+        "permissions": {
+          "manager": true,
+          "operatives": true,
+          "operativeMode": false,
+          "adminAccess": false
+        },
+        "isSuperAdmin": false,
+        "homeOrganizationId": "OWN"
+      },
+      "args": [
+        {
+          "id": "ann",
+          "role": "manager",
+          "permissions": {
+            "manager": true,
+            "operatives": true,
+            "operativeMode": false,
+            "adminAccess": false
+          },
+          "isSuperAdmin": false,
+          "homeOrganizationId": "OWN"
+        },
+        {
+          "id": "cat",
+          "role": "operative",
+          "permissions": {
+            "operativeMode": true
+          },
+          "homeOrganizationId": "THIRD"
+        },
+        {
+          "organizationId": "ORG",
+          "creatorUserId": "cat"
+        }
+      ],
+      "expected": {
+        "visiting": true,
+        "editsName": false,
+        "editsQualifications": false
+      }
+    },
+    {
+      "function": "visitingOperativesManagerAccess",
+      "name": "1.201.1 Super Admin of another company, an operative here: name and qualifications",
+      "input": {
+        "id": "ann",
+        "role": "manager",
+        "permissions": {
+          "manager": true,
+          "operatives": true,
+          "operativeMode": false,
+          "adminAccess": false
+        },
+        "isSuperAdmin": false,
+        "homeOrganizationId": "OWN"
+      },
+      "args": [
+        {
+          "id": "ann",
+          "role": "manager",
+          "permissions": {
+            "manager": true,
+            "operatives": true,
+            "operativeMode": false,
+            "adminAccess": false
+          },
+          "isSuperAdmin": false,
+          "homeOrganizationId": "OWN"
+        },
+        {
+          "id": "jo",
+          "role": "operative",
+          "permissions": {
+            "operativeMode": true
+          },
+          "homeOrganizationId": "THIRD",
+          "isSuperAdmin": true
+        },
+        {
+          "organizationId": "ORG",
+          "creatorUserId": "cat"
+        }
+      ],
+      "expected": {
+        "visiting": true,
+        "editsName": true,
+        "editsQualifications": true
+      }
+    },
+    {
+      "function": "visitingOperativesManagerAccess",
+      "name": "1.201.1 the same while the creator is not known: nothing",
+      "input": {
+        "id": "ann",
+        "role": "manager",
+        "permissions": {
+          "manager": true,
+          "operatives": true,
+          "operativeMode": false,
+          "adminAccess": false
+        },
+        "isSuperAdmin": false,
+        "homeOrganizationId": "OWN"
+      },
+      "args": [
+        {
+          "id": "ann",
+          "role": "manager",
+          "permissions": {
+            "manager": true,
+            "operatives": true,
+            "operativeMode": false,
+            "adminAccess": false
+          },
+          "isSuperAdmin": false,
+          "homeOrganizationId": "OWN"
+        },
+        {
+          "id": "jo",
+          "role": "operative",
+          "permissions": {
+            "operativeMode": true
+          },
+          "homeOrganizationId": "THIRD",
+          "isSuperAdmin": true
+        },
+        {
+          "organizationId": "ORG"
+        }
+      ],
+      "expected": {
+        "visiting": true,
+        "editsName": false,
+        "editsQualifications": false
+      }
+    },
+    {
+      "function": "visitingOperativesManagerAccess",
+      "name": "1.201.1 a manager in their own company is not one",
+      "input": {
+        "id": "ann",
+        "role": "manager",
+        "permissions": {
+          "manager": true,
+          "operatives": true,
+          "operativeMode": false,
+          "adminAccess": false
+        },
+        "isSuperAdmin": false,
+        "homeOrganizationId": "org"
+      },
+      "args": [
+        {
+          "id": "ann",
+          "role": "manager",
+          "permissions": {
+            "manager": true,
+            "operatives": true,
+            "operativeMode": false,
+            "adminAccess": false
+          },
+          "isSuperAdmin": false,
+          "homeOrganizationId": "org"
+        },
+        {
+          "id": "jo",
+          "role": "operative",
+          "permissions": {
+            "operativeMode": true
+          },
+          "homeOrganizationId": "ORG"
+        },
+        {
+          "organizationId": "ORG",
+          "creatorUserId": "cat"
+        }
+      ],
+      "expected": {
+        "visiting": false,
+        "editsName": false,
+        "editsQualifications": false
+      }
+    },
+    {
+      "function": "visitingOperativesManagerAccess",
+      "name": "1.201.1 own company not known: not one",
+      "input": {
+        "id": "ann",
+        "role": "manager",
+        "permissions": {
+          "manager": true,
+          "operatives": true,
+          "operativeMode": false,
+          "adminAccess": false
+        },
+        "isSuperAdmin": false
+      },
+      "args": [
+        {
+          "id": "ann",
+          "role": "manager",
+          "permissions": {
+            "manager": true,
+            "operatives": true,
+            "operativeMode": false,
+            "adminAccess": false
+          },
+          "isSuperAdmin": false
+        },
+        {
+          "id": "jo",
+          "role": "operative",
+          "permissions": {
+            "operativeMode": true
+          },
+          "homeOrganizationId": "ORG"
+        },
+        {
+          "organizationId": "ORG",
+          "creatorUserId": "cat"
+        }
+      ],
+      "expected": {
+        "visiting": false,
+        "editsName": false,
+        "editsQualifications": false
+      }
+    },
+    {
+      "function": "visitingOperativesManagerAccess",
+      "name": "1.201.1 a manager without Operatives is not one",
+      "input": {
+        "id": "ann",
+        "role": "manager",
+        "permissions": {
+          "manager": true,
+          "operatives": false
+        },
+        "isSuperAdmin": false,
+        "homeOrganizationId": "OWN"
+      },
+      "args": [
+        {
+          "id": "ann",
+          "role": "manager",
+          "permissions": {
+            "manager": true,
+            "operatives": false
+          },
+          "isSuperAdmin": false,
+          "homeOrganizationId": "OWN"
+        },
+        {
+          "id": "jo",
+          "role": "operative",
+          "permissions": {
+            "operativeMode": true
+          },
+          "homeOrganizationId": "ORG"
+        },
+        {
+          "organizationId": "ORG",
+          "creatorUserId": "cat"
+        }
+      ],
+      "expected": {
+        "visiting": false,
+        "editsName": false,
+        "editsQualifications": false
+      }
+    },
+    {
+      "function": "visitingOperativesManagerAccess",
+      "name": "1.201.1 an admin is not one",
+      "input": {
+        "id": "ann",
+        "role": "admin",
+        "permissions": {
+          "adminAccess": true,
+          "operatives": true
+        },
+        "isSuperAdmin": false,
+        "homeOrganizationId": "OWN"
+      },
+      "args": [
+        {
+          "id": "ann",
+          "role": "admin",
+          "permissions": {
+            "adminAccess": true,
+            "operatives": true
+          },
+          "isSuperAdmin": false,
+          "homeOrganizationId": "OWN"
+        },
+        {
+          "id": "jo",
+          "role": "operative",
+          "permissions": {
+            "operativeMode": true
+          },
+          "homeOrganizationId": "ORG"
+        },
+        {
+          "organizationId": "ORG",
+          "creatorUserId": "cat"
+        }
+      ],
+      "expected": {
+        "visiting": false,
+        "editsName": false,
+        "editsQualifications": false
+      }
+    },
+    {
+      "function": "visitingOperativesManagerAccess",
+      "name": "1.201.1 the Super Admin of this company is not one",
+      "input": {
+        "id": "ann",
+        "role": "manager",
+        "permissions": {
+          "manager": true,
+          "operatives": true,
+          "operativeMode": false,
+          "adminAccess": false
+        },
+        "isSuperAdmin": false,
+        "homeOrganizationId": "OWN",
+        "organizationSuperAdmin": true
+      },
+      "args": [
+        {
+          "id": "ann",
+          "role": "manager",
+          "permissions": {
+            "manager": true,
+            "operatives": true,
+            "operativeMode": false,
+            "adminAccess": false
+          },
+          "isSuperAdmin": false,
+          "homeOrganizationId": "OWN",
+          "organizationSuperAdmin": true
+        },
+        {
+          "id": "jo",
+          "role": "operative",
+          "permissions": {
+            "operativeMode": true
+          },
+          "homeOrganizationId": "ORG"
+        },
+        {
+          "organizationId": "ORG",
+          "creatorUserId": "cat"
+        }
+      ],
+      "expected": {
+        "visiting": false,
+        "editsName": false,
+        "editsQualifications": false
+      }
+    },
+    {
+      "function": "visitingOperativesManagerAccess",
+      "name": "1.201.1 an operative with the Operatives switch is not one",
+      "input": {
+        "id": "jo",
+        "role": "operative",
+        "permissions": {
+          "operativeMode": true,
+          "operatives": true
+        },
+        "homeOrganizationId": "OWN"
+      },
+      "args": [
+        {
+          "id": "jo",
+          "role": "operative",
+          "permissions": {
+            "operativeMode": true,
+            "operatives": true
+          },
+          "homeOrganizationId": "OWN"
+        },
+        {
+          "id": "jo",
+          "role": "operative",
+          "permissions": {
+            "operativeMode": true
+          },
+          "homeOrganizationId": "ORG"
+        },
+        {
+          "organizationId": "ORG",
+          "creatorUserId": "cat"
+        }
+      ],
+      "expected": {
+        "visiting": false,
+        "editsName": false,
+        "editsQualifications": false
+      }
+    },
+    {
+      "function": "visitingOperativesManagerAccess",
+      "name": "1.201.1 no open company: nothing",
+      "input": {
+        "id": "ann",
+        "role": "manager",
+        "permissions": {
+          "manager": true,
+          "operatives": true,
+          "operativeMode": false,
+          "adminAccess": false
+        },
+        "isSuperAdmin": false,
+        "homeOrganizationId": "OWN"
+      },
+      "args": [
+        {
+          "id": "ann",
+          "role": "manager",
+          "permissions": {
+            "manager": true,
+            "operatives": true,
+            "operativeMode": false,
+            "adminAccess": false
+          },
+          "isSuperAdmin": false,
+          "homeOrganizationId": "OWN"
+        },
+        {
+          "id": "jo",
+          "role": "operative",
+          "permissions": {
+            "operativeMode": true
+          },
+          "homeOrganizationId": "ORG"
+        },
+        {}
+      ],
+      "expected": {
+        "visiting": false,
+        "editsName": false,
+        "editsQualifications": false
+      }
+    },
+    {
+      "function": "visitingOperativesManagerAccess",
+      "name": "1.201.1 nothing given: nothing",
+      "input": null,
+      "args": [
+        null,
+        null,
+        null
+      ],
+      "expected": {
+        "visiting": false,
+        "editsName": false,
+        "editsQualifications": false
+      }
+    },
+    {
+      "function": "manageableOperative",
+      "name": "1.201.1 an operative of this company",
+      "input": {
+        "id": "jo",
+        "role": "operative",
+        "permissions": {
+          "operativeMode": true
+        },
+        "homeOrganizationId": "ORG"
+      },
+      "args": [
+        {
+          "id": "jo",
+          "role": "operative",
+          "permissions": {
+            "operativeMode": true
+          },
+          "homeOrganizationId": "ORG"
+        },
+        "ORG"
+      ],
+      "expected": true
+    },
+    {
+      "function": "manageableOperative",
+      "name": "1.201.1 the operative flag at the top level only",
+      "input": {
+        "operativeMode": 1,
+        "organizationId": "organizations/org"
+      },
+      "args": [
+        {
+          "operativeMode": 1,
+          "organizationId": "organizations/org"
+        },
+        "ORG"
+      ],
+      "expected": true
+    },
+    {
+      "function": "manageableOperative",
+      "name": "1.201.1 an account of another company",
+      "input": {
+        "id": "jo",
+        "role": "operative",
+        "permissions": {
+          "operativeMode": true
+        },
+        "homeOrganizationId": "THIRD"
+      },
+      "args": [
+        {
+          "id": "jo",
+          "role": "operative",
+          "permissions": {
+            "operativeMode": true
+          },
+          "homeOrganizationId": "THIRD"
+        },
+        "ORG"
+      ],
+      "expected": false
+    },
+    {
+      "function": "manageableOperative",
+      "name": "1.201.1 a manager flag in the permissions",
+      "input": {
+        "id": "jo",
+        "role": "operative",
+        "permissions": {
+          "operativeMode": true,
+          "manager": 1
+        },
+        "homeOrganizationId": "ORG"
+      },
+      "args": [
+        {
+          "id": "jo",
+          "role": "operative",
+          "permissions": {
+            "operativeMode": true,
+            "manager": 1
+          },
+          "homeOrganizationId": "ORG"
+        },
+        "ORG"
+      ],
+      "expected": false
+    },
+    {
+      "function": "manageableOperative",
+      "name": "1.201.1 a parsed operative stored with a manager flag",
+      "input": {
+        "id": "jo",
+        "role": "operative",
+        "permissions": {
+          "operativeMode": true
+        },
+        "homeOrganizationId": "ORG",
+        "storedPrivilegeFlags": {
+          "operativeMode": true,
+          "manager": true
+        }
+      },
+      "args": [
+        {
+          "id": "jo",
+          "role": "operative",
+          "permissions": {
+            "operativeMode": true
+          },
+          "homeOrganizationId": "ORG",
+          "storedPrivilegeFlags": {
+            "operativeMode": true,
+            "manager": true
+          }
+        },
+        "ORG"
+      ],
+      "expected": false
+    },
+    {
+      "function": "manageableOperative",
+      "name": "1.201.1 the role manager with the operative flag",
+      "input": {
+        "id": "jo",
+        "role": "manager",
+        "permissions": {
+          "operativeMode": true
+        },
+        "homeOrganizationId": "ORG"
+      },
+      "args": [
+        {
+          "id": "jo",
+          "role": "manager",
+          "permissions": {
+            "operativeMode": true
+          },
+          "homeOrganizationId": "ORG"
+        },
+        "ORG"
+      ],
+      "expected": false
+    },
+    {
+      "function": "manageableOperative",
+      "name": "1.201.1 no role and no flag",
+      "input": {
+        "organizationId": "ORG"
+      },
+      "args": [
+        {
+          "organizationId": "ORG"
+        },
+        "ORG"
+      ],
+      "expected": false
+    },
+    {
+      "function": "manageableOperative",
+      "name": "1.201.1 a Super Admin mark beside stored flags without one",
+      "input": {
+        "id": "jo",
+        "role": "operative",
+        "permissions": {
+          "operativeMode": true
+        },
+        "homeOrganizationId": "ORG",
+        "isSuperAdmin": true,
+        "storedPrivilegeFlags": {
+          "operativeMode": true
+        }
+      },
+      "args": [
+        {
+          "id": "jo",
+          "role": "operative",
+          "permissions": {
+            "operativeMode": true
+          },
+          "homeOrganizationId": "ORG",
+          "isSuperAdmin": true,
+          "storedPrivilegeFlags": {
+            "operativeMode": true
+          }
+        },
+        "ORG"
+      ],
+      "expected": false
+    },
+    {
+      "function": "manageableOperative",
+      "name": "1.201.1 no open company",
+      "input": {
+        "id": "jo",
+        "role": "operative",
+        "permissions": {
+          "operativeMode": true
+        },
+        "homeOrganizationId": "ORG"
+      },
+      "args": [
+        {
+          "id": "jo",
+          "role": "operative",
+          "permissions": {
+            "operativeMode": true
+          },
+          "homeOrganizationId": "ORG"
+        },
+        ""
+      ],
+      "expected": false
+    },
+    {
+      "function": "manageableOperative",
+      "name": "1.201.1 no open company, and an account that names none",
+      "input": {
+        "operativeMode": true
+      },
+      "args": [
+        {
+          "operativeMode": true
+        },
+        null
+      ],
+      "expected": false
+    },
+    {
+      "function": "staffEntriesNeeded",
+      "name": "1.202.0 a new company: everybody, each on the list of their level",
+      "input": {
+        "roster": [
+          {
+            "id": "ann",
+            "email": "ann@site.test",
+            "firstName": "ann",
+            "surname": "Test",
+            "passwordSet": true,
+            "isActive": true,
+            "permissions": {
+              "adminAccess": true
+            },
+            "isSuperAdmin": true
+          },
+          {
+            "id": "ed",
+            "email": "ed@site.test",
+            "firstName": "ed",
+            "surname": "Test",
+            "passwordSet": true,
+            "isActive": true,
+            "permissions": {
+              "operativeMode": true
+            }
+          },
+          {
+            "id": "max",
+            "email": "max@site.test",
+            "firstName": "max",
+            "surname": "Test",
+            "passwordSet": true,
+            "isActive": true,
+            "permissions": {
+              "manager": true
+            }
+          }
+        ],
+        "operatives": [],
+        "managers": []
+      },
+      "expected": [
+        {
+          "list": "managers",
+          "userId": "ann"
+        },
+        {
+          "list": "operatives",
+          "userId": "ed"
+        },
+        {
+          "list": "managers",
+          "userId": "max"
+        }
+      ]
+    },
+    {
+      "function": "staffEntriesNeeded",
+      "name": "1.202.0 everybody has one",
+      "input": {
+        "roster": [
+          {
+            "id": "ann",
+            "email": "ann@site.test",
+            "firstName": "ann",
+            "surname": "Test",
+            "passwordSet": true,
+            "isActive": true,
+            "permissions": {
+              "adminAccess": true
+            },
+            "isSuperAdmin": true
+          },
+          {
+            "id": "ed",
+            "email": "ed@site.test",
+            "firstName": "ed",
+            "surname": "Test",
+            "passwordSet": true,
+            "isActive": true,
+            "permissions": {
+              "operativeMode": true
+            }
+          },
+          {
+            "id": "max",
+            "email": "max@site.test",
+            "firstName": "max",
+            "surname": "Test",
+            "passwordSet": true,
+            "isActive": true,
+            "permissions": {
+              "manager": true
+            }
+          }
+        ],
+        "operatives": [
+          {
+            "id": "o-1",
+            "email": "ed@site.test",
+            "isActive": true,
+            "firstName": "A",
+            "lastName": "Row"
+          }
+        ],
+        "managers": [
+          {
+            "id": "m-1",
+            "email": "ANN@site.test",
+            "isActive": true,
+            "firstName": "A",
+            "lastName": "Row"
+          },
+          {
+            "id": "m-2",
+            "email": "",
+            "isActive": true,
+            "firstName": "A",
+            "lastName": "Row",
+            "linkedUserId": "max"
+          }
+        ]
+      },
+      "expected": []
+    },
+    {
+      "function": "staffEntriesNeeded",
+      "name": "1.202.0 an entry filed under the login, and one under a login from before",
+      "input": {
+        "roster": [
+          {
+            "id": "ed",
+            "email": "ed@site.test",
+            "firstName": "ed",
+            "surname": "Test",
+            "passwordSet": true,
+            "isActive": true,
+            "permissions": {
+              "operativeMode": true
+            }
+          },
+          {
+            "id": "ben",
+            "email": "ben@site.test",
+            "firstName": "ben",
+            "surname": "Test",
+            "passwordSet": true,
+            "isActive": true,
+            "permissions": {
+              "operativeMode": true
+            },
+            "formerUserIds": [
+              "ben-old"
+            ]
+          }
+        ],
+        "operatives": [
+          {
+            "id": "ed",
+            "email": "",
+            "isActive": true,
+            "firstName": "A",
+            "lastName": "Row"
+          },
+          {
+            "id": "ben-old",
+            "email": "old@site.test",
+            "isActive": true,
+            "firstName": "A",
+            "lastName": "Row"
+          }
+        ],
+        "managers": []
+      },
+      "expected": []
+    },
+    {
+      "function": "staffEntriesNeeded",
+      "name": "1.202.0 a manager who can be picked by their entry on Operatives needs no second one",
+      "input": {
+        "roster": [
+          {
+            "id": "max",
+            "email": "max@site.test",
+            "firstName": "max",
+            "surname": "Test",
+            "passwordSet": true,
+            "isActive": true,
+            "permissions": {
+              "manager": true
+            }
+          }
+        ],
+        "operatives": [
+          {
+            "id": "o-2",
+            "email": "max@site.test",
+            "isActive": true,
+            "firstName": "A",
+            "lastName": "Row"
+          }
+        ],
+        "managers": []
+      },
+      "expected": []
+    },
+    {
+      "function": "staffEntriesNeeded",
+      "name": "1.202.0 a manager who became an operative",
+      "input": {
+        "roster": [
+          {
+            "id": "ed",
+            "email": "ed@site.test",
+            "firstName": "ed",
+            "surname": "Test",
+            "passwordSet": true,
+            "isActive": true,
+            "permissions": {
+              "operativeMode": true
+            }
+          }
+        ],
+        "operatives": [],
+        "managers": [
+          {
+            "id": "m-3",
+            "email": "ed@site.test",
+            "isActive": true,
+            "firstName": "A",
+            "lastName": "Row"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "list": "operatives",
+          "userId": "ed"
+        }
+      ]
+    },
+    {
+      "function": "staffEntriesNeeded",
+      "name": "1.202.0 an entry that was switched off is left",
+      "input": {
+        "roster": [
+          {
+            "id": "ed",
+            "email": "ed@site.test",
+            "firstName": "ed",
+            "surname": "Test",
+            "passwordSet": true,
+            "isActive": true,
+            "permissions": {
+              "operativeMode": true
+            }
+          }
+        ],
+        "operatives": [
+          {
+            "id": "o-3",
+            "email": "ed@site.test",
+            "isActive": false,
+            "firstName": "A",
+            "lastName": "Row"
+          }
+        ],
+        "managers": []
+      },
+      "expected": []
+    },
+    {
+      "function": "staffEntriesNeeded",
+      "name": "1.202.0 not joined yet, switched off, deleted, a ghost, no email: nobody",
+      "input": {
+        "roster": [
+          {
+            "id": "new",
+            "email": "new@site.test",
+            "firstName": "new",
+            "surname": "Test",
+            "passwordSet": false,
+            "isActive": true,
+            "permissions": {
+              "operativeMode": true
+            }
+          },
+          {
+            "id": "off",
+            "email": "off@site.test",
+            "firstName": "off",
+            "surname": "Test",
+            "passwordSet": true,
+            "isActive": false,
+            "permissions": {
+              "operativeMode": true
+            }
+          },
+          {
+            "id": "gone",
+            "email": "",
+            "firstName": "Deleted",
+            "surname": "user",
+            "passwordSet": true,
+            "isActive": true,
+            "permissions": {
+              "operativeMode": true
+            }
+          },
+          {
+            "id": "ghost",
+            "email": "ghost@site.test",
+            "firstName": "ghost",
+            "surname": "Test",
+            "passwordSet": false,
+            "isActive": true,
+            "permissions": {
+              "operativeMode": true
+            },
+            "ghost": true
+          },
+          {
+            "id": "blank",
+            "email": " ",
+            "firstName": "blank",
+            "surname": "Test",
+            "passwordSet": true,
+            "isActive": true,
+            "permissions": {
+              "operativeMode": true
+            }
+          }
+        ],
+        "operatives": [],
+        "managers": []
+      },
+      "expected": []
+    },
+    {
+      "function": "staffEntriesNeeded",
+      "name": "1.202.0 two accounts on one email: one entry, for the higher level",
+      "input": {
+        "roster": [
+          {
+            "id": "sam",
+            "email": "sam@site.test",
+            "firstName": "sam",
+            "surname": "Test",
+            "passwordSet": true,
+            "isActive": true,
+            "permissions": {
+              "operativeMode": true
+            }
+          },
+          {
+            "id": "sam-2",
+            "email": "SAM@site.test",
+            "firstName": "sam-2",
+            "surname": "Test",
+            "passwordSet": true,
+            "isActive": true,
+            "permissions": {
+              "manager": true
+            }
+          }
+        ],
+        "operatives": [],
+        "managers": []
+      },
+      "expected": [
+        {
+          "list": "managers",
+          "userId": "sam-2"
+        }
+      ]
+    },
+    {
+      "function": "staffEntriesNeeded",
+      "name": "1.202.0 an account that names no level is a manager",
+      "input": {
+        "roster": [
+          {
+            "id": "lou",
+            "email": "lou@site.test",
+            "firstName": "lou",
+            "surname": "Test",
+            "passwordSet": true,
+            "isActive": true,
+            "permissions": {}
+          }
+        ],
+        "operatives": [],
+        "managers": []
+      },
+      "expected": [
+        {
+          "list": "managers",
+          "userId": "lou"
+        }
+      ]
+    },
+    {
+      "function": "staffEntriesNeeded",
+      "name": "1.202.0 two people of another company with an entry on the email this company gave them",
+      "input": {
+        "roster": [
+          {
+            "id": "kay",
+            "email": "kay@home.test",
+            "firstName": "kay",
+            "surname": "Test",
+            "passwordSet": true,
+            "isActive": true,
+            "permissions": {
+              "operativeMode": true
+            }
+          },
+          {
+            "id": "lee",
+            "email": "lee@home.test",
+            "firstName": "lee",
+            "surname": "Test",
+            "passwordSet": true,
+            "isActive": true,
+            "permissions": {
+              "manager": true
+            }
+          }
+        ],
+        "operatives": [
+          {
+            "id": "o-4",
+            "email": "Kay@site.test",
+            "isActive": true,
+            "firstName": "A",
+            "lastName": "Row"
+          }
+        ],
+        "managers": [
+          {
+            "id": "m-4",
+            "email": "lee@site.test",
+            "isActive": true,
+            "firstName": "A",
+            "lastName": "Row"
+          }
+        ],
+        "emailClaims": {
+          "kay@site.test": "kay",
+          "lee@site.test": "lee"
+        }
+      },
+      "expected": []
+    },
+    {
+      "function": "staffEntriesNeeded",
+      "name": "1.202.0 an entry on an email that this company gave to somebody else is not theirs",
+      "input": {
+        "roster": [
+          {
+            "id": "ed",
+            "email": "ed@site.test",
+            "firstName": "ed",
+            "surname": "Test",
+            "passwordSet": true,
+            "isActive": true,
+            "permissions": {
+              "operativeMode": true
+            }
+          },
+          {
+            "id": "kay",
+            "email": "kay@home.test",
+            "firstName": "kay",
+            "surname": "Test",
+            "passwordSet": true,
+            "isActive": true,
+            "permissions": {
+              "operativeMode": true
+            }
+          }
+        ],
+        "operatives": [
+          {
+            "id": "o-5",
+            "email": "ed@site.test",
+            "isActive": true,
+            "firstName": "A",
+            "lastName": "Row"
+          }
+        ],
+        "managers": [],
+        "emailClaims": {
+          "ed@site.test": "ed"
+        }
+      },
+      "expected": [
+        {
+          "list": "operatives",
+          "userId": "kay"
+        }
+      ]
+    },
+    {
+      "function": "staffEntriesNeeded",
+      "name": "1.202.0 nobody",
+      "input": {
+        "roster": [],
+        "operatives": [],
+        "managers": []
+      },
+      "expected": []
+    },
+    {
+      "function": "staffEntryCreateDocument",
+      "name": "1.202.0 on Operatives: the row a first qualification makes",
+      "input": {
+        "list": "operatives",
+        "person": {
+          "id": "uJo",
+          "email": " jo@site.test",
+          "firstName": "Jo",
+          "surname": "Fitter",
+          "mobileNumber": "07700 900123",
+          "tradeTypePreset": "Electrician",
+          "payBasis": "day",
+          "dayRate": 180,
+          "isActive": true
+        },
+        "privatePay": false,
+        "organizationId": "ORG-1",
+        "currencyCode": "GBP",
+        "nowMs": 1798372800000
+      },
+      "expected": {
+        "ok": true,
+        "documentId": "uJo",
+        "set": {
+          "id": "uJo",
+          "firstName": "Jo",
+          "lastName": "Fitter",
+          "name": "Jo Fitter",
+          "email": "jo@site.test",
+          "phone": "07700 900123",
+          "startDate": 1798372800000,
+          "skills": [],
+          "qualifications": [],
+          "isActive": true,
+          "currencySymbol": "£",
+          "notes": "",
+          "payBasis": "day",
+          "dayRate": 180,
+          "hourlyRate": 0,
+          "tradeTypePreset": "Electrician",
+          "tradeTypeCustom": "",
+          "organizationId": "ORG-1",
+          "createdAt": 1798372800000,
+          "updatedAt": 1798372800000,
+          "qualificationExpiryDates": {},
+          "qualificationCertificateURLs": {}
+        },
+        "timestampFields": [
+          "startDate",
+          "createdAt",
+          "updatedAt"
+        ]
+      }
+    },
+    {
+      "function": "staffEntryCreateDocument",
+      "name": "1.202.0 on Operatives while pay is private",
+      "input": {
+        "list": "operatives",
+        "person": {
+          "id": "uJo",
+          "email": " jo@site.test",
+          "firstName": "Jo",
+          "surname": "Fitter",
+          "mobileNumber": "07700 900123",
+          "tradeTypePreset": "Electrician",
+          "payBasis": "day",
+          "dayRate": 180,
+          "isActive": true
+        },
+        "privatePay": true,
+        "organizationId": "ORG-1",
+        "currencyCode": "GBP",
+        "nowMs": 1798372800000
+      },
+      "expected": {
+        "ok": true,
+        "documentId": "uJo",
+        "set": {
+          "id": "uJo",
+          "firstName": "Jo",
+          "lastName": "Fitter",
+          "name": "Jo Fitter",
+          "email": "jo@site.test",
+          "phone": "07700 900123",
+          "startDate": 1798372800000,
+          "skills": [],
+          "qualifications": [],
+          "isActive": true,
+          "currencySymbol": "£",
+          "notes": "",
+          "tradeTypePreset": "Electrician",
+          "tradeTypeCustom": "",
+          "organizationId": "ORG-1",
+          "createdAt": 1798372800000,
+          "updatedAt": 1798372800000,
+          "qualificationExpiryDates": {},
+          "qualificationCertificateURLs": {}
+        },
+        "timestampFields": [
+          "startDate",
+          "createdAt",
+          "updatedAt"
+        ]
+      }
+    },
+    {
+      "function": "staffEntryCreateDocument",
+      "name": "1.202.0 on Managers: linked to the account, never with pay",
+      "input": {
+        "list": "managers",
+        "person": {
+          "id": "uJo",
+          "email": " jo@site.test",
+          "firstName": "Jo",
+          "surname": "Fitter",
+          "mobileNumber": "07700 900123",
+          "tradeTypePreset": "Electrician",
+          "payBasis": "day",
+          "dayRate": 180,
+          "isActive": true
+        },
+        "privatePay": false,
+        "organizationId": "ORG-1",
+        "currencyCode": "GBP",
+        "nowMs": 1798372800000
+      },
+      "expected": {
+        "ok": true,
+        "documentId": "FA0CA709-A755-82DF-9218-C8E7AD13B719",
+        "set": {
+          "id": "FA0CA709-A755-82DF-9218-C8E7AD13B719",
+          "firstName": "Jo",
+          "lastName": "Fitter",
+          "email": "jo@site.test",
+          "mobileNumber": "07700 900123",
+          "department": "",
+          "isActive": true,
+          "notes": "",
+          "tradeTypePreset": "Electrician",
+          "tradeTypeCustom": "",
+          "organizationId": "ORG-1",
+          "linkedUserId": "uJo",
+          "createdAt": 1798372800000,
+          "updatedAt": 1798372800000
+        },
+        "timestampFields": [
+          "createdAt",
+          "updatedAt"
+        ]
+      }
+    },
+    {
+      "function": "staffEntryCreateDocument",
+      "name": "1.202.0 on Managers, the company in other letters: the same document id",
+      "input": {
+        "list": "managers",
+        "person": {
+          "id": "uJo",
+          "email": " jo@site.test",
+          "firstName": "Jo",
+          "surname": "Fitter",
+          "mobileNumber": "07700 900123",
+          "tradeTypePreset": "Electrician",
+          "payBasis": "day",
+          "dayRate": 180,
+          "isActive": true
+        },
+        "privatePay": false,
+        "organizationId": "org-1",
+        "currencyCode": "GBP",
+        "nowMs": 1798372800000
+      },
+      "expected": {
+        "ok": true,
+        "documentId": "FA0CA709-A755-82DF-9218-C8E7AD13B719",
+        "set": {
+          "id": "FA0CA709-A755-82DF-9218-C8E7AD13B719",
+          "firstName": "Jo",
+          "lastName": "Fitter",
+          "email": "jo@site.test",
+          "mobileNumber": "07700 900123",
+          "department": "",
+          "isActive": true,
+          "notes": "",
+          "tradeTypePreset": "Electrician",
+          "tradeTypeCustom": "",
+          "organizationId": "org-1",
+          "linkedUserId": "uJo",
+          "createdAt": 1798372800000,
+          "updatedAt": 1798372800000
+        },
+        "timestampFields": [
+          "createdAt",
+          "updatedAt"
+        ]
+      }
+    },
+    {
+      "function": "staffEntryCreateDocument",
+      "name": "1.202.0 an operative whose own company is another one: no pay of theirs",
+      "input": {
+        "list": "operatives",
+        "person": {
+          "id": "uJo",
+          "email": " jo@site.test",
+          "firstName": "Jo",
+          "surname": "Fitter",
+          "mobileNumber": "07700 900123",
+          "tradeTypePreset": "Electrician",
+          "payBasis": "day",
+          "dayRate": 180,
+          "isActive": true,
+          "homeOrganizationId": "ORG-2"
+        },
+        "privatePay": false,
+        "organizationId": "ORG-1",
+        "currencyCode": "GBP",
+        "nowMs": 1798372800000
+      },
+      "expected": {
+        "ok": true,
+        "documentId": "uJo",
+        "set": {
+          "id": "uJo",
+          "firstName": "Jo",
+          "lastName": "Fitter",
+          "name": "Jo Fitter",
+          "email": "jo@site.test",
+          "phone": "07700 900123",
+          "startDate": 1798372800000,
+          "skills": [],
+          "qualifications": [],
+          "isActive": true,
+          "currencySymbol": "£",
+          "notes": "",
+          "hourlyRate": 0,
+          "dayRate": 0,
+          "tradeTypePreset": "Electrician",
+          "tradeTypeCustom": "",
+          "organizationId": "ORG-1",
+          "createdAt": 1798372800000,
+          "updatedAt": 1798372800000,
+          "qualificationExpiryDates": {},
+          "qualificationCertificateURLs": {}
+        },
+        "timestampFields": [
+          "startDate",
+          "createdAt",
+          "updatedAt"
+        ]
+      }
+    },
+    {
+      "function": "staffEntryCreateDocument",
+      "name": "1.202.0 no email: nothing is made",
+      "input": {
+        "list": "managers",
+        "person": {
+          "id": "uJo",
+          "email": "",
+          "firstName": "Jo",
+          "surname": "Fitter",
+          "mobileNumber": "07700 900123",
+          "tradeTypePreset": "Electrician",
+          "payBasis": "day",
+          "dayRate": 180,
+          "isActive": true
+        },
+        "privatePay": false,
+        "organizationId": "ORG-1",
+        "currencyCode": "GBP",
+        "nowMs": 1798372800000
+      },
+      "expected": {
+        "ok": false,
+        "errors": [
+          "missing_email"
+        ]
+      }
     },
     {
       "function": "overtimeReopenedNotifications",

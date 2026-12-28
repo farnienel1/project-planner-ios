@@ -52,6 +52,28 @@ nonisolated private final class OvertimeWriteAttempt: @unchecked Sendable {
     var written = false
 }
 
+/// What a run of a Return's transaction before this one wrote on the request, with its answer. When the answer to a save is
+/// lost, Firestore runs the steps again and reads this press's own write: a request that stands with the `status`,
+/// `decidedBy` and `decisions` this press wrote is saved, with the answer of the first run (web `returnOvertimeRequest`).
+/// Another decision, somebody else's or their own from another phone, is never taken for it.
+nonisolated final class OvertimeReturnAttempt: @unchecked Sendable {
+    private var left: [String: Any] = [:]
+    private var answer: NSDictionary?
+
+    func wrote(_ requestFields: [String: Any], answer: NSDictionary) {
+        left = requestFields
+        self.answer = answer
+    }
+
+    /// The answer of the run before, when the request `stored` now is as that run left it. Nil: decide as usual.
+    func savedAnswer(stored: [String: Any]) -> NSDictionary? {
+        guard let status = left["status"] as? String, let decidedBy = left["decidedBy"] as? String,
+              stored["status"] as? String == status, stored["decidedBy"] as? String == decidedBy,
+              stored["decisions"] as? NSDictionary == left["decisions"] as? NSDictionary else { return nil }
+        return answer
+    }
+}
+
 /// What a Return returned, sent back to the person and left out (1.33.0), and the script's `message`.
 nonisolated struct OvertimeReturnResult: Sendable {
     var appliedBookingIds: [String]
@@ -414,9 +436,11 @@ extension FirebaseBackend {
         unreadable: [String],
         uid: String?
     ) async throws -> OvertimeReturnResult {
+        let attempt = OvertimeReturnAttempt()
         let answer = try await db.runTransaction { transaction, errorPointer -> Any? in
             do {
                 let requestSnap = try transaction.getDocument(requestRef)
+                if let saved = attempt.savedAnswer(stored: requestSnap.data() ?? [:]) { return saved }
                 guard requestSnap.exists,
                       let request = CanonicalBusinessEngine.parseOvertimeRequestDocument(
                         docId: requestSnap.documentID,
@@ -477,7 +501,7 @@ extension FirebaseBackend {
                     let key = "\(delete.collection)/\(delete.bookingId.lowercased())"
                     return live.values.first { $0.lookupKey == key }
                 }
-                return [
+                let saved = [
                     "applied": plan.appliedBookingIds,
                     "stale": plan.staleBookingIds,
                     "deleted": plan.deletedBookingIds,
@@ -487,6 +511,8 @@ extension FirebaseBackend {
                     "userId": request.userId,
                     "rangeStart": request.rangeStart,
                 ] as NSDictionary
+                attempt.wrote(plan.requestFields, answer: saved)
+                return saved
             } catch {
                 errorPointer?.pointee = error as NSError
                 return nil

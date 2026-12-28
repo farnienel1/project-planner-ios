@@ -103,13 +103,7 @@ struct HelpView: View {
     }
 
     private var filteredCategories: [HelpCategory] {
-        if searchText.isEmpty {
-            return HelpCategory.allCases
-        }
-        return HelpCategory.allCases.filter { category in
-            category.title.localizedCaseInsensitiveContains(searchText) ||
-            category.description.localizedCaseInsensitiveContains(searchText)
-        }
+        HelpCategory.matching(searchText)
     }
 }
 
@@ -263,7 +257,16 @@ enum HelpCategory: String, Identifiable, CaseIterable {
     case settings
     
     var id: String { rawValue }
-    
+
+    /// The topics a search finds; all of them without one. A word taken from the keyboard's suggestions ends with a space.
+    static func matching(_ search: String) -> [HelpCategory] {
+        let text = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return allCases }
+        return allCases.filter {
+            $0.title.localizedCaseInsensitiveContains(text) || $0.description.localizedCaseInsensitiveContains(text)
+        }
+    }
+
     var title: String {
         switch self {
         case .projects: return "Projects"
