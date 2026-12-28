@@ -507,7 +507,7 @@
 				INFOPLIST_KEY_NSCameraUsageDescription = "Allow camera access for profile photos, site audits, tasks, variations, and receipts or other evidence you add.";
 				INFOPLIST_KEY_NSFaceIDUsageDescription = "Use Face ID to unlock Project Planner.";
 				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Allow saving photos for your profile, site audits, and tasks.";
-				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Allow selecting photos for your profile, site audits, tasks, variations, and receipts or other evidence you add.";
+				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Allow selecting photos for your profile, your company logo, site audits, tasks, variations, and receipts or other evidence you add.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UIBackgroundModes = "remote-notification";
@@ -554,7 +554,7 @@
 				INFOPLIST_KEY_NSCameraUsageDescription = "Allow camera access for profile photos, site audits, tasks, variations, and receipts or other evidence you add.";
 				INFOPLIST_KEY_NSFaceIDUsageDescription = "Use Face ID to unlock Project Planner.";
 				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Allow saving photos for your profile, site audits, and tasks.";
-				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Allow selecting photos for your profile, site audits, tasks, variations, and receipts or other evidence you add.";
+				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Allow selecting photos for your profile, your company logo, site audits, tasks, variations, and receipts or other evidence you add.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UIBackgroundModes = "remote-notification";
