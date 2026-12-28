@@ -2386,6 +2386,7 @@ var ProjectPlannerCanonical = (() => {
     offlineDeleteRefusalDecision: () => offlineDeleteRefusalDecision,
     offlineDeleteReplayDecision: () => offlineDeleteReplayDecision,
     offlineLastUpdatedLabel: () => offlineLastUpdatedLabel,
+    offlineLookIsFinal: () => offlineLookIsFinal,
     offlinePendingBookingOverlay: () => offlinePendingBookingOverlay,
     offlineReplaceOrganizationReadDecision: () => offlineReplaceOrganizationReadDecision,
     offlineReplaceRefusalDecision: () => offlineReplaceRefusalDecision,
@@ -27144,8 +27145,8 @@ Replace the booking anyway?`,
   // lib/canonical/rulebookStamp.ts
   function rulebookStamp() {
     return {
-      version: true ? "1.203.1" : "",
-      sha256: true ? "b7d18697e2974fa79c679ca3b58d9ead68c9e4a597d2314e117799a0ebe76da3" : ""
+      version: true ? "1.203.3" : "",
+      sha256: true ? "bb086303f1655d2af39218ee410d24dee0457f8f32e7da7828eafe259280397a" : ""
     };
   }
   function rulebookVersionLabel(version) {
@@ -44867,6 +44868,21 @@ Replace the booking anyway?`,
     if (targets.some((t) => t.outcome === "refuseChanged")) return nothing("refuseChanged", targets);
     if (deletes.length === 0) return { decision: "createOnly", deletes: [], targets, message: null };
     return { decision: "apply", deletes, targets, message: null };
+  }
+  function offlineLookIsFinal(input) {
+    if (input?.ownWritesLanded === true) return true;
+    switch (input?.decision) {
+      case "dropLocal":
+      case "alreadyApplied":
+      case "refusePermission":
+        return true;
+      case "alreadyGone":
+      case "createOnly":
+      case "apply":
+        return input.missingWithoutTombstone === false;
+      default:
+        return false;
+    }
   }
   function offlineReplaceRefusalDecision(code) {
     return offlineDeleteRefusalDecision(code);

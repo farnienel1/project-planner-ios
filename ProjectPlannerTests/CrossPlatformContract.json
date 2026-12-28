@@ -148562,6 +148562,135 @@
       ]
     },
     {
+      "function": "offlineLookIsFinal",
+      "name": "a delete of a booking the server does not have, no tombstone, own writes on their way",
+      "input": {
+        "decision": "alreadyGone",
+        "missingWithoutTombstone": true,
+        "ownWritesLanded": false
+      },
+      "expected": false
+    },
+    {
+      "function": "offlineLookIsFinal",
+      "name": "the same once the own writes have landed",
+      "input": {
+        "decision": "alreadyGone",
+        "missingWithoutTombstone": true,
+        "ownWritesLanded": true
+      },
+      "expected": true
+    },
+    {
+      "function": "offlineLookIsFinal",
+      "name": "a delete of a booking with a tombstone",
+      "input": {
+        "decision": "alreadyGone",
+        "missingWithoutTombstone": false,
+        "ownWritesLanded": false
+      },
+      "expected": true
+    },
+    {
+      "function": "offlineLookIsFinal",
+      "name": "a delete that applies",
+      "input": {
+        "decision": "apply",
+        "missingWithoutTombstone": false,
+        "ownWritesLanded": false
+      },
+      "expected": true
+    },
+    {
+      "function": "offlineLookIsFinal",
+      "name": "a Replace that applies while one replaced booking is missing without a tombstone",
+      "input": {
+        "decision": "apply",
+        "missingWithoutTombstone": true,
+        "ownWritesLanded": false
+      },
+      "expected": false
+    },
+    {
+      "function": "offlineLookIsFinal",
+      "name": "a Replace whose replaced bookings are all missing without a tombstone",
+      "input": {
+        "decision": "createOnly",
+        "missingWithoutTombstone": true,
+        "ownWritesLanded": false
+      },
+      "expected": false
+    },
+    {
+      "function": "offlineLookIsFinal",
+      "name": "a Replace whose replaced bookings all have a tombstone",
+      "input": {
+        "decision": "createOnly",
+        "missingWithoutTombstone": false,
+        "ownWritesLanded": false
+      },
+      "expected": true
+    },
+    {
+      "function": "offlineLookIsFinal",
+      "name": "a booking that reads as changed, own writes on their way",
+      "input": {
+        "decision": "refuseChanged",
+        "missingWithoutTombstone": false,
+        "ownWritesLanded": false
+      },
+      "expected": false
+    },
+    {
+      "function": "offlineLookIsFinal",
+      "name": "a booking that reads as changed, own writes landed",
+      "input": {
+        "decision": "refuseChanged",
+        "missingWithoutTombstone": false,
+        "ownWritesLanded": true
+      },
+      "expected": true
+    },
+    {
+      "function": "offlineLookIsFinal",
+      "name": "permission lost",
+      "input": {
+        "decision": "refusePermission",
+        "missingWithoutTombstone": true,
+        "ownWritesLanded": false
+      },
+      "expected": true
+    },
+    {
+      "function": "offlineLookIsFinal",
+      "name": "a Replace an earlier try has saved",
+      "input": {
+        "decision": "alreadyApplied",
+        "missingWithoutTombstone": true,
+        "ownWritesLanded": false
+      },
+      "expected": true
+    },
+    {
+      "function": "offlineLookIsFinal",
+      "name": "a booking whose create was never given to Firestore",
+      "input": {
+        "decision": "dropLocal",
+        "missingWithoutTombstone": true,
+        "ownWritesLanded": false
+      },
+      "expected": true
+    },
+    {
+      "function": "offlineLookIsFinal",
+      "name": "not said whether a tombstone was read",
+      "input": {
+        "decision": "alreadyGone",
+        "ownWritesLanded": false
+      },
+      "expected": false
+    },
+    {
       "function": "timesheetEntryRowsForSave",
       "name": "nothing changed elsewhere: as the page has it",
       "input": {
