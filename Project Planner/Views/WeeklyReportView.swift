@@ -1005,9 +1005,10 @@ struct WeeklyReportView: View {
                     periodEnd: reportEndDay,
                     invoicingPeriodLabel: run.currentPeriodLabel,
                     logoImage: logoImage,
-                    sections: sections
+                    sections: sections,
+                    figures: Self.workbookFigures(figures)
                 )
-                // Point 149 (26 Dec): the PDF has the website's layout and words; the Excel file is as it was.
+                // Point 149 (26 Dec): the PDF has the website's layout and words. Since 30 Dec the Excel file has too.
                 context.pdfSections = WeeklyReportExportBuilder.pdfSections(own: sections, figures: figures)
                 if run.currentPeriodStart < run.currentPeriodEnd {
                     context.pdfInvoicingPeriod = CanonicalBusinessEngine.paymentRunPeriodText(start: run.currentPeriodStart, end: run.currentPeriodEnd)
@@ -1217,7 +1218,7 @@ struct WeeklyReportView: View {
             warningRows.append(clashExportCells(warning, status: open))
         }
         for warning in activeWarningsService.approvedManagerClashes(in: range) {
-            warningRows.append(clashExportCells(warning, status: "Ticked — on report"))
+            warningRows.append(clashExportCells(warning, status: Self.approvedClashStatus))
         }
         for warning in activeWarningsService.materialsCutoffWarnings(in: range) {
             warningRows.append(clashExportCells(warning, status: open))
@@ -1301,6 +1302,7 @@ struct WeeklyReportView: View {
         // a row changed from the organisation rate marked (`payeOvertimeHoursCell`).
         let payeRows = try payeOvertimeRows()
         out.payeOvertime = payeRows.map { [$0.name, $0.jobNumber, $0.jobName, payeOvertimeHoursCell($0)] }
+        out.payeOvertimeRowHours = payeRows.map(\.overtimeHours)
         out.payeOvertimeHours = (payeRows.reduce(0) { $0 + $1.overtimeHours } * 100).rounded() / 100
 
         func money(_ rows: [TimesheetMoneyExportRow]) -> [ExportMoneyRow] {
@@ -1325,6 +1327,8 @@ struct WeeklyReportView: View {
         var scheduleHours = 0.0
         var scheduleDays = 0.0
         var payeOvertime: [[String]] = []
+        /// The overtime hours of each row of `payeOvertime`, as a figure for the Excel file.
+        var payeOvertimeRowHours: [Double] = []
         var payeOvertimeHours = 0.0
         var priceWork: [ExportMoneyRow] = []
         var expenses: [ExportMoneyRow] = []
@@ -1383,7 +1387,11 @@ struct WeeklyReportView: View {
         ))
 
         let payeKeys = ["person", "jobNumber", "jobName", "hoursCell"]
-        figures["payeOvertimeRows"] = rows.payeOvertime.map { Dictionary(uniqueKeysWithValues: zip(payeKeys, $0)) }
+        figures["payeOvertimeRows"] = rows.payeOvertime.enumerated().map { index, cells -> [String: Any] in
+            var figure: [String: Any] = Dictionary(uniqueKeysWithValues: zip(payeKeys, cells))
+            if rows.payeOvertimeRowHours.indices.contains(index) { figure["overtimeHours"] = rows.payeOvertimeRowHours[index] }
+            return figure
+        }
         figures["payeOvertimeTotal"] = rows.payeOvertimeHours
         sections.append(section(
             "⏱  PAYE overtime", ["Person", "Job No.", "Job", "Overtime hours"],
@@ -1410,6 +1418,20 @@ struct WeeklyReportView: View {
         figures.merge(payFigures(rows.pay)) { _, new in new }
         sections.append(paySummarySection(rows.pay))
         return (sections, figures)
+    }
+
+    /// The status of a clash an admin approved, in the Warnings Summary of the iPhone's PDF.
+    static let approvedClashStatus = "Ticked — on report"
+
+    /// The figures for the Excel file (`weeklyReportWorkbookSheets`): approved clashes in their own list, as on the website.
+    static func workbookFigures(_ figures: [String: Any]) -> [String: Any] {
+        let warnings = figures["warnings"] as? [[String: String]] ?? []
+        var out = figures
+        out["warnings"] = warnings.filter { $0["status"] != approvedClashStatus }
+        out["approvedClashes"] = warnings.filter { $0["status"] == approvedClashStatus }.map { row in
+            row.merging(["person": row["forPerson"] ?? ""]) { _, person in person }
+        }
+        return out
     }
 
     /// A figure as it is printed ("8.5h", "1.00"), so the PDF prints exactly that.

@@ -60,15 +60,22 @@ final class PaySummarySpacingTests: XCTestCase {
         XCTAssertEqual(section.totalRow?.last, OrgMoney.format(830))
     }
 
-    func testTheWorkbookKeepsTheBlankRows() throws {
-        let section = WeeklyReportView.paySummarySection(Self.sample)
-        let xml = WeeklyReportExportBuilder.worksheetXML(rows: [section.headers] + section.rows + [section.totalRow ?? []])
-        let rows = Array(xml.components(separatedBy: "<row ")[1...])
-        XCTAssertEqual(rows.count, 1 + section.rows.count + 1)
-        func text(_ row: String) -> Bool { row.contains("<t>") }
-        // Header, Alice ×2, total, check, BLANK, Bob, total, BLANK, Cara, total, check, BLANK, Grand Total.
-        XCTAssertEqual(rows.map(text), [true, true, true, true, true, false, true, true, false, true, true, true, false, true])
+    /// RULEBOOK 1.205.0 §7: in the Excel file each person has their own section with a blank row after it.
+    func testTheWorkbookHasABlankRowAfterEachPerson() throws {
+        let figures = WeeklyReportView.workbookFigures(WeeklyReportView.exportSections(.init(pay: Self.sample)).figures)
+        let answer = try XCTUnwrap(CanonicalBusinessEngine.weeklyReportWorkbookSheets(
+            figures: figures.merging(["organizationName": "TEST-Org", "invoicingPeriodLabel": ""]) { mine, _ in mine }, periodText: "P", generatedText: "G"
+        ))
+        let rows = try XCTUnwrap(WeeklyReportWorkbookXML.sheets(answer)?.first).rows
+        let first = try XCTUnwrap(rows.firstIndex { $0.cells.first == .text("Pay Summary — Alice Fixture") })
+        XCTAssertEqual(rows[first...].map(\.style), [
+            "heading", "columns", "row", "row", "total", "check", "blank",
+            "heading", "columns", "row", "total", "blank",
+            "heading", "columns", "row", "total", "check", "blank",
+            "grandTotal", "note",
+        ])
     }
+
     /// The PDF draws a gap as a 10pt space (no separator) and never starts a page with one: a Pay Summary long enough
     /// to run over several pages still builds, and its text keeps every person in order.
     func testThePDFBuildsAcrossPagesWithGaps() throws {
@@ -83,7 +90,8 @@ final class PaySummarySpacingTests: XCTestCase {
         let context = WeeklyReportExportBuilder.Context(
             organizationName: "TEST-Org", periodStart: Date(timeIntervalSince1970: 1_789_344_000),
             periodEnd: Date(timeIntervalSince1970: 1_789_862_400), invoicingPeriodLabel: nil, logoImage: nil,
-            sections: [WeeklyReportView.paySummarySection(pay)]
+            sections: [WeeklyReportView.paySummarySection(pay)],
+            figures: WeeklyReportView.workbookFigures(WeeklyReportView.exportSections(.init(pay: pay)).figures)
         )
         let urls = try WeeklyReportExportBuilder.makeExports(context: context)
         let document = try XCTUnwrap(PDFDocument(url: urls.pdf))

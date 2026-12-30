@@ -453,17 +453,6 @@ extension CanonicalBusinessEngine {
     }
 }
 
-// MARK: - 1.200.0 the run before a payment run
-
-extension CanonicalBusinessEngine {
-    /// RULEBOOK 1.200.0 §4.5 `paymentRunStepBackDays(paymentRunMode)`: how many days before the start of a payment run lies
-    /// a day of the run before it. Nil when the script did not answer.
-    nonisolated static func paymentRunStepBackDays(_ paymentRunMode: String) -> Int? {
-        guard let days = callJSON("paymentRunStepBackDays", arguments: [paymentRunMode]) as? NSNumber, days.intValue > 0 else { return nil }
-        return days.intValue
-    }
-}
-
 // MARK: - 1.31.0 sheets stored without `userId`
 
 extension CanonicalBusinessEngine {

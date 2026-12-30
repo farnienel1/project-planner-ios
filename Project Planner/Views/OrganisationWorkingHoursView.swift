@@ -68,6 +68,8 @@ struct OrganisationWorkingHoursView: View {
     /// RULEBOOK 1.51.0 §4.3 (owner decision 15 Nov): the read-only Working hours history is shown to admins only. The
     /// admin hub passes the signed-in user's level.
     private let showsHistory: Bool
+    /// Owner, 30 Dec: the history is a drop-down, closed when the screen opens.
+    @State private var historyExpanded = false
 
     init(showsHistory: Bool = false) {
         self.showsHistory = showsHistory
@@ -319,9 +321,25 @@ struct OrganisationWorkingHoursView: View {
 
     private var workingHoursHistoryCard: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Working hours history")
-                .font(.subheadline.weight(.semibold))
-            ForEach(historyRows) { row in
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) { historyExpanded.toggle() }
+            } label: {
+                HStack {
+                    Text("Working hours history")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                    Spacer(minLength: 8)
+                    Image(systemName: "chevron.down")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(historyExpanded ? 180 : 0))
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(historyExpanded ? "Open" : "Closed")
+            .accessibilityIdentifier("organisationWorkingHours.history.toggle")
+            ForEach(historyExpanded ? historyRows : []) { row in
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
                         Text(row.dates)

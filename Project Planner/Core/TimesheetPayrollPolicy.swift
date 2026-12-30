@@ -46,14 +46,17 @@ enum TimesheetPayrollPolicy {
     /// The open organisation's business zone (`organizationTimeZone(countryCode)`, rulebook §1), never a fixed London.
     static var organizationTimeZone: String { OrganizationRulebookContext.timeZoneIdentifier }
 
-    /// Pay run that **contains** `referenceDate`. The window comes from `timesheetPeriodFromInvoicing`.
+    /// Pay run that **contains** `referenceDate`: RULEBOOK 1.204.0 §4.5 `paymentRunHoldingDay` (website `payRunHoldingDay`), so
+    /// after the payment runs were changed it has no day an ended run of the old setting holds.
     /// A nil script result is the reference day only, never a 1–15 or ISO-week window.
     static func payPeriodContaining(
         referenceDate: Date = Date(),
         settings: OrganizationInvoicingSettings,
         calendar: Calendar = CanonicalBusinessEngine.businessCalendar
     ) -> WeekRange {
-        if let period = timesheetPeriod(referenceDate: referenceDate, settings: settings),
+        if let dayKey = CanonicalBusinessEngine.dayKeyInOrganizationZone(referenceDate, timeZone: organizationTimeZone),
+           let period = CanonicalBusinessEngine.paymentRunHoldingDay(settings, dayKey: dayKey)
+            ?? timesheetPeriod(referenceDate: referenceDate, settings: settings),
            let range = weekRange(for: period) {
             return range
         }
@@ -167,14 +170,19 @@ enum TimesheetPayrollPolicy {
         return CanonicalBusinessEngine.CanonicalTimesheetPeriod(startDayKey: start, endDayKey: end)
     }
 
-    /// RULEBOOK 1.201.0 §4.5 (website My Timesheets, `openRun`): the current pay run, `present`, unless a stored sheet of
-    /// another run has its first day. The two would be one sheet, so `listed` (`selectablePayPeriods`) holds the stored run
-    /// in its place, and the current one is the listed run that holds today.
+    /// RULEBOOK 1.204.0 §4.5 (website My Timesheets, `openRun`): the current pay run, `present`, unless a stored sheet of an
+    /// earlier setting holds some of its days. Then `listed` (`selectablePayPeriods`) has not got it as it is, and the current
+    /// one is the listed run that holds today.
     static func openPayRun(present: WeekRange, listed: [WeekRange], today: Date = Date()) -> WeekRange {
-        let sameStart = listed.filter { $0.start == present.start }
-        guard !sameStart.isEmpty, !sameStart.contains(where: { $0.end == present.end }) else { return present }
+        guard !listed.contains(where: { $0.start == present.start && $0.end == present.end }) else { return present }
         let day = CanonicalBusinessEngine.businessCalendar.startOfDay(for: today)
         return listed.first { $0.start <= day && $0.end >= day } ?? present
+    }
+
+    /// RULEBOOK 1.204.0 §4.5 (website My Timesheets, `currentUnsure`): which run is the person's today is not known before
+    /// their stored sheets were read, where the payment runs were ever changed.
+    static func currentRunAwaitsSheets(settings: OrganizationInvoicingSettings, sheetsRead: Bool) -> Bool {
+        !sheetsRead && !settings.paymentRunHistory.isEmpty
     }
 
     /// RULEBOOK 1.201.0 §4.5: the run of a stored sheet in the list. A sheet stored without its last day is listed as a run of
@@ -204,7 +212,7 @@ enum TimesheetPayrollPolicy {
     /// RULEBOOK 1.201.0 §4.5 "A first day alone does not say which run" (website `payRunOfFirstDay`): the run a link means
     /// that carries the first day only. The run of the person's stored sheet (`stored`) first: it may be one of an earlier
     /// setting. Then the run the link names itself (`namedRun`: Payrun Snapshot), the listed run with that first day, or the
-    /// run of the present setting around the day. A sheet stored without its last day keeps its first day.
+    /// run that holds the day (`payPeriodContaining`). A sheet stored without its last day keeps its first day.
     static func payRunOfFirstDay(
         _ firstDay: Date,
         stored: TimesheetSheetTarget.StoredSheet?,
@@ -246,12 +254,6 @@ enum TimesheetPayrollPolicy {
         return (payRunOfFirstDay(run.start, stored: other, namedRun: run, settings: settings, referenceDate: referenceDate), other)
     }
 
-    /// RULEBOOK 1.200.0 §4.5 `paymentRunStepBackDays`: a weekly run of fewer than seven days leaves the day before it on
-    /// no run, so the run before is a whole week back. One day when the script did not answer, as before.
-    private static func stepBackDays(_ settings: OrganizationInvoicingSettings) -> Int {
-        CanonicalBusinessEngine.paymentRunStepBackDays(settings.paymentRunMode.rawValue) ?? 1
-    }
-
     /// Most recent **completed** pay run (in arrears). Used for invoice generation of finished periods.
     static func timesheetWeekRange(
         for settings: OrganizationInvoicingSettings,
@@ -261,13 +263,8 @@ enum TimesheetPayrollPolicy {
         let orgCalendar = CanonicalBusinessEngine.businessCalendar
         let today = orgCalendar.startOfDay(for: referenceDate)
         let current = payPeriodContaining(referenceDate: today, settings: settings, calendar: orgCalendar)
-        if current.end >= today {
-            guard let dayBefore = orgCalendar.date(byAdding: .day, value: -stepBackDays(settings), to: current.start) else {
-                return current
-            }
-            return payPeriodContaining(referenceDate: dayBefore, settings: settings, calendar: orgCalendar)
-        }
-        return current
+        guard current.end >= today else { return current }
+        return previousPayPeriods(before: today, count: 1, settings: settings, calendar: orgCalendar).first ?? current
     }
 
     /// RULEBOOK 1.11.0 §8 `showsMyTimesheets(user, period, timeZone)`: My Timesheets exists for the open pay run only
@@ -306,7 +303,8 @@ enum TimesheetPayrollPolicy {
         ) ?? false
     }
 
-    /// Prior pay periods before the current (containing-today) period.
+    /// Prior pay periods before the current (containing-today) period, newest first: the listed ones (`selectablePayPeriods`),
+    /// each payment run setting for its own time.
     /// Default ~5 years of semi-monthly runs (120) / weekly (~5 years).
     static func previousPayPeriods(
         before referenceDate: Date = Date(),
@@ -314,21 +312,9 @@ enum TimesheetPayrollPolicy {
         settings: OrganizationInvoicingSettings,
         calendar: Calendar = CanonicalBusinessEngine.businessCalendar
     ) -> [WeekRange] {
-        let orgCalendar = CanonicalBusinessEngine.businessCalendar
-        var periods: [WeekRange] = []
-        let current = payPeriodContaining(referenceDate: referenceDate, settings: settings, calendar: orgCalendar)
-        var cursor = current.start
-        for _ in 0..<max(1, count) {
-            guard let dayBefore = orgCalendar.date(byAdding: .day, value: -stepBackDays(settings), to: cursor) else { break }
-            let previous = payPeriodContaining(referenceDate: dayBefore, settings: settings, calendar: orgCalendar)
-            if periods.contains(where: { orgCalendar.isDate($0.start, inSameDayAs: previous.start) }) { break }
-            if orgCalendar.isDate(previous.start, inSameDayAs: current.start),
-               orgCalendar.isDate(previous.end, inSameDayAs: current.end) {
-                break
-            }
-            periods.append(previous)
-            cursor = previous.start
-        }
-        return periods
+        let wanted = max(1, count)
+        let current = payPeriodContaining(referenceDate: referenceDate, settings: settings, calendar: calendar)
+        let listed = selectablePayPeriods(settings: settings, referenceDate: referenceDate, lookbackCount: wanted + 1)
+        return Array(listed.filter { $0.end < current.start }.prefix(wanted))
     }
 }

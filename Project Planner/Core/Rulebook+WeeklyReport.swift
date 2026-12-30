@@ -296,6 +296,20 @@ extension CanonicalBusinessEngine {
         ] as [String: Any]]))
     }
 
+    /// RULEBOOK 1.204.0 §4.5 `paymentRunHoldingDay({ dayKey, invoicing, timeZone })`: the pay run that holds a day, the one a
+    /// timesheet of that day is on. After a change of the payment runs it begins on the first day no ended run holds. Nil when
+    /// the script did not answer.
+    nonisolated static func paymentRunHoldingDay(
+        _ invoicing: OrganizationInvoicingSettings, dayKey: String
+    ) -> CanonicalTimesheetPeriod? {
+        guard let settings = invoicingJSON(invoicing) else { return nil }
+        return RulebookJSON.decode(CanonicalTimesheetPeriod.self, from: callJSON("paymentRunHoldingDay", arguments: [[
+            "dayKey": dayKey,
+            "invoicing": settings,
+            "timeZone": OrganizationRulebookContext.timeZoneIdentifier,
+        ] as [String: Any]]))
+    }
+
     // MARK: Sub contractors (Q4c)
 
     /// The Sub Contractors table's People cell, as web `weeklyReportFigures`: `resolveSubcontractorBookingPeople(booking,

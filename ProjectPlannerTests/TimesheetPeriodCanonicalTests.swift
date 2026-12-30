@@ -180,12 +180,12 @@ final class TimesheetPeriodCanonicalTests: XCTestCase {
                 )
             ).map { "\($0.startDayKey)|\($0.endDayKey)" }
         }
-        // Rulebook 1.201.0 §4.5: 1 to 7 and 1 to 15 October are one sheet. The stored run stays, with the days after it
-        // beside it; with no stored sheet the run of the new setting.
+        // Rulebook 1.204.0 §4.5: one day, one run. 1 to 7 October had ended before the change on the 12th, so it stays,
+        // stored or not, and the first run of the new setting holds the days after it.
         let firstWeek = CanonicalBusinessEngine.CanonicalTimesheetPeriod(startDayKey: "2026-10-01", endDayKey: "2026-10-07")
         XCTAssertEqual(try runs(stored: [firstWeek]).prefix(3), ["2026-10-08|2026-10-15", "2026-10-01|2026-10-07", "2026-09-08|2026-09-30"])
         XCTAssertEqual(
-            try runs(stored: []).prefix(3), ["2026-10-01|2026-10-15", "2026-09-08|2026-09-30", "2026-09-01|2026-09-07"],
+            try runs(stored: []).prefix(3), ["2026-10-08|2026-10-15", "2026-10-01|2026-10-07", "2026-09-08|2026-09-30"],
             "the runs that had ended before the change stay"
         )
 
