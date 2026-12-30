@@ -38,6 +38,8 @@ enum WeeklyReportExportBuilder {
         let invoicingPeriodLabel: String?
         let logoImage: UIImage?
         let sections: [Section]
+        /// The same report as figures (`WeeklyReportView.workbookFigures`), for the Excel file.
+        let figures: [String: Any]
         /// Owner 26 Dec, point 149: the same sections in the website's words, for the PDF (`pdfSections`). Nil: `sections`.
         var pdfSections: [Section]? = nil
         /// The invoicing period in the website's words, for the PDF. Nil: `invoicingPeriodLabel`.
@@ -73,133 +75,24 @@ enum WeeklyReportExportBuilder {
     // MARK: - XLSX
 
     private static func writeXLSX(context: Context, to url: URL) throws {
-        try SimpleZipWriter.writeArchive(entries: workbookEntries(context: context), to: url)
+        try SimpleZipWriter.writeArchive(entries: try workbookEntries(context: context), to: url)
     }
 
-    /// The .xlsx parts. Every section's total row and each Pay Summary "<name> total" row are bold (cell style 1),
-    /// as in the PDF and on web (owner request 8 Dec 2026, checklist 1.214). Layout only: the cells are unchanged.
-    static func workbookEntries(context: Context) -> [String: Data] {
-        var rows: [[String]] = []
-        var boldRows = Set<Int>()
-        rows.append(["⬛ PROJECT PLANNER", "", "", "", "WEEKLY REPORT", "", "", ""])
-        rows.append(["", "", "", "", "Period:  \(formatPeriod(context.periodStart, context.periodEnd))", "", "", ""])
-        if let invoicing = context.invoicingPeriodLabel, !invoicing.isEmpty {
-            rows.append(["", "", "", "", "Invoicing period: \(invoicing)", "", "", ""])
+    /// The .xlsx parts (RULEBOOK 1.205.0 §7, owner 30 Dec): the sheets of `weeklyReportWorkbookSheets`, the same file as the
+    /// website's. Throws when the rulebook did not answer, so half a report is never shared.
+    static func workbookEntries(context: Context) throws -> [String: Data] {
+        var figures = context.figures
+        figures["organizationName"] = context.organizationName
+        figures["invoicingPeriodLabel"] = context.pdfInvoicingPeriod ?? context.invoicingPeriodLabel ?? ""
+        guard let answer = CanonicalBusinessEngine.weeklyReportWorkbookSheets(
+            figures: figures,
+            periodText: CanonicalBusinessEngine.paymentRunPeriodText(start: context.periodStart, end: context.periodEnd) ?? formatPeriod(context.periodStart, context.periodEnd),
+            generatedText: CanonicalBusinessEngine.weeklyReportGeneratedLabel(context.generatedAt) ?? ""
+        ), let sheets = WeeklyReportWorkbookXML.sheets(answer),
+        let moneyFormat = CanonicalBusinessEngine.weeklyReportWorkbookMoneyFormat(OrganizationRulebookContext.currencyCode) else {
+            throw CanonicalWriteUnavailableError(function: "weeklyReportWorkbookSheets")
         }
-        rows.append([""])
-
-        for section in context.sections {
-            rows.append([section.title, "", "", "", "", "", "", ""])
-            rows.append(section.headers)
-            if section.rows.isEmpty {
-                rows.append(Array(repeating: "", count: max(section.headers.count, 1)))
-            } else {
-                for (index, row) in section.rows.enumerated() {
-                    if section.totalRows.contains(index) { boldRows.insert(rows.count) }
-                    rows.append(row)
-                }
-            }
-            if let totalRow = section.totalRow {
-                boldRows.insert(rows.count)
-                rows.append(totalRow)
-            }
-            if let note = section.note, !note.isEmpty {
-                rows.append([note])
-            }
-            rows.append([""])
-        }
-
-        let sheetXML = worksheetXML(rows: rows, boldRows: boldRows)
-        let workbookXML = """
-        <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-        <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
-          <sheets><sheet name="Weekly Report" sheetId="1" r:id="rId1"/></sheets>
-        </workbook>
-        """
-        let relsXML = """
-        <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-        <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-          <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
-          <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
-        </Relationships>
-        """
-        let rootRels = """
-        <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-        <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-          <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
-        </Relationships>
-        """
-        let contentTypes = """
-        <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-        <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
-          <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
-          <Default Extension="xml" ContentType="application/xml"/>
-          <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
-          <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
-          <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
-        </Types>
-        """
-
-        return [
-            "[Content_Types].xml": Data(contentTypes.utf8),
-            "_rels/.rels": Data(rootRels.utf8),
-            "xl/workbook.xml": Data(workbookXML.utf8),
-            "xl/_rels/workbook.xml.rels": Data(relsXML.utf8),
-            "xl/styles.xml": Data(stylesXML.utf8),
-            "xl/worksheets/sheet1.xml": Data(sheetXML.utf8),
-        ]
-    }
-
-    /// Cell style 1 is bold (`VariationWorkbookBuilder` uses the same layout).
-    static let boldCellStyle = 1
-
-    static let stylesXML = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
-        + "<styleSheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">"
-        + "<fonts count=\"2\"><font><sz val=\"11\"/><name val=\"Calibri\"/></font><font><b/><sz val=\"11\"/><name val=\"Calibri\"/></font></fonts>"
-        + "<fills count=\"2\"><fill><patternFill patternType=\"none\"/></fill><fill><patternFill patternType=\"gray125\"/></fill></fills>"
-        + "<borders count=\"1\"><border><left/><right/><top/><bottom/><diagonal/></border></borders>"
-        + "<cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs>"
-        + "<cellXfs count=\"2\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/>"
-        + "<xf numFmtId=\"0\" fontId=\"1\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyFont=\"1\"/></cellXfs>"
-        + "<cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles>"
-        + "</styleSheet>"
-
-    static func worksheetXML(rows: [[String]], boldRows: Set<Int> = []) -> String {
-        var xml = """
-        <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-        <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-          <sheetData>
-        """
-        for (rowIndex, row) in rows.enumerated() {
-            let style = boldRows.contains(rowIndex) ? " s=\"\(boldCellStyle)\"" : ""
-            xml += "<row r=\"\(rowIndex + 1)\">"
-            for (colIndex, value) in row.enumerated() {
-                let cellRef = columnName(colIndex + 1) + "\(rowIndex + 1)"
-                let escaped = ExportTextEscaping.escapeHTML(ExportTextEscaping.spreadsheetFormulaPrefix(value))
-                if value.isEmpty {
-                    xml += "<c r=\"\(cellRef)\"\(style)/>"
-                } else {
-                    xml += "<c r=\"\(cellRef)\"\(style) t=\"inlineStr\"><is><t>\(escaped)</t></is></c>"
-                }
-            }
-            xml += "</row>"
-        }
-        xml += """
-          </sheetData>
-        </worksheet>
-        """
-        return xml
-    }
-
-    private static func columnName(_ index: Int) -> String {
-        var n = index
-        var name = ""
-        while n > 0 {
-            let rem = (n - 1) % 26
-            name = String(UnicodeScalar(65 + rem)!) + name
-            n = (n - 1) / 26
-        }
-        return name
+        return WeeklyReportWorkbookXML.entries(sheets, moneyFormat: moneyFormat)
     }
 
     // MARK: - PDF (owner 26 Dec, point 149: the website's layout, `lib/weekly-report/weeklyReportPdf.ts`)

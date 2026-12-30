@@ -2778,6 +2778,7 @@ var ProjectPlannerCanonical = (() => {
     paymentRunGlanceLines: () => paymentRunGlanceLines,
     paymentRunHistoryAfterChange: () => paymentRunHistoryAfterChange,
     paymentRunHistoryToFirestore: () => paymentRunHistoryToFirestore,
+    paymentRunHoldingDay: () => paymentRunHoldingDay,
     paymentRunLabel: () => paymentRunLabel,
     paymentRunModeChange: () => paymentRunModeChange,
     paymentRunMonthCoverage: () => paymentRunMonthCoverage,
@@ -3718,13 +3719,14 @@ var ProjectPlannerCanonical = (() => {
     weeklyReportPersonTrade: () => weeklyReportPersonTrade,
     weeklyReportPricedPeople: () => weeklyReportPricedPeople,
     weeklyReportSections: () => weeklyReportSections,
-    weeklyReportSheetRows: () => weeklyReportSheetRows,
     weeklyReportTimesheetFeed: () => weeklyReportTimesheetFeed,
     weeklyReportTimesheetInputs: () => weeklyReportTimesheetInputs,
     weeklyReportTimesheetReads: () => weeklyReportTimesheetReads,
     weeklyReportUnreadNames: () => weeklyReportUnreadNames,
     weeklyReportUnreadNotice: () => weeklyReportUnreadNotice,
     weeklyReportUserAndOperative: () => weeklyReportUserAndOperative,
+    weeklyReportWorkbookMoneyFormat: () => weeklyReportWorkbookMoneyFormat,
+    weeklyReportWorkbookSheets: () => weeklyReportWorkbookSheets,
     wholesalerActivity: () => wholesalerActivity,
     wholesalerCity: () => wholesalerCity,
     wholesalerContactId: () => wholesalerContactId,
@@ -3869,8 +3871,8 @@ var ProjectPlannerCanonical = (() => {
   var WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
   function organizationIdsMatch(lhs, rhs) {
     const left = String(lhs ?? "").trim().toLowerCase();
-    const right = String(rhs ?? "").trim().toLowerCase();
-    return left.length > 0 && left === right;
+    const right2 = String(rhs ?? "").trim().toLowerCase();
+    return left.length > 0 && left === right2;
   }
   function uniqueOrganizationIds(values = []) {
     const ids = [];
@@ -7821,10 +7823,10 @@ var ProjectPlannerCanonical = (() => {
   }
   function laterDayKey(a, b) {
     const left = String(a || "").trim();
-    const right = String(b || "").trim();
-    if (!left) return right || null;
-    if (!right) return left;
-    return left > right ? left : right;
+    const right2 = String(b || "").trim();
+    if (!left) return right2 || null;
+    if (!right2) return left;
+    return left > right2 ? left : right2;
   }
   function annualLeaveAdjustmentDaysForYear(adjustments, yearKey) {
     const key11 = String(yearKey || "").trim();
@@ -8845,80 +8847,74 @@ var ProjectPlannerCanonical = (() => {
     return periods;
   }
   function selectableTimesheetPaymentRunPeriods(input) {
-    const lookback = input.lookbackCount ?? 120;
+    return paymentRunsListed(input).listed;
+  }
+  function paymentRunsListed(input) {
+    const lookbackCount = input.lookbackCount ?? 120;
     const timeZone = zoneOf2(input.timeZone);
+    const today = input.referenceDayKey;
+    const settledOn = dayKeyAfter(today, SETTLED_AFTER_DAYS, timeZone);
+    const generated = (window, until) => {
+      const runs = timesheetPaymentRunPeriodsFromWindow({ ...window, referenceDayKey: until < today ? until : today, lookbackCount, timeZone });
+      if (until <= today) return runs;
+      const known2 = new Set(runs.map(timesheetPeriodKey));
+      const later = window.paymentRunMode === "recurring_timeframe" ? Math.ceil(SETTLED_AFTER_DAYS / 7) : 4 * (window.ranges?.length || 2);
+      return [...timesheetPaymentRunPeriodsFromWindow({ ...window, referenceDayKey: until, lookbackCount: later, timeZone }).filter((run) => run.startDayKey > today && !known2.has(timesheetPeriodKey(run))), ...runs];
+    };
     let coveredTo = "";
-    let lastChange = "";
-    const runs = [];
-    const windows = [...input.historicalWindows ?? []].reverse().sort((left, right) => changeDayOf(left).localeCompare(changeDayOf(right)));
+    let beganOn = "";
+    const ended = [];
+    const leftOver = [];
+    const undated = [];
+    const triedLastDays = [];
+    const windows = [...input.historicalWindows ?? []].reverse().sort((left, right2) => changeDayOf(left).localeCompare(changeDayOf(right2)));
     for (const window of windows) {
       const changedOn = changeDayOf(window);
-      if (changedOn && changedOn === lastChange) continue;
-      const beganOn = lastChange;
-      lastChange = changedOn;
-      const generated = timesheetPaymentRunPeriodsFromWindow({
-        paymentRunMode: window.paymentRunMode,
-        ranges: window.ranges,
-        recurringRunStartDay: window.recurringRunStartDay,
-        recurringRunEndDay: window.recurringRunEndDay,
-        referenceDayKey: changedOn && changedOn < input.referenceDayKey ? changedOn : input.referenceDayKey,
-        lookbackCount: lookback,
-        timeZone
-      });
-      const own = changedOn ? generated.filter((run) => run.endDayKey < changedOn && run.endDayKey > coveredTo) : generated;
-      for (const run of own) {
-        runs.push({ ...run, source: "historical", beganOn });
-        if (changedOn && run.endDayKey > coveredTo) coveredTo = run.endDayKey;
+      const runs = generated(window, !changedOn ? today : changedOn < settledOn ? changedOn : settledOn).map((run) => ({ ...run, source: "historical" }));
+      if (changedOn && changedOn === beganOn) {
+        triedLastDays.push(...runs.map((run) => run.endDayKey));
+        continue;
       }
+      if (!changedOn) undated.push(...runs);
+      const own = changedOn ? runs.filter((run) => run.endDayKey < changedOn && run.endDayKey > coveredTo) : [];
+      for (const run of own) {
+        ;
+        (beganOn && run.endDayKey < beganOn ? leftOver : ended).push(run);
+        if (run.endDayKey > coveredTo) coveredTo = run.endDayKey;
+      }
+      beganOn = changedOn;
     }
-    for (const run of timesheetPaymentRunPeriodsFromWindow({
-      ...input.current,
-      referenceDayKey: input.referenceDayKey,
-      lookbackCount: lookback,
-      timeZone
-    })) {
-      if (run.endDayKey > coveredTo) runs.push({ ...run, source: "current", beganOn: lastChange });
-    }
+    const present3 = generated(input.current, settledOn).filter((run) => run.endDayKey > coveredTo).map((run) => ({ ...run, source: "current" }));
+    const upcoming = new Set(timesheetPaymentRunPeriodsFromWindow({ ...input.current, referenceDayKey: today, lookbackCount: 0, timeZone }).map(timesheetPeriodKey));
+    const inOrder2 = [
+      ...ended,
+      ...present3.filter((run) => !beganOn || run.endDayKey >= beganOn),
+      ...leftOver,
+      ...present3.filter((run) => beganOn && run.endDayKey < beganOn),
+      ...undated
+    ].filter((run) => isDayKey(run.startDayKey) && isDayKey(run.endDayKey));
     const stored = /* @__PURE__ */ new Map();
     for (const { startDayKey, endDayKey } of input.observedPeriods ?? []) {
       if (isDayKey(startDayKey) && isDayKey(endDayKey)) stored.set(`${startDayKey}|${endDayKey}`, { startDayKey, endDayKey, source: "observed" });
     }
-    const storedStarts = new Set([...stored.values()].filter((run) => run.endDayKey > run.startDayKey).map((run) => run.startDayKey));
-    const byFirstDay = /* @__PURE__ */ new Map();
-    const giveWay = [];
-    for (const run of runs) {
-      if (!isDayKey(run.startDayKey) || !isDayKey(run.endDayKey)) continue;
-      if (storedStarts.has(run.startDayKey) && !stored.has(timesheetPeriodKey(run))) {
-        giveWay.push(run);
-        continue;
-      }
-      const earlier = byFirstDay.get(run.startDayKey);
-      if (earlier && earlier.endDayKey !== run.endDayKey) giveWay.push(earlier);
-      byFirstDay.set(run.startDayKey, run);
-    }
-    const listed = new Map(stored);
-    for (const { startDayKey, endDayKey, source } of byFirstDay.values()) listed.set(`${startDayKey}|${endDayKey}`, { startDayKey, endDayKey, source });
-    for (const run of byFirstDay.values()) {
+    const lastDays = /* @__PURE__ */ new Set([...inOrder2.map((run) => run.endDayKey), ...triedLastDays]);
+    const startOnly = new Set([...stored.values()].filter((run) => run.endDayKey <= run.startDayKey && !lastDays.has(run.endDayKey)).map(timesheetPeriodKey));
+    const held = [...stored.values()].filter((run) => !startOnly.has(timesheetPeriodKey(run)));
+    const result2 = new Map(stored);
+    for (const run of inOrder2) {
       const key11 = timesheetPeriodKey(run);
-      if (!run.beganOn || run.endDayKey >= run.beganOn || stored.has(key11)) continue;
-      const kept = listed.get(key11);
-      listed.delete(key11);
-      if (kept && firstDayOnNoRun(run, [...listed.values()], timeZone)) listed.set(key11, kept);
-    }
-    for (const run of giveWay) {
-      let startDayKey = firstDayOnNoRun(run, [...listed.values()], timeZone);
-      while (startDayKey) {
-        const from = startDayKey;
-        const nextRun = [...listed.values()].map((row4) => row4.startDayKey).filter((day2) => day2 > from && day2 <= run.endDayKey).sort()[0];
-        const endDayKey = nextRun ? dayKeyAfter(nextRun, -1, timeZone) : run.endDayKey;
-        listed.set(`${from}|${endDayKey}`, { startDayKey: from, endDayKey, source: run.source });
-        startDayKey = firstDayOnNoRun({ startDayKey: from, endDayKey: run.endDayKey }, [...listed.values()], timeZone);
+      if (stored.has(key11)) result2.set(key11, run);
+      for (const days of stored.has(key11) ? [] : stretchesOnNoRun(run, held, timeZone)) {
+        held.push(days);
+        if (days.startDayKey > today && !upcoming.has(timesheetPeriodKey(days))) continue;
+        result2.set(timesheetPeriodKey(days), { ...days, source: run.source });
       }
     }
-    return [...listed.values()].sort((left, right) => {
-      if (left.startDayKey !== right.startDayKey) return right.startDayKey.localeCompare(left.startDayKey);
-      return right.endDayKey.localeCompare(left.endDayKey);
+    const listed = [...result2.values()].sort((left, right2) => {
+      if (left.startDayKey !== right2.startDayKey) return right2.startDayKey.localeCompare(left.startDayKey);
+      return right2.endDayKey.localeCompare(left.endDayKey);
     });
+    return { listed, startOnly };
   }
   function signedRunsHoldRun(run, signedRuns, timeZone) {
     return !firstDayOnNoRun(run, signedRuns.filter((other) => timesheetPeriodKey(other) !== timesheetPeriodKey(run)), timeZone);
@@ -8929,14 +8925,15 @@ var ProjectPlannerCanonical = (() => {
     const stored = (input.storedRuns ?? []).filter((run) => isDayKey(run.startDayKey) && isDayKey(run.endDayKey) && run.endDayKey >= run.startDayKey);
     const storedKeys = new Set(stored.map(timesheetPeriodKey));
     const weeks = Math.ceil((Date.parse(endDayKey) - Date.parse(startDayKey)) / (7 * 864e5));
-    return selectableTimesheetPaymentRunPeriods({
+    const { listed, startOnly } = paymentRunsListed({
       current: input.current,
       historicalWindows: input.historicalWindows,
       observedPeriods: stored,
       referenceDayKey: endDayKey,
       lookbackCount: weeks + 3,
       timeZone: input.timeZone
-    }).filter((run) => run.endDayKey >= startDayKey && run.startDayKey <= endDayKey).filter((run) => storedKeys.has(timesheetPeriodKey(run)) || firstDayOnNoRun(run, stored, zoneOf2(input.timeZone)) !== "").map((run) => ({ startDayKey: run.startDayKey, endDayKey: run.endDayKey })).reverse();
+    });
+    return listed.filter((run) => !startOnly.has(timesheetPeriodKey(run)) || !listed.some((other) => other.startDayKey === run.startDayKey && other.endDayKey > run.endDayKey)).filter((run) => run.endDayKey >= startDayKey && run.startDayKey <= endDayKey).filter((run) => storedKeys.has(timesheetPeriodKey(run)) || firstDayOnNoRun(run, stored, zoneOf2(input.timeZone)) !== "").map((run) => ({ startDayKey: run.startDayKey, endDayKey: run.endDayKey })).reverse();
   }
   function dayKeyAfter(dayKey, days, timeZone) {
     return dayKeyInZone(addDaysInZone(dateFromDayKeyInZone(dayKey, timeZone), days, timeZone), timeZone);
@@ -8950,6 +8947,21 @@ var ProjectPlannerCanonical = (() => {
       day2 = dayKeyAfter(heldTo, 1, timeZone);
     }
     return "";
+  }
+  var SETTLED_AFTER_DAYS = 98;
+  function stretchesOnNoRun(run, runs, timeZone) {
+    const near = runs.filter((row4) => row4.startDayKey <= run.endDayKey && row4.endDayKey >= run.startDayKey);
+    if (near.length === 0) return [{ startDayKey: run.startDayKey, endDayKey: run.endDayKey }];
+    const out = [];
+    let startDayKey = firstDayOnNoRun(run, near, timeZone);
+    while (startDayKey) {
+      const from = startDayKey;
+      const nextRun = near.map((row4) => row4.startDayKey).filter((day2) => day2 > from).sort()[0];
+      if (!nextRun) return [...out, { startDayKey: from, endDayKey: run.endDayKey }];
+      out.push({ startDayKey: from, endDayKey: dayKeyAfter(nextRun, -1, timeZone) });
+      startDayKey = firstDayOnNoRun({ startDayKey: nextRun, endDayKey: run.endDayKey }, near, timeZone);
+    }
+    return out;
   }
   function changeDayOf(window) {
     const dayKey = trimmed2(window.recordedAtDayKey);
@@ -11246,19 +11258,19 @@ var ProjectPlannerCanonical = (() => {
   }
   function compareWarningDayKeys(a, b, direction = DEFAULT_WARNINGS_SORT_DIRECTION) {
     const left = String(a ?? "").trim();
-    const right = String(b ?? "").trim();
+    const right2 = String(b ?? "").trim();
     const leftDated = warningDayKeyIsDated(left);
-    const rightDated = warningDayKeyIsDated(right);
+    const rightDated = warningDayKeyIsDated(right2);
     if (leftDated !== rightDated) return leftDated ? -1 : 1;
-    if (!leftDated || left === right) return 0;
-    const ascending = left < right ? -1 : 1;
+    if (!leftDated || left === right2) return 0;
+    const ascending = left < right2 ? -1 : 1;
     return parseWarningsSortDirection(direction) === "newest" ? -ascending : ascending;
   }
   function sortWarningsByDate(rows5, direction = DEFAULT_WARNINGS_SORT_DIRECTION) {
     const dir = parseWarningsSortDirection(direction);
-    return rows5.map((row4, index) => ({ row: row4, index })).sort((left, right) => {
-      const byDate = compareWarningDayKeys(left.row.dayKey ?? "", right.row.dayKey ?? "", dir);
-      return byDate !== 0 ? byDate : left.index - right.index;
+    return rows5.map((row4, index) => ({ row: row4, index })).sort((left, right2) => {
+      const byDate = compareWarningDayKeys(left.row.dayKey ?? "", right2.row.dayKey ?? "", dir);
+      return byDate !== 0 ? byDate : left.index - right2.index;
     }).map((entry) => entry.row);
   }
 
@@ -11832,8 +11844,8 @@ var ProjectPlannerCanonical = (() => {
       ]
     };
   }
-  function compareInboxNotificationsByCreatedAt(left, right) {
-    return inboxCreatedAtMs(right) - inboxCreatedAtMs(left);
+  function compareInboxNotificationsByCreatedAt(left, right2) {
+    return inboxCreatedAtMs(right2) - inboxCreatedAtMs(left);
   }
   function inboxCreatedAtMs(row4) {
     return createdAtInstantMs(row4?.createdAt) ?? 0;
@@ -12087,8 +12099,8 @@ var ProjectPlannerCanonical = (() => {
       hits.sort((a, b) => {
         if (b.score !== a.score) return b.score - a.score;
         const left = normalizeMaterialSearchText(records[a.index]?.name);
-        const right = normalizeMaterialSearchText(records[b.index]?.name);
-        return left.localeCompare(right);
+        const right2 = normalizeMaterialSearchText(records[b.index]?.name);
+        return left.localeCompare(right2);
       });
     }
     const cap2 = Number(limit);
@@ -12252,8 +12264,8 @@ var ProjectPlannerCanonical = (() => {
       hits.sort((a, b) => {
         if (b.score !== a.score) return b.score - a.score;
         const left = normalizeQualificationSearchText(records[a.index]?.name);
-        const right = normalizeQualificationSearchText(records[b.index]?.name);
-        return left.localeCompare(right);
+        const right2 = normalizeQualificationSearchText(records[b.index]?.name);
+        return left.localeCompare(right2);
       });
     }
     const cap2 = Number(limit);
@@ -13833,9 +13845,9 @@ Replace the booking anyway?`,
   }
   function sameNumber(a, b) {
     const left = finite(a);
-    const right = finite(b);
-    if (left == null || right == null) return left == null && right == null;
-    return Math.abs(left - right) < AMOUNT_EPSILON;
+    const right2 = finite(b);
+    if (left == null || right2 == null) return left == null && right2 == null;
+    return Math.abs(left - right2) < AMOUNT_EPSILON;
   }
   function timesheetEntryReviewWriteFields(input) {
     const stored = input.stored || {};
@@ -14258,8 +14270,8 @@ Replace the booking anyway?`,
   }
   function claimEvidenceSameList(a, b) {
     const left = (a || []).map((entry) => text10(entry?.path));
-    const right = (b || []).map((entry) => text10(entry?.path));
-    return left.length === right.length && left.every((path, index) => path === right[index]);
+    const right2 = (b || []).map((entry) => text10(entry?.path));
+    return left.length === right2.length && left.every((path, index) => path === right2[index]);
   }
   function claimEvidenceListError(evidence, context) {
     const list5 = evidence || [];
@@ -14787,8 +14799,8 @@ Replace the booking anyway?`,
     const projectId = text11(row4.projectId) || text11(options?.projectId) || (match ? match[2] : "");
     const items = (Array.isArray(row4.items) ? row4.items : []).map((item) => parseDeadlineItem(item, { projectId, timeZone: options?.timeZone })).filter((item) => item !== null).sort((a, b) => {
       const left = a.dueMs ?? Number.MAX_SAFE_INTEGER;
-      const right = b.dueMs ?? Number.MAX_SAFE_INTEGER;
-      return left - right || a.id.localeCompare(b.id);
+      const right2 = b.dueMs ?? Number.MAX_SAFE_INTEGER;
+      return left - right2 || a.id.localeCompare(b.id);
     });
     return {
       id: id2,
@@ -19592,8 +19604,8 @@ Replace the booking anyway?`,
   }
   function idsMatch(a, b) {
     const left = normalizeRecordId(a);
-    const right = normalizeRecordId(b);
-    return Boolean(left) && left === right;
+    const right2 = normalizeRecordId(b);
+    return Boolean(left) && left === right2;
   }
   function findSubcontractorFirm(firms, id2) {
     if (!firms?.length) return void 0;
@@ -20095,8 +20107,8 @@ Replace the booking anyway?`,
   };
   function builderWritesMetadata(builder) {
     const name = typeof builder === "string" ? builder.trim() : "";
-    const table = WRITE_METADATA_BY_BUILDER;
-    return Object.prototype.hasOwnProperty.call(table, name) ? table[name] : true;
+    const table2 = WRITE_METADATA_BY_BUILDER;
+    return Object.prototype.hasOwnProperty.call(table2, name) ? table2[name] : true;
   }
   var WRITE_TIMINGS = {
     /** A single write waiting for the server to confirm it (iOS `FirestoreWriteAck.defaultTimeoutSeconds`). */
@@ -22659,7 +22671,7 @@ Replace the booking anyway?`,
     };
   }
   function overtimeReportRows(snapshot, options) {
-    const table = snapshot.lines.flatMap((raw) => {
+    const table2 = snapshot.lines.flatMap((raw) => {
       const line = raw;
       const declinedBy = overtimeReportLineDeclinedBy(line);
       const declined2 = declinedBy != null;
@@ -22676,7 +22688,7 @@ Replace the booking anyway?`,
       };
       return parts3 ? parts3.map((part) => ({ ...row4, time: `${part.start}\u2013${part.end}`, overtime: part.text })) : [row4];
     });
-    const rows5 = table.map((row4) => [row4.day, row4.job, row4.time, row4.overtime, row4.note].filter(Boolean).join(" \xB7 "));
+    const rows5 = table2.map((row4) => [row4.day, row4.job, row4.time, row4.overtime, row4.note].filter(Boolean).join(" \xB7 "));
     const totalValue = hoursText(snapshot.totals.overtimeHours);
     const period = `${formatPaymentRunDay(snapshot.rangeStart)} \u2013 ${formatPaymentRunDay(snapshot.rangeEnd)}`;
     const generated = reportGeneratedText({
@@ -22700,7 +22712,7 @@ Replace the booking anyway?`,
       period,
       ...generated,
       columns: [...OVERTIME_REPORT_COLUMNS],
-      table,
+      table: table2,
       totalLabel: OVERTIME_REPORT_TOTAL_LABEL,
       totalValue,
       emptyMessage: OVERTIME_NO_LINES_MESSAGE,
@@ -27145,8 +27157,8 @@ Replace the booking anyway?`,
   // lib/canonical/rulebookStamp.ts
   function rulebookStamp() {
     return {
-      version: true ? "1.203.3" : "",
-      sha256: true ? "bb086303f1655d2af39218ee410d24dee0457f8f32e7da7828eafe259280397a" : ""
+      version: true ? "1.205.0" : "",
+      sha256: true ? "ab45ab32ef6d7b85d7e260b8496a78b8582648f12139cd55f14b6e70805f17cd" : ""
     };
   }
   function rulebookVersionLabel(version) {
@@ -29939,8 +29951,8 @@ Replace the booking anyway?`,
     const length = Math.max(a.length, b.length);
     for (let i = 0; i < length; i += 1) {
       const left = a[i] ?? 0;
-      const right = b[i] ?? 0;
-      if (left !== right) return left < right ? -1 : 1;
+      const right2 = b[i] ?? 0;
+      if (left !== right2) return left < right2 ? -1 : 1;
     }
     return 0;
   }
@@ -31589,8 +31601,8 @@ Replace the booking anyway?`,
       if ((documentInstantMs(a[key11]) ?? null) !== (documentInstantMs(b[key11]) ?? null)) return false;
     }
     const left = evidencePaths(a.evidence);
-    const right = evidencePaths(b.evidence);
-    return left.length === right.length && left.every((path, index) => path === right[index]);
+    const right2 = evidencePaths(b.evidence);
+    return left.length === right2.length && left.every((path, index) => path === right2[index]);
   }
   function timesheetOwnerTouchedEntries(previous, next, kind) {
     const before = /* @__PURE__ */ new Map();
@@ -34967,9 +34979,9 @@ Replace the booking anyway?`,
     }
     return null;
   }
-  function parseWidths(table) {
+  function parseWidths(table2) {
     const map = /* @__PURE__ */ new Map();
-    for (const pair of table.split(",")) {
+    for (const pair of table2.split(",")) {
       const [code, width] = pair.split(":");
       map.set(parseInt(code, 16), Number(width));
     }
@@ -34983,8 +34995,8 @@ Replace the booking anyway?`,
   }
   var EXTRA_LATIN = { \u0142: "l", \u0141: "L", \u0111: "d", \u0110: "D", \u0127: "h", \u0126: "H", \u0131: "i", \u00F8: "\xF8", \u00D8: "\xD8" };
   function siteAuditReportText(value, drawsAllLetters = false) {
-    const table = widthTable(false);
-    const drawable = (text108) => text108.length > 0 && Array.from(text108).every((c) => table.has(c.codePointAt(0) ?? 0));
+    const table2 = widthTable(false);
+    const drawable = (text108) => text108.length > 0 && Array.from(text108).every((c) => table2.has(c.codePointAt(0) ?? 0));
     const typed = String(value ?? "").normalize("NFC").replace(/\r\n?/g, "\n").replace(/\t/g, " ");
     const source = drawsAllLetters ? typed.replace(/\p{Cs}/gu, "") : typed;
     let out = "";
@@ -35039,9 +35051,9 @@ Replace the booking anyway?`,
     return chars.join("").trimEnd() + "\u2026";
   }
   function siteAuditReportTextWidth(text108, size, bold = false) {
-    const table = widthTable(bold);
+    const table2 = widthTable(bold);
     let units = 0;
-    for (const ch of Array.from(text108)) units += table.get(ch.codePointAt(0) ?? 0) ?? otherLetterWidth(ch, bold);
+    for (const ch of Array.from(text108)) units += table2.get(ch.codePointAt(0) ?? 0) ?? otherLetterWidth(ch, bold);
     return units * size / 1e3;
   }
   var moreRegularWidths = null;
@@ -35840,8 +35852,8 @@ Replace the booking anyway?`,
       if (before.place !== after.place) parts3.push("job");
     } else {
       const left = comparablePlaceLabel(before);
-      const right = comparablePlaceLabel(after);
-      if (left && right && left !== right) parts3.push("job");
+      const right2 = comparablePlaceLabel(after);
+      if (left && right2 && left !== right2) parts3.push("job");
     }
     if (before.timesText && after.timesText && before.timesText !== after.timesText) parts3.push("times");
     if (before.timesText && after.timesText && before.rateText !== after.rateText) parts3.push("rate");
@@ -36934,314 +36946,6 @@ Replace the booking anyway?`,
     };
   }
 
-  // lib/canonical/payrunSnapshot.ts
-  var PAYRUN_SNAPSHOT_LABEL = "Payrun Snapshot";
-  var PAYRUN_SNAPSHOT_COLUMNS = ["Name", "User level", "Employment type", "Timesheet", "Overtime", "Expenses", "Price work"];
-  var PAYRUN_SNAPSHOT_PERIOD_LABELS = {
-    paye: "Current PAYE period",
-    paymentRun: "Current payment run period",
-    custom: "Custom range"
-  };
-  var PAYRUN_SNAPSHOT_EMPLOYMENT_NOTE = "Employment type is taken on the last day of the period.";
-  var PAYRUN_SNAPSHOT_NO_PAYMENT_RUN_MESSAGE = "Payment runs are not set up yet. Set them in Settings \u2192 Payment runs and timesheets.";
-  var PAYRUN_SNAPSHOT_CUSTOM_INVALID_MESSAGE = "Choose a start and end date.";
-  var PAYRUN_SNAPSHOT_EMPTY_MESSAGE = "Nobody to show for this period.";
-  var PAYRUN_SNAPSHOT_LEVEL_LABELS = {
-    admin: "Admin",
-    manager: "Manager",
-    operative: "Operative"
-  };
-  var PAYRUN_SNAPSHOT_SUPER_ADMIN_LABEL = "Admin (Super Admin)";
-  function userLevelLabel(person) {
-    const level = permissionLevelOf(person);
-    return level === "admin" && isSuperAdminAccount(person) ? PAYRUN_SNAPSHOT_SUPER_ADMIN_LABEL : PAYRUN_SNAPSHOT_LEVEL_LABELS[level];
-  }
-  var PAYRUN_SNAPSHOT_EMPLOYMENT_LABELS = { paye: "PAYE", selfEmployed: "Self-employed" };
-  var PAYRUN_SNAPSHOT_PAYE_CELL = "PAYE";
-  var PAYRUN_SNAPSHOT_SELF_EMPLOYED_CELL = "Self Employed";
-  var PAYRUN_SNAPSHOT_GHOST_CELL = "No app login";
-  var PAYRUN_SNAPSHOT_STATE_LABELS = {
-    notStarted: "Not started",
-    submitted: "Submitted",
-    signed: "Signed",
-    returned: "Returned",
-    reportYes: "Report generated: Yes",
-    reportNo: "Report generated: No",
-    reportOutOfDate: "Report generated: No (out of date)",
-    noItems: "No items"
-  };
-  var DAY_KEY14 = /^\d{4}-\d{2}-\d{2}$/;
-  function text60(value) {
-    return value == null ? "" : String(value).trim();
-  }
-  function record19(value) {
-    return value && typeof value === "object" && !Array.isArray(value) ? value : null;
-  }
-  function overlaps(range, start, end) {
-    if (!DAY_KEY14.test(start)) return false;
-    const last = DAY_KEY14.test(end) ? end : start;
-    return start <= range.end && last >= range.start;
-  }
-  function rangeText(start, end) {
-    return `${formatPaymentRunDay(start)} \u2013 ${formatPaymentRunDay(end)}`;
-  }
-  function invoicingOf2(organization) {
-    const row4 = record19(organization);
-    if (!row4) return null;
-    return record19(row4.invoicing) ?? ("paymentRunMode" in row4 || "paymentRunDateRanges" in row4 ? row4 : null);
-  }
-  function cell(state, label, tone, link) {
-    return { state, label, tone, link };
-  }
-  function linkAccess(input, roster) {
-    if (input.viewer === void 0) return null;
-    const viewer = input.viewer;
-    if (!viewer || !text60(viewer.id)) return "none";
-    const byKey = (ids) => new Map(ids.filter((id2) => text60(id2)).map((id2) => [idKey(id2), text60(id2)]));
-    return {
-      self: new Set(personIdSet(viewer, roster).map(idKey)),
-      ownOvertime: overtimeHubAccess({ viewer, roster }).mine,
-      viewerId: text60(viewer.id),
-      overtimeSubjects: byKey(overtimeUserSubjects(viewer, roster)),
-      timesheetSubjects: byKey([...input.timesheetSubjectIds ?? []])
-    };
-  }
-  function linkForViewer(link, ids, access) {
-    if (!link || access === null) return link;
-    if (access === "none") return null;
-    const keys = [link.personId, ...ids].map(idKey);
-    if (keys.some((key12) => access.self.has(key12))) {
-      if (link.kind !== "timesheet" && !access.ownOvertime) return null;
-      return { ...link, scope: "mine", personId: access.viewerId };
-    }
-    const subjects = link.kind === "timesheet" ? access.timesheetSubjects : access.overtimeSubjects;
-    const key11 = keys.find((candidate) => subjects.has(candidate));
-    return key11 ? { ...link, scope: "users", personId: subjects.get(key11) } : null;
-  }
-  function payrunSnapshotPeriods(input) {
-    const zone3 = zoneOrLondon(input.timeZone);
-    const run = payePayrunPeriod(input.organization, input.todayKey);
-    const paye = run ? { kind: "paye", start: run.start, end: run.end, label: payePayrunLabel(run) } : null;
-    let paymentRun = null;
-    const invoicing = invoicingOf2(input.organization);
-    if (invoicing && DAY_KEY14.test(text60(input.todayKey))) {
-      const midday = new Date(dateFromDayKeyInZone(input.todayKey, zone3).getTime() + 12 * 36e5);
-      const summary = activePaymentRunSummary(invoicing, midday, zone3);
-      if (!summary.notConfigured) paymentRun = { kind: "paymentRun", start: summary.start, end: summary.end, label: `Payment run: ${summary.label}` };
-    }
-    return {
-      paye,
-      payeMessage: paye ? null : PAYE_PAYDAY_NOT_SET_MESSAGE,
-      paymentRun,
-      paymentRunMessage: paymentRun ? null : PAYRUN_SNAPSHOT_NO_PAYMENT_RUN_MESSAGE
-    };
-  }
-  function payrunSnapshotCustomPeriod(start, end) {
-    const range = payeCustomRange(start, end);
-    return range ? { kind: "custom", start: range.start, end: range.end, label: `Custom: ${rangeText(range.start, range.end)}` } : null;
-  }
-  function parsePayrunSnapshotSheet(docId, data, timeZone) {
-    if (!text60(docId).startsWith("timesheet_")) return null;
-    const row4 = record19(data) ?? {};
-    const userId = text60(row4.userId);
-    const startKey = text60(row4.weekStartKey);
-    const startDayKey = DAY_KEY14.test(startKey) ? startKey : timesheetStoredStartDayKey(row4.weekStart, timeZone);
-    if (!userId || !DAY_KEY14.test(startDayKey)) return null;
-    const endKey = text60(row4.weekEndKey);
-    const endDayKey = DAY_KEY14.test(endKey) ? endKey : timesheetStoredStartDayKey(row4.weekEnd, timeZone);
-    return { userId, startDayKey, endDayKey: DAY_KEY14.test(endDayKey) ? endDayKey : "", status: parseTimesheetStatusFields(row4), documentId: text60(docId), signedOff: timesheetVersionSignedOff(row4), ...timesheetRevisionIsDraft(row4) ? { revisionDraft: true } : {}, ...timesheetIsEmptyDraft(text60(docId), row4) ? { emptyDraft: true } : {} };
-  }
-  var TIMESHEET_ORDER = { notStarted: 0, submitted: 1, signed: 2 };
-  function payRunsInPeriod(organization, period, sheets, timeZone) {
-    const storedRuns = sheets.flatMap(({ startDayKey, endDayKey }) => endDayKey ? [{ startDayKey, endDayKey }] : []);
-    const invoicing = invoicingOf2(organization);
-    if (!invoicing) {
-      const runs = new Map(storedRuns.filter((run) => overlaps(period, run.startDayKey, run.endDayKey)).map((run) => [timesheetPeriodKey(run), run]));
-      return [...runs.values()].sort((a, b) => a.startDayKey.localeCompare(b.startDayKey));
-    }
-    const settings = parseInvoicing(invoicing);
-    return timesheetPaymentRunsInRange({
-      range: { startDayKey: period.start, endDayKey: period.end },
-      current: {
-        paymentRunMode: settings.paymentRunMode,
-        ranges: settings.paymentRunDateRanges,
-        recurringRunStartDay: settings.recurringRunStartDay,
-        recurringRunEndDay: settings.recurringRunEndDay
-      },
-      historicalWindows: settings.paymentRunHistory,
-      storedRuns,
-      timeZone
-    });
-  }
-  function timesheetCell(person, ids, roster, sheets, runs, period, timeZone) {
-    const theirs = sheets.filter((sheet) => ids.has(idKey(sheet.userId)));
-    const lineManager = hasActiveLineManager(person, roster);
-    const selfSigned = timesheetSelfSigned(person);
-    const candidates = theirs.map((sheet) => ({ startDayKey: sheet.startDayKey, endDayKey: sheet.endDayKey || null, documentId: sheet.documentId ?? null }));
-    const sheetOf = (run) => pickTimesheetRowForPeriod(candidates, run);
-    const isSigned2 = (run) => ["signed", "exported"].includes(timesheetListBucket(theirs[sheetOf(run)].status, lineManager));
-    const waitedFor = runs.filter((run) => {
-      const index = sheetOf(run);
-      return index < 0 || !theirs[index].emptyDraft || !signedRunsHoldRun(run, theirs.filter((sheet) => sheet.endDayKey && isSigned2(sheet)), timeZone);
-    });
-    const states = waitedFor.map((run) => {
-      const index = sheetOf(run);
-      const reportChange = index < 0 ? null : signedTimesheetChangeForReports(theirs[index].bookingsChange);
-      const bucket = index < 0 ? "unsigned" : timesheetListBucket(theirs[index].status, lineManager, reportChange);
-      let state = bucket === "signed" || bucket === "exported" ? "signed" : bucket === "awaiting" ? "submitted" : "notStarted";
-      const sheet = index < 0 ? null : theirs[index];
-      const revision = sheet ? timesheetRevisionReportState({
-        revision: parseTimesheetRevisionDocId(sheet.documentId)?.revision ?? 0,
-        exported: sheet.status.exportedAtMs != null,
-        signedOff: sheet.signedOff ?? sheet.status.managerSignedAtMs != null,
-        change: reportChange
-      }) : null;
-      if (revision && revision.state !== "none") state = revision.state === "due" ? "notStarted" : bucket === "awaiting" ? "submitted" : "notStarted";
-      const personSigned = sheet ? sheet.status.operativeSignedAtMs != null : false;
-      const waiting = sheet ? timesheetReportWaiting(sheet.bookingsChange, { state: revision?.state ?? "none", personSigned, draft: sheet.revisionDraft === true }) : null;
-      const revisionOpen = revision?.state === "open";
-      const revisionLabel = revisionOpen ? timesheetRevisionWaitingForLabel(
-        parseTimesheetRevisionDocId(sheet?.documentId)?.revision ?? 0,
-        sheet?.revisionDraft === true ? "lineManager" : personSigned ? selfSigned ? null : "lineManager" : "person",
-        person.firstName || person.name || person.displayName
-      ) : revision?.label ?? "";
-      const documentId3 = text60(sheet?.documentId) || void 0;
-      return { run, state, revisionLabel, revisionOpen, waiting, documentId: documentId3 };
-    });
-    const link = (run, documentId3) => ({
-      kind: "timesheet",
-      scope: "users",
-      personId: person.id,
-      start: run?.startDayKey ?? period.start,
-      end: run?.endDayKey ?? period.end,
-      ...documentId3 ? { documentId: documentId3 } : {}
-    });
-    if (states.length === 0) return cell("notStarted", PAYRUN_SNAPSHOT_STATE_LABELS.notStarted, "neutral", link());
-    const least = states.reduce((a, b) => TIMESHEET_ORDER[b.state] < TIMESHEET_ORDER[a.state] ? b : a);
-    const tone = least.state === "signed" ? "good" : least.state === "submitted" ? "warn" : "neutral";
-    const signed = states.filter((entry) => entry.state === "signed").length;
-    const others = states.filter((entry) => !entry.revisionOpen);
-    const waitingLabel = others.some((entry) => entry.waiting === "person") ? TIMESHEET_REPORT_AWAITING_RESIGN_LABEL : others.some((entry) => entry.waiting === "lineManager") ? TIMESHEET_SNAPSHOT_AWAITING_APPROVAL_LABEL : "";
-    const counts = states.length > 1 ? ` \xB7 ${signed} of ${states.length} signed` : "";
-    const label = least.revisionLabel ? `${least.revisionLabel}${counts}${waitingLabel ? ` \xB7 ${waitingLabel}` : ""}` : `${waitingLabel || PAYRUN_SNAPSHOT_STATE_LABELS[least.state]}${counts}`;
-    return cell(least.state, label, tone, link(least.run, least.documentId));
-  }
-  function requestReturned(status) {
-    const value = text60(status).toLowerCase();
-    return value === "approved" || value === "returned";
-  }
-  function requestWaiting(status) {
-    const value = text60(status).toLowerCase();
-    return value === "pending" || value === "submitted";
-  }
-  function overtimeCell(person, ids, roster, requests, reports, period, reportOutOfDate) {
-    const link = { kind: "overtime", scope: "users", personId: person.id, start: period.start, end: period.end };
-    if (hasActiveLineManager(person, roster)) {
-      const theirs2 = requests.filter((request) => ids.has(idKey(request.userId)) && overlaps(period, request.rangeStart, request.rangeEnd));
-      if (theirs2.some((request) => requestWaiting(request.status))) return cell("submitted", PAYRUN_SNAPSHOT_STATE_LABELS.submitted, "warn", link);
-      if (theirs2.some((request) => requestReturned(request.status))) return cell("returned", PAYRUN_SNAPSHOT_STATE_LABELS.returned, "good", link);
-      return cell("notStarted", PAYRUN_SNAPSHOT_STATE_LABELS.notStarted, "neutral", link);
-    }
-    const theirs = reports.filter((report) => ids.has(idKey(report.userId)) && overlaps(period, report.rangeStart, report.rangeEnd));
-    if (theirs.some((report) => !reportOutOfDate(report))) return cell("reportYes", PAYRUN_SNAPSHOT_STATE_LABELS.reportYes, "good", link);
-    if (theirs.length > 0) return cell("reportOutOfDate", PAYRUN_SNAPSHOT_STATE_LABELS.reportOutOfDate, "warn", link);
-    return cell("reportNo", PAYRUN_SNAPSHOT_STATE_LABELS.reportNo, "neutral", link);
-  }
-  function overtimeSnapshotReportOutOfDate(report, person, roster, input, timeZone) {
-    if (overtimeReportIsOutOfDate(report)) return true;
-    if (!input.bookings) return false;
-    const personIds2 = overtimePersonIds({ person, roster, operatives: input.operatives ?? [] });
-    const lines = payeOvertimeLines({
-      personIds: personIds2,
-      bookings: input.bookings,
-      organization: input.organization,
-      timeZone,
-      range: { start: report.rangeStart, end: report.rangeEnd },
-      reviews: input.overtimeReviews ?? [],
-      requests: input.overtimeRequests ?? []
-    });
-    return overtimeReportOutOfDate({ report: { lines: report.lines ?? [] }, lines });
-  }
-  function claimCell(kind, person, ids, reports, items, period) {
-    const link = { kind: kind === "expense" ? "expenses" : "priceWork", scope: "users", personId: person.id, start: period.start, end: period.end };
-    if (reports.some((report) => report.kind === kind && ids.has(idKey(report.userId)) && overlaps(period, report.rangeStart, report.rangeEnd))) {
-      return cell("reportYes", PAYRUN_SNAPSHOT_STATE_LABELS.reportYes, "good", link);
-    }
-    const count2 = payeClaimsInRange(
-      items.filter((item) => item.kind === kind && ids.has(idKey(item.userId))),
-      period
-    ).length;
-    if (count2 === 0) return cell("noItems", PAYRUN_SNAPSHOT_STATE_LABELS.noItems, "neutral", link);
-    return cell("itemsNoReport", `${count2} ${count2 === 1 ? "item" : "items"}, no report`, "warn", link);
-  }
-  function hasRecords(ids, input, period) {
-    const mine = (userId) => ids.has(idKey(userId));
-    return (input.sheets ?? []).some((sheet) => mine(sheet.userId) && overlaps(period, sheet.startDayKey, sheet.endDayKey)) || (input.overtimeRequests ?? []).some((row4) => mine(row4.userId) && text60(row4.status).toLowerCase() !== "withdrawn" && overlaps(period, row4.rangeStart, row4.rangeEnd)) || (input.overtimeReports ?? []).some((row4) => mine(row4.userId) && overlaps(period, row4.rangeStart, row4.rangeEnd)) || (input.payeClaimReports ?? []).some((row4) => mine(row4.userId) && overlaps(period, row4.rangeStart, row4.rangeEnd)) || payeClaimsInRange([...input.priceWork ?? [], ...input.expenses ?? []].filter((item) => mine(item.userId)), period).length > 0;
-  }
-  function rosterActive(person) {
-    return !isAnonymisedDeletedProfile(person) && rosterSegment(person) === "active";
-  }
-  function payrunSnapshotRows(input) {
-    const period = input.period ? payeCustomRange(input.period.start, input.period.end) : null;
-    if (!period) return [];
-    const zone3 = zoneOrLondon(input.timeZone);
-    const roster = (input.roster ?? []).filter((person) => person && text60(person.id));
-    const ordered = [...roster].sort((a, b) => Number(rosterActive(b)) - Number(rosterActive(a)));
-    const used = /* @__PURE__ */ new Set();
-    const sheets = input.sheets ?? [];
-    const access = linkAccess(input, roster);
-    const out = [];
-    for (const person of ordered) {
-      if (used.has(idKey(person.id))) continue;
-      const idList9 = personIdSet(person, roster);
-      const ids = new Set(idList9.map(idKey));
-      for (const member of roster) if (ids.has(idKey(member.id))) used.add(idKey(member.id));
-      const active = roster.some((member) => ids.has(idKey(member.id)) && rosterActive(member));
-      if (!active && !hasRecords(ids, input, period)) continue;
-      const paye = weeklyReportPayeDay(person, period.end, zone3);
-      const payeAtStart = weeklyReportPayeDay(person, period.start, zone3);
-      const level = permissionLevelOf(person);
-      const levelLabel = userLevelLabel(person);
-      const theirSheets = sheets.filter((sheet) => ids.has(idKey(sheet.userId)));
-      const notChosen = !paye && person.employmentTypeNotChosen === true;
-      const selfEmployedCell = notChosen ? EMPLOYMENT_TYPE_NOT_SET_LABEL : PAYRUN_SNAPSHOT_SELF_EMPLOYED_CELL;
-      const blocked = (label) => cell("notApplicable", label, "blocked", null);
-      const built = paye ? {
-        timesheet: blocked(PAYRUN_SNAPSHOT_PAYE_CELL),
-        overtime: overtimeCell(
-          person,
-          ids,
-          roster,
-          input.overtimeRequests ?? [],
-          input.overtimeReports ?? [],
-          period,
-          (report) => overtimeSnapshotReportOutOfDate(report, person, roster, input, zone3)
-        ),
-        expenses: claimCell("expense", person, ids, input.payeClaimReports ?? [], input.expenses ?? [], period),
-        priceWork: claimCell("priceWork", person, ids, input.payeClaimReports ?? [], input.priceWork ?? [], period)
-      } : {
-        timesheet: isGhostUser(person) ? cell("notApplicable", PAYRUN_SNAPSHOT_GHOST_CELL, "neutral", null) : timesheetCell(person, ids, roster, theirSheets, payRunsInPeriod(input.organization, period, theirSheets, zone3), period, zone3),
-        overtime: blocked(selfEmployedCell),
-        expenses: blocked(selfEmployedCell),
-        priceWork: blocked(selfEmployedCell)
-      };
-      const viewed = (value) => ({ ...value, link: linkForViewer(value.link, idList9, access) });
-      const cells = { timesheet: viewed(built.timesheet), overtime: viewed(built.overtime), expenses: viewed(built.expenses), priceWork: viewed(built.priceWork) };
-      out.push({
-        personId: text60(person.id),
-        name: rosterPersonName(person) || text60(person.email) || "Unknown person",
-        level,
-        levelLabel,
-        employment: paye ? "paye" : "selfEmployed",
-        employmentLabel: paye ? PAYRUN_SNAPSHOT_EMPLOYMENT_LABELS.paye : notChosen ? EMPLOYMENT_TYPE_NOT_SET_LABEL : PAYRUN_SNAPSHOT_EMPLOYMENT_LABELS.selfEmployed,
-        employmentNote: paye === payeAtStart ? "" : `${payeAtStart ? PAYRUN_SNAPSHOT_EMPLOYMENT_LABELS.paye : PAYRUN_SNAPSHOT_EMPLOYMENT_LABELS.selfEmployed} at the start of the period`,
-        active,
-        cells
-      });
-    }
-    return out.sort((a, b) => a.name.localeCompare(b.name, "en", { sensitivity: "base" }) || a.personId.localeCompare(b.personId));
-  }
-
   // lib/canonical/changedFields.ts
   var SAFE_SEGMENT = /^[A-Za-z_][A-Za-z0-9_-]*$/;
   function isPlainObject(value) {
@@ -37964,7 +37668,7 @@ Replace the booking anyway?`,
   function rowsOf4(value) {
     return Array.isArray(value) ? value : [];
   }
-  function text61(value) {
+  function text60(value) {
     return typeof value === "string" ? value : "";
   }
   function reviewerPreviewFields(sheet, exported) {
@@ -38036,8 +37740,8 @@ Replace the booking anyway?`,
     };
     return {
       approvedAtMs: raw.approvedAtMs ?? toMs(raw.approvedAt),
-      approvedByUserId: text61(raw.approvedByUserId),
-      approvedByName: text61(raw.approvedByName),
+      approvedByUserId: text60(raw.approvedByUserId),
+      approvedByName: text60(raw.approvedByName),
       selfSigned: raw.selfSigned === true,
       lines: rowsOf4(raw.lines).map((row4) => dated(row4, "date")),
       priceWork: rowsOf4(raw.priceWork).map((row4) => dated(row4, "date")),
@@ -38047,12 +37751,12 @@ Replace the booking anyway?`,
   function statusFieldsOf(sheet) {
     return {
       operativeSignedAtMs: timesheetTimestampMs(sheet.operativeSignedAt),
-      operativeSignedByName: text61(sheet.operativeSignedByName),
-      operativeSignatureImageBase64: text61(sheet.operativeSignatureImageBase64),
+      operativeSignedByName: text60(sheet.operativeSignedByName),
+      operativeSignatureImageBase64: text60(sheet.operativeSignatureImageBase64),
       managerSignedAtMs: timesheetTimestampMs(sheet.managerSignedAt),
-      managerSignedByName: text61(sheet.managerSignedByName),
-      managerSignedByUserId: text61(sheet.managerSignedByUserId),
-      managerSignatureImageBase64: text61(sheet.managerSignatureImageBase64),
+      managerSignedByName: text60(sheet.managerSignedByName),
+      managerSignedByUserId: text60(sheet.managerSignedByUserId),
+      managerSignatureImageBase64: text60(sheet.managerSignatureImageBase64),
       exportedAtMs: timesheetTimestampMs(sheet.exportedAt)
     };
   }
@@ -38102,8 +37806,8 @@ Replace the booking anyway?`,
     const money2 = moneyRows(sheet, exported, input.approvedAtMs);
     return {
       approvedAtMs: toMs(sheet.managerSignedAt) ?? toMs(sheet.operativeSignedAt) ?? input.approvedAtMs,
-      approvedByUserId: text61(sheet.managerSignedByUserId) || input.approver?.userId || input.person.id,
-      approvedByName: text61(sheet.managerSignedByName) || text61(sheet.operativeSignedByName) || input.approver?.name || input.person.name,
+      approvedByUserId: text60(sheet.managerSignedByUserId) || input.approver?.userId || input.person.id,
+      approvedByName: text60(sheet.managerSignedByName) || text60(sheet.operativeSignedByName) || input.approver?.name || input.person.name,
       selfSigned: input.selfSigned,
       lines: out,
       priceWork: money2.priceWork,
@@ -38197,8 +37901,8 @@ Replace the booking anyway?`,
     });
     return {
       approvedAtMs: toMs(sheet.managerSignedAt) ?? toMs(sheet.operativeSignedAt) ?? existing.approvedAtMs,
-      approvedByUserId: text61(sheet.managerSignedByUserId) || input.approver?.userId || existing.approvedByUserId,
-      approvedByName: text61(sheet.managerSignedByName) || text61(sheet.operativeSignedByName) || input.approver?.name || existing.approvedByName,
+      approvedByUserId: text60(sheet.managerSignedByUserId) || input.approver?.userId || existing.approvedByUserId,
+      approvedByName: text60(sheet.managerSignedByName) || text60(sheet.operativeSignedByName) || input.approver?.name || existing.approvedByName,
       selfSigned: input.selfSigned,
       lines: lines.map(flagged),
       priceWork: signedMoneyRows(existing.priceWork, money2.priceWork, input.refreshSignedMoney === true, input.selfSigned && !exported),
@@ -38441,7 +38145,7 @@ Replace the booking anyway?`,
   // lib/canonical/timesheetEntryRows.ts
   var isRow4 = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
   var rowsOf5 = (value) => Array.isArray(value) ? value.filter(isRow4) : [];
-  var text62 = (value) => typeof value === "string" ? value.trim() : "";
+  var text61 = (value) => typeof value === "string" ? value.trim() : "";
   var DECISION_FIELDS = ["managerDecision", "managerRevisedAmount"];
   var READER_FIELDS = ["id", "kind", "reviewFingerprint", "idStored"];
   function timesheetDecisionKey(row4) {
@@ -38458,8 +38162,8 @@ Replace the booking anyway?`,
   function keysOf(rows5) {
     const seen = /* @__PURE__ */ new Map();
     return rows5.map((row4) => {
-      const id2 = normalizeDocumentId(text62(row4.id));
-      const key11 = `${text62(row4.kind)}|${id2 || lateExtraRowKey(row4)}`;
+      const id2 = normalizeDocumentId(text61(row4.id));
+      const key11 = `${text61(row4.kind)}|${id2 || lateExtraRowKey(row4)}`;
       const nth = seen.get(key11) ?? 0;
       seen.set(key11, nth + 1);
       return `${key11}|${nth}`;
@@ -38487,8 +38191,8 @@ Replace the booking anyway?`,
       if (at4 < 0) return mine.length > 0 ? out.push(asGiven(index)) : void 0;
       const changedThere = fieldsBetween(before, stored[at4]).filter((field) => !(["date", "startDate"].includes(field) && stored[at4][field] == null));
       const storedFields2 = changedThere.filter((field) => !mine.includes(field));
-      const known2 = new Set([before, row4].flatMap((held) => rowsOf5(held.evidence)).map((file2) => text62(file2.path)));
-      const storedFiles = changedThere.includes("evidence") && mine.includes("evidence") ? rowsOf5(stored[at4].evidence).flatMap((file2, n) => known2.has(text62(file2.path)) ? [] : [n]) : [];
+      const known2 = new Set([before, row4].flatMap((held) => rowsOf5(held.evidence)).map((file2) => text61(file2.path)));
+      const storedFiles = changedThere.includes("evidence") && mine.includes("evidence") ? rowsOf5(stored[at4].evidence).flatMap((file2, n) => known2.has(text61(file2.path)) ? [] : [n]) : [];
       const decidedHere = timesheetDecisionKey(before) !== timesheetDecisionKey(row4);
       const waits = decidedHere && storedFields2.length + storedFiles.length > 0 && !["approved", "pending"].includes(timesheetDecisionKey(row4));
       if (!decidedHere && mine.length === 0 && timesheetDecisionKey(before) !== timesheetDecisionKey(stored[at4])) storedFields2.push(...DECISION_FIELDS);
@@ -38529,16 +38233,16 @@ Replace the booking anyway?`,
     const out = { saved: [], notSaved: [] };
     for (const [key11, row4] of byKey(input.next)) {
       const [was, is] = [before.get(key11), after.get(key11)];
-      const said = { kind: input.kind, title: text62(row4.title) };
+      const said = { kind: input.kind, title: text61(row4.title) };
       const mine = was ? comparedFields(was, row4) : null;
       const kept = mine ? mine.every((field) => is && sameFirestoreValue(is[field] ?? null, row4[field] ?? null)) : is != null;
       if (!mine || mine.length > 0) out[kept ? "saved" : "notSaved"].push({ ...said, what: "line" });
       if (kept) {
-        const paths = (held) => new Set(rowsOf5(held?.evidence).map((file2) => text62(file2.path)));
+        const paths = (held) => new Set(rowsOf5(held?.evidence).map((file2) => text61(file2.path)));
         const [had, has2] = [paths(was), paths(is)];
         for (const file2 of rowsOf5(row4.evidence)) {
-          const path = text62(file2.path);
-          if (path && !had.has(path)) out[has2.has(path) ? "saved" : "notSaved"].push({ ...said, what: "photo", photo: text62(file2.name) });
+          const path = text61(file2.path);
+          if (path && !had.has(path)) out[has2.has(path) ? "saved" : "notSaved"].push({ ...said, what: "photo", photo: text61(file2.name) });
         }
       }
       const decided = input.decisions && was != null && timesheetDecisionKey(was) !== timesheetDecisionKey(row4);
@@ -38548,7 +38252,7 @@ Replace the booking anyway?`,
     return out;
   }
   function timesheetNotSavedAfter(shown, lists) {
-    const same = (a, b) => a.kind === b.kind && a.what === b.what && text62(a.title).toLowerCase() === text62(b.title).toLowerCase() && (!text62(a.photo) || text62(a.photo) === text62(b.photo));
+    const same = (a, b) => a.kind === b.kind && a.what === b.what && text61(a.title).toLowerCase() === text61(b.title).toLowerCase() && (!text61(a.photo) || text61(a.photo) === text61(b.photo));
     const notSaved = lists.flatMap((list5) => list5.notSaved);
     const done = [...lists.flatMap((list5) => list5.saved), ...notSaved];
     return [...(shown ?? []).filter((item) => !done.some((other) => same(item, other))), ...notSaved];
@@ -38574,10 +38278,10 @@ Replace the booking anyway?`,
   var TIMESHEET_REVIEWER_REVIEW_RECORD_PREFIX = "review__extra__";
   var RECREATE_DROP_FIELDS = ["id", "createdAt", "updatedAt", "updatedBy", "updatedFrom", "deletedAt", "deletedBy"];
   var MATCH_MS = 1e3;
-  function text63(value) {
+  function text62(value) {
     return typeof value === "string" ? value.trim() : value == null ? "" : String(value).trim();
   }
-  function record20(value) {
+  function record19(value) {
     return value && typeof value === "object" && !Array.isArray(value) ? value : {};
   }
   function realMs3(value) {
@@ -38588,7 +38292,7 @@ Replace the booking anyway?`,
     return typeof value === "number" && Number.isFinite(value) ? value : realMs3(value) ?? 0;
   }
   function timesheetReviewerEditBefore(input) {
-    const data = record20(input?.data);
+    const data = record19(input?.data);
     if (Object.keys(data).length === 0) return null;
     const out = {};
     if (input.deleted) {
@@ -38601,7 +38305,7 @@ Replace the booking anyway?`,
     return out;
   }
   function timesheetReviewerSession(sheet) {
-    const row4 = record20(sheet);
+    const row4 = record19(sheet);
     return {
       forSignedAtMs: realMs3(row4.operativeSignedAt) ?? realMs3(row4.operativeSignedAtMs) ?? 0,
       forManagerSignedAtMs: realMs3(row4.managerSignedAt) ?? realMs3(row4.approvedAt) ?? realMs3(row4.managerSignedAtMs) ?? 0,
@@ -38609,17 +38313,17 @@ Replace the booking anyway?`,
     };
   }
   function timesheetReviewerSessionRecords(sheet) {
-    const row4 = record20(sheet);
+    const row4 = record19(sheet);
     if (resolveTimesheetExportedAtMs(row4) != null) return [];
     const session = timesheetReviewerSession(row4);
     const out = [];
     const lateIds = new Set(
-      (Array.isArray(row4.lateExtras) ? row4.lateExtras : []).map((entry) => normalizeDocumentId(text63(record20(entry).id))).filter(Boolean)
+      (Array.isArray(row4.lateExtras) ? row4.lateExtras : []).map((entry) => normalizeDocumentId(text62(record19(entry).id))).filter(Boolean)
     );
-    for (const [key11, raw] of Object.entries(record20(row4.reviewerBookingEdits))) {
-      const value = record20(raw);
-      if (text63(value.restoredAs) || text63(value.restoredFrom)) continue;
-      if (value.kind === "extraReview" && (value.lateExtra === true || lateIds.has(normalizeDocumentId(text63(value.entryId))))) continue;
+    for (const [key11, raw] of Object.entries(record19(row4.reviewerBookingEdits))) {
+      const value = record19(raw);
+      if (text62(value.restoredAs) || text62(value.restoredFrom)) continue;
+      if (value.kind === "extraReview" && (value.lateExtra === true || lateIds.has(normalizeDocumentId(text62(value.entryId))))) continue;
       const inSession = session.draft ? value.forRevisionDraft === true : session.forManagerSignedAtMs > 0 && Math.abs(recordMs(value.forSignedAtMs) - session.forSignedAtMs) <= MATCH_MS && Math.abs(recordMs(value.forManagerSignedAtMs) - session.forManagerSignedAtMs) <= MATCH_MS;
       if (!inSession) continue;
       out.push({ key: key11, kind: value.kind === "extraReview" ? "review" : "booking", value });
@@ -38635,20 +38339,20 @@ Replace the booking anyway?`,
     return `Cancel ${what}? Bookings go back to how they were and your decisions on price work and expenses are undone. A booking changed again by someone else since is left as it is.`;
   }
   function timesheetReviewerReviewRecord(input) {
-    const row4 = record20(input?.sheet);
+    const row4 = record19(input?.sheet);
     if (resolveTimesheetExportedAtMs(row4) != null) return null;
     const session = timesheetReviewerSession(row4);
     if (!session.draft && session.forManagerSignedAtMs === 0) return null;
-    const id2 = text63(input.entryId);
+    const id2 = text62(input.entryId);
     if (!id2) return null;
-    if (record20(input.after).lateExtra === true || record20(input.before).lateExtra === true) return null;
-    const lateIds = (Array.isArray(row4.lateExtras) ? row4.lateExtras : []).map((entry) => normalizeDocumentId(text63(record20(entry).id)));
+    if (record19(input.after).lateExtra === true || record19(input.before).lateExtra === true) return null;
+    const lateIds = (Array.isArray(row4.lateExtras) ? row4.lateExtras : []).map((entry) => normalizeDocumentId(text62(record19(entry).id)));
     if (lateIds.includes(normalizeDocumentId(id2))) return null;
     if (!session.draft && input.makingChanges !== true && timesheetReviewerSessionRecords(row4).length === 0) return null;
     const key11 = `${TIMESHEET_REVIEWER_REVIEW_RECORD_PREFIX}${normalizeDocumentId(id2)}`.replace(/[^A-Za-z0-9_-]/g, "_");
-    const existing = record20(record20(row4.reviewerBookingEdits)[key11]);
+    const existing = record19(record19(row4.reviewerBookingEdits)[key11]);
     if (Object.keys(existing).length > 0 && timesheetReviewerSessionRecords(row4).some((r) => r.key === key11)) return null;
-    const copies = storedEntries(row4, id2, text63(input.sheetDocId)).map((entry) => ({ managerDecision: entry.row.managerDecision ?? null, managerRevisedAmount: entry.row.managerRevisedAmount ?? null }));
+    const copies = storedEntries(row4, id2, text62(input.sheetDocId)).map((entry) => ({ managerDecision: entry.row.managerDecision ?? null, managerRevisedAmount: entry.row.managerRevisedAmount ?? null }));
     return {
       key: key11,
       value: {
@@ -38658,7 +38362,7 @@ Replace the booking anyway?`,
         ...copies.length > 0 ? { beforeEntry: copies[0] } : {},
         ...copies.length > 1 ? { beforeEntries: copies } : {},
         ...parseTimesheetEntryReviews(row4) == null ? { beforeReviews: false } : {},
-        editedBy: text63(input.editedBy),
+        editedBy: text62(input.editedBy),
         forSignedAtMs: session.forSignedAtMs,
         forManagerSignedAtMs: session.forManagerSignedAtMs,
         ...session.draft ? { forRevisionDraft: true } : {}
@@ -38670,8 +38374,8 @@ Replace the booking anyway?`,
     const wanted = normalizeDocumentId(id2);
     return ENTRY_LISTS2.flatMap(
       (list5) => (Array.isArray(sheet[list5]) ? sheet[list5] : []).flatMap((stored, index) => {
-        const row4 = record20(stored);
-        const own = text63(row4.id) || (sheetDocId ? timesheetEntryId(sheetDocId, list5 === "priceWorkEntries" ? "priceWork" : "expense", index, row4) : "");
+        const row4 = record19(stored);
+        const own = text62(row4.id) || (sheetDocId ? timesheetEntryId(sheetDocId, list5 === "priceWorkEntries" ? "priceWork" : "expense", index, row4) : "");
         return normalizeDocumentId(own) === wanted ? [{ list: list5, index, row: row4 }] : [];
       })
     );
@@ -38681,10 +38385,10 @@ Replace the booking anyway?`,
     managerRevisedAmount: managerRevisedAmount ?? null
   });
   function entryDecisionsBefore(value, copies) {
-    if (copies > 1 && Array.isArray(value.beforeEntries) && value.beforeEntries.length === copies) return value.beforeEntries.map((row4) => entryDecision(record20(row4)));
+    if (copies > 1 && Array.isArray(value.beforeEntries) && value.beforeEntries.length === copies) return value.beforeEntries.map((row4) => entryDecision(record19(row4)));
     if (value.beforeEntry && typeof value.beforeEntry === "object") return [entryDecision(value.beforeEntry)];
-    const { decision, revisedAmount } = record20(value.before);
-    return text63(decision) ? [{ managerDecision: decision, managerRevisedAmount: revisedAmount ?? null }] : [];
+    const { decision, revisedAmount } = record19(value.before);
+    return text62(decision) ? [{ managerDecision: decision, managerRevisedAmount: revisedAmount ?? null }] : [];
   }
   function timesheetReviewerUndoPlan(input) {
     const records = timesheetReviewerSessionRecords(input?.sheet);
@@ -38702,12 +38406,12 @@ Replace the booking anyway?`,
     for (const entry of records) {
       const value = entry.value;
       if (entry.kind === "review") {
-        const entryId = text63(value.entryId);
+        const entryId = text62(value.entryId);
         if (!entryId) continue;
         const before2 = value.before && typeof value.before === "object" ? value.before : null;
         if (before2) set[`extraEntryReviews.${entryId}`] = before2;
         else remove.push(`extraEntryReviews.${entryId}`);
-        const held = storedEntries(record20(input.sheet), entryId);
+        const held = storedEntries(record19(input.sheet), entryId);
         const was = entryDecisionsBefore(value, held.length);
         held.slice(0, was.length).forEach(({ list: list5, index, row: row4 }, at4) => {
           const now2 = entryDecision(row4);
@@ -38717,8 +38421,8 @@ Replace the booking anyway?`,
         removeRecordKeys.push(entry.key);
         continue;
       }
-      const collection = text63(value.collection) || "bookings";
-      const bookingId = text63(value.bookingId);
+      const collection = text62(value.collection) || "bookings";
+      const bookingId = text62(value.bookingId);
       if (!bookingId) continue;
       const refuse = (reason, message) => actions.push({ kind: "refuse", key: entry.key, collection, bookingId, reason, message });
       const before = value.before && typeof value.before === "object" ? value.before : null;
@@ -38733,7 +38437,7 @@ Replace the booking anyway?`,
           continue;
         }
         const personField = collection === "managerSiteBookings" ? "userId" : "operativeId";
-        if (!text63(before[personField]) || before.date == null || text63(before.date) === "") {
+        if (!text62(before[personField]) || before.date == null || text62(before.date) === "") {
           refuse("incomplete", TIMESHEET_REVIEWER_UNDO_INCOMPLETE_MESSAGE);
           continue;
         }
@@ -38759,8 +38463,8 @@ Replace the booking anyway?`,
       actions.push({ kind: "restore", key: entry.key, collection, bookingId, set: restoreSet, remove: restoreRemove });
     }
     const refusedCount = actions.filter((a) => a.kind === "refuse").length;
-    const kept = Object.keys(record20(record20(input?.sheet)[TIMESHEET_ENTRY_REVIEWS_FIELD])).filter((id2) => !remove.includes(`${TIMESHEET_ENTRY_REVIEWS_FIELD}.${id2}`));
-    const ids = ENTRY_LISTS2.flatMap((list5) => (Array.isArray(record20(input?.sheet)[list5]) ? record20(input?.sheet)[list5] : []).map((row4) => normalizeDocumentId(text63(record20(row4).id))));
+    const kept = Object.keys(record19(record19(input?.sheet)[TIMESHEET_ENTRY_REVIEWS_FIELD])).filter((id2) => !remove.includes(`${TIMESHEET_ENTRY_REVIEWS_FIELD}.${id2}`));
+    const ids = ENTRY_LISTS2.flatMap((list5) => (Array.isArray(record19(input?.sheet)[list5]) ? record19(input?.sheet)[list5] : []).map((row4) => normalizeDocumentId(text62(record19(row4).id))));
     const allPutBack = ids.every((id2, at4) => timesheetEntryReviewKeyUsable(id2) && (ids.indexOf(id2) === at4 || copiesPutBack.has(id2)));
     if (allPutBack && kept.length === 0 && Object.keys(set).length === 0 && records.some((entry) => entry.value.beforeReviews === false)) {
       remove.splice(0, remove.length, TIMESHEET_ENTRY_REVIEWS_FIELD);
@@ -38782,10 +38486,10 @@ Replace the booking anyway?`,
           fingerprint: timesheetReviewerBookingFingerprint(doc),
           place: signedTimesheetBookingPlace(doc),
           deleted: false,
-          editedBy: text63(input.editedBy),
+          editedBy: text62(input.editedBy),
           forSignedAtMs: session.forSignedAtMs,
           forManagerSignedAtMs: session.forManagerSignedAtMs,
-          restoredFrom: text63(input.oldRecord.bookingId)
+          restoredFrom: text62(input.oldRecord.bookingId)
         }
       }
     };
@@ -39284,10 +38988,10 @@ Replace the booking anyway?`,
   function signedCopyPays(sheet) {
     const copy = sheet?.weeklyReportOverride;
     if (!isRow5(copy)) return "";
-    const figure = (value) => (Number.isFinite(Number(value)) ? Number(value) : 0).toFixed(2);
+    const figure2 = (value) => (Number.isFinite(Number(value)) ? Number(value) : 0).toFixed(2);
     return JSON.stringify(
       ["lines", "priceWork", "expenses"].map(
-        (key11) => [...rowsById(rowsOf6(copy[key11]))].map(([id2, row4]) => [id2, figure(row4.amount), figure(row4.paidHours), figure(row4.days), parseTimesheetEntryDecision(row4.decision)].join("|")).sort()
+        (key11) => [...rowsById(rowsOf6(copy[key11]))].map(([id2, row4]) => [id2, figure2(row4.amount), figure2(row4.paidHours), figure2(row4.days), parseTimesheetEntryDecision(row4.decision)].join("|")).sort()
       )
     );
   }
@@ -39833,6 +39537,19 @@ Replace the booking anyway?`,
       timeZone: zoneOrLondon(input.timeZone)
     });
   }
+  function paymentRunHoldingDay(input) {
+    const { dayKey, invoicing, storedRuns } = input;
+    const timeZone = zoneOrLondon(input.timeZone);
+    const run = payRunsOverlapping({ range: { startDayKey: dayKey, endDayKey: dayKey }, invoicing, timeZone, storedRuns }).at(-1);
+    return run ?? invoicingPeriod({
+      referenceIso: dateFromDayKeyInZone(dayKey, timeZone).toISOString(),
+      timeZone,
+      paymentRunMode: invoicing.paymentRunMode ?? "date_ranges",
+      ranges: parsePaymentRunDateRanges({ paymentRunDateRanges: invoicing.paymentRunDateRanges }),
+      recurringRunStartDay: invoicing.recurringRunStartDay,
+      recurringRunEndDay: invoicing.recurringRunEndDay
+    });
+  }
   function takesPart(user, run, zone3) {
     return timesheetParticipant({ ...user, name: `${user.firstName ?? ""} ${user.surname ?? ""}`.trim() }, run, zone3);
   }
@@ -39844,7 +39561,7 @@ Replace the booking anyway?`,
   function storedLastDay(data, startDayKey, zone3) {
     const key11 = String(data.weekEndKey ?? "").trim();
     const day2 = isPlainCalendarDay(key11) ? key11 : documentDayKey(data.weekEnd, zone3) ?? "";
-    return day2 > startDayKey ? day2 : "";
+    return day2 >= startDayKey ? day2 : "";
   }
   function storedRunSheets(stored, read, zone3, nowMs2) {
     const rows5 = stored.flatMap((sheet) => {
@@ -39866,7 +39583,7 @@ Replace the booking anyway?`,
   }
   function sheetOfRun(stored, run) {
     const sameStart = stored.filter((row4) => row4.startDayKey === run.startDayKey);
-    return sameStart.filter((row4) => row4.endDayKey === run.endDayKey).at(-1) ?? sameStart.filter((row4) => !row4.endDayKey).at(-1) ?? null;
+    return sameStart.filter((row4) => row4.endDayKey === run.endDayKey).at(-1) ?? sameStart.filter((row4) => !(row4.endDayKey > row4.startDayKey)).at(-1) ?? null;
   }
   function iso2(ms) {
     return new Date(ms).toISOString();
@@ -40110,8 +39827,8 @@ Replace the booking anyway?`,
           // Rulebook 1.55.0: the check line reads "· REV N", "Revision due" or "REV N waiting for signature".
           revision: sheet?.revision ?? 0
         };
-        const figure = { person, run, row: row4, week: null };
-        figures.push(figure);
+        const figure2 = { person, run, row: row4, week: null };
+        figures.push(figure2);
         if (!sheet || !isTimesheetFullySigned(statusFields(sheet), timesheetRequiresManagerCounterSign(!selfSigned))) continue;
         if (!weeklyReportFeedKeepsSignedWeek({ revision: sheet.revision ?? 0, exported: Boolean(sheet.exportedAt), change })) continue;
         let signed = sheet;
@@ -40134,7 +39851,7 @@ Replace the booking anyway?`,
           const count2 = entry.evidence?.length ?? 0;
           if (count2 > 0) evidenceCounts[normalizeDocumentId(entry.id)] = count2;
         }
-        figure.week = {
+        figure2.week = {
           userId: user.id,
           personName: weeklyReportPersonName(user, operative),
           role: weeklyReportPersonRole(user, operative),
@@ -40149,6 +39866,315 @@ Replace the booking anyway?`,
     const counted2 = countedOnce(figures, zone3);
     const weeks = counted2.flatMap((entry) => entry.week ? [entry.week] : []);
     return { weeks: weeklyReportFeedWeeks({ weeks, users, timeZone: zone3 }), sheets: counted2.map((entry) => entry.row) };
+  }
+
+  // lib/canonical/payrunSnapshot.ts
+  var PAYRUN_SNAPSHOT_LABEL = "Payrun Snapshot";
+  var PAYRUN_SNAPSHOT_COLUMNS = ["Name", "User level", "Employment type", "Timesheet", "Overtime", "Expenses", "Price work"];
+  var PAYRUN_SNAPSHOT_PERIOD_LABELS = {
+    paye: "Current PAYE period",
+    paymentRun: "Current payment run period",
+    custom: "Custom range"
+  };
+  var PAYRUN_SNAPSHOT_EMPLOYMENT_NOTE = "Employment type is taken on the last day of the period.";
+  var PAYRUN_SNAPSHOT_NO_PAYMENT_RUN_MESSAGE = "Payment runs are not set up yet. Set them in Settings \u2192 Payment runs and timesheets.";
+  var PAYRUN_SNAPSHOT_CUSTOM_INVALID_MESSAGE = "Choose a start and end date.";
+  var PAYRUN_SNAPSHOT_EMPTY_MESSAGE = "Nobody to show for this period.";
+  var PAYRUN_SNAPSHOT_LEVEL_LABELS = {
+    admin: "Admin",
+    manager: "Manager",
+    operative: "Operative"
+  };
+  var PAYRUN_SNAPSHOT_SUPER_ADMIN_LABEL = "Admin (Super Admin)";
+  function userLevelLabel(person) {
+    const level = permissionLevelOf(person);
+    return level === "admin" && isSuperAdminAccount(person) ? PAYRUN_SNAPSHOT_SUPER_ADMIN_LABEL : PAYRUN_SNAPSHOT_LEVEL_LABELS[level];
+  }
+  var PAYRUN_SNAPSHOT_EMPLOYMENT_LABELS = { paye: "PAYE", selfEmployed: "Self-employed" };
+  var PAYRUN_SNAPSHOT_PAYE_CELL = "PAYE";
+  var PAYRUN_SNAPSHOT_SELF_EMPLOYED_CELL = "Self Employed";
+  var PAYRUN_SNAPSHOT_GHOST_CELL = "No app login";
+  var PAYRUN_SNAPSHOT_STATE_LABELS = {
+    notStarted: "Not started",
+    submitted: "Submitted",
+    signed: "Signed",
+    returned: "Returned",
+    reportYes: "Report generated: Yes",
+    reportNo: "Report generated: No",
+    reportOutOfDate: "Report generated: No (out of date)",
+    noItems: "No items"
+  };
+  var DAY_KEY14 = /^\d{4}-\d{2}-\d{2}$/;
+  function text63(value) {
+    return value == null ? "" : String(value).trim();
+  }
+  function record20(value) {
+    return value && typeof value === "object" && !Array.isArray(value) ? value : null;
+  }
+  function overlaps(range, start, end) {
+    if (!DAY_KEY14.test(start)) return false;
+    const last = DAY_KEY14.test(end) ? end : start;
+    return start <= range.end && last >= range.start;
+  }
+  function rangeText(start, end) {
+    return `${formatPaymentRunDay(start)} \u2013 ${formatPaymentRunDay(end)}`;
+  }
+  function invoicingOf2(organization) {
+    const row4 = record20(organization);
+    if (!row4) return null;
+    return record20(row4.invoicing) ?? ("paymentRunMode" in row4 || "paymentRunDateRanges" in row4 ? row4 : null);
+  }
+  function cell(state, label, tone, link) {
+    return { state, label, tone, link };
+  }
+  function linkAccess(input, roster) {
+    if (input.viewer === void 0) return null;
+    const viewer = input.viewer;
+    if (!viewer || !text63(viewer.id)) return "none";
+    const byKey = (ids) => new Map(ids.filter((id2) => text63(id2)).map((id2) => [idKey(id2), text63(id2)]));
+    return {
+      self: new Set(personIdSet(viewer, roster).map(idKey)),
+      ownOvertime: overtimeHubAccess({ viewer, roster }).mine,
+      viewerId: text63(viewer.id),
+      overtimeSubjects: byKey(overtimeUserSubjects(viewer, roster)),
+      timesheetSubjects: byKey([...input.timesheetSubjectIds ?? []])
+    };
+  }
+  function linkForViewer(link, ids, access) {
+    if (!link || access === null) return link;
+    if (access === "none") return null;
+    const keys = [link.personId, ...ids].map(idKey);
+    if (keys.some((key12) => access.self.has(key12))) {
+      if (link.kind !== "timesheet" && !access.ownOvertime) return null;
+      return { ...link, scope: "mine", personId: access.viewerId };
+    }
+    const subjects = link.kind === "timesheet" ? access.timesheetSubjects : access.overtimeSubjects;
+    const key11 = keys.find((candidate) => subjects.has(candidate));
+    return key11 ? { ...link, scope: "users", personId: subjects.get(key11) } : null;
+  }
+  function payrunSnapshotPeriods(input) {
+    const zone3 = zoneOrLondon(input.timeZone);
+    const run = payePayrunPeriod(input.organization, input.todayKey);
+    const paye = run ? { kind: "paye", start: run.start, end: run.end, label: payePayrunLabel(run) } : null;
+    let paymentRun = null;
+    const invoicing = invoicingOf2(input.organization);
+    if (invoicing && DAY_KEY14.test(text63(input.todayKey))) {
+      const settings = parseInvoicing(invoicing);
+      const current = paymentRunHoldingDay({ dayKey: input.todayKey, invoicing: settings, timeZone: zone3 });
+      const label = paymentRunLabel(current, paymentRunPayDate(settings, current, zone3));
+      paymentRun = { kind: "paymentRun", start: current.startDayKey, end: current.endDayKey, label: `Payment run: ${label}` };
+    }
+    return {
+      paye,
+      payeMessage: paye ? null : PAYE_PAYDAY_NOT_SET_MESSAGE,
+      paymentRun,
+      paymentRunMessage: paymentRun ? null : PAYRUN_SNAPSHOT_NO_PAYMENT_RUN_MESSAGE
+    };
+  }
+  function payrunSnapshotCustomPeriod(start, end) {
+    const range = payeCustomRange(start, end);
+    return range ? { kind: "custom", start: range.start, end: range.end, label: `Custom: ${rangeText(range.start, range.end)}` } : null;
+  }
+  function parsePayrunSnapshotSheet(docId, data, timeZone) {
+    if (!text63(docId).startsWith("timesheet_")) return null;
+    const row4 = record20(data) ?? {};
+    const userId = text63(row4.userId);
+    const startKey = text63(row4.weekStartKey);
+    const startDayKey = DAY_KEY14.test(startKey) ? startKey : timesheetStoredStartDayKey(row4.weekStart, timeZone);
+    if (!userId || !DAY_KEY14.test(startDayKey)) return null;
+    const endKey = text63(row4.weekEndKey);
+    const endDayKey = DAY_KEY14.test(endKey) ? endKey : timesheetStoredStartDayKey(row4.weekEnd, timeZone);
+    return { userId, startDayKey, endDayKey: DAY_KEY14.test(endDayKey) ? endDayKey : "", status: parseTimesheetStatusFields(row4), documentId: text63(docId), signedOff: timesheetVersionSignedOff(row4), ...timesheetRevisionIsDraft(row4) ? { revisionDraft: true } : {}, ...timesheetIsEmptyDraft(text63(docId), row4) ? { emptyDraft: true } : {} };
+  }
+  var TIMESHEET_ORDER = { notStarted: 0, submitted: 1, signed: 2 };
+  function payRunsInPeriod(organization, period, sheets, timeZone) {
+    const storedRuns = sheets.flatMap(({ startDayKey, endDayKey }) => endDayKey ? [{ startDayKey, endDayKey }] : []);
+    const invoicing = invoicingOf2(organization);
+    if (!invoicing) {
+      const runs = new Map(storedRuns.filter((run) => overlaps(period, run.startDayKey, run.endDayKey)).map((run) => [timesheetPeriodKey(run), run]));
+      return [...runs.values()].sort((a, b) => a.startDayKey.localeCompare(b.startDayKey));
+    }
+    const settings = parseInvoicing(invoicing);
+    return timesheetPaymentRunsInRange({
+      range: { startDayKey: period.start, endDayKey: period.end },
+      current: {
+        paymentRunMode: settings.paymentRunMode,
+        ranges: settings.paymentRunDateRanges,
+        recurringRunStartDay: settings.recurringRunStartDay,
+        recurringRunEndDay: settings.recurringRunEndDay
+      },
+      historicalWindows: settings.paymentRunHistory,
+      storedRuns,
+      timeZone
+    });
+  }
+  function timesheetCell(person, ids, roster, sheets, runs, period, timeZone) {
+    const theirs = sheets.filter((sheet) => ids.has(idKey(sheet.userId)));
+    const lineManager = hasActiveLineManager(person, roster);
+    const selfSigned = timesheetSelfSigned(person);
+    const candidates = theirs.map((sheet) => ({ startDayKey: sheet.startDayKey, endDayKey: sheet.endDayKey > sheet.startDayKey ? sheet.endDayKey : null, documentId: sheet.documentId ?? null }));
+    const sheetOf = (run) => pickTimesheetRowForPeriod(candidates, run);
+    const isSigned2 = (run) => ["signed", "exported"].includes(timesheetListBucket(theirs[sheetOf(run)].status, lineManager));
+    const waitedFor = runs.filter((run) => {
+      const index = sheetOf(run);
+      return index < 0 || !theirs[index].emptyDraft || !signedRunsHoldRun(run, theirs.filter((sheet) => sheet.endDayKey && isSigned2(sheet)), timeZone);
+    });
+    const states = waitedFor.map((run) => {
+      const index = sheetOf(run);
+      const reportChange = index < 0 ? null : signedTimesheetChangeForReports(theirs[index].bookingsChange);
+      const bucket = index < 0 ? "unsigned" : timesheetListBucket(theirs[index].status, lineManager, reportChange);
+      let state = bucket === "signed" || bucket === "exported" ? "signed" : bucket === "awaiting" ? "submitted" : "notStarted";
+      const sheet = index < 0 ? null : theirs[index];
+      const revision = sheet ? timesheetRevisionReportState({
+        revision: parseTimesheetRevisionDocId(sheet.documentId)?.revision ?? 0,
+        exported: sheet.status.exportedAtMs != null,
+        signedOff: sheet.signedOff ?? sheet.status.managerSignedAtMs != null,
+        change: reportChange
+      }) : null;
+      if (revision && revision.state !== "none") state = revision.state === "due" ? "notStarted" : bucket === "awaiting" ? "submitted" : "notStarted";
+      const personSigned = sheet ? sheet.status.operativeSignedAtMs != null : false;
+      const waiting = sheet ? timesheetReportWaiting(sheet.bookingsChange, { state: revision?.state ?? "none", personSigned, draft: sheet.revisionDraft === true }) : null;
+      const revisionOpen = revision?.state === "open";
+      const revisionLabel = revisionOpen ? timesheetRevisionWaitingForLabel(
+        parseTimesheetRevisionDocId(sheet?.documentId)?.revision ?? 0,
+        sheet?.revisionDraft === true ? "lineManager" : personSigned ? selfSigned ? null : "lineManager" : "person",
+        person.firstName || person.name || person.displayName
+      ) : revision?.label ?? "";
+      const documentId3 = text63(sheet?.documentId) || void 0;
+      return { run, state, revisionLabel, revisionOpen, waiting, documentId: documentId3 };
+    });
+    const link = (run, documentId3) => ({
+      kind: "timesheet",
+      scope: "users",
+      personId: person.id,
+      start: run?.startDayKey ?? period.start,
+      end: run?.endDayKey ?? period.end,
+      ...documentId3 ? { documentId: documentId3 } : {}
+    });
+    if (states.length === 0) return cell("notStarted", PAYRUN_SNAPSHOT_STATE_LABELS.notStarted, "neutral", link());
+    const least = states.reduce((a, b) => TIMESHEET_ORDER[b.state] < TIMESHEET_ORDER[a.state] ? b : a);
+    const tone = least.state === "signed" ? "good" : least.state === "submitted" ? "warn" : "neutral";
+    const signed = states.filter((entry) => entry.state === "signed").length;
+    const others = states.filter((entry) => !entry.revisionOpen);
+    const waitingLabel = others.some((entry) => entry.waiting === "person") ? TIMESHEET_REPORT_AWAITING_RESIGN_LABEL : others.some((entry) => entry.waiting === "lineManager") ? TIMESHEET_SNAPSHOT_AWAITING_APPROVAL_LABEL : "";
+    const counts = states.length > 1 ? ` \xB7 ${signed} of ${states.length} signed` : "";
+    const label = least.revisionLabel ? `${least.revisionLabel}${counts}${waitingLabel ? ` \xB7 ${waitingLabel}` : ""}` : `${waitingLabel || PAYRUN_SNAPSHOT_STATE_LABELS[least.state]}${counts}`;
+    return cell(least.state, label, tone, link(least.run, least.documentId));
+  }
+  function requestReturned(status) {
+    const value = text63(status).toLowerCase();
+    return value === "approved" || value === "returned";
+  }
+  function requestWaiting(status) {
+    const value = text63(status).toLowerCase();
+    return value === "pending" || value === "submitted";
+  }
+  function overtimeCell(person, ids, roster, requests, reports, period, reportOutOfDate) {
+    const link = { kind: "overtime", scope: "users", personId: person.id, start: period.start, end: period.end };
+    if (hasActiveLineManager(person, roster)) {
+      const theirs2 = requests.filter((request) => ids.has(idKey(request.userId)) && overlaps(period, request.rangeStart, request.rangeEnd));
+      if (theirs2.some((request) => requestWaiting(request.status))) return cell("submitted", PAYRUN_SNAPSHOT_STATE_LABELS.submitted, "warn", link);
+      if (theirs2.some((request) => requestReturned(request.status))) return cell("returned", PAYRUN_SNAPSHOT_STATE_LABELS.returned, "good", link);
+      return cell("notStarted", PAYRUN_SNAPSHOT_STATE_LABELS.notStarted, "neutral", link);
+    }
+    const theirs = reports.filter((report) => ids.has(idKey(report.userId)) && overlaps(period, report.rangeStart, report.rangeEnd));
+    if (theirs.some((report) => !reportOutOfDate(report))) return cell("reportYes", PAYRUN_SNAPSHOT_STATE_LABELS.reportYes, "good", link);
+    if (theirs.length > 0) return cell("reportOutOfDate", PAYRUN_SNAPSHOT_STATE_LABELS.reportOutOfDate, "warn", link);
+    return cell("reportNo", PAYRUN_SNAPSHOT_STATE_LABELS.reportNo, "neutral", link);
+  }
+  function overtimeSnapshotReportOutOfDate(report, person, roster, input, timeZone) {
+    if (overtimeReportIsOutOfDate(report)) return true;
+    if (!input.bookings) return false;
+    const personIds2 = overtimePersonIds({ person, roster, operatives: input.operatives ?? [] });
+    const lines = payeOvertimeLines({
+      personIds: personIds2,
+      bookings: input.bookings,
+      organization: input.organization,
+      timeZone,
+      range: { start: report.rangeStart, end: report.rangeEnd },
+      reviews: input.overtimeReviews ?? [],
+      requests: input.overtimeRequests ?? []
+    });
+    return overtimeReportOutOfDate({ report: { lines: report.lines ?? [] }, lines });
+  }
+  function claimCell(kind, person, ids, reports, items, period) {
+    const link = { kind: kind === "expense" ? "expenses" : "priceWork", scope: "users", personId: person.id, start: period.start, end: period.end };
+    if (reports.some((report) => report.kind === kind && ids.has(idKey(report.userId)) && overlaps(period, report.rangeStart, report.rangeEnd))) {
+      return cell("reportYes", PAYRUN_SNAPSHOT_STATE_LABELS.reportYes, "good", link);
+    }
+    const count2 = payeClaimsInRange(
+      items.filter((item) => item.kind === kind && ids.has(idKey(item.userId))),
+      period
+    ).length;
+    if (count2 === 0) return cell("noItems", PAYRUN_SNAPSHOT_STATE_LABELS.noItems, "neutral", link);
+    return cell("itemsNoReport", `${count2} ${count2 === 1 ? "item" : "items"}, no report`, "warn", link);
+  }
+  function hasRecords(ids, input, period) {
+    const mine = (userId) => ids.has(idKey(userId));
+    return (input.sheets ?? []).some((sheet) => mine(sheet.userId) && overlaps(period, sheet.startDayKey, sheet.endDayKey)) || (input.overtimeRequests ?? []).some((row4) => mine(row4.userId) && text63(row4.status).toLowerCase() !== "withdrawn" && overlaps(period, row4.rangeStart, row4.rangeEnd)) || (input.overtimeReports ?? []).some((row4) => mine(row4.userId) && overlaps(period, row4.rangeStart, row4.rangeEnd)) || (input.payeClaimReports ?? []).some((row4) => mine(row4.userId) && overlaps(period, row4.rangeStart, row4.rangeEnd)) || payeClaimsInRange([...input.priceWork ?? [], ...input.expenses ?? []].filter((item) => mine(item.userId)), period).length > 0;
+  }
+  function rosterActive(person) {
+    return !isAnonymisedDeletedProfile(person) && rosterSegment(person) === "active";
+  }
+  function payrunSnapshotRows(input) {
+    const period = input.period ? payeCustomRange(input.period.start, input.period.end) : null;
+    if (!period) return [];
+    const zone3 = zoneOrLondon(input.timeZone);
+    const roster = (input.roster ?? []).filter((person) => person && text63(person.id));
+    const ordered = [...roster].sort((a, b) => Number(rosterActive(b)) - Number(rosterActive(a)));
+    const used = /* @__PURE__ */ new Set();
+    const sheets = input.sheets ?? [];
+    const access = linkAccess(input, roster);
+    const out = [];
+    for (const person of ordered) {
+      if (used.has(idKey(person.id))) continue;
+      const idList9 = personIdSet(person, roster);
+      const ids = new Set(idList9.map(idKey));
+      for (const member of roster) if (ids.has(idKey(member.id))) used.add(idKey(member.id));
+      const active = roster.some((member) => ids.has(idKey(member.id)) && rosterActive(member));
+      if (!active && !hasRecords(ids, input, period)) continue;
+      const paye = weeklyReportPayeDay(person, period.end, zone3);
+      const payeAtStart = weeklyReportPayeDay(person, period.start, zone3);
+      const level = permissionLevelOf(person);
+      const levelLabel = userLevelLabel(person);
+      const theirSheets = sheets.filter((sheet) => ids.has(idKey(sheet.userId)));
+      const notChosen = !paye && person.employmentTypeNotChosen === true;
+      const selfEmployedCell = notChosen ? EMPLOYMENT_TYPE_NOT_SET_LABEL : PAYRUN_SNAPSHOT_SELF_EMPLOYED_CELL;
+      const blocked = (label) => cell("notApplicable", label, "blocked", null);
+      const built = paye ? {
+        timesheet: blocked(PAYRUN_SNAPSHOT_PAYE_CELL),
+        overtime: overtimeCell(
+          person,
+          ids,
+          roster,
+          input.overtimeRequests ?? [],
+          input.overtimeReports ?? [],
+          period,
+          (report) => overtimeSnapshotReportOutOfDate(report, person, roster, input, zone3)
+        ),
+        expenses: claimCell("expense", person, ids, input.payeClaimReports ?? [], input.expenses ?? [], period),
+        priceWork: claimCell("priceWork", person, ids, input.payeClaimReports ?? [], input.priceWork ?? [], period)
+      } : {
+        timesheet: isGhostUser(person) ? cell("notApplicable", PAYRUN_SNAPSHOT_GHOST_CELL, "neutral", null) : timesheetCell(person, ids, roster, theirSheets, payRunsInPeriod(input.organization, period, theirSheets, zone3), period, zone3),
+        overtime: blocked(selfEmployedCell),
+        expenses: blocked(selfEmployedCell),
+        priceWork: blocked(selfEmployedCell)
+      };
+      const viewed = (value) => ({ ...value, link: linkForViewer(value.link, idList9, access) });
+      const cells = { timesheet: viewed(built.timesheet), overtime: viewed(built.overtime), expenses: viewed(built.expenses), priceWork: viewed(built.priceWork) };
+      out.push({
+        personId: text63(person.id),
+        name: rosterPersonName(person) || text63(person.email) || "Unknown person",
+        level,
+        levelLabel,
+        employment: paye ? "paye" : "selfEmployed",
+        employmentLabel: paye ? PAYRUN_SNAPSHOT_EMPLOYMENT_LABELS.paye : notChosen ? EMPLOYMENT_TYPE_NOT_SET_LABEL : PAYRUN_SNAPSHOT_EMPLOYMENT_LABELS.selfEmployed,
+        employmentNote: paye === payeAtStart ? "" : `${payeAtStart ? PAYRUN_SNAPSHOT_EMPLOYMENT_LABELS.paye : PAYRUN_SNAPSHOT_EMPLOYMENT_LABELS.selfEmployed} at the start of the period`,
+        active,
+        cells
+      });
+    }
+    return out.sort((a, b) => a.name.localeCompare(b.name, "en", { sensitivity: "base" }) || a.personId.localeCompare(b.personId));
   }
 
   // lib/canonical/payrunSnapshotChanges.ts
@@ -43260,7 +43286,7 @@ Replace the booking anyway?`,
       if (!documentId3.startsWith("timesheet_") || !data) continue;
       const startDayKey = sheetDayKey(data, "weekStartKey", "weekStart", timeZone);
       const storedEnd = sheetDayKey(data, "weekEndKey", "weekEnd", timeZone);
-      const known2 = Boolean(startDayKey) && storedEnd > startDayKey;
+      const known2 = Boolean(startDayKey) && (storedEnd > startDayKey || storedEnd === startDayKey && startDayKey !== start);
       if (known2 ? storedEnd < start || storedEnd > end : startDayKey !== start) continue;
       const endDayKey = known2 ? storedEnd : end;
       const userId = text68(data.userId) || null;
@@ -43309,7 +43335,7 @@ Replace the booking anyway?`,
   function awaitingRows(viewer, roster, sheets, timeZone) {
     const at4 = new Map(roster.map((member, index) => [idKey(member.id), index]));
     const place = (personId2) => at4.get(idKey(personId2)) ?? roster.length;
-    return userTimesheetQueue({ viewer, members: roster, sheets, timeZone }).filter((row4) => row4.bucket === "awaiting").sort((left, right) => place(left.personId) - place(right.personId));
+    return userTimesheetQueue({ viewer, members: roster, sheets, timeZone }).filter((row4) => row4.bucket === "awaiting").sort((left, right2) => place(left.personId) - place(right2.personId));
   }
   function timesheetSignOffReminderRecipients(input) {
     const timeZone = zoneOrLondon(input?.timeZone);
@@ -48056,9 +48082,9 @@ ${lines.map((line) => `\u2022 ${line}`).join("\n")}`] : [];
   function bareId(id2) {
     return id2.toLowerCase().startsWith("user:") ? id2.slice("user:".length) : id2;
   }
-  function managerIdsMatch(left, right) {
+  function managerIdsMatch(left, right2) {
     const a = clean2(left);
-    const b = clean2(right);
+    const b = clean2(right2);
     if (!a || !b) return false;
     return idsMatch(a, b) || idsMatch(bareId(a), bareId(b));
   }
@@ -48072,7 +48098,7 @@ ${lines.map((line) => `\u2022 ${line}`).join("\n")}`] : [];
     const users = (roster?.users || []).filter((row4) => row4 && clean2(row4.id));
     const known2 = [...managers.map((row4) => row4.id), ...users.map((row4) => row4.id)];
     let placeByKey = null;
-    const rowOf2 = (id2) => {
+    const rowOf3 = (id2) => {
       if (!placeByKey) {
         placeByKey = /* @__PURE__ */ new Map();
         for (const [place, rowId2] of known2.entries()) {
@@ -48087,7 +48113,7 @@ ${lines.map((line) => `\u2022 ${line}`).join("\n")}`] : [];
       const original = /* @__PURE__ */ new Map();
       const normalise = (id2) => {
         const bare = clean2(id2);
-        const next = rowOf2(bare) || bare;
+        const next = rowOf3(bare) || bare;
         if (!original.has(next)) original.set(next, id2);
         return next;
       };
@@ -48121,7 +48147,7 @@ ${lines.map((line) => `\u2022 ${line}`).join("\n")}`] : [];
     };
     const managersById = /* @__PURE__ */ new Map();
     for (const row4 of managers) if (!managersById.has(row4.id)) managersById.set(row4.id, row4);
-    return { rowOf: rowOf2, managers: managersById, usersLoaded: (roster?.users || []).length > 0, assignments: assignments2 };
+    return { rowOf: rowOf3, managers: managersById, usersLoaded: (roster?.users || []).length > 0, assignments: assignments2 };
   }
   function jobManagerAssignmentsOnRoster(job, roster) {
     return readRoster(roster).assignments(job);
@@ -48563,8 +48589,8 @@ ${lines.map((line) => `\u2022 ${line}`).join("\n")}`] : [];
     const parts3 = shown.map(({ balance, requested }) => {
       const raw = allowed.length > 0 ? balance.remaining - requested : balance.shownTaken + balance.shownPending + requested;
       const after = Math.abs(raw) < EPSILON2 ? 0 : raw;
-      const figure = leaveAllowanceDaysText(after);
-      return { after, text: named ? `${figure} in ${leaveYearLabel(balance.startDayKey, balance.endDayKey)}` : figure };
+      const figure2 = leaveAllowanceDaysText(after);
+      return { after, text: named ? `${figure2} in ${leaveYearLabel(balance.startDayKey, balance.endDayKey)}` : figure2 };
     });
     return {
       hasAllowance: allowed.length > 0,
@@ -52604,14 +52630,7 @@ Add: ${secondBookingTimeLabel(request)}?`
     const mergedWorks = workDocuments(input.projects, input.smallWorks);
     const projectsById = jobsByIdAnyCase(mergedWorks.map((project) => [project.id, project]));
     const invoicing = orgDetails?.invoicing;
-    const run = invoicing ? payRunsOverlapping({ range: { startDayKey: endDayKey, endDayKey }, invoicing, timeZone }).at(-1) ?? invoicingPeriod({
-      referenceIso: dateFromDayKeyInZone(endDayKey, timeZone).toISOString(),
-      timeZone,
-      paymentRunMode: invoicing.paymentRunMode,
-      ranges: parsePaymentRunDateRanges({ paymentRunDateRanges: invoicing.paymentRunDateRanges }),
-      recurringRunStartDay: invoicing.recurringRunStartDay,
-      recurringRunEndDay: invoicing.recurringRunEndDay
-    }) : null;
+    const run = invoicing ? paymentRunHoldingDay({ dayKey: endDayKey, invoicing, timeZone }) : null;
     const range = { start: startDayKey, end: endDayKey };
     const policyState = orgDetails?.payrollTimePolicyState ?? {
       current: payroll ?? DEFAULT_PAYROLL_POLICY,
@@ -53341,26 +53360,6 @@ Add: ${secondBookingTimeLabel(request)}?`
   var WEEKLY_REPORT_PERIOD_LABEL = "Period";
   var WEEKLY_REPORT_INVOICING_PERIOD_LABEL = "Invoicing period";
   var WEEKLY_REPORT_GENERATED_LABEL = "Generated";
-  function weeklyReportSheetRows(input) {
-    const plain2 = (cells) => ({ cells, bold: false });
-    const rows5 = [
-      plain2([WEEKLY_REPORT_BRAND]),
-      plain2([input.organizationName]),
-      plain2([WEEKLY_REPORT_TITLE]),
-      plain2([WEEKLY_REPORT_PERIOD_LABEL, input.periodText]),
-      plain2([WEEKLY_REPORT_INVOICING_PERIOD_LABEL, input.invoicingPeriodLabel]),
-      plain2([WEEKLY_REPORT_GENERATED_LABEL, input.generatedText]),
-      plain2([""])
-    ];
-    for (const section of input.sections) {
-      rows5.push(plain2([section.title]), plain2([...section.columns]));
-      if (section.rows.length === 0) rows5.push(plain2([section.empty, ...section.columns.slice(1).map(() => "")]));
-      else section.rows.forEach((cells, index) => rows5.push({ cells, bold: section.totalRows.includes(index) }));
-      if (section.note) rows5.push(plain2([section.note]));
-      rows5.push(plain2([""]));
-    }
-    return rows5;
-  }
   var WEEKLY_REPORT_BUILD_FAILED_MESSAGE = "The report could not be worked out for this period. Nothing has been changed. Try another period, or reload the page.";
   var WEEKLY_REPORT_GENERATE_FAILED_MESSAGE = "The report could not be generated. Nothing has been changed. Check your connection and try again.";
   var WEEKLY_REPORT_PRINT_FAILED_MESSAGE = "The report could not be printed. Try the PDF or Excel download instead.";
@@ -53423,6 +53422,177 @@ Add: ${secondBookingTimeLabel(request)}?`
     const pay = reportPayCheck({ organizationStatus: "ready", people: input.people });
     if (pay.status !== "ready") return stop("peoplePay", pay.message);
     return { ready: true, reason: null, message: null };
+  }
+
+  // lib/canonical/weeklyReportWorkbook.ts
+  var figure = (format, value, printed) => Number.isFinite(value) ? { value: printed(value), format } : "";
+  var twoDecimals = (value) => Number(value.toFixed(2));
+  var moneyCell = (value) => figure("money", value, twoDecimals);
+  var hoursCell = (value) => figure("hours", value, (exact) => Math.round(exact * 100) / 100);
+  var daysCell = (value) => figure("days", value, twoDecimals);
+  var right = (text108) => ({ text: text108, tone: "right" });
+  var rowOf2 = (style, ...cells) => ({ style, cells });
+  var BLANK = { style: "blank", cells: [] };
+  function table(input) {
+    if (input.rows.length === 0) return [rowOf2("heading", input.title), rowOf2("empty", input.empty), BLANK];
+    return [rowOf2("heading", input.title), rowOf2("columns", ...input.columns), ...input.rows, ...input.total ? [input.total] : [], BLANK];
+  }
+  function fitted(sheet) {
+    const fit = (cells) => cells.map((cell2, at4) => {
+      if (typeof cell2 !== "string") return cell2;
+      let room = sheet.widths[at4];
+      for (let next = at4 + 1; cells[next] === ""; next += 1) room += sheet.widths[next];
+      return cell2.length > room ? { text: cell2, wrap: true } : cell2;
+    });
+    return { ...sheet, rows: sheet.rows.map((line) => line.style === "row" ? { ...line, cells: fit(line.cells) } : line) };
+  }
+  function weeklyReportWorkbookMoneyFormat(currencyCode) {
+    const symbol = formatMoney(0, currencyCode).replace(/0\.00$/, "");
+    return `"${symbol.replace(/"/g, "")}"#,##0.00`;
+  }
+  function weeklyReportWorkbookSheets(input) {
+    const { figures } = input;
+    const header2 = [
+      rowOf2("brand", figures.organizationName),
+      rowOf2("title", WEEKLY_REPORT_TITLE),
+      rowOf2("meta", WEEKLY_REPORT_PERIOD_LABEL, input.periodText),
+      rowOf2("meta", WEEKLY_REPORT_INVOICING_PERIOD_LABEL, figures.invoicingPeriodLabel),
+      rowOf2("meta", WEEKLY_REPORT_GENERATED_LABEL, input.generatedText)
+    ];
+    const warnings = figures.warnings.length;
+    const unread = figures.unreadNotice ? [rowOf2("note", figures.unreadNotice)] : [];
+    const projects = figures.projectGroups.length ? figures.projectGroups.flatMap(
+      (group) => table({
+        title: `Project Breakdown \u2014 ${group.projectName}`,
+        columns: ["Project", "Job No.", "Person", "Trade", "Role", "Hours", "Paid days", "", ""],
+        rows: group.rows.map((line) => rowOf2("row", group.projectName, group.jobNumber, line.person, line.trade, line.role, hoursCell(line.hours), daysCell(line.days), "", "")),
+        total: rowOf2("total", "Project Total", "", "", "", "", hoursCell(group.projectHours), daysCell(group.projectTotal), "", ""),
+        empty: NO_PROJECT_HOURS_TEXT
+      })
+    ) : table({ title: "Project Breakdown", columns: [], rows: [], empty: NO_PROJECT_HOURS_TEXT });
+    const allProjects = [
+      rowOf2("grandTotal", "All Project Work", "", "", "", "", hoursCell(figures.allProjectHoursTotal ?? 0), daysCell(figures.allProjectWorkTotal), "", ""),
+      BLANK
+    ];
+    const otherWork = [
+      ...table({
+        title: "Sub Contractors",
+        columns: ["Project", "Job No.", "Sub Contractor", "People", "Type", "Time", "Days", "", ""],
+        rows: figures.subContractorRows.map((line) => rowOf2("row", line.projectName, line.jobNumber, line.subContractor, line.people || "\u2014", line.type, line.time, daysCell(line.days), "", "")),
+        total: rowOf2("total", "Sub Contractor total", "", "", "", "", "", daysCell(figures.subContractorTotal), "", ""),
+        empty: "No sub contractor bookings in this period"
+      }),
+      ...table({
+        title: "Annual Leave",
+        columns: ["Person", "Role", "Type", "", "", "", "Days", "", ""],
+        rows: figures.annualLeaveRows.map((line) => rowOf2("row", line.person, line.role, line.type, "", "", "", daysCell(line.days), "", "")),
+        total: rowOf2("total", "Annual Leave Total", "", "", "", "", "", daysCell(figures.annualLeaveTotal), "", ""),
+        empty: "No annual leave in this period"
+      }),
+      ...table({
+        title: "Manager / Admin Additional Schedule",
+        columns: ["Person", "Role", "Location", "Time", "", "Hours", "Paid days", "", ""],
+        rows: figures.managerScheduleRows.map((line) => rowOf2("row", line.person, line.role, line.location, line.time, "", hoursCell(line.hours), daysCell(line.days), "", "")),
+        total: rowOf2("total", "Total", "", "", "", "", hoursCell(figures.managerScheduleRows.reduce((all, line) => all + line.hours, 0)), daysCell(figures.managerScheduleTotal), "", ""),
+        empty: "No additional manager schedule in this period"
+      }),
+      ...table({
+        title: "PAYE overtime",
+        columns: ["Person", "Job Number", "Job", "Overtime (hours \xD7 rate)", "", "Hours", "", "", ""],
+        rows: figures.payeOvertimeRows.map((line) => rowOf2("row", line.person, line.jobNumber, line.jobName, line.hoursCell ?? `${line.overtimeHours}h`, "", hoursCell(line.overtimeHours), "", "", "")),
+        total: rowOf2("total", "Total", "", "", "", "", hoursCell(figures.payeOvertimeTotal), "", "", ""),
+        empty: "No PAYE overtime in this period"
+      }),
+      ...[
+        ["Price Work", figures.priceWorkRows, figures.priceWorkTotal],
+        ["Expenses", figures.expenseRows, figures.expenseTotal]
+      ].flatMap(
+        ([title, list5, sum]) => table({
+          title,
+          columns: ["Person", "Job Number", "Title", "Details", "Date", "", "", "", "Amount"],
+          rows: list5.map((line) => rowOf2("row", line.person, line.jobNumber, line.title, line.details, line.date, "", "", "", moneyCell(line.amount))),
+          total: rowOf2("total", `${title} Total`, "", "", "", "", "", "", "", moneyCell(sum)),
+          empty: `No ${title.toLowerCase()} in this period`
+        })
+      )
+    ];
+    const checkRow = ({ check }) => check ? [rowOf2("check", check.tone === "neutral" ? check.label : { text: check.label, tone: check.tone }, "", "", "", "", "", "", "", "")] : [];
+    const labour = figures.paySummary.map((person) => person.lines.filter((line) => line.source !== "claim"));
+    const totals = (lines) => [
+      hoursCell(lines.reduce((all, line) => all + line.hours, 0)),
+      daysCell(lines.reduce((all, line) => all + (line.daysExact ?? line.days), 0))
+    ];
+    const people = figures.paySummary.flatMap((person, at4) => [
+      rowOf2("heading", `Pay Summary \u2014 ${person.person}`),
+      rowOf2("columns", "Person", "Role", "Dates", "Line", "", "Hours", "Days", "Rate", "Pay"),
+      ...person.lines.map((line) => {
+        const claim = line.source === "claim";
+        return rowOf2(
+          "row",
+          person.person,
+          person.role,
+          line.dates,
+          line.line,
+          "",
+          claim ? "" : hoursCell(line.hours),
+          claim ? "" : daysCell(Number(weeklyReportDaysText(line.daysExact ?? line.days, line.kind))),
+          right(line.rateText),
+          line.payLabel ? right(line.payLabel) : moneyCell(line.pay)
+        );
+      }),
+      rowOf2("total", `${person.person} total`, "", "", "", "", ...totals(labour[at4]), "", person.personTotalLabel ? right(person.personTotalLabel) : moneyCell(person.personTotal)),
+      ...checkRow(person),
+      BLANK
+    ]);
+    const paid = labour.filter((_, at4) => !figures.paySummary[at4].personTotalLabel).flat();
+    const pay = people.length ? [
+      ...people,
+      rowOf2("grandTotal", "Grand Total", "", "", "", "", ...totals(paid), "", moneyCell(figures.grandTotal))
+    ] : [rowOf2("heading", "Pay Summary"), rowOf2("empty", "No pay data for this period")];
+    const payNotes = [
+      figures.payHiddenPeople ? PAY_HIDDEN_NOTE : "",
+      weeklyReportPaySummaryNote(figures.paySummary.flatMap((person) => person.lines))
+    ].filter(Boolean);
+    const sheets = [
+      {
+        name: "Weekly Report",
+        widths: [32, 15, 28, 40, 24, 13, 11, 16, 20],
+        rows: [
+          ...header2,
+          ...warnings ? [rowOf2("meta", "Warnings", `${warnings}, listed on the sheet "Warnings"`)] : [],
+          ...unread,
+          BLANK,
+          ...projects,
+          ...allProjects,
+          ...otherWork,
+          ...pay,
+          ...payNotes.map((text108) => rowOf2("note", text108))
+        ]
+      },
+      {
+        name: "Warnings",
+        widths: [18, 12, 24, 15, 28, 72, 28],
+        rows: [
+          ...header2,
+          BLANK,
+          ...table({
+            title: "Warnings Summary",
+            columns: ["Status", "Priority", "Type", "Date", "Description", "Detail", "For"],
+            rows: figures.warnings.map((line) => rowOf2("row", line.status, line.priority, line.type, line.date, line.description, line.detail, line.forPerson)),
+            empty: "No warnings in period"
+          }),
+          ...unread,
+          ...unread.length ? [BLANK] : [],
+          ...table({
+            title: "Approved clashes",
+            columns: ["", "Priority", "Type", "Date", "Person", "Detail", ""],
+            rows: (figures.approvedClashes ?? []).map((line) => rowOf2("row", "", line.priority, line.type, line.date, line.person, line.detail, "")),
+            empty: "No clashes approved in this period"
+          })
+        ]
+      }
+    ];
+    return sheets.map(fitted);
   }
 
   // lib/canonical/weeklyReportUnread.ts

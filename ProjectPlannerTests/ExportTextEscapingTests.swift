@@ -68,13 +68,17 @@ final class ExportTextEscapingTests: XCTestCase {
         XCTAssertTrue(decodeXMLText(encoded).hasPrefix("'"))
         XCTAssertEqual(decodeXMLText(encoded), "'=1+1")
 
-        let xml = WeeklyReportExportBuilder.worksheetXML(rows: [["=1+1"], ["Tray"], ["12"]])
-        XCTAssertTrue(xml.contains("<t>&#39;=1+1</t>"))
-        XCTAssertTrue(xml.contains("<t>Tray</t>"))
-        XCTAssertTrue(xml.contains("<t>12</t>"))
-        XCTAssertFalse(xml.contains("<t>=1+1</t>"))
-        let cell = xml.split(separator: "<t>")[1].split(separator: "</t>")[0]
-        XCTAssertTrue(decodeXMLText(String(cell)).hasPrefix("'"))
+        let open = "<t xml:space=\"preserve\">"
+        let sheet = WeeklyReportWorkbookXML.Sheet(name: "S", widths: [10], rows: [
+            .init(style: "row", cells: [.text("=1+1")]), .init(style: "check", cells: [.text("@SUM", tone: "good")]), .init(style: "row", cells: [.text("12")]),
+        ])
+        let xml = String(decoding: WeeklyReportWorkbookXML.entries([sheet], moneyFormat: "0.00")["xl/worksheets/sheet1.xml"] ?? Data(), as: UTF8.self)
+        XCTAssertTrue(xml.contains("\(open)&#39;=1+1</t>"))
+        XCTAssertTrue(xml.contains("\(open)&#39;@SUM</t>"))
+        XCTAssertTrue(xml.contains("\(open)12</t>"))
+        XCTAssertFalse(xml.contains("\(open)=1+1</t>"))
+        let cell = xml.components(separatedBy: open)[1].components(separatedBy: "</t>")[0]
+        XCTAssertTrue(decodeXMLText(cell).hasPrefix("'"))
     }
 
     func testMaterialRequestHTMLEscapesNamesAndSubjectDropsNewlines() {

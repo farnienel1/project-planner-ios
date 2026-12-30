@@ -128,6 +128,19 @@ extension CanonicalBusinessEngine {
     nonisolated static func weeklyReportSections(_ figures: [String: Any]) -> [[String: Any]]? {
         callJSON("weeklyReportSections", arguments: [figures]) as? [[String: Any]]
     }
+
+    /// RULEBOOK 1.205.0 §7 `weeklyReportWorkbookSheets`: every sheet, row and cell of the report's Excel file. Nil when the
+    /// script did not answer.
+    nonisolated static func weeklyReportWorkbookSheets(figures: [String: Any], periodText: String, generatedText: String) -> [[String: Any]]? {
+        callJSON("weeklyReportWorkbookSheets", arguments: [
+            ["figures": figures, "periodText": periodText, "generatedText": generatedText] as [String: Any],
+        ]) as? [[String: Any]]
+    }
+
+    /// RULEBOOK 1.205.0 §7 `weeklyReportWorkbookMoneyFormat`: Excel's number format of money in the company's currency.
+    nonisolated static func weeklyReportWorkbookMoneyFormat(_ currencyCode: String) -> String? {
+        callJSON("weeklyReportWorkbookMoneyFormat", arguments: [currencyCode]) as? String
+    }
 }
 
 extension TimesheetPayrollLineItem {

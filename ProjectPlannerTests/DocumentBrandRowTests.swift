@@ -64,7 +64,7 @@ final class DocumentBrandRowTests: XCTestCase {
         let context = WeeklyReportExportBuilder.Context(
             organizationName: "TEST Raccord MEP Ltd", periodStart: Date(timeIntervalSince1970: 1_762_128_000),
             periodEnd: Date(timeIntervalSince1970: 1_762_646_400), invoicingPeriodLabel: nil, logoImage: image(800, 160),
-            sections: [.init(title: "Labour", headers: ["Name"], rows: [["TEST Sam"]], totalRow: nil)]
+            sections: [.init(title: "Labour", headers: ["Name"], rows: [["TEST Sam"]], totalRow: nil)], figures: [:]
         )
         let data = try XCTUnwrap(WeeklyReportExportBuilder.makePDF(context: context))
         let text = try XCTUnwrap(PDFDocument(data: data)?.page(at: 0)?.string)

@@ -206,6 +206,74 @@ final class SchedulePeriodTests: XCTestCase {
         XCTAssertEqual(days(TimesheetPayrollPolicy.openPayRun(present: present, listed: listed, today: today)), "2026-10-08|2026-10-15")
     }
 
+    // MARK: One day, one pay run (rulebook 1.204.0 §4.5)
+
+    /// Weeks from Monday to Sunday, made half months on 10 February 2026.
+    private func weeksMadeHalfMonths() throws -> OrganizationInvoicingSettings {
+        var before = OrganizationInvoicingSettings.default
+        before.paymentRunMode = .recurringTimeframe
+        before.recurringRunStartDay = .monday
+        before.recurringRunEndDay = .sunday
+        var halves = before
+        halves.paymentRunMode = .dateRanges
+        halves.paymentRunDateRanges = [PaymentRunDateRange(startDay: 1, endDay: 15), PaymentRunDateRange(startDay: 16, endDay: 31)]
+        halves.paymentRunHistory = try XCTUnwrap(CanonicalBusinessEngine.paymentRunHistoryAfterChange(
+            previous: before.paymentRunWindow(), next: halves.paymentRunWindow(), existingHistory: [], recordedAtDayKey: "2026-02-10"
+        ))
+        return halves
+    }
+
+    private func assertEveryDayOnce(_ runs: [WeekRange], line: UInt = #line) {
+        let inOrder = runs.sorted { $0.start < $1.start }
+        for (earlier, later) in zip(inOrder, inOrder.dropFirst()) {
+            XCTAssertLessThan(earlier.end, later.start, "\(days(earlier)) and \(days(later)) share a day", line: line)
+        }
+    }
+
+    /// The first run of the new setting begins on the first day no ended run of the old one holds, in the list and as the
+    /// current run, and the runs before it are the old setting's own.
+    func testAfterAChangeNoDayIsOnTwoPayRuns() throws {
+        let halves = try weeksMadeHalfMonths()
+        let changed = try day("2026-02-10")
+        let current = TimesheetPayrollPolicy.payPeriodContaining(referenceDate: changed, settings: halves)
+        XCTAssertEqual(days(current), "2026-02-09|2026-02-15", "the week to 8 February had ended")
+        let listed = TimesheetPayrollPolicy.selectablePayPeriods(settings: halves, referenceDate: changed)
+        XCTAssertEqual(listed.prefix(3).map { days($0) }, ["2026-02-09|2026-02-15", "2026-02-02|2026-02-08", "2026-01-26|2026-02-01"])
+        assertEveryDayOnce(listed)
+        XCTAssertEqual(TimesheetPayrollPolicy.previousPayPeriods(before: changed, count: 2, settings: halves).map { days($0) },
+                       ["2026-02-02|2026-02-08", "2026-01-26|2026-02-01"])
+        XCTAssertEqual(days(TimesheetPayrollPolicy.timesheetWeekRange(for: halves, referenceDate: changed)), "2026-02-02|2026-02-08")
+        XCTAssertEqual(days(TimesheetPayrollPolicy.payPeriodContaining(referenceDate: try day("2026-02-16"), settings: halves)),
+                       "2026-02-16|2026-02-28", "whole again from the next run on")
+
+        let weeks = try halfMonthsMadeWeeks()
+        XCTAssertEqual(days(TimesheetPayrollPolicy.payPeriodContaining(referenceDate: try day("2026-02-01"), settings: weeks)),
+                       "2026-02-01|2026-02-01", "the one day left between 31 January and the first whole week")
+        let weekly = TimesheetPayrollPolicy.selectablePayPeriods(settings: weeks, referenceDate: changed)
+        XCTAssertTrue(weekly.map { days($0) }.contains("2026-01-16|2026-01-31"))
+        XCTAssertFalse(weekly.map { days($0) }.contains("2026-01-26|2026-02-01"))
+        assertEveryDayOnce(weekly)
+    }
+
+    /// Somebody who had begun the sheet of the run that was going on keeps it, and it is their current one; the weeks go on
+    /// after it.
+    func testASheetThatWasBegunKeepsItsDays() throws {
+        let weeks = try halfMonthsMadeWeeks()
+        let changed = try day("2026-02-10")
+        let begun = StoredRun(startDayKey: "2026-02-01", endDayKey: "2026-02-15")
+        let listed = TimesheetPayrollPolicy.selectablePayPeriods(settings: weeks, observed: [begun], referenceDate: changed)
+        assertEveryDayOnce(listed)
+        XCTAssertEqual(listed.prefix(2).map { days($0) }, ["2026-02-01|2026-02-15", "2026-01-16|2026-01-31"])
+        let present = TimesheetPayrollPolicy.payPeriodContaining(referenceDate: changed, settings: weeks)
+        XCTAssertEqual(days(present), "2026-02-09|2026-02-15")
+        XCTAssertEqual(days(TimesheetPayrollPolicy.openPayRun(present: present, listed: listed, today: changed)), "2026-02-01|2026-02-15")
+
+        let later = try day("2026-02-18")
+        let next = TimesheetPayrollPolicy.selectablePayPeriods(settings: weeks, observed: [begun], referenceDate: later)
+        assertEveryDayOnce(next)
+        XCTAssertEqual(next.prefix(2).map { days($0) }, ["2026-02-16|2026-02-22", "2026-02-01|2026-02-15"])
+    }
+
     private func source(_ path: String, from first: String, to last: String) throws -> String {
         let file = try String(
             contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()

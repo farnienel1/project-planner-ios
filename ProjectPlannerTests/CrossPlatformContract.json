@@ -77112,649 +77112,2442 @@
       ]
     },
     {
-      "function": "weeklyReportSheetRows",
-      "name": "the Excel rows of an empty report",
+      "function": "weeklyReportWorkbookSheets",
+      "name": "an admin, nothing signed",
       "input": {
-        "organizationName": "Raccord",
+        "figures": {
+          "payeOvertimeRows": [],
+          "payeOvertimeTotal": 0,
+          "pricedUserIds": [
+            "u1",
+            "u2"
+          ],
+          "pricedCatalogueOperativeIds": [],
+          "organizationName": "Raccord",
+          "range": {
+            "startDayKey": "2026-11-16",
+            "endDayKey": "2026-11-22"
+          },
+          "periodText": "16 – 22 November 2026",
+          "invoicingPeriodLabel": "—",
+          "timeZone": "Europe/London",
+          "currencyCode": "GBP",
+          "warnings": [
+            {
+              "status": "Open",
+              "priority": "High",
+              "type": "Booking clash",
+              "date": "17 Nov 2026",
+              "description": "Ada Booked",
+              "detail": "Booked in two places on 17 Nov 2026: C646 Station Rd 07:30–18:00; C646 Station Rd 17:00–19:00.",
+              "forPerson": "Ada Booked"
+            },
+            {
+              "status": "Open",
+              "priority": "High",
+              "type": "Unbooked labour",
+              "date": "16 Nov 2026",
+              "description": "Pat Lee",
+              "detail": "Pat Lee is missing 8h on Monday 16 November.",
+              "forPerson": "Pat Lee"
+            },
+            {
+              "status": "Open",
+              "priority": "High",
+              "type": "Unbooked labour",
+              "date": "17 Nov 2026",
+              "description": "Pat Lee",
+              "detail": "Pat Lee is missing 8h on Tuesday 17 November.",
+              "forPerson": "Pat Lee"
+            },
+            {
+              "status": "Open",
+              "priority": "High",
+              "type": "Unbooked labour",
+              "date": "18 Nov 2026",
+              "description": "Ada Booked",
+              "detail": "Ada Booked is missing 8h on Wednesday 18 November.",
+              "forPerson": "Ada Booked"
+            },
+            {
+              "status": "Open",
+              "priority": "High",
+              "type": "Unbooked labour",
+              "date": "19 Nov 2026",
+              "description": "Pat Lee",
+              "detail": "Pat Lee is missing 8h on Thursday 19 November.",
+              "forPerson": "Pat Lee"
+            },
+            {
+              "status": "Open",
+              "priority": "High",
+              "type": "Unbooked labour",
+              "date": "20 Nov 2026",
+              "description": "Pat Lee",
+              "detail": "Pat Lee is missing 8h on Friday 20 November.",
+              "forPerson": "Pat Lee"
+            }
+          ],
+          "approvedClashes": [],
+          "projectGroups": [
+            {
+              "projectName": "Station Rd",
+              "jobNumber": "C646",
+              "rows": [
+                {
+                  "person": "Ada Booked",
+                  "trade": "Electrician",
+                  "role": "Operative",
+                  "hours": 22,
+                  "days": 2.75
+                }
+              ],
+              "projectTotal": 2.75,
+              "projectHours": 22
+            }
+          ],
+          "allProjectWorkTotal": 2.75,
+          "subContractorRows": [
+            {
+              "projectName": "Station Rd",
+              "jobNumber": "C646",
+              "subContractor": "Steele Roofing",
+              "people": "Sam Steele",
+              "type": "Roofer",
+              "time": "AM",
+              "days": 0.5
+            }
+          ],
+          "subContractorTotal": 0.5,
+          "annualLeaveRows": [
+            {
+              "person": "Ada Booked",
+              "role": "Operative",
+              "days": 2,
+              "type": "Approved"
+            }
+          ],
+          "annualLeaveTotal": 2,
+          "managerScheduleRows": [
+            {
+              "person": "Pat Lee",
+              "role": "Admin",
+              "location": "Office",
+              "time": "FULL DAY",
+              "hours": 8,
+              "days": 1
+            }
+          ],
+          "managerScheduleTotal": 1,
+          "priceWorkRows": [],
+          "priceWorkTotal": 0,
+          "expenseRows": [],
+          "expenseTotal": 0,
+          "paySummary": [
+            {
+              "personId": "u1",
+              "person": "Ada Booked",
+              "role": "Operative",
+              "lines": [
+                {
+                  "kind": "weekdayStandard",
+                  "payBasis": "day",
+                  "dates": "16–22 Nov",
+                  "startDayKey": "2026-11-16",
+                  "endDayKey": "2026-11-22",
+                  "line": "Weekday standard",
+                  "hours": 16,
+                  "days": 2,
+                  "daysExact": 2,
+                  "rate": 240,
+                  "rateText": "£240.00/day",
+                  "pay": 480,
+                  "isPaye": false,
+                  "source": "live",
+                  "divisor": 8,
+                  "multiplier": null
+                },
+                {
+                  "kind": "weekdayOvertime",
+                  "payBasis": "day",
+                  "dates": "16–22 Nov",
+                  "startDayKey": "2026-11-16",
+                  "endDayKey": "2026-11-22",
+                  "line": "Weekday overtime ×1.5 (4h × 1.5 = 6h)",
+                  "hours": 6,
+                  "days": 0.75,
+                  "daysExact": 0.75,
+                  "rate": 240,
+                  "rateText": "£240.00/day",
+                  "pay": 180,
+                  "isPaye": false,
+                  "source": "live",
+                  "divisor": 8,
+                  "multiplier": 1.5
+                }
+              ],
+              "personTotal": 660,
+              "personTotalLabel": null,
+              "paySubject": {
+                "id": "u1",
+                "firstName": "Ada",
+                "surname": "Booked",
+                "email": "ada@site.test",
+                "role": "operative",
+                "operativeMode": true,
+                "passwordSet": true,
+                "isActive": true,
+                "employmentType": "self_employed",
+                "payBasis": "day",
+                "dayRate": 240
+              },
+              "check": {
+                "state": "notStarted",
+                "stateLabel": "Timesheet: Not started",
+                "label": "Timesheet: Not started · no timesheet yet",
+                "tone": "neutral",
+                "invoiceTotal": null,
+                "reportTotal": null,
+                "awaitingClaims": null,
+                "matches": false,
+                "changedSinceSigned": false,
+                "partialRun": false,
+                "showingSignedFigures": false,
+                "awaitingResign": false
+              }
+            },
+            {
+              "personId": "u2",
+              "person": "Pat Lee",
+              "role": "Admin",
+              "lines": [
+                {
+                  "kind": "weekdayStandard",
+                  "payBasis": "hourly",
+                  "dates": "16–22 Nov",
+                  "startDayKey": "2026-11-16",
+                  "endDayKey": "2026-11-22",
+                  "line": "Hourly",
+                  "hours": 8,
+                  "days": 1,
+                  "daysExact": 1,
+                  "rate": 30,
+                  "rateText": "£30.00/h",
+                  "pay": 240,
+                  "isPaye": false,
+                  "source": "live",
+                  "divisor": 8,
+                  "multiplier": null
+                }
+              ],
+              "personTotal": 240,
+              "personTotalLabel": null,
+              "paySubject": {
+                "id": "u2",
+                "firstName": "Pat",
+                "surname": "Lee",
+                "email": "pat@site.test",
+                "role": "admin",
+                "adminAccess": true,
+                "passwordSet": true,
+                "isActive": true,
+                "employmentType": "self_employed",
+                "payBasis": "hourly",
+                "hourlyRate": 30
+              },
+              "check": {
+                "state": "notStarted",
+                "stateLabel": "Timesheet: Not started",
+                "label": "Timesheet: Not started · no timesheet yet",
+                "tone": "neutral",
+                "invoiceTotal": null,
+                "reportTotal": null,
+                "awaitingClaims": null,
+                "matches": false,
+                "changedSinceSigned": false,
+                "partialRun": false,
+                "showingSignedFigures": false,
+                "awaitingResign": false
+              }
+            }
+          ],
+          "grandTotal": 900,
+          "payHiddenPeople": 0,
+          "allProjectHoursTotal": 22,
+          "unmatchedLeave": []
+        },
         "periodText": "16 – 22 November 2026",
-        "invoicingPeriodLabel": "—",
-        "generatedText": "23 Nov 2026 at 09:05",
-        "sections": [
-          {
-            "key": "warnings",
-            "title": "Warnings Summary",
-            "columns": [
-              "Status",
-              "Priority",
-              "Type",
-              "Date",
-              "Description",
-              "Detail",
-              "For"
-            ],
-            "rows": [],
-            "empty": "No warnings in period",
-            "weights": [
-              0.7,
-              0.7,
-              1.1,
-              0.9,
-              1.2,
-              3.4,
-              1.2
-            ],
-            "totalRows": []
-          },
-          {
-            "key": "approvedClashes",
-            "title": "Approved clashes",
-            "columns": [
-              "Date",
-              "Priority",
-              "Type",
-              "Person",
-              "Detail"
-            ],
-            "rows": [],
-            "empty": "No clashes approved in this period",
-            "weights": [
-              0.9,
-              0.7,
-              1.1,
-              1.2,
-              4
-            ],
-            "totalRows": []
-          },
-          {
-            "key": "project",
-            "title": "Project Breakdown",
-            "columns": [
-              "Project",
-              "Job No.",
-              "Person",
-              "Trade",
-              "Role",
-              "Hours",
-              "Paid days"
-            ],
-            "rows": [],
-            "empty": "No project hours to list. PAYE people's normal days are not listed.",
-            "totalRows": []
-          },
-          {
-            "key": "allProjects",
-            "title": "All Project Work",
-            "columns": [
-              "",
-              "Hours",
-              "Paid days"
-            ],
-            "rows": [
-              [
-                "All Project Work",
-                "0h",
-                "0.00"
-              ]
-            ],
-            "empty": "No project hours to list. PAYE people's normal days are not listed.",
-            "tones": [
-              "total"
-            ],
-            "totalRows": [
-              0
-            ]
-          },
-          {
-            "key": "subContractors",
-            "title": "Sub Contractors",
-            "columns": [
-              "Project",
-              "Job No.",
-              "Sub Contractor",
-              "People",
-              "Type",
-              "Time",
-              "Days"
-            ],
-            "rows": [],
-            "empty": "No sub contractor bookings in this period",
-            "tones": [
-              "total"
-            ],
-            "totalRows": []
-          },
-          {
-            "key": "annualLeave",
-            "title": "Annual Leave",
-            "columns": [
-              "Person",
-              "Role",
-              "Days",
-              "Type"
-            ],
-            "rows": [],
-            "empty": "No annual leave in this period",
-            "tones": [
-              "total"
-            ],
-            "totalRows": []
-          },
-          {
-            "key": "managerSchedule",
-            "title": "Manager / Admin Additional Schedule",
-            "columns": [
-              "Person",
-              "Role",
-              "Location",
-              "Time",
-              "Hours",
-              "Paid days"
-            ],
-            "rows": [],
-            "empty": "No additional manager schedule in this period",
-            "tones": [
-              "total"
-            ],
-            "totalRows": []
-          },
-          {
-            "key": "payeOvertime",
-            "title": "PAYE overtime",
-            "columns": [
-              "Person",
-              "Job Number",
-              "Job",
-              "Overtime (hours × rate)"
-            ],
-            "rows": [],
-            "empty": "No PAYE overtime in this period",
-            "tones": [
-              "total"
-            ],
-            "totalRows": []
-          },
-          {
-            "key": "priceWork",
-            "title": "Price Work",
-            "columns": [
-              "Person",
-              "Title",
-              "Job Number",
-              "Date",
-              "Details",
-              "Amount"
-            ],
-            "rows": [],
-            "empty": "No price work in this period",
-            "tones": [
-              "total"
-            ],
-            "totalRows": []
-          },
-          {
-            "key": "expenses",
-            "title": "Expenses",
-            "columns": [
-              "Person",
-              "Title",
-              "Job Number",
-              "Date",
-              "Details",
-              "Amount"
-            ],
-            "rows": [],
-            "empty": "No expenses in this period",
-            "tones": [
-              "total"
-            ],
-            "totalRows": []
-          },
-          {
-            "key": "paySummary",
-            "title": "Pay Summary",
-            "columns": [
-              "Person",
-              "Role",
-              "Dates",
-              "Line",
-              "Hours",
-              "Days",
-              "Rate",
-              "Pay"
-            ],
-            "rows": [],
-            "empty": "No pay data for this period",
-            "weights": [
-              1.2,
-              0.9,
-              0.8,
-              3.4,
-              0.6,
-              0.6,
-              1,
-              1
-            ],
-            "tones": [],
-            "totalRows": []
-          }
-        ]
+        "generatedText": "23 Nov 2026 at 09:05"
       },
       "expected": [
         {
-          "cells": [
-            "PROJECT PLANNER"
+          "name": "Weekly Report",
+          "widths": [
+            32,
+            15,
+            28,
+            40,
+            24,
+            13,
+            11,
+            16,
+            20
           ],
-          "bold": false
+          "rows": [
+            {
+              "style": "brand",
+              "cells": [
+                "Raccord"
+              ]
+            },
+            {
+              "style": "title",
+              "cells": [
+                "WEEKLY REPORT"
+              ]
+            },
+            {
+              "style": "meta",
+              "cells": [
+                "Period",
+                "16 – 22 November 2026"
+              ]
+            },
+            {
+              "style": "meta",
+              "cells": [
+                "Invoicing period",
+                "—"
+              ]
+            },
+            {
+              "style": "meta",
+              "cells": [
+                "Generated",
+                "23 Nov 2026 at 09:05"
+              ]
+            },
+            {
+              "style": "meta",
+              "cells": [
+                "Warnings",
+                "6, listed on the sheet \"Warnings\""
+              ]
+            },
+            {
+              "style": "blank",
+              "cells": []
+            },
+            {
+              "style": "heading",
+              "cells": [
+                "Project Breakdown — Station Rd"
+              ]
+            },
+            {
+              "style": "columns",
+              "cells": [
+                "Project",
+                "Job No.",
+                "Person",
+                "Trade",
+                "Role",
+                "Hours",
+                "Paid days",
+                "",
+                ""
+              ]
+            },
+            {
+              "style": "row",
+              "cells": [
+                "Station Rd",
+                "C646",
+                "Ada Booked",
+                "Electrician",
+                "Operative",
+                {
+                  "value": 22,
+                  "format": "hours"
+                },
+                {
+                  "value": 2.75,
+                  "format": "days"
+                },
+                "",
+                ""
+              ]
+            },
+            {
+              "style": "total",
+              "cells": [
+                "Project Total",
+                "",
+                "",
+                "",
+                "",
+                {
+                  "value": 22,
+                  "format": "hours"
+                },
+                {
+                  "value": 2.75,
+                  "format": "days"
+                },
+                "",
+                ""
+              ]
+            },
+            {
+              "style": "blank",
+              "cells": []
+            },
+            {
+              "style": "grandTotal",
+              "cells": [
+                "All Project Work",
+                "",
+                "",
+                "",
+                "",
+                {
+                  "value": 22,
+                  "format": "hours"
+                },
+                {
+                  "value": 2.75,
+                  "format": "days"
+                },
+                "",
+                ""
+              ]
+            },
+            {
+              "style": "blank",
+              "cells": []
+            },
+            {
+              "style": "heading",
+              "cells": [
+                "Sub Contractors"
+              ]
+            },
+            {
+              "style": "columns",
+              "cells": [
+                "Project",
+                "Job No.",
+                "Sub Contractor",
+                "People",
+                "Type",
+                "Time",
+                "Days",
+                "",
+                ""
+              ]
+            },
+            {
+              "style": "row",
+              "cells": [
+                "Station Rd",
+                "C646",
+                "Steele Roofing",
+                "Sam Steele",
+                "Roofer",
+                "AM",
+                {
+                  "value": 0.5,
+                  "format": "days"
+                },
+                "",
+                ""
+              ]
+            },
+            {
+              "style": "total",
+              "cells": [
+                "Sub Contractor total",
+                "",
+                "",
+                "",
+                "",
+                "",
+                {
+                  "value": 0.5,
+                  "format": "days"
+                },
+                "",
+                ""
+              ]
+            },
+            {
+              "style": "blank",
+              "cells": []
+            },
+            {
+              "style": "heading",
+              "cells": [
+                "Annual Leave"
+              ]
+            },
+            {
+              "style": "columns",
+              "cells": [
+                "Person",
+                "Role",
+                "Type",
+                "",
+                "",
+                "",
+                "Days",
+                "",
+                ""
+              ]
+            },
+            {
+              "style": "row",
+              "cells": [
+                "Ada Booked",
+                "Operative",
+                "Approved",
+                "",
+                "",
+                "",
+                {
+                  "value": 2,
+                  "format": "days"
+                },
+                "",
+                ""
+              ]
+            },
+            {
+              "style": "total",
+              "cells": [
+                "Annual Leave Total",
+                "",
+                "",
+                "",
+                "",
+                "",
+                {
+                  "value": 2,
+                  "format": "days"
+                },
+                "",
+                ""
+              ]
+            },
+            {
+              "style": "blank",
+              "cells": []
+            },
+            {
+              "style": "heading",
+              "cells": [
+                "Manager / Admin Additional Schedule"
+              ]
+            },
+            {
+              "style": "columns",
+              "cells": [
+                "Person",
+                "Role",
+                "Location",
+                "Time",
+                "",
+                "Hours",
+                "Paid days",
+                "",
+                ""
+              ]
+            },
+            {
+              "style": "row",
+              "cells": [
+                "Pat Lee",
+                "Admin",
+                "Office",
+                "FULL DAY",
+                "",
+                {
+                  "value": 8,
+                  "format": "hours"
+                },
+                {
+                  "value": 1,
+                  "format": "days"
+                },
+                "",
+                ""
+              ]
+            },
+            {
+              "style": "total",
+              "cells": [
+                "Total",
+                "",
+                "",
+                "",
+                "",
+                {
+                  "value": 8,
+                  "format": "hours"
+                },
+                {
+                  "value": 1,
+                  "format": "days"
+                },
+                "",
+                ""
+              ]
+            },
+            {
+              "style": "blank",
+              "cells": []
+            },
+            {
+              "style": "heading",
+              "cells": [
+                "PAYE overtime"
+              ]
+            },
+            {
+              "style": "empty",
+              "cells": [
+                "No PAYE overtime in this period"
+              ]
+            },
+            {
+              "style": "blank",
+              "cells": []
+            },
+            {
+              "style": "heading",
+              "cells": [
+                "Price Work"
+              ]
+            },
+            {
+              "style": "empty",
+              "cells": [
+                "No price work in this period"
+              ]
+            },
+            {
+              "style": "blank",
+              "cells": []
+            },
+            {
+              "style": "heading",
+              "cells": [
+                "Expenses"
+              ]
+            },
+            {
+              "style": "empty",
+              "cells": [
+                "No expenses in this period"
+              ]
+            },
+            {
+              "style": "blank",
+              "cells": []
+            },
+            {
+              "style": "heading",
+              "cells": [
+                "Pay Summary — Ada Booked"
+              ]
+            },
+            {
+              "style": "columns",
+              "cells": [
+                "Person",
+                "Role",
+                "Dates",
+                "Line",
+                "",
+                "Hours",
+                "Days",
+                "Rate",
+                "Pay"
+              ]
+            },
+            {
+              "style": "row",
+              "cells": [
+                "Ada Booked",
+                "Operative",
+                "16–22 Nov",
+                "Weekday standard",
+                "",
+                {
+                  "value": 16,
+                  "format": "hours"
+                },
+                {
+                  "value": 2,
+                  "format": "days"
+                },
+                {
+                  "text": "£240.00/day",
+                  "tone": "right"
+                },
+                {
+                  "value": 480,
+                  "format": "money"
+                }
+              ]
+            },
+            {
+              "style": "row",
+              "cells": [
+                "Ada Booked",
+                "Operative",
+                "16–22 Nov",
+                "Weekday overtime ×1.5 (4h × 1.5 = 6h)",
+                "",
+                {
+                  "value": 6,
+                  "format": "hours"
+                },
+                {
+                  "value": 0.75,
+                  "format": "days"
+                },
+                {
+                  "text": "£240.00/day",
+                  "tone": "right"
+                },
+                {
+                  "value": 180,
+                  "format": "money"
+                }
+              ]
+            },
+            {
+              "style": "total",
+              "cells": [
+                "Ada Booked total",
+                "",
+                "",
+                "",
+                "",
+                {
+                  "value": 22,
+                  "format": "hours"
+                },
+                {
+                  "value": 2.75,
+                  "format": "days"
+                },
+                "",
+                {
+                  "value": 660,
+                  "format": "money"
+                }
+              ]
+            },
+            {
+              "style": "check",
+              "cells": [
+                "Timesheet: Not started · no timesheet yet",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                ""
+              ]
+            },
+            {
+              "style": "blank",
+              "cells": []
+            },
+            {
+              "style": "heading",
+              "cells": [
+                "Pay Summary — Pat Lee"
+              ]
+            },
+            {
+              "style": "columns",
+              "cells": [
+                "Person",
+                "Role",
+                "Dates",
+                "Line",
+                "",
+                "Hours",
+                "Days",
+                "Rate",
+                "Pay"
+              ]
+            },
+            {
+              "style": "row",
+              "cells": [
+                "Pat Lee",
+                "Admin",
+                "16–22 Nov",
+                "Hourly",
+                "",
+                {
+                  "value": 8,
+                  "format": "hours"
+                },
+                {
+                  "value": 1,
+                  "format": "days"
+                },
+                {
+                  "text": "£30.00/h",
+                  "tone": "right"
+                },
+                {
+                  "value": 240,
+                  "format": "money"
+                }
+              ]
+            },
+            {
+              "style": "total",
+              "cells": [
+                "Pat Lee total",
+                "",
+                "",
+                "",
+                "",
+                {
+                  "value": 8,
+                  "format": "hours"
+                },
+                {
+                  "value": 1,
+                  "format": "days"
+                },
+                "",
+                {
+                  "value": 240,
+                  "format": "money"
+                }
+              ]
+            },
+            {
+              "style": "check",
+              "cells": [
+                "Timesheet: Not started · no timesheet yet",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                ""
+              ]
+            },
+            {
+              "style": "blank",
+              "cells": []
+            },
+            {
+              "style": "grandTotal",
+              "cells": [
+                "Grand Total",
+                "",
+                "",
+                "",
+                "",
+                {
+                  "value": 30,
+                  "format": "hours"
+                },
+                {
+                  "value": 3.75,
+                  "format": "days"
+                },
+                "",
+                {
+                  "value": 900,
+                  "format": "money"
+                }
+              ]
+            },
+            {
+              "style": "note",
+              "cells": [
+                "Days are rounded; Pay is worked out from the exact hours."
+              ]
+            }
+          ]
         },
         {
-          "cells": [
-            "Raccord"
+          "name": "Warnings",
+          "widths": [
+            18,
+            12,
+            24,
+            15,
+            28,
+            72,
+            28
           ],
-          "bold": false
-        },
-        {
-          "cells": [
-            "WEEKLY REPORT"
-          ],
-          "bold": false
-        },
-        {
-          "cells": [
-            "Period",
-            "16 – 22 November 2026"
-          ],
-          "bold": false
-        },
-        {
-          "cells": [
-            "Invoicing period",
-            "—"
-          ],
-          "bold": false
-        },
-        {
-          "cells": [
-            "Generated",
-            "23 Nov 2026 at 09:05"
-          ],
-          "bold": false
-        },
-        {
-          "cells": [
-            ""
-          ],
-          "bold": false
-        },
-        {
-          "cells": [
-            "Warnings Summary"
-          ],
-          "bold": false
-        },
-        {
-          "cells": [
-            "Status",
-            "Priority",
-            "Type",
-            "Date",
-            "Description",
-            "Detail",
-            "For"
-          ],
-          "bold": false
-        },
-        {
-          "cells": [
-            "No warnings in period",
-            "",
-            "",
-            "",
-            "",
-            "",
-            ""
-          ],
-          "bold": false
-        },
-        {
-          "cells": [
-            ""
-          ],
-          "bold": false
-        },
-        {
-          "cells": [
-            "Approved clashes"
-          ],
-          "bold": false
-        },
-        {
-          "cells": [
-            "Date",
-            "Priority",
-            "Type",
-            "Person",
-            "Detail"
-          ],
-          "bold": false
-        },
-        {
-          "cells": [
-            "No clashes approved in this period",
-            "",
-            "",
-            "",
-            ""
-          ],
-          "bold": false
-        },
-        {
-          "cells": [
-            ""
-          ],
-          "bold": false
-        },
-        {
-          "cells": [
-            "Project Breakdown"
-          ],
-          "bold": false
-        },
-        {
-          "cells": [
-            "Project",
-            "Job No.",
-            "Person",
-            "Trade",
-            "Role",
-            "Hours",
-            "Paid days"
-          ],
-          "bold": false
-        },
-        {
-          "cells": [
-            "No project hours to list. PAYE people's normal days are not listed.",
-            "",
-            "",
-            "",
-            "",
-            "",
-            ""
-          ],
-          "bold": false
-        },
-        {
-          "cells": [
-            ""
-          ],
-          "bold": false
-        },
-        {
-          "cells": [
-            "All Project Work"
-          ],
-          "bold": false
-        },
-        {
-          "cells": [
-            "",
-            "Hours",
-            "Paid days"
-          ],
-          "bold": false
-        },
-        {
-          "cells": [
-            "All Project Work",
-            "0h",
-            "0.00"
-          ],
-          "bold": true
-        },
-        {
-          "cells": [
-            ""
-          ],
-          "bold": false
-        },
-        {
-          "cells": [
-            "Sub Contractors"
-          ],
-          "bold": false
-        },
-        {
-          "cells": [
-            "Project",
-            "Job No.",
-            "Sub Contractor",
-            "People",
-            "Type",
-            "Time",
-            "Days"
-          ],
-          "bold": false
-        },
-        {
-          "cells": [
-            "No sub contractor bookings in this period",
-            "",
-            "",
-            "",
-            "",
-            "",
-            ""
-          ],
-          "bold": false
-        },
-        {
-          "cells": [
-            ""
-          ],
-          "bold": false
-        },
-        {
-          "cells": [
-            "Annual Leave"
-          ],
-          "bold": false
-        },
-        {
-          "cells": [
-            "Person",
-            "Role",
-            "Days",
-            "Type"
-          ],
-          "bold": false
-        },
-        {
-          "cells": [
-            "No annual leave in this period",
-            "",
-            "",
-            ""
-          ],
-          "bold": false
-        },
-        {
-          "cells": [
-            ""
-          ],
-          "bold": false
-        },
-        {
-          "cells": [
-            "Manager / Admin Additional Schedule"
-          ],
-          "bold": false
-        },
-        {
-          "cells": [
-            "Person",
-            "Role",
-            "Location",
-            "Time",
-            "Hours",
-            "Paid days"
-          ],
-          "bold": false
-        },
-        {
-          "cells": [
-            "No additional manager schedule in this period",
-            "",
-            "",
-            "",
-            "",
-            ""
-          ],
-          "bold": false
-        },
-        {
-          "cells": [
-            ""
-          ],
-          "bold": false
-        },
-        {
-          "cells": [
-            "PAYE overtime"
-          ],
-          "bold": false
-        },
-        {
-          "cells": [
-            "Person",
-            "Job Number",
-            "Job",
-            "Overtime (hours × rate)"
-          ],
-          "bold": false
-        },
-        {
-          "cells": [
-            "No PAYE overtime in this period",
-            "",
-            "",
-            ""
-          ],
-          "bold": false
-        },
-        {
-          "cells": [
-            ""
-          ],
-          "bold": false
-        },
-        {
-          "cells": [
-            "Price Work"
-          ],
-          "bold": false
-        },
-        {
-          "cells": [
-            "Person",
-            "Title",
-            "Job Number",
-            "Date",
-            "Details",
-            "Amount"
-          ],
-          "bold": false
-        },
-        {
-          "cells": [
-            "No price work in this period",
-            "",
-            "",
-            "",
-            "",
-            ""
-          ],
-          "bold": false
-        },
-        {
-          "cells": [
-            ""
-          ],
-          "bold": false
-        },
-        {
-          "cells": [
-            "Expenses"
-          ],
-          "bold": false
-        },
-        {
-          "cells": [
-            "Person",
-            "Title",
-            "Job Number",
-            "Date",
-            "Details",
-            "Amount"
-          ],
-          "bold": false
-        },
-        {
-          "cells": [
-            "No expenses in this period",
-            "",
-            "",
-            "",
-            "",
-            ""
-          ],
-          "bold": false
-        },
-        {
-          "cells": [
-            ""
-          ],
-          "bold": false
-        },
-        {
-          "cells": [
-            "Pay Summary"
-          ],
-          "bold": false
-        },
-        {
-          "cells": [
-            "Person",
-            "Role",
-            "Dates",
-            "Line",
-            "Hours",
-            "Days",
-            "Rate",
-            "Pay"
-          ],
-          "bold": false
-        },
-        {
-          "cells": [
-            "No pay data for this period",
-            "",
-            "",
-            "",
-            "",
-            "",
-            "",
-            ""
-          ],
-          "bold": false
-        },
-        {
-          "cells": [
-            ""
-          ],
-          "bold": false
+          "rows": [
+            {
+              "style": "brand",
+              "cells": [
+                "Raccord"
+              ]
+            },
+            {
+              "style": "title",
+              "cells": [
+                "WEEKLY REPORT"
+              ]
+            },
+            {
+              "style": "meta",
+              "cells": [
+                "Period",
+                "16 – 22 November 2026"
+              ]
+            },
+            {
+              "style": "meta",
+              "cells": [
+                "Invoicing period",
+                "—"
+              ]
+            },
+            {
+              "style": "meta",
+              "cells": [
+                "Generated",
+                "23 Nov 2026 at 09:05"
+              ]
+            },
+            {
+              "style": "blank",
+              "cells": []
+            },
+            {
+              "style": "heading",
+              "cells": [
+                "Warnings Summary"
+              ]
+            },
+            {
+              "style": "columns",
+              "cells": [
+                "Status",
+                "Priority",
+                "Type",
+                "Date",
+                "Description",
+                "Detail",
+                "For"
+              ]
+            },
+            {
+              "style": "row",
+              "cells": [
+                "Open",
+                "High",
+                "Booking clash",
+                "17 Nov 2026",
+                "Ada Booked",
+                {
+                  "text": "Booked in two places on 17 Nov 2026: C646 Station Rd 07:30–18:00; C646 Station Rd 17:00–19:00.",
+                  "wrap": true
+                },
+                "Ada Booked"
+              ]
+            },
+            {
+              "style": "row",
+              "cells": [
+                "Open",
+                "High",
+                "Unbooked labour",
+                "16 Nov 2026",
+                "Pat Lee",
+                "Pat Lee is missing 8h on Monday 16 November.",
+                "Pat Lee"
+              ]
+            },
+            {
+              "style": "row",
+              "cells": [
+                "Open",
+                "High",
+                "Unbooked labour",
+                "17 Nov 2026",
+                "Pat Lee",
+                "Pat Lee is missing 8h on Tuesday 17 November.",
+                "Pat Lee"
+              ]
+            },
+            {
+              "style": "row",
+              "cells": [
+                "Open",
+                "High",
+                "Unbooked labour",
+                "18 Nov 2026",
+                "Ada Booked",
+                "Ada Booked is missing 8h on Wednesday 18 November.",
+                "Ada Booked"
+              ]
+            },
+            {
+              "style": "row",
+              "cells": [
+                "Open",
+                "High",
+                "Unbooked labour",
+                "19 Nov 2026",
+                "Pat Lee",
+                "Pat Lee is missing 8h on Thursday 19 November.",
+                "Pat Lee"
+              ]
+            },
+            {
+              "style": "row",
+              "cells": [
+                "Open",
+                "High",
+                "Unbooked labour",
+                "20 Nov 2026",
+                "Pat Lee",
+                "Pat Lee is missing 8h on Friday 20 November.",
+                "Pat Lee"
+              ]
+            },
+            {
+              "style": "blank",
+              "cells": []
+            },
+            {
+              "style": "heading",
+              "cells": [
+                "Approved clashes"
+              ]
+            },
+            {
+              "style": "empty",
+              "cells": [
+                "No clashes approved in this period"
+              ]
+            },
+            {
+              "style": "blank",
+              "cells": []
+            }
+          ]
         }
       ]
+    },
+    {
+      "function": "weeklyReportWorkbookSheets",
+      "name": "the clash approved",
+      "input": {
+        "figures": {
+          "payeOvertimeRows": [],
+          "payeOvertimeTotal": 0,
+          "pricedUserIds": [
+            "u1",
+            "u2"
+          ],
+          "pricedCatalogueOperativeIds": [],
+          "organizationName": "Raccord",
+          "range": {
+            "startDayKey": "2026-11-16",
+            "endDayKey": "2026-11-22"
+          },
+          "periodText": "16 – 22 November 2026",
+          "invoicingPeriodLabel": "—",
+          "timeZone": "Europe/London",
+          "currencyCode": "GBP",
+          "warnings": [
+            {
+              "status": "Open",
+              "priority": "High",
+              "type": "Unbooked labour",
+              "date": "16 Nov 2026",
+              "description": "Pat Lee",
+              "detail": "Pat Lee is missing 8h on Monday 16 November.",
+              "forPerson": "Pat Lee"
+            },
+            {
+              "status": "Open",
+              "priority": "High",
+              "type": "Unbooked labour",
+              "date": "17 Nov 2026",
+              "description": "Pat Lee",
+              "detail": "Pat Lee is missing 8h on Tuesday 17 November.",
+              "forPerson": "Pat Lee"
+            },
+            {
+              "status": "Open",
+              "priority": "High",
+              "type": "Unbooked labour",
+              "date": "18 Nov 2026",
+              "description": "Ada Booked",
+              "detail": "Ada Booked is missing 8h on Wednesday 18 November.",
+              "forPerson": "Ada Booked"
+            },
+            {
+              "status": "Open",
+              "priority": "High",
+              "type": "Unbooked labour",
+              "date": "19 Nov 2026",
+              "description": "Pat Lee",
+              "detail": "Pat Lee is missing 8h on Thursday 19 November.",
+              "forPerson": "Pat Lee"
+            },
+            {
+              "status": "Open",
+              "priority": "High",
+              "type": "Unbooked labour",
+              "date": "20 Nov 2026",
+              "description": "Pat Lee",
+              "detail": "Pat Lee is missing 8h on Friday 20 November.",
+              "forPerson": "Pat Lee"
+            }
+          ],
+          "approvedClashes": [
+            {
+              "pairs": [
+                {
+                  "bookingAId": "b2",
+                  "bookingBId": "b3"
+                }
+              ],
+              "dayKey": "2026-11-17",
+              "date": "17 Nov 2026",
+              "priority": "High",
+              "type": "Booking clash",
+              "person": "Ada Booked",
+              "detail": "Booked in two places on 17 Nov 2026: C646 Station Rd 07:30–18:00; C646 Station Rd 17:00–19:00.",
+              "bookingAId": "b2",
+              "bookingBId": "b3",
+              "resolutionKey": "b2|b3"
+            }
+          ],
+          "projectGroups": [
+            {
+              "projectName": "Station Rd",
+              "jobNumber": "C646",
+              "rows": [
+                {
+                  "person": "Ada Booked",
+                  "trade": "Electrician",
+                  "role": "Operative",
+                  "hours": 22,
+                  "days": 2.75
+                }
+              ],
+              "projectTotal": 2.75,
+              "projectHours": 22
+            }
+          ],
+          "allProjectWorkTotal": 2.75,
+          "subContractorRows": [
+            {
+              "projectName": "Station Rd",
+              "jobNumber": "C646",
+              "subContractor": "Steele Roofing",
+              "people": "Sam Steele",
+              "type": "Roofer",
+              "time": "AM",
+              "days": 0.5
+            }
+          ],
+          "subContractorTotal": 0.5,
+          "annualLeaveRows": [
+            {
+              "person": "Ada Booked",
+              "role": "Operative",
+              "days": 2,
+              "type": "Approved"
+            }
+          ],
+          "annualLeaveTotal": 2,
+          "managerScheduleRows": [
+            {
+              "person": "Pat Lee",
+              "role": "Admin",
+              "location": "Office",
+              "time": "FULL DAY",
+              "hours": 8,
+              "days": 1
+            }
+          ],
+          "managerScheduleTotal": 1,
+          "priceWorkRows": [],
+          "priceWorkTotal": 0,
+          "expenseRows": [],
+          "expenseTotal": 0,
+          "paySummary": [
+            {
+              "personId": "u1",
+              "person": "Ada Booked",
+              "role": "Operative",
+              "lines": [
+                {
+                  "kind": "weekdayStandard",
+                  "payBasis": "day",
+                  "dates": "16–22 Nov",
+                  "startDayKey": "2026-11-16",
+                  "endDayKey": "2026-11-22",
+                  "line": "Weekday standard",
+                  "hours": 16,
+                  "days": 2,
+                  "daysExact": 2,
+                  "rate": 240,
+                  "rateText": "£240.00/day",
+                  "pay": 480,
+                  "isPaye": false,
+                  "source": "live",
+                  "divisor": 8,
+                  "multiplier": null
+                },
+                {
+                  "kind": "weekdayOvertime",
+                  "payBasis": "day",
+                  "dates": "16–22 Nov",
+                  "startDayKey": "2026-11-16",
+                  "endDayKey": "2026-11-22",
+                  "line": "Weekday overtime ×1.5 (4h × 1.5 = 6h)",
+                  "hours": 6,
+                  "days": 0.75,
+                  "daysExact": 0.75,
+                  "rate": 240,
+                  "rateText": "£240.00/day",
+                  "pay": 180,
+                  "isPaye": false,
+                  "source": "live",
+                  "divisor": 8,
+                  "multiplier": 1.5
+                }
+              ],
+              "personTotal": 660,
+              "personTotalLabel": null,
+              "paySubject": {
+                "id": "u1",
+                "firstName": "Ada",
+                "surname": "Booked",
+                "email": "ada@site.test",
+                "role": "operative",
+                "operativeMode": true,
+                "passwordSet": true,
+                "isActive": true,
+                "employmentType": "self_employed",
+                "payBasis": "day",
+                "dayRate": 240
+              },
+              "check": {
+                "state": "notStarted",
+                "stateLabel": "Timesheet: Not started",
+                "label": "Timesheet: Not started · no timesheet yet",
+                "tone": "neutral",
+                "invoiceTotal": null,
+                "reportTotal": null,
+                "awaitingClaims": null,
+                "matches": false,
+                "changedSinceSigned": false,
+                "partialRun": false,
+                "showingSignedFigures": false,
+                "awaitingResign": false
+              }
+            },
+            {
+              "personId": "u2",
+              "person": "Pat Lee",
+              "role": "Admin",
+              "lines": [
+                {
+                  "kind": "weekdayStandard",
+                  "payBasis": "hourly",
+                  "dates": "16–22 Nov",
+                  "startDayKey": "2026-11-16",
+                  "endDayKey": "2026-11-22",
+                  "line": "Hourly",
+                  "hours": 8,
+                  "days": 1,
+                  "daysExact": 1,
+                  "rate": 30,
+                  "rateText": "£30.00/h",
+                  "pay": 240,
+                  "isPaye": false,
+                  "source": "live",
+                  "divisor": 8,
+                  "multiplier": null
+                }
+              ],
+              "personTotal": 240,
+              "personTotalLabel": null,
+              "paySubject": {
+                "id": "u2",
+                "firstName": "Pat",
+                "surname": "Lee",
+                "email": "pat@site.test",
+                "role": "admin",
+                "adminAccess": true,
+                "passwordSet": true,
+                "isActive": true,
+                "employmentType": "self_employed",
+                "payBasis": "hourly",
+                "hourlyRate": 30
+              },
+              "check": {
+                "state": "notStarted",
+                "stateLabel": "Timesheet: Not started",
+                "label": "Timesheet: Not started · no timesheet yet",
+                "tone": "neutral",
+                "invoiceTotal": null,
+                "reportTotal": null,
+                "awaitingClaims": null,
+                "matches": false,
+                "changedSinceSigned": false,
+                "partialRun": false,
+                "showingSignedFigures": false,
+                "awaitingResign": false
+              }
+            }
+          ],
+          "grandTotal": 900,
+          "payHiddenPeople": 0,
+          "allProjectHoursTotal": 22,
+          "unmatchedLeave": []
+        },
+        "periodText": "16 – 22 November 2026",
+        "generatedText": "23 Nov 2026 at 09:05"
+      },
+      "expected": [
+        {
+          "name": "Weekly Report",
+          "widths": [
+            32,
+            15,
+            28,
+            40,
+            24,
+            13,
+            11,
+            16,
+            20
+          ],
+          "rows": [
+            {
+              "style": "brand",
+              "cells": [
+                "Raccord"
+              ]
+            },
+            {
+              "style": "title",
+              "cells": [
+                "WEEKLY REPORT"
+              ]
+            },
+            {
+              "style": "meta",
+              "cells": [
+                "Period",
+                "16 – 22 November 2026"
+              ]
+            },
+            {
+              "style": "meta",
+              "cells": [
+                "Invoicing period",
+                "—"
+              ]
+            },
+            {
+              "style": "meta",
+              "cells": [
+                "Generated",
+                "23 Nov 2026 at 09:05"
+              ]
+            },
+            {
+              "style": "meta",
+              "cells": [
+                "Warnings",
+                "5, listed on the sheet \"Warnings\""
+              ]
+            },
+            {
+              "style": "blank",
+              "cells": []
+            },
+            {
+              "style": "heading",
+              "cells": [
+                "Project Breakdown — Station Rd"
+              ]
+            },
+            {
+              "style": "columns",
+              "cells": [
+                "Project",
+                "Job No.",
+                "Person",
+                "Trade",
+                "Role",
+                "Hours",
+                "Paid days",
+                "",
+                ""
+              ]
+            },
+            {
+              "style": "row",
+              "cells": [
+                "Station Rd",
+                "C646",
+                "Ada Booked",
+                "Electrician",
+                "Operative",
+                {
+                  "value": 22,
+                  "format": "hours"
+                },
+                {
+                  "value": 2.75,
+                  "format": "days"
+                },
+                "",
+                ""
+              ]
+            },
+            {
+              "style": "total",
+              "cells": [
+                "Project Total",
+                "",
+                "",
+                "",
+                "",
+                {
+                  "value": 22,
+                  "format": "hours"
+                },
+                {
+                  "value": 2.75,
+                  "format": "days"
+                },
+                "",
+                ""
+              ]
+            },
+            {
+              "style": "blank",
+              "cells": []
+            },
+            {
+              "style": "grandTotal",
+              "cells": [
+                "All Project Work",
+                "",
+                "",
+                "",
+                "",
+                {
+                  "value": 22,
+                  "format": "hours"
+                },
+                {
+                  "value": 2.75,
+                  "format": "days"
+                },
+                "",
+                ""
+              ]
+            },
+            {
+              "style": "blank",
+              "cells": []
+            },
+            {
+              "style": "heading",
+              "cells": [
+                "Sub Contractors"
+              ]
+            },
+            {
+              "style": "columns",
+              "cells": [
+                "Project",
+                "Job No.",
+                "Sub Contractor",
+                "People",
+                "Type",
+                "Time",
+                "Days",
+                "",
+                ""
+              ]
+            },
+            {
+              "style": "row",
+              "cells": [
+                "Station Rd",
+                "C646",
+                "Steele Roofing",
+                "Sam Steele",
+                "Roofer",
+                "AM",
+                {
+                  "value": 0.5,
+                  "format": "days"
+                },
+                "",
+                ""
+              ]
+            },
+            {
+              "style": "total",
+              "cells": [
+                "Sub Contractor total",
+                "",
+                "",
+                "",
+                "",
+                "",
+                {
+                  "value": 0.5,
+                  "format": "days"
+                },
+                "",
+                ""
+              ]
+            },
+            {
+              "style": "blank",
+              "cells": []
+            },
+            {
+              "style": "heading",
+              "cells": [
+                "Annual Leave"
+              ]
+            },
+            {
+              "style": "columns",
+              "cells": [
+                "Person",
+                "Role",
+                "Type",
+                "",
+                "",
+                "",
+                "Days",
+                "",
+                ""
+              ]
+            },
+            {
+              "style": "row",
+              "cells": [
+                "Ada Booked",
+                "Operative",
+                "Approved",
+                "",
+                "",
+                "",
+                {
+                  "value": 2,
+                  "format": "days"
+                },
+                "",
+                ""
+              ]
+            },
+            {
+              "style": "total",
+              "cells": [
+                "Annual Leave Total",
+                "",
+                "",
+                "",
+                "",
+                "",
+                {
+                  "value": 2,
+                  "format": "days"
+                },
+                "",
+                ""
+              ]
+            },
+            {
+              "style": "blank",
+              "cells": []
+            },
+            {
+              "style": "heading",
+              "cells": [
+                "Manager / Admin Additional Schedule"
+              ]
+            },
+            {
+              "style": "columns",
+              "cells": [
+                "Person",
+                "Role",
+                "Location",
+                "Time",
+                "",
+                "Hours",
+                "Paid days",
+                "",
+                ""
+              ]
+            },
+            {
+              "style": "row",
+              "cells": [
+                "Pat Lee",
+                "Admin",
+                "Office",
+                "FULL DAY",
+                "",
+                {
+                  "value": 8,
+                  "format": "hours"
+                },
+                {
+                  "value": 1,
+                  "format": "days"
+                },
+                "",
+                ""
+              ]
+            },
+            {
+              "style": "total",
+              "cells": [
+                "Total",
+                "",
+                "",
+                "",
+                "",
+                {
+                  "value": 8,
+                  "format": "hours"
+                },
+                {
+                  "value": 1,
+                  "format": "days"
+                },
+                "",
+                ""
+              ]
+            },
+            {
+              "style": "blank",
+              "cells": []
+            },
+            {
+              "style": "heading",
+              "cells": [
+                "PAYE overtime"
+              ]
+            },
+            {
+              "style": "empty",
+              "cells": [
+                "No PAYE overtime in this period"
+              ]
+            },
+            {
+              "style": "blank",
+              "cells": []
+            },
+            {
+              "style": "heading",
+              "cells": [
+                "Price Work"
+              ]
+            },
+            {
+              "style": "empty",
+              "cells": [
+                "No price work in this period"
+              ]
+            },
+            {
+              "style": "blank",
+              "cells": []
+            },
+            {
+              "style": "heading",
+              "cells": [
+                "Expenses"
+              ]
+            },
+            {
+              "style": "empty",
+              "cells": [
+                "No expenses in this period"
+              ]
+            },
+            {
+              "style": "blank",
+              "cells": []
+            },
+            {
+              "style": "heading",
+              "cells": [
+                "Pay Summary — Ada Booked"
+              ]
+            },
+            {
+              "style": "columns",
+              "cells": [
+                "Person",
+                "Role",
+                "Dates",
+                "Line",
+                "",
+                "Hours",
+                "Days",
+                "Rate",
+                "Pay"
+              ]
+            },
+            {
+              "style": "row",
+              "cells": [
+                "Ada Booked",
+                "Operative",
+                "16–22 Nov",
+                "Weekday standard",
+                "",
+                {
+                  "value": 16,
+                  "format": "hours"
+                },
+                {
+                  "value": 2,
+                  "format": "days"
+                },
+                {
+                  "text": "£240.00/day",
+                  "tone": "right"
+                },
+                {
+                  "value": 480,
+                  "format": "money"
+                }
+              ]
+            },
+            {
+              "style": "row",
+              "cells": [
+                "Ada Booked",
+                "Operative",
+                "16–22 Nov",
+                "Weekday overtime ×1.5 (4h × 1.5 = 6h)",
+                "",
+                {
+                  "value": 6,
+                  "format": "hours"
+                },
+                {
+                  "value": 0.75,
+                  "format": "days"
+                },
+                {
+                  "text": "£240.00/day",
+                  "tone": "right"
+                },
+                {
+                  "value": 180,
+                  "format": "money"
+                }
+              ]
+            },
+            {
+              "style": "total",
+              "cells": [
+                "Ada Booked total",
+                "",
+                "",
+                "",
+                "",
+                {
+                  "value": 22,
+                  "format": "hours"
+                },
+                {
+                  "value": 2.75,
+                  "format": "days"
+                },
+                "",
+                {
+                  "value": 660,
+                  "format": "money"
+                }
+              ]
+            },
+            {
+              "style": "check",
+              "cells": [
+                "Timesheet: Not started · no timesheet yet",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                ""
+              ]
+            },
+            {
+              "style": "blank",
+              "cells": []
+            },
+            {
+              "style": "heading",
+              "cells": [
+                "Pay Summary — Pat Lee"
+              ]
+            },
+            {
+              "style": "columns",
+              "cells": [
+                "Person",
+                "Role",
+                "Dates",
+                "Line",
+                "",
+                "Hours",
+                "Days",
+                "Rate",
+                "Pay"
+              ]
+            },
+            {
+              "style": "row",
+              "cells": [
+                "Pat Lee",
+                "Admin",
+                "16–22 Nov",
+                "Hourly",
+                "",
+                {
+                  "value": 8,
+                  "format": "hours"
+                },
+                {
+                  "value": 1,
+                  "format": "days"
+                },
+                {
+                  "text": "£30.00/h",
+                  "tone": "right"
+                },
+                {
+                  "value": 240,
+                  "format": "money"
+                }
+              ]
+            },
+            {
+              "style": "total",
+              "cells": [
+                "Pat Lee total",
+                "",
+                "",
+                "",
+                "",
+                {
+                  "value": 8,
+                  "format": "hours"
+                },
+                {
+                  "value": 1,
+                  "format": "days"
+                },
+                "",
+                {
+                  "value": 240,
+                  "format": "money"
+                }
+              ]
+            },
+            {
+              "style": "check",
+              "cells": [
+                "Timesheet: Not started · no timesheet yet",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                ""
+              ]
+            },
+            {
+              "style": "blank",
+              "cells": []
+            },
+            {
+              "style": "grandTotal",
+              "cells": [
+                "Grand Total",
+                "",
+                "",
+                "",
+                "",
+                {
+                  "value": 30,
+                  "format": "hours"
+                },
+                {
+                  "value": 3.75,
+                  "format": "days"
+                },
+                "",
+                {
+                  "value": 900,
+                  "format": "money"
+                }
+              ]
+            },
+            {
+              "style": "note",
+              "cells": [
+                "Days are rounded; Pay is worked out from the exact hours."
+              ]
+            }
+          ]
+        },
+        {
+          "name": "Warnings",
+          "widths": [
+            18,
+            12,
+            24,
+            15,
+            28,
+            72,
+            28
+          ],
+          "rows": [
+            {
+              "style": "brand",
+              "cells": [
+                "Raccord"
+              ]
+            },
+            {
+              "style": "title",
+              "cells": [
+                "WEEKLY REPORT"
+              ]
+            },
+            {
+              "style": "meta",
+              "cells": [
+                "Period",
+                "16 – 22 November 2026"
+              ]
+            },
+            {
+              "style": "meta",
+              "cells": [
+                "Invoicing period",
+                "—"
+              ]
+            },
+            {
+              "style": "meta",
+              "cells": [
+                "Generated",
+                "23 Nov 2026 at 09:05"
+              ]
+            },
+            {
+              "style": "blank",
+              "cells": []
+            },
+            {
+              "style": "heading",
+              "cells": [
+                "Warnings Summary"
+              ]
+            },
+            {
+              "style": "columns",
+              "cells": [
+                "Status",
+                "Priority",
+                "Type",
+                "Date",
+                "Description",
+                "Detail",
+                "For"
+              ]
+            },
+            {
+              "style": "row",
+              "cells": [
+                "Open",
+                "High",
+                "Unbooked labour",
+                "16 Nov 2026",
+                "Pat Lee",
+                "Pat Lee is missing 8h on Monday 16 November.",
+                "Pat Lee"
+              ]
+            },
+            {
+              "style": "row",
+              "cells": [
+                "Open",
+                "High",
+                "Unbooked labour",
+                "17 Nov 2026",
+                "Pat Lee",
+                "Pat Lee is missing 8h on Tuesday 17 November.",
+                "Pat Lee"
+              ]
+            },
+            {
+              "style": "row",
+              "cells": [
+                "Open",
+                "High",
+                "Unbooked labour",
+                "18 Nov 2026",
+                "Ada Booked",
+                "Ada Booked is missing 8h on Wednesday 18 November.",
+                "Ada Booked"
+              ]
+            },
+            {
+              "style": "row",
+              "cells": [
+                "Open",
+                "High",
+                "Unbooked labour",
+                "19 Nov 2026",
+                "Pat Lee",
+                "Pat Lee is missing 8h on Thursday 19 November.",
+                "Pat Lee"
+              ]
+            },
+            {
+              "style": "row",
+              "cells": [
+                "Open",
+                "High",
+                "Unbooked labour",
+                "20 Nov 2026",
+                "Pat Lee",
+                "Pat Lee is missing 8h on Friday 20 November.",
+                "Pat Lee"
+              ]
+            },
+            {
+              "style": "blank",
+              "cells": []
+            },
+            {
+              "style": "heading",
+              "cells": [
+                "Approved clashes"
+              ]
+            },
+            {
+              "style": "columns",
+              "cells": [
+                "",
+                "Priority",
+                "Type",
+                "Date",
+                "Person",
+                "Detail",
+                ""
+              ]
+            },
+            {
+              "style": "row",
+              "cells": [
+                "",
+                "High",
+                "Booking clash",
+                "17 Nov 2026",
+                "Ada Booked",
+                "Booked in two places on 17 Nov 2026: C646 Station Rd 07:30–18:00; C646 Station Rd 17:00–19:00.",
+                ""
+              ]
+            },
+            {
+              "style": "blank",
+              "cells": []
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "function": "weeklyReportWorkbookSheets",
+      "name": "an empty report",
+      "input": {
+        "figures": {
+          "payeOvertimeRows": [],
+          "payeOvertimeTotal": 0,
+          "pricedUserIds": [],
+          "pricedCatalogueOperativeIds": [],
+          "organizationName": "Raccord",
+          "range": {
+            "startDayKey": "2026-11-16",
+            "endDayKey": "2026-11-22"
+          },
+          "periodText": "16 – 22 November 2026",
+          "invoicingPeriodLabel": "—",
+          "timeZone": "Europe/London",
+          "currencyCode": "GBP",
+          "warnings": [],
+          "approvedClashes": [],
+          "projectGroups": [],
+          "allProjectWorkTotal": 0,
+          "subContractorRows": [],
+          "subContractorTotal": 0,
+          "annualLeaveRows": [],
+          "annualLeaveTotal": 0,
+          "managerScheduleRows": [],
+          "managerScheduleTotal": 0,
+          "priceWorkRows": [],
+          "priceWorkTotal": 0,
+          "expenseRows": [],
+          "expenseTotal": 0,
+          "paySummary": [],
+          "grandTotal": 0,
+          "payHiddenPeople": 0,
+          "allProjectHoursTotal": 0,
+          "unmatchedLeave": []
+        },
+        "periodText": "16 – 22 November 2026",
+        "generatedText": "23 Nov 2026 at 09:05"
+      },
+      "expected": [
+        {
+          "name": "Weekly Report",
+          "widths": [
+            32,
+            15,
+            28,
+            40,
+            24,
+            13,
+            11,
+            16,
+            20
+          ],
+          "rows": [
+            {
+              "style": "brand",
+              "cells": [
+                "Raccord"
+              ]
+            },
+            {
+              "style": "title",
+              "cells": [
+                "WEEKLY REPORT"
+              ]
+            },
+            {
+              "style": "meta",
+              "cells": [
+                "Period",
+                "16 – 22 November 2026"
+              ]
+            },
+            {
+              "style": "meta",
+              "cells": [
+                "Invoicing period",
+                "—"
+              ]
+            },
+            {
+              "style": "meta",
+              "cells": [
+                "Generated",
+                "23 Nov 2026 at 09:05"
+              ]
+            },
+            {
+              "style": "blank",
+              "cells": []
+            },
+            {
+              "style": "heading",
+              "cells": [
+                "Project Breakdown"
+              ]
+            },
+            {
+              "style": "empty",
+              "cells": [
+                "No project hours to list. PAYE people's normal days are not listed."
+              ]
+            },
+            {
+              "style": "blank",
+              "cells": []
+            },
+            {
+              "style": "grandTotal",
+              "cells": [
+                "All Project Work",
+                "",
+                "",
+                "",
+                "",
+                {
+                  "value": 0,
+                  "format": "hours"
+                },
+                {
+                  "value": 0,
+                  "format": "days"
+                },
+                "",
+                ""
+              ]
+            },
+            {
+              "style": "blank",
+              "cells": []
+            },
+            {
+              "style": "heading",
+              "cells": [
+                "Sub Contractors"
+              ]
+            },
+            {
+              "style": "empty",
+              "cells": [
+                "No sub contractor bookings in this period"
+              ]
+            },
+            {
+              "style": "blank",
+              "cells": []
+            },
+            {
+              "style": "heading",
+              "cells": [
+                "Annual Leave"
+              ]
+            },
+            {
+              "style": "empty",
+              "cells": [
+                "No annual leave in this period"
+              ]
+            },
+            {
+              "style": "blank",
+              "cells": []
+            },
+            {
+              "style": "heading",
+              "cells": [
+                "Manager / Admin Additional Schedule"
+              ]
+            },
+            {
+              "style": "empty",
+              "cells": [
+                "No additional manager schedule in this period"
+              ]
+            },
+            {
+              "style": "blank",
+              "cells": []
+            },
+            {
+              "style": "heading",
+              "cells": [
+                "PAYE overtime"
+              ]
+            },
+            {
+              "style": "empty",
+              "cells": [
+                "No PAYE overtime in this period"
+              ]
+            },
+            {
+              "style": "blank",
+              "cells": []
+            },
+            {
+              "style": "heading",
+              "cells": [
+                "Price Work"
+              ]
+            },
+            {
+              "style": "empty",
+              "cells": [
+                "No price work in this period"
+              ]
+            },
+            {
+              "style": "blank",
+              "cells": []
+            },
+            {
+              "style": "heading",
+              "cells": [
+                "Expenses"
+              ]
+            },
+            {
+              "style": "empty",
+              "cells": [
+                "No expenses in this period"
+              ]
+            },
+            {
+              "style": "blank",
+              "cells": []
+            },
+            {
+              "style": "heading",
+              "cells": [
+                "Pay Summary"
+              ]
+            },
+            {
+              "style": "empty",
+              "cells": [
+                "No pay data for this period"
+              ]
+            }
+          ]
+        },
+        {
+          "name": "Warnings",
+          "widths": [
+            18,
+            12,
+            24,
+            15,
+            28,
+            72,
+            28
+          ],
+          "rows": [
+            {
+              "style": "brand",
+              "cells": [
+                "Raccord"
+              ]
+            },
+            {
+              "style": "title",
+              "cells": [
+                "WEEKLY REPORT"
+              ]
+            },
+            {
+              "style": "meta",
+              "cells": [
+                "Period",
+                "16 – 22 November 2026"
+              ]
+            },
+            {
+              "style": "meta",
+              "cells": [
+                "Invoicing period",
+                "—"
+              ]
+            },
+            {
+              "style": "meta",
+              "cells": [
+                "Generated",
+                "23 Nov 2026 at 09:05"
+              ]
+            },
+            {
+              "style": "blank",
+              "cells": []
+            },
+            {
+              "style": "heading",
+              "cells": [
+                "Warnings Summary"
+              ]
+            },
+            {
+              "style": "empty",
+              "cells": [
+                "No warnings in period"
+              ]
+            },
+            {
+              "style": "blank",
+              "cells": []
+            },
+            {
+              "style": "heading",
+              "cells": [
+                "Approved clashes"
+              ]
+            },
+            {
+              "style": "empty",
+              "cells": [
+                "No clashes approved in this period"
+              ]
+            },
+            {
+              "style": "blank",
+              "cells": []
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "function": "weeklyReportWorkbookMoneyFormat",
+      "name": "GBP",
+      "input": "GBP",
+      "expected": "\"£\"#,##0.00"
+    },
+    {
+      "function": "weeklyReportWorkbookMoneyFormat",
+      "name": "USD",
+      "input": "USD",
+      "expected": "\"$\"#,##0.00"
+    },
+    {
+      "function": "weeklyReportWorkbookMoneyFormat",
+      "name": "SEK",
+      "input": "SEK",
+      "expected": "\"kr \"#,##0.00"
     },
     {
       "function": "weeklyReportOrganization",
@@ -238674,7 +240467,7 @@
           "source": "current"
         },
         {
-          "startDayKey": "2026-01-26",
+          "startDayKey": "2026-02-01",
           "endDayKey": "2026-02-01",
           "source": "current"
         },
@@ -238943,14 +240736,14 @@
           "source": "current"
         },
         {
+          "startDayKey": "2026-04-20",
+          "endDayKey": "2026-04-30",
+          "source": "current"
+        },
+        {
           "startDayKey": "2026-04-13",
           "endDayKey": "2026-04-19",
           "source": "historical"
-        },
-        {
-          "startDayKey": "2026-04-11",
-          "endDayKey": "2026-04-30",
-          "source": "current"
         },
         {
           "startDayKey": "2026-04-06",
@@ -239003,7 +240796,7 @@
           "source": "historical"
         },
         {
-          "startDayKey": "2026-01-26",
+          "startDayKey": "2026-02-01",
           "endDayKey": "2026-02-01",
           "source": "historical"
         },
@@ -239176,11 +240969,6 @@
       },
       "expected": [
         {
-          "startDayKey": "2026-06-16",
-          "endDayKey": "2026-06-30",
-          "source": "historical"
-        },
-        {
           "startDayKey": "2026-06-15",
           "endDayKey": "2026-06-21",
           "source": "current"
@@ -239207,7 +240995,7 @@
         },
         {
           "startDayKey": "2026-05-16",
-          "endDayKey": "2026-05-31",
+          "endDayKey": "2026-05-17",
           "source": "historical"
         },
         {
@@ -239462,13 +241250,18 @@
           "source": "current"
         },
         {
+          "startDayKey": "2026-02-09",
+          "endDayKey": "2026-02-15",
+          "source": "current"
+        },
+        {
           "startDayKey": "2026-02-02",
           "endDayKey": "2026-02-08",
           "source": "historical"
         },
         {
           "startDayKey": "2026-02-01",
-          "endDayKey": "2026-02-15",
+          "endDayKey": "2026-02-01",
           "source": "current"
         },
         {
@@ -239577,9 +241370,14 @@
           "source": "current"
         },
         {
-          "startDayKey": "2026-02-02",
+          "startDayKey": "2026-02-07",
           "endDayKey": "2026-02-08",
           "source": "current"
+        },
+        {
+          "startDayKey": "2026-02-02",
+          "endDayKey": "2026-02-06",
+          "source": "historical"
         },
         {
           "startDayKey": "2026-01-26",
@@ -239760,9 +241558,14 @@
           "source": "current"
         },
         {
-          "startDayKey": "2026-02-01",
+          "startDayKey": "2026-02-11",
           "endDayKey": "2026-02-15",
           "source": "current"
+        },
+        {
+          "startDayKey": "2026-02-01",
+          "endDayKey": "2026-02-10",
+          "source": "historical"
         },
         {
           "startDayKey": "2026-01-11",
@@ -239911,6 +241714,599 @@
       ]
     },
     {
+      "function": "selectableTimesheetPaymentRunPeriods",
+      "name": "weeks made half months on 10 February",
+      "input": {
+        "timeZone": "Europe/London",
+        "current": {
+          "paymentRunMode": "date_ranges",
+          "ranges": [
+            {
+              "startDay": 1,
+              "endDay": 15
+            },
+            {
+              "startDay": 16,
+              "endDay": 31
+            }
+          ]
+        },
+        "historicalWindows": [
+          {
+            "paymentRunMode": "recurring_timeframe",
+            "ranges": [],
+            "recurringRunStartDay": "monday",
+            "recurringRunEndDay": "sunday",
+            "recordedAtDayKey": "2026-02-10"
+          }
+        ],
+        "referenceDayKey": "2026-02-20",
+        "lookbackCount": 5
+      },
+      "expected": [
+        {
+          "startDayKey": "2026-02-16",
+          "endDayKey": "2026-02-28",
+          "source": "current"
+        },
+        {
+          "startDayKey": "2026-02-09",
+          "endDayKey": "2026-02-15",
+          "source": "current"
+        },
+        {
+          "startDayKey": "2026-02-02",
+          "endDayKey": "2026-02-08",
+          "source": "historical"
+        },
+        {
+          "startDayKey": "2026-01-26",
+          "endDayKey": "2026-02-01",
+          "source": "historical"
+        },
+        {
+          "startDayKey": "2026-01-19",
+          "endDayKey": "2026-01-25",
+          "source": "historical"
+        },
+        {
+          "startDayKey": "2026-01-12",
+          "endDayKey": "2026-01-18",
+          "source": "historical"
+        },
+        {
+          "startDayKey": "2026-01-05",
+          "endDayKey": "2026-01-11",
+          "source": "historical"
+        }
+      ]
+    },
+    {
+      "function": "selectableTimesheetPaymentRunPeriods",
+      "name": "a sheet begun for the half month that was going on",
+      "input": {
+        "timeZone": "America/Toronto",
+        "current": {
+          "paymentRunMode": "recurring_timeframe",
+          "recurringRunStartDay": "monday",
+          "recurringRunEndDay": "sunday"
+        },
+        "historicalWindows": [
+          {
+            "paymentRunMode": "date_ranges",
+            "ranges": [
+              {
+                "startDay": 1,
+                "endDay": 15
+              },
+              {
+                "startDay": 16,
+                "endDay": 31
+              }
+            ],
+            "recurringRunStartDay": "monday",
+            "recurringRunEndDay": "sunday",
+            "recordedAtDayKey": "2026-02-10"
+          }
+        ],
+        "referenceDayKey": "2026-02-18",
+        "lookbackCount": 6,
+        "observedPeriods": [
+          {
+            "startDayKey": "2026-02-01",
+            "endDayKey": "2026-02-15"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "startDayKey": "2026-02-16",
+          "endDayKey": "2026-02-22",
+          "source": "current"
+        },
+        {
+          "startDayKey": "2026-02-01",
+          "endDayKey": "2026-02-15",
+          "source": "observed"
+        },
+        {
+          "startDayKey": "2026-01-16",
+          "endDayKey": "2026-01-31",
+          "source": "historical"
+        },
+        {
+          "startDayKey": "2026-01-01",
+          "endDayKey": "2026-01-15",
+          "source": "historical"
+        },
+        {
+          "startDayKey": "2025-12-16",
+          "endDayKey": "2025-12-31",
+          "source": "historical"
+        },
+        {
+          "startDayKey": "2025-12-01",
+          "endDayKey": "2025-12-15",
+          "source": "historical"
+        },
+        {
+          "startDayKey": "2025-11-16",
+          "endDayKey": "2025-11-30",
+          "source": "historical"
+        },
+        {
+          "startDayKey": "2025-11-01",
+          "endDayKey": "2025-11-15",
+          "source": "historical"
+        }
+      ]
+    },
+    {
+      "function": "selectableTimesheetPaymentRunPeriods",
+      "name": "a week signed before 1.204.0 beside the half month before it",
+      "input": {
+        "timeZone": "Europe/London",
+        "current": {
+          "paymentRunMode": "recurring_timeframe",
+          "recurringRunStartDay": "monday",
+          "recurringRunEndDay": "sunday"
+        },
+        "historicalWindows": [
+          {
+            "paymentRunMode": "date_ranges",
+            "ranges": [
+              {
+                "startDay": 1,
+                "endDay": 15
+              },
+              {
+                "startDay": 16,
+                "endDay": 31
+              }
+            ],
+            "recurringRunStartDay": "monday",
+            "recurringRunEndDay": "sunday",
+            "recordedAtDayKey": "2026-02-10"
+          }
+        ],
+        "referenceDayKey": "2026-02-18",
+        "lookbackCount": 6,
+        "observedPeriods": [
+          {
+            "startDayKey": "2026-01-26",
+            "endDayKey": "2026-02-01"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "startDayKey": "2026-02-16",
+          "endDayKey": "2026-02-22",
+          "source": "current"
+        },
+        {
+          "startDayKey": "2026-02-09",
+          "endDayKey": "2026-02-15",
+          "source": "current"
+        },
+        {
+          "startDayKey": "2026-02-02",
+          "endDayKey": "2026-02-08",
+          "source": "current"
+        },
+        {
+          "startDayKey": "2026-01-26",
+          "endDayKey": "2026-02-01",
+          "source": "current"
+        },
+        {
+          "startDayKey": "2026-01-16",
+          "endDayKey": "2026-01-25",
+          "source": "historical"
+        },
+        {
+          "startDayKey": "2026-01-01",
+          "endDayKey": "2026-01-15",
+          "source": "historical"
+        },
+        {
+          "startDayKey": "2025-12-16",
+          "endDayKey": "2025-12-31",
+          "source": "historical"
+        },
+        {
+          "startDayKey": "2025-12-01",
+          "endDayKey": "2025-12-15",
+          "source": "historical"
+        },
+        {
+          "startDayKey": "2025-11-16",
+          "endDayKey": "2025-11-30",
+          "source": "historical"
+        },
+        {
+          "startDayKey": "2025-11-01",
+          "endDayKey": "2025-11-15",
+          "source": "historical"
+        }
+      ]
+    },
+    {
+      "function": "paymentRunHoldingDay",
+      "name": "on the day weeks were made half months",
+      "input": {
+        "dayKey": "2026-02-10",
+        "invoicing": {
+          "paymentRunMode": "date_ranges",
+          "ranges": [
+            {
+              "startDay": 1,
+              "endDay": 15
+            },
+            {
+              "startDay": 16,
+              "endDay": 31
+            }
+          ],
+          "paymentRunDateRanges": [
+            {
+              "startDay": 1,
+              "endDay": 15
+            },
+            {
+              "startDay": 16,
+              "endDay": 31
+            }
+          ],
+          "paymentRunHistory": [
+            {
+              "paymentRunMode": "recurring_timeframe",
+              "ranges": [],
+              "recurringRunStartDay": "monday",
+              "recurringRunEndDay": "sunday",
+              "recordedAtDayKey": "2026-02-10"
+            }
+          ]
+        },
+        "timeZone": "Europe/London"
+      },
+      "expected": {
+        "startDayKey": "2026-02-09",
+        "endDayKey": "2026-02-15"
+      }
+    },
+    {
+      "function": "paymentRunHoldingDay",
+      "name": "the next whole half month",
+      "input": {
+        "dayKey": "2026-02-16",
+        "invoicing": {
+          "paymentRunMode": "date_ranges",
+          "ranges": [
+            {
+              "startDay": 1,
+              "endDay": 15
+            },
+            {
+              "startDay": 16,
+              "endDay": 31
+            }
+          ],
+          "paymentRunDateRanges": [
+            {
+              "startDay": 1,
+              "endDay": 15
+            },
+            {
+              "startDay": 16,
+              "endDay": 31
+            }
+          ],
+          "paymentRunHistory": [
+            {
+              "paymentRunMode": "recurring_timeframe",
+              "ranges": [],
+              "recurringRunStartDay": "monday",
+              "recurringRunEndDay": "sunday",
+              "recordedAtDayKey": "2026-02-10"
+            }
+          ]
+        },
+        "timeZone": "Europe/London"
+      },
+      "expected": {
+        "startDayKey": "2026-02-16",
+        "endDayKey": "2026-02-28"
+      }
+    },
+    {
+      "function": "paymentRunHoldingDay",
+      "name": "a day of the setting before",
+      "input": {
+        "dayKey": "2026-01-28",
+        "invoicing": {
+          "paymentRunMode": "recurring_timeframe",
+          "recurringRunStartDay": "monday",
+          "recurringRunEndDay": "sunday",
+          "paymentRunHistory": [
+            {
+              "paymentRunMode": "date_ranges",
+              "ranges": [
+                {
+                  "startDay": 1,
+                  "endDay": 15
+                },
+                {
+                  "startDay": 16,
+                  "endDay": 31
+                }
+              ],
+              "recurringRunStartDay": "monday",
+              "recurringRunEndDay": "sunday",
+              "recordedAtDayKey": "2026-02-10"
+            }
+          ]
+        },
+        "timeZone": "Europe/London"
+      },
+      "expected": {
+        "startDayKey": "2026-01-16",
+        "endDayKey": "2026-01-31"
+      }
+    },
+    {
+      "function": "paymentRunHoldingDay",
+      "name": "the one day left between",
+      "input": {
+        "dayKey": "2026-02-01",
+        "invoicing": {
+          "paymentRunMode": "recurring_timeframe",
+          "recurringRunStartDay": "monday",
+          "recurringRunEndDay": "sunday",
+          "paymentRunHistory": [
+            {
+              "paymentRunMode": "date_ranges",
+              "ranges": [
+                {
+                  "startDay": 1,
+                  "endDay": 15
+                },
+                {
+                  "startDay": 16,
+                  "endDay": 31
+                }
+              ],
+              "recurringRunStartDay": "monday",
+              "recurringRunEndDay": "sunday",
+              "recordedAtDayKey": "2026-02-10"
+            }
+          ]
+        },
+        "timeZone": "Europe/London"
+      },
+      "expected": {
+        "startDayKey": "2026-02-01",
+        "endDayKey": "2026-02-01"
+      }
+    },
+    {
+      "function": "paymentRunHoldingDay",
+      "name": "a past day that ends a week and is in a half month too",
+      "input": {
+        "dayKey": "2026-02-22",
+        "invoicing": {
+          "paymentRunMode": "date_ranges",
+          "ranges": [
+            {
+              "startDay": 1,
+              "endDay": 15
+            },
+            {
+              "startDay": 16,
+              "endDay": 31
+            }
+          ],
+          "paymentRunDateRanges": [
+            {
+              "startDay": 1,
+              "endDay": 15
+            },
+            {
+              "startDay": 16,
+              "endDay": 31
+            }
+          ],
+          "paymentRunHistory": [
+            {
+              "paymentRunMode": "recurring_timeframe",
+              "ranges": [],
+              "recurringRunStartDay": "monday",
+              "recurringRunEndDay": "sunday",
+              "recordedAtDayKey": "2026-03-15"
+            }
+          ]
+        },
+        "timeZone": "Europe/London"
+      },
+      "expected": {
+        "startDayKey": "2026-02-16",
+        "endDayKey": "2026-02-22"
+      }
+    },
+    {
+      "function": "paymentRunHoldingDay",
+      "name": "somebody who had begun the half month",
+      "input": {
+        "dayKey": "2026-02-10",
+        "invoicing": {
+          "paymentRunMode": "recurring_timeframe",
+          "recurringRunStartDay": "monday",
+          "recurringRunEndDay": "sunday",
+          "paymentRunHistory": [
+            {
+              "paymentRunMode": "date_ranges",
+              "ranges": [
+                {
+                  "startDay": 1,
+                  "endDay": 15
+                },
+                {
+                  "startDay": 16,
+                  "endDay": 31
+                }
+              ],
+              "recurringRunStartDay": "monday",
+              "recurringRunEndDay": "sunday",
+              "recordedAtDayKey": "2026-02-10"
+            }
+          ]
+        },
+        "timeZone": "Europe/London",
+        "storedRuns": [
+          {
+            "startDayKey": "2026-02-01",
+            "endDayKey": "2026-02-15"
+          }
+        ]
+      },
+      "expected": {
+        "startDayKey": "2026-02-01",
+        "endDayKey": "2026-02-15"
+      }
+    },
+    {
+      "function": "paymentRunHoldingDay",
+      "name": "never changed",
+      "input": {
+        "dayKey": "2026-02-10",
+        "invoicing": {
+          "paymentRunMode": "recurring_timeframe",
+          "recurringRunStartDay": "monday",
+          "recurringRunEndDay": "sunday",
+          "paymentRunHistory": []
+        },
+        "timeZone": "Europe/London"
+      },
+      "expected": {
+        "startDayKey": "2026-02-09",
+        "endDayKey": "2026-02-15"
+      }
+    },
+    {
+      "function": "paymentRunHoldingDay",
+      "name": "a day between two date ranges",
+      "input": {
+        "dayKey": "2026-02-10",
+        "invoicing": {
+          "paymentRunMode": "date_ranges",
+          "ranges": [
+            {
+              "startDay": 1,
+              "endDay": 7
+            },
+            {
+              "startDay": 15,
+              "endDay": 22
+            }
+          ],
+          "paymentRunDateRanges": [
+            {
+              "startDay": 1,
+              "endDay": 7
+            },
+            {
+              "startDay": 15,
+              "endDay": 22
+            }
+          ],
+          "paymentRunHistory": []
+        },
+        "timeZone": "Europe/London"
+      },
+      "expected": {
+        "startDayKey": "2026-02-15",
+        "endDayKey": "2026-02-22"
+      }
+    },
+    {
+      "function": "payrunSnapshotPeriods",
+      "name": "the payment run after weeks were made half months",
+      "input": {
+        "organization": {
+          "invoicing": {
+            "paymentRunMode": "date_ranges",
+            "ranges": [
+              {
+                "startDay": 1,
+                "endDay": 15
+              },
+              {
+                "startDay": 16,
+                "endDay": 31
+              }
+            ],
+            "paymentRunDateRanges": [
+              {
+                "startDay": 1,
+                "endDay": 15
+              },
+              {
+                "startDay": 16,
+                "endDay": 31
+              }
+            ],
+            "paymentRunHistory": [
+              {
+                "paymentRunMode": "recurring_timeframe",
+                "ranges": [],
+                "recurringRunStartDay": "monday",
+                "recurringRunEndDay": "sunday",
+                "recordedAtDayKey": "2026-02-10"
+              }
+            ],
+            "paymentDateMode": "specific_dates",
+            "paymentDates": [
+              "20",
+              "5"
+            ]
+          }
+        },
+        "todayKey": "2026-02-12",
+        "timeZone": "Europe/London"
+      },
+      "expected": {
+        "paye": null,
+        "payeMessage": "Ask an admin to set the PAYE payday",
+        "paymentRun": {
+          "kind": "paymentRun",
+          "start": "2026-02-09",
+          "end": "2026-02-15",
+          "label": "Payment run: Mon 9 Feb – Sun 15 Feb · paid Fri 20 Feb"
+        },
+        "paymentRunMessage": null
+      }
+    },
+    {
       "function": "paymentRunHistoryAfterChange",
       "name": "a setting used twice is kept twice",
       "input": {
@@ -240052,7 +242448,7 @@
           "endDayKey": "2026-01-31"
         },
         {
-          "startDayKey": "2026-01-26",
+          "startDayKey": "2026-02-01",
           "endDayKey": "2026-02-01"
         },
         {

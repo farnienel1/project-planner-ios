@@ -310,7 +310,7 @@ final class PDFLayout149Tests: XCTestCase {
 
     private func weeklyPages(_ section: WeeklyReportExportBuilder.Section) throws -> [String] {
         let context = WeeklyReportExportBuilder.Context(
-            organizationName: "TEST-Org", periodStart: day, periodEnd: day, invoicingPeriodLabel: nil, logoImage: nil, sections: [section]
+            organizationName: "TEST-Org", periodStart: day, periodEnd: day, invoicingPeriodLabel: nil, logoImage: nil, sections: [section], figures: [:]
         )
         return pages(try XCTUnwrap(WeeklyReportExportBuilder.makePDF(context: context).flatMap { PDFDocument(data: $0) }))
     }
@@ -345,7 +345,8 @@ final class PDFLayout149Tests: XCTestCase {
         let end = try XCTUnwrap(OrganizationRulebookContext.date(fromDayKey: "2026-11-22"))
         let output = export()
         var context = WeeklyReportExportBuilder.Context(
-            organizationName: "TEST-Org", periodStart: start, periodEnd: end, invoicingPeriodLabel: "16 Nov – 30 Nov", logoImage: nil, sections: output.sections
+            organizationName: "TEST-Org", periodStart: start, periodEnd: end, invoicingPeriodLabel: "16 Nov – 30 Nov", logoImage: nil, sections: output.sections,
+            figures: output.figures
         )
         context.pdfSections = WeeklyReportExportBuilder.pdfSections(own: output.sections, figures: output.figures)
         context.pdfInvoicingPeriod = "16 – 30 November 2026"
