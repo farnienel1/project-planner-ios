@@ -47,7 +47,9 @@ final class ReleaseReadinessTests: XCTestCase {
         let types = collected.compactMap { ($0["NSPrivacyCollectedDataType"] as? String)?.replacingOccurrences(of: "NSPrivacyCollectedDataType", with: "") }
         XCTAssertEqual(Set(types), [
             "Name", "EmailAddress", "PhoneNumber", "PhysicalAddress", "OtherFinancialInfo", "EmailsOrTextMessages", "PhotosorVideos",
-            "OtherUserContent", "UserID", "DeviceID", "ProductInteraction", "CrashData", "OtherDiagnosticData"
+            "OtherUserContent", "UserID", "DeviceID", "ProductInteraction", "CrashData", "OtherDiagnosticData",
+            // Trade, employment type, line manager, leave allowance: named on both stores (28 Dec).
+            "OtherDataTypes"
         ])
         XCTAssertEqual(types.count, Set(types).count, "no type twice")
     }
