@@ -72,7 +72,7 @@ final class PaySummarySpacingTests: XCTestCase {
             "heading", "columns", "row", "row", "total", "check", "blank",
             "heading", "columns", "row", "total", "blank",
             "heading", "columns", "row", "total", "check", "blank",
-            "grandTotal",
+            "grandTotal", "note",
         ])
     }
 
