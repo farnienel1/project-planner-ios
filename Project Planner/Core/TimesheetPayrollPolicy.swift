@@ -179,6 +179,12 @@ enum TimesheetPayrollPolicy {
         return listed.first { $0.start <= day && $0.end >= day } ?? present
     }
 
+    /// RULEBOOK 1.204.0 §4.5 (website My Timesheets, `currentUnsure`): which run is the person's today is not known before
+    /// their stored sheets were read, where the payment runs were ever changed.
+    static func currentRunAwaitsSheets(settings: OrganizationInvoicingSettings, sheetsRead: Bool) -> Bool {
+        !sheetsRead && !settings.paymentRunHistory.isEmpty
+    }
+
     /// RULEBOOK 1.201.0 §4.5: the run of a stored sheet in the list. A sheet stored without its last day is listed as a run of
     /// one day; a sheet is filed by its first day, so it is the sheet of the other listed run with that first day. `run` itself
     /// when there is none.

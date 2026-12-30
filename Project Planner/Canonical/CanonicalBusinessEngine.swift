@@ -3591,6 +3591,8 @@ nonisolated enum CanonicalBusinessEngine {
         "ownTimesheetManagerBookings",
         // RULEBOOK 1.119.0 §35: asked several times per render by the tab bar, main menu and Home tiles.
         "navigationPages",
+        // RULEBOOK 1.204.0 §4.5: the current pay run, asked by the same three and by My Timesheets.
+        "paymentRunHoldingDay",
     ]
 
     /// A script answer (plain JSON objects, never mutated) carried through the memo.

@@ -2567,6 +2567,10 @@ private struct MyTimesheetsHubView: View {
     /// the person's stored sheets).
     @State private var listedRuns: [WeekRange] = []
     @State private var isLoadingPastWeeks = false
+    /// The company the person's stored sheets were read of (`TimesheetPayrollPolicy.currentRunAwaitsSheets`).
+    @State private var sheetsReadOf: String?
+    /// The current pay run's card never waits longer for them than this: without a connection it opens with what the phone has.
+    private static let longestWaitForSheets = 10.0
     /// Guardrail 1: a pay run whose sheet is filed under another id the person goes by (a former invite id, a second
     /// users document on their email) — period identity → that id. The period screen opens and saves that document.
     @State private var aliasSheetIds: [String: String] = [:]
@@ -2594,6 +2598,10 @@ private struct MyTimesheetsHubView: View {
 
     private var currentWeek: WeekRange {
         currentRun(in: listedRuns)
+    }
+
+    private var currentRunAwaitsSheets: Bool {
+        TimesheetPayrollPolicy.currentRunAwaitsSheets(settings: settings, sheetsRead: sheetsReadOf == organizationId)
     }
 
     private func currentRun(in listed: [WeekRange]) -> WeekRange {
@@ -2769,6 +2777,7 @@ private struct MyTimesheetsHubView: View {
                     aliasSheetIds = sheetIds
                     listedRuns = runs
                 }
+                sheetsReadOf = orgId
                 liveQueries = .mine(ids: plan.ids, includeDocumentPrefix: plan.includeDocumentPrefix)
             }
 
@@ -2798,14 +2807,15 @@ private struct MyTimesheetsHubView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     hubCard(
                         title: "Current pay run period",
-                        subtitle: currentWeek.title,
+                        subtitle: currentRunAwaitsSheets ? "Loading…" : currentWeek.title,
                         detail: "Review bookings, add extras, and sign your timesheet.",
                         symbol: "calendar",
                         tint: PPColor.brand,
                         family: .plan,
                         bookingsChanged: mustSignAgain(currentWeek) || revisionDue(for: currentWeek).due,
                         triangleMessage: revisionDue(for: currentWeek).message,
-                        revisionLabel: revisionLabel(for: currentWeek)
+                        revisionLabel: revisionLabel(for: currentWeek),
+                        isLoading: currentRunAwaitsSheets
                     ) {
                         MyTimesheetView(settings: settings, week: currentWeek, sheetUserId: sheetUserIdIfAlias(for: currentWeek))
                             .environmentObject(firebaseBackend)
@@ -2928,6 +2938,10 @@ private struct MyTimesheetsHubView: View {
         .task(id: organizationId) {
             await loadPastWeeks()
         }
+        .task(id: organizationId) {
+            try? await Task.sleep(for: .seconds(Self.longestWaitForSheets))
+            if !Task.isCancelled { sheetsReadOf = organizationId }
+        }
         .listensToTimesheetLists(keyPrefix: "timesheets.mine", firebaseBackend: firebaseBackend, queries: liveQueries) {
             guard isOnScreen else { return }
             await loadPastWeeks(changed: true)
@@ -2981,6 +2995,7 @@ private struct MyTimesheetsHubView: View {
         bookingsChanged: Bool = false,
         triangleMessage: String? = nil,
         revisionLabel: String = "",
+        isLoading: Bool = false,
         @ViewBuilder destination: () -> Destination
     ) -> some View {
         NavigationLink {
@@ -3019,6 +3034,7 @@ private struct MyTimesheetsHubView: View {
         }
         .accessibilityIdentifier("timesheets.chevronRight")
         .buttonStyle(PPPressableButtonStyle())
+        .disabled(isLoading)
         // RULEBOOK 1.47.0 §8: the yellow triangle on a sheet whose bookings changed since the person signed it.
         .overlay(alignment: .topTrailing) {
             if bookingsChanged {

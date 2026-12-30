@@ -274,6 +274,15 @@ final class SchedulePeriodTests: XCTestCase {
         XCTAssertEqual(next.prefix(2).map { days($0) }, ["2026-02-16|2026-02-22", "2026-02-01|2026-02-15"])
     }
 
+    /// Before their stored sheets were read the present setting's run is a guess where the setting was ever changed: here
+    /// 9 to 15 February for somebody whose sheet is 1 to 15. My Timesheets does not open it until then.
+    func testTheCurrentRunAwaitsTheSheetsOnlyWhereTheSettingWasChanged() throws {
+        let changed = try halfMonthsMadeWeeks()
+        XCTAssertTrue(TimesheetPayrollPolicy.currentRunAwaitsSheets(settings: changed, sheetsRead: false))
+        XCTAssertFalse(TimesheetPayrollPolicy.currentRunAwaitsSheets(settings: changed, sheetsRead: true))
+        XCTAssertFalse(TimesheetPayrollPolicy.currentRunAwaitsSheets(settings: .default, sheetsRead: false), "never changed: no wait")
+    }
+
     private func source(_ path: String, from first: String, to last: String) throws -> String {
         let file = try String(
             contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
