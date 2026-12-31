@@ -183,6 +183,8 @@ class FirebaseBackend: ObservableObject {
     @Published var lastInviteEmailProblem: String?
     /// What could not be saved after the new person was: they are there, so Add User says it instead of "not added".
     @Published var lastInviteNotSaved: String?
+    /// The website's words (`INVITE_PAY_NOT_SAVED_NOTE`), for an invited person and for one without a login.
+    nonisolated static let invitePayNotSavedNote = "Their pay details (PAYE or self-employed, and the rate) were not saved. Open their profile and set them."
     /// Bumped on every change to `currentOrganization` (settings, working hours, schedule options), so answers built
     /// from it can be memoised per revision.
     private(set) var organizationRevision = 0
@@ -8580,7 +8582,7 @@ class FirebaseBackend: ObservableObject {
                     }
                 } catch {
                     print("🔥 Pay of the new person not saved: \(error)")
-                    notSaved.append("Their pay details (PAYE or self-employed, and the rate) were not saved. Open their profile and set them.")
+                    notSaved.append(Self.invitePayNotSavedNote)
                 }
                 let inviteVAT = vatNumber?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                 let inviteUTR = utrNumber?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""

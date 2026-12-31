@@ -63,13 +63,22 @@ extension UserStore {
         do {
             // `users/{ghostId}` first: the pay profile's rules read it (rulebook `ghostCreateWrites`).
             try await db.document(plan.user.path).setData(fields(plan.user))
-            if let payProfile = plan.payProfile {
-                try await db.document(payProfile.path).setData(fields(payProfile))
-            }
         } catch {
             errorMessage = "Couldn't add this person: \(error.localizedDescription)"
             return false
         }
+        // They are there now: pay that then fails is told on the success page (web `ghostWrites`), never as "not added",
+        // which made a second person of a second try.
+        var notSaved: String?
+        if let payProfile = plan.payProfile {
+            do {
+                try await db.document(payProfile.path).setData(fields(payProfile))
+            } catch {
+                print("🔥 Pay of the new person without a login not saved: \(error)")
+                notSaved = FirebaseBackend.invitePayNotSavedNote
+            }
+        }
+        firebaseBackend?.lastInviteNotSaved = notSaved
         // RULEBOOK 1.34.0 §11, §13: the admins are told with the existing `operative_created` notice.
         await notificationService?.notifyOperativeInvited(userId: ghostId, name: displayName)
         await loadOrganizationUsers(forceRefresh: true)

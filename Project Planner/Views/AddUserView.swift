@@ -1370,7 +1370,7 @@ struct AddUserView: View {
                         .multilineTextAlignment(.center)
                 }
 
-                if !ghostMode, let notSaved = firebaseBackend.lastInviteNotSaved {
+                if let notSaved = firebaseBackend.lastInviteNotSaved {
                     Text(notSaved)
                         .font(.subheadline)
                         .foregroundStyle(.red)
