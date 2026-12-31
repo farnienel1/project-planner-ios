@@ -128,7 +128,7 @@ final class AddUserSavedDataGuardTests: XCTestCase {
         ("Project Planner/Views/AddUserView.swift", ".onChange(of: selectedLineManagerUserIds) { _, newIds in", "9bab5b123f134e7b7fb07750e10f3f244a02db4417dcf7dc414333cbe82bdac3"),
         ("Project Planner/Views/AddUserView.swift", ".onChange(of: vatNumber) { _, newValue in", "4daef6ac20d090c5836de80d90c7ec99c4fd318d7cc3b5b9b6fa7eeccf1b3379"),
         ("Project Planner/Views/AddUserView.swift", ".onChange(of: utrNumber) { _, newValue in", "8afb250c477bd0f7c77cc43adfdb2ea6ef1fa5742986d583dda31625a679fdb2"),
-        ("Project Planner/FirebaseBackend.swift", "func createUserInvitation(email: String,", "99ba6ceb142fd9ac9fa9a4cbc73fd0d9a5627bfdc64c5caa23bb2b3e243e7f09"), // owner decision 26 Dec, point 59: with leave off no leave figures are stored
+        ("Project Planner/FirebaseBackend.swift", "func createUserInvitation(email: String,", "b97f21169421954f875ad9886a01711344186ea8b5c0bfd2d08bcd34f69ce963"), // owner decision 26 Dec, point 59: with leave off no leave figures are stored
         ("Project Planner/FirebaseBackend.swift", "static func inviteUserRateFields(dayRate: Double?) -> InviteUserRateFields? {", "d048aab66526037ceaf3e3e6e90702c98ffc043e60b942f63a1bd7d19d1feffa"),
         ("Project Planner/Core/UserStore.swift", "func inviteUser(firstName: String,", "e5e2e503122684e9660b680948232c76db79b4c4747c7fbf13989ecf08b785e5"), // mass-assignment audit 17 Nov (#263): one check, the inviter's level in the open organisation
         ("Project Planner/Core/AddUserPermissionSeeding.swift", "static func select(", "18c09df467b70a01b69c82b87b9025dff0b3e6ab8864ed2e6af52d0a1322dc23"),
@@ -200,6 +200,26 @@ final class AddUserSavedDataGuardTests: XCTestCase {
         XCTAssertFalse(before.contains("getDocument("), "Nobody is looked up before the save")
         XCTAssertFalse(before.contains(".setData(invitationFields)"), "Nothing is saved on its own before the batch")
         XCTAssertFalse(body.contains("saveUser("), "`saveUser` looks the person up first")
+    }
+
+    /// Once the batch is stored the person is there: pay or tax numbers that then fail are told, as on the website, and the
+    /// invitation email still goes out.
+    func testAStepThatFailsAfterThePersonIsSavedIsToldAndNeverThrown() throws {
+        let body = String(try XCTUnwrap(Self.declaration(
+            startingAt: "func createUserInvitation(email: String,", in: try source("Project Planner/FirebaseBackend.swift")
+        )))
+        let after = body[try XCTUnwrap(body.range(of: "try await batch.commit()")).upperBound...]
+        XCTAssertTrue(after.contains("notSaved.append(\"Their pay details (PAYE or self-employed, and the rate) were not saved. Open their profile and set them.\")"))
+        XCTAssertTrue(after.contains("notSaved.append(\"Their VAT and UTR numbers were not saved. Open their profile and add them.\")"))
+        XCTAssertTrue(try source("Project Planner/Views/AddUserView.swift").contains("let notSaved = firebaseBackend.lastInviteNotSaved"))
+    }
+
+    /// A claim left behind by a refused Add user names nobody: the first sign-in goes on to the search by email.
+    func testAClaimThatNamesNobodyDoesNotStopTheFirstSignIn() throws {
+        let merge = String(try XCTUnwrap(Self.declaration(
+            startingAt: "private func mergePlaceholderUserDocOntoAuthUidIfNeeded(", in: try source("Project Planner/FirebaseBackend.swift")
+        )))
+        XCTAssertTrue(merge.contains("} catch where Self.isPermissionDenied(error) {"))
     }
 
     /// The small key on a person's row asks before an email goes out.

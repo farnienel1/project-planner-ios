@@ -181,6 +181,8 @@ class FirebaseBackend: ObservableObject {
     /// Why the last Add User invitation email was not sent (nil when it was): the invitation itself is created, so
     /// Add User says the email failed instead of "An invitation email has been sent" (review of #242).
     @Published var lastInviteEmailProblem: String?
+    /// What could not be saved after the new person was: they are there, so Add User says it instead of "not added".
+    @Published var lastInviteNotSaved: String?
     /// Bumped on every change to `currentOrganization` (settings, working hours, schedule options), so answers built
     /// from it can be memoised per revision.
     private(set) var organizationRevision = 0
@@ -4777,9 +4779,12 @@ class FirebaseBackend: ObservableObject {
             var documents: [DocumentSnapshot] = []
             if let mappedId = await userIdFromUserEmailsDocument(organizationId: orgId, email: variant),
                mappedId != authUid {
-                let mapped = try await db.collection("users").document(mappedId).getDocument(source: .server)
-                if mapped.exists {
-                    documents.append(mapped)
+                do {
+                    let mapped = try await db.collection("users").document(mappedId).getDocument(source: .server)
+                    if mapped.exists { documents.append(mapped) }
+                } catch where Self.isPermissionDenied(error) {
+                    // The claim names a person who was never created (an Add user that was refused half way): the rules
+                    // refuse a look at nobody. The search by email below still finds the person when there is one.
                 }
             }
             let scoped = try await db.collection("users")
@@ -8556,24 +8561,38 @@ class FirebaseBackend: ObservableObject {
                     forDocument: db.collection("organizations").document(organizationId).collection("userEmails").document(emailLower)
                 )
                 try await batch.commit()
-                if let pay = person.pay { try await writePayProfileOnly(subjectId: userId, profileWrite: pay) }
+                // The website's order and words (`inviteUserCore`): they are stored once the batch is, so a later step that
+                // fails is told, never thrown, and the invitation email still goes out.
+                var notSaved: [String] = []
                 let dayFields: [String: Any]? = Self.inviteUserRateFields(dayRate: newUser.dayRate).map {
                     ["payBasis": $0.payBasis, "dayRate": $0.dayRate]
                 }
-                if let rate = hourlyFields ?? dayFields {
-                    if SecuritySwitchContext.privatePay {
-                        // RULEBOOK 1.26.0 §8 (web `inviteUserCore`): the invited pay goes to `payProfiles/{placeholderId}`
-                        // after the placeholder exists, never onto the shared users document.
-                        try await writePayProfileOnly(subjectId: userId, profileWrite: rate)
-                    } else {
-                        try await db.collection("users").document(userId).setData(rate, merge: true)
+                do {
+                    if let pay = person.pay { try await writePayProfileOnly(subjectId: userId, profileWrite: pay) }
+                    if let rate = hourlyFields ?? dayFields {
+                        if SecuritySwitchContext.privatePay {
+                            // RULEBOOK 1.26.0 §8 (web `inviteUserCore`): the invited pay goes to `payProfiles/{placeholderId}`
+                            // after the placeholder exists, never onto the shared users document.
+                            try await writePayProfileOnly(subjectId: userId, profileWrite: rate)
+                        } else {
+                            try await db.collection("users").document(userId).setData(rate, merge: true)
+                        }
                     }
+                } catch {
+                    print("🔥 Pay of the new person not saved: \(error)")
+                    notSaved.append("Their pay details (PAYE or self-employed, and the rate) were not saved. Open their profile and set them.")
                 }
                 let inviteVAT = vatNumber?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                 let inviteUTR = utrNumber?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                 if !inviteVAT.isEmpty || !inviteUTR.isEmpty {
-                    try await saveSensitiveProfile(userId: userId, utrNumber: inviteUTR, vatNumber: inviteVAT)
+                    do {
+                        try await saveSensitiveProfile(userId: userId, utrNumber: inviteUTR, vatNumber: inviteVAT)
+                    } catch {
+                        print("🔥 VAT and UTR of the new person not saved: \(error)")
+                        notSaved.append("Their VAT and UTR numbers were not saved. Open their profile and add them.")
+                    }
                 }
+                lastInviteNotSaved = notSaved.isEmpty ? nil : notSaved.joined(separator: " ")
             } catch {
                 print("🔥🔥🔥 DEBUG: ❌ Error saving user: \(error)")
                 print("🔥🔥🔥 DEBUG: Error type: \(type(of: error))")

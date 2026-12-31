@@ -1370,6 +1370,14 @@ struct AddUserView: View {
                         .multilineTextAlignment(.center)
                 }
 
+                if !ghostMode, let notSaved = firebaseBackend.lastInviteNotSaved {
+                    Text(notSaved)
+                        .font(.subheadline)
+                        .foregroundStyle(.red)
+                        .multilineTextAlignment(.center)
+                        .accessibilityIdentifier("addUser.success.notSaved")
+                }
+
                 if let formerLinkNote {
                     Text(formerLinkNote)
                         .font(.subheadline)
