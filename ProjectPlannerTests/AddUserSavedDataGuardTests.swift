@@ -79,6 +79,13 @@ import XCTest
 /// New baseline (audit of 26 Dec — words only): when the server refuses to add somebody, `inviteUser` says "You can't add
 /// people in this company. Ask an admin." instead of a text for developers. Who is refused and what is saved are
 /// unchanged. The hash is the one this test itself worked out. Every other recorded hash is unchanged.
+///
+/// New baseline (owner's phone test of 31 Dec — a repair): nobody but the platform owner could add a person. The app looked
+/// the new person up before saving, which the rules refuse while there is no such person, and claimed the email before the
+/// person was there, which they refuse an Operatives manager. `createUserInvitation` now saves the invitation, the person
+/// and the claim in one batch, as the website does (RULEBOOK 1.31.0 §11). What is saved of the person is unchanged, except
+/// that `createdAt` is the server's time. Its hash was recomputed with this test's own extraction. Every other recorded
+/// hash is unchanged.
 final class AddUserSavedDataGuardTests: XCTestCase {
     private var repoRoot: URL {
         URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
@@ -121,7 +128,7 @@ final class AddUserSavedDataGuardTests: XCTestCase {
         ("Project Planner/Views/AddUserView.swift", ".onChange(of: selectedLineManagerUserIds) { _, newIds in", "9bab5b123f134e7b7fb07750e10f3f244a02db4417dcf7dc414333cbe82bdac3"),
         ("Project Planner/Views/AddUserView.swift", ".onChange(of: vatNumber) { _, newValue in", "4daef6ac20d090c5836de80d90c7ec99c4fd318d7cc3b5b9b6fa7eeccf1b3379"),
         ("Project Planner/Views/AddUserView.swift", ".onChange(of: utrNumber) { _, newValue in", "8afb250c477bd0f7c77cc43adfdb2ea6ef1fa5742986d583dda31625a679fdb2"),
-        ("Project Planner/FirebaseBackend.swift", "func createUserInvitation(email: String,", "77676a4fc37f5cb0bb4f779be3c93edf4a4d883b62293eb7f9a783cdd46df7d8"), // owner decision 26 Dec, point 59: with leave off no leave figures are stored
+        ("Project Planner/FirebaseBackend.swift", "func createUserInvitation(email: String,", "99ba6ceb142fd9ac9fa9a4cbc73fd0d9a5627bfdc64c5caa23bb2b3e243e7f09"), // owner decision 26 Dec, point 59: with leave off no leave figures are stored
         ("Project Planner/FirebaseBackend.swift", "static func inviteUserRateFields(dayRate: Double?) -> InviteUserRateFields? {", "d048aab66526037ceaf3e3e6e90702c98ffc043e60b942f63a1bd7d19d1feffa"),
         ("Project Planner/Core/UserStore.swift", "func inviteUser(firstName: String,", "e5e2e503122684e9660b680948232c76db79b4c4747c7fbf13989ecf08b785e5"), // mass-assignment audit 17 Nov (#263): one check, the inviter's level in the open organisation
         ("Project Planner/Core/AddUserPermissionSeeding.swift", "static func select(", "18c09df467b70a01b69c82b87b9025dff0b3e6ab8864ed2e6af52d0a1322dc23"),
@@ -176,6 +183,33 @@ final class AddUserSavedDataGuardTests: XCTestCase {
 
     private func source(_ path: String) throws -> String {
         try String(contentsOf: repoRoot.appendingPathComponent(path), encoding: .utf8)
+    }
+
+    /// The rules refuse to show a users document that does not exist yet, and refuse an Operatives manager a claim on an email
+    /// without its person: one batch, nothing looked up first (web `tests/addPersonFromPhone.rules.test.ts`).
+    func testAPersonIsAddedInOneSaveWithoutBeingLookedUpFirst() throws {
+        let body = String(try XCTUnwrap(Self.declaration(
+            startingAt: "func createUserInvitation(email: String,", in: try source("Project Planner/FirebaseBackend.swift")
+        )))
+        let commit = try XCTUnwrap(body.range(of: "try await batch.commit()"))
+        let before = body[..<commit.lowerBound]
+        for write in ["db.collection(\"invitations\").document(invitationId)", "db.collection(\"users\").document(userId)", "collection(\"userEmails\").document(emailLower)"] {
+            XCTAssertTrue(before.contains(write), write)
+        }
+        XCTAssertEqual(before.components(separatedBy: "batch.setData(").count - 1, 3)
+        XCTAssertFalse(before.contains("getDocument("), "Nobody is looked up before the save")
+        XCTAssertFalse(before.contains(".setData(invitationFields)"), "Nothing is saved on its own before the batch")
+        XCTAssertFalse(body.contains("saveUser("), "`saveUser` looks the person up first")
+    }
+
+    /// The small key on a person's row asks before an email goes out.
+    func testTheKeyOnARowAsksBeforeItSendsAPasswordReset() throws {
+        let row = String(try XCTUnwrap(Self.declaration(
+            startingAt: "struct ManageUserRowView: View {", in: try source("Project Planner/Views/ManageUsersView.swift")
+        )))
+        XCTAssertTrue(row.contains("Button(action: { asksToSendReset = true })"))
+        XCTAssertTrue(row.contains("Button(\"Send email\") { sendPasswordResetFromRow() }"))
+        XCTAssertEqual(row.components(separatedBy: "sendPasswordResetFromRow()").count - 1, 2, "The question's button and the function itself")
     }
 
     func testSavedDataAndRulesCodeIsUnchangedByTheRestyle() throws {
