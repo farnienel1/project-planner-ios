@@ -210,10 +210,9 @@ final class AddUserSavedDataGuardTests: XCTestCase {
         )))
         let after = body[try XCTUnwrap(body.range(of: "try await batch.commit()")).upperBound...]
         XCTAssertTrue(after.contains("notSaved.append(Self.invitePayNotSavedNote)"))
-        XCTAssertEqual(
-            FirebaseBackend.invitePayNotSavedNote,
-            "Their pay details (PAYE or self-employed, and the rate) were not saved. Open their profile and set them."
-        )
+        XCTAssertTrue(try source("Project Planner/FirebaseBackend.swift").contains(
+            "static let invitePayNotSavedNote = \"Their pay details (PAYE or self-employed, and the rate) were not saved. Open their profile and set them.\""
+        ))
         let ghost = String(try XCTUnwrap(Self.declaration(
             startingAt: "func createGhost(draft: [String: Any], displayName: String) async -> Bool {", in: try source("Project Planner/Core/UserStore+Ghosts.swift")
         )))
