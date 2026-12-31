@@ -181,6 +181,10 @@ class FirebaseBackend: ObservableObject {
     /// Why the last Add User invitation email was not sent (nil when it was): the invitation itself is created, so
     /// Add User says the email failed instead of "An invitation email has been sent" (review of #242).
     @Published var lastInviteEmailProblem: String?
+    /// What could not be saved after the new person was: they are there, so Add User says it instead of "not added".
+    @Published var lastInviteNotSaved: String?
+    /// The website's words (`INVITE_PAY_NOT_SAVED_NOTE`), for an invited person and for one without a login.
+    nonisolated static let invitePayNotSavedNote = "Their pay details (PAYE or self-employed, and the rate) were not saved. Open their profile and set them."
     /// Bumped on every change to `currentOrganization` (settings, working hours, schedule options), so answers built
     /// from it can be memoised per revision.
     private(set) var organizationRevision = 0
@@ -4777,9 +4781,12 @@ class FirebaseBackend: ObservableObject {
             var documents: [DocumentSnapshot] = []
             if let mappedId = await userIdFromUserEmailsDocument(organizationId: orgId, email: variant),
                mappedId != authUid {
-                let mapped = try await db.collection("users").document(mappedId).getDocument(source: .server)
-                if mapped.exists {
-                    documents.append(mapped)
+                do {
+                    let mapped = try await db.collection("users").document(mappedId).getDocument(source: .server)
+                    if mapped.exists { documents.append(mapped) }
+                } catch where Self.isPermissionDenied(error) {
+                    // The claim names a person who was never created (an Add user that was refused half way): the rules
+                    // refuse a look at nobody. The search by email below still finds the person when there is one.
                 }
             }
             let scoped = try await db.collection("users")
@@ -6892,21 +6899,9 @@ class FirebaseBackend: ObservableObject {
         } else {
             let snapshot = try await ref.getDocument(source: .server)
             guard snapshot.exists, let stored = snapshot.data() else {
-                let create = Self.userCreatePayload(
-                    payload,
-                    userId: user.id,
-                    signedInUid: uid,
-                    isOrganizationCreator: isOpenOrganizationCreator(uid: uid, organizationId: user.organizationId),
-                    passwordSet: user.passwordSet
-                )
-                // RULEBOOK 1.26.0 §8 `CanonicalBusinessEngine.sharedDocumentPayWrite`: with `privatePay` on the new
-                // users document carries no pay; the pay goes to `payProfiles/{uid}` once the document exists.
-                let privatePay = SecuritySwitchContext.privatePay
-                try await ref.setData(WriteMetadata.stamped(
-                    CanonicalBusinessEngine.sharedDocumentPayWrite(create, privatePay: privatePay),
-                    userId: uid
-                ))
-                if privatePay { try await writePayProfileOnly(subjectId: user.id, profileWrite: create) }
+                let new = newUserDocument(user, payload: payload)
+                try await ref.setData(new.fields)
+                if let pay = new.pay { try await writePayProfileOnly(subjectId: user.id, profileWrite: pay) }
                 return
             }
             baseline = Self.userDocumentPayload(Self.parseAppUserDocument(userId: user.id, data: stored))
@@ -6926,6 +6921,25 @@ class FirebaseBackend: ObservableObject {
         guard !changes.isEmpty else { return }
         // RULEBOOK 1.13.0 §8 (Q1 step B): changed pay / employment fields go to the pay profile in the same batch.
         try await updateUserDocumentWithPayProfile(userId: user.id, payload: WriteMetadata.stamped(changes, userId: uid))
+    }
+
+    /// A users document as it is created. RULEBOOK 1.26.0 §8 `CanonicalBusinessEngine.sharedDocumentPayWrite`: with
+    /// `privatePay` on it carries no pay; `pay` then goes to `payProfiles/{uid}` once the document exists.
+    private func newUserDocument(_ user: AppUser, payload: [String: Any]) -> (fields: [String: Any], pay: [String: Any]?) {
+        let uid = auth.currentUser?.uid
+        let create = Self.userCreatePayload(
+            payload,
+            userId: user.id,
+            signedInUid: uid,
+            isOrganizationCreator: isOpenOrganizationCreator(uid: uid, organizationId: user.organizationId),
+            passwordSet: user.passwordSet
+        )
+        let privatePay = SecuritySwitchContext.privatePay
+        let fields = WriteMetadata.stamped(
+            CanonicalBusinessEngine.sharedDocumentPayWrite(create, privatePay: privatePay),
+            userId: uid
+        )
+        return (fields, privatePay ? create : nil)
     }
 
     /// True when this phone is in a different company from `users/{uid}.organizationId`.
@@ -8449,9 +8463,6 @@ class FirebaseBackend: ObservableObject {
         // anything else is refused here, before any write, instead of as a permission error.
         let invitationFields = try InvitationDocument.createFields(from: invitationData)
         try InvitationDocument.requireAllowed(invitationFields, inviterIsAdmin: inviterIsAdmin)
-        try await db.collection("invitations").document(invitationId).setData(invitationFields)
-        
-        print("🔥🔥🔥 DEBUG: Invitation document created successfully")
         
         // Create user document immediately so they appear in manage users list
             // User will have passwordSet: false until they accept invitation
@@ -8533,173 +8544,57 @@ class FirebaseBackend: ObservableObject {
             newUser.annualLeaveDefaultsPending = !resolvedAnnualLeaveEnabled
             
             do {
-                // Check current user's permissions before saving
-                let currentUserId = currentUser?.uid
-                
-                if let currentUserId = currentUserId {
-                    print("🔥🔥🔥 DEBUG: ========================================")
-                    print("🔥🔥🔥 DEBUG: PERMISSION CHECK BEFORE CREATING USER")
-                    print("🔥🔥🔥 DEBUG: Current user ID: \(currentUserId)")
-                    print("🔥🔥🔥 DEBUG: This ID will be checked by Firestore rules")
-                    print("🔥🔥🔥 DEBUG: ========================================")
-                    
-                    let currentUserDoc = try? await db.collection("users").document(currentUserId).getDocument()
-                    if let currentUserData = currentUserDoc?.data() {
-                        print("🔥🔥🔥 DEBUG: ========================================")
-                        print("🔥🔥🔥 DEBUG: PERMISSION CHECK BEFORE CREATING USER")
-                        print("🔥🔥🔥 DEBUG: Current user (inviter) Firebase document data:")
-                        print("🔥🔥🔥 DEBUG: - Document exists: \(currentUserDoc?.exists ?? false)")
-                        print("🔥🔥🔥 DEBUG: - Document ID: \(currentUserDoc?.documentID ?? "N/A")")
-                        print("🔥🔥🔥 DEBUG: - User ID (auth.uid): \(currentUserId)")
-                        print("🔥🔥🔥 DEBUG: - isSuperAdmin: \(currentUserData["isSuperAdmin"] ?? "N/A") (type: \(type(of: currentUserData["isSuperAdmin"])))")
-                        print("🔥🔥🔥 DEBUG: - adminAccess: \(currentUserData["adminAccess"] ?? "N/A") (type: \(type(of: currentUserData["adminAccess"])))")
-                        print("🔥🔥🔥 DEBUG: - role: \(currentUserData["role"] ?? "N/A") (type: \(type(of: currentUserData["role"])))")
-                        print("🔥🔥🔥 DEBUG: - organizationId: \(currentUserData["organizationId"] ?? "N/A")")
-                        print("🔥🔥🔥 DEBUG: ========================================")
-                        
-                        // Check exact values and types
-                        let isSuperAdmin = currentUserData["isSuperAdmin"] as? Bool ?? false
-                        let adminAccess = currentUserData["adminAccess"] as? Bool ?? false
-                        let role = currentUserData["role"] as? String ?? ""
-                        
-                        print("🔥🔥🔥 DEBUG: Parsed values:")
-                        print("🔥🔥🔥 DEBUG: - isSuperAdmin (bool): \(isSuperAdmin)")
-                        print("🔥🔥🔥 DEBUG: - adminAccess (bool): \(adminAccess)")
-                        print("🔥🔥🔥 DEBUG: - role (string): '\(role)'")
-                        
-                        let hasAdmin = isSuperAdmin || adminAccess || role == "admin"
-                        print("🔥🔥🔥 DEBUG: Has admin permissions: \(hasAdmin)")
-                        
-                        if !hasAdmin {
-                            print("🔥🔥🔥 DEBUG: ⚠️ WARNING: Current user does not have admin permissions!")
-                            print("🔥🔥🔥 DEBUG: This user should have isSuperAdmin=true or adminAccess=true or role='admin'")
-                            print("🔥🔥🔥 DEBUG: Please check the user document in Firebase Console and update it manually")
-                            print("🔥🔥🔥 DEBUG: Make sure the fields are BOOLEAN (true/false) not STRING ('true'/'false')")
-                            print("🔥🔥🔥 DEBUG: User document path: users/\(currentUserId)")
-                        } else {
-                            print("🔥🔥🔥 DEBUG: ✅ User HAS admin permissions - rules should allow create")
-                            print("🔥🔥🔥 DEBUG: Firestore rules will check: isAdminOrSuperAdmin() function")
-                            print("🔥🔥🔥 DEBUG: This function checks: isSuperAdmin==true OR adminAccess==true OR role=='admin'")
-                            print("🔥🔥🔥 DEBUG: ========================================")
-                            print("🔥🔥🔥 DEBUG: CRITICAL: If you still get permission denied:")
-                            print("🔥🔥🔥 DEBUG: 1. Verify rules are deployed in Firebase Console")
-                            print("🔥🔥🔥 DEBUG: 2. Check that isSuperAdmin/adminAccess are BOOLEAN (not string)")
-                            print("🔥🔥🔥 DEBUG: 3. Wait 2-3 minutes after deploying rules")
-                            print("🔥🔥🔥 DEBUG: 4. Try logging out and back in")
-                            print("🔥🔥🔥 DEBUG: ========================================")
-                        }
-                    } else {
-                        print("🔥🔥🔥 DEBUG: ⚠️ WARNING: Could not load current user document!")
-                        print("🔥🔥🔥 DEBUG: Document may not exist at path: users/\(currentUserId)")
-                        print("🔥🔥🔥 DEBUG: This means the user document needs to be created first")
-                    }
-                } else {
-                    print("🔥🔥🔥 DEBUG: ⚠️ WARNING: No current user ID available!")
-                }
-                
-                print("🔥🔥🔥 DEBUG: ========================================")
-                print("🔥🔥🔥 DEBUG: ATTEMPTING TO CREATE NEW USER DOCUMENT")
-                print("🔥🔥🔥 DEBUG: ========================================")
-                print("🔥🔥🔥 DEBUG: New user document ID: \(userId)")
-                print("🔥🔥🔥 DEBUG: New user email: \(email)")
-                print("🔥🔥🔥 DEBUG: Organization ID: \(organizationId)")
-                print("🔥🔥🔥 DEBUG: Current authenticated user UID: \(currentUserId ?? "N/A")")
-                print("🔥🔥🔥 DEBUG: Since userId (\(userId)) != currentUserId (\(currentUserId ?? "N/A")), rules will check isAdminOrSuperAdmin()")
-                print("🔥🔥🔥 DEBUG: Rules check: isAdminOrSuperAdmin() must return true")
-                print("🔥🔥🔥 DEBUG: ========================================")
-                
-                // Verify current user's permissions one more time right before create
-                if let currentUserId = currentUserId {
-                    let verifyDoc = try? await db.collection("users").document(currentUserId).getDocument()
-                    if let verifyData = verifyDoc?.data() {
-                        let verifyIsSuperAdmin = verifyData["isSuperAdmin"] as? Bool ?? false
-                        let verifyAdminAccess = verifyData["adminAccess"] as? Bool ?? false
-                        let verifyRole = verifyData["role"] as? String ?? ""
-                        print("🔥🔥🔥 DEBUG: Final verification before create:")
-                        print("🔥🔥🔥 DEBUG: - isSuperAdmin: \(verifyIsSuperAdmin) (type: \(type(of: verifyData["isSuperAdmin"])))")
-                        print("🔥🔥🔥 DEBUG: - adminAccess: \(verifyAdminAccess) (type: \(type(of: verifyData["adminAccess"])))")
-                        print("🔥🔥🔥 DEBUG: - role: '\(verifyRole)' (type: \(type(of: verifyData["role"])))")
-                        print("🔥🔥🔥 DEBUG: - Has admin: \(verifyIsSuperAdmin || verifyAdminAccess || verifyRole == "admin")")
-                    }
-                }
-                
-                // Log what we're about to save
-                var userData: [String: Any] = [
-                    "email": newUser.email,
-                    "organizationId": newUser.organizationId,
-                    "role": newUser.role.rawValue,
-                    "createdAt": Timestamp(date: newUser.createdAt),
-                    "firstName": newUser.firstName,
-                    "surname": newUser.surname,
-                    "isActive": newUser.isActive,
-                    "passwordSet": newUser.passwordSet,
-                    "adminAccess": newUser.permissions.adminAccess,
-                    "manager": newUser.permissions.manager,
-                    "operatives": newUser.permissions.operatives,
-                    "skills": false,
-                    "qualifications": newUser.permissions.qualifications,
-                    "materials": newUser.permissions.materials,
-                    "operativeMode": newUser.permissions.operativeMode,
-                    "annualLeaveSelfBook": newUser.permissions.annualLeaveSelfBook,
-                    "timesheetSelfSign": newUser.permissions.timesheetSelfSign,
-                    "weeklyReports": newUser.permissions.weeklyReports,
-                    "dailyOverview": newUser.permissions.dailyOverview,
-                    "subContractors": newUser.permissions.subContractors,
-                    "siteAudit": newUser.permissions.siteAudit,
-                    "wholesalersOrderHistory": newUser.permissions.wholesalersOrderHistory
-                ]
-                if let mobileNumber = newUser.mobileNumber {
-                    userData["mobileNumber"] = mobileNumber
-                }
-                print("🔥🔥🔥 DEBUG: Data to be saved:")
-                for (key, value) in userData {
-                    print("🔥🔥🔥 DEBUG:   \(key): \(value) (type: \(type(of: value)))")
-                }
-                
-                // Use saveUser function (it does the same thing but with proper error handling)
-                print("🔥🔥🔥 DEBUG: Attempting to save user document to users/\(userId)...")
-                print("🔥🔥🔥 DEBUG: Current auth UID: \(currentUserId ?? "N/A")")
-                print("🔥🔥🔥 DEBUG: Rules will check: isAdminOrSuperAdmin() for UID \(currentUserId ?? "N/A")")
-                print("🔥🔥🔥 DEBUG: Document path: users/\(userId)")
-                print("🔥🔥🔥 DEBUG: This is a CREATE operation (document doesn't exist yet)")
-                
-                // Claim this email in the org so only one user doc per email can exist (Firestore rule)
-                let userEmailsRef = db.collection("organizations").document(organizationId).collection("userEmails").document(emailLower)
-                try await userEmailsRef.setData(["userId": userId])
-                print("🔥🔥🔥 DEBUG: Set userEmails claim for \(emailLower) -> \(userId)")
-                
-                try await saveUser(newUser)
+                // RULEBOOK 1.31.0 §11 (web `inviteUserCore`): the invitation, the person and the claim on their email are ONE
+                // batch, so a refusal leaves nothing behind. The person is not looked up first: the rules refuse to show a
+                // users document that does not exist yet to everybody but the platform owner. An Operatives manager may
+                // claim an email only together with the person it is for.
+                let name = try nameEditPlan(subjectUserId: userId, firstName: firstName, surname: surname, previous: nil, homeOrganizationId: nil)
+                var account = newUser.withAccountPay
+                account.firstName = name.accountFirstName
+                account.surname = name.accountSurname
+                let person = newUserDocument(account, payload: Self.userDocumentPayload(account))
+                var personFields = person.fields
+                personFields["createdAt"] = FieldValue.serverTimestamp()
+                let batch = db.batch()
+                batch.setData(invitationFields, forDocument: db.collection("invitations").document(invitationId))
+                batch.setData(personFields, forDocument: db.collection("users").document(userId))
+                batch.setData(
+                    ["userId": userId],
+                    forDocument: db.collection("organizations").document(organizationId).collection("userEmails").document(emailLower)
+                )
+                try await batch.commit()
+                // The website's order and words (`inviteUserCore`): they are stored once the batch is, so a later step that
+                // fails is told, never thrown, and the invitation email still goes out.
+                var notSaved: [String] = []
                 let dayFields: [String: Any]? = Self.inviteUserRateFields(dayRate: newUser.dayRate).map {
                     ["payBasis": $0.payBasis, "dayRate": $0.dayRate]
                 }
-                if let rate = hourlyFields ?? dayFields {
-                    if SecuritySwitchContext.privatePay {
-                        // RULEBOOK 1.26.0 §8 (web `inviteUserCore`): the invited pay goes to `payProfiles/{placeholderId}`
-                        // after the placeholder exists, never onto the shared users document.
-                        try await writePayProfileOnly(subjectId: userId, profileWrite: rate)
-                    } else {
-                        try await db.collection("users").document(userId).setData(rate, merge: true)
+                do {
+                    if let pay = person.pay { try await writePayProfileOnly(subjectId: userId, profileWrite: pay) }
+                    if let rate = hourlyFields ?? dayFields {
+                        if SecuritySwitchContext.privatePay {
+                            // RULEBOOK 1.26.0 §8 (web `inviteUserCore`): the invited pay goes to `payProfiles/{placeholderId}`
+                            // after the placeholder exists, never onto the shared users document.
+                            try await writePayProfileOnly(subjectId: userId, profileWrite: rate)
+                        } else {
+                            try await db.collection("users").document(userId).setData(rate, merge: true)
+                        }
                     }
+                } catch {
+                    print("🔥 Pay of the new person not saved: \(error)")
+                    notSaved.append(Self.invitePayNotSavedNote)
                 }
                 let inviteVAT = vatNumber?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                 let inviteUTR = utrNumber?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                 if !inviteVAT.isEmpty || !inviteUTR.isEmpty {
-                    try await saveSensitiveProfile(userId: userId, utrNumber: inviteUTR, vatNumber: inviteVAT)
+                    do {
+                        try await saveSensitiveProfile(userId: userId, utrNumber: inviteUTR, vatNumber: inviteVAT)
+                    } catch {
+                        print("🔥 VAT and UTR of the new person not saved: \(error)")
+                        notSaved.append("Their VAT and UTR numbers were not saved. Open their profile and add them.")
+                    }
                 }
-                print("🔥🔥🔥 DEBUG: ✅ saveUser succeeded!")
-                print("🔥🔥🔥 DEBUG: ✅ User document saved successfully for invited user: \(email)")
-                print("🔥🔥🔥 DEBUG: User ID: \(userId)")
-                print("🔥🔥🔥 DEBUG: Organization ID: \(organizationId)")
-                print("🔥🔥🔥 DEBUG: User firstName: \(firstName), surname: \(surname)")
-                print("🔥🔥🔥 DEBUG: User email: \(email)")
-                
-                // Verify the user was saved by reading it back
-                let savedUser = try? await db.collection("users").document(userId).getDocument()
-                if let savedData = savedUser?.data() {
-                    print("🔥🔥🔥 DEBUG: ✅ Verified saved user - Email: \(savedData["email"] ?? "N/A"), OrgId: \(savedData["organizationId"] ?? "N/A")")
-                } else {
-                    print("🔥🔥🔥 DEBUG: ⚠️ Could not verify saved user - document may not exist")
-                }
+                lastInviteNotSaved = notSaved.isEmpty ? nil : notSaved.joined(separator: " ")
             } catch {
                 print("🔥🔥🔥 DEBUG: ❌ Error saving user: \(error)")
                 print("🔥🔥🔥 DEBUG: Error type: \(type(of: error))")

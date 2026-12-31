@@ -107,7 +107,7 @@ final class Point172FormerPersonLinkTests: XCTestCase {
     func testTheLinkComesAfterThePersonAndBeforeTheEmail() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         let source = try String(contentsOf: root.appendingPathComponent("Project Planner/FirebaseBackend.swift"), encoding: .utf8)
-        let saved = try XCTUnwrap(source.range(of: "try await saveUser(newUser)"))
+        let saved = try XCTUnwrap(source.range(of: "batch.setData(personFields, forDocument:"))
         let linked = try XCTUnwrap(source.range(of: "await afterPersonSaved?(userId)"))
         let email = try XCTUnwrap(source.range(of: "lastInviteEmailProblem = await sendInvitationEmail("))
         XCTAssertLessThan(saved.lowerBound, linked.lowerBound)

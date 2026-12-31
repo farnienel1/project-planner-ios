@@ -1009,6 +1009,7 @@ struct ManageUserRowView: View {
     
     @State private var isSendingSignUpEmail = false
     @State private var isSendingResetPassword = false
+    @State private var asksToSendReset = false
     @State private var rowEmailFeedback: String?
     
     // Check if current user is admin/super admin
@@ -1084,6 +1085,14 @@ struct ManageUserRowView: View {
             if let message = rowEmailFeedback {
                 Text(message)
             }
+        }
+        .alert("Send a password reset email?", isPresented: $asksToSendReset) {
+            Button("Send email") { sendPasswordResetFromRow() }
+                .accessibilityIdentifier("manageUserRow.passwordReset.send")
+            Button("Cancel", role: .cancel) {}
+                .accessibilityIdentifier("manageUserRow.passwordReset.cancel")
+        } message: {
+            Text("To \(user.fullName.isEmpty ? user.email : "\(user.fullName) (\(user.email))").")
         }
     }
 
@@ -1168,7 +1177,8 @@ struct ManageUserRowView: View {
 
     @ViewBuilder
     private var keyActionButton: some View {
-        Button(action: { sendPasswordResetFromRow() }) {
+        // One touch on this small button never sends an email: it asks first (owner, 31 December).
+        Button(action: { asksToSendReset = true }) {
             Group {
                 if isSendingResetPassword {
                     ProgressView().scaleEffect(0.75)
